@@ -642,6 +642,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   Bézier, CreatePolyPolygonRgn), les stylos de stock, le stylo et le mode de mélange des attributs du DC
   (`dc::line_pen`, `dc::draw_modes`), NtGdiSetPixel : OpenOffice peint ses fonds par Polygon, et ne laisse plus de
   traînées ; scénario `polygons` (`tests/native/poly1.c`).
+  Le parcours de WinMerge : FileInternalInformation (`io_manager::Node::index_number` : premier cluster fois la
+  taille d'un cluster, comme vfatfs ; 0 pour un tube), que demande le `fstat` de son runtime C, scénario
+  `file-index` (`tests/native/finfo1.c`) ; seule une DIB section dit `DC_DIBSECTION` à son DC
+  (`gdi::surface::Surface::is_dib_section` : un bitmap du noyau est dans une section aussi), sinon
+  CreateCompatibleBitmap de `gdi32` rendait NULL et son volet de position plantait (scénario `bitmap`) ; l'étape
+  `child TEXT` du banc attend une fille MDI. Il compare deux fichiers, fusionne la différence et enregistre.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

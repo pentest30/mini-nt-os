@@ -24,7 +24,7 @@ pour que chaque application teste autre chose. Elles sont rangées de la plus si
 | 1 | 7-Zip 9.20 (2010) | LGPL | MSI | `msiexec` de ReactOS, Win32, `msvcrt` | installer, archiver un fichier, l'extraire, comparer (fait par `7z.exe`, le 2026-11-22) |
 | 2 | Notepad++ 7.9.2 (2020) | GPL | NSIS | Scintilla, onglets, Rechercher et Remplacer | taper, remplacer, enregistrer, rouvrir (fait au clavier, le 2026-11-22) |
 | 3 | KeePass 1.18 (2010) | GPL | Inno Setup | MFC, cryptographie, dialogues | créer une base et une entrée, enregistrer, rouvrir avec le mot de passe (fait au clavier, le 2026-11-22) |
-| 4 | WinMerge 2.12.4 (2009) | GPL | Inno Setup | MFC, vues côte à côte | comparer deux fichiers, fusionner une différence, enregistrer |
+| 4 | WinMerge 2.12.4 (2009) | GPL | Inno Setup | MFC, vues côte à côte | comparer deux fichiers, fusionner une différence, enregistrer (fait au clavier, le 2026-12-02) |
 | 5 | SumatraPDF 2.5.2 (2014) | GPL | le sien | rendu de pages, défilement | ouvrir un PDF fourni, page suivante, zoom |
 | 6 | AbiWord 2.4.1 (2005) | GPL | NSIS | traitement de texte, polices, RTF | taper, mettre en gras, enregistrer en `.rtf`, rouvrir (fait au clavier, le 2026-11-27) |
 | 7 | PeaZip 3.9.1 (2011) | LGPL | Inno Setup | Lazarus et Free Pascal (LCL) | ouvrir une archive, l'extraire (fait le 2026-11-23 : l'archive listée dans son titre, l'extraction par `-ext2folder`) |
@@ -1018,6 +1018,49 @@ fichier va dans *My Documents* (`C:\Documents and Settings\Administrator\My Docu
 de la boîte — pas `C:\APPS`, le dossier de travail du banc. Rouvert par sa ligne de commande, son texte revient
 au presse-papiers (Ctrl+A, Ctrl+C) : « the quick brown fox jumps », la ligne tapée, relue du fichier. AbiWord ne
 se ferme pas sur WM_CLOSE en 15 s (comme la fenêtre de KeePass) : le banc le termine.
+
+### Le parcours de WinMerge, le 2026-12-02
+
+Le parcours de la liste (« comparer deux fichiers, fusionner une différence, enregistrer ») passe par les fenêtres
+de WinMerge 2.12.4, au clavier de QEMU. Ses deux fichiers sont sur sa ligne de commande (`ROUTE-L.TXT` et
+`ROUTE-R.TXT`, dont la seconde ligne diffère) ; la comparaison s'ouvre dans une fille MDI nommée d'après eux
+(« ROUTE-L.TXT - ROUTE-R.TXT »), que l'étape `child TEXT` du banc attend (une fenêtre du programme qui tient une
+fille de ce titre : `find_child_window` d'`appbench.c`). Alt+↓ choisit la différence, Alt+→ la copie du volet de
+gauche à celui de droite ; WinMerge dit alors « The selected files are identical. » dans une boîte de son propre
+titre (`new-window WinMerge`), qu'Entrée ferme ; Ctrl+S enregistre le fichier de droite, Ctrl+A et Ctrl+C copient
+son texte. Le banc relit `ROUTE-R.TXT` : « Mino route », puis « the line the merge copies », la ligne de gauche.
+
+Deux défauts de Mino l'arrêtaient, mesurés avant d'être corrigés :
+
+1. **FileInternalInformation** (classe 6 de NtQueryInformationFile) n'était pas servie. GetFileInformationByHandle
+   de `kernel32` la demande (après FileBasicInformation, avant FileFsVolumeInformation et
+   FileStandardInformation), et le `fstat` du runtime C de WinMerge (DiffFileData::OpenFiles) passe par lui : sans
+   elle, « An error occurred while comparing the files ». Le numéro du fichier sur son volume est, comme celui de
+   `vfatfs`, son premier cluster fois la taille d'un cluster (0 pour un fichier vide, qui n'en a pas) ; sur NTFS,
+   son enregistrement de la MFT, comme le pilote de ReactOS ; 0 pour un tube, comme NPFS
+   (`io_manager::Node::index_number`, `File::internal_information`). 8 octets, sans droit d'accès demandé. Test
+   hôte (Io : le numéro d'un fichier, le même rouvert, un autre pour un autre fichier, 0 vide, un répertoire) et
+   scénario `file-index` (`tests/native/finfo1.c`, AMD et Intel : GetFileInformationByHandle d'un fichier, d'un
+   autre, d'un répertoire ; 7 octets refusés, 8 acceptés ; un tube) ; sans la classe, GetFileInformationByHandle
+   rend l'erreur 87 et le scénario échoue.
+2. **`DC_DIBSECTION`** : un DC en mémoire où était choisi un bitmap du noyau (CreateBitmap, CreateCompatibleBitmap :
+   ses pixels sont dans une section, vue du noyau seul) disait `DC_DIBSECTION` dans ses attributs. CreateCompatibleBitmap
+   de `gdi32` y fait alors une DIB section d'après le DIBSECTION du bitmap choisi, que GetObject ne donnait pas
+   (24 octets, un BITMAP) : il rendait NULL. Le volet de position de WinMerge (« Location Pane ») copie le rectangle
+   visible dans un bitmap compatible, puis l'assombrit ; sur un bitmap nul, GetObjectW échoue, sa largeur et sa
+   hauteur restent ce qu'il y avait sur la pile, et l'index de ses pixels sort de son tampon : 0xC0000005 dans son
+   WM_PAINT (`0x409439`), que `user32` attrape (« Exception when calling unicode WndProc »), trois fois par
+   comparaison. Comme le `hSecure` de ReactOS, seule une DIB section (CreateDIBSection) le dit maintenant
+   (`gdi::surface::Surface::is_dib_section`, `Pixels::Section::dib`) ; GetDIBits d'un bitmap du noyau de 16 bits
+   en BI_BITFIELDS donne ainsi 5-6-5, comme pour ReactOS. Scénario `bitmap` (une étape : CreateCompatibleBitmap
+   dans un DC qui tient un bitmap du noyau, puis une DIB section ; sans la correction, « none 0 »).
+
+**Pas encore**, vus dans son journal sans arrêter le parcours : une copie de 0x3570 octets depuis `0x04609250`,
+qui n'est pas projeté (0xC0000005 dans le `memcpy` de `ntdll`, appelé de `0x7c37939f`, dix fois dans un run) ;
+StretchDIBits de `gdi32` ne pouvait pas lire ces bits non plus. D'où vient cette adresse reste à trouver (tâche de
+diagnostic) ; NtGdiGetTransform (« NtGdiGetTransform failed! » de GetOutlineTextMetricsW), NtUserQueryInputContext,
+NtUserCallOneParam 0x31, la classe 0x26 de NtUserSystemParametersInfo ; la DLL de langue cherchée sous un nom
+illisible (`C:\APPS\ǽ`).
 
 ### La suite
 

@@ -1,5 +1,30 @@
 # Notes de passation
 
+- **Le parcours de WinMerge : le septième du M7** (`claude/winmerge-route2`, sur main, M7,
+  [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02) ; demandé le 2026-12-02 :
+  « WinMerge route »). Par ses fenêtres, au clavier de QEMU : ses deux fichiers sur sa ligne de commande, la
+  comparaison dans une fille MDI « ROUTE-L.TXT - ROUTE-R.TXT » (l'étape `child TEXT` du banc, nouvelle :
+  `find_child_window` d'`appbench.c`), Alt+↓ puis Alt+→ fusionnent la différence, « The selected files are
+  identical. » fermée par Entrée (`new-window WinMerge`), Ctrl+S, puis Ctrl+A et Ctrl+C ; le banc relit
+  `ROUTE-R.TXT` : « the line the merge copies », la ligne de gauche. Deux défauts mesurés puis corrigés, chacun avec
+  son test vérifié par mutation : FileInternalInformation (Io : `Node::index_number`, premier cluster fois la
+  taille d'un cluster comme vfatfs, 0 pour un tube ; le `fstat` du runtime C la demande par
+  GetFileInformationByHandle : sans elle, « An error occurred while comparing the files » ; test hôte, scénario
+  `file-index`, `tests/native/finfo1.c`) ; `DC_DIBSECTION` dit seulement d'une DIB section (win32k :
+  `Surface::is_dib_section`, `Pixels::Section::dib` ; un bitmap du noyau, dans une section aussi, le disait :
+  CreateCompatibleBitmap de `gdi32` rendait NULL dans un DC qui le tient, et le volet de position de WinMerge
+  assombrissait un bitmap nul de taille quelconque, 0xC0000005 dans son WM_PAINT ; une étape du scénario `bitmap`).
+  Scénario `app-winmerge` : plancher relevé au parcours entier (87 s). Sept parcours sur dix ; restent SumatraPDF,
+  Dev-C++, OpenOffice. Vérifié : lint, 1 351 tests hôte, `file-index` et `bitmap` (AMD, Intel), la suite de
+  démarrage (219 runs passent) sauf `installer-finish` (« copy failed: c0000185 », AMD et Intel) et
+  `app-npp-interactive` (pixel (0, 0)), qui échouent de même sur main `28e633fd` ; `ntfs-readonly` sauté (pas de
+  `mkntfs`). Le disque D: de l'hôte, plein à mi-suite, donnait aussi des c0000185 et un STOP 0x1E aux scénarios
+  d'installation : relancés après nettoyage, ils passent. **Pas encore** : la copie de 0x3570 octets depuis `0x04609250`, non projeté (dix fautes
+  dans un run, `memcpy` de `ntdll`, et StretchDIBits qui ne lit pas ces bits) : d'où vient l'adresse est à trouver
+  (tâche de diagnostic) ; NtGdiGetTransform, NtUserQueryInputContext, NtUserCallOneParam 0x31,
+  SystemParametersInfo 0x26 ; le nom illisible de sa DLL de langue. **Suite** : le parcours de SumatraPDF (ouvrir
+  un PDF fourni, page suivante, zoom) ou de Dev-C++ (ouvrir un projet, le compiler, lancer le programme).
+
 - **Le parcours d'AbiWord : le sixième du M7** (`claude/abiword-route`, sur main, M7,
   [`compat/applications.md`](compat/applications.md#le-parcours-dabiword-le-2026-11-27) ; demandé le 2026-11-27 :
   « entame le jalon M7 » — il restait les parcours d'AbiWord, WinMerge, SumatraPDF, Dev-C++ et OpenOffice). Par la
