@@ -10,7 +10,9 @@
  * PatBlt into a bitmap, and BitBlt from a bitmap to a window, within the
  * window (a scroll) and from the window to a bitmap; then DeleteObject and
  * DeleteDC; then what comctl32's image lists ask: StretchBlt, GetNearestColor,
- * GetDIBits, StretchDIBits of bit fields (check_stretch_and_dibits). Each
+ * GetDIBits, StretchDIBits of bit fields (check_stretch_and_dibits);
+ * CreateCompatibleBitmap of a memory DC holding a bitmap of the kernel or a
+ * DIB section (check_compatible_bitmaps). Each
  * result goes to the debug port (DbgPrint), where the scenario
  * looks for it, and the drawing to the screen, where it checks pixels; the
  * program ends with EXIT_STATUS.
@@ -216,6 +218,7 @@ __declspec(dllimport) DWORD __stdcall GetObjectType(HGDIOBJ object);
 __declspec(dllimport) int __stdcall GetObjectW(HGDIOBJ object, int size, void *buffer);
 __declspec(dllimport) HBITMAP __stdcall CreateBitmap(int width, int height, UINT planes, UINT bits_pixel,
                                                      const void *bits);
+__declspec(dllimport) HBITMAP __stdcall CreateCompatibleBitmap(HDC dc, int width, int height);
 __declspec(dllimport) HGDIOBJ __stdcall GetStockObject(int index);
 __declspec(dllimport) BOOL __stdcall PatBlt(HDC dc, int x, int y, int width, int height, DWORD rop);
 __declspec(dllimport) int __stdcall GetDIBits(HDC dc, HBITMAP bitmap, UINT start, UINT lines, void *bits, BITMAPINFO *info,
@@ -622,6 +625,46 @@ static void check_mono_indexed_alpha(void)
     DeleteDC(four_dc);
 }
 
+/* CreateCompatibleBitmap of a memory DC: gdi32 makes a DIB section like the
+   one the DC holds (DC_DIBSECTION in its attributes, its DIBSECTION from
+   GetObject), and asks the kernel otherwise. A bitmap of the kernel
+   (CreateBitmap) is not a DIB section: the DC holding it gives a bitmap,
+   not NULL (WinMerge's location pane darkened a NULL bitmap of a garbage
+   size, and crashed in its WM_PAINT). */
+static void check_compatible_bitmaps(void)
+{
+    HDC dc = CreateCompatibleDC(0);
+    DWORD *bits;
+    HBITMAP kernel = CreateBitmap(5, 3, 1, 32, 0), dib = dib_section(5, 3, &bits), from_kernel, from_dib;
+    HGDIOBJ old;
+    DIBSECTION first, second;
+    int first_size, second_size;
+
+    if (!dc || !kernel || !dib) {
+        DbgPrint("[bitmap] CreateCompatibleBitmap: no DC or bitmap\n");
+        return;
+    }
+    memset(&first, 0, sizeof first);
+    memset(&second, 0, sizeof second);
+    old = SelectObject(dc, kernel);
+    from_kernel = CreateCompatibleBitmap(dc, 6, 2);
+    first_size = GetObjectW(from_kernel, sizeof first, &first);
+    SelectObject(dc, dib);
+    from_dib = CreateCompatibleBitmap(dc, 6, 2);
+    second_size = GetObjectW(from_dib, sizeof second, &second);
+    DbgPrint("[bitmap] CreateCompatibleBitmap in a DC holding a bitmap: %s %d, %ldx%ld, %u bits; holding a DIB "
+             "section: %s %d, %ldx%ld, %u bits\n",
+             from_kernel ? "a bitmap" : "none", first_size, first.dsBm.bmWidth, first.dsBm.bmHeight,
+             first.dsBm.bmBitsPixel, from_dib ? "a bitmap" : "none", second_size, second.dsBm.bmWidth,
+             second.dsBm.bmHeight, second.dsBm.bmBitsPixel);
+    SelectObject(dc, old);
+    DeleteObject(from_kernel);
+    DeleteObject(from_dib);
+    DeleteObject(kernel);
+    DeleteObject(dib);
+    DeleteDC(dc);
+}
+
 static LRESULT __stdcall bitmap_procedure(HWND window, UINT message, WPARAM w, LPARAM l)
 {
     PAINTSTRUCT paint;
@@ -665,6 +708,7 @@ DWORD __stdcall GuiStartup(void)
     DbgPrint("[bitmap] painted: %s\n", painted ? "yes" : "no");
     check_stretch_and_dibits();
     check_mono_indexed_alpha();
+    check_compatible_bitmaps();
     DbgPrint("[bitmap] done\n");
     /* Its windows go with the process: the scenario captures the screen
      * meanwhile. */

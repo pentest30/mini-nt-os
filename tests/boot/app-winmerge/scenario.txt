@@ -16,7 +16,10 @@ timeout = 900
 # WinMergeU.exe, an MFC program, shows its main window and closes on
 # WM_CLOSE (MFC ties its CWnd objects to their windows in a WH_CBT hook,
 # HCBT_CREATEWND: without it, an access violation at its start), see
-# docs/compat/applications.md.
+# docs/compat/applications.md. Its route: two files compared (its runtime's
+# fstat asks FileInternalInformation: without it, "An error occurred while
+# comparing the files"), the difference merged, the right file saved and
+# read back by the probe.
 expect = [appbench] installer started
 expect = Setup version: Inno Setup version 5.2.3
 expect = User privileges: Administrative
@@ -27,10 +30,23 @@ expect = [appbench] installed: C:\Program Files\WinMerge\WinMergeU.exe
 expect = [appbench] program window after
 expect = class WinMergeWindowClassW, "WinMerge"
 expect = [appbench] program closed: exit code 0
+expect = [appbench] route step: compared
+expect = [appbench] route step: identical
+expect = [appbench] route step: copied
+expect = route file: Mino route
+expect = route file: the line the merge copies
 expect = [appbench] WinMerge 2.12.4: report done
+
+# The route's keys: in the compare, the merge (Alt+Down selects the
+# difference, Alt+Right copies it from the left pane to the right); then,
+# WinMerge's "The selected files are identical." closed (Enter), the save
+# of the right file (Ctrl+S) and its text copied (Ctrl+A, Ctrl+C).
+keys = [appbench] route step: compared => alt-down pause:500 alt-right
+keys = [appbench] route step: identical => ret pause:500 ctrl-s pause:500 ctrl-a ctrl-c
 forbid = Unable to create a temporary file
 forbid = User privileges: None
 forbid = [appbench] installer still running after
 forbid = [appbench] program ended by itself
 forbid = [appbench] program still running 15 s after WM_CLOSE
+forbid = route file: the line that differs
 forbid = *** STOP:

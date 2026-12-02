@@ -630,6 +630,31 @@ static BOOL CALLBACK find_part_window(HWND window, LPARAM argument)
     return TRUE;
 }
 
+/* The visible window of the process holding a visible child whose title
+   holds the part: an MDI child (WinMerge's compare, "LEFT - RIGHT"). */
+static BOOL CALLBACK find_part_child(HWND child, LPARAM argument)
+{
+    struct find_part *find = (struct find_part *)argument;
+    WCHAR title[260];
+    if (IsWindowVisible(child) && GetWindowTextW(child, title, 260) > 0 && contains(title, find->part)) {
+        find->window = child;
+        return FALSE;
+    }
+    return TRUE;
+}
+static BOOL CALLBACK find_child_window(HWND window, LPARAM argument)
+{
+    struct find_part *find = (struct find_part *)argument;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    if (pid != find->pid || window == find->except || !IsWindowVisible(window)) return TRUE;
+    struct find_part child = {find->pid, find->part, 0, 0};
+    EnumChildWindows(window, find_part_child, (LPARAM)&child);
+    if (!child.window) return TRUE;
+    find->window = window;
+    return FALSE;
+}
+
 /* The controls of the visible windows of a process: class and text. */
 static BOOL CALLBACK print_control(HWND child, LPARAM count)
 {
@@ -697,6 +722,9 @@ static void print_clipboard(void)
    - `window TEXT => LABEL`: waits for a visible window of the program
      whose title holds TEXT;
    - `no-window TEXT => LABEL`: waits until none has;
+   - `child TEXT => LABEL`: waits for a visible window of the program
+     holding a visible child whose title holds TEXT (an MDI child), the
+     window it found being the program's;
    - `clipboard => LABEL`: waits for the clipboard to change, then prints
      its text;
    - `close`: WM_CLOSE to the program's windows, then its exit code;
@@ -790,6 +818,7 @@ static void run_window_route(void)
         BOOL none = prefix_w(step, L"no-window ");
         BOOL fresh = prefix_w(step, L"new-window ");
         BOOL file = prefix_w(step, L"file ");
+        BOOL child = prefix_w(step, L"child ");
         const WCHAR *part = step;
         while (*part && *part != L' ') ++part;
         if (*part) ++part;
@@ -802,7 +831,7 @@ static void run_window_route(void)
                 done = GetFileAttributesW(part) != INVALID_FILE_ATTRIBUTES;
             } else {
                 struct find_part find = {process.dwProcessId, part, 0, fresh ? found : 0};
-                EnumWindows(find_part_window, (LPARAM)&find);
+                EnumWindows(child ? find_child_window : find_part_window, (LPARAM)&find);
                 done = none ? !find.window : find.window != 0;
                 if (done && !none) found = find.window;
             }

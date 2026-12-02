@@ -53,8 +53,9 @@ pub struct App {
 /// describes (its size, its first bytes, a short text's lines). With
 /// `steps`, the probe goes through the program's windows instead, the
 /// scenario's `keys` typed at the label each step prints (`start`, `close`,
-/// `window TEXT => LABEL`, `no-window TEXT => LABEL`, `clipboard => LABEL`:
-/// `run_window_route` of `tests/native/appbench.c`).
+/// `window TEXT => LABEL`, `no-window TEXT => LABEL`, `child TEXT =>
+/// LABEL`, `clipboard => LABEL`: `run_window_route` of
+/// `tests/native/appbench.c`).
 #[derive(Clone, Copy)]
 pub struct Route {
     pub command: &'static str,
@@ -82,6 +83,21 @@ const ABIWORD_ROUTE_STEPS: &[&str] = &[
     "close",
     "start \"C:\\Documents and Settings\\Administrator\\My Documents\\ROUTE.RTF\"",
     "window ROUTE.RTF => reopened",
+    "clipboard => copied",
+    "close",
+];
+
+/// WinMerge's route, through its windows: the two files given to its
+/// command line, compared in an MDI child titled after them; the merge
+/// (Alt+Down selects the difference, Alt+Right copies it from the left pane
+/// to the right), after which WinMerge says the files are identical, in a
+/// message box of its own title; once it is closed, the save (Ctrl+S), then
+/// the text copied (Ctrl+A, Ctrl+C) for the probe to read. The keys are in
+/// `tests/boot/app-winmerge/scenario.txt`.
+const WINMERGE_ROUTE_STEPS: &[&str] = &[
+    "start C:\\APPS\\ROUTE-L.TXT C:\\APPS\\ROUTE-R.TXT",
+    "child ROUTE-L.TXT - ROUTE-R.TXT => compared",
+    "new-window WinMerge => identical",
     "clipboard => copied",
     "close",
 ];
@@ -162,6 +178,15 @@ fn peazip_route_files() -> Vec<(&'static str, Vec<u8>)> {
 
 fn notepadpp_route_files() -> Vec<(&'static str, Vec<u8>)> {
     vec![("ROUTE.TXT", b"Mino route\r\n".to_vec())]
+}
+
+/// WinMerge's route files: two texts with one differing line — what its
+/// compare shows, and what the merge copies from the left to the right.
+fn winmerge_route_files() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("ROUTE-L.TXT", b"Mino route\r\nthe line the merge copies\r\n".to_vec()),
+        ("ROUTE-R.TXT", b"Mino route\r\nthe line that differs\r\n".to_vec()),
+    ]
 }
 
 /// 7-Zip's route, by its command line (`7z.exe`) in a batch file: archive
@@ -344,7 +369,13 @@ pub const APPS: [App; 10] = [
         install_seconds: 300,
         program_seconds: 5,
         memory_mb: 256,
-        route: None,
+        route: Some(Route {
+            command: r#""C:\Program Files\WinMerge\WinMergeU.exe""#,
+            seconds: 120,
+            files: winmerge_route_files,
+            output: r"C:\APPS\ROUTE-R.TXT",
+            steps: WINMERGE_ROUTE_STEPS,
+        }),
     },
     App {
         id: "sumatrapdf",
@@ -637,7 +668,7 @@ mod tests {
         assert!(!text.contains("route-step="));
         assert!(APPS
             .iter()
-            .filter(|app| !["gimp", "7zip", "notepadpp", "keepass", "peazip", "abiword"].contains(&app.id))
+            .filter(|app| !["gimp", "7zip", "notepadpp", "keepass", "peazip", "abiword", "winmerge"].contains(&app.id))
             .all(|app| app.route.is_none()));
     }
 
@@ -683,6 +714,19 @@ mod tests {
         assert!(text.contains("route-output=C:\\APPS\\ROUTE.KDB\r\n"));
         assert!(route.steps.contains(&"new-window Create New Password Database => repeat password"));
         assert!(route.steps.contains(&r"start C:\APPS\ROUTE.KDB"), "the second start, on the database");
+    }
+
+    #[test]
+    fn winmerge_compares_two_files_given_to_it() {
+        let app = APPS.iter().find(|app| app.id == "winmerge").unwrap();
+        let route = app.route.expect("WinMerge's route");
+        let files = (route.files)();
+        assert_eq!(files.iter().map(|(name, _)| *name).collect::<Vec<_>>(), ["ROUTE-L.TXT", "ROUTE-R.TXT"]);
+        assert_ne!(files[0].1, files[1].1, "a difference to merge");
+        let text = probe_commands_for(app, false);
+        assert!(text.contains("route-output=C:\\APPS\\ROUTE-R.TXT\r\n"), "the file the merge changes");
+        assert!(text.contains("route-step=start C:\\APPS\\ROUTE-L.TXT C:\\APPS\\ROUTE-R.TXT\r\n"));
+        assert!(text.contains("route-step=child ROUTE-L.TXT - ROUTE-R.TXT => compared\r\n"), "its MDI child");
     }
 
     #[test]

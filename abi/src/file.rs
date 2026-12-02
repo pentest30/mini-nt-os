@@ -95,6 +95,9 @@ pub const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x0100;
 /// `FILE_INFORMATION_CLASS`.
 pub const FILE_BASIC_INFORMATION: u32 = 4;
 pub const FILE_STANDARD_INFORMATION: u32 = 5;
+/// FileInternalInformation: the number that names the file on its volume
+/// (the `nFileIndex` of GetFileInformationByHandle).
+pub const FILE_INTERNAL_INFORMATION: u32 = 6;
 /// FileEaInformation: the size of the file's extended attributes.
 pub const FILE_EA_INFORMATION: u32 = 7;
 pub const FILE_DISPOSITION_INFORMATION: u32 = 13;
@@ -181,6 +184,14 @@ pub struct FileStandardInformation {
     pub number_of_links: u32,
     pub delete_pending: u8,
     pub directory: u8,
+}
+
+/// FILE_INTERNAL_INFORMATION: the file's index on its volume, a
+/// LARGE_INTEGER.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileInternalInformation {
+    pub index_number: u64,
 }
 
 /// FILE_POSITION_INFORMATION.
@@ -579,6 +590,13 @@ impl FileStandardInformation {
     }
 }
 
+impl FileInternalInformation {
+    /// Its bytes, as they go to the caller.
+    pub fn to_bytes(&self) -> [u8; size_of::<Self>()] {
+        Encoder([0; size_of::<Self>()]).u64(0, self.index_number).0
+    }
+}
+
 impl FilePositionInformation {
     /// Its bytes, as they go to the caller.
     pub fn to_bytes(&self) -> [u8; size_of::<Self>()] {
@@ -626,6 +644,7 @@ const _: () = {
     assert!(size_of::<FileStandardInformation>() == 24);
     assert!(offset_of!(FileStandardInformation, number_of_links) == 16);
     assert!(offset_of!(FileStandardInformation, directory) == 21);
+    assert!(size_of::<FileInternalInformation>() == 8);
     assert!(size_of::<FilePositionInformation>() == 8);
     assert!(size_of::<FileEaInformation>() == 4);
     assert!(size_of::<FileAttributeTagInformation>() == 8);

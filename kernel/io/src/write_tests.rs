@@ -877,6 +877,43 @@ fn a_volume_creates_a_mixed_case_name_in_its_case() {
 }
 
 #[test]
+fn a_file_is_named_on_its_volume_by_its_first_cluster() {
+    // FileInternalInformation, which GetFileInformationByHandle asks after
+    // FileBasicInformation (the C runtime's fstat goes through it): WinMerge
+    // compared nothing while it was not implemented. As vfatfs, the first
+    // cluster times the size of a cluster.
+    use crate::File;
+
+    let (volume, _disk) = mounted(64);
+    let cluster = u64::from(volume.cluster_bytes());
+    let root = File::open(&volume, "\\").unwrap();
+    let left = root.create_child("LEFT.TXT", false, 0).unwrap();
+    left.write(0, b"the left file").unwrap();
+    let right = root.create_child("right.txt", false, 0).unwrap();
+    right.write(0, &[3u8; 2000]).unwrap();
+
+    let index = left.internal_information().unwrap().index_number;
+    let first = u64::from(left.node().unwrap().first_cluster);
+    assert!(first >= 2, "a file with data has a cluster");
+    assert_eq!(index, first * cluster);
+    assert_eq!(
+        File::open(&volume, "\\left.txt").unwrap().internal_information().unwrap().index_number,
+        index,
+        "opened again"
+    );
+    let other = right.internal_information().unwrap().index_number;
+    assert_ne!(other, index, "another file");
+    assert_eq!(other % cluster, 0);
+
+    let empty = root.create_child("EMPTY.TXT", false, 0).unwrap();
+    assert_eq!(empty.internal_information().unwrap().index_number, 0, "no cluster yet, as vfatfs");
+    let directory = root.create_child("SUB", true, 0).unwrap();
+    let sub = directory.internal_information().unwrap().index_number;
+    assert_eq!(sub, u64::from(directory.node().unwrap().first_cluster) * cluster);
+    assert_ne!(sub, 0, "a directory has its cluster");
+}
+
+#[test]
 fn set_end_of_file_sets_the_allocation_too() {
     // SetEndOfFile of kernel32 sends FileEndOfFileInformation, then
     // FileAllocationInformation at the same value: Inno Setup gives its

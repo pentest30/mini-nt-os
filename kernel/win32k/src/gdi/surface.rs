@@ -66,9 +66,12 @@ use super::handles::{self, Object, OWNER_PUBLIC};
 enum Pixels {
     /// Aucun : le bitmap par défaut d'un DC en mémoire.
     None,
-    /// Ceux d'une DIB section : la vue du noyau, et celle de son processus
-    /// (son PID et son adresse) tant qu'elle n'est pas défaite.
-    Section { view: SystemView, user: KSpinLock<Option<(u32, u32)>> },
+    /// Ceux d'une section : la vue du noyau, et celle de son processus (son
+    /// PID et son adresse) tant qu'elle n'est pas défaite. `dib` pour une
+    /// DIB section (CreateDIBSection, le `hSecure` de ReactOS) ; les
+    /// bitmaps du noyau (CreateBitmap, CreateCompatibleBitmap, leurs
+    /// copies) sont dans une section aussi, sans vue chez le processus.
+    Section { view: SystemView, user: KSpinLock<Option<(u32, u32)>>, dib: bool },
 }
 
 /// Le format des pixels d'un bitmap qui en a.
@@ -458,10 +461,13 @@ impl Surface {
         drawn.then_some(pixels)
     }
 
-    /// Une DIB section (`hSecure`) : `gdi32` ne met pas en lot ce qui y
-    /// dessine.
+    /// Une DIB section (`hSecure`), pas un bitmap du noyau : choisie dans un
+    /// DC en mémoire, ses attributs disent `DC_DIBSECTION`, et `gdi32` n'y met
+    /// pas en lot ce qui y dessine et fait de CreateCompatibleBitmap une DIB
+    /// section comme elle (d'après son DIBSECTION, qu'il faut que GetObject
+    /// donne).
     pub fn is_dib_section(&self) -> bool {
-        matches!(self.pixels, Pixels::Section { .. })
+        matches!(self.pixels, Pixels::Section { dib: true, .. })
     }
 
     /// L'adresse de ses pixels chez le processus `pid` : la vue d'une DIB
@@ -652,7 +658,7 @@ pub fn create_dib_section(geometry: DibGeometry, palette: Vec<ColorRef>) -> Resu
             24 => Format::Bgr,
             _ => Format::Bgrx,
         },
-        pixels: Pixels::Section { view, user: KSpinLock::new(Some((pid, user.base as u32))) },
+        pixels: Pixels::Section { view, user: KSpinLock::new(Some((pid, user.base as u32))), dib: true },
         selected: Selection::default(),
         drawing: KSpinLock::new(()),
     };
@@ -798,7 +804,7 @@ fn insert_kernel_bitmap(
         bottom_up: false,
         monochrome,
         format,
-        pixels: Pixels::Section { view, user: KSpinLock::new(None) },
+        pixels: Pixels::Section { view, user: KSpinLock::new(None), dib: false },
         selected: Selection::default(),
         drawing: KSpinLock::new(()),
     };

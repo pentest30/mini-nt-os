@@ -10,6 +10,9 @@ CancelIo@4
 CloseHandle@4
 LocalFree@4
 GetFileAttributesExW@12
+GetFileInformationByHandle@8
+GetVolumeInformationW@32
+GetDiskFreeSpaceW@20
 DeleteFileW@4
 TerminateThread@8
 ExitThread@4
