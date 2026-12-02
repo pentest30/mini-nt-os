@@ -1055,12 +1055,40 @@ Deux défauts de Mino l'arrêtaient, mesurés avant d'être corrigés :
    en BI_BITFIELDS donne ainsi 5-6-5, comme pour ReactOS. Scénario `bitmap` (une étape : CreateCompatibleBitmap
    dans un DC qui tient un bitmap du noyau, puis une DIB section ; sans la correction, « none 0 »).
 
-**Pas encore**, vus dans son journal sans arrêter le parcours : une copie de 0x3570 octets depuis `0x04609250`,
-qui n'est pas projeté (0xC0000005 dans le `memcpy` de `ntdll`, appelé de `0x7c37939f`, dix fois dans un run) ;
-StretchDIBits de `gdi32` ne pouvait pas lire ces bits non plus. D'où vient cette adresse reste à trouver (tâche de
-diagnostic) ; NtGdiGetTransform (« NtGdiGetTransform failed! » de GetOutlineTextMetricsW), NtUserQueryInputContext,
-NtUserCallOneParam 0x31, la classe 0x26 de NtUserSystemParametersInfo ; la DLL de langue cherchée sous un nom
-illisible (`C:\APPS\ǽ`).
+**La copie depuis `0x04609250`** (0xC0000005 dans le `memcpy` de `ntdll`, appelé de `0x7c37939f`, dix fois dans un
+run ; « StretchDIBits fail to read [...] Bits: 04609250 & Size: 13680 » de `gdi32`), diagnostiquée le 2026-12-02 :
+**un défaut de MFC 7.1, pas de Mino**. Mesuré par une trace temporaire (la VAD de WinMergeU.exe et sa pile à la
+faute, ses vues et ses allocations au-dessus de `0x03000000`) et par les ressources du WinMergeU.exe installé, lu
+sur le disque du run :
+
+- `0x7c37939f` est dans StretchDIBits de `gdi32` (base `0x7c370000`) : `gdi32` de ReactOS copie les bits de
+  l'appelant en mode utilisateur sous SEH, et rend 0 si la copie fait une faute. Les dix fautes sont ses dix échecs,
+  cinq par lancement de WinMerge (le lancement seul, puis le parcours).
+- L'appelant de StretchDIBits est `MFC71U.DLL` (`0x7c25e247`, base `0x7c250000`), qui charge le bitmap d'une barre
+  d'outils (304×15 pour la destination) : une fois pour la barre du cadre principal (la barre 100,
+  `IDR_MAINFRAME`, appelé en `0x44694c` de WinMergeU.exe), puis une fois par menu
+  (`BCMenu::LoadToolbar(IDR_MAINFRAME)` de `CMainFrame::NewMenu`, appelé en `0x408cc7`).
+- Ce bitmap est la ressource 100 de WinMergeU.exe : en `0x00609228` (RVA `0x209228`, dans `.rsrc` ; l'image va de
+  `0x00400000` à `0x0063f000`), 304×15, **24 bits**, `BI_RGB`, `biClrUsed` 0. Ses bits sont donc en `0x00609250`,
+  juste après l'en-tête de 40 octets. La recherche de la ressource (`ntdll`, Mm) rend la bonne adresse :
+  `0x00609228` est sur la pile de la faute.
+- Le pointeur que MFC71U passe a `0x04000000` de plus, soit 4 × 2^24 : une table de 2^24 couleurs, qu'un DIB de
+  24 bits n'a pas. Ce décalage ne dépend que de l'en-tête du fichier. Rien n'est projeté de `0x01720000` à
+  `0x10000000` dans le processus, et rien n'y a jamais été projeté ni alloué.
+- Le décalage ne dépend que de l'en-tête du fichier et de la base de l'image (sa base préférée) : sous XP, MFC71U
+  passerait la même adresse, que la lecture n'atteindrait pas davantage, sauf si quelque chose y était projeté par
+  hasard. Dans la barre d'outils, l'effet ne se voit pas : WinMerge remplace ensuite ses images par ses propres
+  listes d'images (`LoadToolbarImages` de son `MainFrm.cpp`), et une capture de l'écran montre ses icônes.
+
+Rien à corriger dans Mino, et rien n'y est contourné.
+
+**Pas encore**, vus dans son journal sans arrêter le parcours : ses menus (des `BCMenu`, dessinés par leur
+propriétaire) s'ouvrent vides. Alt+M montre une petite fenêtre sans items, et le journal dit à ce moment
+NtGdiGetDCforBitmap (sans handler, appelé de `gdi32` avec un bitmap), « GetObject of a brush, a pen, a region or a
+DC: not yet », puis une assertion de `user32` (`user_x.h`, ligne 20 : `Ptr != NULL`) et « Outside Access and
+Denied! » (`class.c:1145`) ; ce défaut reste à diagnostiquer. Et aussi : NtGdiGetTransform (« NtGdiGetTransform
+failed! » de GetOutlineTextMetricsW), NtUserQueryInputContext, NtUserCallOneParam 0x31, la classe 0x26 de
+NtUserSystemParametersInfo ; la DLL de langue cherchée sous un nom illisible (`C:\APPS\ǽ`).
 
 ### La suite
 
