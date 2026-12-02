@@ -1,5 +1,20 @@
 # Notes de passation
 
+- **WinMerge : la copie depuis `0x04609250` vient de MFC 7.1, pas de Mino** (`claude/winmerge-unmapped`, sur main,
+  M7, [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02) ; tâche de
+  diagnostic demandée le 2026-12-02 par la session du parcours de WinMerge). Une trace temporaire (VAD et pile de
+  WinMergeU.exe à la faute, ses vues et allocations), jamais commitée, et les ressources du WinMergeU.exe installé
+  (lu sur le disque du run) le montrent. Les dix fautes du `memcpy` de `ntdll` sont les échecs de StretchDIBits de
+  `gdi32` (`0x7c37939f`), qui copie les bits sous SEH. `MFC71U.DLL` (`0x7c25e247`) charge le bitmap de la barre
+  d'outils, la ressource 100 (304×15, 24 bits, sans table de couleurs, en `0x00609228`), pour la barre du cadre
+  principal et pour chaque `BCMenu`. Il passe ses bits avec `0x04000000` de trop : une table de 2^24 couleurs. La
+  ressource est trouvée à la bonne adresse, rien n'est projeté là, et le décalage ne dépend que du fichier. Pas
+  d'effet visible : WinMerge remplace les images de sa barre par ses propres listes d'images, dont les icônes
+  s'affichent. Rien à corriger dans Mino ; docs seules. Vu en passant, non diagnostiqué : les menus de WinMerge
+  (`BCMenu`, dessinés par leur propriétaire) s'ouvrent vides (NtGdiGetDCforBitmap sans handler, GetObject d'un
+  pinceau, d'un stylo, d'une région ou d'un DC pas encore, puis une assertion de `user32`, `user_x.h:20`).
+  **Suite** : ces menus vides, ou le parcours de SumatraPDF ou de Dev-C++.
+
 - **Le parcours de WinMerge : le septième du M7** (`claude/winmerge-route2`, sur main, M7,
   [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02) ; demandé le 2026-12-02 :
   « WinMerge route »). Par ses fenêtres, au clavier de QEMU : ses deux fichiers sur sa ligne de commande, la
@@ -19,10 +34,9 @@
   démarrage (219 runs passent) sauf `installer-finish` (« copy failed: c0000185 », AMD et Intel) et
   `app-npp-interactive` (pixel (0, 0)), qui échouent de même sur main `28e633fd` ; `ntfs-readonly` sauté (pas de
   `mkntfs`). Le disque D: de l'hôte, plein à mi-suite, donnait aussi des c0000185 et un STOP 0x1E aux scénarios
-  d'installation : relancés après nettoyage, ils passent. **Pas encore** : la copie de 0x3570 octets depuis `0x04609250`, non projeté (dix fautes
-  dans un run, `memcpy` de `ntdll`, et StretchDIBits qui ne lit pas ces bits) : d'où vient l'adresse est à trouver
-  (tâche de diagnostic) ; NtGdiGetTransform, NtUserQueryInputContext, NtUserCallOneParam 0x31,
-  SystemParametersInfo 0x26 ; le nom illisible de sa DLL de langue. **Suite** : le parcours de SumatraPDF (ouvrir
+  d'installation : relancés après nettoyage, ils passent. La copie de 0x3570 octets depuis `0x04609250`, non
+  projeté, est diagnostiquée depuis (l'entrée ci-dessus : MFC 7.1). **Pas encore** : NtGdiGetTransform,
+  NtUserQueryInputContext, NtUserCallOneParam 0x31, SystemParametersInfo 0x26 ; le nom illisible de sa DLL de langue. **Suite** : le parcours de SumatraPDF (ouvrir
   un PDF fourni, page suivante, zoom) ou de Dev-C++ (ouvrir un projet, le compiler, lancer le programme).
 
 - **Le parcours d'AbiWord : le sixième du M7** (`claude/abiword-route`, sur main, M7,
