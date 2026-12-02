@@ -33,7 +33,11 @@
 #   of red in its table; GetObject; GetDIBits of 4 bits: its table, or the
 #   VGA one, silver before gray); CreateDIBitmap keeping the alpha;
 #   GdiAlphaBlend with each pixel's alpha (0x40 premultiplied over 0xC8 at
-#   0x80: 0xA3).
+#   0x80: 0xA3);
+# - CreateCompatibleBitmap of a memory DC: gdi32 makes a DIB section in a DC
+#   holding one (DC_DIBSECTION in its attributes), and asks the kernel in a
+#   DC holding a bitmap of the kernel (CreateBitmap), which is not a DIB
+#   section (it was: gdi32 gave NULL, and WinMerge crashed painting).
 features = test-smss
 requires = userland, native
 initial-command = BITMAP1.EXE
@@ -69,6 +73,7 @@ expect = [bitmap] a DIB section of 4 bits: 4 bits, 16 colours; painted near red:
 expect = [bitmap] the default table of 4 bits: c0c0c0 808080 ff0000
 expect = [bitmap] CreateDIBitmap of 32 bits: a bitmap, read back 80402010
 expect = [bitmap] GdiAlphaBlend: 1, 80a3a3a3 00c8c8c8
+expect = [bitmap] CreateCompatibleBitmap in a DC holding a bitmap: a bitmap 24, 6x2, 32 bits; holding a DIB section: a bitmap 84, 6x2, 32 bits
 expect = [bitmap] done
 forbid = *** STOP:
 forbid = sys: NtGdiCreateCompatibleDC (0x101e) is not implemented
