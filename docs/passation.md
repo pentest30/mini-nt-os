@@ -1,5 +1,31 @@
 # Notes de passation
 
+- **Les menus de WinMerge montrent leurs items : WM_MEASUREITEM et WM_DRAWITEM** (`claude/distracted-mclean-64339c`,
+  M7, [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02),
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-49--les-items-de-menu-dessinés-par-leur-propriétaire-wm_measureitem-wm_drawitem)
+  ; tâche demandée le 2026-12-02 par la session du parcours de WinMerge : « ses menus s'ouvrent vides »). Mesuré avant
+  de corriger, par une trace temporaire de la mise en page (jamais commitée) et un scénario temporaire (Alt+M après la
+  comparaison, capture de l'écran) : les items des `BCMenu` sont MFT_OWNERDRAW, sans texte, et win32k ne demandait ni
+  leur taille ni leur dessin (le menu Merge : 29 × 36, vide). Les messages journalisés autour ne le causaient pas
+  (voir plus bas). win32k (`menupopup`) envoie maintenant WM_MEASUREITEM (MENU_CalcItemSize : la hauteur de
+  GetDialogBaseUnits proposée, deux caractères de plus en largeur) et WM_DRAWITEM (MENU_DrawMenuItem : un DC de la
+  zone cliente avec la police et les couleurs du menu, l'état en ODS_*, `hwndItem` le menu ; la flèche d'un sous-menu
+  dessinée ensuite par le noyau) à la propriétaire du menu, retenue avec sa fenêtre #32768 ; `abi::user`
+  (MEASUREITEMSTRUCT, DRAWITEMSTRUCT, ODT, ODA, ODS) ; la police des menus créée au démarrage
+  (`gdi::fontobj::init_menu_font`, `menu_font`) et `dialog_base_height`. Scénario `owner-draw-menu`
+  (`tests/native/odmenu1.c`, AMD et Intel) ; mutations : sans WM_MEASUREITEM, menu de 12 × 48, et sans WM_DRAWITEM,
+  rien de peint : il échoue. Quatre tests hôte. Le menu Merge de WinMerge s'ouvre à 266 × 221 avec ses quinze items,
+  leurs icônes, leurs textes et leurs raccourcis ; le parcours d'`app-winmerge` choisit sa différence par lui (Alt+M,
+  Entrée : Next Difference) au lieu d'Alt+↓. Vérifié : lint, 1 355 tests hôte, `owner-draw-menu` (AMD, Intel),
+  `app-winmerge` (AMD, 116 s), et `menu`, `window-menu`, `next-menu`, `close-button`, `keyboard-move`, `hooks`,
+  `destroy`, `text`, `gui`, `notepad`, `notepad-clipboard`, `foreground-minimized` (AMD, Intel) ; pas la suite de
+  démarrage entière. **Pas encore** : à Alt+M, l'assertion de `user32` (`user_x.h:20`, IntGetProp) et « Outside Access
+  and Denied! » (`class.c:1145`, GetWindowLongPtr) ; hypothèse : le crochet WH_CBT de MFC voit la fenêtre #32768 avant
+  que son `WND` soit écrit dans le tas du bureau (`window::create_window` ne l'écrit qu'à sa première mise à jour, et
+  le #32768 n'a ni nom ni menu de classe). Aussi : les items dessinés par leur propriétaire dans une barre de menus,
+  ODA_SELECT (tout le menu est repeint) ; NtGdiGetDCforBitmap et GetObject d'un pinceau, vus à la comparaison.
+  **Suite** : le diagnostic de cette assertion, ou le parcours de SumatraPDF ou de Dev-C++.
+
 - **WinMerge : la copie depuis `0x04609250` vient de MFC 7.1, pas de Mino** (`claude/winmerge-unmapped`, sur main,
   M7, [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02) ; tâche de
   diagnostic demandée le 2026-12-02 par la session du parcours de WinMerge). Une trace temporaire (VAD et pile de

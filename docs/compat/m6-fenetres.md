@@ -2367,3 +2367,40 @@ de l'ordre Z (journalisé une fois). SPI_SETMINIMIZEDMETRICS n'écrit pas le reg
 Vu en route, pas fait : déplacer une fenêtre d'OpenOffice laisse des traînées (ses anciennes positions repeintes par
 elle), celles d'`explorer` non : OpenOffice peint par le DC propre de ses fenêtres (CS_OWNDC), que Mino remplace par
 un DC du cache (« the DC of a window or of its class (a cache DC instead): not yet »).
+
+## Étape 49 : les items de menu dessinés par leur propriétaire (WM_MEASUREITEM, WM_DRAWITEM)
+
+Vu dans le parcours de WinMerge 2.12.4 (le 2026-12-02, M7) : ses menus (des `BCMenu`) s'ouvraient vides, Alt+M
+montrant une fenêtre de 29 × 36 pixels sans rien dedans. Mesuré par une trace temporaire de la mise en page (jamais
+commitée) : les quinze items du menu Merge (dont quatre séparateurs) sont MFT_OWNERDRAW, sans texte, avec leur
+identifiant et leur donnée (`itemData`) ; Mino ne demandait pas leur taille (0 pixel de haut) et ne les faisait pas
+dessiner.
+
+| Partie | Ce que fait Mino |
+|---|---|
+| La taille (MENU_CalcItemSize ; `menupopup::layout`, `menupopup::measure_item`) | WM_MEASUREITEM envoyé à la propriétaire du menu (`spwndNotify` : la fenêtre du suivi, retenue avec la fenêtre #32768 par `menupopup::register`), avec un MEASUREITEMSTRUCT (`abi::user::MeasureItemStruct32`) : ODT_MENU, l'identifiant et la donnée de l'item, la hauteur proposée celle de GetDialogBaseUnits (le `tmHeight` de SYSTEM_FONT, `gdi::fontobj::dialog_base_height`) ; l'item a la largeur rendue plus deux caractères de la police des menus (`MenuCharSize`), et la hauteur rendue ; un séparateur dessiné par son propriétaire aussi |
+| Le dessin (MENU_DrawMenuItem ; `menupopup::draw_item_struct`, `draw_owner_items`) | après le fond, un DC de la zone cliente de la fenêtre du menu (DCX_USESTYLE) avec la police des menus (`ghMenuFont` : `gdi::fontobj::menu_font`, créée au démarrage d'après `lfMenuFont`) et les couleurs de l'item (COLOR_MENUTEXT sur COLOR_MENU ; surligné, COLOR_HIGHLIGHTTEXT sur COLOR_HIGHLIGHT ; grisé, COLOR_GRAYTEXT) ; WM_DRAWITEM à la propriétaire, avec un DRAWITEMSTRUCT (`abi::user::DrawItemStruct32`) : ODT_MENU, ODA_DRAWENTIRE, l'état en ODS_* (SELECTED, CHECKED, GRAYED avec DISABLED, DISABLED, DEFAULT, NOACCEL sans MNF_UNDERLINE, INACTIVE), `hwndItem` le menu, le rectangle de l'item dans la zone cliente |
+| La flèche d'un sous-menu (`menupopup::owner_arrow_ops`) | dessinée par le noyau après WM_DRAWITEM, dans la place d'une coche à droite de l'item, dans la couleur de son texte |
+
+Le scénario `owner-draw-menu` (`tests/native/odmenu1.c`, AMD et Intel) : un menu de trois items que dessine W
+(rouge ; vert, avec un sous-menu ; bleu, grisé), ouvert par TrackPopupMenuEx. WM_MEASUREITEM arrive trois fois avec
+ce que W attend (ODT_MENU, les identifiants, la hauteur de GetDialogBaseUnits proposée) ; le menu fait 80 pixels et
+deux caractères de large, 3 × 24 de haut, chaque item sur sa bande. WM_DRAWITEM arrive trois fois (états, couleurs
+et police des menus dans le DC) ; les couleurs de W sont à l'écran, avec la flèche de Vert par-dessus. ↓ surligne
+Rouge (ODS_SELECTED, les couleurs du surlignage, jaune à l'écran), et Entrée rend 0x101. Vérifié par mutation : sans
+WM_MEASUREITEM, le menu fait 12 × 48 et le scénario échoue ; sans WM_DRAWITEM, rien n'est peint et il s'arrête.
+Tests hôte : la taille que donne le propriétaire, le MEASUREITEMSTRUCT, le DRAWITEMSTRUCT et ses états, la flèche
+seule dessinée par le noyau. Dans WinMerge, le menu Merge montre ses items, avec leurs icônes, leurs textes et leurs
+raccourcis (266 × 221 pixels), et le parcours de WinMerge choisit sa différence par lui (Alt+M, Entrée).
+
+Écarts avec ReactOS : un changement de sélection repeint tout le menu, et chaque item dessiné par son propriétaire
+reçoit ODA_DRAWENTIRE (MENU_SelectItem n'envoie ODA_SELECT qu'aux deux items qui changent). Pas encore : les items
+dessinés par leur propriétaire dans une barre de menus (`menubar`).
+
+Vu en route, pas fait : à Alt+M, avant la mise en page, `user32` journalise une assertion (`user_x.h`, ligne 20 :
+`Ptr != NULL`, dans SharedPtrToUser, sur la liste des propriétés que parcourt IntGetProp) puis « Outside Access and
+Denied! » (`class.c:1145` : GetWindowLongPtr de GWLP_WNDPROC refusé par TestWindowProcess). Hypothèse, à vérifier :
+le crochet WH_CBT de l'application voit la fenêtre #32768 (HCBT_CREATEWND) avant que son `WND` soit écrit dans le
+tas du bureau. `window::create_window` ne l'écrit qu'à sa première mise à jour (son nom, son menu de classe, puis sa
+place après le crochet), et le #32768 n'a ni nom ni menu de classe : `user32` lirait des zéros (`PropListHead.Flink`
+et `head.pti` nuls). Une tâche de diagnostic.
