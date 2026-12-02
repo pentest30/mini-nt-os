@@ -49,11 +49,12 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use abi::file::DirectoryEntry;
 use abi::file::{
-    FileAttributeTagInformation, FileBasicInformation, FileNetworkOpenInformation, FileStandardInformation,
-    FILE_ALL_ACCESS, FILE_APPEND_DATA, FILE_ATTRIBUTE_READONLY, FILE_CREATE, FILE_DELETE_ON_CLOSE, FILE_DIRECTORY_FILE,
-    FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_MAXIMUM_DISPOSITION, FILE_NON_DIRECTORY_FILE,
-    FILE_OPEN, FILE_OPENED, FILE_OPEN_IF, FILE_OVERWRITE, FILE_OVERWRITE_IF, FILE_OVERWRITTEN, FILE_SUPERSEDE,
-    FILE_SUPERSEDED, FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT, FILE_WRITE_DATA,
+    FileAttributeTagInformation, FileBasicInformation, FileInternalInformation, FileNetworkOpenInformation,
+    FileStandardInformation, FILE_ALL_ACCESS, FILE_APPEND_DATA, FILE_ATTRIBUTE_READONLY, FILE_CREATE,
+    FILE_DELETE_ON_CLOSE, FILE_DIRECTORY_FILE, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+    FILE_MAXIMUM_DISPOSITION, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPENED, FILE_OPEN_IF, FILE_OVERWRITE,
+    FILE_OVERWRITE_IF, FILE_OVERWRITTEN, FILE_SUPERSEDE, FILE_SUPERSEDED, FILE_SYNCHRONOUS_IO_ALERT,
+    FILE_SYNCHRONOUS_IO_NONALERT, FILE_WRITE_DATA,
 };
 use abi::ntstatus::{
     NtStatus, STATUS_ACCESS_DENIED, STATUS_BUFFER_OVERFLOW, STATUS_CANNOT_DELETE, STATUS_DELETE_PENDING,
@@ -308,6 +309,17 @@ impl File {
             delete_pending: u8::from(self.volume.delete_pending(&self.opened)),
             directory: u8::from(node.directory),
         })
+    }
+
+    /// FILE_INTERNAL_INFORMATION : son numéro sur son volume
+    /// ([`Node::index_number`]), que GetFileInformationByHandle demande (le
+    /// `fstat` des runtimes C passe par lui).
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
+    pub fn internal_information(&self) -> Result<FileInternalInformation, NtStatus> {
+        let node = self.node()?;
+        Ok(FileInternalInformation { index_number: node.index_number(self.volume.cluster_bytes()) })
     }
 
     /// Il va recevoir un handle (NtCreateFile, NtOpenFile), ouvert avec les

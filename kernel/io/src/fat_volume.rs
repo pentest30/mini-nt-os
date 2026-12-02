@@ -135,6 +135,18 @@ impl Node {
         }
     }
 
+    /// Son numéro sur le volume (FileInternalInformation, le `nFileIndex` de
+    /// GetFileInformationByHandle) : sur FAT, comme vfatfs, son premier
+    /// cluster fois la taille `cluster_bytes` d'un cluster (0 pour un
+    /// fichier vide, qui n'en a pas) ; sur NTFS, comme le pilote de ReactOS,
+    /// son enregistrement de la MFT.
+    pub fn index_number(&self, cluster_bytes: u32) -> u64 {
+        match self.reference {
+            Some(reference) => reference.record,
+            None => u64::from(self.first_cluster) * u64::from(cluster_bytes),
+        }
+    }
+
     /// Ce que dit `entry`, dont l'entrée est en `at` (`None` : une description seule,
     /// qui ne relit rien).
     fn from_entry(entry: &DirEntry, at: Option<EntryRef>) -> Self {

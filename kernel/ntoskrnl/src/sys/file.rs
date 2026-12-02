@@ -35,10 +35,11 @@
 //! faites), le renommage.
 
 use abi::file::{
-    directory_entry_layout, FileAttributeTagInformation, FILE_ALLOCATION_INFORMATION, FILE_APPEND_DATA,
-    FILE_ATTRIBUTE_TAG_INFORMATION, FILE_CREATED, FILE_DELETE_ON_CLOSE, FILE_DISPOSITION_INFORMATION,
+    directory_entry_layout, FileAttributeTagInformation, FileInternalInformation, FILE_ALLOCATION_INFORMATION,
+    FILE_APPEND_DATA, FILE_ATTRIBUTE_TAG_INFORMATION, FILE_CREATED, FILE_DELETE_ON_CLOSE, FILE_DISPOSITION_INFORMATION,
     FILE_END_OF_FILE_INFORMATION, FILE_ID_BOTH_DIRECTORY_INFORMATION, FILE_ID_FULL_DIRECTORY_INFORMATION,
-    FILE_LIST_DIRECTORY, FILE_READ_DATA, FILE_USE_FILE_POINTER_POSITION, FILE_WRITE_DATA, FILE_WRITE_TO_END_OF_FILE,
+    FILE_INTERNAL_INFORMATION, FILE_LIST_DIRECTORY, FILE_READ_DATA, FILE_USE_FILE_POINTER_POSITION, FILE_WRITE_DATA,
+    FILE_WRITE_TO_END_OF_FILE,
 };
 use abi::file::{
     FileBasicInformation, FileEaInformation, FileFsAttributeInformation, FileFsDeviceInformation,
@@ -235,12 +236,15 @@ pub(super) fn nt_query_full_attributes_file(arguments: &[u32]) -> NtStatus {
 
 /// NtQueryInformationFile(FileHandle, IoStatusBlock, FileInformation,
 /// Length, FileInformationClass) : FileBasic (`FILE_READ_ATTRIBUTES`),
-/// FileStandard, FileEa (0 : ni la FAT ni NPFS n'ont d'attributs étendus),
+/// FileStandard, FileInternal (le numéro du fichier sur son volume, que
+/// GetFileInformationByHandle demande : `io_manager::File::internal_information`),
+/// FileEa (0 : ni la FAT ni NPFS n'ont d'attributs étendus),
 /// FileName (le chemin depuis la racine du volume),
 /// FilePosition, FileNetworkOpenInformation ou FileAttributeTagInformation
 /// (`FILE_READ_ATTRIBUTES` ; l'étiquette 0, sans point d'analyse) ;
-/// sur un tube, FileName (`\nom`), FilePipe et FilePipeLocalInformation
-/// (`FILE_READ_ATTRIBUTES`, [`super::pipe::query_information`]).
+/// sur un tube, FileName (`\nom`), FileInternal (0, comme NPFS de ReactOS),
+/// FilePipe et FilePipeLocalInformation (`FILE_READ_ATTRIBUTES`,
+/// [`super::pipe::query_information`]).
 /// `STATUS_INFO_LENGTH_MISMATCH` sous la taille de la classe ; un nom
 /// coupé : `STATUS_BUFFER_OVERFLOW`, sa longueur entière dans
 /// `FileNameLength`.
@@ -277,6 +281,7 @@ fn query_information_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
     let (size, access) = match class {
         FILE_BASIC_INFORMATION => (size_of::<FileBasicInformation>(), FILE_READ_ATTRIBUTES),
         FILE_STANDARD_INFORMATION => (size_of::<FileStandardInformation>(), 0),
+        FILE_INTERNAL_INFORMATION => (size_of::<FileInternalInformation>(), 0),
         FILE_EA_INFORMATION => (size_of::<FileEaInformation>(), 0),
         FILE_NAME_INFORMATION => (size_of::<FileNameInformation>(), 0),
         FILE_POSITION_INFORMATION => (size_of::<FilePositionInformation>(), 0),
@@ -306,6 +311,10 @@ fn query_information_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
                 let encoded = FileNameInformation::encode(&name, &mut out);
                 variable(&out, encoded)
             }
+            // NPFS names no pipe by a number: 0 (NpQueryInternalInfo).
+            FILE_INTERNAL_INFORMATION => {
+                (FileInternalInformation { index_number: 0 }.to_bytes().into(), STATUS_SUCCESS)
+            }
             _ => (super::pipe::query_information(&pipe, class)?, STATUS_SUCCESS),
         };
         return give_information(&information, status, iosb, buffer);
@@ -318,6 +327,7 @@ fn query_information_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
     let (information, status): (Vec<u8>, NtStatus) = match class {
         FILE_BASIC_INFORMATION => (file.basic_information()?.to_bytes().into(), STATUS_SUCCESS),
         FILE_STANDARD_INFORMATION => (file.standard_information()?.to_bytes().into(), STATUS_SUCCESS),
+        FILE_INTERNAL_INFORMATION => (file.internal_information()?.to_bytes().into(), STATUS_SUCCESS),
         FILE_NAME_INFORMATION => {
             let name: Vec<u16> = file.path().encode_utf16().collect();
             let mut out = alloc::vec![0u8; (length as usize).min(VARIABLE_INFORMATION)];

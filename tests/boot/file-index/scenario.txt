@@ -1,0 +1,26 @@
+# GetFileInformationByHandle on the FAT system volume (tests/native/finfo1.c,
+# MinGW, linked to ReactOS's kernel32): FINFO1.EXE takes the place of
+# winlogon.exe. kernel32 asks a file's basic, internal, volume and standard
+# information; FileInternalInformation (class 6, the file's index on its
+# volume: as vfatfs, its first cluster times the size of a cluster) was not
+# implemented, so GetFileInformationByHandle failed, and with it the C
+# runtime's fstat: WinMerge's compare stopped on "An error occurred while
+# comparing the files" (app-winmerge). A named pipe gives 0, as ReactOS's
+# NPFS. STATUS_INFO_LENGTH_MISMATCH is c0000004.
+features = test-smss
+requires = userland, native
+initial-command = FINFO1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [finfo] started
+expect = [finfo] step 1: size 12, links 1, serial of the volume, index a multiple of the cluster
+expect = [finfo] step 2: opened again, the same index
+expect = [finfo] step 3: another file, another index
+expect = [finfo] step 4: a directory seen, index a multiple of the cluster
+expect = [finfo] step 5: 7 bytes c0000004, 8 bytes 00000000 (8 written), the same index
+expect = [finfo] step 6: a pipe 00000000, index 0
+expect = [finfo] done
+
+forbid = *** STOP:
+forbid = [finfo] FAIL
