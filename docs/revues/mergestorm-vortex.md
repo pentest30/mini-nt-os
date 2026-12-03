@@ -43,9 +43,10 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [177](https://github.com/pentest30/mini-nt-os/pull/177) | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
 | **Total** | **101** | **57** | **11** | **4** | **4** | **25** | **6** |
 
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164 et 173 à 178 ; sur les PR 173,
-175 et 178, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR
-160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section.
+Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178 et 206 ; sur les PR
+173, 175, 178 et 206, Vortex n'avait rien à corriger et Codex aucune remarque. Pour la PR 206 (`743cff8`, le
+2026-12-03), la relecture n'a pas trouvé de défaut manqué non plus. Les remarques de Vortex sur la PR 160 à
+`f623515` et `dd65dcd` ne sont pas encore dans sa section.
 
 Ce qui ressort :
 
