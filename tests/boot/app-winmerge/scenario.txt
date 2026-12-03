@@ -51,4 +51,9 @@ forbid = [appbench] installer still running after
 forbid = [appbench] program ended by itself
 forbid = [appbench] program still running 15 s after WM_CLOSE
 forbid = route file: the line that differs
+# Its WH_CBT hook (MFC) reads the WND of the menu's #32768 window: written
+# after the hook, it was zeroed, and user32 said both (scenario
+# cbt-hook-wnd).
+forbid = Assertion failed
+forbid = Outside Access and Denied!
 forbid = *** STOP:

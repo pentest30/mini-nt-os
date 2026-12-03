@@ -120,6 +120,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["prio1.c"], "PRIO1.EXE", Toolchain::MinGwWin32),
     (&["uilang1.c"], "UILANG1.EXE", Toolchain::MinGwWin32),
     (&["cbt1.c"], "CBT1.EXE", Toolchain::MinGwWin32),
+    (&["cbtwnd1.c"], "CBTWND1.EXE", Toolchain::MinGwWin32),
     (&["bmp24.c"], "BMP24.EXE", Toolchain::MinGwWin32),
     (&["poly1.c"], "POLY1.EXE", Toolchain::MinGwWin32),
     (&["shellhk1.c"], "SHELLHK1.EXE", Toolchain::MinGwWin32),

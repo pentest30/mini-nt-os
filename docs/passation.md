@@ -1,5 +1,26 @@
 # Notes de passation
 
+- **Le `WND` écrit avant le crochet WH_CBT : plus d'assertion de `user32` à l'ouverture d'un menu de WinMerge**
+  (`claude/cbt-wnd-early`, sur `claude/distracted-mclean-64339c` (PR 203), M7,
+  [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02),
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-49--les-items-de-menu-dessinés-par-leur-propriétaire-wm_measureitem-wm_drawitem)
+  ; tâche de diagnostic demandée le 2026-12-02 par la session des menus de WinMerge). Mesuré avant de corriger par
+  une trace temporaire (jamais commitée) du `WND` lu dans le tas du bureau à chaque appel de WH_CBT : « Assertion
+  failed: Ptr != NULL » (`user_x.h:20`) et « Outside Access and Denied! » (`class.c:1145`) paraissent pendant le
+  crochet HCBT_CREATEWND de WinMerge pour la fenêtre #32768 du menu, dont le `WND` était à zéro (handle,
+  `head.pti`, `pcls`, `PropListHead`). `window::create_window` n'écrivait le `WND` qu'à la première mise à jour (le
+  nom, le menu de la classe, la place après le crochet) : toute fenêtre sans nom arrivait au crochet à zéro (325
+  appels dans le parcours, presque tous ainsi). La ligne 20 est DesktopPtrToUser du `pcls` nul (GetClassLong…), pas
+  IntGetProp (qui s'arrêterait à la ligne 6) comme le supposait la note d'avant. Le `WND` est maintenant écrit dès
+  que la fenêtre est dans la table des handles, comme `create_desktop_window` le faisait déjà. Scénario
+  `cbt-hook-wnd` (`tests/native/cbtwnd1.c`, AMD et Intel : GetWindowLong du style et de la procédure,
+  GetClassLong(GCW_ATOM), GetWindowThreadProcessId et GetProp dans le crochet, pour une fenêtre sans nom puis le
+  #32768 de TrackPopupMenuEx) ; sans la correction, tout y est nul et `user32` dit les deux messages : il échoue.
+  `app-winmerge` interdit maintenant les deux messages. Vérifié : lint, 1 355 tests hôte, `cbt-hook-wnd` (AMD et
+  Intel ; AMD sans la correction : il échoue), `cbt-hook`, `hooks`, `menu`, `owner-draw-menu`, `window-menu`,
+  `next-menu` (AMD et Intel), `app-winmerge` (AMD, sans aucun des deux messages) ; pas la suite de démarrage
+  entière. **Suite** : le parcours de SumatraPDF ou de Dev-C++.
+
 - **Les menus de WinMerge montrent leurs items : WM_MEASUREITEM et WM_DRAWITEM** (`claude/distracted-mclean-64339c`,
   M7, [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02),
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-49--les-items-de-menu-dessinés-par-leur-propriétaire-wm_measureitem-wm_drawitem)

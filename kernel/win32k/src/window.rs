@@ -2176,7 +2176,12 @@ pub fn create_window(mut params: CreateParams) -> Result<Arc<Window>, Option<u32
     });
     WINDOWS.lock().insert(handle, Arc::downgrade(&window));
     thread.windows.lock().push(window.clone());
-    if !params.name.is_empty() && set_text(&window, &params.name).is_err() {
+    // The WND in the desktop heap, written now as IntCreateWindow fills it:
+    // user32 reads it itself (GetWindowLong, GetClassLong, GetProp) from the
+    // first hook on. Written only at the first change (the name, the class
+    // menu, the rectangle), a window without a name reached the WH_CBT hook
+    // zeroed: no thread, class or property list for user32.
+    if write(&window).is_err() || (!params.name.is_empty() && set_text(&window, &params.name).is_err()) {
         drop((thread, desktop, process_info));
         return Err(failed_creation(&window, Some(ERROR_NOT_ENOUGH_MEMORY)));
     }
