@@ -41,11 +41,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [174](https://github.com/pentest30/mini-nt-os/pull/174) | 3 | 3 | 0 | 0 | 0 | 0 | 0 |
 | [176](https://github.com/pentest30/mini-nt-os/pull/176) | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | [177](https://github.com/pentest30/mini-nt-os/pull/177) | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| **Total** | **101** | **57** | **11** | **4** | **4** | **25** | **6** |
+| [206](https://github.com/pentest30/mini-nt-os/pull/206) | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
+| **Total** | **102** | **57** | **11** | **4** | **4** | **26** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178 et 206 ; sur les PR
-173, 175, 178 et 206, Vortex n'avait rien à corriger et Codex aucune remarque. Pour la PR 206 (`743cff8`, le
-2026-12-03), la relecture n'a pas trouvé de défaut manqué non plus. Les remarques de Vortex sur la PR 160 à
+173, 175 et 178, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
 `f623515` et `dd65dcd` ne sont pas encore dans sa section.
 
 Ce qui ressort :
@@ -411,5 +411,17 @@ Commit relu par Vortex : `d7a32a0`. Évalué le 2026-11-23. Une remarque ; Codex
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `kernel/win32k/src/dce.rs:253` | La région d'un DC `DCX_PARENTCLIP` est celle du parent entier, pas coupée au rectangle de la fenêtre, alors que le DC est à l'origine de la fenêtre : ce qu'on y peint (WM_ERASEBKGND d'un pinceau non nul, du texte) sort de la fenêtre ; la couper à sa zone cliente (ou à la fenêtre avec `DCX_WINDOW`). | Sans suite | C'est ce que fait ReactOS : DceUpdateVisRgn prend `DceGetVisRgn(Parent, …)` et ne le coupe qu'à `hrgnClip` ; DceSetDrawable pose l'origine et `erclWindow`, qui ne coupe rien (CLIPPING_UpdateGCRegion ne le lit pas). Win32 le documente pour `CS_PARENTDC` : l'enfant peut peindre sur son parent. L'exemple ne tient pas : le DC de WM_ERASEBKGND et celui de BeginPaint sont coupés à la région à repeindre de la fenêtre (`DCX_INTERSECTRGN`, `paint::erase_background`, `paint::begin_paint`), et DefWindowProc de `user32` efface la zone cliente, pas la boîte du DC, pour une classe `CS_PARENTDC` (« can't use GetClipBox with a parent DC »). | Aucune. Le test de la région est le scénario `msi-dialog-text`. |
+
+Aucun défaut manqué vérifié.
+
+## PR 206 : `C:\Program Files` fait par `minoinit`, le parcours de SumatraPDF
+
+Commits relus par Vortex : `743cff8` et `4136dae` (rien à corriger), puis `9ad7ccd` (la fusion de main, PR 203).
+Évalué le 2026-12-03. Une remarque, sur du code inchangé depuis `743cff8`, que Vortex avait approuvé deux fois ;
+Codex n'en a posté aucune.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `tests/native/minoinit.c:561` | CreateDirectoryW rend aussi ERROR_ALREADY_EXISTS quand un fichier occupe le chemin ; `make_named_directory` l'accepte comme un répertoire, et `minoinit` redémarre avec un `%ProgramFiles%` inutilisable : vérifier que ce qui existe est un répertoire. | Sans suite | Le fait est vrai, mais c'est ce que fait ReactOS : InitializeProgramFilesDir de `syssetup` (`dll/win32/syssetup/install.c`) n'échoue sur CreateDirectoryW que si `GetLastError() != ERROR_ALREADY_EXISTS`, sans regarder ce qui existe. Aucun chemin de Mino n'y mène non plus : `minoinit` ne tourne qu'au premier démarrage, sur un disque construit par `xtask` (`tools/mkfat`) où rien ne s'appelle `Program Files` ; et si un fichier y était, le scénario `program-files` le dirait (`progdir1` : « FAIL … is not a directory »). | Aucune ; réponse dans le fil. |
 
 Aucun défaut manqué vérifié.
