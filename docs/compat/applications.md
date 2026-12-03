@@ -28,7 +28,7 @@ pour que chaque application teste autre chose. Elles sont rangées de la plus si
 | 5 | SumatraPDF 2.5.2 (2014) | GPL | le sien | rendu de pages, défilement | ouvrir un PDF fourni, page suivante, zoom (fait au clavier, le 2026-12-03 : la page et l'agrandissement relus de ses réglages) |
 | 6 | AbiWord 2.4.1 (2005) | GPL | NSIS | traitement de texte, polices, RTF | taper, mettre en gras, enregistrer en `.rtf`, rouvrir (fait au clavier, le 2026-11-27) |
 | 7 | PeaZip 3.9.1 (2011) | LGPL | Inno Setup | Lazarus et Free Pascal (LCL) | ouvrir une archive, l'extraire (fait le 2026-11-23 : l'archive listée dans son titre, l'extraction par `-ext2folder`) |
-| 8 | Dev-C++ 4.9.9.2 (2005) | GPL | NSIS | Delphi (VCL), processus `gcc` lancés | ouvrir un projet, le compiler, lancer le programme |
+| 8 | Dev-C++ 4.9.9.2 (2005) | GPL | NSIS | Delphi (VCL), processus `gcc` lancés | ouvrir un projet, le compiler, lancer le programme (fait au clavier, le 2026-12-03 : `RUN.TXT` relu, écrit par le programme compilé) |
 | 9 | GIMP 2.6.12 (2011) | GPL | Inno Setup | GTK2, nombreuses DLL, fontconfig | ouvrir une image, appliquer un filtre, exporter en PNG (fait en Script-Fu, le 2026-11-22) |
 | 10 | Apache OpenOffice 4.1.17 (2026) | Apache 2.0 | NSIS, qui déballe son installeur MSI | très grosse application, runtimes de Visual C++ (WinSxS, à mesurer) | Writer : taper, enregistrer en `.odt`, rouvrir |
 
@@ -1179,6 +1179,55 @@ NtNotifyChangeDirectoryFile (sans doute l'observation du répertoire du document
 NtUserSetClassLong (l'index -12, GCL_HCURSOR), NtUserGetDoubleClickTime, NtGdiGetCharSet, NtGdiGetTextCharsetInfo,
 la classe 0x68 de NtUserSystemParametersInfo (SPI_GETWHEELSCROLLLINES), la classe 0x10 de NtQueryInformationThread
 (ThreadIsIoPending).
+
+### Le parcours de Dev-C++, le 2026-12-03
+
+**Le démarrage.** Lancé sans argument, Dev-C++ 4.9.9.2 montre sa boîte « Beta version Notice », puis sa configuration
+du premier démarrage (la langue et le thème, puis la complétion du code, dont il propose de créer le cache en lisant
+les en-têtes de `C:\Dev-Cpp\include`). Dans l'exploration, Entrée à chaque page a choisi Oui aux deux, et le cache
+n'était pas fait au bout de 550 s sous QEMU (TCG) : lenteur ou attente, pas mesuré. Le parcours n'y passe pas :
+`-c C:\APPS` donne à Dev-C++ le répertoire de sa configuration (`devcpp.ini`), que le banc écrit avec ce que Dev-C++
+y écrit lui-même à la fin de cette configuration (`First=0` et sa `Version` dans `[Options]`), et `ShowTipsOnStart=0`.
+C'est un contournement : la création du cache reste à diagnostiquer (voir plus bas). `route.dev`, donné ensuite sur la
+ligne de commande (un programme console en C d'un seul fichier, `route.c`, écrit comme les projets de ses `Examples`),
+s'ouvre en 7 à 15 s : « Dev-C++ 4.9.9.2  -  [ Route ] - route.dev ».
+
+**La compilation : un `.bat` refusé comme une image mal formée.** Ctrl+F9 ouvre la boîte « Compile Progress » et
+lance `make.exe -f Makefile.win all` (le `mingw32-make` de `C:\Dev-Cpp\bin`), dont il lit la sortie par un tube. Sans
+`sh.exe`, `mingw32-make` passe chaque commande du makefile par un fichier de commandes temporaire
+(`%TEMP%\makN.tmp.bat`), qu'il lance par CreateProcess. Mesuré avant de corriger, par une trace temporaire (jamais
+commitée) des sections d'image que refusait NtCreateSection :
+`\DOCUME~1\ADMINI~1\LOCALS~1\Temp\mak4.tmp.bat`, 68 octets qui commencent par « @echo off », refusé avec
+STATUS_INVALID_IMAGE_FORMAT ; `kernel32` disait alors « Failed to create section: c000007b » (`proc.c:3349`) et
+CreateProcess échouait avec ERROR_BAD_EXE_FORMAT : `make` ne construisait rien. CreateProcessW de `kernel32` ne donne
+un `.bat` ou un `.cmd` à « cmd /c » que sur STATUS_INVALID_IMAGE_NOT_MZ. Mm (`ImageLayout::parse_within`) rend
+maintenant ce statut pour un fichier plus court qu'un en-tête DOS (64 octets) ou qui ne commence pas par « MZ », comme
+l'attend l'apitest `NtMapViewOfSection.c` de ReactOS pour la section d'image d'un fichier dont l'en-tête a été écrasé
+(0xDEADBABE) ; un fichier qui commence par « MZ » sans être un PE32 cohérent reste STATUS_INVALID_IMAGE_FORMAT, et
+`KERNEL.BIN` (« ABCD ») des tests du noyau en phase 1 passe à STATUS_INVALID_IMAGE_NOT_MZ. Test hôte
+`a_file_that_is_not_mz_is_an_invalid_image_not_mz` (un fichier de commandes, un fichier vide, une image sans son
+« MZ », 63 octets d'une image puis 64, et la section paginée du fichier de commandes) ; scénario `batch-file`
+(`tests/native/batch1.c`, AMD et Intel) : NtCreateSection(SEC_IMAGE) d'un fichier de commandes et d'un fichier vide
+rend c000012f, d'un fichier « MZ » sans PE c000007b ; CreateProcessW du fichier de commandes : `cmd.exe` l'exécute, il
+écrit son fichier et finit avec 7 ; le fichier « MZ » : erreur 193. Sans la correction, le scénario échoue à la
+deuxième étape, avec l'erreur 193 de Dev-C++.
+
+**Le parcours** (« ouvrir un projet, le compiler, lancer le programme ») passe par la fenêtre de Dev-C++, au clavier de
+QEMU (`steps` d'`apps::Route`). Ctrl+F9 : `make` et gcc 3.4.2 (`cc1`, `as`, `ld`) tournent sous Mino, et
+`route.exe` paraît en 4 à 5 s. La boîte « Compile Progress » reste ouverte, avec son seul bouton « &Close » (un
+contrôle `TButton`, que l'étape `child &Close` trouve) : Entrée la ferme. Ctrl+F10 lance le programme, dans une
+console à lui ; il écrit `C:\APPS\RUN.TXT`, que le banc relit : « Dev-C++ route: built by gcc 3.4.2, 6 * 7 = 42 ».
+Puis WM_CLOSE : Dev-C++ finit avec 0. Le parcours prend 32 s sur AMD, 22 s sur Intel. Le plancher de `app-devcpp` va
+jusque-là, sur AMD et Intel, et interdit « Failed to create section: c000007b ».
+
+**Pas encore.** La création du cache de la complétion du code, à la configuration du premier démarrage, que le
+parcours évite : à mesurer (lenteur de TCG, ou une attente). La fin de Dev-C++ après WM_CLOSE, lors du premier
+lancement du banc (sans `-c`, la boîte « Beta version Notice » et la configuration du premier démarrage à l'écran) :
+il a fini avec 0 dans la plupart des runs de ce parcours (les trois derniers), mais vivait encore 15 s après dans un
+run de l'exploration et dans celui de la note 7 des [dix applications sous
+ReactOS](#les-dix-applications-sous-reactos-0416-le-2026-12-02) ; le plancher ne l'attend donc pas. Vus dans le
+journal du run, sans arrêter le parcours : NtGdiGetTransform (« NtGdiGetTransform failed! » de `gdi32`,
+`font.c:1455`, des dizaines de fois) et NtUserAlterWindowStyle.
 ### Les dix applications sous ReactOS 0.4.16, le 2026-12-02
 
 Pour séparer, dans l'état du banc, ce qui vient de Mino de ce qui vient du mode utilisateur de ReactOS, les dix
@@ -1279,7 +1328,9 @@ parcours de WinMerge).
 7. **Dev-C++.** Les deux systèmes montrent les mêmes fenêtres (la boîte « Beta version Notice », « Dev-C++ first time
    configuration », la fenêtre `TSplashForm` et celle de `TApplication`), et le banc poste WM_CLOSE à chacune. Sous
    ReactOS, le processus finit (code 0). Sous Mino, aucune fenêtre ne reste, mais le processus vit encore 15 s après :
-   une attente ou de la lenteur (TCG), pas mesurée. Écart de Mino.
+   une attente ou de la lenteur (TCG), pas mesurée. Écart de Mino. Le parcours, pas essayé alors sous Mino, y passe
+   depuis ([le parcours de Dev-C++](#le-parcours-de-dev-c-le-2026-12-03) : un `.bat` refusé par Mm) ; la fin après
+   WM_CLOSE reste variable.
 8. **OpenOffice.** L'installeur NSIS, même avec `/S`, lance l'assistant MSI, qui attend Entrée : le banc ne répond
    qu'aux boîtes `#32770`, et l'assistant est une `MsiDialogCloseClass`. Sa fenêtre est celle de `soffice.bin`, un
    enfant de `soffice.exe`, alors que le banc cherche celle du processus qu'il a lancé. Ces deux points sont du banc et

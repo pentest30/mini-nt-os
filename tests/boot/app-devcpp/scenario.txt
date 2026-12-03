@@ -8,19 +8,45 @@ requires = userland, native
 session = APPBENCH.EXE
 boots = 2
 app = devcpp
-cpus = default
+cpus = default, intel
 timeout = 1200
 # What works today, a floor: NSIS makes its plug-ins directory (a
 # temporary file deleted, FileDispositionInformation, then a directory of
 # its name), its files are copied, its questions answered (the default
 # button: DM_GETDEFID, Yes to "for all users"), it ends with 0; the program
-# starts (then stops on EReadError).
+# starts. Its route: route.dev opened (-c C:\APPS: a configuration whose
+# first-time setup is done), compiled by make and gcc 3.4.2 (make runs its
+# commands from a temporary .bat, which kernel32 gives to cmd.exe on
+# STATUS_INVALID_IMAGE_NOT_MZ: Mm gave STATUS_INVALID_IMAGE_FORMAT, and
+# CreateProcess failed with "Failed to create section: c000007b"), run:
+# RUN.TXT, which the program writes, read back.
 expect = [appbench] installer started
 expect = [appbench] installer ended: exit code 0
 expect = [appbench] installed: C:\Dev-Cpp\devcpp.exe
 expect = [appbench] program started
+expect = [appbench] route step: opened
+expect = [appbench] route step: compiling
+expect = [appbench] route step: compiled
+expect = [appbench] route step: compile done
+expect = [appbench] route step: progress closed
+expect = [appbench] route step: ran
+expect = [appbench] route program closed: exit code 0
+expect = [appbench] route: RUN.TXT, 47 bytes
+expect = [appbench]   route file: Dev-C++ route: built by gcc 3.4.2, 6 * 7 = 42
 expect = [appbench] Dev-C++ 4.9.9.2: report done
+
+# The route's keys: Ctrl+F9 compiles; Enter presses the "&Close" of the
+# Compile Progress dialog, which stays once the compile is done; Ctrl+F10
+# runs the program, in a console of its own.
+keys = [appbench] route step: opened => ctrl-f9
+keys = [appbench] route step: compile done => ret
+keys = [appbench] route step: progress closed => ctrl-f10
 forbid = Can't initialize plug-ins directory
 forbid = [appbench] installer still running after
 forbid = [appbench] 8 dialogs answered already
+forbid = [appbench] route still running after
+forbid = [appbench] route did not start
+forbid = [appbench] route program ended by itself
+forbid = [appbench] route program still running 15 s after WM_CLOSE
+forbid = Failed to create section: c000007b
 forbid = *** STOP:
