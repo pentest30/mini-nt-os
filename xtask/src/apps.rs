@@ -188,6 +188,102 @@ const PEAZIP_ROUTE_STEPS: &[&str] = &[
     "close",
 ];
 
+/// Dev-C++'s route, through its window: `route.dev` (a console program in C,
+/// `route.c`) given to its command line after `-c C:\APPS`, the directory of
+/// its configuration, whose `devcpp.ini` says its first-time configuration
+/// is done (no "Beta version Notice", no wizard). Ctrl+F9 compiles in its
+/// "Compile Progress" dialog: `make` and gcc 3.4.2 from `C:\Dev-Cpp\bin`,
+/// `make` running each command from a temporary `.bat`, which CreateProcess
+/// gives to `cmd.exe`. Once `route.exe` is there, Enter presses the
+/// dialog's "&Close"; Ctrl+F10 runs the program, which writes `RUN.TXT`.
+/// The keys are in `tests/boot/app-devcpp/scenario.txt`.
+const DEVCPP_ROUTE_STEPS: &[&str] = &[
+    r"start -c C:\APPS C:\APPS\route.dev",
+    "window [ Route ] => opened",
+    "window Compile Progress => compiling",
+    r"file C:\APPS\route.exe => compiled",
+    "child &Close => compile done",
+    "no-window Compile Progress => progress closed",
+    r"file C:\APPS\RUN.TXT => ran",
+    "close",
+];
+
+/// Dev-C++'s configuration for the route (`-c C:\APPS`): the keys it
+/// writes itself once its first-time configuration is done (`First=0`, its
+/// `Version`), without the tip of the day at startup; the others take
+/// their defaults.
+const DEVCPP_ROUTE_CONFIG: &str = "[Options]
+Version=\"4.9.9.2\"
+First=0
+ShowTipsOnStart=0
+";
+
+/// Dev-C++'s route project: a console program in C of one file, as the
+/// projects of its `Examples` are written.
+const DEVCPP_ROUTE_PROJECT: &str = "[Project]
+FileName=route.dev
+Name=Route
+UnitCount=1
+Type=1
+Ver=1
+ObjFiles=
+Includes=
+Libs=
+PrivateResource=
+ResourceIncludes=
+MakeIncludes=
+Compiler=
+CppCompiler=
+Linker=
+IsCpp=0
+Icon=
+ExeOutput=
+ObjectOutput=
+OverrideOutput=0
+OverrideOutputName=route.exe
+HostApplication=
+Folders=
+CommandLine=
+IncludeVersionInfo=0
+SupportXPThemes=0
+CompilerSet=0
+CompilerSettings=0000000000000000000000
+
+[Unit1]
+FileName=route.c
+CompileCpp=0
+Folder=
+Compile=1
+Link=1
+Priority=1000
+OverrideBuildCmd=0
+BuildCmd=
+";
+
+/// The program the route builds and runs: it writes `RUN.TXT`.
+const DEVCPP_ROUTE_SOURCE: &str = r#"#include <stdio.h>
+
+int main(void)
+{
+    FILE *out = fopen("C:\\APPS\\RUN.TXT", "w");
+    if (!out)
+        return 1;
+    fprintf(out, "Dev-C++ route: built by gcc %d.%d.%d, 6 * 7 = %d\n", __GNUC__, __GNUC_MINOR__,
+            __GNUC_PATCHLEVEL__, 6 * 7);
+    fclose(out);
+    printf("route: RUN.TXT written\n");
+    return 0;
+}
+"#;
+
+fn devcpp_route_files() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("route.dev", DEVCPP_ROUTE_PROJECT.replace('\n', "\r\n").into_bytes()),
+        ("route.c", DEVCPP_ROUTE_SOURCE.replace('\n', "\r\n").into_bytes()),
+        ("devcpp.ini", DEVCPP_ROUTE_CONFIG.replace('\n', "\r\n").into_bytes()),
+    ]
+}
+
 /// The text PeaZip's route archives.
 const PEAZIP_ROUTE_TEXT: &[u8] = b"PeaZip route: an archive opened, then extracted\r\nits second line\r\n";
 
@@ -514,7 +610,13 @@ pub const APPS: [App; 10] = [
         install_seconds: 600,
         program_seconds: 5,
         memory_mb: 256,
-        route: None,
+        route: Some(Route {
+            command: r#""C:\Dev-Cpp\devcpp.exe""#,
+            seconds: 300,
+            files: devcpp_route_files,
+            output: r"C:\APPS\RUN.TXT",
+            steps: DEVCPP_ROUTE_STEPS,
+        }),
     },
     App {
         id: "gimp",
@@ -736,7 +838,7 @@ mod tests {
         assert!(APPS
             .iter()
             .filter(|app| {
-                !["gimp", "7zip", "notepadpp", "keepass", "peazip", "abiword", "winmerge", "sumatrapdf"]
+                !["gimp", "7zip", "notepadpp", "keepass", "peazip", "abiword", "winmerge", "sumatrapdf", "devcpp"]
                     .contains(&app.id)
             })
             .all(|app| app.route.is_none()));
@@ -850,6 +952,29 @@ mod tests {
             "route-output=C:\\Documents and Settings\\Administrator\\Application Data\\SumatraPDF\\\
              SumatraPDF-settings.txt\r\n"
         ));
+    }
+
+    #[test]
+    fn devcpp_builds_a_project_of_one_c_file() {
+        let app = find("devcpp").unwrap();
+        let route = app.route.expect("Dev-C++'s route");
+        let files = (route.files)();
+        assert_eq!(files.iter().map(|(name, _)| *name).collect::<Vec<_>>(), ["route.dev", "route.c", "devcpp.ini"]);
+        let text = |name: &str| String::from_utf8(files.iter().find(|(n, _)| *n == name).unwrap().1.clone()).unwrap();
+        for (name, _) in &files {
+            assert!(!text(name).replace("\r\n", "").contains('\n'), "{name} in CRLF");
+        }
+        // In lower case: gcc compiles a `.C` as C++.
+        let project = text("route.dev");
+        assert!(project.contains("\r\nUnitCount=1\r\n") && project.contains("\r\n[Unit1]\r\nFileName=route.c\r\n"));
+        assert!(project.contains("\r\nIsCpp=0\r\n"), "a program in C");
+        let config = text("devcpp.ini");
+        assert!(config.starts_with("[Options]\r\n") && config.contains("\r\nFirst=0\r\n"), "its first start done");
+        assert!(text("route.c").contains(r#"fopen("C:\\APPS\\RUN.TXT", "w")"#));
+        let probe = probe_commands_for(app, false);
+        assert!(probe.contains("route-step=start -c C:\\APPS C:\\APPS\\route.dev\r\n"), "configuration, project");
+        assert!(probe.contains("route-step=child &Close => compile done\r\n"), "the compile's end");
+        assert!(probe.contains("route-output=C:\\APPS\\RUN.TXT\r\n"));
     }
 
     #[test]

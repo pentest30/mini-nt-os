@@ -1,0 +1,24 @@
+# A batch file started by CreateProcessW (tests/native/batch1.c, MinGW,
+# linked to ReactOS's kernel32): BATCH1.EXE takes the place of winlogon.exe.
+# kernel32 asks an image section of the file it starts; on
+# STATUS_INVALID_IMAGE_NOT_MZ (c000012f) alone, it gives a .bat or a .cmd
+# to "cmd /c". Mm answered STATUS_INVALID_IMAGE_FORMAT (c000007b) for any
+# file that is not a PE32, and CreateProcess failed with
+# ERROR_BAD_EXE_FORMAT (193): mingw32-make, which runs each command of a
+# makefile from a temporary .bat, built nothing (Dev-C++'s compile,
+# app-devcpp). A file that begins with MZ but holds no PE stays
+# STATUS_INVALID_IMAGE_FORMAT, and is not started.
+features = test-smss
+requires = userland, native
+initial-command = BATCH1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [batch] started
+expect = [batch] step 1: a batch file c000012f, an empty file c000012f, MZ without PE c000007b
+expect = [batch] step 2: the batch file ran, exit code 7, wrote "made by a batch"
+expect = [batch] step 3: MZ without PE refused, error 193
+expect = [batch] done
+
+forbid = *** STOP:
+forbid = [batch] FAIL

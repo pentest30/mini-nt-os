@@ -194,6 +194,10 @@ pub const STATUS_INVALID_SECURITY_DESCR: NtStatus = NtStatus(0xC000_0079);
 pub const STATUS_NO_TOKEN: NtStatus = NtStatus(0xC000_007C);
 pub const STATUS_PROCEDURE_NOT_FOUND: NtStatus = NtStatus(0xC000_007A);
 pub const STATUS_INVALID_IMAGE_FORMAT: NtStatus = NtStatus(0xC000_007B);
+/// An image section of a file that is not an MZ executable (too short for
+/// a DOS header, or without its signature): on it, kernel32's
+/// CreateProcess hands a `.bat` or a `.cmd` to `cmd.exe`.
+pub const STATUS_INVALID_IMAGE_NOT_MZ: NtStatus = NtStatus(0xC000_012F);
 pub const STATUS_INTEGER_DIVIDE_BY_ZERO: NtStatus = NtStatus(0xC000_0094);
 pub const STATUS_PRIVILEGED_INSTRUCTION: NtStatus = NtStatus(0xC000_0096);
 pub const STATUS_INSUFFICIENT_RESOURCES: NtStatus = NtStatus(0xC000_009A);

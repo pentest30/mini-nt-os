@@ -1,5 +1,24 @@
 # Notes de passation
 
+- **Le parcours de Dev-C++ : le neuvième du M7** (`claude/devcpp-route`, M7,
+  [`compat/applications.md`](compat/applications.md#le-parcours-de-dev-c-le-2026-12-03) ; la suite que donnait la
+  note du parcours de SumatraPDF). Ctrl+F9 ne construisait rien : `mingw32-make` passe chaque commande par un
+  `%TEMP%\makN.tmp.bat`, et Mm refusait sa section d'image avec STATUS_INVALID_IMAGE_FORMAT, alors que `kernel32` ne
+  donne un `.bat` à « cmd /c » que sur STATUS_INVALID_IMAGE_NOT_MZ (« Failed to create section: c000007b »,
+  ERROR_BAD_EXE_FORMAT ; mesuré par une trace temporaire, jamais commitée, des sections refusées). Mm rend maintenant
+  NOT_MZ pour un fichier plus court qu'un en-tête DOS ou sans « MZ », comme l'attend l'apitest `NtMapViewOfSection`
+  de ReactOS ; un « MZ » sans PE reste INVALID_IMAGE_FORMAT. Test hôte
+  `a_file_that_is_not_mz_is_an_invalid_image_not_mz` et scénario `batch-file` (`tests/native/batch1.c`, AMD et
+  Intel), vérifiés par mutation (sans la correction : le test hôte échoue, le scénario échoue avec l'erreur 193). Le
+  parcours, au clavier de QEMU : `devcpp.exe -c C:\APPS C:\APPS\route.dev` (une configuration où le premier démarrage
+  est fait : ni « Beta version Notice » ni assistant), Ctrl+F9 (gcc 3.4.2 sous Mino, `route.exe`), Entrée sur le
+  « &Close » de « Compile Progress », Ctrl+F10 : le programme écrit `RUN.TXT`, que le banc relit (« built by gcc
+  3.4.2, 6 * 7 = 42 »). Scénario `app-devcpp` : plancher relevé au parcours entier, AMD et Intel. Neuf parcours sur
+  dix ; reste OpenOffice. **Contourné, à diagnostiquer** : la création du cache de la complétion du code par
+  l'assistant du premier démarrage (pas finie en 550 s sous QEMU ; le parcours l'évite par sa configuration). **Pas
+  encore** : la fin de Dev-C++ après WM_CLOSE au premier lancement du banc reste variable (0, ou encore vivant 15 s
+  après) ; NtGdiGetTransform, NtUserAlterWindowStyle. **Suite** : le parcours d'OpenOffice (Writer), ou les messages
+  à pointeur vers un autre processus (WM_GETTEXT).
 - **`app-npp-interactive` vérifie la page de progression au lieu d'un pixel qui ne devait pas passer**
   (`claude/npp-interactive-checks`, M7,
   [`compat/applications.md`](compat/applications.md#la-page-de-progression-des-nsis-le-2026-11-21) ; tâche de

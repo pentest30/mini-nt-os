@@ -81,9 +81,9 @@ use core::any::Any;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use abi::ntstatus::{
-    NtStatus, STATUS_INVALID_IMAGE_FORMAT, STATUS_INVALID_PAGE_PROTECTION, STATUS_INVALID_PARAMETER,
-    STATUS_IN_PAGE_ERROR, STATUS_MAPPED_FILE_SIZE_ZERO, STATUS_NO_MEMORY, STATUS_SECTION_PROTECTION,
-    STATUS_SECTION_TOO_BIG,
+    NtStatus, STATUS_INVALID_IMAGE_FORMAT, STATUS_INVALID_IMAGE_NOT_MZ, STATUS_INVALID_PAGE_PROTECTION,
+    STATUS_INVALID_PARAMETER, STATUS_IN_PAGE_ERROR, STATUS_MAPPED_FILE_SIZE_ZERO, STATUS_NO_MEMORY,
+    STATUS_SECTION_PROTECTION, STATUS_SECTION_TOO_BIG,
 };
 use hal::sync::KSpinLock;
 use ob::{AccessMask, GenericMapping, Object, ObjectType};
@@ -199,10 +199,12 @@ pub struct ImageLayout {
 }
 
 impl ImageLayout {
-    /// Lit la disposition de l'image `file` ; `STATUS_INVALID_IMAGE_FORMAT`
-    /// si ce n'est pas un PE32 i386 cohérent : en-têtes ou données de section
-    /// hors du fichier, sections hors de l'image, pas dans l'ordre ou pas
-    /// alignées sur la page.
+    /// Lit la disposition de l'image `file`. `STATUS_INVALID_IMAGE_NOT_MZ`
+    /// si ce n'est pas un exécutable MZ (trop court pour l'en-tête DOS, ou
+    /// sans sa signature : un fichier de commandes, un texte) ;
+    /// `STATUS_INVALID_IMAGE_FORMAT` si c'est un MZ mais pas un PE32 i386
+    /// cohérent : en-têtes ou données de section hors du fichier, sections
+    /// hors de l'image, pas dans l'ordre ou pas alignées sur la page.
     ///
     /// Les en-têtes sont en lecture seule, jusqu'à la première section ;
     /// chaque section garde sa protection ([`image_protection`]) jusqu'à la
@@ -232,6 +234,13 @@ impl ImageLayout {
     /// doivent tenir dans les `available` premiers octets du fichier.
     fn parse_within(bytes: &[u8], file_size: u64, available: u64) -> Result<Self, NtStatus> {
         let invalid = |_| STATUS_INVALID_IMAGE_FORMAT;
+        // Not an MZ executable: kernel32's CreateProcess runs a .bat or a
+        // .cmd with cmd.exe on this status only (make runs its commands
+        // from a temporary .bat), as the image section of a file whose
+        // header is not MZ gives in ReactOS's apitest NtMapViewOfSection.
+        if bytes.len() < core::mem::size_of::<pe::ImageDosHeader>() || !bytes.starts_with(b"MZ") {
+            return Err(STATUS_INVALID_IMAGE_NOT_MZ);
+        }
         // Pe32 reads its optional header and section table without checking
         // they are there: a short file is refused before.
         headers_end(bytes).ok_or(STATUS_INVALID_IMAGE_FORMAT)?;
@@ -1160,7 +1169,9 @@ mod tests {
 
     #[test]
     fn a_broken_image_is_an_invalid_image_format() {
-        assert_eq!(ImageLayout::new(b"MZ not a PE"), Err(STATUS_INVALID_IMAGE_FORMAT));
+        let mut not_pe = b"MZ not a PE".to_vec();
+        not_pe.resize(0x80, 0);
+        assert_eq!(ImageLayout::new(&not_pe), Err(STATUS_INVALID_IMAGE_FORMAT), "MZ, no PE signature");
         let truncated = image();
         assert_eq!(ImageLayout::new(&truncated[..0x300]), Err(STATUS_INVALID_IMAGE_FORMAT), ".text raw data cut");
         let overlap = Pe32Builder::new(0x40_0000)
@@ -1229,7 +1240,7 @@ mod tests {
         assert_eq!(Section::create_data_file(file.clone(), 11, RO).err(), Some(STATUS_SECTION_TOO_BIG));
         assert_eq!(Section::create_data_file(file.clone(), 0, RO).map(|s| s.size()), Ok(10));
         assert_eq!(Section::create_data_file(file, 4, RO).map(|s| s.size()), Ok(4));
-        assert_eq!(Section::create_image(Arc::from(&b"MZ"[..])).err(), Some(STATUS_INVALID_IMAGE_FORMAT));
+        assert_eq!(Section::create_image(Arc::from(&b"MZ"[..])).err(), Some(STATUS_INVALID_IMAGE_NOT_MZ));
         let image = Section::create_image(Arc::from(image())).unwrap();
         assert_eq!((image.kind(), image.size(), image.protect()), (SectionKind::Image, 0x6000, EWC));
     }
@@ -1502,6 +1513,24 @@ mod tests {
         }
         let reads = reads.lock().unwrap();
         assert!(reads.iter().all(|&(at, len)| at + len as u64 <= READ_CLUSTER_PAGES * PAGE), "{reads:?}");
+    }
+
+    #[test]
+    fn a_file_that_is_not_mz_is_an_invalid_image_not_mz() {
+        // The temporary batch file through which make runs a command, which
+        // kernel32 gives to cmd.exe on this status (Dev-C++'s compile).
+        let batch = b"@echo off\r\ngcc.exe -c route.c -o route.o -I\"C:/Dev-Cpp/include\"\r\n";
+        assert_eq!(ImageLayout::new(batch), Err(STATUS_INVALID_IMAGE_NOT_MZ), "a batch file");
+        assert_eq!(ImageLayout::new(b""), Err(STATUS_INVALID_IMAGE_NOT_MZ), "an empty file");
+        let mut overwritten = image();
+        overwritten[..4].copy_from_slice(&0xDEAD_BABEu32.to_le_bytes());
+        assert_eq!(ImageLayout::new(&overwritten), Err(STATUS_INVALID_IMAGE_NOT_MZ), "an image without its MZ");
+        let file = image();
+        assert_eq!(ImageLayout::new(&file[..0x3F]), Err(STATUS_INVALID_IMAGE_NOT_MZ), "shorter than a DOS header");
+        assert_eq!(ImageLayout::new(&file[..0x40]), Err(STATUS_INVALID_IMAGE_FORMAT), "a DOS header, no PE");
+        let (segment, _) = segment_of(batch);
+        let refused = Section::create_paged_image(batch, segment, "\\mak4.tmp.bat", None);
+        assert_eq!(refused.err(), Some(STATUS_INVALID_IMAGE_NOT_MZ), "the section of the batch file");
     }
 
     #[test]
