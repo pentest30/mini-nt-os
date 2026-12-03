@@ -60,6 +60,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["sysmenu1.c"], "SYSMENU1.EXE", Toolchain::MinGwWin32),
     (&["kbdmove1.c"], "KBDMOVE1.EXE", Toolchain::MinGwWin32),
     (&["nextmenu1.c"], "NEXTMENU1.EXE", Toolchain::MinGwWin32),
+    (&["odmenu1.c"], "ODMENU1.EXE", Toolchain::MinGwWin32),
     (&["closebtn1.c"], "CLOSEBTN1.EXE", Toolchain::MinGwWin32),
     (&["enable1.c"], "ENABLE1.EXE", Toolchain::MinGwWin32),
     (&["asyncact1.c"], "ASYNCACT1.EXE", Toolchain::MinGwWin32),
@@ -119,6 +120,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["prio1.c"], "PRIO1.EXE", Toolchain::MinGwWin32),
     (&["uilang1.c"], "UILANG1.EXE", Toolchain::MinGwWin32),
     (&["cbt1.c"], "CBT1.EXE", Toolchain::MinGwWin32),
+    (&["cbtwnd1.c"], "CBTWND1.EXE", Toolchain::MinGwWin32),
     (&["bmp24.c"], "BMP24.EXE", Toolchain::MinGwWin32),
     (&["poly1.c"], "POLY1.EXE", Toolchain::MinGwWin32),
     (&["shellhk1.c"], "SHELLHK1.EXE", Toolchain::MinGwWin32),
@@ -130,6 +132,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["work1.c"], "WORK1.EXE", Toolchain::MinGwWin32),
     (&["thrstk1.c"], "THRSTK1.EXE", Toolchain::MinGwWin32),
     (&["finfo1.c"], "FINFO1.EXE", Toolchain::MinGwWin32),
+    (&["progdir1.c"], "PROGDIR1.EXE", Toolchain::MinGwWin32),
     (&["minoinit.c"], "MINOINIT.EXE", Toolchain::MinGwWin32),
 ];
 

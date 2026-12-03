@@ -13,6 +13,85 @@
   `installer-finish`, `installed-boot`, `installer-prepare` et `installer-ui` passent sur AMD et Intel.
   **Suite** : le plan ne vérifie pas encore la place de l'arbre système (environ 8 Mio de croissance avant que la
   cible de 128 Mio des scénarios ne déborde).
+- **Le parcours de SumatraPDF : le huitième du M7** (`claude/sumatrapdf-route2`, M7,
+  [`compat/applications.md`](compat/applications.md#le-parcours-de-sumatrapdf-le-2026-12-03) ; demandé le 2026-12-02
+  par la session de la comparaison sous ReactOS, PR 204). L'installeur ne créait pas `C:\Program Files`, que le
+  registre nommait sans que personne le crée (Inno Setup, MSI et NSIS le créent eux-mêmes) : il rendait 0 sans rien
+  installer. `minoinit` le crée maintenant, avec `Common Files`, d'après `ProgramFilesDir` et `CommonFilesDir`, avant
+  les profils, comme InitializeProgramFilesDir de `syssetup` (pas le constructeur du disque : le répertoire vient de
+  l'installation, et le registre reste le seul à le nommer). Scénario `program-files` (`tests/native/progdir1.c` :
+  `%ProgramFiles%` et `%CommonProgramFiles%` sont des répertoires, un répertoire s'y crée), vérifié par mutation
+  (sans l'étape : erreurs 2 et 3). Le parcours, par la fenêtre, au clavier de QEMU : `ROUTE.PDF` (trois pages,
+  `apps::route_pdf`) ouvert par sa ligne de commande, « / 3 » dans la barre d'outils (`child / 3`), `n`, `+` deux
+  fois, Ctrl+Y dont la boîte « Zoom factor » paraît une fois les touches traitées, Échap, WM_CLOSE ; le banc relit ses
+  réglages (`%APPDATA%\SumatraPDF\SumatraPDF-settings.txt`, dont il saute maintenant la marque UTF-8) :
+  `PageNo = 2`, `Zoom = 75`. Scénario `app-sumatrapdf` : plancher relevé au parcours entier, AMD et Intel. Huit
+  parcours sur dix ; restent Dev-C++ et OpenOffice. **Pas encore** : WM_GETTEXT envoyé à la fenêtre d'un autre
+  processus (`win32k::sent` refuse un message à pointeur vers un autre processus) ; la case de la page, un Edit, ne
+  se lit pas autrement. **Suite** : le parcours de Dev-C++ (ouvrir un projet, le compiler, lancer le programme), ou
+  les messages à pointeur vers un autre processus (WM_GETTEXT d'abord).
+- **Le `WND` écrit avant le crochet WH_CBT : plus d'assertion de `user32` à l'ouverture d'un menu de WinMerge**
+  (`claude/cbt-wnd-early`, sur `claude/distracted-mclean-64339c` (PR 203), M7,
+  [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02),
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-49--les-items-de-menu-dessinés-par-leur-propriétaire-wm_measureitem-wm_drawitem)
+  ; tâche de diagnostic demandée le 2026-12-02 par la session des menus de WinMerge). Mesuré avant de corriger par
+  une trace temporaire (jamais commitée) du `WND` lu dans le tas du bureau à chaque appel de WH_CBT : « Assertion
+  failed: Ptr != NULL » (`user_x.h:20`) et « Outside Access and Denied! » (`class.c:1145`) paraissent pendant le
+  crochet HCBT_CREATEWND de WinMerge pour la fenêtre #32768 du menu, dont le `WND` était à zéro (handle,
+  `head.pti`, `pcls`, `PropListHead`). `window::create_window` n'écrivait le `WND` qu'à la première mise à jour (le
+  nom, le menu de la classe, la place après le crochet) : toute fenêtre sans nom arrivait au crochet à zéro (325
+  appels dans le parcours, presque tous ainsi). La ligne 20 est DesktopPtrToUser du `pcls` nul (GetClassLong…), pas
+  IntGetProp (qui s'arrêterait à la ligne 6) comme le supposait la note d'avant. Le `WND` est maintenant écrit dès
+  que la fenêtre est dans la table des handles, comme `create_desktop_window` le faisait déjà. Scénario
+  `cbt-hook-wnd` (`tests/native/cbtwnd1.c`, AMD et Intel : GetWindowLong du style et de la procédure,
+  GetClassLong(GCW_ATOM), GetWindowThreadProcessId et GetProp dans le crochet, pour une fenêtre sans nom puis le
+  #32768 de TrackPopupMenuEx) ; sans la correction, tout y est nul et `user32` dit les deux messages : il échoue.
+  `app-winmerge` interdit maintenant les deux messages. Vérifié : lint, 1 355 tests hôte, `cbt-hook-wnd` (AMD et
+  Intel ; AMD sans la correction : il échoue), `cbt-hook`, `hooks`, `menu`, `owner-draw-menu`, `window-menu`,
+  `next-menu` (AMD et Intel), `app-winmerge` (AMD, sans aucun des deux messages) ; pas la suite de démarrage
+  entière. **Suite** : le parcours de SumatraPDF ou de Dev-C++.
+- **Les dix applications du M7 sous ReactOS 0.4.16** (`claude/priceless-wright-7e9c13`, M7,
+  [`compat/applications.md`](compat/applications.md#les-dix-applications-sous-reactos-0416-le-2026-12-02) ; demandé
+  le 2026-12-02 par la session du parcours de WinMerge, pour séparer les défauts de Mino de ceux du mode utilisateur
+  de ReactOS). Une machine VirtualBox installée depuis l'ISO de l'archive que `fetch-userland` avait vérifiée (même
+  SHA-256), le même `APPBENCH.EXE` et les mêmes installeurs, les parcours manquants faits à la main. Sous ReactOS,
+  les dix s'installent (code 0) et démarrent, et les dix parcours passent, SumatraPDF, Dev-C++ et OpenOffice compris.
+  Écarts de Mino : SumatraPDF ne s'installe pas faute de `C:\Program Files` sur le disque des scénarios (vérifié en
+  le renommant sous ReactOS : la même erreur 3), `\lang0` dans le RTF d'AbiWord (NtUserCallOneParam 0x28,
+  GETKEYBOARDLAYOUT, sans handler), les menus vides de WinMerge (remplis sous ReactOS ; corrigés depuis, PR 203),
+  Dev-C++ encore vivant 15 s
+  après WM_CLOSE. Confirmés hors de Mino : la copie de MFC 7.1 de WinMerge, le `cmd.exe` de `conutils` qui fige la
+  fermeture de PeaZip (deux `cmd` restent sous ReactOS aussi). Défauts de ReactOS seul : Ctrl+B de KeePass après la
+  boîte du mot de passe, les repeints et l'assertion d'ATL d'OpenOffice. Version annoncée : Notepad++ lance `gup.exe`
+  sous ReactOS (5.2), qui manque GetTickCount64. Docs seules ; les scripts de la machine sont dans les notes de la
+  session, pas dans le dépôt. **Suite** : `C:\Program Files` sur le disque des scénarios `app-*`, puis le parcours de
+  SumatraPDF ; GETKEYBOARDLAYOUT ; la fin de Dev-C++ après WM_CLOSE.
+
+- **Les menus de WinMerge montrent leurs items : WM_MEASUREITEM et WM_DRAWITEM** (`claude/distracted-mclean-64339c`,
+  M7, [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02),
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-49--les-items-de-menu-dessinés-par-leur-propriétaire-wm_measureitem-wm_drawitem)
+  ; tâche demandée le 2026-12-02 par la session du parcours de WinMerge : « ses menus s'ouvrent vides »). Mesuré avant
+  de corriger, par une trace temporaire de la mise en page (jamais commitée) et un scénario temporaire (Alt+M après la
+  comparaison, capture de l'écran) : les items des `BCMenu` sont MFT_OWNERDRAW, sans texte, et win32k ne demandait ni
+  leur taille ni leur dessin (le menu Merge : 29 × 36, vide). Les messages journalisés autour ne le causaient pas
+  (voir plus bas). win32k (`menupopup`) envoie maintenant WM_MEASUREITEM (MENU_CalcItemSize : la hauteur de
+  GetDialogBaseUnits proposée, deux caractères de plus en largeur) et WM_DRAWITEM (MENU_DrawMenuItem : un DC de la
+  zone cliente avec la police et les couleurs du menu, l'état en ODS_*, `hwndItem` le menu ; la flèche d'un sous-menu
+  dessinée ensuite par le noyau) à la propriétaire du menu, retenue avec sa fenêtre #32768 ; `abi::user`
+  (MEASUREITEMSTRUCT, DRAWITEMSTRUCT, ODT, ODA, ODS) ; la police des menus créée au démarrage
+  (`gdi::fontobj::init_menu_font`, `menu_font`) et `dialog_base_height`. Scénario `owner-draw-menu`
+  (`tests/native/odmenu1.c`, AMD et Intel) ; mutations : sans WM_MEASUREITEM, menu de 12 × 48, et sans WM_DRAWITEM,
+  rien de peint : il échoue. Quatre tests hôte. Le menu Merge de WinMerge s'ouvre à 266 × 221 avec ses quinze items,
+  leurs icônes, leurs textes et leurs raccourcis ; le parcours d'`app-winmerge` choisit sa différence par lui (Alt+M,
+  Entrée : Next Difference) au lieu d'Alt+↓. Vérifié : lint, 1 355 tests hôte, `owner-draw-menu` (AMD, Intel),
+  `app-winmerge` (AMD, 116 s), et `menu`, `window-menu`, `next-menu`, `close-button`, `keyboard-move`, `hooks`,
+  `destroy`, `text`, `gui`, `notepad`, `notepad-clipboard`, `foreground-minimized` (AMD, Intel) ; pas la suite de
+  démarrage entière. **Pas encore** : à Alt+M, l'assertion de `user32` (`user_x.h:20`, IntGetProp) et « Outside Access
+  and Denied! » (`class.c:1145`, GetWindowLongPtr) ; hypothèse : le crochet WH_CBT de MFC voit la fenêtre #32768 avant
+  que son `WND` soit écrit dans le tas du bureau (`window::create_window` ne l'écrit qu'à sa première mise à jour, et
+  le #32768 n'a ni nom ni menu de classe). Aussi : les items dessinés par leur propriétaire dans une barre de menus,
+  ODA_SELECT (tout le menu est repeint) ; NtGdiGetDCforBitmap et GetObject d'un pinceau, vus à la comparaison.
+  **Suite** : le diagnostic de cette assertion, ou le parcours de SumatraPDF ou de Dev-C++.
 
 - **WinMerge : la copie depuis `0x04609250` vient de MFC 7.1, pas de Mino** (`claude/winmerge-unmapped`, sur main,
   M7, [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02) ; tâche de
