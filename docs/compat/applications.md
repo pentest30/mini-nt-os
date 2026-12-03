@@ -25,7 +25,7 @@ pour que chaque application teste autre chose. Elles sont rangées de la plus si
 | 2 | Notepad++ 7.9.2 (2020) | GPL | NSIS | Scintilla, onglets, Rechercher et Remplacer | taper, remplacer, enregistrer, rouvrir (fait au clavier, le 2026-11-22) |
 | 3 | KeePass 1.18 (2010) | GPL | Inno Setup | MFC, cryptographie, dialogues | créer une base et une entrée, enregistrer, rouvrir avec le mot de passe (fait au clavier, le 2026-11-22) |
 | 4 | WinMerge 2.12.4 (2009) | GPL | Inno Setup | MFC, vues côte à côte | comparer deux fichiers, fusionner une différence, enregistrer (fait au clavier, le 2026-12-02) |
-| 5 | SumatraPDF 2.5.2 (2014) | GPL | le sien | rendu de pages, défilement | ouvrir un PDF fourni, page suivante, zoom |
+| 5 | SumatraPDF 2.5.2 (2014) | GPL | le sien | rendu de pages, défilement | ouvrir un PDF fourni, page suivante, zoom (fait au clavier, le 2026-12-03 : la page et l'agrandissement relus de ses réglages) |
 | 6 | AbiWord 2.4.1 (2005) | GPL | NSIS | traitement de texte, polices, RTF | taper, mettre en gras, enregistrer en `.rtf`, rouvrir (fait au clavier, le 2026-11-27) |
 | 7 | PeaZip 3.9.1 (2011) | LGPL | Inno Setup | Lazarus et Free Pascal (LCL) | ouvrir une archive, l'extraire (fait le 2026-11-23 : l'archive listée dans son titre, l'extraction par `-ext2folder`) |
 | 8 | Dev-C++ 4.9.9.2 (2005) | GPL | NSIS | Delphi (VCL), processus `gcc` lancés | ouvrir un projet, le compiler, lancer le programme |
@@ -123,7 +123,7 @@ volume), et `mkfat` construit le volume en mémoire sur l'hôte (2,5 Go). Mémoi
 l'application la plus lourde (`memory_mb` : 768 Mio avec OpenOffice, 512 avec GIMP, 256 sinon) ; `xtask`
 l'imprime.
 
-Le premier démarrage est celui de l'installation (`minoinit` : profils, enregistrement COM, ruches vidées sur le
+Le premier démarrage est celui de l'installation (`minoinit` : `C:\Program Files`, profils, enregistrement COM, ruches vidées sur le
 disque, puis redémarrage), le second ouvre la session d'`Administrator` (AutoAdminLogon) et montre le bureau
 d'`explorer`. Un installeur se lance par Win+R (`C:\APPS\KeePass-1.18-Setup.exe` ; pour 7-Zip, `msiexec /i
 C:\APPS\7z920.msi`) ou depuis le Poste de travail. Ce qu'on peut en attendre est le bilan du banc (plus bas, le
@@ -735,7 +735,9 @@ contrôles remplis), et ses commandes allaient à DefDlgProc, qui n'en fait rien
 
 Fait comme ReactOS (`co_UserCreateWindowEx`, `co_IntCallHookProc`, `User32CallHookProcFromKernel`) : WH_CBT est appelé
 pour HCBT_CREATEWND dans `win32k::window::create_window`, une fois la fenêtre et le menu de sa classe faits, avant
-WM_GETMINMAXINFO et WM_NCCREATE (`win32k::hook::create_window`). Le crochet reçoit la fenêtre et un CBT_CREATEWND :
+WM_GETMINMAXINFO et WM_NCCREATE (`win32k::hook::create_window`). Son `WND` est déjà écrit dans le tas du bureau, où
+`user32` le lit lui-même (depuis le 2026-12-02 : une fenêtre sans nom y était à zéro, voir le parcours de WinMerge
+et le scénario `cbt-hook-wnd`). Le crochet reçoit la fenêtre et un CBT_CREATEWND :
 le style réel, la place et la taille données, les pointeurs de nom et de classe de l'appelant (ReactOS donne pour la
 classe une adresse du noyau ; Mino, l'atome ou le nom que l'appelant a passé) ; ce qu'il change de la place, de la
 taille et de la fenêtre d'avant revient (cette dernière n'est pas encore suivie) ; un résultat non nul refuse la
@@ -1040,8 +1042,8 @@ Le parcours de la liste (« comparer deux fichiers, fusionner une différence, e
 de WinMerge 2.12.4, au clavier de QEMU. Ses deux fichiers sont sur sa ligne de commande (`ROUTE-L.TXT` et
 `ROUTE-R.TXT`, dont la seconde ligne diffère) ; la comparaison s'ouvre dans une fille MDI nommée d'après eux
 (« ROUTE-L.TXT - ROUTE-R.TXT »), que l'étape `child TEXT` du banc attend (une fenêtre du programme qui tient une
-fille de ce titre : `find_child_window` d'`appbench.c`). Alt+↓ choisit la différence, Alt+→ la copie du volet de
-gauche à celui de droite ; WinMerge dit alors « The selected files are identical. » dans une boîte de son propre
+fille de ce titre : `find_child_window` d'`appbench.c`). Next Difference, le premier item du menu Merge (Alt+M,
+Entrée), choisit la différence, Alt+→ la copie du volet de gauche à celui de droite ; WinMerge dit alors « The selected files are identical. » dans une boîte de son propre
 titre (`new-window WinMerge`), qu'Entrée ferme ; Ctrl+S enregistre le fichier de droite, Ctrl+A et Ctrl+C copient
 son texte. Le banc relit `ROUTE-R.TXT` : « Mino route », puis « the line the merge copies », la ligne de gauche.
 
@@ -1097,13 +1099,200 @@ sur le disque du run :
 
 Rien à corriger dans Mino, et rien n'y est contourné.
 
-**Pas encore**, vus dans son journal sans arrêter le parcours : ses menus (des `BCMenu`, dessinés par leur
-propriétaire) s'ouvrent vides. Alt+M montre une petite fenêtre sans items, et le journal dit à ce moment
-NtGdiGetDCforBitmap (sans handler, appelé de `gdi32` avec un bitmap), « GetObject of a brush, a pen, a region or a
-DC: not yet », puis une assertion de `user32` (`user_x.h`, ligne 20 : `Ptr != NULL`) et « Outside Access and
-Denied! » (`class.c:1145`) ; ce défaut reste à diagnostiquer. Et aussi : NtGdiGetTransform (« NtGdiGetTransform
-failed! » de GetOutlineTextMetricsW), NtUserQueryInputContext, NtUserCallOneParam 0x31, la classe 0x26 de
-NtUserSystemParametersInfo ; la DLL de langue cherchée sous un nom illisible (`C:\APPS\ǽ`).
+**Les menus vides**, diagnostiqués et corrigés le 2026-12-02 : un défaut de Mino. Les menus de WinMerge sont des
+`BCMenu`, dont chaque item est dessiné par son propriétaire. Une trace temporaire de la mise en page (jamais
+commitée) montre les quinze items du menu Merge : tous MFT_OWNERDRAW (dont quatre séparateurs), sans texte, avec
+leur identifiant et leur donnée. Mino ne leur envoyait ni WM_MEASUREITEM (des items de 0 pixel de haut : une fenêtre
+de 29 × 36 sans rien) ni WM_DRAWITEM. Les deux messages sont maintenant envoyés à la propriétaire du menu, comme le
+font MENU_CalcItemSize et MENU_DrawMenuItem de ReactOS (`win32k::menupopup`,
+[étape 49 de `m6-fenetres.md`](m6-fenetres.md#étape-49--les-items-de-menu-dessinés-par-leur-propriétaire-wm_measureitem-wm_drawitem)).
+Le menu Merge s'ouvre à 266 × 221 pixels, avec ses icônes, ses textes et ses raccourcis (la capture d'un run,
+Alt+M après la comparaison). Scénario `owner-draw-menu` (`tests/native/odmenu1.c`), vérifié par mutation ; le
+parcours choisit sa différence par le menu Merge (Alt+M, Entrée) et non plus par Alt+↓, et passe ainsi par les
+WM_MEASUREITEM et WM_DRAWITEM de WinMerge. Les autres messages vus à ce moment ne causaient pas les menus vides :
+NtGdiGetDCforBitmap (sans handler, appelé de `gdi32` avec un bitmap ; `gdi32` fait alors un DC compatible) et
+« GetObject of a brush, a pen, a region or a DC: not yet » paraissent plus tôt, à la comparaison ; l'assertion de
+`user32` et « Outside Access and Denied! », à Alt+M avant la mise en page, venaient d'un autre défaut (ci-dessous).
+
+**L'assertion et le refus de `user32` à l'ouverture d'un menu**, diagnostiqués et corrigés le 2026-12-02 : un
+défaut de Mino. `user32` disait « Assertion failed: Ptr != NULL » (`user_x.h`, ligne 20 : DesktopPtrToUser) puis
+« Outside Access and Denied! » (`class.c:1145` : GetWindowLong de GWLP_WNDPROC refusé par TestWindowProcess). Une
+trace temporaire (jamais commitée) du `WND` dans le tas du bureau à chaque appel de WH_CBT montre les deux messages
+pendant le crochet HCBT_CREATEWND de WinMerge pour la fenêtre #32768 du menu, dont le `WND` était à zéro : win32k ne
+l'écrivait qu'à la première mise à jour de la fenêtre (son nom, le menu de sa classe, sa place après le crochet), si
+bien que toute fenêtre sans nom arrivait au crochet sans thread, sans classe ni liste de propriétés pour `user32`
+(325 appels du crochet dans le parcours, presque tous ainsi ; seul le #32768 faisait parler `user32`). La ligne 20
+est le `pcls` nul de la fenêtre (GetClassLong et ses semblables), pas la liste des propriétés que l'on soupçonnait
+(IntGetProp s'arrêterait à la ligne 6). Le `WND` est maintenant écrit dès que la fenêtre est dans la table des
+handles (`win32k::window::create_window`, comme IntCreateWindow ;
+[étape 49 de `m6-fenetres.md`](m6-fenetres.md#étape-49--les-items-de-menu-dessinés-par-leur-propriétaire-wm_measureitem-wm_drawitem)).
+Scénario `cbt-hook-wnd` (`tests/native/cbtwnd1.c`, AMD et Intel), qui échoue sans la correction ; les deux messages
+ont disparu du parcours de WinMerge, dont le scénario les interdit désormais.
+
+**Pas encore**, vus dans son journal sans arrêter le parcours : NtGdiGetDCforBitmap ; GetObject d'un pinceau, d'un
+stylo, d'une région ou d'un DC ;
+NtGdiGetTransform (« NtGdiGetTransform failed! » de GetOutlineTextMetricsW), NtUserQueryInputContext,
+NtUserCallOneParam 0x31, la classe 0x26 de NtUserSystemParametersInfo ; la DLL de langue cherchée sous un nom
+illisible (`C:\APPS\ǽ`).
+
+### Le parcours de SumatraPDF, le 2026-12-03
+
+**`C:\Program Files`, fait à l'installation.** L'installeur de SumatraPDF 2.5.2 (`/s`) rendait 0 en 4 s sans rien
+installer : le banc imprimait « C:\Program Files: nothing (error 3) », puis « not installed ». Le registre nommait
+bien le répertoire (`ProgramFilesDir` et `CommonFilesDir` de `SOFTWARE\Microsoft\Windows\CurrentVersion`, que
+`tools/mkhive/mino.inf` écrit), mais personne ne le créait. Inno Setup, MSI et NSIS le créent eux-mêmes (« Creating
+directory: C:\Program Files » dans les journaux de KeePass, PeaZip et WinMerge) ; l'installeur de SumatraPDF, non.
+Sous ReactOS 0.4.16, le répertoire renommé, cet installeur échoue de même (la note 4 des [dix applications sous
+ReactOS](#les-dix-applications-sous-reactos-0416-le-2026-12-02)) : l'écart venait du disque de Mino.
+
+Sous XP et ReactOS, c'est l'installation qui le fait : InitializeProgramFilesDir de `syssetup` (InstallReactOS,
+avant les profils) écrit les deux valeurs, crée `ProgramFilesDir`, puis `CommonFilesDir` (dont l'échec n'est pas
+fatal). `minoinit.exe`, la fin d'installation de Mino (ADR-023), qui fait déjà les autres pas d'InstallReactOS dont
+la session dépend, le fait maintenant au même moment : il lit les deux valeurs du registre et crée les répertoires
+qu'elles nomment (`make_the_program_directories`). Pas `xtask` ni `tools/mkfat` à la construction du disque : le
+répertoire vient de l'installation, comme sur un système installé, et le registre reste le seul endroit qui le
+nomme ; les disques des scénarios `app-*` et l'image de `cargo xtask image --apps`, qui passent tous deux par
+`minoinit`, l'ont. Scénario `program-files` (`tests/native/progdir1.c`, dans la session d'`Administrator`) :
+`%ProgramFiles%` et `%CommonProgramFiles%` (que `userenv` tire du registre à l'ouverture de session) sont des
+répertoires, et un répertoire s'y crée ; sans l'étape de `minoinit`, il échoue (« does not exist », erreurs 2 et 3).
+
+**Le parcours** (« ouvrir un PDF fourni, page suivante, zoom ») passe par la fenêtre de SumatraPDF, au clavier de
+QEMU (`steps` d'`apps::Route`, `run_window_route` du banc). `ROUTE.PDF` est un PDF de trois pages que `xtask` écrit
+(`apps::route_pdf` : « Mino route, page N » en Helvetica, une police standard, rien d'embarqué). Donné sur la ligne
+de commande, il s'ouvre dans la fenêtre « ROUTE.PDF - SumatraPDF », dont la barre d'outils dit le nombre de pages
+(« / 3 », un contrôle Static, que l'étape `child / 3` lit par GetWindowText). Puis `n` passe à la page suivante, `+`
+deux fois agrandit (de « fit page » à 66,67 %, puis 75 %, les crans de `ZoomLevels`, pour sa fenêtre de 618×800 sur
+l'écran de 1280×800), et Ctrl+Y ouvre la boîte « Zoom factor » : elle ne paraît qu'une fois traitées les touches qui
+la précèdent, si bien que le banc l'attend au lieu d'un délai ; Échap la ferme sans changer l'agrandissement.
+Fermé par WM_CLOSE (code 0), SumatraPDF écrit dans ses réglages ce qu'il retient du document
+(`%APPDATA%\SumatraPDF\SumatraPDF-settings.txt`, en UTF-8 avec sa marque d'ordre des octets, que le banc saute
+maintenant) : `FilePath = C:\APPS\ROUTE.PDF`, `PageNo = 2`, `Zoom = 75`. Le banc les relit ; le plancher de
+`app-sumatrapdf` va jusque-là, sur AMD et Intel.
+
+**Pas encore** : lire la case de la page (« 2 ») pendant le parcours. C'est un contrôle Edit de SumatraPDF, dont
+GetWindowText, depuis un autre processus, ne donne que le titre que garde la fenêtre (un Edit ne le change pas) ; il
+faut lui envoyer WM_GETTEXT, et win32k ne porte pas encore à un autre processus un message qui porte un pointeur
+(`win32k::sent` : refusé, `ERROR_CALL_NOT_IMPLEMENTED`). D'où les réglages, relus après la fermeture. Et aussi, vus
+dans le journal pendant son premier lancement (où `rpcss` démarre aussi), sans arrêter le parcours :
+NtNotifyChangeDirectoryFile (sans doute l'observation du répertoire du document, pour le recharger s'il change :
+`ReloadModifiedDocuments` ; pas vérifié),
+NtUserSetClassLong (l'index -12, GCL_HCURSOR), NtUserGetDoubleClickTime, NtGdiGetCharSet, NtGdiGetTextCharsetInfo,
+la classe 0x68 de NtUserSystemParametersInfo (SPI_GETWHEELSCROLLLINES), la classe 0x10 de NtQueryInformationThread
+(ThreadIsIoPending).
+### Les dix applications sous ReactOS 0.4.16, le 2026-12-02
+
+Pour séparer, dans l'état du banc, ce qui vient de Mino de ce qui vient du mode utilisateur de ReactOS, les dix
+applications de la liste ont été installées et leurs parcours essayés sous ReactOS 0.4.16 lui-même, dans une machine
+VirtualBox, avec les mêmes installeurs (`third_party/apps/`). Mino prend son mode utilisateur dans la même image
+(`cargo xtask fetch-userland` extrait le `/reactos` de cette ISO) : `ntdll`, `kernel32`, `user32`, `gdi32`, `msiexec`
+et `cmd.exe` sont les mêmes fichiers des deux côtés. Un écart vient donc du noyau (celui de Mino, ou `ntoskrnl` et
+`win32k` de ReactOS), du disque, de la version annoncée (XP 5.1.2600 SP2 pour Mino, ADR-003 ; 5.2.3790 SP3 pour
+ReactOS) ou du temps ; un défaut présent des deux côtés vient d'ordinaire du mode utilisateur ou de l'application.
+
+**L'image.** L'archive est celle que `cargo xtask fetch-userland` avait vérifiée, sans nouveau téléchargement :
+`ReactOS-0.4.16-i386.zip`, 198 087 895 octets, SHA-256
+`e5851510cf5b79ef51a76b8155dd5ef7faca1155f44d0a1d41c35b77ece4ce2a` (la constante `SHA256` de `xtask/src/userland.rs`),
+MD5 `5d9baf5bc26be90f90ad4dfff86bfff4` (celui que publie SourceForge). Elle ne tient que `ReactOS-0.4.16-i386.iso` :
+406 847 488 octets, SHA-256 `6f15ca6e1edf5527b8489958d16c54f0da0e7948c305d7c89e74687c6cbf6855`. Le bureau de ReactOS
+affiche « Build 20260829-0.4.16-release-0-g822e864.GNU_8.4.0 » et « Reporting NT 5.2 (Build 3790: Service Pack 3) » :
+la publication est construite au commit `822e864`, alors que `tools/syscall-gen/reactos/0.4.16/README.md` épingle
+l'étiquette `0.4.16` (`51bfc703`). L'écart entre les deux commits n'a pas été examiné ; les fichiers du mode
+utilisateur sont, eux, ceux que Mino exécute.
+
+**La machine.** VirtualBox 7.2.22 (r175245), sur l'hôte Windows 10 des scénarios. Type « Windows XP (32-bit) »,
+BIOS, chipset PIIX3 ; un processeur, VT-x et pagination imbriquée ; 1 024 Mio ; ni I/O APIC ni PAE ; VBoxVGA de
+32 Mio, sans 3D, l'écran en 800×600 et 32 bits ; contrôleur IDE PIIX4 : un VDI de 12 Gio au maître primaire, le CD au
+maître secondaire ; clavier et souris PS/2 ; ni réseau, ni son, ni USB, ni presse-papiers ni glisser-déposer partagés.
+COM1 (0x3F8, IRQ 4) est un serveur TCP, où sortent le journal de ReactOS et le `DbgPrint` du banc, comme le port série
+de QEMU pour Mino.
+
+**L'installation.** Le programme d'installation de l'ISO, en mode texte : une partition FAT32, `C:\ReactOS`, anglais
+(États-Unis), clavier américain ; puis sa seconde phase : Administrator, ouverture de session automatique, thème
+Lautus. Le démarrage prend l'entrée de débogage (DEBUG, DEBUGPORT=COM1, BAUDRATE=115200, SOS). Un `DbgPrompt` y
+aurait reçu `i`, comme sous Mino, et une invite de KDBG `cont` ; aucun n'a paru. Deux instantanés : `installed`, puis
+`bench-base` (la session ouverte, le bureau d'`explorer`, la machine en marche). Chaque application part de
+`bench-base`, comme chaque scénario de Mino part d'un disque neuf.
+
+**Le banc.** Le même `APPBENCH.EXE` (`tests/native/appbench.c`) et le même `PROBE.TXT` que le scénario `app-<id>`
+(`probe_commands_for` de `xtask/src/apps.rs`, recopié), sauf `C:\ReactOS\system32` à la place de
+`C:\WINDOWS\system32` dans les deux commandes qui le nomment (`msiexec`, `cmd.exe`). Un CD porte, par application,
+l'installeur, les fichiers du parcours et un `PREP.CMD` qui remplit `C:\APPS` et lance `APPBENCH.EXE /session` dans
+la session d'Administrator ; Win+R le lance. Un script de l'hôte lit le port série, tape les `keys = MARQUEUR =>
+TOUCHES` du `scenario.txt` de l'application quand leur marqueur paraît (`VBoxManage controlvm keyboardputscancode`,
+en codes du jeu 1) et fait une capture de l'écran à chaque étape. Les parcours que le banc ne fait pas encore
+(SumatraPDF, Dev-C++, OpenOffice) ont été faits à la main, au même clavier. Les scripts restent hors du dépôt, dans les
+notes de la session. Les durées ne se comparent pas : la machine a VT-x, le QEMU des scénarios émule le processeur
+(TCG). La référence de Mino est le run des scénarios `app-*` du même jour, sur AMD, au commit de la PR 201 (le
+parcours de WinMerge).
+
+| Application | S'installe (code, durée) | Démarre | Parcours | Défauts visibles | Sous Mino | Écart, et d'où il vient |
+|---|---|---|---|---|---|---|
+| 7-Zip 9.20 | oui, 0, 0 s | oui (« 7-Zip File Manager », fermé, 0) | passe : `ROUTE.7Z` (2 202 octets), extrait, `fc /b` sans différence | aucun | pareil (installé en 10 s) | aucun |
+| Notepad++ 7.9.2 | oui, 0, 4 s | oui (« new 1 - Notepad++ », fermé, 0) | passe : `ROUTE.TXT`, 37 octets, « the quick brown cat jumps » relu | une boîte de `gup.exe` : « The procedure entry point GetTickCount64 could not be located in the dynamic link library KERNEL32.dll. » | même parcours ; `gup.exe` pas lancé, pas de boîte | la version annoncée (note 1) |
+| KeePass 1.18 | oui, 0, 1 s | oui (fermé, code 2, comme sous Mino) | base et entrée créées, enregistrées, rouvertes avec le mot de passe ; Ctrl+B ne copie le nom qu'après Tab | Ctrl+B sans effet sur la base rouverte | passe en 28 s, Ctrl+B copie « mino » | ReactOS, son noyau (note 2) |
+| WinMerge 2.12.4 | oui, 0, 1 s | oui (« WinMerge », fermé, 0) | passe : la ligne fusionnée relue, « the line the merge copies » | dix échecs de StretchDIBits sur `0x04609250` ; menus remplis | mêmes échecs ; menus vides | StretchDIBits : MFC 7.1, des deux côtés ; les menus vides : Mino (note 3) |
+| SumatraPDF 2.5.2 | oui, 0, 1 s | oui (« SumatraPDF », fermé, 0) | à la main : `ROUTE.PDF` ouvert (page 1/3), page suivante (2/3), zoom avant deux fois | aucun | code 0 en 4 s, mais rien d'installé (« C:\Program Files: nothing (error 3) ») | Mino, son disque (note 4) |
+| AbiWord 2.4.1 | oui, 0, 5 s | oui (« Untitled1 - AbiWord », fermé, 0) | passe : `ROUTE.RTF`, 2 315 octets, « the quick brown fox jumps » relu ; la première fenêtre du parcours ne se ferme pas, le banc la termine (comme sous Mino) | la page reste blanche après Enregistrer sous | même parcours ; `ROUTE.RTF` de 2 309 octets, son texte en `\lang0` au lieu de `\lang1033` | `\lang0` : Mino ; la page blanche : pas comparée (note 5) |
+| PeaZip 3.9.1 | oui, 0, 3 s | oui (« Computer's root », « PeaZip ») ; ne se ferme pas sur WM_CLOSE, le banc le termine | passe : `-ext2folder`, `ROUTE.TXT` de 66 octets ; le gestionnaire ne se ferme pas non plus | WM_CLOSE sans effet en 15 s | pareil | aucun : le `cmd.exe` détaché de `conutils`, défaut du mode utilisateur de ReactOS (note 6) |
+| Dev-C++ 4.9.9.2 | oui, 0, 45 s (deux boîtes, le bouton par défaut) | oui (« Beta version Notice », la configuration du premier démarrage) ; fermé sur WM_CLOSE, 0 | à la main : `C:\Dev-Cpp\Examples\Hello\Hello.dev` compilé (Ctrl+F9 : 0 erreur, 0 avertissement), puis lancé (Ctrl+F10 : sa console) | aucun | installé en 462 s ; les mêmes fenêtres partent sur WM_CLOSE, mais le processus est encore là 15 s après : terminé ; parcours pas essayé | la fermeture : Mino (note 7) |
+| GIMP 2.6.12 | oui, 0, 21 s | oui (« GIMP Startup », sa fenêtre principale à 42 s ; fermé, 0) | passe : `ROUTE.PNG`, 149 octets, le bord gris (142) | aucun | même résultat | aucun |
+| Apache OpenOffice 4.1.17 | oui, 0, 236 s, après Entrée à la main dans l'assistant MSI | oui, mais dans un processus enfant (`soffice.bin`) : le banc ne voit pas de fenêtre en 90 s | à la main : Writer, une ligne tapée, `ROUTE.ODT` enregistré, rouvert | le texte tapé ne se repeint pas ; les icônes des barres disparaissent après Enregistrer sous ; une assertion d'ATL | le banc expire (1 500 s) avant la fin de l'installation ; dans l'image VirtualBox de Mino, installé et Start Center ouvert ; Writer pas essayé | le temps ; le reste pas comparé (note 8) |
+
+1. **Notepad++ et `gup.exe`.** Des deux côtés, Notepad++ vérifie la signature de son outil de mise à jour
+   (`updater\gup.exe` : « VerifyLibrary » de son journal, la même empreinte). Sous ReactOS, il le lance ensuite
+   (ShellExecute de `shell32`), et `ntdll` ne trouve pas GetTickCount64 dans `kernel32` pour `libcurl.dll`, une DLL
+   de `gup` (« Failed to snap KERNEL32.dll!GetTickCount64 ») : la boîte. Sous Mino, il ne le lance pas. Le mode
+   utilisateur étant le même, l'écart tient sans doute à la version annoncée : Notepad++ ne lancerait `gup` qu'au-dessus
+   d'XP (une condition de son `winmain.cpp`, de mémoire, pas relue). Rien à faire côté Mino : XP n'a pas
+   GetTickCount64 non plus.
+2. **KeePass et Ctrl+B.** Rouverte, la base montre son entrée choisie (« 1 of 1 selected »). Ctrl+B ne copie pas le
+   nom d'utilisateur : le presse-papiers reste vide plusieurs minutes, un second Ctrl+B n'y fait rien, alors que le
+   menu Edit donne bien Ctrl+B à « Copy User Name » et que cette commande copie « mino » (le premier run, par le menu,
+   en 112 s). Après Tab, Ctrl+B copie (le second run, 233 s). Le focus, à la fin de la boîte du mot de passe, n'est
+   pas là où Mino le met. Les DLL étant les mêmes, l'écart est dans le noyau de ReactOS (`win32k`, le focus rendu à la
+   fin d'une boîte modale) ; pas diagnostiqué plus loin.
+3. **WinMerge.** Les dix échecs de StretchDIBits (« StretchDIBits fail to read BitMapInfo: … or Bits: 04609250 &
+   Size: 13680 ») paraissent aussi sous ReactOS : le diagnostic du [parcours de
+   WinMerge](#le-parcours-de-winmerge-le-2026-12-02), un défaut de MFC 7.1, est confirmé. Ses menus, en revanche,
+   s'ouvrent remplis sous ReactOS (Alt+M : les items du menu Merge, leurs icônes et leurs raccourcis, dessinés par
+   `BCMenu`) et vides sous Mino. Ce défaut, qui restait à diagnostiquer, est de Mino : corrigé depuis
+   (WM_MEASUREITEM et WM_DRAWITEM, PR 203, voir [le parcours de WinMerge](#le-parcours-de-winmerge-le-2026-12-02)).
+4. **SumatraPDF et `C:\Program Files`.** Sous ReactOS, l'installeur met SumatraPDF dans `C:\Program
+   Files\SumatraPDF`. Sous Mino, il rend 0 en 4 s, le disque perd 10 Mio, et `C:\Program Files` n'existe pas
+   (erreur 3). Le disque des scénarios `app-*` n'a pas ce répertoire : `tools/mkhive/mino.inf` le nomme
+   (`ProgramFilesDir`), mais ni `xtask` ni `tools/mkfat` ne le créent. Inno Setup le crée lui-même (« Creating
+   directory: C:\Program Files » dans les journaux de KeePass, PeaZip et WinMerge), MSI et NSIS aussi ; l'installeur de
+   SumatraPDF, non. Vérifié sous ReactOS : `C:\Program Files` renommé juste avant le banc, l'installeur rend 0 en 1 s,
+   le disque perd 10 Mio, et le banc imprime les deux mêmes lignes que sous Mino (« C:\Program Files: nothing
+   (error 3) », « not installed »). L'écart est du disque de Mino, pas de son noyau.
+5. **AbiWord et `\lang`.** Le RTF de ReactOS marque le texte `\lang1033` (anglais des États-Unis), celui de Mino
+   `\lang0`. Le journal de Mino dit, dans ce run, « NtUserCallOneParam class 0x28 is not implemented » ; 0x28 est
+   ONEPARAM_ROUTINE_GETKEYBOARDLAYOUT (`win32ss/include/ntuser.h` de ReactOS 0.4.16, après GETCURSORPOS, 0x26, et
+   GETINPUTEVENT, 0x27), et GetKeyboardLayout rend alors 0. AbiWord prend sans doute la langue du texte de la
+   disposition du clavier (pas vérifié dans sa source) : écart de Mino. Sous ReactOS, la page d'AbiWord reste blanche
+   après Enregistrer sous, le texte toujours dans le document (Ctrl+A et Ctrl+C le copient) ; sous Mino, pas regardé.
+6. **PeaZip.** Les deux fermetures échouent comme sous Mino, et après le banc deux `cmd.exe` sans fenêtre restent
+   (`tasklist` : PID 876 et 924, lancés juste après PeaZip, PID 868, et son parcours, PID 892) : un par WM_CLOSE. C'est
+   le `cmd` détaché qui attend une section critique jamais initialisée de `conutils` ([la fenêtre de PeaZip et sa
+   fermeture](#la-fenêtre-de-peazip-et-sa-fermeture-le-2026-11-23)) : ce que cette section supposait d'après les
+   sources (« pas essayé ») est vu sous ReactOS. Défaut du mode utilisateur de ReactOS.
+7. **Dev-C++.** Les deux systèmes montrent les mêmes fenêtres (la boîte « Beta version Notice », « Dev-C++ first time
+   configuration », la fenêtre `TSplashForm` et celle de `TApplication`), et le banc poste WM_CLOSE à chacune. Sous
+   ReactOS, le processus finit (code 0). Sous Mino, aucune fenêtre ne reste, mais le processus vit encore 15 s après :
+   une attente ou de la lenteur (TCG), pas mesurée. Écart de Mino.
+8. **OpenOffice.** L'installeur NSIS, même avec `/S`, lance l'assistant MSI, qui attend Entrée : le banc ne répond
+   qu'aux boîtes `#32770`, et l'assistant est une `MsiDialogCloseClass`. Sa fenêtre est celle de `soffice.bin`, un
+   enfant de `soffice.exe`, alors que le banc cherche celle du processus qu'il a lancé. Ces deux points sont du banc et
+   vaudront sous Mino. Le reste, vu sous ReactOS seul : le texte tapé dans Writer ne se repeint pas, les icônes des
+   barres d'outils et du volet latéral disparaissent après Enregistrer sous (« GreDeleteObject: Trying to delete
+   invalid object » et « Trying to delete system object » de `win32k` et `gdi32`), et la boîte Enregistrer sous lève
+   une assertion d'ATL (`sdk/lib/atl/atlcomcli.h`, ligne 208, `p != 0`), puis « Exception when calling unicode
+   WndProc … Msg 6 » de `user32`. Sous Mino, le parcours de Writer n'a pas été fait.
+
+Ce que Mino a à faire de ce bilan : `C:\Program Files` sur le disque des scénarios (SumatraPDF), NtUserCallOneParam
+de GETKEYBOARDLAYOUT (AbiWord), les menus de WinMerge (faits depuis, PR 203), et la fin de Dev-C++ après WM_CLOSE. Rien ne vient de ReactOS
+qu'il faille contourner : `conutils` (PeaZip) et MFC 7.1 (WinMerge) restent hors de Mino, et le Ctrl+B de KeePass
+passe déjà sous Mino.
 
 ### La suite
 
