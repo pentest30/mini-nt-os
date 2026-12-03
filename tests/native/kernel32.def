@@ -20,6 +20,7 @@ GetExitCodeThread@8
 ConnectNamedPipe@8
 CopyFileW@12
 CreateDirectoryW@8
+RemoveDirectoryW@4
 CreateEventW@16
 CreateFileW@28
 CreateFileMappingW@24

@@ -15,9 +15,17 @@
  *    logon token from (LsapSetPrivileges) -- without them, Administrator's
  *    token has no SeShutdownPrivilege; a right not given is logged, not
  *    fatal, as in syssetup;
- * 2. the profiles: userenv's InitializeProfiles (ordinal 100), which
- *    creates the profiles directory, Default User and All Users, and writes
- *    ProfileList and the shell folders of HKU\.DEFAULT;
+ * 2. the directories of the programs, before the profiles, as syssetup's
+ *    InitializeProgramFilesDir makes them: the ProgramFilesDir and
+ *    CommonFilesDir of SOFTWARE\Microsoft\Windows\CurrentVersion (which
+ *    tools/mkhive/mino.inf writes, where syssetup writes them from its
+ *    strings) created; one already there is fine, Common Files failing is
+ *    logged, not fatal, as in syssetup -- without C:\Program Files, the
+ *    installer of SumatraPDF, which does not create it, ended with 0 having
+ *    installed nothing (as under ReactOS with the directory renamed); then the
+ *    profiles: userenv's InitializeProfiles (ordinal 100), which creates the
+ *    profiles directory, Default User and All Users, and writes ProfileList
+ *    and the shell folders of HKU\.DEFAULT;
  * 3. the COM servers registered (syssetup.inf's OleControlDlls,
  *    RegistrationPhase2, which syssetup runs after the profiles): CoInitialize,
  *    then the DllRegisterServer of each one on the disk, which writes its
@@ -80,10 +88,20 @@ typedef struct {
 } KEY_VALUE_PARTIAL_INFORMATION;
 #define KEY_VALUE_PARTIAL_INFORMATION_CLASS 2
 
+/* KeyValuePartialInformation, with room for a path (REG_SZ). */
+typedef struct {
+    DWORD TitleIndex;
+    DWORD Type;
+    DWORD DataLength;
+    WCHAR Data[260];
+} KEY_VALUE_PARTIAL_PATH;
+
 #define OBJ_CASE_INSENSITIVE 0x40
 #define MAXIMUM_ALLOWED 0x02000000
 #define REG_SZ 1
+#define REG_EXPAND_SZ 2
 #define REG_DWORD 4
+#define ERROR_ALREADY_EXISTS 183
 #define SHUTDOWN_REBOOT 1
 #define GENERIC_READ 0x80000000
 #define FILE_SHARE_READ 1
@@ -110,6 +128,7 @@ __declspec(dllimport) HMODULE __stdcall LoadLibraryW(const WCHAR *name);
 __declspec(dllimport) void *__stdcall GetProcAddress(HMODULE module, const char *name);
 __declspec(dllimport) DWORD __stdcall GetLastError(void);
 __declspec(dllimport) BOOL __stdcall CopyFileW(const WCHAR *from, const WCHAR *to, BOOL fail_if_exists);
+__declspec(dllimport) BOOL __stdcall CreateDirectoryW(const WCHAR *path, void *security);
 __declspec(dllimport) DWORD __stdcall ExpandEnvironmentStringsW(const WCHAR *from, WCHAR *to, DWORD size);
 __declspec(dllimport) void __stdcall Sleep(DWORD milliseconds);
 __declspec(dllimport) void __stdcall ExitProcess(UINT code);
@@ -509,7 +528,63 @@ static void give_the_rights(void)
     DbgPrint("[minoinit] rights of the accounts: %lu given, %lu not (defltwk.inf)\n", given, failed);
 }
 
-/* 2. The profiles; `profile` receives the directory of Default User. */
+/* 2. The directory that the value `value_name` of the key CurrentVersion
+ * names, created (CreateDirectoryW: its parent must exist). Returns
+ * 0 if the value is missing or the directory could not be made. */
+static BOOL make_named_directory(HANDLE key, const WCHAR *value_name)
+{
+    static KEY_VALUE_PARTIAL_PATH information;
+    WCHAR path[260];
+    UNICODE_STRING name;
+    DWORD size = 0, characters;
+    NTSTATUS status;
+
+    name.Length = (unsigned short)(length(value_name) * 2);
+    name.MaximumLength = name.Length + 2;
+    name.Buffer = value_name;
+    status = NtQueryValueKey(key, &name, KEY_VALUE_PARTIAL_INFORMATION_CLASS, &information,
+                             sizeof information - sizeof(WCHAR), &size);
+    if (!NT_SUCCESS(status) || (information.Type != REG_SZ && information.Type != REG_EXPAND_SZ)) {
+        DbgPrint("[minoinit] %s: %lx, type %lu\n", ascii(value_name), (DWORD)status, information.Type);
+        return 0;
+    }
+    characters = information.DataLength / 2;
+    information.Data[characters < 260 ? characters : 259] = 0;
+    if (!ExpandEnvironmentStringsW(information.Data, path, 260)) {
+        DbgPrint("[minoinit] %s: not expanded (%lu)\n", ascii(value_name), GetLastError());
+        return 0;
+    }
+    if (CreateDirectoryW(path, 0)) {
+        DbgPrint("[minoinit] %s: created\n", ascii(path));
+        return 1;
+    }
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        DbgPrint("[minoinit] %s: already there\n", ascii(path));
+        return 1;
+    }
+    DbgPrint("[minoinit] %s: error %lu\n", ascii(path), GetLastError());
+    return 0;
+}
+
+/* 2. The directories of the programs, as syssetup's InitializeProgramFilesDir
+ * makes them; Common Files, inside, after Program Files. */
+static void make_the_program_directories(void)
+{
+    HANDLE key;
+    NTSTATUS status = open_key(L"\\Registry\\Machine\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion", &key);
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("[minoinit] SOFTWARE\\Microsoft\\Windows\\CurrentVersion: %lx\n", (DWORD)status);
+        stop("no key CurrentVersion");
+    }
+    if (!make_named_directory(key, L"ProgramFilesDir")) {
+        NtClose(key);
+        stop("no directory of the programs");
+    }
+    make_named_directory(key, L"CommonFilesDir");
+    NtClose(key);
+}
+
+/* 2, then. The profiles; `profile` receives the directory of Default User. */
 static void make_the_profiles(WCHAR *profile, DWORD size)
 {
     HMODULE userenv = LoadLibraryW(L"userenv.dll");
@@ -649,6 +724,7 @@ DWORD __stdcall GuiStartup(void)
     WCHAR profile[260];
     wait_for_the_accounts();
     give_the_rights();
+    make_the_program_directories();
     make_the_profiles(profile, 260);
     register_the_dlls();
     consume_the_run_once();
