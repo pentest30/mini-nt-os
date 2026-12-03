@@ -1,5 +1,23 @@
 # Notes de passation
 
+- **Le parcours de SumatraPDF : le huitième du M7** (`claude/sumatrapdf-route2`, M7,
+  [`compat/applications.md`](compat/applications.md#le-parcours-de-sumatrapdf-le-2026-12-03) ; demandé le 2026-12-02
+  par la session de la comparaison sous ReactOS, PR 204). L'installeur ne créait pas `C:\Program Files`, que le
+  registre nommait sans que personne le crée (Inno Setup, MSI et NSIS le créent eux-mêmes) : il rendait 0 sans rien
+  installer. `minoinit` le crée maintenant, avec `Common Files`, d'après `ProgramFilesDir` et `CommonFilesDir`, avant
+  les profils, comme InitializeProgramFilesDir de `syssetup` (pas le constructeur du disque : le répertoire vient de
+  l'installation, et le registre reste le seul à le nommer). Scénario `program-files` (`tests/native/progdir1.c` :
+  `%ProgramFiles%` et `%CommonProgramFiles%` sont des répertoires, un répertoire s'y crée), vérifié par mutation
+  (sans l'étape : erreurs 2 et 3). Le parcours, par la fenêtre, au clavier de QEMU : `ROUTE.PDF` (trois pages,
+  `apps::route_pdf`) ouvert par sa ligne de commande, « / 3 » dans la barre d'outils (`child / 3`), `n`, `+` deux
+  fois, Ctrl+Y dont la boîte « Zoom factor » paraît une fois les touches traitées, Échap, WM_CLOSE ; le banc relit ses
+  réglages (`%APPDATA%\SumatraPDF\SumatraPDF-settings.txt`, dont il saute maintenant la marque UTF-8) :
+  `PageNo = 2`, `Zoom = 75`. Scénario `app-sumatrapdf` : plancher relevé au parcours entier, AMD et Intel. Huit
+  parcours sur dix ; restent Dev-C++ et OpenOffice. **Pas encore** : WM_GETTEXT envoyé à la fenêtre d'un autre
+  processus (`win32k::sent` refuse un message à pointeur vers un autre processus) ; la case de la page, un Edit, ne
+  se lit pas autrement. **Suite** : le parcours de Dev-C++ (ouvrir un projet, le compiler, lancer le programme), ou
+  les messages à pointeur vers un autre processus (WM_GETTEXT d'abord).
+
 - **WinMerge : la copie depuis `0x04609250` vient de MFC 7.1, pas de Mino** (`claude/winmerge-unmapped`, sur main,
   M7, [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02) ; tâche de
   diagnostic demandée le 2026-12-02 par la session du parcours de WinMerge). Une trace temporaire (VAD et pile de

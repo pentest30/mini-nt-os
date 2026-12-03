@@ -8,10 +8,45 @@ requires = userland, native
 session = APPBENCH.EXE
 boots = 2
 app = sumatrapdf
-cpus = default
+cpus = default, intel
 timeout = 900
-# What works today, a floor: the installer starts.
+# What works today, a floor: the installer, which does not create
+# C:\Program Files, installs into it (minoinit makes it at setup, as
+# syssetup: without it, it ended with 0 having installed nothing); the
+# program opens and closes. Its route: ROUTE.PDF (3 pages) opened from its
+# command line, the next page, zoomed in twice from fit page (66.67, then
+# 75), what SumatraPDF remembers of the document read back from its
+# settings.
+expect = [minoinit] C:\Program Files: created
 expect = [appbench] installer started
+expect = [appbench] installer ended: exit code 0
+expect = [appbench]   file C:\Program Files\SumatraPDF\SumatraPDF.exe
+expect = [appbench] installed: C:\Program Files\SumatraPDF\SumatraPDF.exe
+expect = [appbench] program window after
+expect = class SUMATRA_PDF_FRAME, "SumatraPDF"
+expect = [appbench] program closed: exit code 0
+expect = [appbench] route step: opened
+expect = [appbench] route step: three pages
+expect = [appbench] route step: zoom dialog
+expect = [appbench] route step: zoomed
+expect = [appbench] route program closed: exit code 0
+expect = [appbench] route: SumatraPDF-settings.txt,
+expect = FilePath = C:\APPS\ROUTE.PDF
+expect = PageNo = 2
+expect = Zoom = 75
 expect = [appbench] SumatraPDF 2.5.2: report done
+
+# The route's keys: the next page (n), zoom in twice (+), then the Zoom
+# factor dialog (Ctrl+Y), which shows once the keys before it are handled;
+# Escape closes it without changing the zoom.
+keys = [appbench] route step: three pages => n pause:500 "+" pause:500 "+" pause:500 ctrl-y
+keys = [appbench] route step: zoom dialog => esc
+forbid = [appbench] not installed
+forbid = [appbench] program ended by itself
+forbid = [appbench] program still running 15 s after WM_CLOSE
+forbid = [appbench] route still running after
+forbid = [appbench] route did not start
+forbid = [appbench] route program ended by itself
+forbid = [appbench] route program still running 15 s after WM_CLOSE
 forbid = *** STOP:
 forbid = sys: NtQueryInformationProcess class 0x7 is not implemented

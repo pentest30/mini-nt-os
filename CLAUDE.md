@@ -648,6 +648,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`gdi::surface::Surface::is_dib_section` : un bitmap du noyau est dans une section aussi), sinon
   CreateCompatibleBitmap de `gdi32` rendait NULL et son volet de position plantait (scénario `bitmap`) ; l'étape
   `child TEXT` du banc attend une fille MDI. Il compare deux fichiers, fusionne la différence et enregistre.
+  `minoinit` crée `C:\Program Files` et `Common Files` d'après le registre, comme InitializeProgramFilesDir de
+  `syssetup` (scénario `program-files`, `tests/native/progdir1.c`) : l'installeur de SumatraPDF, qui ne le crée pas,
+  n'installait rien. SumatraPDF ouvre un PDF de trois pages (`apps::route_pdf`), passe à la suivante et agrandit
+  deux fois ; le banc relit la page et l'agrandissement dans ses réglages (marque UTF-8 sautée).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

@@ -150,6 +150,24 @@ const KEEPASS_ROUTE_STEPS: &[&str] = &[
     "close",
 ];
 
+/// SumatraPDF's route, through its window: `ROUTE.PDF` given to its command
+/// line (the title "ROUTE.PDF - SumatraPDF", the toolbar's page total
+/// " / 3", a static control), the next page (`n`), zoomed in twice (`+`),
+/// then Ctrl+Y: its "Zoom factor" dialog shows once the keys before it are
+/// handled, and Escape closes it. Closed, SumatraPDF writes the state of
+/// the document in its settings (`PageNo`, `Zoom`), which the probe reads:
+/// the page box, an Edit control of another process, gives its text only to
+/// WM_GETTEXT, which win32k does not carry to another process yet. The keys
+/// are in `tests/boot/app-sumatrapdf/scenario.txt`.
+const SUMATRAPDF_ROUTE_STEPS: &[&str] = &[
+    r"start C:\APPS\ROUTE.PDF",
+    "window ROUTE.PDF - SumatraPDF => opened",
+    "child / 3 => three pages",
+    "window Zoom factor => zoom dialog",
+    "no-window Zoom factor => zoomed",
+    "close",
+];
+
 /// The most steps a route has: the probe takes no more
 /// (`ROUTE_STEPS` of `tests/native/appbench.c`), each under 160 characters.
 pub const ROUTE_STEPS: usize = 24;
@@ -266,6 +284,48 @@ pub fn half_black_bmp(size: u32) -> Vec<u8> {
         bmp.resize(start + row as usize, 0);
     }
     bmp
+}
+
+/// A PDF of `pages` US Letter pages, each saying "Mino route, page N" in
+/// Helvetica (a standard font: nothing embedded), with its cross-reference
+/// table at the offsets of its objects.
+pub fn route_pdf(pages: u32) -> Vec<u8> {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        String::new(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let mut kids = Vec::new();
+    for page in 1..=pages {
+        let text = format!("BT /F1 36 Tf 72 700 Td (Mino route, page {page}) Tj ET");
+        objects.push(format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()));
+        let contents = objects.len();
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {contents} 0 R \
+             /Resources << /Font << /F1 3 0 R >> >> >>"
+        ));
+        kids.push(format!("{} 0 R", objects.len()));
+    }
+    objects[1] = format!("<< /Type /Pages /Kids [{}] /Count {pages} >>", kids.join(" "));
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes(),
+    );
+    pdf
+}
+
+fn sumatrapdf_route_files() -> Vec<(&'static str, Vec<u8>)> {
+    vec![("ROUTE.PDF", route_pdf(3))]
 }
 
 fn gimp_route_files() -> Vec<(&'static str, Vec<u8>)> {
@@ -390,7 +450,13 @@ pub const APPS: [App; 10] = [
         install_seconds: 300,
         program_seconds: 5,
         memory_mb: 256,
-        route: None,
+        route: Some(Route {
+            command: r#""C:\Program Files\SumatraPDF\SumatraPDF.exe""#,
+            seconds: 180,
+            files: sumatrapdf_route_files,
+            output: r"C:\Documents and Settings\Administrator\Application Data\SumatraPDF\SumatraPDF-settings.txt",
+            steps: SUMATRAPDF_ROUTE_STEPS,
+        }),
     },
     App {
         id: "abiword",
@@ -668,7 +734,10 @@ mod tests {
         assert!(!text.contains("route-step="));
         assert!(APPS
             .iter()
-            .filter(|app| !["gimp", "7zip", "notepadpp", "keepass", "peazip", "abiword", "winmerge"].contains(&app.id))
+            .filter(|app| {
+                !["gimp", "7zip", "notepadpp", "keepass", "peazip", "abiword", "winmerge", "sumatrapdf"]
+                    .contains(&app.id)
+            })
             .all(|app| app.route.is_none()));
     }
 
@@ -743,6 +812,43 @@ mod tests {
         let text = probe_commands_for(app, false);
         assert!(text.contains("route-output=C:\\APPS\\ROUTE\\ROUTE.TXT\r\n"), "where -ext2folder puts it");
         assert!(text.contains("route-step=file C:\\APPS\\ROUTE\\ROUTE.TXT => extracted\r\n"));
+    }
+
+    #[test]
+    fn sumatrapdf_opens_a_pdf_of_three_pages() {
+        let pdf = String::from_utf8(route_pdf(3)).expect("an ASCII PDF");
+        assert!(pdf.starts_with("%PDF-1.4\n") && pdf.ends_with("%%EOF\n"));
+        assert!(pdf.contains("/Type /Pages /Kids [5 0 R 7 0 R 9 0 R] /Count 3 >>"));
+        for page in 1..=3 {
+            assert!(pdf.contains(&format!("(Mino route, page {page}) Tj")), "page {page}");
+        }
+        // The cross-reference table, where startxref says, gives the offset
+        // of each of the 9 objects.
+        let start: usize = pdf.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
+        let table: Vec<&str> = pdf[start..].lines().collect();
+        assert_eq!(table[..3], ["xref", "0 10", "0000000000 65535 f "]);
+        for (i, entry) in table[3..12].iter().enumerate() {
+            let offset: usize = entry[..10].parse().unwrap();
+            assert!(pdf[offset..].starts_with(&format!("{} 0 obj\n", i + 1)), "object {}", i + 1);
+        }
+        assert!(table[12].starts_with("trailer"));
+        // Each stream's /Length is its length.
+        for page in 1..=3 {
+            let text = format!("BT /F1 36 Tf 72 700 Td (Mino route, page {page}) Tj ET");
+            assert!(pdf.contains(&format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len())));
+        }
+        let app = find("sumatrapdf").unwrap();
+        let route = app.route.expect("SumatraPDF's route");
+        assert_eq!((route.files)().iter().map(|(name, _)| *name).collect::<Vec<_>>(), ["ROUTE.PDF"]);
+        let text = probe_commands_for(app, false);
+        assert!(text.contains("route=\"C:\\Program Files\\SumatraPDF\\SumatraPDF.exe\"\r\n"));
+        assert!(text.contains("route-step=start C:\\APPS\\ROUTE.PDF\r\n"), "the PDF on its command line");
+        assert!(text.contains("route-step=child / 3 => three pages\r\n"), "the toolbar's page total");
+        // What it remembers of the document, written when it closes.
+        assert!(text.contains(
+            "route-output=C:\\Documents and Settings\\Administrator\\Application Data\\SumatraPDF\\\
+             SumatraPDF-settings.txt\r\n"
+        ));
     }
 
     #[test]
