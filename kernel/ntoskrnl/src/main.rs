@@ -7105,7 +7105,7 @@ fn section_service_self_test() {
     use abi::file::*;
     use abi::memory::{SEC_COMMIT, SEC_IMAGE, VIEW_SHARE};
     use abi::ntstatus::{
-        NtStatus, STATUS_ACCESS_DENIED, STATUS_INVALID_FILE_FOR_SECTION, STATUS_INVALID_IMAGE_FORMAT,
+        NtStatus, STATUS_ACCESS_DENIED, STATUS_INVALID_FILE_FOR_SECTION, STATUS_INVALID_IMAGE_NOT_MZ,
         STATUS_INVALID_PARAMETER_4, STATUS_NOT_MAPPED_VIEW, STATUS_SUCCESS, STATUS_WAIT_0,
     };
     use abi::object::OBJ_CASE_INSENSITIVE;
@@ -7251,7 +7251,7 @@ fn section_service_self_test() {
     assert_eq!(statuses[11], STATUS_SUCCESS, "NtOpenSection by its name");
     assert_eq!(statuses[12], STATUS_SUCCESS, "the image at its base");
     assert_eq!((read(BASE + 8), read(MZ) & 0xFFFF), (TEST_EXE_BASE, 0x5A4D), "MZ at the image base");
-    assert_eq!(statuses[13], STATUS_INVALID_IMAGE_FORMAT, "KERNEL.BIN is not an image");
+    assert_eq!(statuses[13], STATUS_INVALID_IMAGE_NOT_MZ, "KERNEL.BIN is not an MZ executable");
     assert_eq!(statuses[14], STATUS_SUCCESS, "a paging-file section");
     assert_eq!(statuses[15], STATUS_INVALID_PARAMETER_4, "a paging-file section without a size");
     assert!(ob::namespace().open(NAMED, None, None, 0).is_ok(), "the section is named");
