@@ -41,8 +41,8 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [174](https://github.com/pentest30/mini-nt-os/pull/174) | 3 | 3 | 0 | 0 | 0 | 0 | 0 |
 | [176](https://github.com/pentest30/mini-nt-os/pull/176) | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | [177](https://github.com/pentest30/mini-nt-os/pull/177) | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| [206](https://github.com/pentest30/mini-nt-os/pull/206) | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| **Total** | **102** | **57** | **11** | **4** | **4** | **26** | **6** |
+| [206](https://github.com/pentest30/mini-nt-os/pull/206) | 2 | 0 | 0 | 0 | 0 | 2 | 0 |
+| **Total** | **103** | **57** | **11** | **4** | **4** | **27** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178 et 206 ; sur les PR
 173, 175 et 178, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
@@ -417,11 +417,12 @@ Aucun défaut manqué vérifié.
 ## PR 206 : `C:\Program Files` fait par `minoinit`, le parcours de SumatraPDF
 
 Commits relus par Vortex : `743cff8` et `4136dae` (rien à corriger), puis `9ad7ccd` (la fusion de main, PR 203).
-Évalué le 2026-12-03. Une remarque, sur du code inchangé depuis `743cff8`, que Vortex avait approuvé deux fois ;
-Codex n'en a posté aucune.
+Évalué le 2026-12-03. Une remarque, sur du code inchangé depuis `743cff8`, que Vortex avait approuvé deux fois,
+puis répétée à `1f21eb5` (l'évaluation, poussée avant la réponse dans le fil) ; Codex n'en a posté aucune.
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `tests/native/minoinit.c:561` | CreateDirectoryW rend aussi ERROR_ALREADY_EXISTS quand un fichier occupe le chemin ; `make_named_directory` l'accepte comme un répertoire, et `minoinit` redémarre avec un `%ProgramFiles%` inutilisable : vérifier que ce qui existe est un répertoire. | Sans suite | Le fait est vrai, mais c'est ce que fait ReactOS : InitializeProgramFilesDir de `syssetup` (`dll/win32/syssetup/install.c`) n'échoue sur CreateDirectoryW que si `GetLastError() != ERROR_ALREADY_EXISTS`, sans regarder ce qui existe. Aucun chemin de Mino n'y mène non plus : `minoinit` ne tourne qu'au premier démarrage, sur un disque construit par `xtask` (`tools/mkfat`) où rien ne s'appelle `Program Files` ; et si un fichier y était, le scénario `program-files` le dirait (`progdir1` : « FAIL … is not a directory »). | Aucune ; réponse dans le fil. |
+| idem (sur `1f21eb5`, hors des lignes changées) | La même. | Sans suite | Redite. | Aucune. |
 
 Aucun défaut manqué vérifié.
