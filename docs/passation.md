@@ -17,6 +17,42 @@
   processus (`win32k::sent` refuse un message à pointeur vers un autre processus) ; la case de la page, un Edit, ne
   se lit pas autrement. **Suite** : le parcours de Dev-C++ (ouvrir un projet, le compiler, lancer le programme), ou
   les messages à pointeur vers un autre processus (WM_GETTEXT d'abord).
+- **Le `WND` écrit avant le crochet WH_CBT : plus d'assertion de `user32` à l'ouverture d'un menu de WinMerge**
+  (`claude/cbt-wnd-early`, sur `claude/distracted-mclean-64339c` (PR 203), M7,
+  [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02),
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-49--les-items-de-menu-dessinés-par-leur-propriétaire-wm_measureitem-wm_drawitem)
+  ; tâche de diagnostic demandée le 2026-12-02 par la session des menus de WinMerge). Mesuré avant de corriger par
+  une trace temporaire (jamais commitée) du `WND` lu dans le tas du bureau à chaque appel de WH_CBT : « Assertion
+  failed: Ptr != NULL » (`user_x.h:20`) et « Outside Access and Denied! » (`class.c:1145`) paraissent pendant le
+  crochet HCBT_CREATEWND de WinMerge pour la fenêtre #32768 du menu, dont le `WND` était à zéro (handle,
+  `head.pti`, `pcls`, `PropListHead`). `window::create_window` n'écrivait le `WND` qu'à la première mise à jour (le
+  nom, le menu de la classe, la place après le crochet) : toute fenêtre sans nom arrivait au crochet à zéro (325
+  appels dans le parcours, presque tous ainsi). La ligne 20 est DesktopPtrToUser du `pcls` nul (GetClassLong…), pas
+  IntGetProp (qui s'arrêterait à la ligne 6) comme le supposait la note d'avant. Le `WND` est maintenant écrit dès
+  que la fenêtre est dans la table des handles, comme `create_desktop_window` le faisait déjà. Scénario
+  `cbt-hook-wnd` (`tests/native/cbtwnd1.c`, AMD et Intel : GetWindowLong du style et de la procédure,
+  GetClassLong(GCW_ATOM), GetWindowThreadProcessId et GetProp dans le crochet, pour une fenêtre sans nom puis le
+  #32768 de TrackPopupMenuEx) ; sans la correction, tout y est nul et `user32` dit les deux messages : il échoue.
+  `app-winmerge` interdit maintenant les deux messages. Vérifié : lint, 1 355 tests hôte, `cbt-hook-wnd` (AMD et
+  Intel ; AMD sans la correction : il échoue), `cbt-hook`, `hooks`, `menu`, `owner-draw-menu`, `window-menu`,
+  `next-menu` (AMD et Intel), `app-winmerge` (AMD, sans aucun des deux messages) ; pas la suite de démarrage
+  entière. **Suite** : le parcours de SumatraPDF ou de Dev-C++.
+- **Les dix applications du M7 sous ReactOS 0.4.16** (`claude/priceless-wright-7e9c13`, M7,
+  [`compat/applications.md`](compat/applications.md#les-dix-applications-sous-reactos-0416-le-2026-12-02) ; demandé
+  le 2026-12-02 par la session du parcours de WinMerge, pour séparer les défauts de Mino de ceux du mode utilisateur
+  de ReactOS). Une machine VirtualBox installée depuis l'ISO de l'archive que `fetch-userland` avait vérifiée (même
+  SHA-256), le même `APPBENCH.EXE` et les mêmes installeurs, les parcours manquants faits à la main. Sous ReactOS,
+  les dix s'installent (code 0) et démarrent, et les dix parcours passent, SumatraPDF, Dev-C++ et OpenOffice compris.
+  Écarts de Mino : SumatraPDF ne s'installe pas faute de `C:\Program Files` sur le disque des scénarios (vérifié en
+  le renommant sous ReactOS : la même erreur 3), `\lang0` dans le RTF d'AbiWord (NtUserCallOneParam 0x28,
+  GETKEYBOARDLAYOUT, sans handler), les menus vides de WinMerge (remplis sous ReactOS ; corrigés depuis, PR 203),
+  Dev-C++ encore vivant 15 s
+  après WM_CLOSE. Confirmés hors de Mino : la copie de MFC 7.1 de WinMerge, le `cmd.exe` de `conutils` qui fige la
+  fermeture de PeaZip (deux `cmd` restent sous ReactOS aussi). Défauts de ReactOS seul : Ctrl+B de KeePass après la
+  boîte du mot de passe, les repeints et l'assertion d'ATL d'OpenOffice. Version annoncée : Notepad++ lance `gup.exe`
+  sous ReactOS (5.2), qui manque GetTickCount64. Docs seules ; les scripts de la machine sont dans les notes de la
+  session, pas dans le dépôt. **Suite** : `C:\Program Files` sur le disque des scénarios `app-*`, puis le parcours de
+  SumatraPDF ; GETKEYBOARDLAYOUT ; la fin de Dev-C++ après WM_CLOSE.
 
 - **Les menus de WinMerge montrent leurs items : WM_MEASUREITEM et WM_DRAWITEM** (`claude/distracted-mclean-64339c`,
   M7, [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02),

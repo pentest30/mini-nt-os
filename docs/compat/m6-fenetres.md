@@ -2397,10 +2397,19 @@ raccourcis (266 × 221 pixels), et le parcours de WinMerge choisit sa différenc
 reçoit ODA_DRAWENTIRE (MENU_SelectItem n'envoie ODA_SELECT qu'aux deux items qui changent). Pas encore : les items
 dessinés par leur propriétaire dans une barre de menus (`menubar`).
 
-Vu en route, pas fait : à Alt+M, avant la mise en page, `user32` journalise une assertion (`user_x.h`, ligne 20 :
-`Ptr != NULL`, dans SharedPtrToUser, sur la liste des propriétés que parcourt IntGetProp) puis « Outside Access and
-Denied! » (`class.c:1145` : GetWindowLongPtr de GWLP_WNDPROC refusé par TestWindowProcess). Hypothèse, à vérifier :
-le crochet WH_CBT de l'application voit la fenêtre #32768 (HCBT_CREATEWND) avant que son `WND` soit écrit dans le
-tas du bureau. `window::create_window` ne l'écrit qu'à sa première mise à jour (son nom, son menu de classe, puis sa
-place après le crochet), et le #32768 n'a ni nom ni menu de classe : `user32` lirait des zéros (`PropListHead.Flink`
-et `head.pti` nuls). Une tâche de diagnostic.
+Vu en route, diagnostiqué et corrigé le 2026-12-02 : à Alt+M, avant la mise en page, `user32` journalisait une
+assertion (`user_x.h`, ligne 20 : `Ptr != NULL`) puis « Outside Access and Denied! » (`class.c:1145` : GetWindowLong
+de GWLP_WNDPROC refusé par TestWindowProcess). Mesuré par une trace temporaire (jamais commitée) du `WND` lu dans le
+tas du bureau à l'appel de WH_CBT : les deux messages viennent du crochet HCBT_CREATEWND de WinMerge, pendant son
+appel pour la fenêtre #32768 du menu, dont le `WND` était encore à zéro (handle, `head.pti`, `pcls` et
+`PropListHead` nuls). `window::create_window` n'écrivait le `WND` qu'à la première mise à jour de la fenêtre (son
+nom, le menu de sa classe, puis sa place après le crochet) : toute fenêtre sans nom arrivait au crochet à zéro
+(325 appels du crochet dans le parcours, presque tous ainsi), et seul le #32768 faisait parler `user32`. La ligne
+20 est DesktopPtrToUser du `pcls` nul (GetClassLong et ses semblables), et non la liste des propriétés que l'on
+soupçonnait : IntGetProp s'arrête à la ligne 6 (SharedPtrToUser), que WinMerge n'atteint pas. Le `WND` est
+maintenant écrit dès que la fenêtre est dans la table des handles, comme IntCreateWindow le remplit dans le tas
+(et comme `create_desktop_window` le faisait déjà). Scénario `cbt-hook-wnd` (`tests/native/cbtwnd1.c`, AMD et
+Intel) : dans le crochet, pour une fenêtre sans nom puis pour le #32768 de TrackPopupMenuEx, GetWindowLong (style,
+procédure), GetClassLong (GCW_ATOM), GetWindowThreadProcessId et GetProp lisent le vrai `WND`. Sans la correction,
+tout y est nul et `user32` dit les deux messages (et la ligne 6 pour GetProp) : il échoue. Dans `app-winmerge`,
+les deux messages ont disparu, et le scénario les interdit.
