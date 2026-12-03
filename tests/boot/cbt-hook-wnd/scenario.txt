@@ -1,0 +1,28 @@
+# The WND that a WH_CBT hook reads at HCBT_CREATEWND (tests/native/cbtwnd1.c,
+# MinGW, linked to ReactOS's kernel32 and user32): CBTWND1.EXE takes the
+# place of winlogon.exe and takes WinSta0\Default. user32 reads a window's
+# WND in the desktop heap itself: win32k writes it when the window is put in
+# the handle table (window::create_window), before the hook. It wrote it at
+# the window's first change (its name, its class menu, its rectangle): for a
+# window without a name, the hook read a zeroed WND, and user32 said
+# "Assertion failed: Ptr != NULL" (user_x.h line 20, the WND's class) and
+# "Outside Access and Denied!" (GetWindowLong of GWL_WNDPROC) where MFC's
+# hook looked at a menu window of WinMerge (docs/compat/applications.md).
+# In the hook: the style, the procedure, the class atom, the thread and the
+# process, no property; for a window without a name, then for the #32768
+# of TrackPopupMenuEx.
+features = test-smss
+requires = userland, native
+initial-command = CBTWND1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [cbtwnd] on WinSta0\Default
+expect = [cbtwnd] step 1: a window without a name: called 1, class CbtWndTest, style 1, procedure 1 (error 0), atom 1, thread 1, process 1, property 0
+expect = [cbtwnd] step 2: the menu's window: called 1, class #32768, style 1, procedure 1 (error 0), atom 1, thread 1, process 1, property 0
+expect = [cbtwnd] step 2: TrackPopupMenuEx 0
+expect = [cbtwnd] done
+
+forbid = Assertion failed
+forbid = Outside Access and Denied!
+forbid = *** STOP:

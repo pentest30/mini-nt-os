@@ -720,7 +720,9 @@ contrôles remplis), et ses commandes allaient à DefDlgProc, qui n'en fait rien
 
 Fait comme ReactOS (`co_UserCreateWindowEx`, `co_IntCallHookProc`, `User32CallHookProcFromKernel`) : WH_CBT est appelé
 pour HCBT_CREATEWND dans `win32k::window::create_window`, une fois la fenêtre et le menu de sa classe faits, avant
-WM_GETMINMAXINFO et WM_NCCREATE (`win32k::hook::create_window`). Le crochet reçoit la fenêtre et un CBT_CREATEWND :
+WM_GETMINMAXINFO et WM_NCCREATE (`win32k::hook::create_window`). Son `WND` est déjà écrit dans le tas du bureau, où
+`user32` le lit lui-même (depuis le 2026-12-02 : une fenêtre sans nom y était à zéro, voir le parcours de WinMerge
+et le scénario `cbt-hook-wnd`). Le crochet reçoit la fenêtre et un CBT_CREATEWND :
 le style réel, la place et la taille données, les pointeurs de nom et de classe de l'appelant (ReactOS donne pour la
 classe une adresse du noyau ; Mino, l'atome ou le nom que l'appelant a passé) ; ce qu'il change de la place, de la
 taille et de la fenêtre d'avant revient (cette dernière n'est pas encore suivie) ; un résultat non nul refuse la
@@ -1095,13 +1097,25 @@ parcours choisit sa différence par le menu Merge (Alt+M, Entrée) et non plus p
 WM_MEASUREITEM et WM_DRAWITEM de WinMerge. Les autres messages vus à ce moment ne causaient pas les menus vides :
 NtGdiGetDCforBitmap (sans handler, appelé de `gdi32` avec un bitmap ; `gdi32` fait alors un DC compatible) et
 « GetObject of a brush, a pen, a region or a DC: not yet » paraissent plus tôt, à la comparaison ; l'assertion de
-`user32` (`user_x.h`, ligne 20 : `Ptr != NULL`, sur la liste des propriétés que parcourt IntGetProp) et « Outside
-Access and Denied! » (`class.c:1145` : GetWindowLongPtr de GWLP_WNDPROC refusé par TestWindowProcess) paraissent à
-Alt+M, avant la mise en page, et restent. Hypothèse, à vérifier : le crochet WH_CBT de WinMerge voit la fenêtre
-#32768 avant que son `WND` soit écrit dans le tas du bureau, et `user32` y lit des zéros (l'étape 49).
+`user32` et « Outside Access and Denied! », à Alt+M avant la mise en page, venaient d'un autre défaut (ci-dessous).
 
-**Pas encore**, vus dans son journal sans arrêter le parcours : l'assertion et le refus de `user32` à l'ouverture
-d'un menu, ci-dessus ; NtGdiGetDCforBitmap ; GetObject d'un pinceau, d'un stylo, d'une région ou d'un DC ;
+**L'assertion et le refus de `user32` à l'ouverture d'un menu**, diagnostiqués et corrigés le 2026-12-02 : un
+défaut de Mino. `user32` disait « Assertion failed: Ptr != NULL » (`user_x.h`, ligne 20 : DesktopPtrToUser) puis
+« Outside Access and Denied! » (`class.c:1145` : GetWindowLong de GWLP_WNDPROC refusé par TestWindowProcess). Une
+trace temporaire (jamais commitée) du `WND` dans le tas du bureau à chaque appel de WH_CBT montre les deux messages
+pendant le crochet HCBT_CREATEWND de WinMerge pour la fenêtre #32768 du menu, dont le `WND` était à zéro : win32k ne
+l'écrivait qu'à la première mise à jour de la fenêtre (son nom, le menu de sa classe, sa place après le crochet), si
+bien que toute fenêtre sans nom arrivait au crochet sans thread, sans classe ni liste de propriétés pour `user32`
+(325 appels du crochet dans le parcours, presque tous ainsi ; seul le #32768 faisait parler `user32`). La ligne 20
+est le `pcls` nul de la fenêtre (GetClassLong et ses semblables), pas la liste des propriétés que l'on soupçonnait
+(IntGetProp s'arrêterait à la ligne 6). Le `WND` est maintenant écrit dès que la fenêtre est dans la table des
+handles (`win32k::window::create_window`, comme IntCreateWindow ;
+[étape 49 de `m6-fenetres.md`](m6-fenetres.md#étape-49--les-items-de-menu-dessinés-par-leur-propriétaire-wm_measureitem-wm_drawitem)).
+Scénario `cbt-hook-wnd` (`tests/native/cbtwnd1.c`, AMD et Intel), qui échoue sans la correction ; les deux messages
+ont disparu du parcours de WinMerge, dont le scénario les interdit désormais.
+
+**Pas encore**, vus dans son journal sans arrêter le parcours : NtGdiGetDCforBitmap ; GetObject d'un pinceau, d'un
+stylo, d'une région ou d'un DC ;
 NtGdiGetTransform (« NtGdiGetTransform failed! » de GetOutlineTextMetricsW), NtUserQueryInputContext,
 NtUserCallOneParam 0x31, la classe 0x26 de NtUserSystemParametersInfo ; la DLL de langue cherchée sous un nom
 illisible (`C:\APPS\ǽ`).
