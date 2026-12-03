@@ -37,11 +37,13 @@ expect = route file: Mino route
 expect = route file: the line the merge copies
 expect = [appbench] WinMerge 2.12.4: report done
 
-# The route's keys: in the compare, the merge (Alt+Down selects the
-# difference, Alt+Right copies it from the left pane to the right); then,
+# The route's keys: in the compare, the merge (Next Difference, the first
+# item of the Merge menu, opened by Alt+M: its items are drawn by WinMerge,
+# measured by WM_MEASUREITEM and painted by WM_DRAWITEM; Enter selects the
+# difference; Alt+Right copies it from the left pane to the right); then,
 # WinMerge's "The selected files are identical." closed (Enter), the save
 # of the right file (Ctrl+S) and its text copied (Ctrl+A, Ctrl+C).
-keys = [appbench] route step: compared => alt-down pause:500 alt-right
+keys = [appbench] route step: compared => alt-m pause:1000 ret pause:500 alt-right
 keys = [appbench] route step: identical => ret pause:500 ctrl-s pause:500 ctrl-a ctrl-c
 forbid = Unable to create a temporary file
 forbid = User privileges: None

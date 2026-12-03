@@ -648,6 +648,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`gdi::surface::Surface::is_dib_section` : un bitmap du noyau est dans une section aussi), sinon
   CreateCompatibleBitmap de `gdi32` rendait NULL et son volet de position plantait (scénario `bitmap`) ; l'étape
   `child TEXT` du banc attend une fille MDI. Il compare deux fichiers, fusionne la différence et enregistre.
+  Les items de menu dessinés par leur propriétaire (`win32k::menupopup` : WM_MEASUREITEM et WM_DRAWITEM à la
+  propriétaire du menu, la police des menus `gdi::fontobj::menu_font`) : les menus de WinMerge (`BCMenu`) montrent
+  leurs items, et son parcours passe par le menu Merge ; scénario `owner-draw-menu` (`tests/native/odmenu1.c`).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

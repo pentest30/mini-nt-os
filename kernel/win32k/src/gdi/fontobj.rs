@@ -40,6 +40,7 @@ use abi::gdi::{
     SYMBOL_CHARSET, TRUETYPE_FONTTYPE,
 };
 use abi::ntstatus::NtStatus;
+use hal::sync::Once;
 
 use super::handles::{self, Object, OWNER_PUBLIC};
 use crate::font::{self, Face, Quality, TextRun};
@@ -81,6 +82,45 @@ pub fn create_stock(logfont: LogFontW32) -> Result<u32, NtStatus> {
     let handle =
         handles::insert(Object::Font(Arc::new(FontObject { logfont })), LO_FONT_TYPE, objt::LFONT, OWNER_PUBLIC)?;
     handles::make_stock(handle)
+}
+
+/// La police des menus (`ghMenuFont`), publique, une fois créée.
+static MENU_FONT: Once<u32> = Once::new();
+
+/// MenuInit : la police des menus (`lfMenuFont` des métriques, `logfont`),
+/// publique comme une police de stock ; les DC où le noyau dessine un menu
+/// la prennent (MENU_DrawPopupMenu).
+///
+/// # Panics
+/// Au second appel.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, au démarrage, après les objets de stock.
+pub fn init_menu_font(logfont: LogFontW32) -> Result<(), NtStatus> {
+    assert!(MENU_FONT.get().is_none(), "the menu font created twice");
+    let handle = create_stock(logfont)?;
+    MENU_FONT.call_once(|| handle);
+    Ok(())
+}
+
+/// Le handle de la police des menus (`ghMenuFont`) ; 0 avant
+/// [`init_menu_font`].
+///
+/// # IRQL
+/// Tout niveau.
+pub fn menu_font() -> u32 {
+    MENU_FONT.get().copied().unwrap_or(0)
+}
+
+/// IntGetDialogBaseUnits : la hauteur d'un caractère (`tmHeight`) de la
+/// police d'un DC neuf (SYSTEM_FONT), le haut de GetDialogBaseUnits ; 0
+/// sans la police installée.
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn dialog_base_height() -> i32 {
+    let system = stock_fonts().iter().find(|(index, _)| *index == stock::SYSTEM_FONT).map(|(_, logfont)| *logfont);
+    system.and_then(|logfont| text_metrics(&logfont)).map_or(0, |tm| tm.text_metric.height)
 }
 
 /// NtGdiHfontCreate : un objet police de `logfont`, au processus `pid` ;

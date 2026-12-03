@@ -274,7 +274,7 @@ fn init_popup(owner: &Window, menu: u32) -> bool {
         ..CreateParams::default()
     };
     let Ok(window) = window::create_window(params) else { return false };
-    crate::menupopup::register(window.handle, menu);
+    crate::menupopup::register(window.handle, menu, owner.handle);
     crate::menu::set_hwnd(menu, window.handle);
     true
 }
@@ -379,7 +379,9 @@ fn show_popup(menu: u32, flags: u32, (x, y): (i32, i32), exclude: Option<Rect>) 
     let mut items = state.items.clone();
     let no_check = state.flags & mns::NOCHECK != 0;
     let m = crate::metrics::get;
-    let (width, height) = crate::menupopup::layout(&mut items, no_check, &crate::menubar::system_font(), &m);
+    let owner = crate::menupopup::owner_of(state.hwnd).and_then(window::get);
+    let measure = |item: &crate::menu::Item| crate::menupopup::measure_item(owner.as_ref(), item);
+    let (width, height) = crate::menupopup::layout(&mut items, no_check, &crate::menubar::system_font(), &m, &measure);
     crate::menu::set_places(menu, &items, width as u32, height as u32);
     let size = (width + 2 * m(sm::CXDLGFRAME), height + 2 * m(sm::CYDLGFRAME));
     let monitor = crate::monitor::primary().map_or_else(|| Rect::new(0, 0, 640, 480), |monitor| monitor.rect);
