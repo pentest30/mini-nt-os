@@ -496,6 +496,21 @@ l'installeur tracent des rectangles aux coordonnées du bureau (391, 229)-(888, 
 (0, 0)-(497, 378) — la divergence des espaces de coordonnées entre les régions de peinture et les rectangles
 des fenêtres est la piste suivante, avec les restes du bitmap hors du rectangle de la page.
 
+**Le scénario vérifie la page, le 2026-12-03.** `app-npp-interactive` attendait `screen = 0 0 000000`, qui ne
+devait pas passer : le scénario servait au diagnostic, et l'on regardait sa capture. Ses clics visaient les boutons
+du wizard à (0, 0). Depuis que SystemParametersInfo(SPI_GETWORKAREA) rend la zone de travail (`24faa307`, le
+2026-11-23), NSIS centre son wizard comme sous XP, à (389, 207)-(890, 592) sur l'écran de 1280×800 : les clics
+tombent à côté, et c'est le banc qui mène le wizard en répondant à chaque page par son bouton par défaut après 10 s
+sans changement (`run_installer` d'`appbench.c`). Le pixel (0, 0) est le fond du bureau (5A7EDC) ; les captures du
+2026-11-25 et du 2026-12-02 montrent le même wizard : pas de régression. Le scénario n'a plus de clics ; il attend la page de
+progression (`[appbench]    control: Installing`) et vérifie ses pixels : l'en-tête blanc, son image verte, le
+jambage du I de « Installing », la face de la page sous « Show details ». Pas le remplissage de la barre : sous QEMU,
+l'extraction est lente (le 2026-11-25 encore à « Extract: c.xml... 64% », la barre vide ; le 2026-12-02 à 37 %), et
+le banc termine l'installateur à sa neuvième réponse, une vingtaine de secondes après l'arrivée de la page (un run du
+2026-12-03 avec ce pixel a échoué : l'installateur terminé, il n'avait écrit que `c.xml`, vide). Reste le défaut décrit plus haut, autour de
+la page : sous l'en-tête, de part et d'autre (x 391-414 et 864-888), l'image et le fond blanc de la page d'accueil
+restent, là où XP repeint de la couleur du dialogue. Le scénario ne le vérifie pas encore.
+
 ### CALLPROCDATA : Inno Setup 5.4 installe, le 2026-11-21
 
 Les installeurs Inno Setup 5.4 (PeaZip 5.4.2, GIMP 5.4.3, tous deux ANSI) finissaient sur `STATUS_STACK_OVERFLOW`,

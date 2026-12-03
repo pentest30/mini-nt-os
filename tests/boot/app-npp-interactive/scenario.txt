@@ -1,7 +1,7 @@
 # M7 bench: the Notepad++ 7.9.2 installer (NSIS) run VISIBLE in the session
-# (interactive: no /S), its wizard driven by QEMU's mouse to reach the
-# progress page, where the drawing is checked (the header, the bitmap at the
-# left, the progress bar). The bench runs as the shell of the logged-on user
+# (interactive: no /S), its wizard taken to the progress page, where the
+# drawing is checked (the header, its bitmap at the left, the title, the
+# progress bar). The bench runs as the shell of the logged-on user
 # (session). The floor: the wizard's pages advance (the bench prints each
 # window of the installer), and the pixels of the progress page.
 features = test-smss, interactive
@@ -16,28 +16,37 @@ timeout = 1500
 expect = We are logged on
 expect = the bench starts in the user's session
 expect = [appbench] installer started
-expect = [appbench] window: PID
+# The pages: "Installer Language" (OK), the welcome (Next), the licence
+# (I Agree), the directory, the components (Next, then Install). The bench
+# answers each with its default button once the installer's windows have
+# not changed for 10 s (appbench.c, run_installer), and prints the windows
+# first: the progress page is up once its title is among the controls. That
+# is the bench's 7th answer; nothing changes the windows while the installer
+# extracts, so the 8th follows 10 s later, and 10 s after it the bench
+# terminates the installer (8 answers at most): the page stays on the screen
+# for about 20 s after the marker.
+expect = [appbench]    control: Installing
 
-# The screen: 1280x800, the cursor starts at its centre (640, 400). The
-# wizard's window sits at (0, 0)-(497, 378): the button bar holds
-# Volgende > (Next) at (323, 348)-(398, 368) — the same slot carries
-# I Agree on the licence page and Install on the components page — and
-# Kanselleer at (410, 348)-(483, 368). A click is the moves to the button
-# (the PS/2 queue holds packets of at most 127 pixels) then press and
-# release. The moves are relative and nothing resets the cursor: the first
-# click goes from the centre to the button, and the cursor stays there —
-# the button holds the same slot on every page (Next, I Agree, Install),
-# so the next clicks are just a press and a release. They go at fixed
-# times from the installer's start (the wizard draws its pages in the
-# first seconds; the bench answers a dialog of the installer itself after
-# 10 s of quiet, so the clicks must run ahead of it): the welcome page,
-# the licence, the directory, the components, and Install.
-keys = [appbench] installer started => pause:5000 move:-127,-16 move:-127,-16 move:-26,-10 press:1 release pause:8000 press:1 release pause:8000 press:1 release pause:8000 press:1 release pause:8000 press:1 release
-
-# The screen checks below never match yet (a black corner): the capture in
-# screen.ppm is what this run is for — the last one lands on the progress
-# page.
-screen = 0 0 000000
-screen-wait = 40
+# The screen: 1280x800. NSIS centres its wizard on the work area: the window
+# at (389, 207)-(890, 592) since SystemParametersInfo(SPI_GETWORKAREA)
+# returns it (24faa307, 2026-11-23; before, at (0, 0), where the pixel is now
+# the desktop's 5A7EDC). On the progress page: the header, white, holds the
+# green bitmap at its left and the title "Installing" in black bold Tahoma
+# (the stem of its I at (551, 244)); below "Show details", the page's own
+# face, COLOR_BTNFACE. The same pixels in the captures of 2026-11-25 and
+# 2026-12-02. Not the progress bar's fill: the extraction is slow under QEMU
+# (on 2026-11-25 still at "Extract: c.xml... 64%", the bar empty, on
+# 2026-12-02 at 37 %) and the bench ends it.
+#
+# Not checked yet: the parent around the page still shows the welcome
+# page's left image and white background (x 391-414 and 864-888, below the
+# header), which XP repaints with the dialog's face: the defect that
+# 2026-11-21's session reported (docs/compat/applications.md, "La page de
+# progression des NSIS"), still to fix.
+screen = 850 245 FFFFFF
+screen = 420 260 356A2F
+screen = 551 244 000000
+screen = 640 450 D4D0C8
+screen-wait = 15
 
 forbid = *** STOP:

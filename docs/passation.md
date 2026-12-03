@@ -1,5 +1,17 @@
 # Notes de passation
 
+- **`app-npp-interactive` vérifie la page de progression au lieu d'un pixel qui ne devait pas passer**
+  (`claude/npp-interactive-checks`, M7,
+  [`compat/applications.md`](compat/applications.md#la-page-de-progression-des-nsis-le-2026-11-21) ; tâche de
+  diagnostic demandée le 2026-12-03 par la session qui suivait les échecs de `main`). Pas une régression :
+  son `screen = 0 0 000000` était un repère de diagnostic (« never match yet »), et ses clics de souris visaient le
+  wizard à (0, 0), que NSIS centre depuis `24faa307` (SPI_GETWORKAREA) : (0, 0) est le bureau, 5A7EDC, et le banc
+  mène seul le wizard par ses réponses. Plus de clics ; le scénario attend `[appbench]    control: Installing` et
+  vérifie l'en-tête, son image, le titre et la face de la page. Pas le remplissage de la barre : l'extraction est
+  lente sous QEMU et le banc termine l'installateur une vingtaine de secondes après la page. Vérifié : lint ; trois
+  runs, le premier avec le pixel de la barre (échoué), les deux suivants sans (passés : la barre remplie à x = 440
+  dans l'un, vide dans l'autre). **Suite** : le défaut autour de la page (l'image et le fond blanc de la page
+  d'accueil restent à gauche et à droite sous l'en-tête), pas encore vérifié par le scénario.
 - **L'ESP du plan suit les fichiers de boot du média : `installer-finish` repasse** (`claude/installer-esp-boot-files`,
   M7, [`compat/io-install.md`](compat/io-install.md#lesp-suit-les-fichiers-de-boot-2026-12-03) ; tâche de
   diagnostic demandée le 2026-12-03 par la session qui suivait les échecs de `main`). `[setup] copy failed: c0000185`
