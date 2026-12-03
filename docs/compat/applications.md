@@ -25,7 +25,7 @@ pour que chaque application teste autre chose. Elles sont rangées de la plus si
 | 2 | Notepad++ 7.9.2 (2020) | GPL | NSIS | Scintilla, onglets, Rechercher et Remplacer | taper, remplacer, enregistrer, rouvrir (fait au clavier, le 2026-11-22) |
 | 3 | KeePass 1.18 (2010) | GPL | Inno Setup | MFC, cryptographie, dialogues | créer une base et une entrée, enregistrer, rouvrir avec le mot de passe (fait au clavier, le 2026-11-22) |
 | 4 | WinMerge 2.12.4 (2009) | GPL | Inno Setup | MFC, vues côte à côte | comparer deux fichiers, fusionner une différence, enregistrer (fait au clavier, le 2026-12-02) |
-| 5 | SumatraPDF 2.5.2 (2014) | GPL | le sien | rendu de pages, défilement | ouvrir un PDF fourni, page suivante, zoom |
+| 5 | SumatraPDF 2.5.2 (2014) | GPL | le sien | rendu de pages, défilement | ouvrir un PDF fourni, page suivante, zoom (fait au clavier, le 2026-12-03 : la page et l'agrandissement relus de ses réglages) |
 | 6 | AbiWord 2.4.1 (2005) | GPL | NSIS | traitement de texte, polices, RTF | taper, mettre en gras, enregistrer en `.rtf`, rouvrir (fait au clavier, le 2026-11-27) |
 | 7 | PeaZip 3.9.1 (2011) | LGPL | Inno Setup | Lazarus et Free Pascal (LCL) | ouvrir une archive, l'extraire (fait le 2026-11-23 : l'archive listée dans son titre, l'extraction par `-ext2folder`) |
 | 8 | Dev-C++ 4.9.9.2 (2005) | GPL | NSIS | Delphi (VCL), processus `gcc` lancés | ouvrir un projet, le compiler, lancer le programme |
@@ -123,7 +123,7 @@ volume), et `mkfat` construit le volume en mémoire sur l'hôte (2,5 Go). Mémoi
 l'application la plus lourde (`memory_mb` : 768 Mio avec OpenOffice, 512 avec GIMP, 256 sinon) ; `xtask`
 l'imprime.
 
-Le premier démarrage est celui de l'installation (`minoinit` : profils, enregistrement COM, ruches vidées sur le
+Le premier démarrage est celui de l'installation (`minoinit` : `C:\Program Files`, profils, enregistrement COM, ruches vidées sur le
 disque, puis redémarrage), le second ouvre la session d'`Administrator` (AutoAdminLogon) et montre le bureau
 d'`explorer`. Un installeur se lance par Win+R (`C:\APPS\KeePass-1.18-Setup.exe` ; pour 7-Zip, `msiexec /i
 C:\APPS\7z920.msi`) ou depuis le Poste de travail. Ce qu'on peut en attendre est le bilan du banc (plus bas, le
@@ -1120,6 +1120,50 @@ NtGdiGetTransform (« NtGdiGetTransform failed! » de GetOutlineTextMetricsW), N
 NtUserCallOneParam 0x31, la classe 0x26 de NtUserSystemParametersInfo ; la DLL de langue cherchée sous un nom
 illisible (`C:\APPS\ǽ`).
 
+### Le parcours de SumatraPDF, le 2026-12-03
+
+**`C:\Program Files`, fait à l'installation.** L'installeur de SumatraPDF 2.5.2 (`/s`) rendait 0 en 4 s sans rien
+installer : le banc imprimait « C:\Program Files: nothing (error 3) », puis « not installed ». Le registre nommait
+bien le répertoire (`ProgramFilesDir` et `CommonFilesDir` de `SOFTWARE\Microsoft\Windows\CurrentVersion`, que
+`tools/mkhive/mino.inf` écrit), mais personne ne le créait. Inno Setup, MSI et NSIS le créent eux-mêmes (« Creating
+directory: C:\Program Files » dans les journaux de KeePass, PeaZip et WinMerge) ; l'installeur de SumatraPDF, non.
+Sous ReactOS 0.4.16, le répertoire renommé, cet installeur échoue de même (la note 4 des [dix applications sous
+ReactOS](#les-dix-applications-sous-reactos-0416-le-2026-12-02)) : l'écart venait du disque de Mino.
+
+Sous XP et ReactOS, c'est l'installation qui le fait : InitializeProgramFilesDir de `syssetup` (InstallReactOS,
+avant les profils) écrit les deux valeurs, crée `ProgramFilesDir`, puis `CommonFilesDir` (dont l'échec n'est pas
+fatal). `minoinit.exe`, la fin d'installation de Mino (ADR-023), qui fait déjà les autres pas d'InstallReactOS dont
+la session dépend, le fait maintenant au même moment : il lit les deux valeurs du registre et crée les répertoires
+qu'elles nomment (`make_the_program_directories`). Pas `xtask` ni `tools/mkfat` à la construction du disque : le
+répertoire vient de l'installation, comme sur un système installé, et le registre reste le seul endroit qui le
+nomme ; les disques des scénarios `app-*` et l'image de `cargo xtask image --apps`, qui passent tous deux par
+`minoinit`, l'ont. Scénario `program-files` (`tests/native/progdir1.c`, dans la session d'`Administrator`) :
+`%ProgramFiles%` et `%CommonProgramFiles%` (que `userenv` tire du registre à l'ouverture de session) sont des
+répertoires, et un répertoire s'y crée ; sans l'étape de `minoinit`, il échoue (« does not exist », erreurs 2 et 3).
+
+**Le parcours** (« ouvrir un PDF fourni, page suivante, zoom ») passe par la fenêtre de SumatraPDF, au clavier de
+QEMU (`steps` d'`apps::Route`, `run_window_route` du banc). `ROUTE.PDF` est un PDF de trois pages que `xtask` écrit
+(`apps::route_pdf` : « Mino route, page N » en Helvetica, une police standard, rien d'embarqué). Donné sur la ligne
+de commande, il s'ouvre dans la fenêtre « ROUTE.PDF - SumatraPDF », dont la barre d'outils dit le nombre de pages
+(« / 3 », un contrôle Static, que l'étape `child / 3` lit par GetWindowText). Puis `n` passe à la page suivante, `+`
+deux fois agrandit (de « fit page » à 66,67 %, puis 75 %, les crans de `ZoomLevels`, pour sa fenêtre de 618×800 sur
+l'écran de 1280×800), et Ctrl+Y ouvre la boîte « Zoom factor » : elle ne paraît qu'une fois traitées les touches qui
+la précèdent, si bien que le banc l'attend au lieu d'un délai ; Échap la ferme sans changer l'agrandissement.
+Fermé par WM_CLOSE (code 0), SumatraPDF écrit dans ses réglages ce qu'il retient du document
+(`%APPDATA%\SumatraPDF\SumatraPDF-settings.txt`, en UTF-8 avec sa marque d'ordre des octets, que le banc saute
+maintenant) : `FilePath = C:\APPS\ROUTE.PDF`, `PageNo = 2`, `Zoom = 75`. Le banc les relit ; le plancher de
+`app-sumatrapdf` va jusque-là, sur AMD et Intel.
+
+**Pas encore** : lire la case de la page (« 2 ») pendant le parcours. C'est un contrôle Edit de SumatraPDF, dont
+GetWindowText, depuis un autre processus, ne donne que le titre que garde la fenêtre (un Edit ne le change pas) ; il
+faut lui envoyer WM_GETTEXT, et win32k ne porte pas encore à un autre processus un message qui porte un pointeur
+(`win32k::sent` : refusé, `ERROR_CALL_NOT_IMPLEMENTED`). D'où les réglages, relus après la fermeture. Et aussi, vus
+dans le journal pendant son premier lancement (où `rpcss` démarre aussi), sans arrêter le parcours :
+NtNotifyChangeDirectoryFile (sans doute l'observation du répertoire du document, pour le recharger s'il change :
+`ReloadModifiedDocuments` ; pas vérifié),
+NtUserSetClassLong (l'index -12, GCL_HCURSOR), NtUserGetDoubleClickTime, NtGdiGetCharSet, NtGdiGetTextCharsetInfo,
+la classe 0x68 de NtUserSystemParametersInfo (SPI_GETWHEELSCROLLLINES), la classe 0x10 de NtQueryInformationThread
+(ThreadIsIoPending).
 ### Les dix applications sous ReactOS 0.4.16, le 2026-12-02
 
 Pour séparer, dans l'état du banc, ce qui vient de Mino de ce qui vient du mode utilisateur de ReactOS, les dix

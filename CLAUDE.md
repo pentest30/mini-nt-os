@@ -651,6 +651,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   Les items de menu dessinés par leur propriétaire (`win32k::menupopup` : WM_MEASUREITEM et WM_DRAWITEM à la
   propriétaire du menu, la police des menus `gdi::fontobj::menu_font`) : les menus de WinMerge (`BCMenu`) montrent
   leurs items, et son parcours passe par le menu Merge ; scénario `owner-draw-menu` (`tests/native/odmenu1.c`).
+  `minoinit` crée `C:\Program Files` et `Common Files` d'après le registre, comme InitializeProgramFilesDir de
+  `syssetup` (scénario `program-files`, `tests/native/progdir1.c`) : l'installeur de SumatraPDF, qui ne le crée pas,
+  n'installait rien. SumatraPDF ouvre un PDF de trois pages (`apps::route_pdf`), passe à la suivante et agrandit
+  deux fois ; le banc relit la page et l'agrandissement dans ses réglages (marque UTF-8 sautée).
   Le `WND` d'une fenêtre écrit dans le tas du bureau dès sa création, avant le crochet WH_CBT
   (`window::create_window`) : une fenêtre sans nom y était à zéro, et `user32` le disait au crochet de MFC pour le
   #32768 d'un menu de WinMerge ; scénario `cbt-hook-wnd` (`tests/native/cbtwnd1.c`).

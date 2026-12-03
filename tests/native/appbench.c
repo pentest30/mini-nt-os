@@ -538,13 +538,16 @@ static void describe_output(void)
     static const unsigned char png[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
     BOOL is_png = read >= 8, is_text = size == read;
     for (unsigned int i = 0; i < 8; ++i) is_png &= signature[i] == png[i];
-    for (unsigned int i = 0; i < read; ++i) {
+    /* A text in UTF-8 may begin with its byte order mark (SumatraPDF's
+       settings): the text is after it. */
+    unsigned int text = read >= 3 && signature[0] == 0xEF && signature[1] == 0xBB && signature[2] == 0xBF ? 3 : 0;
+    for (unsigned int i = text; i < read; ++i) {
         unsigned char c = (unsigned char)output_bytes[i];
         is_text &= (c >= 0x20 && c < 0x7F) || c == '\t' || c == '\r' || c == '\n';
     }
     DbgPrint(TAG "route: %s, %lu bytes, a PNG %d, begins %02x %02x %02x %02x %02x %02x\n", shown, size, is_png,
              signature[0], signature[1], signature[2], signature[3], signature[4], signature[5]);
-    if (is_text) print_tagged(output_bytes, "route file");
+    if (is_text) print_tagged(output_bytes + text, "route file");
 }
 
 /* The route (the "Parcours" column of docs/compat/applications.md): its

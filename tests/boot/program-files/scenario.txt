@@ -1,0 +1,30 @@
+# The directories of the programs (tests/native/progdir1.c as the shell of
+# Administrator). minoinit makes the ProgramFilesDir and CommonFilesDir of
+# SOFTWARE\Microsoft\Windows\CurrentVersion at setup, as syssetup's
+# InitializeProgramFilesDir does; userenv gives them to the session as
+# %ProgramFiles% and %CommonProgramFiles%. Before, the registry named
+# C:\Program Files but no one made it: Inno Setup, MSI and NSIS create it
+# themselves, the installer of SumatraPDF does not, and it ended with 0
+# having installed nothing. Without the step of minoinit, progdir1 finds
+# neither directory (errors 2 and 3). See docs/compat/applications.md.
+features = test-smss, interactive
+requires = userland, native
+session = PROGDIR1.EXE
+disk = system
+boots = 2
+cpus = default
+timeout = 600
+
+expect = [minoinit] C:\Program Files: created
+expect = [minoinit] C:\Program Files\Common Files: created
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [progdir] ProgramFiles=C:\Program Files
+expect = [progdir] C:\Program Files is a directory
+expect = [progdir] CommonProgramFiles=C:\Program Files\Common Files
+expect = [progdir] C:\Program Files\Common Files is a directory
+expect = [progdir] created C:\Program Files\PROGDIR1
+expect = [progdir] done
+forbid = [minoinit] stopped:
+forbid = [progdir] FAIL
+forbid = *** STOP:
