@@ -789,6 +789,133 @@ impl StyleStruct32 {
     }
 }
 
+/// WM_DRAWITEM: an item that its owner draws (an item of a menu, of a
+/// control), `lParam` a [`DrawItemStruct32`]; WM_MEASUREITEM: its size, which
+/// the owner writes in the [`MeasureItemStruct32`] of `lParam`.
+pub const WM_DRAWITEM: u32 = 0x002B;
+pub const WM_MEASUREITEM: u32 = 0x002C;
+
+/// ODT_*: the kind of an item that its owner draws (`CtlType`).
+pub mod odt {
+    pub const MENU: u32 = 1;
+}
+
+/// ODA_*: what WM_DRAWITEM asks to draw (`itemAction`): the whole item, or
+/// the change of its selection or of its focus.
+pub mod oda {
+    pub const DRAWENTIRE: u32 = 0x0001;
+    pub const SELECT: u32 = 0x0002;
+    pub const FOCUS: u32 = 0x0004;
+}
+
+/// ODS_*: the state of an item that its owner draws (`itemState`).
+pub mod ods {
+    pub const SELECTED: u32 = 0x0001;
+    pub const GRAYED: u32 = 0x0002;
+    pub const DISABLED: u32 = 0x0004;
+    pub const CHECKED: u32 = 0x0008;
+    pub const FOCUS: u32 = 0x0010;
+    pub const DEFAULT: u32 = 0x0020;
+    pub const HOTLIGHT: u32 = 0x0040;
+    pub const INACTIVE: u32 = 0x0080;
+    /// The item draws its prefixed letter without its underline.
+    pub const NOACCEL: u32 = 0x0100;
+}
+
+/// MEASUREITEMSTRUCT, 32-bit: the size of an item that its owner draws,
+/// asked by WM_MEASUREITEM; the owner writes `item_width` and `item_height`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MeasureItemStruct32 {
+    pub ctl_type: u32,
+    pub ctl_id: u32,
+    pub item_id: u32,
+    pub item_width: u32,
+    pub item_height: u32,
+    pub item_data: u32,
+}
+
+const _: () = {
+    assert!(size_of::<MeasureItemStruct32>() == 24);
+    assert!(offset_of!(MeasureItemStruct32, item_width) == 12);
+    assert!(offset_of!(MeasureItemStruct32, item_data) == 20);
+};
+
+impl MeasureItemStruct32 {
+    /// The structure from its 24 bytes.
+    pub fn from_bytes(bytes: &[u8; 24]) -> Self {
+        let word = |i: usize| u32::from_le_bytes([bytes[4 * i], bytes[4 * i + 1], bytes[4 * i + 2], bytes[4 * i + 3]]);
+        Self {
+            ctl_type: word(0),
+            ctl_id: word(1),
+            item_id: word(2),
+            item_width: word(3),
+            item_height: word(4),
+            item_data: word(5),
+        }
+    }
+
+    /// Its 24 bytes.
+    pub fn as_bytes(&self) -> [u8; 24] {
+        let words = [self.ctl_type, self.ctl_id, self.item_id, self.item_width, self.item_height, self.item_data];
+        let mut bytes = [0u8; 24];
+        for (at, word) in words.iter().enumerate() {
+            bytes[4 * at..4 * at + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        bytes
+    }
+}
+
+/// DRAWITEMSTRUCT, 32-bit: an item that its owner draws, in `hdc`, in
+/// `rc_item`; for a menu, `hwnd_item` is the menu's handle.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DrawItemStruct32 {
+    pub ctl_type: u32,
+    pub ctl_id: u32,
+    pub item_id: u32,
+    pub item_action: u32,
+    pub item_state: u32,
+    pub hwnd_item: u32,
+    pub hdc: u32,
+    pub rc_item: Rect32,
+    pub item_data: u32,
+}
+
+const _: () = {
+    assert!(size_of::<DrawItemStruct32>() == 48);
+    assert!(offset_of!(DrawItemStruct32, hwnd_item) == 20);
+    assert!(offset_of!(DrawItemStruct32, hdc) == 24);
+    assert!(offset_of!(DrawItemStruct32, rc_item) == 28);
+    assert!(offset_of!(DrawItemStruct32, item_data) == 44);
+};
+
+impl DrawItemStruct32 {
+    /// Its 48 bytes.
+    pub fn as_bytes(&self) -> [u8; 48] {
+        let rect = self.rc_item;
+        let words = [
+            self.ctl_type,
+            self.ctl_id,
+            self.item_id,
+            self.item_action,
+            self.item_state,
+            self.hwnd_item,
+            self.hdc,
+            rect.left as u32,
+            rect.top as u32,
+            rect.right as u32,
+            rect.bottom as u32,
+            self.item_data,
+        ];
+        let mut bytes = [0u8; 48];
+        for (at, word) in words.iter().enumerate() {
+            bytes[4 * at..4 * at + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        bytes
+    }
+}
+
 /// ACCEL: an entry of an accelerator table, as CreateAcceleratorTable and
 /// CopyAcceleratorTable carry it (6 bytes: `fVirt`, a byte of padding, `key`,
 /// `cmd`).
