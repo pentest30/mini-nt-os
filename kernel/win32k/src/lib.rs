@@ -161,7 +161,7 @@ pub fn set_last_error(error: u32) -> Result<(), NtStatus> {
 
 /// Crée la section partagée de USER, la table des handles GDI et ses
 /// objets de stock (les pinceaux, dont ceux des couleurs du système, dans
-/// le `SERVERINFO`) ; Ps exécutera les lots de GDI d'un thread au retour de
+/// le `SERVERINFO`), la police des menus ; Ps exécutera les lots de GDI d'un thread au retour de
 /// ses rappels (PsEstablishWin32Callouts, `BatchFlushRoutine`).
 ///
 /// # Panics
@@ -175,6 +175,7 @@ pub fn init() -> Result<(), NtStatus> {
     cursor::init_atoms();
     gdi::handles::init()?;
     gdi::brush::init(&metrics::SYSTEM_COLORS)?;
+    gdi::fontobj::init_menu_font(metrics::system_font(400))?;
     ps::callback::set_gdi_batch_flush(gdi::batch::flush);
     Ok(())
 }

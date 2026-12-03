@@ -1,0 +1,37 @@
+# The items of a popup menu that their owner draws (MFT_OWNERDRAW,
+# win32k::menupopup: MENU_CalcItemSize, MENU_DrawMenuItem;
+# tests/native/odmenu1.c, MinGW, linked to ReactOS's kernel32, user32 and
+# gdi32): ODMENU1.EXE takes the place of winlogon.exe and switches to
+# WinSta0\Default, then tracks P (Red, Green with a submenu, Blue grayed),
+# whose items W measures (80 x 24) and fills with their colour. Before,
+# win32k sent neither WM_MEASUREITEM nor WM_DRAWITEM: the items of
+# WinMerge's menus (BCMenu) were 0 high, the menus empty
+# (docs/compat/applications.md, WinMerge).
+features = test-smss
+requires = userland, native
+initial-command = ODMENU1.EXE
+cpus     = default, intel
+timeout  = 120
+
+# The menu's client area: W's 80 and two characters of the menu font
+# (MenuCharSize, measured by W through GetTextExtentPoint32W), 3 x 24 high,
+# each item's rectangle (rcItem) its band of the client area; W's colours on
+# the screen, and Green's arrow drawn over its colour.
+expect = 80 and two characters wide 1, three items high 1; the items' rectangles 3
+expect = [odmenu] on the screen: red 1, green 1, the arrow 1, blue 1; MSGF_MENU 1
+keys = [odmenu] tracking 1 => down
+# Down selects Red: drawn again with ODS_SELECTED, in the highlight's
+# colours; Enter chooses it.
+expect = [odmenu] Red selected: ODS_SELECTED 1, the highlight's colours 1, yellow on the screen 1
+keys = [odmenu] tracking 2 => ret
+# One WM_MEASUREITEM an item, in their order, ODT_MENU, the identifier (a
+# submenu's handle for Green) and the data, HIWORD(GetDialogBaseUnits())
+# proposed; one WM_DRAWITEM an item as the menu shows: the menu as
+# hwndItem, a DC, ODA_DRAWENTIRE, ODS_NOACCEL (ODS_GRAYED | ODS_DISABLED
+# too for Blue), the menu's colours and font.
+expect = [odmenu] WM_MEASUREITEM: 3, as asked 3, items 123, the dialog's height proposed 3
+expect = [odmenu] WM_DRAWITEM: 3, as asked 3; states 100 100 106; the menu's colours 3, its font 3
+expect = [odmenu] TrackPopupMenuEx: 101
+expect = [odmenu] done
+
+forbid = *** STOP:

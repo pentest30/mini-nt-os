@@ -47,6 +47,8 @@ StretchBlt@44
 StretchDIBits@52
 TextOutW@20
 GetBkColor@4
+GetTextColor@4
+CreateFontIndirectW@4
 GetCurrentPositionEx@8
 MoveToEx@16
 RestoreDC@8

@@ -1025,8 +1025,8 @@ Le parcours de la liste (« comparer deux fichiers, fusionner une différence, e
 de WinMerge 2.12.4, au clavier de QEMU. Ses deux fichiers sont sur sa ligne de commande (`ROUTE-L.TXT` et
 `ROUTE-R.TXT`, dont la seconde ligne diffère) ; la comparaison s'ouvre dans une fille MDI nommée d'après eux
 (« ROUTE-L.TXT - ROUTE-R.TXT »), que l'étape `child TEXT` du banc attend (une fenêtre du programme qui tient une
-fille de ce titre : `find_child_window` d'`appbench.c`). Alt+↓ choisit la différence, Alt+→ la copie du volet de
-gauche à celui de droite ; WinMerge dit alors « The selected files are identical. » dans une boîte de son propre
+fille de ce titre : `find_child_window` d'`appbench.c`). Next Difference, le premier item du menu Merge (Alt+M,
+Entrée), choisit la différence, Alt+→ la copie du volet de gauche à celui de droite ; WinMerge dit alors « The selected files are identical. » dans une boîte de son propre
 titre (`new-window WinMerge`), qu'Entrée ferme ; Ctrl+S enregistre le fichier de droite, Ctrl+A et Ctrl+C copient
 son texte. Le banc relit `ROUTE-R.TXT` : « Mino route », puis « the line the merge copies », la ligne de gauche.
 
@@ -1082,13 +1082,29 @@ sur le disque du run :
 
 Rien à corriger dans Mino, et rien n'y est contourné.
 
-**Pas encore**, vus dans son journal sans arrêter le parcours : ses menus (des `BCMenu`, dessinés par leur
-propriétaire) s'ouvrent vides. Alt+M montre une petite fenêtre sans items, et le journal dit à ce moment
-NtGdiGetDCforBitmap (sans handler, appelé de `gdi32` avec un bitmap), « GetObject of a brush, a pen, a region or a
-DC: not yet », puis une assertion de `user32` (`user_x.h`, ligne 20 : `Ptr != NULL`) et « Outside Access and
-Denied! » (`class.c:1145`) ; ce défaut reste à diagnostiquer. Et aussi : NtGdiGetTransform (« NtGdiGetTransform
-failed! » de GetOutlineTextMetricsW), NtUserQueryInputContext, NtUserCallOneParam 0x31, la classe 0x26 de
-NtUserSystemParametersInfo ; la DLL de langue cherchée sous un nom illisible (`C:\APPS\ǽ`).
+**Les menus vides**, diagnostiqués et corrigés le 2026-12-02 : un défaut de Mino. Les menus de WinMerge sont des
+`BCMenu`, dont chaque item est dessiné par son propriétaire. Une trace temporaire de la mise en page (jamais
+commitée) montre les quinze items du menu Merge : tous MFT_OWNERDRAW (dont quatre séparateurs), sans texte, avec
+leur identifiant et leur donnée. Mino ne leur envoyait ni WM_MEASUREITEM (des items de 0 pixel de haut : une fenêtre
+de 29 × 36 sans rien) ni WM_DRAWITEM. Les deux messages sont maintenant envoyés à la propriétaire du menu, comme le
+font MENU_CalcItemSize et MENU_DrawMenuItem de ReactOS (`win32k::menupopup`,
+[étape 49 de `m6-fenetres.md`](m6-fenetres.md#étape-49--les-items-de-menu-dessinés-par-leur-propriétaire-wm_measureitem-wm_drawitem)).
+Le menu Merge s'ouvre à 266 × 221 pixels, avec ses icônes, ses textes et ses raccourcis (la capture d'un run,
+Alt+M après la comparaison). Scénario `owner-draw-menu` (`tests/native/odmenu1.c`), vérifié par mutation ; le
+parcours choisit sa différence par le menu Merge (Alt+M, Entrée) et non plus par Alt+↓, et passe ainsi par les
+WM_MEASUREITEM et WM_DRAWITEM de WinMerge. Les autres messages vus à ce moment ne causaient pas les menus vides :
+NtGdiGetDCforBitmap (sans handler, appelé de `gdi32` avec un bitmap ; `gdi32` fait alors un DC compatible) et
+« GetObject of a brush, a pen, a region or a DC: not yet » paraissent plus tôt, à la comparaison ; l'assertion de
+`user32` (`user_x.h`, ligne 20 : `Ptr != NULL`, sur la liste des propriétés que parcourt IntGetProp) et « Outside
+Access and Denied! » (`class.c:1145` : GetWindowLongPtr de GWLP_WNDPROC refusé par TestWindowProcess) paraissent à
+Alt+M, avant la mise en page, et restent. Hypothèse, à vérifier : le crochet WH_CBT de WinMerge voit la fenêtre
+#32768 avant que son `WND` soit écrit dans le tas du bureau, et `user32` y lit des zéros (l'étape 49).
+
+**Pas encore**, vus dans son journal sans arrêter le parcours : l'assertion et le refus de `user32` à l'ouverture
+d'un menu, ci-dessus ; NtGdiGetDCforBitmap ; GetObject d'un pinceau, d'un stylo, d'une région ou d'un DC ;
+NtGdiGetTransform (« NtGdiGetTransform failed! » de GetOutlineTextMetricsW), NtUserQueryInputContext,
+NtUserCallOneParam 0x31, la classe 0x26 de NtUserSystemParametersInfo ; la DLL de langue cherchée sous un nom
+illisible (`C:\APPS\ǽ`).
 
 ### Le parcours de SumatraPDF, le 2026-12-03
 

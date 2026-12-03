@@ -12,6 +12,7 @@ BeginPaint@8
 CallMsgFilterW@8
 CallNextHookEx@16
 CheckMenuItem@12
+ClientToScreen@8
 CheckMenuRadioItem@20
 CopyAcceleratorTableW@12
 CopyImage@20
@@ -63,6 +64,7 @@ GetForegroundWindow@0
 GetDC@4
 GetDCEx@12
 GetDesktopWindow@0
+GetDialogBaseUnits@0
 GetDlgCtrlID@4
 GetDlgItem@8
 GetFocus@0

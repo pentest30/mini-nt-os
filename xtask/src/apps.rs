@@ -89,8 +89,9 @@ const ABIWORD_ROUTE_STEPS: &[&str] = &[
 
 /// WinMerge's route, through its windows: the two files given to its
 /// command line, compared in an MDI child titled after them; the merge
-/// (Alt+Down selects the difference, Alt+Right copies it from the left pane
-/// to the right), after which WinMerge says the files are identical, in a
+/// (Next Difference, from the Merge menu that WinMerge draws itself, selects
+/// the difference, Alt+Right copies it from the left pane to the right),
+/// after which WinMerge says the files are identical, in a
 /// message box of its own title; once it is closed, the save (Ctrl+S), then
 /// the text copied (Ctrl+A, Ctrl+C) for the probe to read. The keys are in
 /// `tests/boot/app-winmerge/scenario.txt`.

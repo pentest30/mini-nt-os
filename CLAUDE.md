@@ -648,6 +648,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`gdi::surface::Surface::is_dib_section` : un bitmap du noyau est dans une section aussi), sinon
   CreateCompatibleBitmap de `gdi32` rendait NULL et son volet de position plantait (scénario `bitmap`) ; l'étape
   `child TEXT` du banc attend une fille MDI. Il compare deux fichiers, fusionne la différence et enregistre.
+  Les items de menu dessinés par leur propriétaire (`win32k::menupopup` : WM_MEASUREITEM et WM_DRAWITEM à la
+  propriétaire du menu, la police des menus `gdi::fontobj::menu_font`) : les menus de WinMerge (`BCMenu`) montrent
+  leurs items, et son parcours passe par le menu Merge ; scénario `owner-draw-menu` (`tests/native/odmenu1.c`).
   `minoinit` crée `C:\Program Files` et `Common Files` d'après le registre, comme InitializeProgramFilesDir de
   `syssetup` (scénario `program-files`, `tests/native/progdir1.c`) : l'installeur de SumatraPDF, qui ne le crée pas,
   n'installait rien. SumatraPDF ouvre un PDF de trois pages (`apps::route_pdf`), passe à la suivante et agrandit
