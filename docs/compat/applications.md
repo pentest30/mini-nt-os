@@ -1120,6 +1120,121 @@ NtGdiGetTransform (« NtGdiGetTransform failed! » de GetOutlineTextMetricsW), N
 NtUserCallOneParam 0x31, la classe 0x26 de NtUserSystemParametersInfo ; la DLL de langue cherchée sous un nom
 illisible (`C:\APPS\ǽ`).
 
+### Les dix applications sous ReactOS 0.4.16, le 2026-12-02
+
+Pour séparer, dans l'état du banc, ce qui vient de Mino de ce qui vient du mode utilisateur de ReactOS, les dix
+applications de la liste ont été installées et leurs parcours essayés sous ReactOS 0.4.16 lui-même, dans une machine
+VirtualBox, avec les mêmes installeurs (`third_party/apps/`). Mino prend son mode utilisateur dans la même image
+(`cargo xtask fetch-userland` extrait le `/reactos` de cette ISO) : `ntdll`, `kernel32`, `user32`, `gdi32`, `msiexec`
+et `cmd.exe` sont les mêmes fichiers des deux côtés. Un écart vient donc du noyau (celui de Mino, ou `ntoskrnl` et
+`win32k` de ReactOS), du disque, de la version annoncée (XP 5.1.2600 SP2 pour Mino, ADR-003 ; 5.2.3790 SP3 pour
+ReactOS) ou du temps ; un défaut présent des deux côtés vient d'ordinaire du mode utilisateur ou de l'application.
+
+**L'image.** L'archive est celle que `cargo xtask fetch-userland` avait vérifiée, sans nouveau téléchargement :
+`ReactOS-0.4.16-i386.zip`, 198 087 895 octets, SHA-256
+`e5851510cf5b79ef51a76b8155dd5ef7faca1155f44d0a1d41c35b77ece4ce2a` (la constante `SHA256` de `xtask/src/userland.rs`),
+MD5 `5d9baf5bc26be90f90ad4dfff86bfff4` (celui que publie SourceForge). Elle ne tient que `ReactOS-0.4.16-i386.iso` :
+406 847 488 octets, SHA-256 `6f15ca6e1edf5527b8489958d16c54f0da0e7948c305d7c89e74687c6cbf6855`. Le bureau de ReactOS
+affiche « Build 20260829-0.4.16-release-0-g822e864.GNU_8.4.0 » et « Reporting NT 5.2 (Build 3790: Service Pack 3) » :
+la publication est construite au commit `822e864`, alors que `tools/syscall-gen/reactos/0.4.16/README.md` épingle
+l'étiquette `0.4.16` (`51bfc703`). L'écart entre les deux commits n'a pas été examiné ; les fichiers du mode
+utilisateur sont, eux, ceux que Mino exécute.
+
+**La machine.** VirtualBox 7.2.22 (r175245), sur l'hôte Windows 10 des scénarios. Type « Windows XP (32-bit) »,
+BIOS, chipset PIIX3 ; un processeur, VT-x et pagination imbriquée ; 1 024 Mio ; ni I/O APIC ni PAE ; VBoxVGA de
+32 Mio, sans 3D, l'écran en 800×600 et 32 bits ; contrôleur IDE PIIX4 : un VDI de 12 Gio au maître primaire, le CD au
+maître secondaire ; clavier et souris PS/2 ; ni réseau, ni son, ni USB, ni presse-papiers ni glisser-déposer partagés.
+COM1 (0x3F8, IRQ 4) est un serveur TCP, où sortent le journal de ReactOS et le `DbgPrint` du banc, comme le port série
+de QEMU pour Mino.
+
+**L'installation.** Le programme d'installation de l'ISO, en mode texte : une partition FAT32, `C:\ReactOS`, anglais
+(États-Unis), clavier américain ; puis sa seconde phase : Administrator, ouverture de session automatique, thème
+Lautus. Le démarrage prend l'entrée de débogage (DEBUG, DEBUGPORT=COM1, BAUDRATE=115200, SOS). Un `DbgPrompt` y
+aurait reçu `i`, comme sous Mino, et une invite de KDBG `cont` ; aucun n'a paru. Deux instantanés : `installed`, puis
+`bench-base` (la session ouverte, le bureau d'`explorer`, la machine en marche). Chaque application part de
+`bench-base`, comme chaque scénario de Mino part d'un disque neuf.
+
+**Le banc.** Le même `APPBENCH.EXE` (`tests/native/appbench.c`) et le même `PROBE.TXT` que le scénario `app-<id>`
+(`probe_commands_for` de `xtask/src/apps.rs`, recopié), sauf `C:\ReactOS\system32` à la place de
+`C:\WINDOWS\system32` dans les deux commandes qui le nomment (`msiexec`, `cmd.exe`). Un CD porte, par application,
+l'installeur, les fichiers du parcours et un `PREP.CMD` qui remplit `C:\APPS` et lance `APPBENCH.EXE /session` dans
+la session d'Administrator ; Win+R le lance. Un script de l'hôte lit le port série, tape les `keys = MARQUEUR =>
+TOUCHES` du `scenario.txt` de l'application quand leur marqueur paraît (`VBoxManage controlvm keyboardputscancode`,
+en codes du jeu 1) et fait une capture de l'écran à chaque étape. Les parcours que le banc ne fait pas encore
+(SumatraPDF, Dev-C++, OpenOffice) ont été faits à la main, au même clavier. Les scripts restent hors du dépôt, dans les
+notes de la session. Les durées ne se comparent pas : la machine a VT-x, le QEMU des scénarios émule le processeur
+(TCG). La référence de Mino est le run des scénarios `app-*` du même jour, sur AMD, au commit de la PR 201 (le
+parcours de WinMerge).
+
+| Application | S'installe (code, durée) | Démarre | Parcours | Défauts visibles | Sous Mino | Écart, et d'où il vient |
+|---|---|---|---|---|---|---|
+| 7-Zip 9.20 | oui, 0, 0 s | oui (« 7-Zip File Manager », fermé, 0) | passe : `ROUTE.7Z` (2 202 octets), extrait, `fc /b` sans différence | aucun | pareil (installé en 10 s) | aucun |
+| Notepad++ 7.9.2 | oui, 0, 4 s | oui (« new 1 - Notepad++ », fermé, 0) | passe : `ROUTE.TXT`, 37 octets, « the quick brown cat jumps » relu | une boîte de `gup.exe` : « The procedure entry point GetTickCount64 could not be located in the dynamic link library KERNEL32.dll. » | même parcours ; `gup.exe` pas lancé, pas de boîte | la version annoncée (note 1) |
+| KeePass 1.18 | oui, 0, 1 s | oui (fermé, code 2, comme sous Mino) | base et entrée créées, enregistrées, rouvertes avec le mot de passe ; Ctrl+B ne copie le nom qu'après Tab | Ctrl+B sans effet sur la base rouverte | passe en 28 s, Ctrl+B copie « mino » | ReactOS, son noyau (note 2) |
+| WinMerge 2.12.4 | oui, 0, 1 s | oui (« WinMerge », fermé, 0) | passe : la ligne fusionnée relue, « the line the merge copies » | dix échecs de StretchDIBits sur `0x04609250` ; menus remplis | mêmes échecs ; menus vides | StretchDIBits : MFC 7.1, des deux côtés ; les menus vides : Mino (note 3) |
+| SumatraPDF 2.5.2 | oui, 0, 1 s | oui (« SumatraPDF », fermé, 0) | à la main : `ROUTE.PDF` ouvert (page 1/3), page suivante (2/3), zoom avant deux fois | aucun | code 0 en 4 s, mais rien d'installé (« C:\Program Files: nothing (error 3) ») | Mino, son disque (note 4) |
+| AbiWord 2.4.1 | oui, 0, 5 s | oui (« Untitled1 - AbiWord », fermé, 0) | passe : `ROUTE.RTF`, 2 315 octets, « the quick brown fox jumps » relu ; la première fenêtre du parcours ne se ferme pas, le banc la termine (comme sous Mino) | la page reste blanche après Enregistrer sous | même parcours ; `ROUTE.RTF` de 2 309 octets, son texte en `\lang0` au lieu de `\lang1033` | `\lang0` : Mino ; la page blanche : pas comparée (note 5) |
+| PeaZip 3.9.1 | oui, 0, 3 s | oui (« Computer's root », « PeaZip ») ; ne se ferme pas sur WM_CLOSE, le banc le termine | passe : `-ext2folder`, `ROUTE.TXT` de 66 octets ; le gestionnaire ne se ferme pas non plus | WM_CLOSE sans effet en 15 s | pareil | aucun : le `cmd.exe` détaché de `conutils`, défaut du mode utilisateur de ReactOS (note 6) |
+| Dev-C++ 4.9.9.2 | oui, 0, 45 s (deux boîtes, le bouton par défaut) | oui (« Beta version Notice », la configuration du premier démarrage) ; fermé sur WM_CLOSE, 0 | à la main : `C:\Dev-Cpp\Examples\Hello\Hello.dev` compilé (Ctrl+F9 : 0 erreur, 0 avertissement), puis lancé (Ctrl+F10 : sa console) | aucun | installé en 462 s ; les mêmes fenêtres partent sur WM_CLOSE, mais le processus est encore là 15 s après : terminé ; parcours pas essayé | la fermeture : Mino (note 7) |
+| GIMP 2.6.12 | oui, 0, 21 s | oui (« GIMP Startup », sa fenêtre principale à 42 s ; fermé, 0) | passe : `ROUTE.PNG`, 149 octets, le bord gris (142) | aucun | même résultat | aucun |
+| Apache OpenOffice 4.1.17 | oui, 0, 236 s, après Entrée à la main dans l'assistant MSI | oui, mais dans un processus enfant (`soffice.bin`) : le banc ne voit pas de fenêtre en 90 s | à la main : Writer, une ligne tapée, `ROUTE.ODT` enregistré, rouvert | le texte tapé ne se repeint pas ; les icônes des barres disparaissent après Enregistrer sous ; une assertion d'ATL | le banc expire (1 500 s) avant la fin de l'installation ; dans l'image VirtualBox de Mino, installé et Start Center ouvert ; Writer pas essayé | le temps ; le reste pas comparé (note 8) |
+
+1. **Notepad++ et `gup.exe`.** Des deux côtés, Notepad++ vérifie la signature de son outil de mise à jour
+   (`updater\gup.exe` : « VerifyLibrary » de son journal, la même empreinte). Sous ReactOS, il le lance ensuite
+   (ShellExecute de `shell32`), et `ntdll` ne trouve pas GetTickCount64 dans `kernel32` pour `libcurl.dll`, une DLL
+   de `gup` (« Failed to snap KERNEL32.dll!GetTickCount64 ») : la boîte. Sous Mino, il ne le lance pas. Le mode
+   utilisateur étant le même, l'écart tient sans doute à la version annoncée : Notepad++ ne lancerait `gup` qu'au-dessus
+   d'XP (une condition de son `winmain.cpp`, de mémoire, pas relue). Rien à faire côté Mino : XP n'a pas
+   GetTickCount64 non plus.
+2. **KeePass et Ctrl+B.** Rouverte, la base montre son entrée choisie (« 1 of 1 selected »). Ctrl+B ne copie pas le
+   nom d'utilisateur : le presse-papiers reste vide plusieurs minutes, un second Ctrl+B n'y fait rien, alors que le
+   menu Edit donne bien Ctrl+B à « Copy User Name » et que cette commande copie « mino » (le premier run, par le menu,
+   en 112 s). Après Tab, Ctrl+B copie (le second run, 233 s). Le focus, à la fin de la boîte du mot de passe, n'est
+   pas là où Mino le met. Les DLL étant les mêmes, l'écart est dans le noyau de ReactOS (`win32k`, le focus rendu à la
+   fin d'une boîte modale) ; pas diagnostiqué plus loin.
+3. **WinMerge.** Les dix échecs de StretchDIBits (« StretchDIBits fail to read BitMapInfo: … or Bits: 04609250 &
+   Size: 13680 ») paraissent aussi sous ReactOS : le diagnostic du [parcours de
+   WinMerge](#le-parcours-de-winmerge-le-2026-12-02), un défaut de MFC 7.1, est confirmé. Ses menus, en revanche,
+   s'ouvrent remplis sous ReactOS (Alt+M : les items du menu Merge, leurs icônes et leurs raccourcis, dessinés par
+   `BCMenu`) et vides sous Mino. Ce défaut, qui restait à diagnostiquer, est de Mino : corrigé depuis
+   (WM_MEASUREITEM et WM_DRAWITEM, PR 203, voir [le parcours de WinMerge](#le-parcours-de-winmerge-le-2026-12-02)).
+4. **SumatraPDF et `C:\Program Files`.** Sous ReactOS, l'installeur met SumatraPDF dans `C:\Program
+   Files\SumatraPDF`. Sous Mino, il rend 0 en 4 s, le disque perd 10 Mio, et `C:\Program Files` n'existe pas
+   (erreur 3). Le disque des scénarios `app-*` n'a pas ce répertoire : `tools/mkhive/mino.inf` le nomme
+   (`ProgramFilesDir`), mais ni `xtask` ni `tools/mkfat` ne le créent. Inno Setup le crée lui-même (« Creating
+   directory: C:\Program Files » dans les journaux de KeePass, PeaZip et WinMerge), MSI et NSIS aussi ; l'installeur de
+   SumatraPDF, non. Vérifié sous ReactOS : `C:\Program Files` renommé juste avant le banc, l'installeur rend 0 en 1 s,
+   le disque perd 10 Mio, et le banc imprime les deux mêmes lignes que sous Mino (« C:\Program Files: nothing
+   (error 3) », « not installed »). L'écart est du disque de Mino, pas de son noyau.
+5. **AbiWord et `\lang`.** Le RTF de ReactOS marque le texte `\lang1033` (anglais des États-Unis), celui de Mino
+   `\lang0`. Le journal de Mino dit, dans ce run, « NtUserCallOneParam class 0x28 is not implemented » ; 0x28 est
+   ONEPARAM_ROUTINE_GETKEYBOARDLAYOUT (`win32ss/include/ntuser.h` de ReactOS 0.4.16, après GETCURSORPOS, 0x26, et
+   GETINPUTEVENT, 0x27), et GetKeyboardLayout rend alors 0. AbiWord prend sans doute la langue du texte de la
+   disposition du clavier (pas vérifié dans sa source) : écart de Mino. Sous ReactOS, la page d'AbiWord reste blanche
+   après Enregistrer sous, le texte toujours dans le document (Ctrl+A et Ctrl+C le copient) ; sous Mino, pas regardé.
+6. **PeaZip.** Les deux fermetures échouent comme sous Mino, et après le banc deux `cmd.exe` sans fenêtre restent
+   (`tasklist` : PID 876 et 924, lancés juste après PeaZip, PID 868, et son parcours, PID 892) : un par WM_CLOSE. C'est
+   le `cmd` détaché qui attend une section critique jamais initialisée de `conutils` ([la fenêtre de PeaZip et sa
+   fermeture](#la-fenêtre-de-peazip-et-sa-fermeture-le-2026-11-23)) : ce que cette section supposait d'après les
+   sources (« pas essayé ») est vu sous ReactOS. Défaut du mode utilisateur de ReactOS.
+7. **Dev-C++.** Les deux systèmes montrent les mêmes fenêtres (la boîte « Beta version Notice », « Dev-C++ first time
+   configuration », la fenêtre `TSplashForm` et celle de `TApplication`), et le banc poste WM_CLOSE à chacune. Sous
+   ReactOS, le processus finit (code 0). Sous Mino, aucune fenêtre ne reste, mais le processus vit encore 15 s après :
+   une attente ou de la lenteur (TCG), pas mesurée. Écart de Mino.
+8. **OpenOffice.** L'installeur NSIS, même avec `/S`, lance l'assistant MSI, qui attend Entrée : le banc ne répond
+   qu'aux boîtes `#32770`, et l'assistant est une `MsiDialogCloseClass`. Sa fenêtre est celle de `soffice.bin`, un
+   enfant de `soffice.exe`, alors que le banc cherche celle du processus qu'il a lancé. Ces deux points sont du banc et
+   vaudront sous Mino. Le reste, vu sous ReactOS seul : le texte tapé dans Writer ne se repeint pas, les icônes des
+   barres d'outils et du volet latéral disparaissent après Enregistrer sous (« GreDeleteObject: Trying to delete
+   invalid object » et « Trying to delete system object » de `win32k` et `gdi32`), et la boîte Enregistrer sous lève
+   une assertion d'ATL (`sdk/lib/atl/atlcomcli.h`, ligne 208, `p != 0`), puis « Exception when calling unicode
+   WndProc … Msg 6 » de `user32`. Sous Mino, le parcours de Writer n'a pas été fait.
+
+Ce que Mino a à faire de ce bilan : `C:\Program Files` sur le disque des scénarios (SumatraPDF), NtUserCallOneParam
+de GETKEYBOARDLAYOUT (AbiWord), les menus de WinMerge (faits depuis, PR 203), et la fin de Dev-C++ après WM_CLOSE. Rien ne vient de ReactOS
+qu'il faille contourner : `conutils` (PeaZip) et MFC 7.1 (WinMerge) restent hors de Mino, et le Ctrl+B de KeePass
+passe déjà sous Mino.
+
 ### La suite
 
 **Mise à jour du 2026-11-20 : ProcessDebugPort** (`fix/ps-process-debug-port`).
