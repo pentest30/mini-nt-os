@@ -11,6 +11,7 @@
 
 use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
+use abi::ntstatus::{NtStatus, STATUS_DISK_FULL};
 use abi::setup::{
     SetupPreview, SETUP_ABI_VERSION, SETUP_DISK_BOOT, SETUP_DISK_CANDIDATE, SETUP_DISK_SYSTEM, SETUP_NO_TARGET,
     SETUP_READY, SETUP_TOO_SMALL,
@@ -26,13 +27,23 @@ use crate::volume::{Node, Volume};
 
 /// Alignement GPT des partitions : 1 Mio sur des secteurs de 512 octets.
 const ALIGNMENT: u64 = 2048;
-/// La politique guidée réserve 56 Mio à l'ESP : le chargeur, le noyau et le
-/// ramdisk de démarrage (`fat.img`) que le disque installé charge comme
-/// l'image de développement. Le 2026-11-11, ces trois fichiers demandent
-/// 98 263 clusters d'un secteur (47,98 Mio) : une ESP de 48 Mio n'en a que
-/// 96 760 (47,25 Mio), celle de 56 Mio 112 892 (`docs/compat/io-install.md`,
-/// « Le plan agrandi »).
-const ESP_SECTORS: u64 = 56 * 2048;
+/// L'ESP de la politique guidée a au moins 56 Mio, et davantage quand les
+/// fichiers de boot du média le demandent ([`esp_sectors_for`]) : le
+/// chargeur, le noyau et le ramdisk de démarrage (`fat.img`), que le disque
+/// installé charge comme l'image de développement, grandissent avec
+/// l'espace utilisateur. Une taille fixe ne les a tenus que jusqu'à leur
+/// croissance suivante : 48 Mio jusqu'au 2026-11-10, 56 Mio jusqu'au
+/// 2026-11-25 (`docs/compat/io-install.md`, « Le plan agrandi » et « L'ESP
+/// suit les fichiers de boot »). Le minimum garde le plan d'avant aux médias
+/// dont les fichiers y tiennent, et à ceux dont l'ESP ne se monte pas (la
+/// copie saute alors les fichiers de boot).
+const ESP_MIN_SECTORS: u64 = 56 * 2048;
+/// La taille d'un cluster des volumes que formate le moteur
+/// ([`fatfs::format`] : un secteur par cluster).
+const TARGET_CLUSTER_BYTES: u64 = 512;
+/// Les répertoires de l'ESP cible, d'un cluster chacun (quelques entrées) :
+/// la racine, `EFI` et `EFI/BOOT`.
+const BOOT_DIRECTORY_CLUSTERS: u64 = 3;
 /// Numéro du maître primaire dans l'ABI.
 const PRIMARY_MASTER: u32 = 1;
 /// Numéro du maître secondaire dans l'ABI.
@@ -109,29 +120,31 @@ pub enum PlanError {
 
 impl Plan {
     /// Calcule les deux partitions dans la plage utilisable d'une GPT
-    /// canonique. Les deux tailles doivent être acceptées par le formateur
-    /// FAT32 avant que le plan soit rendu.
+    /// canonique : l'ESP assez grande pour `boot_clusters` clusters
+    /// ([`esp_sectors_for`] ; ce que demandent les fichiers de boot du média,
+    /// [`boot_clusters`]), le volume système dans le reste. Les deux tailles
+    /// doivent être acceptées par le formateur FAT32 avant que le plan soit
+    /// rendu.
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL ; aucun accès au disque.
-    pub fn guided(disk: Disk) -> Result<Self, PlanError> {
+    pub fn guided(disk: Disk, boot_clusters: u64) -> Result<Self, PlanError> {
         if disk.flags != SETUP_DISK_CANDIDATE {
             return Err(PlanError::Protected);
         }
         let esp_first = ALIGNMENT;
-        let system_first = align_up(esp_first.checked_add(ESP_SECTORS).ok_or(PlanError::TooSmall)?)?;
+        let esp_sectors = esp_sectors_for(boot_clusters, disk.sectors)?;
+        let system_first = align_up(esp_first.checked_add(esp_sectors).ok_or(PlanError::TooSmall)?)?;
         let last_usable = disk.sectors.checked_sub(34).ok_or(PlanError::TooSmall)?;
         let system_sectors = last_usable
             .checked_sub(system_first)
             .and_then(|distance| distance.checked_add(1))
             .ok_or(PlanError::TooSmall)?;
-        let esp = u32::try_from(ESP_SECTORS).map_err(|_| PlanError::TooSmall)?;
         let system = u32::try_from(system_sectors).map_err(|_| PlanError::TooSmall)?;
-        if fatfs::format::Geometry::for_sectors(esp).is_none() || fatfs::format::Geometry::for_sectors(system).is_none()
-        {
+        if fatfs::format::Geometry::for_sectors(system).is_none() {
             return Err(PlanError::TooSmall);
         }
-        let mut plan = Self { disk, token: 0, esp_first, esp_sectors: ESP_SECTORS, system_first, system_sectors };
+        let mut plan = Self { disk, token: 0, esp_first, esp_sectors, system_first, system_sectors };
         plan.token = plan.fingerprint();
         Ok(plan)
     }
@@ -177,6 +190,31 @@ fn align_up(value: u64) -> Result<u64, PlanError> {
     value.checked_add(ALIGNMENT - 1).map(|value| value / ALIGNMENT * ALIGNMENT).ok_or(PlanError::TooSmall)
 }
 
+/// La taille de l'ESP du plan : la plus petite, en Mio entiers et d'au moins
+/// [`ESP_MIN_SECTORS`], dont le FAT32 de [`fatfs::format`] a `clusters`
+/// clusters de données, racine comprise. [`PlanError::TooSmall`] si elle
+/// dépasse le disque de `disk_sectors` secteurs.
+///
+/// # IRQL
+/// Tout niveau (un calcul).
+fn esp_sectors_for(clusters: u64, disk_sectors: u64) -> Result<u64, PlanError> {
+    // Les secteurs réservés et les deux FAT s'ajoutent aux clusters : le
+    // premier essai ne compte que les clusters, chaque essai suivant un Mio
+    // de plus (deux au plus en pratique : les FAT font 1/64 du volume).
+    let mut sectors = align_up(clusters)?.max(ESP_MIN_SECTORS);
+    loop {
+        if sectors > disk_sectors {
+            return Err(PlanError::TooSmall);
+        }
+        let geometry =
+            u32::try_from(sectors).ok().and_then(fatfs::format::Geometry::for_sectors).ok_or(PlanError::TooSmall)?;
+        if u64::from(geometry.clusters) >= clusters {
+            return Ok(sectors);
+        }
+        sectors = sectors.checked_add(ALIGNMENT).ok_or(PlanError::TooSmall)?;
+    }
+}
+
 /// Mémorise quel disque ATA porte le système courant. `None` signifie que
 /// `C:` est le disque RAM. Appelé une fois pendant le montage initial.
 ///
@@ -188,7 +226,9 @@ pub fn record_system_disk(primary: Option<bool>) {
 
 /// Rend la cible guidée et son plan sans écrire sur le disque. Le maître
 /// primaire reste réservé au média de démarrage dans ce jalon ; seul un
-/// maître secondaire non système peut être proposé.
+/// maître secondaire non système peut être proposé. L'ESP du plan tient les
+/// fichiers de boot du média ([`boot_need`]) ; s'ils ne se lisent pas, la
+/// copie échouerait : aucune cible n'est proposée.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL (IDENTIFY DEVICE attend le matériel).
@@ -198,7 +238,14 @@ pub fn preview() -> SetupPreview {
         let number = SECONDARY_MASTER;
         let flags = if system == number { SETUP_DISK_SYSTEM } else { SETUP_DISK_CANDIDATE };
         let candidate = Disk { number, sectors: disk.sectors(), flags };
-        return match Plan::guided(candidate) {
+        let boot_clusters = match boot_need() {
+            Ok(clusters) => clusters,
+            Err(error) => {
+                log::warn!("[m4] install: the boot files of the medium cannot be measured: {error:?}");
+                return unavailable(candidate, SETUP_NO_TARGET);
+            }
+        };
+        return match Plan::guided(candidate, boot_clusters) {
             Ok(plan) => plan.preview(),
             Err(PlanError::TooSmall) => unavailable(candidate, SETUP_TOO_SMALL),
             Err(PlanError::Protected) => unavailable(candidate, SETUP_NO_TARGET),
@@ -247,6 +294,19 @@ pub enum PrepareError {
     NotPrepared,
     /// Une écriture ou la relecture de vérification a échoué.
     Io,
+    /// Le volume cible n'a plus de cluster libre pour la copie
+    /// (`STATUS_DISK_FULL`, que [`PrepareError::Io`] confondait avec une
+    /// erreur du disque).
+    DiskFull,
+}
+
+/// Le refus d'une écriture du Volume cible : plein, ou une autre erreur.
+fn target_error(status: NtStatus) -> PrepareError {
+    if status == STATUS_DISK_FULL {
+        PrepareError::DiskFull
+    } else {
+        PrepareError::Io
+    }
 }
 
 /// Le verrou exclusif du moteur : une seule préparation à la fois, quel
@@ -363,11 +423,12 @@ impl<D: BlockDevice> fatfs::format::WriteSectors for VolumeSectors<'_, D> {
 }
 
 /// Vérifie une dernière fois le plan sur ce que le disque est maintenant
-/// (`flags`, capacité — qui entre dans l'empreinte du jeton), refuse un
-/// disque qui porte déjà des tables, écrit le MBR protecteur et les deux
-/// copies GPT (la secours d'abord, [`gpt::write`]), puis les relit : les
-/// deux copies valides et les plages du plan. Ne formate pas et ne copie
-/// rien.
+/// (`flags`, capacité, et `boot_clusters`, la place que demandent les
+/// fichiers de boot du média — qui entrent dans l'empreinte du jeton par les
+/// tailles du plan), refuse un disque qui porte déjà des tables, écrit le MBR
+/// protecteur et les deux copies GPT (la secours d'abord, [`gpt::write`]),
+/// puis les relit : les deux copies valides et les plages du plan. Ne
+/// formate pas et ne copie rien.
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL ; le disque doit attendre la préemption (PIO).
@@ -378,8 +439,9 @@ pub fn prepare_disk<D: gpt::WriteSectors<Error = FatError>>(
     flags: u32,
     token: u64,
     nonce: u64,
+    boot_clusters: u64,
 ) -> Result<gpt::Layout, PrepareError> {
-    let plan = validated_plan(sectors, number, flags, token)?;
+    let plan = validated_plan(sectors, number, flags, token, boot_clusters)?;
     let mut mbr = [0u8; gpt::SECTOR_SIZE];
     disk.read_sector(0, &mut mbr).map_err(|_| PrepareError::Io)?;
     if gpt::has_protective_partition(&mbr) {
@@ -444,13 +506,14 @@ fn prepare_locked(number: u32, token: u64) -> Result<gpt::Layout, PrepareError> 
     let sectors = disk.sectors();
     let mut view = BlockSectors(&disk);
     let nonce = hal::rtc::system_time() ^ hal::timer::performance_counter().0 ^ token;
-    prepare_disk(&mut view, sectors, number, SETUP_DISK_CANDIDATE, token, nonce)
+    prepare_disk(&mut view, sectors, number, SETUP_DISK_CANDIDATE, token, nonce, boot_need()?)
 }
 
-/// La revalidation partagée de la préparation et du formatage : le plan
-/// recalculé sur ce que le disque est maintenant, et le jeton reverifié.
-fn validated_plan(sectors: u64, number: u32, flags: u32, token: u64) -> Result<Plan, PrepareError> {
-    let plan = Plan::guided(Disk { number, sectors, flags }).map_err(|error| match error {
+/// La revalidation partagée de la préparation, du formatage et de la
+/// copie : le plan recalculé sur ce que le disque et les fichiers de boot du
+/// média sont maintenant, et le jeton reverifié.
+fn validated_plan(sectors: u64, number: u32, flags: u32, token: u64, boot_clusters: u64) -> Result<Plan, PrepareError> {
+    let plan = Plan::guided(Disk { number, sectors, flags }, boot_clusters).map_err(|error| match error {
         PlanError::Protected => PrepareError::Protected,
         PlanError::TooSmall => PrepareError::CapacityMismatch,
     })?;
@@ -475,8 +538,9 @@ pub fn format_disk<D: BlockDevice>(
     number: u32,
     flags: u32,
     token: u64,
+    boot_clusters: u64,
 ) -> Result<(fatfs::format::Geometry, fatfs::format::Geometry), PrepareError> {
-    let plan = validated_plan(sectors, number, flags, token)?;
+    let plan = validated_plan(sectors, number, flags, token, boot_clusters)?;
     // Les tables GPT de la préparation doivent être là, les deux copies
     // valides, et porter les deux volumes du plan.
     let reader = BlockSectors(&*disk);
@@ -542,7 +606,7 @@ pub fn format(number: u32, token: u64) -> Result<(fatfs::format::Geometry, fatfs
 fn format_locked(number: u32, token: u64) -> Result<(fatfs::format::Geometry, fatfs::format::Geometry), PrepareError> {
     let mut disk = AtaDisk::probe(hal::ata::AtaDrive::new(hal::ata::SECONDARY, false)).ok_or(PrepareError::NoTarget)?;
     let sectors = disk.sectors();
-    format_disk(&mut disk, sectors, number, SETUP_DISK_CANDIDATE, token)
+    format_disk(&mut disk, sectors, number, SETUP_DISK_CANDIDATE, token, boot_need()?)
 }
 
 /// Ce qu'une copie a transféré.
@@ -591,6 +655,40 @@ fn boot_esp_volume() -> Result<Option<FatVolume<alloc::boxed::Box<dyn BlockDevic
     Ok(None)
 }
 
+/// Les clusters que les fichiers de boot de `esp` ([`BOOT_FILES`]) prennent
+/// sur l'ESP cible, avec ses répertoires ([`BOOT_DIRECTORY_CLUSTERS`]) et le
+/// marqueur d'installation : ce que l'ESP du plan doit tenir
+/// ([`Plan::guided`]).
+///
+/// # Errors
+/// [`PrepareError::Io`] si un fichier de boot ne se trouve pas.
+///
+/// # IRQL
+/// PASSIVE_LEVEL (lit le répertoire de l'ESP).
+fn boot_clusters<D: BlockDevice>(esp: &FatVolume<D>) -> Result<u64, PrepareError> {
+    let mut clusters = BOOT_DIRECTORY_CLUSTERS + (INSTALLED_MARKER_BYTES.len() as u64).div_ceil(TARGET_CLUSTER_BYTES);
+    for path in BOOT_FILES {
+        let file = esp.open(path).map_err(|_| PrepareError::Io)?;
+        clusters += u64::from(file.file_size).div_ceil(TARGET_CLUSTER_BYTES);
+    }
+    Ok(clusters)
+}
+
+/// Ce que l'ESP cible doit tenir : les clusters des fichiers de boot de
+/// l'ESP de démarrage ([`boot_clusters`]), ou 0 quand elle ne se monte pas
+/// (la copie les saute : [`copy_files`]). Les fichiers du média ne changent
+/// pas pendant un démarrage : l'aperçu, la préparation, le formatage et la
+/// copie recalculent le même plan.
+///
+/// # IRQL
+/// PASSIVE_LEVEL (IDENTIFY DEVICE et les E/S PIO attendent le matériel).
+fn boot_need() -> Result<u64, PrepareError> {
+    match boot_esp_volume()? {
+        Some(esp) => boot_clusters(&esp),
+        None => Ok(0),
+    }
+}
+
 /// Copie le fichier `file` du volume `src` dans `node`, un fichier vide du
 /// Volume cible, par morceaux d'au plus 1 Mio ([`COPY_CHUNK`]) : lus par le
 /// lecteur FAT, écrits par le Volume cible (qui grandit le fichier), une
@@ -609,7 +707,7 @@ fn copy_file_data<D: BlockDevice>(
         if read == 0 {
             break;
         }
-        node = dst.write(&node, copied, &chunk[..read]).map_err(|_| PrepareError::Io)?;
+        node = dst.write(&node, copied, &chunk[..read]).map_err(target_error)?;
         copied += read as u64;
         step();
     }
@@ -634,9 +732,9 @@ fn copy_boot_file<D: BlockDevice>(
     let (directories, name) = path.rsplit_once('/').unwrap_or(("", path));
     let mut dir = *dst_root;
     for part in directories.split('/').filter(|part| !part.is_empty()) {
-        dir = dst.create(&dir, part, true, 0x10).map_err(|_| PrepareError::Io)?;
+        dir = dst.create(&dir, part, true, 0x10).map_err(target_error)?;
     }
-    let node = dst.create(&dir, name, false, 0x20).map_err(|_| PrepareError::Io)?;
+    let node = dst.create(&dir, name, false, 0x20).map_err(target_error)?;
     copy_file_data(esp, file, dst, node)
 }
 
@@ -668,7 +766,7 @@ fn copy_dir(
     if has_real_winlogon {
         let shell = src.find_in_dir(src.root_cluster(), "DESKTOP1.EXE").map_err(|_| PrepareError::Io)?;
         let file = FatFile { first_cluster: shell.first_cluster, file_size: shell.file_size, position: 0 };
-        let node = dst.create(dst_dir, "WINLOGON.EXE", false, 0x20).map_err(|_| PrepareError::Io)?;
+        let node = dst.create(dst_dir, "WINLOGON.EXE", false, 0x20).map_err(target_error)?;
         report.bytes += copy_file_data(src, file, dst, node)?;
         report.files += 1;
     }
@@ -683,8 +781,7 @@ fn copy_dir(
         }
         let installed_name = &entry.name;
         if entry.attr & 0x10 != 0 {
-            let node =
-                dst.create(dst_dir, installed_name, true, u32::from(entry.attr)).map_err(|_| PrepareError::Io)?;
+            let node = dst.create(dst_dir, installed_name, true, u32::from(entry.attr)).map_err(target_error)?;
             report.directories += 1;
             step();
             let child_path =
@@ -692,8 +789,7 @@ fn copy_dir(
             copy_dir(src, entry.first_cluster, &child_path, dst, &node, report)?;
         } else {
             let file = FatFile { first_cluster: entry.first_cluster, file_size: entry.file_size, position: 0 };
-            let node =
-                dst.create(dst_dir, installed_name, false, u32::from(entry.attr)).map_err(|_| PrepareError::Io)?;
+            let node = dst.create(dst_dir, installed_name, false, u32::from(entry.attr)).map_err(target_error)?;
             // La vérification après écriture : l'entrée de la cible rend la
             // taille lue de la source (copy_file_data).
             report.bytes += copy_file_data(src, file, dst, node)?;
@@ -728,7 +824,14 @@ pub fn copy_files(number: u32, token: u64) -> Result<CopyReport, PrepareError> {
 fn copy_locked(number: u32, token: u64) -> Result<CopyReport, PrepareError> {
     let target = AtaDisk::probe(hal::ata::AtaDrive::new(hal::ata::SECONDARY, false)).ok_or(PrepareError::NoTarget)?;
     let sectors = target.sectors();
-    let _plan = validated_plan(sectors, number, SETUP_DISK_CANDIDATE, token)?;
+    // L'ESP de démarrage d'abord : le plan revalidé tient compte de ses
+    // fichiers de boot, comme l'aperçu.
+    let boot_esp = boot_esp_volume()?;
+    let boot_clusters = match &boot_esp {
+        Some(boot_esp) => boot_clusters(boot_esp)?,
+        None => 0,
+    };
+    let _plan = validated_plan(sectors, number, SETUP_DISK_CANDIDATE, token, boot_clusters)?;
     // Les tables GPT du disque cible (la préparation les a écrites).
     let reader = BlockSectors(&target);
     let (layout, source) = gpt::read(&reader, sectors).map_err(|_| PrepareError::NotPrepared)?;
@@ -751,7 +854,6 @@ fn copy_locked(number: u32, token: u64) -> Result<CopyReport, PrepareError> {
     // virtuelle FAT16 de QEMU ne se monte pas : ils ne se copient pas dans
     // ce cas (ces scénarios testent l'arbre système).
     let mut report = CopyReport::default();
-    let boot_esp = boot_esp_volume()?;
     let esp_device = PartitionDevice::new(target.clone(), sectors, esp.first_lba, esp.last_lba - esp.first_lba + 1)
         .map_err(|_| PrepareError::Io)?;
     let esp_volume = Volume::mount(alloc::boxed::Box::new(esp_device)).map_err(|_| PrepareError::Io)?;
@@ -765,7 +867,7 @@ fn copy_locked(number: u32, token: u64) -> Result<CopyReport, PrepareError> {
             let marker = esp_volume
                 .create(&esp_root, INSTALLED_MARKER, false, 0x20)
                 .and_then(|marker| esp_volume.write(&marker, 0, INSTALLED_MARKER_BYTES))
-                .map_err(|_| PrepareError::Io)?;
+                .map_err(target_error)?;
             if esp_volume.current(&marker).map_err(|_| PrepareError::Io)?.size as usize != INSTALLED_MARKER_BYTES.len()
             {
                 return Err(PrepareError::Io);
@@ -799,8 +901,8 @@ mod tests {
     #[test]
     fn guided_plan_is_aligned_bounded_and_stable() {
         let disk = Disk::candidate(SECONDARY_MASTER, 192 * 2048);
-        let first = Plan::guided(disk).unwrap();
-        let second = Plan::guided(disk).unwrap();
+        let first = Plan::guided(disk, 0).unwrap();
+        let second = Plan::guided(disk, 0).unwrap();
         assert_eq!(first, second);
         assert_eq!(first.esp_first % ALIGNMENT, 0);
         assert_eq!(first.system_first % ALIGNMENT, 0);
@@ -814,15 +916,15 @@ mod tests {
     fn system_and_boot_disks_are_refused() {
         for flags in [SETUP_DISK_SYSTEM, SETUP_DISK_BOOT, SETUP_DISK_SYSTEM | SETUP_DISK_BOOT] {
             let disk = Disk::protected(SECONDARY_MASTER, 192 * 2048, flags);
-            assert_eq!(Plan::guided(disk), Err(PlanError::Protected));
+            assert_eq!(Plan::guided(disk, 0), Err(PlanError::Protected));
         }
     }
 
     #[test]
     fn both_fat32_volumes_must_fit() {
         let too_small = Disk::candidate(SECONDARY_MASTER, 72 * 2048);
-        assert_eq!(Plan::guided(too_small), Err(PlanError::TooSmall));
-        assert!(Plan::guided(Disk::candidate(SECONDARY_MASTER, 96 * 2048)).is_ok());
+        assert_eq!(Plan::guided(too_small, 0), Err(PlanError::TooSmall));
+        assert!(Plan::guided(Disk::candidate(SECONDARY_MASTER, 96 * 2048), 0).is_ok());
     }
 }
 
@@ -897,20 +999,21 @@ mod prepare_tests {
     }
 
     fn token_of(disk: Disk) -> u64 {
-        Plan::guided(disk).expect("the plan").token
+        Plan::guided(disk, 0).expect("the plan").token
     }
 
     #[test]
     fn prepare_writes_the_plan_and_rereads_it() {
         let token = token_of(candidate());
         let mut disk = RamSectors::new();
-        let layout = prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE)
-            .expect("the disk prepares");
+        let layout =
+            prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE, 0)
+                .expect("the disk prepares");
         // Les plages du plan, un MBR protecteur, et les deux copies que la
         // bibliothèque relit d'elle-même.
         let esp = &layout.partitions()[0];
         let system = &layout.partitions()[1];
-        assert_eq!((esp.first_lba, esp.last_lba), (2048, 2048 + ESP_SECTORS - 1));
+        assert_eq!((esp.first_lba, esp.last_lba), (2048, 2048 + ESP_MIN_SECTORS - 1));
         assert_eq!(system.first_lba, esp.last_lba + 1);
         assert_eq!(layout.usable_range().1, RamSectors::SECTORS - 34);
         assert_eq!(disk.sector(0)[450], 0xee);
@@ -925,7 +1028,7 @@ mod prepare_tests {
         let mut disk = RamSectors::new();
         let before = disk.0.clone();
         let error =
-            prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token ^ 1, NONCE)
+            prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token ^ 1, NONCE, 0)
                 .unwrap_err();
         assert_eq!(error, PrepareError::TokenMismatch);
         assert_eq!(disk.0, before, "not one byte written before the token passes");
@@ -935,10 +1038,11 @@ mod prepare_tests {
     fn a_disk_with_tables_is_refused_untouched() {
         let token = token_of(candidate());
         let mut disk = RamSectors::new();
-        prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE)
+        prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE, 0)
             .expect("the first pass");
         let after_first = disk.0.borrow().clone();
-        let error = prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE);
+        let error =
+            prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE, 0);
         assert_eq!(error, Err(PrepareError::NotBlank));
         assert_eq!(*disk.0.borrow(), after_first, "the refusal writes nothing");
         // Un disque qui n'est pas vierge sans être à nous non plus : une
@@ -946,7 +1050,7 @@ mod prepare_tests {
         let mut foreign = RamSectors::new();
         foreign.0.borrow_mut()[450] = 0xee;
         assert_eq!(
-            prepare_disk(&mut foreign, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE,),
+            prepare_disk(&mut foreign, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE, 0),
             Err(PrepareError::NotBlank)
         );
     }
@@ -957,7 +1061,7 @@ mod prepare_tests {
         let mut disk = RamSectors::new();
         for flags in [SETUP_DISK_SYSTEM, SETUP_DISK_BOOT, SETUP_DISK_SYSTEM | SETUP_DISK_BOOT] {
             assert_eq!(
-                prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, flags, token, NONCE),
+                prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, flags, token, NONCE, 0),
                 Err(PrepareError::Protected)
             );
         }
@@ -966,12 +1070,12 @@ mod prepare_tests {
         // disque trop petit pour le plan ne passe plus la revalidation.
         let shrunk = RamSectors::SECTORS - 2048;
         assert_eq!(
-            prepare_disk(&mut disk, shrunk, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE),
+            prepare_disk(&mut disk, shrunk, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE, 0),
             Err(PrepareError::TokenMismatch)
         );
         let tiny = 72 * 2048;
         assert_eq!(
-            prepare_disk(&mut disk, tiny, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE),
+            prepare_disk(&mut disk, tiny, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE, 0),
             Err(PrepareError::CapacityMismatch)
         );
     }
@@ -1004,13 +1108,14 @@ mod prepare_tests {
     fn format_writes_both_volumes_the_kernel_mounts() {
         let token = token_of(candidate());
         let mut disk = RamSectors::new();
-        prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE)
+        prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE, 0)
             .expect("prepare");
-        let (esp, system) = format_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token)
-            .expect("the volumes format");
-        assert_eq!(esp.total_sectors as u64, ESP_SECTORS, "the ESP of the plan");
+        let (esp, system) =
+            format_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, 0)
+                .expect("the volumes format");
+        assert_eq!(esp.total_sectors as u64, ESP_MIN_SECTORS, "the ESP of the plan");
         // The rest of the disk, up to the backup GPT: 39 MiB of 96.
-        let system_sectors = RamSectors::SECTORS - 34 - (2048 + ESP_SECTORS) + 1;
+        let system_sectors = RamSectors::SECTORS - 34 - (2048 + ESP_MIN_SECTORS) + 1;
         assert_eq!(system.total_sectors as u64, system_sectors, "the system volume of the plan");
         // Le secteur de boot de l'ESP : l'OEM de Mino et la signature, les
         // deux FAT présentes, et le montage du lecteur du noyau a validé le
@@ -1020,10 +1125,10 @@ mod prepare_tests {
         assert_eq!(&bpb[3..11], b"MINO    ");
         assert_eq!(&bpb[510..512], &[0x55, 0xAA]);
         // Reformatage : idempotent, les volumes restent montables.
-        format_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token)
+        format_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, 0)
             .expect("the second pass reformats");
         let mounted = crate::fat::FatVolume::mount(
-            PartitionDevice::new(disk.clone(), RamSectors::SECTORS, 2048, ESP_SECTORS).expect("the ESP view"),
+            PartitionDevice::new(disk.clone(), RamSectors::SECTORS, 2048, ESP_MIN_SECTORS).expect("the ESP view"),
         );
         assert!(mounted.is_ok(), "the formatted ESP mounts");
     }
@@ -1033,7 +1138,7 @@ mod prepare_tests {
         let token = token_of(candidate());
         let mut disk = RamSectors::new();
         assert_eq!(
-            format_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token),
+            format_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, 0),
             Err(PrepareError::NotPrepared)
         );
     }
@@ -1042,13 +1147,160 @@ mod prepare_tests {
     fn format_with_wrong_token_is_refused_untouched() {
         let token = token_of(candidate());
         let mut disk = RamSectors::new();
-        prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE)
+        prepare_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token, NONCE, 0)
             .expect("prepare");
         let before = disk.0.clone();
         assert_eq!(
-            format_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token ^ 1),
+            format_disk(&mut disk, RamSectors::SECTORS, SECONDARY_MASTER, SETUP_DISK_CANDIDATE, token ^ 1, 0),
             Err(PrepareError::TokenMismatch)
         );
         assert_eq!(disk.0, before, "the refusal writes nothing");
+    }
+
+    /// The boot files of the installation medium of the `installer-finish`
+    /// scenario on 2026-12-02 (its `esp` directory): the ramdisk had grown
+    /// past what the fixed 56 MiB ESP held, and the copy failed with
+    /// STATUS_IO_DEVICE_ERROR.
+    const GROWN_BOOT_FILES: [(&str, usize); 3] =
+        [("EFI/BOOT/BOOTX64.EFI", 41_984), ("kernel.elf", 2_470_304), ("fat.img", 57_649_152)];
+
+    /// What [`boot_clusters`] counts for boot files of these sizes: one
+    /// cluster per started 512 bytes, the three directories and the marker.
+    fn clusters_of(files: &[(&str, usize)]) -> u64 {
+        BOOT_DIRECTORY_CLUSTERS + 1 + files.iter().map(|&(_, size)| (size as u64).div_ceil(512)).sum::<u64>()
+    }
+
+    /// The data clusters of the FAT32 volume [`fatfs::format`] puts on the
+    /// ESP of `plan`.
+    fn esp_clusters(plan: Plan) -> u64 {
+        u64::from(fatfs::format::Geometry::for_sectors(plan.esp_sectors as u32).expect("a FAT32 ESP").clusters)
+    }
+
+    #[test]
+    fn the_esp_of_the_plan_follows_the_boot_files() {
+        let disk = Disk::candidate(SECONDARY_MASTER, 128 * 2048);
+        // No boot files to copy (QEMU's virtual ESP), or boot files that fit:
+        // the 56 MiB of the plan before.
+        let floor = Plan::guided(disk, 0).unwrap();
+        assert_eq!(floor.esp_sectors, ESP_MIN_SECTORS);
+        assert_eq!(Plan::guided(disk, esp_clusters(floor)).unwrap(), floor, "as many clusters as 56 MiB holds");
+        // Grown boot files: the smallest ESP of whole MiB that holds them,
+        // the system volume in the rest of the disk.
+        let need = clusters_of(&GROWN_BOOT_FILES);
+        assert!(need > esp_clusters(floor), "the medium of 2026-12-02 does not fit 56 MiB");
+        let grown = Plan::guided(disk, need).unwrap();
+        assert!(esp_clusters(grown) >= need);
+        assert_eq!(grown.esp_sectors % ALIGNMENT, 0);
+        let one_mib_less = Plan { esp_sectors: grown.esp_sectors - ALIGNMENT, ..grown };
+        assert!(esp_clusters(one_mib_less) < need, "the smallest ESP that holds them");
+        assert_eq!(grown.system_first, grown.esp_first + grown.esp_sectors);
+        assert_eq!(grown.system_first + grown.system_sectors, disk.sectors - 33);
+        assert_ne!(grown.token, floor.token, "the size of the ESP is in the token");
+        // Boot files the disk cannot hold, or that leave no FAT32 system
+        // volume: no plan.
+        assert_eq!(Plan::guided(disk, 128 * 2048), Err(PlanError::TooSmall));
+        assert_eq!(Plan::guided(disk, 100 * 2048), Err(PlanError::TooSmall));
+    }
+
+    /// A disk in memory shared by the test and the target Volume, which
+    /// takes its device by value.
+    #[derive(Clone)]
+    struct SharedSectors(alloc::sync::Arc<hal::sync::KSpinLock<alloc::vec::Vec<u8>>>);
+
+    impl SharedSectors {
+        fn new(sectors: u64) -> Self {
+            Self(alloc::sync::Arc::new(hal::sync::KSpinLock::new(alloc::vec![0u8; sectors as usize * 512])))
+        }
+
+        fn copy_to(&self, lba: u64, out: &mut [u8]) -> Result<(), FatError> {
+            let at = lba as usize * 512;
+            out.copy_from_slice(self.0.lock().get(at..at + 512).ok_or(FatError::Io)?);
+            Ok(())
+        }
+
+        fn copy_from(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+            let at = lba as usize * 512;
+            self.0.lock().get_mut(at..at + 512).ok_or(FatError::Io)?.copy_from_slice(data);
+            Ok(())
+        }
+    }
+
+    impl BlockDevice for SharedSectors {
+        fn sector_size(&self) -> u32 {
+            512
+        }
+
+        fn read_sector(&self, lba: u64, out: &mut [u8]) -> Result<(), FatError> {
+            self.copy_to(lba, out)
+        }
+
+        fn write_sector(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+            self.copy_from(lba, data)
+        }
+
+        fn flush(&self) -> Result<(), FatError> {
+            Ok(())
+        }
+    }
+
+    impl gpt::ReadSectors for SharedSectors {
+        type Error = FatError;
+
+        fn read_sector(&self, lba: u64, sector: &mut [u8; gpt::SECTOR_SIZE]) -> Result<(), FatError> {
+            self.copy_to(lba, sector)
+        }
+    }
+
+    impl gpt::WriteSectors for SharedSectors {
+        fn write_sector(&mut self, lba: u64, sector: &[u8; gpt::SECTOR_SIZE]) -> Result<(), FatError> {
+            self.copy_from(lba, sector)
+        }
+
+        fn flush(&mut self) -> Result<(), FatError> {
+            Ok(())
+        }
+    }
+
+    /// What [`copy_locked`] does with the boot files of `source`, on a new
+    /// blank 128 MiB disk (the target of the scenarios): the plan for
+    /// `boot_clusters`, the tables, both volumes, then each boot file and the
+    /// marker on the ESP.
+    fn install_boot_files(source: &FatVolume<impl BlockDevice>, boot_clusters: u64) -> Result<Plan, PrepareError> {
+        const SECTORS: u64 = 128 * 2048;
+        let disk = SharedSectors::new(SECTORS);
+        let plan = Plan::guided(Disk::candidate(SECONDARY_MASTER, SECTORS), boot_clusters).expect("a plan");
+        let (number, flags, token) = (SECONDARY_MASTER, SETUP_DISK_CANDIDATE, plan.token);
+        prepare_disk(&mut disk.clone(), SECTORS, number, flags, token, NONCE, boot_clusters)?;
+        format_disk(&mut disk.clone(), SECTORS, number, flags, token, boot_clusters)?;
+        let view = PartitionDevice::new(disk, SECTORS, plan.esp_first, plan.esp_sectors).expect("the ESP view");
+        let esp = Volume::mount(alloc::boxed::Box::new(view)).expect("the ESP mounts");
+        let root = esp.root();
+        for path in BOOT_FILES {
+            copy_boot_file(source, path, &esp, &root)?;
+        }
+        esp.create(&root, INSTALLED_MARKER, false, 0x20)
+            .and_then(|marker| esp.write(&marker, 0, INSTALLED_MARKER_BYTES))
+            .map_err(target_error)?;
+        Ok(plan)
+    }
+
+    #[test]
+    fn the_boot_files_of_a_grown_medium_fit_the_esp_of_the_plan() {
+        let files: alloc::vec::Vec<_> = GROWN_BOOT_FILES
+            .iter()
+            .map(|&(path, size)| (fatfs::path(path).unwrap(), alloc::vec![0x4d; size]))
+            .collect();
+        let image = fatfs::build(&files).expect("the boot ESP of the medium");
+        drop(files);
+        let source = FatVolume::mount(crate::write_tests::RwDisk(hal::sync::KSpinLock::new(image))).expect("it mounts");
+        let need = boot_clusters(&source).expect("the boot files are measured");
+        assert_eq!(need, clusters_of(&GROWN_BOOT_FILES));
+        // The ESP of 56 MiB, the plan's whatever the boot files, cannot hold
+        // them: the copy stops on a full volume, which the installer reported
+        // as STATUS_IO_DEVICE_ERROR (`[setup] copy failed: c0000185`).
+        assert_eq!(install_boot_files(&source, 0).map(|_| ()), Err(PrepareError::DiskFull));
+        // The plan made for them holds them, and the marker after them.
+        let plan = install_boot_files(&source, need).expect("the boot files fit the ESP of the plan");
+        assert!(plan.esp_sectors > ESP_MIN_SECTORS);
     }
 }

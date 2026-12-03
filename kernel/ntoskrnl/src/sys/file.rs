@@ -711,6 +711,7 @@ fn prepare_status(error: io_manager::install::PrepareError) -> NtStatus {
         Error::Busy => STATUS_DEVICE_BUSY,
         Error::NotPrepared => STATUS_DEVICE_NOT_READY,
         Error::Io => STATUS_IO_DEVICE_ERROR,
+        Error::DiskFull => STATUS_DISK_FULL,
     }
 }
 

@@ -106,8 +106,11 @@ pub fn verify_setup_target(image: &Path, ramdisk: &Path) -> Result<()> {
     let verify = || -> std::io::Result<()> {
         const EXPECTED_BYTES: u64 = 128 * 1024 * 1024;
         const ESP_FIRST: u64 = 2048;
-        // The plan of the kernel (io_manager::install): 56 MiB of ESP.
-        const ESP_SECTORS: u64 = 56 * 2048;
+        // The plan of the kernel (io_manager::install): an ESP of whole MiB,
+        // at least 56, more when the boot files of the medium need it (the
+        // walk below checks that it holds them).
+        const ESP_MIN_SECTORS: u64 = 56 * 2048;
+        const MIB_SECTORS: u64 = 2048;
 
         let mut disk = Disk(File::open(image)?);
         let bytes = disk.0.metadata()?.len();
@@ -121,14 +124,16 @@ pub fn verify_setup_target(image: &Path, ramdisk: &Path) -> Result<()> {
             return Err(std::io::Error::other("primary and backup GPT copies are not both valid"));
         }
         let partitions = layout.partitions();
-        let system_first = ESP_FIRST + ESP_SECTORS;
+        let system_first = partitions.first().map_or(0, |esp| esp.last_lba + 1);
+        let esp_sectors = system_first.saturating_sub(ESP_FIRST);
         if layout.id() == [0; 16]
             || partitions.len() != 2
             || partitions[0].index != 1
             || partitions[0].kind != gpt::EFI_SYSTEM
             || partitions[0].id == [0; 16]
             || partitions[0].first_lba != ESP_FIRST
-            || partitions[0].last_lba + 1 != system_first
+            || esp_sectors < ESP_MIN_SECTORS
+            || !esp_sectors.is_multiple_of(MIB_SECTORS)
             || partitions[1].index != 2
             || partitions[1].kind != gpt::BASIC_DATA
             || partitions[1].id == [0; 16]

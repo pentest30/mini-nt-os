@@ -26,9 +26,13 @@ expect = [setup] screen complete; GPT, FAT32 and files written
 expect = [setup] finish requested; rebooting into the installed system
 expect = [power] NtShutdownSystem: reboot requested
 
-# Second boot: the target's 56 MiB ESP and system partition are used even
-# though the installation medium remains the primary boot disk.
-expect = Io: GPT system partition 2: LBA 116736
+# Second boot: the target's ESP and system partition are used even though
+# the installation medium remains the primary boot disk. The ESP holds the
+# medium's boot files, the ramdisk among them, and grows with them past its
+# 56 MiB minimum (io_manager::install::esp_sectors_for): the system
+# partition starts where the ESP ends, at no fixed LBA. The system disk on
+# the secondary master is the target's.
+expect = Io: GPT system partition 2: LBA
 expect = [boot] Io: system disk \Device\HarddiskVolume1 (ATA, secondary master, FAT32
 expect = kernel: phase 1 done
 
