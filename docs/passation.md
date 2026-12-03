@@ -1,5 +1,19 @@
 # Notes de passation
 
+- **L'ESP du plan suit les fichiers de boot du média : `installer-finish` repasse** (`claude/installer-esp-boot-files`,
+  M7, [`compat/io-install.md`](compat/io-install.md#lesp-suit-les-fichiers-de-boot-2026-12-03) ; tâche de
+  diagnostic demandée le 2026-12-03 par la session qui suivait les échecs de `main`). `[setup] copy failed: c0000185`
+  n'était pas l'hôte (6,5 Gio libres, la panne se reproduisait seule) : l'ESP fixe de 56 Mio ne tenait plus les
+  fichiers de boot du média, dont le ramdisk a grandi (117 507 clusters pour 112 892), et le volume plein rendait
+  `STATUS_DISK_FULL`, changé en erreur d'E/S. Le plan guidé mesure maintenant ces fichiers
+  (`io_manager::install::boot_clusters`, `boot_need`) et prend la plus petite ESP qui les tient, d'au moins 56 Mio
+  (`esp_sectors_for`) ; le système a le reste ; un volume cible plein rend `STATUS_DISK_FULL`
+  (`PrepareError::DiskFull`). Deux tests hôte, qui échouent avec l'ESP fixe ; `installer-finish` et `installed-boot`
+  n'attendent plus de LBA fixe, `verify_setup_target` accepte une ESP de Mio entiers d'au moins 56 Mio.
+  `installer-finish`, `installed-boot`, `installer-prepare` et `installer-ui` passent sur AMD et Intel.
+  **Suite** : le plan ne vérifie pas encore la place de l'arbre système (environ 8 Mio de croissance avant que la
+  cible de 128 Mio des scénarios ne déborde).
+
 - **WinMerge : la copie depuis `0x04609250` vient de MFC 7.1, pas de Mino** (`claude/winmerge-unmapped`, sur main,
   M7, [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02) ; tâche de
   diagnostic demandée le 2026-12-02 par la session du parcours de WinMerge). Une trace temporaire (VAD et pile de

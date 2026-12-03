@@ -453,3 +453,41 @@ ESP 2048..116735 (114688 secteurs), système 116736..262110 (145375 secteurs, 70
 acceptée par le plan (le système y garde 39 Mio, au-dessus du minimum de FAT32), mais l'arbre (43 Mo) ne s'y copie
 plus : le plan ne vérifie pas encore la place que demande la copie. Sous VirtualBox, la cible vierge
 (`target96-*.vhd`) est à refaire en 128 Mio.
+
+## L'ESP suit les fichiers de boot (2026-12-03)
+
+`installer-finish` échouait sur `main` depuis le 2026-11-25 au moins, sur AMD et Intel : `[setup] copy failed:
+c0000185` (`STATUS_IO_DEVICE_ERROR`), juste après « stage copy: 60% ». Un disque D: plein sur l'hôte donne la même
+erreur : écarté, la panne se reproduit seule, avec 6,5 Gio libres, sur un `main` propre (`a566c2e1`). C'est la panne
+du 2026-11-10 (« Le plan agrandi », plus haut), revenue : l'ESP du plan a une taille fixe, et les fichiers qu'elle
+doit tenir ont grandi. Le média d'`installer-finish` porte les programmes natifs des tests (`SETUP1.EXE`,
+`DESKTOP1.EXE`…) ; le 2026-12-02, `fat.img` y fait 57 649 152 octets, `kernel.elf` 2 470 304, `BOOTX64.EFI`
+41 984 : 117 507 clusters d'un secteur avec les trois répertoires et `MINO.TAG`, pour 112 892 sur l'ESP de 56 Mio.
+Il en manque 4 615 (2,25 Mio). Le volume plein rendait `STATUS_DISK_FULL`, que `PrepareError::Io` changeait en
+`STATUS_IO_DEVICE_ERROR`. `installed-boot`, dont le ramdisk n'a pas ces programmes (52 965 888 octets), tient
+encore dans 56 Mio.
+
+Le plan guidé mesure maintenant les fichiers de boot du média (`io_manager::install::boot_clusters`, sur l'ESP
+FAT32 du disque primaire, `boot_need`) et prend la plus petite ESP de Mio entiers qui les tient, d'au moins 56 Mio
+(`esp_sectors_for`, sur la géométrie de `fatfs::format`) ; le volume système a le reste. Pour le média du 2026-12-02
+: une ESP de 59 Mio (118 940 clusters), le système de 122 880 à 262 110 (68 Mio). L'aperçu, la préparation, le
+formatage et la copie recalculent le même plan : les fichiers du média ne changent pas pendant un démarrage, et la
+taille de l'ESP entre dans le jeton. Sans ESP FAT32 à lire (l'ESP virtuelle FAT16 de QEMU, `installer-prepare`,
+`installer-ui`), la copie saute les fichiers de boot et le plan garde 56 Mio. Si les fichiers de boot ne se lisent
+pas, l'aperçu ne propose aucune cible. Un volume cible plein rend enfin `STATUS_DISK_FULL`
+(`PrepareError::DiskFull`) au lieu de `STATUS_IO_DEVICE_ERROR`.
+
+Tests hôte : `the_esp_of_the_plan_follows_the_boot_files` (le plan pour ces tailles, la plus petite ESP qui les
+tient, la taille dans le jeton, `TooSmall` quand le disque ne peut pas) et
+`the_boot_files_of_a_grown_medium_fit_the_esp_of_the_plan` (une ESP de démarrage construite par `fatfs::build` avec
+les tailles du 2026-12-02, copiée comme `copy_locked` le fait sur une cible de 128 Mio : l'ESP de 56 Mio s'arrête
+sur `DiskFull`, celle du plan les tient avec le marqueur). Avec une ESP fixe de 56 Mio, les deux échouent (vérifié
+par mutation). Les scénarios n'attendent plus de taille ni de LBA là où l'ESP suit le ramdisk (`installer-finish`,
+`installed-boot`) ; `xtask::partition::verify_setup_target` accepte une ESP de Mio entiers d'au moins 56 Mio, et
+vérifie toujours qu'elle tient les trois fichiers de boot à l'octet près.
+
+**Pas encore** : le plan ne vérifie pas la place que demande l'arbre système. Sur la cible de 128 Mio
+d'`installer-finish`, la copie écrit 52 253 424 octets en 194 fichiers sur un volume système de 137 057 clusters :
+il en reste environ 34 700 (17 Mio). Le ramdisk de l'ESP grandit avec l'arbre, et l'ESP avec lui : chaque Mio de
+l'arbre en prend deux au volume système, qui déborde après environ 8 Mio de croissance. La copie le dira par `STATUS_DISK_FULL` ; il faudra alors agrandir la cible des scénarios
+(`disk = target`, `verify_setup_target`), ou faire vérifier par l'aperçu la place de l'arbre.
