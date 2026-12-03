@@ -1182,7 +1182,8 @@ parcours de WinMerge).
    Size: 13680 ») paraissent aussi sous ReactOS : le diagnostic du [parcours de
    WinMerge](#le-parcours-de-winmerge-le-2026-12-02), un défaut de MFC 7.1, est confirmé. Ses menus, en revanche,
    s'ouvrent remplis sous ReactOS (Alt+M : les items du menu Merge, leurs icônes et leurs raccourcis, dessinés par
-   `BCMenu`) et vides sous Mino. Ce défaut, qui restait à diagnostiquer, est de Mino.
+   `BCMenu`) et vides sous Mino. Ce défaut, qui restait à diagnostiquer, est de Mino : corrigé depuis
+   (WM_MEASUREITEM et WM_DRAWITEM, PR 203, voir [le parcours de WinMerge](#le-parcours-de-winmerge-le-2026-12-02)).
 4. **SumatraPDF et `C:\Program Files`.** Sous ReactOS, l'installeur met SumatraPDF dans `C:\Program
    Files\SumatraPDF`. Sous Mino, il rend 0 en 4 s, le disque perd 10 Mio, et `C:\Program Files` n'existe pas
    (erreur 3). Le disque des scénarios `app-*` n'a pas ce répertoire : `tools/mkhive/mino.inf` le nomme
@@ -1216,7 +1217,7 @@ parcours de WinMerge).
    WndProc … Msg 6 » de `user32`. Sous Mino, le parcours de Writer n'a pas été fait.
 
 Ce que Mino a à faire de ce bilan : `C:\Program Files` sur le disque des scénarios (SumatraPDF), NtUserCallOneParam
-de GETKEYBOARDLAYOUT (AbiWord), les menus de WinMerge, et la fin de Dev-C++ après WM_CLOSE. Rien ne vient de ReactOS
+de GETKEYBOARDLAYOUT (AbiWord), les menus de WinMerge (faits depuis, PR 203), et la fin de Dev-C++ après WM_CLOSE. Rien ne vient de ReactOS
 qu'il faille contourner : `conutils` (PeaZip) et MFC 7.1 (WinMerge) restent hors de Mino, et le Ctrl+B de KeePass
 passe déjà sous Mino.
 

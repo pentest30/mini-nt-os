@@ -8,13 +8,15 @@
   les dix s'installent (code 0) et démarrent, et les dix parcours passent, SumatraPDF, Dev-C++ et OpenOffice compris.
   Écarts de Mino : SumatraPDF ne s'installe pas faute de `C:\Program Files` sur le disque des scénarios (vérifié en
   le renommant sous ReactOS : la même erreur 3), `\lang0` dans le RTF d'AbiWord (NtUserCallOneParam 0x28,
-  GETKEYBOARDLAYOUT, sans handler), les menus vides de WinMerge (remplis sous ReactOS), Dev-C++ encore vivant 15 s
+  GETKEYBOARDLAYOUT, sans handler), les menus vides de WinMerge (remplis sous ReactOS ; corrigés depuis, PR 203),
+  Dev-C++ encore vivant 15 s
   après WM_CLOSE. Confirmés hors de Mino : la copie de MFC 7.1 de WinMerge, le `cmd.exe` de `conutils` qui fige la
   fermeture de PeaZip (deux `cmd` restent sous ReactOS aussi). Défauts de ReactOS seul : Ctrl+B de KeePass après la
   boîte du mot de passe, les repeints et l'assertion d'ATL d'OpenOffice. Version annoncée : Notepad++ lance `gup.exe`
   sous ReactOS (5.2), qui manque GetTickCount64. Docs seules ; les scripts de la machine sont dans les notes de la
   session, pas dans le dépôt. **Suite** : `C:\Program Files` sur le disque des scénarios `app-*`, puis le parcours de
-  SumatraPDF ; GETKEYBOARDLAYOUT ; les menus de WinMerge.
+  SumatraPDF ; GETKEYBOARDLAYOUT ; la fin de Dev-C++ après WM_CLOSE.
+
 - **Les menus de WinMerge montrent leurs items : WM_MEASUREITEM et WM_DRAWITEM** (`claude/distracted-mclean-64339c`,
   M7, [`compat/applications.md`](compat/applications.md#le-parcours-de-winmerge-le-2026-12-02),
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-49--les-items-de-menu-dessinés-par-leur-propriétaire-wm_measureitem-wm_drawitem)
