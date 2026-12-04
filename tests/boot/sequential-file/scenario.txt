@@ -1,0 +1,26 @@
+# A big file read and written by pieces on the FAT system volume
+# (tests/native/seqfile1.c, MinGW, linked to ReactOS's kernel32):
+# SEQFILE1.EXE takes the place of winlogon.exe. Each read at an offset
+# walked the file's chain of clusters from its first one, and each write the
+# whole chain twice, so a file read or written by pieces took a time that
+# grew as the square of its size (Apache OpenOffice's installer, 130 MB on
+# the 512-byte clusters of the bench's disk, took 2600 s to check and unpack
+# itself). The last MiB of SHELL32.DLL read by 4 KiB pieces, and the last
+# 512 KiB of a new 3 MiB file written so, take at most three times their
+# first (and 30 ms); the file is read back from its end, cut, appended to.
+features = test-smss
+requires = userland, native
+initial-command = SEQFILE1.EXE
+cpus     = default, intel
+timeout  = 300
+
+expect = [seqfile] started
+expect = [seqfile] step 1: the last MiB read as fast as the first
+expect = [seqfile] step 2: the last 512 KiB written as fast as the first
+expect = [seqfile] step 3: read back from its end to its start, what was written
+expect = [seqfile] step 4: cut to 1049576 bytes and appended to: the bytes kept, the bytes appended, size 1115112
+expect = [seqfile] step 5: deleted
+expect = [seqfile] done
+
+forbid = *** STOP:
+forbid = [seqfile] FAIL

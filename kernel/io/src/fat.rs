@@ -337,6 +337,80 @@ struct FatCache {
     dirty: Vec<bool>,
     /// How many of `dirty` are set.
     dirty_count: usize,
+    /// Where the last walks of a few chains stopped, as vfatfs keeps in
+    /// each FCB the last cluster a walk reached and its offset: a walk to
+    /// the cluster at an index goes on from the cursor of its chain when it
+    /// is not past that index. A file read or appended to by pieces walks
+    /// its chain once, where each piece walked it from its first cluster (a
+    /// time that grew as the square of the file's size: Apache OpenOffice's
+    /// 130 MB installer took 2600 s to check and unpack itself on 512-byte
+    /// clusters). Every cursor goes when a link changes or a cluster is
+    /// freed: a cursor only follows links that are still there.
+    cursors: [Option<ChainCursor>; CURSORS],
+    /// The cursor that the next chain takes when none is free.
+    next_cursor: usize,
+    /// The FAT entries read through [`FatCache::entry`], for the tests.
+    #[cfg(test)]
+    lookups: usize,
+}
+
+/// Where a walk of a chain stopped: `index` links followed from `first`
+/// reach `cluster`.
+#[derive(Debug, Clone, Copy)]
+struct ChainCursor {
+    first: u32,
+    index: u32,
+    cluster: u32,
+}
+
+/// How many chains keep a cursor: a program that reads one file while it
+/// writes another (an installer that unpacks itself), with room to spare.
+const CURSORS: usize = 8;
+
+impl FatCache {
+    fn new(bytes: Vec<u8>, sectors: usize) -> Self {
+        FatCache {
+            bytes,
+            dirty: vec![false; sectors],
+            dirty_count: 0,
+            cursors: [None; CURSORS],
+            next_cursor: 0,
+            #[cfg(test)]
+            lookups: 0,
+        }
+    }
+
+    /// The FAT entry of `cluster` (in the volume), its top four bits
+    /// cleared.
+    fn entry(&mut self, cluster: u32) -> u32 {
+        #[cfg(test)]
+        {
+            self.lookups += 1;
+        }
+        let at = cluster as usize * 4;
+        u32::from_le_bytes([self.bytes[at], self.bytes[at + 1], self.bytes[at + 2], self.bytes[at + 3]]) & 0x0FFF_FFFF
+    }
+
+    /// The cursor of the chain from `first`.
+    fn cursor(&self, first: u32) -> Option<ChainCursor> {
+        self.cursors.iter().flatten().find(|cursor| cursor.first == first).copied()
+    }
+
+    /// Keeps `cursor` in the place of its chain's, or of none, or of the
+    /// oldest one.
+    fn remember(&mut self, cursor: ChainCursor) {
+        let slot = self
+            .cursors
+            .iter()
+            .position(|kept| kept.is_some_and(|kept| kept.first == cursor.first))
+            .or_else(|| self.cursors.iter().position(Option::is_none))
+            .unwrap_or_else(|| {
+                let oldest = self.next_cursor;
+                self.next_cursor = (oldest + 1) % CURSORS;
+                oldest
+            });
+        self.cursors[slot] = Some(cursor);
+    }
 }
 
 impl<D: BlockDevice> FatVolume<D> {
@@ -438,7 +512,7 @@ impl<D: BlockDevice> FatVolume<D> {
             fat_start_lba: rsvd as u64,
             data_start_lba: first_data_sector as u64,
             clusters: if bpb_ok { (total_sectors - first_data_sector) / u32::from(spc) } else { 0 },
-            fat_cache: KSpinLock::new(FatCache { bytes: fat_bytes, dirty: vec![false; fat_sectors], dirty_count: 0 }),
+            fat_cache: KSpinLock::new(FatCache::new(fat_bytes, fat_sectors)),
             written: AtomicBool::new(false),
         };
         Ok(vol)
@@ -591,12 +665,10 @@ impl<D: BlockDevice> FatVolume<D> {
             return Err(FatError::InvalidBpb);
         }
         let bytes_per_cluster = bytes_per_sector * sectors_per_cluster;
-        let mut cluster = file.first_cluster;
-        let mut skip = file.position as usize / bytes_per_cluster;
-        while skip > 0 {
-            cluster = self.next_cluster(cluster)?;
-            skip -= 1;
-        }
+        // The cluster `index` of the chain, from the cursor where the last
+        // read of this chain stopped.
+        let mut index = file.position / bytes_per_cluster as u32;
+        let mut cluster = self.cluster_at(file.first_cluster, index)?;
         let mut cluster_offset = file.position as usize % bytes_per_cluster;
         let mut written = 0usize;
         let max_run = (MAX_RUN_BYTES / bytes_per_cluster).max(1);
@@ -619,8 +691,13 @@ impl<D: BlockDevice> FatVolume<D> {
             }
             written += take;
             cluster_offset = 0;
+            index += run as u32 - 1;
             if written < target {
                 cluster = self.next_cluster(last)?;
+                index += 1;
+            } else {
+                // The next read goes on from here.
+                self.remember(file.first_cluster, index, last);
             }
         }
         file.position = file.position.saturating_add(written as u32);
@@ -934,14 +1011,66 @@ impl<D: BlockDevice> FatVolume<D> {
     /// 0x0FFFFFF7) last, otherwise the next cluster. Read from the cache.
     pub fn fat_entry(&self, cluster: u32) -> Result<u32, FatError> {
         self.check_cluster(cluster)?;
-        let offset = self.fat_offset(cluster);
-        let cache = self.fat_cache.lock();
-        Ok(u32::from_le_bytes([
-            cache.bytes[offset],
-            cache.bytes[offset + 1],
-            cache.bytes[offset + 2],
-            cache.bytes[offset + 3],
-        ]) & 0x0FFF_FFFF)
+        Ok(self.fat_cache.lock().entry(cluster))
+    }
+
+    /// The cluster `index` (from 0) of the chain from `first`: walked from
+    /// the cursor of that chain when it is not past `index`, from `first`
+    /// otherwise; the cursor then stays there. `NotFound` for a chain that
+    /// ends before; `Corrupt` for one that leaves the volume or meets a free
+    /// cluster.
+    fn cluster_at(&self, first: u32, index: u32) -> Result<u32, FatError> {
+        self.check_cluster(first)?;
+        let mut cache = self.fat_cache.lock();
+        let (mut at, mut cluster) = match cache.cursor(first) {
+            Some(cursor) if cursor.index <= index => (cursor.index, cursor.cluster),
+            _ => (0, first),
+        };
+        while at < index {
+            cluster = match cache.entry(cluster) {
+                next if next >= 0x0FFF_FFF8 => return Err(FatError::NotFound),
+                next if next < 2 || next >= self.clusters + 2 => return Err(FatError::Corrupt),
+                next => next,
+            };
+            at += 1;
+        }
+        cache.remember(ChainCursor { first, index, cluster });
+        Ok(cluster)
+    }
+
+    /// How many clusters the chain from `first` has: walked to its end from
+    /// its cursor, which then stays on its last cluster. `Corrupt` for a
+    /// chain that loops, leaves the volume or meets a free cluster.
+    fn chain_len(&self, first: u32) -> Result<usize, FatError> {
+        self.check_cluster(first)?;
+        let mut cache = self.fat_cache.lock();
+        let (mut index, mut cluster) = cache.cursor(first).map_or((0, first), |cursor| (cursor.index, cursor.cluster));
+        loop {
+            match cache.entry(cluster) {
+                next if next >= 0x0FFF_FFF8 => break,
+                next if next < 2 || next >= self.clusters + 2 || index >= self.clusters => {
+                    return Err(FatError::Corrupt)
+                }
+                next => {
+                    cluster = next;
+                    index += 1;
+                }
+            }
+        }
+        cache.remember(ChainCursor { first, index, cluster });
+        Ok(index as usize + 1)
+    }
+
+    /// The cluster `index` of the chain from `first` is `cluster`: the next
+    /// walk of that chain goes on from there.
+    fn remember(&self, first: u32, index: u32, cluster: u32) {
+        self.fat_cache.lock().remember(ChainCursor { first, index, cluster });
+    }
+
+    /// The FAT entries read through the cache since the mount.
+    #[cfg(test)]
+    pub(crate) fn lookups(&self) -> usize {
+        self.fat_cache.lock().lookups
     }
 
     /// Sets the FAT entry of `cluster`, keeping its top four bits: in the
@@ -958,6 +1087,13 @@ impl<D: BlockDevice> FatVolume<D> {
             cache.bytes[offset + 3],
         ]);
         let new = (old & 0xF000_0000) | (value & 0x0FFF_FFFF);
+        let (was, now) = (old & 0x0FFF_FFFF, new & 0x0FFF_FFFF);
+        if was != now && ((2..0x0FFF_FFF7).contains(&was) || now == 0) {
+            // A link changes, or a cluster is freed: a cursor may have gone
+            // through it. (An end of chain that becomes a link, a free
+            // cluster that becomes an end, change none.)
+            cache.cursors = [None; CURSORS];
+        }
         cache.bytes[offset..offset + 4].copy_from_slice(&new.to_le_bytes());
         let sector = offset / self.bytes_per_sector();
         if !cache.dirty[sector] {
@@ -1051,55 +1187,69 @@ impl<D: BlockDevice> FatVolume<D> {
     /// the clusters past them, or adds zeroed ones, allocated from `hint`;
     /// `*first` becomes 0 for no cluster. Rends the chain.
     pub fn resize_chain(&self, first: &mut u32, count: usize, hint: u32) -> Result<Vec<u32>, FatError> {
-        self.resize_chain_with(first, count, hint, true)
+        self.set_chain_length(first, count, hint, true)?;
+        if *first == 0 {
+            Ok(Vec::new())
+        } else {
+            self.chain(*first)
+        }
     }
 
-    /// [`resize_chain`](Self::resize_chain), the added clusters zeroed only
-    /// when `zero`.
-    fn resize_chain_with(&self, first: &mut u32, count: usize, hint: u32, zero: bool) -> Result<Vec<u32>, FatError> {
-        let mut clusters = if *first == 0 { Vec::new() } else { self.chain(*first)? };
-        if count < clusters.len() {
-            match count {
-                0 => self.free_chain(clusters[0])?,
-                _ => {
-                    self.free_chain(clusters[count])?;
-                    self.set_fat_entry(clusters[count - 1], END_OF_CHAIN)?;
-                }
+    /// Makes the chain from `*first` (0: none) `count` clusters long, as
+    /// [`resize_chain`](Self::resize_chain) does, the added clusters zeroed
+    /// only when `zero`. Its end is found from its cursor, which stays on
+    /// its old last cluster: a write that appends goes on from there. If an
+    /// allocation fails, the chain gets back its length.
+    fn set_chain_length(&self, first: &mut u32, count: usize, hint: u32, zero: bool) -> Result<(), FatError> {
+        let length = if *first == 0 { 0 } else { self.chain_len(*first)? };
+        if count < length {
+            if count == 0 {
+                self.free_chain(*first)?;
+                *first = 0;
+            } else {
+                let last = self.cluster_at(*first, (count - 1) as u32)?;
+                let rest = self.next_cluster(last)?;
+                self.free_chain(rest)?;
+                self.set_fat_entry(last, END_OF_CHAIN)?;
             }
-            clusters.truncate(count);
+            return Ok(());
         }
-        let before = clusters.len();
-        while clusters.len() < count {
-            let hint = clusters.last().map_or(hint, |&last| last + 1);
-            let new = match self.take_free_cluster(hint, zero) {
+        let mut last = match length {
+            0 => None,
+            _ => Some(self.cluster_at(*first, (length - 1) as u32)?),
+        };
+        for _ in length..count {
+            let from = last.map_or(hint, |last| last + 1);
+            let new = match self.take_free_cluster(from, zero) {
                 Ok(new) => new,
                 Err(error) => {
                     // What was added goes back; shrinking allocates nothing.
-                    let _ = self.resize_chain(first, before, hint);
+                    let _ = self.set_chain_length(first, length, hint, zero);
                     return Err(error);
                 }
             };
-            match clusters.last() {
-                Some(&last) => self.set_fat_entry(last, new)?,
+            match last {
+                Some(last) => self.set_fat_entry(last, new)?,
                 None => *first = new,
             }
-            clusters.push(new);
+            last = Some(new);
         }
-        if count == 0 {
-            *first = 0;
-        }
-        Ok(clusters)
+        Ok(())
     }
 
-    /// Writes `data` at the byte `offset` of the chain `clusters`.
-    fn write_into(&self, clusters: &[u32], offset: u64, data: &[u8]) -> Result<(), FatError> {
+    /// Writes `data` at the byte `offset` of the chain from `first`, which
+    /// holds it (`Corrupt` otherwise); its clusters found from its cursor.
+    fn write_into(&self, first: u32, offset: u64, data: &[u8]) -> Result<(), FatError> {
         let bps = self.bytes_per_sector() as u64;
         let per_cluster = bps * u64::from(self.bpb.sectors_per_cluster);
         let mut sector = vec![0u8; bps as usize];
         let mut done = 0usize;
         while done < data.len() {
             let at = offset + done as u64;
-            let cluster = *clusters.get((at / per_cluster) as usize).ok_or(FatError::Corrupt)?;
+            let cluster = match self.cluster_at(first, (at / per_cluster) as u32) {
+                Err(FatError::NotFound) => return Err(FatError::Corrupt),
+                cluster => cluster?,
+            };
             let lba = self.cluster_to_lba(cluster) + (at % per_cluster) / bps;
             let within = (at % bps) as usize;
             let take = (bps as usize - within).min(data.len() - done);
@@ -1136,24 +1286,26 @@ impl<D: BlockDevice> FatVolume<D> {
             offset.checked_add(data.len() as u64).filter(|&end| end <= u64::from(u32::MAX)).ok_or(FatError::Full)?;
         let per_cluster = u64::from(self.cluster_bytes());
         let new_size = end.max(u64::from(*size));
-        let before = if *first == 0 { 0 } else { self.chain(*first)?.len() };
-        let clusters = self.resize_chain_with(first, new_size.div_ceil(per_cluster) as usize, hint, false)?;
+        let before = if *first == 0 { 0 } else { self.chain_len(*first)? };
+        let count = new_size.div_ceil(per_cluster) as usize;
+        self.set_chain_length(first, count, hint, false)?;
+        let chain = *first;
         let written = (|| {
             if offset > u64::from(*size) {
                 // Bytes past the old end may hold what a truncation left there.
                 let gap = vec![0u8; (offset - u64::from(*size)) as usize];
-                self.write_into(&clusters, u64::from(*size), &gap)?;
+                self.write_into(chain, u64::from(*size), &gap)?;
             }
-            self.write_into(&clusters, offset, data)?;
-            let chain_end = clusters.len() as u64 * per_cluster;
-            if clusters.len() > before && end < chain_end {
+            self.write_into(chain, offset, data)?;
+            let chain_end = count as u64 * per_cluster;
+            if count > before && end < chain_end {
                 // The rest of the last cluster added, as zeroing it first did.
-                self.write_into(&clusters, end, &vec![0u8; (chain_end - end) as usize])?;
+                self.write_into(chain, end, &vec![0u8; (chain_end - end) as usize])?;
             }
             Ok(())
         })();
         if let Err(error) = written {
-            let _ = self.resize_chain(first, before, hint);
+            let _ = self.set_chain_length(first, before, hint, true);
             return Err(error);
         }
         *size = new_size as u32;
@@ -1168,7 +1320,7 @@ impl<D: BlockDevice> FatVolume<D> {
             let at = u64::from(*size);
             return self.write_file(first, size, at, &zeros, hint);
         }
-        self.resize_chain(first, new_size.div_ceil(self.cluster_bytes()) as usize, hint)?;
+        self.set_chain_length(first, new_size.div_ceil(self.cluster_bytes()) as usize, hint, true)?;
         *size = new_size;
         Ok(())
     }
