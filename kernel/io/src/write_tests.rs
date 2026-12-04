@@ -1386,3 +1386,98 @@ fn the_locks_of_a_file_are_seen_by_each_of_its_opens_and_go_with_the_last_handle
     third.lock(0x7FFF_FF92, 1, true, third.lock_owner(16, 0)).unwrap();
     table.close(third_handle).unwrap();
 }
+
+/// A file of 1024 clusters (512 KiB), and how many FAT entries a walk of
+/// it by pieces may read: three per cluster.
+const PIECES_FILE: usize = 512 * 1024;
+const PIECES_LOOKUPS: usize = 3 * PIECES_FILE / 512;
+
+#[test]
+fn a_file_read_by_pieces_walks_its_chain_once() {
+    let volume = FatVolume::mount(fat32(4096)).unwrap();
+    let (mut first, mut size) = (0, 0);
+    let data = pattern(PIECES_FILE, 3);
+    volume.write_file(&mut first, &mut size, 0, &data, 3).unwrap();
+    let before = volume.lookups();
+    let mut back = vec![0u8; data.len()];
+    for at in (0..data.len()).step_by(4096) {
+        // Each read is a call of its own, as Io makes one for each NtReadFile.
+        let mut file = FatFile { first_cluster: first, file_size: size, position: at as u32 };
+        assert_eq!(volume.read(&mut file, &mut back[at..at + 4096]), Ok(4096));
+    }
+    let walked = volume.lookups() - before;
+    assert_eq!(back, data);
+    assert!(walked <= PIECES_LOOKUPS, "{walked} FAT entries read: each piece walked the chain from its start");
+}
+
+#[test]
+fn a_file_written_by_pieces_walks_its_chain_once() {
+    let volume = FatVolume::mount(fat32(4096)).unwrap();
+    let (mut first, mut size) = (0, 0);
+    let data = pattern(PIECES_FILE, 5);
+    let before = volume.lookups();
+    for at in (0..data.len()).step_by(4096) {
+        volume.write_file(&mut first, &mut size, at as u64, &data[at..at + 4096], 3).unwrap();
+    }
+    let walked = volume.lookups() - before;
+    assert_eq!((size as usize, volume.chain(first).unwrap().len()), (data.len(), data.len() / 512));
+    assert_eq!(read_all(&volume, first, size), data);
+    assert!(walked <= PIECES_LOOKUPS, "{walked} FAT entries read: each piece walked the whole chain");
+}
+
+/// The 512 bytes at `at` in the file of first cluster `first`, read alone.
+fn piece_at(volume: &FatVolume<RwDisk>, first: u32, size: u32, at: u32) -> Vec<u8> {
+    let mut piece = vec![0u8; 512];
+    let mut file = FatFile { first_cluster: first, file_size: size, position: at };
+    assert_eq!(volume.read(&mut file, &mut piece), Ok(512));
+    piece
+}
+
+#[test]
+fn a_cursor_does_not_outlive_the_clusters_it_went_through() {
+    let volume = FatVolume::mount(fat32(4096)).unwrap();
+    // A: clusters 3 to 12; a read of its last one leaves its cursor there.
+    let (mut a, mut a_size) = (0, 0);
+    volume.write_file(&mut a, &mut a_size, 0, &pattern(10 * 512, 1), 3).unwrap();
+    assert_eq!(a, 3);
+    piece_at(&volume, a, a_size, 9 * 512);
+    // A deleted; B takes clusters 4 to 13; C, zeros, starts where A did and
+    // goes on after B: its cluster 9 is not A's (now B's).
+    volume.free_chain(a).unwrap();
+    let (mut b, mut b_size) = (0, 0);
+    volume.write_file(&mut b, &mut b_size, 0, &pattern(10 * 512, 2), 4).unwrap();
+    let mut c = 0;
+    volume.resize_chain(&mut c, 10, 3).unwrap();
+    assert_eq!((b, c), (4, 3), "C has A's first cluster");
+    assert_eq!(piece_at(&volume, c, 10 * 512, 9 * 512), vec![0u8; 512], "C's cluster 9, not B's");
+
+    // C cut to two clusters, which D's take; C grown after them.
+    let mut c_size = 10 * 512;
+    volume.set_file_size(&mut c, &mut c_size, 2 * 512, 3).unwrap();
+    let (mut d, mut d_size) = (0, 0);
+    volume.write_file(&mut d, &mut d_size, 0, &pattern(8 * 512, 4), 15).unwrap();
+    let more = pattern(8 * 512, 6);
+    volume.write_file(&mut c, &mut c_size, 2 * 512, &more, 3).unwrap();
+    assert_eq!(piece_at(&volume, c, c_size, 9 * 512), more[7 * 512..], "the cluster 9 of the grown chain");
+    assert_eq!(piece_at(&volume, d, d_size, 7 * 512), pattern(8 * 512, 4)[7 * 512..], "D as written");
+}
+
+#[test]
+fn files_read_by_turns_keep_their_cursors_apart() {
+    let volume = FatVolume::mount(fat32(4096)).unwrap();
+    // Twelve files written by turns, a cluster each time: their chains
+    // interleave, more of them than there are cursors.
+    let mut files = [(0u32, 0u32); 12];
+    for round in 0..8u32 {
+        for (n, (first, size)) in files.iter_mut().enumerate() {
+            let piece = pattern(512, n as u8 ^ (round as u8) << 4);
+            volume.write_file(first, size, u64::from(round) * 512, &piece, 3).unwrap();
+        }
+    }
+    for round in 0..8u32 {
+        for (n, &(first, size)) in files.iter().enumerate() {
+            let piece = pattern(512, n as u8 ^ (round as u8) << 4);
+            assert_eq!(piece_at(&volume, first, size, round * 512), piece, "file {n}, cluster {round}");
+        }
+    }
+}

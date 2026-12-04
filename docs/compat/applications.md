@@ -224,7 +224,8 @@ vérifiées) :
 5. **Dev-C++** : l'EReadError, puis le GDI et le USER qui lui manquent (palettes, métriques des polices, moniteurs).
 6. **La lenteur des gros fichiers** : la vérification d'OpenOffice lit 143 Mo en 440 s. Deux suspects, à mesurer :
    le `kernel32` de ReactOS (variante DBG) écrit deux `DbgPrint` par ReadFile sur le port série (12 525 lignes), et
-   un fichier de 143 Mo fait 280 000 clusters de 512 octets dans la FAT.
+   un fichier de 143 Mo fait 280 000 clusters de 512 octets dans la FAT. Fait le 2026-12-04 : Io suivait la chaîne
+   depuis son début à chaque lecture ([plus bas](#les-gros-fichiers-par-morceaux--la-vérification-dopenoffice-le-2026-12-04)).
 
 ### Les quatre Inno Setup, le 2026-11-18
 
@@ -1228,6 +1229,65 @@ run de l'exploration et dans celui de la note 7 des [dix applications sous
 ReactOS](#les-dix-applications-sous-reactos-0416-le-2026-12-02) ; le plancher ne l'attend donc pas. Vus dans le
 journal du run, sans arrêter le parcours : NtGdiGetTransform (« NtGdiGetTransform failed! » de `gdi32`,
 `font.c:1455`, des dizaines de fois) et NtUserAlterWindowStyle.
+
+### Les gros fichiers par morceaux : la vérification d'OpenOffice, le 2026-12-04
+
+**Le constat.** L'installeur d'Apache OpenOffice (NSIS, 143 Mo), lancé sans l'interface de son MSI (`/S
+/GUILEVEL=qn`), vérifie son contenu de plus en plus lentement : 18 % à 30 s, 46 % à 120 s, 72 % à 300 s, un débit
+inverse du point atteint dans le fichier. Il ne lance son `setup.exe` qu'après 2 580 s de vérification et
+d'extraction, et le MSI n'a copié qu'une soixantaine de fichiers quand le banc le termine, à 3 600 s. C'est le
+point 6 du bilan de départ (« la lenteur des gros fichiers »). Ses deux suspects étaient le `kernel32` de la variante
+DBG, dont les `DbgPrint` ne passent plus depuis `Kd_WIN2000_Mask` (le journal du run n'en a aucun), et les 280 000
+clusters de 512 octets d'un fichier de 143 Mo.
+
+**La cause.** Io cherchait le cluster d'une lecture en suivant la chaîne depuis le premier cluster du fichier, à
+chaque lecture (`io::fat::FatVolume::read`) : une lecture de 32 Kio à 100 Mo suivait 200 000 entrées de la FAT, en
+mémoire mais chacune sous le verrou du cache. Une écriture parcourait la chaîne entière deux fois (sa longueur, puis la
+liste de ses clusters). Un fichier lu ou écrit par morceaux prenait donc un temps qui croissait comme le carré de sa
+taille.
+
+**La correction.** Le cache de la FAT garde, pour huit chaînes, le dernier point atteint (`FatCache::cursors` :
+l'index d'un cluster dans sa chaîne et ce cluster), comme vfatfs garde dans chaque FCB le dernier cluster atteint et
+son offset (`LastCluster`, `LastOffset` de `rw.c`). Une lecture ou une écriture à un index qui n'est pas avant le
+curseur part de lui (`FatVolume::cluster_at`), la longueur d'une chaîne aussi (`chain_len`). Une écriture qui
+allonge un fichier ne fait plus la liste de ses clusters (`set_chain_length`, et `write_into` par le curseur). Toute
+écriture de la FAT qui change un lien ou libère un cluster efface les curseurs : un curseur ne suit que des liens
+encore là.
+
+**Les tests.** Les tests hôte comptent les entrées de la FAT lues (`FatVolume::lookups`, sous `cfg(test)`) :
+- un fichier de 1 024 clusters lu, puis écrit, par morceaux de 4 Kio en lit au plus trois par cluster, contre 66 000
+  et 130 000 avant ;
+- un curseur ne survit pas aux clusters qu'il a traversés : un fichier effacé dont un autre reprend le premier
+  cluster, une chaîne coupée puis allongée ailleurs ;
+- douze fichiers lus tour à tour, plus que les curseurs.
+
+Ils sont vérifiés par mutation :
+- sans curseur dans `cluster_at`, les tests de lecture et d'écriture échouent ;
+- sans curseur dans `chain_len`, celui de l'écriture échoue ;
+- sans l'effacement des curseurs, celui des clusters traversés échoue.
+
+Scénario `sequential-file` (`tests/native/seqfile1.c`, AMD et Intel, 22 s) :
+- `SHELL32.DLL` (10 Mio) lu par morceaux de 4 Kio : son dernier Mio en 20 ms, comme le premier ;
+- un fichier de 3 Mio écrit de même : son dernier demi-Mio en 30 à 40 ms, comme le premier ;
+- le fichier relu de sa fin à son début, coupé, allongé, effacé.
+
+Sans la correction, la lecture de la première étape ne finissait pas en 300 s.
+
+**L'effet sur OpenOffice.** Le scénario `app-openoffice`, avant et après la correction, sur le même disque :
+- la vérification passe 72 % à 90 s, contre 300 s ;
+- `setup.exe` part à 390 s, contre 2 580 s ;
+- le MSI commence sa copie à 510 s, contre 2 673 s ;
+- l'installation finit seule en 1 404 s (code 0, `soffice.exe` installé) ; avant, le banc la terminait à 3 600 s.
+
+**Pas encore.**
+- Les clusters libres se comptent en parcourant toute la FAT (`free_clusters`, 2,9 millions d'entrées sur le disque
+  du banc), à chaque FileFsSizeInformation et à chaque FileAllocationInformation qui agrandit.
+- Les clusters de 512 octets des disques de `libs/fatfs` font une FAT de 11 Mio en mémoire pour le disque du banc,
+  huit fois celle de clusters de 4 Kio.
+- Chaque lecture relit l'entrée du fichier sur le disque (`FatVolume::current_locked`), et chaque secteur écrit va
+  seul au disque (`write_into`).
+- Deux lecteurs d'un même fichier à des endroits différents se partagent un curseur, comme dans vfatfs.
+
 ### Les dix applications sous ReactOS 0.4.16, le 2026-12-02
 
 Pour séparer, dans l'état du banc, ce qui vient de Mino de ce qui vient du mode utilisateur de ReactOS, les dix

@@ -662,6 +662,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   STATUS_INVALID_IMAGE_NOT_MZ (`mm::section::ImageLayout`), sur quoi `kernel32` donne un `.bat` à `cmd.exe` :
   `mingw32-make` y passe ses commandes ; scénario `batch-file` (`tests/native/batch1.c`). Dev-C++ ouvre un projet
   (`-c C:\APPS` : sa configuration, le premier démarrage fait), le compile par gcc 3.4.2 et le lance (`RUN.TXT`).
+  Io suit les chaînes de clusters par des curseurs (`io::fat`, `FatCache::cursors` : le dernier point atteint de
+  huit chaînes, comme `LastCluster` et `LastOffset` d'un FCB de vfatfs ; effacés quand un lien change ou qu'un
+  cluster est libéré). Un fichier lu ou écrit par morceaux ne suit plus sa chaîne depuis son début à chaque morceau,
+  ce qui prenait un temps en carré de sa taille : l'installeur d'OpenOffice (143 Mo) mettait 2 580 s à se vérifier et
+  à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

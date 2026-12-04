@@ -1,5 +1,24 @@
 # Notes de passation
 
+- **Io suit les chaînes de clusters par des curseurs : les gros fichiers lus et écrits par morceaux**
+  (`claude/fat-chain-cursor`, M7,
+  [`compat/applications.md`](compat/applications.md#les-gros-fichiers-par-morceaux--la-vérification-dopenoffice-le-2026-12-04) ;
+  le point 6 du bilan de départ, et ce qui arrêtait l'installation d'OpenOffice). Mesuré avant de corriger :
+  - la vérification de l'installeur NSIS (143 Mo) ralentissait à mesure qu'elle avançait dans le fichier
+    (72 % à 300 s) ;
+  - son `setup.exe` ne partait qu'après 2 580 s ;
+  - le MSI n'avait copié qu'une soixantaine de fichiers à 3 600 s.
+
+  Io (`io::fat`) suivait la chaîne depuis le premier cluster à chaque lecture, et deux fois la chaîne entière à
+  chaque écriture. Le cache de la FAT garde maintenant le dernier point atteint de huit chaînes
+  (`FatCache::cursors`, comme `LastCluster` et `LastOffset` d'un FCB de vfatfs) : `cluster_at`, `chain_len`,
+  `set_chain_length`. Toute écriture de la FAT qui change un lien ou libère un cluster les efface. Tests hôte qui
+  comptent les entrées de la FAT lues (`FatVolume::lookups`) et un curseur périmé, vérifiés par mutation ; scénario
+  `sequential-file` (`tests/native/seqfile1.c`, AMD et Intel), qui sans la correction ne finit pas sa première
+  étape en 300 s. Sur le banc, l'installation d'OpenOffice finit seule en 1 404 s, son `setup.exe` lancé à 390 s
+  au lieu de 2 580 s. **Pas encore** : le compte des clusters libres parcourt toute la FAT ; les clusters de 512
+  octets des disques de `libs/fatfs`.
+
 - **Le parcours de Dev-C++ : le neuvième du M7** (`claude/devcpp-route`, M7,
   [`compat/applications.md`](compat/applications.md#le-parcours-de-dev-c-le-2026-12-03) ; la suite que donnait la
   note du parcours de SumatraPDF). Ctrl+F9 ne construisait rien : `mingw32-make` passe chaque commande par un
