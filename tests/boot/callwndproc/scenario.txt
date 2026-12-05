@@ -1,0 +1,41 @@
+# WH_CALLWNDPROC and WH_CALLWNDPROCRET (win32k::hook, M8: DirectInput's
+# DISCL_FOREGROUND, see `dinput`): the hooks of a thread see each message
+# sent to its windows, around the window procedure, in the window's thread
+# (co_IntSendMessageTimeoutSingle, IntCallWndProc, IntCallWndProcRet of
+# ReactOS). CWPHOOK1.EXE (tests/native/cwphook1.c, MinGW, linked to
+# ReactOS's kernel32 and user32) takes the place of winlogon.exe.
+features = test-smss
+requires = userland, native
+initial-command = CWPHOOK1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [cwp] on WinSta0\Default
+# HC_ACTION; wParam 1: sent by this thread. The hook (a) before the
+# procedure (p).
+expect = [cwp] SendMessage: the hook saw code 0, sent by this thread 1, message 8001 wParam 7 lParam 9, its window 1; called ap, result 42
+# lParam: the caller's pointer, in the hook's own process.
+expect = [cwp] WM_SETTEXT: the hook read 'Mino'; called ap
+# The CREATESTRUCT with the names, copied to the desktop heap.
+expect = [cwp] CreateWindowEx: WM_NCCREATE 'Child' 'MinoCwp' 50x40, WM_CREATE 'Child' 'MinoCwp' 50x40
+expect = [cwp] WH_CALLWNDPROCRET: called apr; it saw lResult 55, message 8002 wParam 5 lParam 6
+# The last set first; CallNextHookEx goes through NtUserMessageCall
+# (FNID_CALLWNDPROC, FNID_CALLWNDPROCRET, the result in dwHookData).
+expect = [cwp] two hooks of each type: called bapsr; the second RET hook saw lResult 66, wParam 0
+# In the window's thread. wParam 1, as in ReactOS (IntCallWndProc compares
+# the window's thread with the current one); Windows documents 0 for a
+# message of another thread.
+expect = [cwp] from another thread: called apr; the hook ran in the window's thread 1, wParam 1
+# DispatchMessage calls the procedure: no hook.
+expect = [cwp] a posted message: called p
+# Sent by win32k: the window that loses the activation, then the other.
+expect = [cwp] activation: WM_ACTIVATE m0 s1
+expect = [cwp] unhooked: called p
+expect = [cwp] done
+
+forbid = *** STOP:
+forbid = [cwp] FAIL
+forbid = a hook of type 4 is set, but hooks of that type are not called yet
+forbid = a hook of type 12 is set, but hooks of that type are not called yet
+forbid = NtUserMessageCall type 0x2ab is not implemented
+forbid = NtUserMessageCall type 0x2ac is not implemented

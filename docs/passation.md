@@ -1,5 +1,36 @@
 # Notes de passation
 
+- **WH_CALLWNDPROC et WH_CALLWNDPROCRET : le premier plan de DirectInput** (`claude/callwndproc`, M8, empilée sur
+  `claude/ll-hooks-review`, PR 214 ; [`compat/m8-directinput.md`](compat/m8-directinput.md#le-premier-plan-wh_callwndproc)).
+  - **Avant la correction.** Le `dinput` de Wine pose un crochet WH_CALLWNDPROC pour relâcher un périphérique
+    DISCL_FOREGROUND quand sa fenêtre perd le premier plan. Mino posait ces crochets sans jamais les appeler.
+    Mesuré par deux scénarios, AMD et Intel : `callwndproc` (« a hook of type 4 is set, but hooks of that type are
+    not called yet », puis le type 12 ; la procédure seule voit chaque message) et `dinput` (le même marqueur).
+  - **Ce qui change.**
+    - `window::send_message` appelle, dans le thread de la fenêtre, WH_CALLWNDPROC avant la procédure et
+      WH_CALLWNDPROCRET après celle du client, avec sa valeur (`window::WndProcHooks`, `hook::call_wnd_proc`,
+      `call_wnd_proc_ret`).
+    - L'appel a la forme de `CWP_Struct` de ReactOS : la copie de ce que désigne `lParam` après la structure.
+    - WM_NCCREATE et WM_CREATE donnent un CREATESTRUCTW dont les noms sont copiés dans le tas du bureau
+      (`window::hook_create_struct`, `unpack_create_struct`).
+    - CallNextHookEx de ces crochets passe par NtUserMessageCall(FNID_CALLWNDPROC, FNID_CALLWNDPROCRET)
+      (`hook::call_next_wnd_proc`).
+    - IntDispatchMessage ne les appelle pas (`window::call_window`), comme ReactOS. Sans crochet de ces types, un
+      message envoyé ne prend aucun verrou (`hook::is_set`).
+  - **Vérifié.**
+    - Tests hôte : la forme de l'appel, et le CREATESTRUCT emballé relu. Neuf mutations sont prises chacune par un
+      test (dont `lParamSize` oublié, la copie avant `Extra`, un type de crochet qui n'est plus appelé, la classe par
+      atome mal lue, une chaîne sans NUL acceptée).
+    - `callwndproc` et `dinput`, AMD et Intel. `dinput` relâche le clavier et la souris quand une autre fenêtre
+      passe au premier plan, et les reprend au retour.
+  - **Écarts** : le `lParam` d'un SendMessage du thread va sans copie ; ReactOS rappelle le crochet courant au lieu
+    du suivant dans CallNextHookEx, Mino appelle le suivant.
+  - **Pas encore** :
+    - les noms en ANSI d'une fenêtre créée en ANSI ;
+    - le `lppos` de NCCALCSIZE_PARAMS dans la copie ;
+    - le message d'un autre thread à une fenêtre à procédure de win32k ;
+    - et, du M8 : GetKeyboardType, SendInput, la souris exclusive, WH_KEYBOARD, WH_MOUSE.
+
 - **La revue de Vortex de la PR 211 : l'attente des crochets de bas niveau** (`claude/ll-hooks-review`, M8, sur
   `mg-stack-3` ;
   [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-211--les-crochets-de-bas-niveau-wh_keyboard_ll-wh_mouse_ll)).
