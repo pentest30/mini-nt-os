@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 137 | 296 |
-| win32k | 233 | 737 |
+| win32k | 234 | 737 |
 
 ## ntoskrnl
 
@@ -730,7 +730,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x119b` | `NtUserGetKeyboardLayoutList` | 2 | ✅ |
 | `0x119c` | `NtUserGetKeyboardLayoutName` | 1 |  |
 | `0x119d` | `NtUserGetKeyboardState` | 1 | ✅ |
-| `0x119e` | `NtUserGetKeyNameText` | 3 |  |
+| `0x119e` | `NtUserGetKeyNameText` | 3 | ✅ |
 | `0x119f` | `NtUserGetKeyState` | 1 | ✅ |
 | `0x11a0` | `NtUserGetListBoxInfo` | 1 |  |
 | `0x11a1` | `NtUserGetMenuBarInfo` | 4 | ✅ |

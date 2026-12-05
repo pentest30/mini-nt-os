@@ -1,4 +1,4 @@
-# DirectInput (M8) — les crochets de bas niveau
+# DirectInput (M8) — les crochets de bas niveau, le nom des touches
 
 Le jalon M8 ([05 — Feuille de route](../05-feuille-de-route.md#m8--multimédia-et-jeux)) demande DirectInput. Celui de
 la pile épinglée est le `dinput` de Wine (`dinput.dll`, `dinput8.dll` de ReactOS 0.4.16) : son clavier et sa souris
@@ -24,8 +24,8 @@ Avec les crochets appelés, la souris de `dinput` reçoit ses données, mais pas
 (`alloc_device` de `dinput/keyboard.c`), `dinput8` nomme chaque scan code par GetKeyNameTextA, et décrit une touche
 par objet. Sous Mino, NtUserGetKeyNameText n'est pas fait (« NtUserGetKeyNameText (0x119e) is not implemented […]
 256 calls, the first returned 0 ») : le clavier n'a aucun objet, et chaque touche que son crochet reçoit est jetée
-(pas d'objet pour son scan code). Le scénario `dinput` n'essaie donc que la souris ; le clavier attend
-NtUserGetKeyNameText (voir « Pas encore »). Au même moment, GetKeyboardType rend 0 (« Unknown keyboard type=0,
+(pas d'objet pour son scan code). Le scénario `dinput` n'essayait donc que la souris ; le clavier attendait
+NtUserGetKeyNameText ([plus bas](#le-nom-des-touches-ntusergetkeynametext)). Au même moment, GetKeyboardType rend 0 (« Unknown keyboard type=0,
 subtype=0 », juste après « NtUserCallOneParam class 0x29 is not implemented ») : `dinput` donne alors à son
 clavier le sous-type DIDEVTYPEKEYBOARD_PCENH, celui qu'un clavier PC étendu aurait eu, sans conséquence ici.
 
@@ -66,6 +66,41 @@ pour un crochet de bas niveau courant.
 - **Un mouvement avalé ne déplace pas le curseur.** ReactOS range quand même le point (`gpsi->ptCursor`), sans
   redessiner le pointeur.
 
+## Le nom des touches (NtUserGetKeyNameText)
+
+Le clavier de `dinput8` ne garde que les touches que GetKeyNameText nomme. Mesuré avant de corriger, par deux
+scénarios :
+
+- `keyboard` (`tests/native/keys1.c`) demande le nom de huit touches par GetKeyNameTextW : toutes rendent 0, avec
+  l'erreur 120 (ERROR_CALL_NOT_IMPLEMENTED) ;
+- `dinput`, son clavier rendu : le service manque.
+
+Mino lit maintenant les deux listes de noms de la disposition au chargement (`win32k::kbdtables::Tables::parse`).
+Ce sont `pKeyNames` et `pKeyNamesExt` de KBDTABLES : des VSC_LPWSTR (`abi::kbd::VscLpwstr32`), jusqu'à l'entrée
+sans chaîne. Les chaînes ont au plus 64 caractères ; une liste ou une chaîne sans fin fait refuser la disposition,
+comme les autres tables.
+
+NtUserGetKeyNameText (`sys::input`, `Tables::key_name`) suit les règles de ReactOS :
+
+- **Le scan code** est dans les bits 16 à 23 de `lParam`. Le bit 24 (`KF_EXTENDED` du mot haut) cherche le nom dans
+  la liste étendue.
+- **Le bit 25** (LP_DO_NOT_CARE_BIT) ignore le côté : Shift droite (36) devient Shift gauche (2A), et Ctrl et Alt
+  perdent `E0`.
+- **Une touche sans nom** prend le caractère sans modificateur de la touche virtuelle de son scan code (IntVkToChar),
+  pris dans la table des touches sans préfixe : « a » pour A. Une touche étendue sans nom prend donc le caractère de
+  la touche sans préfixe : `E0 02` donne « 1 ». Une touche virtuelle à drapeaux (KBDEXT, KBDNUMPAD) n'a pas de
+  caractère.
+- **Le nom écrit** porte son NUL et se coupe à `cchSize - 1` caractères. Le service rend le nombre de caractères
+  écrits, sans le NUL.
+- **Les échecs** :
+  - `cchSize` inférieur à 1, ou pas de disposition : 0 ;
+  - une touche sans nom ni caractère : 0, avec ERROR_INVALID_PARAMETER.
+
+La disposition américaine épinglée a 52 noms et 23 noms étendus. ReactOS y appelle Caps Lock « CAPLOK Lock ».
+
+À vérifier sous XP : son nom d'une touche de lettre est peut-être la majuscule (« A »), là où ReactOS, et donc Mino,
+donnent le caractère sans Shift.
+
 ## Les scénarios
 
 - `ll-hooks` (`tests/native/llhook1.c`, AMD et Intel) : un thread pose les deux crochets et prend ses messages ;
@@ -75,22 +110,29 @@ pour un crochet de bas niveau courant.
   pendant que GetCursorPos rend encore (640, 400), puis le bouton (avalé : la fenêtre ne le reçoit pas) et la
   molette (`mouseData` FF880000). Puis un crochet dont le thread dort 6 s sans prendre ses messages : C arrive à la
   fenêtre pendant son sommeil (chaque appel expire en 300 ms), et le crochet n'est jamais appelé, même au réveil.
-- `dinput` (`tests/native/dinput1.c`, AMD et Intel) : la souris système de `dinput8`, non exclusive au premier
-  plan d'une fenêtre, avec un tampon d'événements. QEMU la bouge de (20, -10) et clique : GetDeviceData rend le
-  mouvement sur X et Y (DIMOFS_X 20, DIMOFS_Y -10) et le bouton gauche enfoncé (0x80) puis relâché, GetDeviceState
-  donne `lX` 20 et `lY` -10, et le curseur a bougé de (640, 400) à (660, 390). Pas le clavier : voir plus haut.
+- `dinput` (`tests/native/dinput1.c`, AMD et Intel) : le clavier et la souris système de `dinput8`, non exclusifs
+  au premier plan d'une fenêtre, avec un tampon d'événements.
+  - Le clavier : GetObjectInfo nomme ses objets par GetKeyNameTextW (« Esc, a, Right Ctrl » pour DIK_ESCAPE,
+    DIK_A et DIK_RCONTROL, une touche étendue). QEMU tape A et B : GetDeviceData rend DIK_A et DIK_B enfoncées (0x80)
+    et relâchées, et GetDeviceState ne montre ensuite aucune touche enfoncée.
+  - La souris : QEMU la bouge de (20, -10) et clique. GetDeviceData rend le mouvement sur X et Y (DIMOFS_X 20,
+    DIMOFS_Y -10) et le bouton gauche enfoncé (0x80) puis relâché ; GetDeviceState donne `lX` 20 et `lY` -10 ; le
+    curseur est passé de (640, 400) à (660, 390).
+- `keyboard` (`tests/native/keys1.c`) : GetKeyNameTextW pour Esc, A, `E0 1D` (avec et sans le bit 25), 36 (avec et
+  sans), Backspace dans un tampon de 4 caractères (« Bac »), et 60 (0, erreur 87).
 
-Tests hôte : `input::tests::a_low_level_keyboard_hook_sees_the_layout_s_key_and_its_flags`,
-`mouse::tests::a_low_level_mouse_hook_gets_the_point_and_the_wheel_s_step`,
-`hook::tests::low_level_hooks_are_called_until_one_swallows_the_input`,
-`hook::tests::a_low_level_hook_gets_its_record_after_its_arguments`,
-`sent::tests::a_low_level_hook_call_is_a_sent_message_without_a_window`.
+Tests hôte :
+- les crochets : `input::tests::a_low_level_keyboard_hook_sees_the_layout_s_key_and_its_flags`,
+  `mouse::tests::a_low_level_mouse_hook_gets_the_point_and_the_wheel_s_step`,
+  `hook::tests::low_level_hooks_are_called_until_one_swallows_the_input`,
+  `hook::tests::a_low_level_hook_gets_its_record_after_its_arguments`,
+  `sent::tests::a_low_level_hook_call_is_a_sent_message_without_a_window` ;
+- le nom des touches : `kbdtables::tests::a_key_is_named_by_its_layout_or_by_its_character`,
+  `kbdtables::tests::a_name_is_read_up_to_its_nul_within_a_limit` et `kbdtables::tests::the_us_layout_of_reactos`.
 
 ## Pas encore
 
-- **Le clavier de `dinput` : NtUserGetKeyNameText.** C'est la suite. Les noms viennent des tables de la disposition
-  (`pKeyNames`, `pKeyNamesExt`, `pKeyNamesDead` de KBDTABLES : `abi::kbd` en a les adresses, `win32k::kbdtables`
-  ne les lit pas encore) ; le scénario `dinput` reprendra alors DIK_A et DIK_B (GetDeviceData, GetDeviceState).
+- Les noms des touches mortes (`pKeyNamesDead`), que le GetKeyNameText de ReactOS ne lit pas non plus.
 - GetKeyboardType rend 0 (NtUserCallOneParam 0x29 sans handler).
 - WH_CALLWNDPROC n'est pas appelé : le `dinput` de Wine en pose un pour DISCL_FOREGROUND, qui relâche un
   périphérique quand sa fenêtre perd le premier plan ; sous Mino, il reste acquis en arrière-plan.

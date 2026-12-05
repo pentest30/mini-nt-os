@@ -541,8 +541,11 @@ pub fn activate_other_min(window: &Arc<Window>) -> bool {
 }
 
 /// La disposition de `thread` (aucun : la première chargée,
-/// W32kGetDefaultKeyLayout).
-fn layout_of(thread: Option<&ThreadInfo>) -> Option<Arc<KeyboardLayout>> {
+/// W32kGetDefaultKeyLayout) ; `None` sans disposition chargée.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn layout_of(thread: Option<&ThreadInfo>) -> Option<Arc<KeyboardLayout>> {
     thread
         .and_then(ThreadInfo::keyboard_layout)
         .or_else(|| crate::keyboard::layouts().first().and_then(|&hkl| crate::keyboard::layout(hkl)))
