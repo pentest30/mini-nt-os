@@ -1,5 +1,33 @@
 # Notes de passation
 
+- **Le parcours d'OpenOffice : le dixième du M7** (`claude/openoffice-route`, M7, sur `claude/ole32-register`,
+  [`compat/applications.md`](compat/applications.md#le-parcours-dopenoffice-le-2026-12-05)). Writer, au clavier de
+  QEMU : une ligne tapée, Ctrl+S, « ROUTE.odt » dans My Documents (8 763 octets, un ZIP), fermé ; rouvert sur le
+  fichier, Ctrl+A, Ctrl+C : « Mino writes in Writer » relu dans le presse-papiers. Le banc suit les processus du
+  programme (`soffice.bin`, enfant de `soffice.exe` : Toolhelp, `take_family`, `terminate_program`), sauf ceux qui
+  vivaient avant lui (`note_elders` : `soffice.bin` reprenait le PID d'`userinit`, parent du banc, qui se terminait
+  avec OpenOffice), sur lesquels il garde un handle (sur Intel, le `soffice.bin` du parcours reprenait le PID de celui
+  de la bienvenue, fini mais encore dans l'instantané, et le banc ne voyait pas sa fenêtre) ; l'étape du programme
+  attend 300 s sa première fenêtre. **Contourné, défaut de ReactOS** : un
+  chemin tapé dans la boîte Enregistrer sous faisait mourir `soffice.bin` (lecture de 0 en `browseui.dll+0x163f9`,
+  `CACListISF::Next`) : la complétion de `browseui` remet sa liste à zéro sur le thread de la boîte pendant que son
+  thread de travail l'énumère, sans verrou ; le parcours tape un nom sans chemin et attend 3 s avant Entrée. Mesuré par
+  une trace temporaire, jamais commitée. Scénario `app-openoffice` : plancher relevé au parcours entier (1 934 s, AMD ;
+  passé aussi sur Intel à la main, 2 425 s). Dix parcours sur dix ; les neuf autres scénarios `app-*` repassés sur la
+  pile, sauf `app-devcpp` sur AMD (ci-dessous). **Pas encore** : la lenteur de Writer (259 à 473 s pour sa première
+  fenêtre) ; les chemins de GDI, NtGdiSetLayout, NtGdiGetTransform ; FileRenameInformation ; `actxprxy` ; la fin du
+  Writer rouvert sur Intel (plus de 15 s après WM_CLOSE). **`app-devcpp` échoue sur AMD sur cet hôte** (4 runs sur 4
+  le 2026-12-05, Intel passe) : « route program still running 15 s after WM_CLOSE ». Ce n'est pas cette pile : le même
+  échec avec le banc de `main` et sans l'enregistrement d'`ole32`. Mesuré (NMI, et un compteur temporaire de
+  NtQueryDebugFilterState, jamais commité) : `devcpp.exe` n'attend pas, il calcule ; il fait 1,27 million d'appels
+  NtQueryDebugFilterState dans sa vie, niveau TRACE, des canaux de `kernel32` (`kernel32.h` de ReactOS : 200
+  `kernel32file`, 203 `resource`, 206 `profile`, 207 `nls`) ; pendant sa fin, surtout `profile` : il écrit sa
+  configuration clé par clé dans le `devcpp.ini` de 4 lignes que lui donne le banc, et `profile.c` de ReactOS relit
+  puis réécrit tout le fichier pour chaque clé écrite moins de 2,1 s après la précédente (`is_not_current`), chaque
+  ligne coûtant un TRACE (un appel système dans cette version DBG) et un WriteFile. Les dates de FAT d'Io sont bien en
+  UTC, comme l'heure du système : le cache sert les lectures. **Suite** : mesurer la part de Mino dans cette fin
+  (appels système, écritures FAT), puis décider ; le premier critère du M7 (les dix applications installées et leurs
+  parcours faits) attend ce plancher ; puis le M8.
 - **OleSetClipboard : `minoinit` enregistre `ole32`** (`claude/ole32-register`, M7,
   [`compat/applications.md`](compat/applications.md#olesetclipboard--ole32-enregistré-le-2026-12-05) ; ce qui
   arrêtait le parcours d'OpenOffice à son Ctrl+C). Mesuré avant de corriger : le Ctrl+C de Writer vidait le
