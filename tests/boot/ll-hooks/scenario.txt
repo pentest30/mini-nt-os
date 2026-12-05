@@ -1,0 +1,59 @@
+# The low-level hooks (win32k::hook, M8: DirectInput's ground): the raw input
+# thread calls WH_KEYBOARD_LL and WH_MOUSE_LL for each key and each mouse
+# input, in the thread that set them, through its queue (like a sent
+# message, at most 300 ms), before the input goes to a window
+# (tests/native/llhook1.c, MinGW, linked to ReactOS's kernel32 and user32;
+# LLHOOK1.EXE takes the place of winlogon.exe). The keyboard hook sees A, X
+# and B going down and up (WM_KEYDOWN, WM_KEYUP, the virtual key, the scan
+# code, LLKHF_UP) and swallows X; the mouse hook sees the move while
+# GetCursorPos still gives the old point, then the click (swallowed) and the
+# wheel; a hook whose thread sleeps does not hold the keyboard.
+features = test-smss
+requires = userland, native
+initial-command = LLHOOK1.EXE
+cpus     = default, intel
+timeout  = 180
+
+keys = [llhook] waiting for keys => a x b
+keys = [llhook] waiting for the mouse => move:10,5 press:1 release wheel:-1
+keys = [llhook] waiting for C => c
+
+expect = [llhook] on WinSta0\Default
+expect = [llhook] hooks set: keyboard 1, mouse 1
+expect = [llhook] waiting for keys
+# wParam, vkCode, scanCode, flags (LLKHF_UP 0x80).
+expect = [llhook] keyboard hook: 100 41 1e 00
+expect = [llhook] keyboard hook: 101 41 1e 80
+expect = [llhook] keyboard hook: 100 58 2d 00
+expect = [llhook] keyboard hook: 101 58 2d 80
+expect = [llhook] keyboard hook: 100 42 30 00
+expect = [llhook] keyboard hook: 101 42 30 80
+expect = [llhook] keyboard hook: 6 calls, in its thread 1, times in order 1
+# X, swallowed by the hook, never reaches the window.
+expect = [llhook] window: down 41, up 41, down 42, up 42
+expect = [llhook] waiting for the mouse
+# The cursor starts at the centre of the screen (640, 400). Wine's
+# DirectInput takes a move's delta from the hook's point and GetCursorPos.
+expect = [llhook] mouse hook: 200 at 650,405, cursor 640,400, data 00000000 flags 0
+expect = [llhook] mouse hook: 201 at 650,405, cursor 650,405, data 00000000 flags 0
+expect = [llhook] mouse hook: 202 at 650,405, cursor 650,405, data 00000000 flags 0
+# mouseData: the wheel's delta (-120) in its high word.
+expect = [llhook] mouse hook: 20a at 650,405, cursor 650,405, data ff880000 flags 0
+expect = [llhook] mouse hook: 4 calls, in its thread 1
+# The left button, swallowed by the hook, never reaches the window.
+expect = [llhook] window: 200 at 650,405
+expect = [llhook] window: 20a at 650,405
+expect = [llhook] unhooked: 1 1
+expect = [llhook] stalled hook set: 1
+expect = [llhook] waiting for C
+# The stalled hook's calls time out: C reaches the window while its thread
+# sleeps, and the calls are withdrawn from its queue.
+expect = [llhook] C while the stalled thread slept: 1; its hook called 0 times; the first hook 0 more
+expect = [llhook] window: down 43, up 43
+expect = [llhook] the stalled thread ended; its hook called 0 times
+expect = [llhook] done
+
+forbid = *** STOP:
+forbid = [llhook] FAIL
+forbid = a hook of type 13 is set, but hooks of that type are not called yet
+forbid = a hook of type 14 is set, but hooks of that type are not called yet

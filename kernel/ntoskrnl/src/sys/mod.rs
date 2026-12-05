@@ -394,6 +394,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtUserGetDCEx, Handler::Status(window::nt_user_get_dc_ex)),
     (services::NtUserGetForegroundWindow, Handler::Status(window::nt_user_get_foreground_window)),
     (services::NtUserGetKeyState, Handler::Status(input::nt_user_get_key_state)),
+    (services::NtUserGetKeyNameText, Handler::Status(input::nt_user_get_key_name_text)),
     (services::NtUserGetAtomName, Handler::Status(atom::nt_user_get_atom_name)),
     (services::NtUserGetGuiResources, Handler::Status(user::nt_user_get_gui_resources)),
     (services::NtUserGetIconInfo, Handler::Status(cursor::nt_user_get_icon_info)),

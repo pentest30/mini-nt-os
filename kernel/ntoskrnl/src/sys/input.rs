@@ -1,6 +1,6 @@
 //! Les services du clavier (`win32k::input`) : NtUserGetKeyState,
 //! NtUserGetAsyncKeyState, NtUserGetKeyboardState, NtUserToUnicodeEx,
-//! NtUserTranslateMessage et NtUserSetFocus ; les raccourcis
+//! NtUserGetKeyNameText, NtUserTranslateMessage et NtUserSetFocus ; les raccourcis
 //! (`win32k::hotkey`) : NtUserRegisterHotKey, NtUserUnregisterHotKey.
 //!
 //! Ils rendent une valeur : un échec rend 0, avec l'erreur Win32 comme
@@ -79,6 +79,31 @@ pub(super) fn nt_user_to_unicode_ex(arguments: &[u32]) -> NtStatus {
     let bytes: alloc::vec::Vec<u8> = chars.iter().flat_map(|ch| ch.to_le_bytes()).collect();
     match copy_to_user(u64::from(buffer), &bytes) {
         Ok(()) => NtStatus(written as u32),
+        Err(status) => fail(dos_error(status)),
+    }
+}
+
+/// NtUserGetKeyNameText(lParam, lpString, cchSize) : DWORD, le nom de la
+/// touche de `lParam` dans la disposition du thread
+/// (`win32k::kbdtables::Tables::key_name`), écrit dans `lpString` avec son
+/// NUL, coupé à `cchSize - 1` caractères ; le nombre de caractères écrits,
+/// sans le NUL. 0 pour `cchSize` < 1 ou sans disposition ; 0 et
+/// `ERROR_INVALID_PARAMETER` pour une touche sans nom ni caractère ; 0 et
+/// l'erreur pour un tampon qu'on ne peut écrire.
+pub(super) fn nt_user_get_key_name_text(arguments: &[u32]) -> NtStatus {
+    let [l_param, buffer, size] = arguments[..3] else { unreachable!("3 arguments") };
+    if (size as i32) < 1 {
+        return NtStatus(0);
+    }
+    let thread = win32k::convert_current_thread().ok();
+    let Some(layout) = win32k::input::layout_of(thread.as_deref()) else { return NtStatus(0) };
+    let Some(mut name) = layout.file.kbd.key_name(l_param) else { return fail(ERROR_INVALID_PARAMETER) };
+    name.truncate(size as usize - 1);
+    let count = name.len() as u32;
+    name.push(0);
+    let bytes: alloc::vec::Vec<u8> = name.iter().flat_map(|ch| ch.to_le_bytes()).collect();
+    match copy_to_user(u64::from(buffer), &bytes) {
+        Ok(()) => NtStatus(count),
         Err(status) => fail(dos_error(status)),
     }
 }

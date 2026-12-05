@@ -17,9 +17,15 @@
 //! du thread (`sphkCurrent`, et `phkCurrent` dans son `CLIENTINFO`) et son
 //! `phkNext` désigne le suivant, que CallNextHookEx ([`call_next`]) appelle
 //! à son tour. Puis chaque crochet global du bureau, hors chaîne, s'il est
-//! du thread courant ou de son processus : ReactOS n'appelle pas les autres
-//! (pas encore les crochets de bas niveau, qu'il poste au thread qui les a
-//! posés).
+//! du thread courant ou de son processus : ReactOS n'appelle pas les autres.
+//!
+//! Les crochets de bas niveau ([`call_low_level`] : WH_KEYBOARD_LL,
+//! WH_MOUSE_LL), globaux, sont appelés par le thread d'entrée brute pour
+//! chaque touche et chaque entrée de la souris, avant qu'elle aille à une
+//! fenêtre : dans le thread qui les a posés, par sa file
+//! (co_IntCallLowLevelHook, `crate::sent::send_hook`), au plus
+//! [`LOW_LEVEL_TIMEOUT_MS`] ms chacun ; une valeur non nulle avale l'entrée.
+//! DirectInput (le `dinput` de Wine) en tire ses données.
 //!
 //! Sont appelés : WH_GETMESSAGE (le message que PeekMessage ou GetMessage va
 //! rendre, que le crochet peut changer : `crate::queue::peek`) ;
@@ -27,11 +33,11 @@
 //! la boucle d'un menu avec MSGF_MENU) ; WH_CBT pour HCBT_CREATEWND
 //! ([`create_window`] : la fenêtre que CreateWindowEx crée, avant tout
 //! message ; MFC y attache son `CWnd` et la sous-classe), pas encore pour
-//! les autres codes de HCBT. Les autres types se posent, mais ne sont pas
-//! encore appelés (journalisé une fois par type) : WH_CALLWNDPROC,
-//! WH_CALLWNDPROCRET, WH_KEYBOARD, WH_MOUSE, WH_KEYBOARD_LL, WH_MOUSE_LL,
-//! WH_SHELL, WH_FOREGROUNDIDLE, WH_JOURNALRECORD, WH_JOURNALPLAYBACK,
-//! WH_DEBUG, WH_HARDWARE.
+//! les autres codes de HCBT ; WH_KEYBOARD_LL (`crate::input`) et
+//! WH_MOUSE_LL (`crate::mouse`). Les autres types se posent, mais ne sont
+//! pas encore appelés (journalisé une fois par type) : WH_CALLWNDPROC,
+//! WH_CALLWNDPROCRET, WH_KEYBOARD, WH_MOUSE, WH_SHELL, WH_FOREGROUNDIDLE,
+//! WH_JOURNALRECORD, WH_JOURNALPLAYBACK, WH_DEBUG, WH_HARDWARE.
 //!
 //! Un crochet est rendu par UnhookWindowsHookEx, à la fin du thread qu'il
 //! accroche, à celle du thread qui l'a posé, ou à celle de son processus.
@@ -44,12 +50,12 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::mem::{offset_of, size_of};
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use abi::teb32::Teb32;
 use abi::user::{
     hcbt, hook_flag, wh, CbtCreateWndExtra32, ClientInfo32, CreateStructW32, DeskInfoHead32, Hook32,
-    HookProcArguments32, Msg32, TIF_CSRSSTHREAD, TIF_SYSTEMTHREAD, TYPE_HOOK, USER32_CALLBACK_HOOKPROC,
+    HookProcArguments32, Msg32, HC_ACTION, TIF_CSRSSTHREAD, TIF_SYSTEMTHREAD, TYPE_HOOK, USER32_CALLBACK_HOOKPROC,
 };
 use abi::winerror::{
     ERROR_ACCESS_DENIED, ERROR_GLOBAL_ONLY_HOOK, ERROR_HOOK_NEEDS_HMOD, ERROR_HOOK_TYPE_NOT_ALLOWED,
@@ -206,9 +212,23 @@ static COUNT: AtomicUsize = AtomicUsize::new(0);
 /// type).
 static REPORTED: AtomicU32 = AtomicU32::new(0);
 
+/// Le délai d'un crochet de bas niveau : passé ce temps, l'entrée continue
+/// sans lui (le `LowLevelHooksTimeout` par défaut, que ReactOS ne lit pas
+/// non plus du registre).
+pub const LOW_LEVEL_TIMEOUT_MS: u32 = 300;
+
+/// Un crochet de bas niveau n'a pas répondu à temps (journalisé une fois).
+static TIMED_OUT: AtomicBool = AtomicBool::new(false);
+
 /// Le type est appelé par Mino.
 const fn is_called(id: i32) -> bool {
-    matches!(id, wh::GETMESSAGE | wh::MSGFILTER | wh::SYSMSGFILTER | wh::CBT)
+    matches!(id, wh::GETMESSAGE | wh::MSGFILTER | wh::SYSMSGFILTER | wh::CBT) || is_low_level(id)
+}
+
+/// Un crochet de bas niveau : appelé par le thread d'entrée brute, dans le
+/// thread qui l'a posé ([`call_low_level`]).
+pub const fn is_low_level(id: i32) -> bool {
+    matches!(id, wh::KEYBOARD_LL | wh::MOUSE_LL)
 }
 
 /// Ce que `lParam` désigne pour la procédure d'un crochet, copié après ses
@@ -222,6 +242,9 @@ pub enum HookParam<'a> {
     /// fenêtre après laquelle elle vient ; la procédure peut changer sa
     /// place, sa taille et cette fenêtre.
     CreateWindow(&'a mut CbtCreateWndExtra32),
+    /// Les octets d'un enregistrement que la procédure lit seulement : le
+    /// KBDLLHOOKSTRUCT de WH_KEYBOARD_LL, le MSLLHOOKSTRUCT de WH_MOUSE_LL.
+    Record(&'a [u8]),
 }
 
 /// Le type ne se pose que global.
@@ -465,6 +488,7 @@ fn arguments(call: &ProcCall, code: i32, w_param: u32, param: &HookParam<'_>) ->
     match param {
         HookParam::Message(message) => bytes.extend_from_slice(message.as_bytes()),
         HookParam::CreateWindow(create) => bytes.extend_from_slice(create.as_bytes()),
+        HookParam::Record(record) => bytes.extend_from_slice(record),
     }
     bytes
 }
@@ -537,7 +561,7 @@ fn call_proc(call: ProcCall, code: i32, w_param: u32, param: &mut HookParam<'_>)
                 create.insert_after = changed.insert_after;
             }
         }
-        HookParam::Message(_) => {}
+        HookParam::Message(_) | HookParam::Record(_) => {}
     }
     u32::from_le_bytes([result[0], result[1], result[2], result[3]])
 }
@@ -640,12 +664,96 @@ pub fn call_msg_filter(thread: &ThreadInfo, message: &mut Msg32, code: i32) -> u
     }
 }
 
+/// Les crochets `hooks`, dans l'ordre de leur chaîne, sont appelés par
+/// `call` jusqu'au premier qui rend une valeur non nulle (il avale
+/// l'entrée), qui est rendue ; 0 si aucun ne le fait.
+fn until_swallowed(hooks: &[u32], mut call: impl FnMut(u32) -> u32) -> u32 {
+    hooks.iter().map(|&handle| call(handle)).find(|&result| result != 0).unwrap_or(0)
+}
+
+/// co_HOOK_CallHooks de WH_KEYBOARD_LL et WH_MOUSE_LL (`id`), depuis le
+/// thread d'entrée brute : chaque crochet de ce type du bureau d'entrée est
+/// appelé dans le thread qui l'a posé (co_IntCallLowLevelHook : par sa
+/// file, `crate::sent::send_hook`) avec HC_ACTION, `w_param` (le message de
+/// l'entrée) et `record` (son KBDLLHOOKSTRUCT ou son MSLLHOOKSTRUCT). Un
+/// thread qui ne répond pas en [`LOW_LEVEL_TIMEOUT_MS`] ms, ou qui a fini,
+/// est passé. Rend la valeur du premier crochet qui en rend une non nulle :
+/// l'entrée est avalée ; 0 sinon.
+///
+/// ReactOS appelle tous les crochets et garde la dernière valeur ; Windows
+/// n'appelle que le premier, qui passe l'entrée au suivant par
+/// CallNextHookEx. Mino les appelle l'un après l'autre jusqu'à ce que l'un
+/// avale l'entrée, et CallNextHookEx d'un crochet de bas niveau rend 0
+/// ([`call_next`]) : chaque procédure est appelée une fois, comme sous
+/// Windows quand elle passe l'entrée au suivant.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans un thread sans file (le thread d'entrée brute), sans
+/// rien tenir : attend les threads des crochets.
+pub fn call_low_level(id: i32, w_param: u32, record: &[u8]) -> u32 {
+    if COUNT.load(Ordering::Relaxed) == 0 {
+        return 0;
+    }
+    let Some(desktop) = crate::desktop::input_desktop() else { return 0 };
+    let key = Arc::as_ptr(&desktop.heap) as usize;
+    drop(desktop);
+    let hooks = {
+        let table = TABLE.lock();
+        chain_of(&table.places(), id, Chain::Desktop(key))
+    };
+    until_swallowed(&hooks, |handle| {
+        let owner = TABLE.lock().get(handle).map(|hook| hook.owner);
+        let Some(target) = owner.and_then(crate::gui::thread_info_of) else { return 0 };
+        match crate::sent::send_hook(&target, handle, id, HC_ACTION, w_param, record, LOW_LEVEL_TIMEOUT_MS) {
+            Ok(result) => result,
+            Err(error) => {
+                if error == crate::sent::SendError::Timeout && !TIMED_OUT.swap(true, Ordering::Relaxed) {
+                    log::warn!("win32k: a hook of type {id} did not answer within {LOW_LEVEL_TIMEOUT_MS} ms: passed");
+                }
+                0
+            }
+        }
+    })
+}
+
+/// co_CallHook : l'appel du crochet de bas niveau `handle`, de type `id`,
+/// que le thread courant `thread`, qui l'a posé, tire de ses messages
+/// envoyés ; sa procédure est appelée avec `code`, `w_param` et `record`.
+/// Pendant l'appel, il est le crochet courant du thread, sans suivant :
+/// CallNextHookEx y rend 0 (`user32` lit son `phkNext`). Rend ce qu'elle
+/// rend ; 0 si le crochet a été retiré entre-temps.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans le thread, sans rien tenir : rappelle le mode
+/// utilisateur.
+pub fn call_sent(thread: &ThreadInfo, handle: u32, id: i32, code: i32, w_param: u32, record: &[u8]) -> u32 {
+    let pti = thread.server;
+    let (call, address, saved) = {
+        let mut table = TABLE.lock();
+        let Some(hook) = table.get(handle).filter(|hook| hook.place.id == id && hook.owner == pti) else {
+            return 0;
+        };
+        hook.set_next(0);
+        let saved = table.set_current(pti, Some(hook.clone()));
+        (ProcCall::of(&hook), hook.address(), saved)
+    };
+    let saved_address = saved.as_ref().map_or(0, |saved| saved.address());
+    set_client_current(address);
+    let result = call_proc(call, code, w_param, &mut HookParam::Record(record));
+    set_client_current(saved_address);
+    let done = TABLE.lock().set_current(pti, saved);
+    drop(done);
+    result
+}
+
 /// NtUserCallNextHookEx : le crochet qui suit le crochet courant du thread
 /// courant `thread` est appelé avec `code`, `w_param` et `param` (lu en
 /// `lParam` par l'appelant, réécrit pour WH_GETMESSAGE et HCBT_CREATEWND) ;
 /// il devient le crochet courant. Rend ce qu'il rend ; 0 sans crochet
 /// courant ou sans suivant. Le suivant est celui de la chaîne au moment de
-/// l'appel (ReactOS garde celui de l'appel du crochet courant).
+/// l'appel (ReactOS garde celui de l'appel du crochet courant). Un crochet
+/// de bas niveau n'a pas de suivant : les autres sont appelés après lui
+/// ([`call_low_level`]).
 ///
 /// # IRQL
 /// Comme [`call_hooks`].
@@ -654,6 +762,9 @@ pub fn call_next(thread: &ThreadInfo, code: i32, w_param: u32, param: &mut HookP
     let next = {
         let mut table = TABLE.lock();
         let Some(current) = table.current_of(pti) else { return 0 };
+        if is_low_level(current.place.id) {
+            return 0;
+        }
         let next = next_of(&table.places(), current.place.handle).and_then(|next| table.get(next));
         if let Some(next) = &next {
             table.link_next(next);
@@ -780,6 +891,57 @@ mod tests {
         assert_eq!(bytes[16..20], 0x7AF1_7F3Cu32.to_le_bytes(), "the procedure");
         assert_eq!(returned_message(&bytes), Some(sent), "the MSG read back");
         assert_eq!(returned_message(&bytes[..0x428 + 20]), None, "too short");
+    }
+
+    #[test]
+    fn low_level_hooks_are_called_until_one_swallows_the_input() {
+        assert!(is_called(wh::KEYBOARD_LL) && is_called(wh::MOUSE_LL), "no 'not called yet' warning");
+        assert!(is_low_level(wh::KEYBOARD_LL) && is_low_level(wh::MOUSE_LL) && !is_low_level(wh::GETMESSAGE));
+        // The newest first; each returns its value.
+        let values = [(0x30, 0), (0x2E, 1), (0x2C, 0)];
+        let mut called = Vec::new();
+        let result = until_swallowed(&[0x30, 0x2E, 0x2C], |handle| {
+            called.push(handle);
+            values.iter().find(|&&(h, _)| h == handle).map_or(0, |&(_, value)| value)
+        });
+        assert_eq!(result, 1, "swallowed");
+        assert_eq!(called, [0x30, 0x2E], "not past the one that swallowed");
+        let mut count = 0;
+        assert_eq!(
+            until_swallowed(&[0x30, 0x2C], |_| {
+                count += 1;
+                0
+            }),
+            0
+        );
+        assert_eq!(count, 2, "each called once when none swallows");
+        assert_eq!(until_swallowed(&[], |_| 1), 0, "no hook");
+    }
+
+    #[test]
+    fn a_low_level_hook_gets_its_record_after_its_arguments() {
+        let call = ProcCall {
+            id: wh::KEYBOARD_LL,
+            proc_: 0x0040_1234,
+            module: 0,
+            off_pfn: 0,
+            ansi: false,
+            module_name: Vec::new(),
+        };
+        let record = abi::user::KbdLlHookStruct32 {
+            vk_code: 0x58,
+            scan_code: 0x2D,
+            flags: abi::user::llkhf::UP,
+            time: 777,
+            extra_info: 0,
+        };
+        let bytes = arguments(&call, HC_ACTION, abi::user::WM_KEYUP, &HookParam::Record(record.as_bytes()));
+        assert_eq!(bytes.len(), 0x428 + 20, "KBDLLHOOKSTRUCT after the arguments");
+        assert_eq!(bytes[..4], wh::KEYBOARD_LL.to_le_bytes());
+        assert_eq!(bytes[4..8], HC_ACTION.to_le_bytes());
+        assert_eq!(bytes[8..12], abi::user::WM_KEYUP.to_le_bytes(), "wParam: the message");
+        assert_eq!(bytes[12..16], 0x428u32.to_le_bytes(), "lParam: the record's offset");
+        assert_eq!(bytes[0x428..], *record.as_bytes());
     }
 
     #[test]

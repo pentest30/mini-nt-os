@@ -2070,6 +2070,48 @@ impl Default for HookProcArguments32 {
     }
 }
 
+/// KBDLLHOOKSTRUCT: what a WH_KEYBOARD_LL hook gets in `lParam`, a key from
+/// the keyboard.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KbdLlHookStruct32 {
+    /// The virtual key, as the layout gives it (VK_LSHIFT, not VK_SHIFT).
+    pub vk_code: u32,
+    pub scan_code: u32,
+    /// LLKHF_* ([`llkhf`]).
+    pub flags: u32,
+    pub time: u32,
+    pub extra_info: u32,
+}
+
+/// MSLLHOOKSTRUCT: what a WH_MOUSE_LL hook gets in `lParam`, an input from
+/// the mouse.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MsLlHookStruct32 {
+    /// The point, in screen coordinates.
+    pub pt_x: i32,
+    pub pt_y: i32,
+    /// WM_MOUSEWHEEL: the wheel's delta in the high word; WM_XBUTTON*: the
+    /// button in the high word; 0 otherwise.
+    pub mouse_data: u32,
+    /// LLMHF_INJECTED.
+    pub flags: u32,
+    pub time: u32,
+    pub extra_info: u32,
+}
+
+/// LLKHF_*: the flags of a KBDLLHOOKSTRUCT.
+pub mod llkhf {
+    pub const EXTENDED: u32 = 0x01;
+    pub const INJECTED: u32 = 0x10;
+    pub const ALTDOWN: u32 = 0x20;
+    pub const UP: u32 = 0x80;
+}
+
+/// LLMHF_INJECTED: a MSLLHOOKSTRUCT's input came from SendInput.
+pub const LLMHF_INJECTED: u32 = 0x01;
+
 /// LIST_ENTRY, 32-bit: two server addresses in the desktop heap.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2158,6 +2200,10 @@ const _: () = {
     assert!(offset_of!(HookProcArguments32, result) == 0x20);
     assert!(offset_of!(HookProcArguments32, module_name) == 0x28);
     assert!(size_of::<HookProcArguments32>() == 0x428);
+    assert!(offset_of!(KbdLlHookStruct32, flags) == 8);
+    assert!(size_of::<KbdLlHookStruct32>() == 20);
+    assert!(offset_of!(MsLlHookStruct32, mouse_data) == 8);
+    assert!(size_of::<MsLlHookStruct32>() == 24);
     assert!(size_of::<CbtCreateWnd32>() == 8);
     assert!(offset_of!(CbtCreateWnd32, insert_after) == 4);
     assert!(offset_of!(CbtCreateWndExtra32, insert_after) == 0x30);
@@ -2855,6 +2901,8 @@ as_bytes!(
     ScrollBarInfo32,
     Hook32,
     HookProcArguments32,
+    KbdLlHookStruct32,
+    MsLlHookStruct32,
     CbtCreateWnd32,
     CbtCreateWndExtra32,
     GetClipbData32,
