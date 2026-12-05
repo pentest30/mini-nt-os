@@ -1,0 +1,7 @@
+; The exports of dinput8.dll (ReactOS 0.4.16, i386: Wine's dinput built
+; for DirectInput 8) that the Win32 test programs call, for their import
+; library (`cargo xtask` builds it with dlltool --kill-at). A program that
+; imports it brings dinput8 to the boot disk through the import closure.
+LIBRARY dinput8.dll
+EXPORTS
+DirectInput8Create@20

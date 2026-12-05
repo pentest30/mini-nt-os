@@ -24,6 +24,10 @@
 //! a la capture : `crate::cursor::pointer_over`) ; chaque message qui sort de
 //! la file envoie WM_SETCURSOR à sa fenêtre, sauf pendant la capture.
 //!
+//! Chaque mouvement, bouton et pas de la molette passe d'abord par les
+//! crochets WH_MOUSE_LL ([`low_level_mouse`], `crate::hook::call_low_level`),
+//! qui peuvent l'avaler ; le mouvement, avant que le curseur bouge.
+//!
 //! Pas encore : les boutons X, ClipCursor, le suivi (TrackMouseEvent), la
 //! capture qui passe d'un thread à l'autre, WM_PARENTNOTIFY au clic.
 
@@ -36,11 +40,11 @@ use abi::mou::{
 };
 use abi::user::vk::{VK_CONTROL, VK_SHIFT};
 use abi::user::{
-    Msg32, CS_DBLCLKS, HTBORDER, HTCAPTION, HTCLIENT, HTNOWHERE, HTTRANSPARENT, HWND_TOP, MA_ACTIVATEANDEAT,
-    MA_NOACTIVATE, MA_NOACTIVATEANDEAT, MK_CONTROL, MK_LBUTTON, MK_MBUTTON, MK_RBUTTON, MK_SHIFT, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NC_MOUSE_OFFSET, WM_SETCURSOR, WS_CAPTION,
-    WS_CHILD, WS_POPUP, WS_VISIBLE,
+    wh, MsLlHookStruct32, Msg32, CS_DBLCLKS, HTBORDER, HTCAPTION, HTCLIENT, HTNOWHERE, HTTRANSPARENT, HWND_TOP,
+    MA_ACTIVATEANDEAT, MA_NOACTIVATE, MA_NOACTIVATEANDEAT, MK_CONTROL, MK_LBUTTON, MK_MBUTTON, MK_RBUTTON, MK_SHIFT,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDBLCLK, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NC_MOUSE_OFFSET, WM_SETCURSOR,
+    WS_CAPTION, WS_CHILD, WS_POPUP, WS_VISIBLE,
 };
 use hal::sync::KSpinLock;
 
@@ -299,33 +303,66 @@ fn post(window: &Window, message: Msg32) {
     }
 }
 
-/// UserProcessMouseInput : le mouvement `data` du pilote déplace le curseur
-/// et va, en messages bruts, à la fenêtre qui a la capture, sinon à la
-/// fenêtre sous le curseur (la molette, à celle qui a le clavier). Rien
-/// avant que win32k ait l'écran.
+/// co_MsqInsertMouseMessage : ce que les crochets WH_MOUSE_LL reçoivent du
+/// message brut `message` au point (`x`, `y`) de l'écran, au temps `time` :
+/// le MSLLHOOKSTRUCT, dont `mouseData` porte le pas de la molette
+/// (`wheel`, WM_MOUSEWHEEL) dans son mot haut. Sans SendInput, aucune
+/// entrée n'est injectée.
+pub fn low_level_mouse(message: u32, x: i32, y: i32, wheel: i16, time: u32) -> MsLlHookStruct32 {
+    let mouse_data = if message == WM_MOUSEWHEEL { u32::from(wheel as u16) << 16 } else { 0 };
+    MsLlHookStruct32 { pt_x: x, pt_y: y, mouse_data, flags: 0, time, extra_info: 0 }
+}
+
+/// Les crochets WH_MOUSE_LL avalent le message brut `message` au point
+/// (`x`, `y`) (`crate::hook::call_low_level`).
+fn swallowed(message: u32, x: i32, y: i32, wheel: i16, time: u32) -> bool {
+    let record = low_level_mouse(message, x, y, wheel, time);
+    crate::hook::call_low_level(wh::MOUSE_LL, message, record.as_bytes()) != 0
+}
+
+/// L'état de la souris ; au premier usage, le curseur au centre `centre`
+/// de l'écran.
+fn state_of(state: &mut Option<MouseState>, centre: (i32, i32)) -> &mut MouseState {
+    state.get_or_insert(MouseState { x: centre.0, y: centre.1, buttons: 0, last_click: None })
+}
+
+/// UserProcessMouseInput : le mouvement `data` du pilote passe par les
+/// crochets WH_MOUSE_LL, puis déplace le curseur et va, en messages bruts,
+/// à la fenêtre qui a la capture, sinon à la fenêtre sous le curseur (la
+/// molette, à celle qui a le clavier). Les crochets voient le mouvement
+/// avant que le curseur bouge (GetCursorPos rend encore l'ancien point : le
+/// `dinput` de Wine tire l'écart des deux), chaque bouton une fois son état
+/// changé (GetAsyncKeyState), la molette ; ce qu'ils avalent ne va à aucune
+/// fenêtre, et un mouvement avalé ne déplace pas le curseur (ReactOS range
+/// quand même le point, sans redessiner le pointeur). Rien avant que win32k
+/// ait l'écran.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, dans le thread d'entrée brute.
+/// PASSIVE_LEVEL, dans le thread d'entrée brute : attend les crochets.
 pub fn process_mouse_input(data: &MouseInputData) {
     let Some(mode) = crate::display::mode() else { return };
     let time = crate::input::message_time();
-    // L'état change sous son verrou ; les messages partent après.
-    let (x, y, moved_now, first, buttons, transitions) = {
+    let centre = (mode.width as i32 / 2, mode.height as i32 / 2);
+    // L'état change sous son verrou ; les crochets et les messages partent
+    // hors de lui.
+    let (x, y, moved_now, first) = {
         let mut guard = STATE.lock();
         let first = guard.is_none();
-        let state = guard.get_or_insert(MouseState {
-            x: mode.width as i32 / 2,
-            y: mode.height as i32 / 2,
-            buttons: 0,
-            last_click: None,
-        });
+        let state = state_of(&mut guard, centre);
         let (x, y) = if data.flags & MOUSE_MOVE_ABSOLUTE != 0 {
             absolute_position(data.last_x, data.last_y, mode.width, mode.height)
         } else {
             moved((state.x, state.y), data.last_x, data.last_y, mode.width, mode.height)
         };
-        let moved_now = (x, y) != (state.x, state.y);
-        (state.x, state.y) = (x, y);
+        (x, y, (x, y) != (state.x, state.y), first)
+    };
+    let moved_now = moved_now && !swallowed(WM_MOUSEMOVE, x, y, 0, time);
+    let (x, y, buttons, transitions) = {
+        let mut guard = STATE.lock();
+        let state = state_of(&mut guard, centre);
+        if moved_now {
+            (state.x, state.y) = (x, y);
+        }
         let mut transitions = Vec::new();
         for (index, &(down_flag, up_flag, mk, _)) in BUTTONS.iter().enumerate() {
             if data.button_flags & down_flag != 0 {
@@ -337,19 +374,26 @@ pub fn process_mouse_input(data: &MouseInputData) {
                 transitions.push((index, false));
             }
         }
-        (x, y, moved_now, first, state.buttons, transitions)
+        (state.x, state.y, state.buttons, transitions)
     };
     // The cursor shows at the mouse's first input, then follows it.
     if moved_now || first {
         crate::display::set_cursor(x, y);
     }
-    for &(index, down) in &transitions {
+    let mut kept = Vec::new();
+    for (index, down) in transitions {
         crate::input::update_async_button(BUTTONS[index].3, down);
+        if !swallowed(button_message(index, down, false, true), x, y, 0, time) {
+            kept.push((index, down));
+        }
     }
-    deliver((x, y), buttons, time, moved_now, &transitions);
+    deliver((x, y), buttons, time, moved_now, &kept);
 
     if data.button_flags & MOUSE_WHEEL != 0 {
-        wheel(data.button_data as i16, buttons, x, y, time);
+        let amount = data.button_data as i16;
+        if !swallowed(WM_MOUSEWHEEL, x, y, amount, time) {
+            wheel(amount, buttons, x, y, time);
+        }
     }
 }
 
@@ -708,6 +752,22 @@ mod tests {
         assert_eq!(button_message(2, false, false, true), WM_MBUTTONUP);
         // Outside the client area: WM_NCLBUTTONDOWN (0xA1).
         assert_eq!(button_message(0, true, false, false), 0x00A1);
+    }
+
+    #[test]
+    fn a_low_level_mouse_hook_gets_the_point_and_the_wheel_s_step() {
+        let moved = low_level_mouse(WM_MOUSEMOVE, 650, 405, 0, 1234);
+        assert_eq!(
+            moved,
+            MsLlHookStruct32 { pt_x: 650, pt_y: 405, mouse_data: 0, flags: 0, time: 1234, extra_info: 0 }
+        );
+        assert_eq!(moved.as_bytes().len(), 24);
+        assert_eq!(moved.as_bytes()[..8], [0x8A, 2, 0, 0, 0x95, 1, 0, 0], "pt, in screen coordinates");
+        // The wheel's delta in mouseData's high word, its sign kept.
+        assert_eq!(low_level_mouse(WM_MOUSEWHEEL, 0, 0, -120, 0).mouse_data, 0xFF88_0000);
+        assert_eq!(low_level_mouse(WM_MOUSEWHEEL, 0, 0, 240, 0).mouse_data, 0x00F0_0000);
+        // A button has no data (no X buttons yet).
+        assert_eq!(low_level_mouse(WM_LBUTTONDOWN, 3, 4, -120, 0).mouse_data, 0);
     }
 
     #[test]

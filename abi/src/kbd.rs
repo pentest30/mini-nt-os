@@ -64,8 +64,11 @@ pub struct KbdTables32 {
     pub vk_to_wchar_table: u32,
     /// DEADKEY[], up to `dwBoth` 0.
     pub dead_key: u32,
+    /// VSC_LPWSTR[]: the names of the scan codes without a prefix.
     pub key_names: u32,
+    /// VSC_LPWSTR[]: the names of the keys after `E0`.
     pub key_names_ext: u32,
+    /// The names of the dead keys (LPWSTR[]).
     pub key_names_dead: u32,
     /// USHORT[bMaxVSCtoVK]: the virtual key of each scan code.
     pub vsc_to_vk: u32,
@@ -116,6 +119,16 @@ pub struct DeadKey32 {
     pub flags: u16,
 }
 
+/// VSC_LPWSTR: the name of a scan code (`pKeyNames`, `pKeyNamesExt`), a
+/// NUL-terminated wide string in the image; the list ends at a `name` of 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VscLpwstr32 {
+    pub vsc: u8,
+    pub _pad: [u8; 3],
+    pub name: u32,
+}
+
 /// VSC_VK: a prefixed scan code's virtual key.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -140,6 +153,8 @@ const _: () = {
     assert!(size_of::<VkToWcharTable32>() == 8);
     assert!(offset_of!(VkToWcharTable32, size) == 5);
     assert!(size_of::<DeadKey32>() == 8);
+    assert!(size_of::<VscLpwstr32>() == 8);
+    assert!(offset_of!(VscLpwstr32, name) == 4);
     assert!(size_of::<VscVk32>() == 4);
     assert!(offset_of!(VscVk32, vk) == 2);
 };
@@ -209,6 +224,13 @@ impl DeadKey32 {
             composed: half(bytes, 4),
             flags: half(bytes, 6),
         })
+    }
+}
+
+impl VscLpwstr32 {
+    /// The entry in `bytes`; `None` if they are too few.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        (bytes.len() >= size_of::<Self>()).then(|| Self { vsc: bytes[0], _pad: [0; 3], name: word(bytes, 4) })
     }
 }
 

@@ -1,5 +1,58 @@
 # Notes de passation
 
+- **Le nom des touches (NtUserGetKeyNameText) : le clavier de DirectInput** (`claude/key-name-text`, M8, empilée
+  sur `claude/ll-hooks`, PR 211 ;
+  [`compat/m8-directinput.md`](compat/m8-directinput.md#le-nom-des-touches-ntusergetkeynametext) ; la suite de la
+  note des crochets de bas niveau).
+  - **Avant la correction.** Le clavier de `dinput8` nomme ses touches par GetKeyNameTextA à sa création et ne garde
+    que celles qui ont un nom. Le service manquait : le clavier n'avait aucun objet et jetait chaque touche. Mesuré
+    par deux scénarios : dans `keyboard`, huit appels à GetKeyNameTextW rendaient 0 avec l'erreur 120 ; dans
+    `dinput`, son clavier rendu, le service manquait.
+  - **Ce qui change.** `win32k::kbdtables::Tables::parse` lit les listes `pKeyNames` et `pKeyNamesExt` de la
+    disposition : des VSC_LPWSTR, `abi::kbd::VscLpwstr32`, aux chaînes de 64 caractères au plus. Une liste ou une
+    chaîne sans fin fait refuser la disposition. `Tables::key_name` suit les règles de ReactOS :
+    - le scan code, le bit 24 pour la liste étendue, le bit 25 pour ignorer le côté de Shift, Ctrl et Alt ;
+    - sans nom, le caractère sans modificateur de la touche (« a » pour A) ;
+    - le nom coupé au tampon.
+  - **Vérifié.**
+    - Tests hôte, dont la vraie disposition `kbdus.dll` (52 noms, 23 étendus). Quatre mutations sont prises chacune
+      par un test : la liste étendue ignorée, le bit 25 ignoré, un caractère de moins permis, les drapeaux d'une
+      touche virtuelle oubliés.
+    - `keyboard` et `dinput`, AMD et Intel. `dinput` lit « Esc, a, Right Ctrl » et reçoit DIK_A et DIK_B enfoncées
+      et relâchées.
+  - **À vérifier sous XP** : le nom d'une touche de lettre y est peut-être la majuscule.
+  - **Pas encore** :
+    - `pKeyNamesDead`, que ReactOS ne lit pas non plus ;
+    - GetKeyboardType rend 0 ;
+    - WH_CALLWNDPROC n'est pas appelé (DISCL_FOREGROUND) ;
+    - SendInput ;
+    - la souris exclusive.
+  - **Suite** : WH_CALLWNDPROC, puis les timers ou le son du M8.
+
+- **Les crochets de bas niveau (WH_KEYBOARD_LL, WH_MOUSE_LL) : la souris de DirectInput** (`claude/ll-hooks`, M8,
+  [`compat/m8-directinput.md`](compat/m8-directinput.md) ; la première tâche du M8 qui n'attend pas OpenOffice). Le
+  `dinput` de Wine épinglé prend son clavier et sa souris de crochets de bas niveau posés par un thread à lui ;
+  Mino les acceptait sans jamais les appeler. Mesuré avant de corriger, AMD et Intel : `ll-hooks`
+  (`tests/native/llhook1.c`) échouait sur « a hook of type 13 is set, but hooks of that type are not called yet »
+  (`keyboard hook: 0 calls`, et la fenêtre recevait X que le crochet avalait) ; `dinput` (`tests/native/dinput1.c`)
+  acquérait clavier et souris sans recevoir aucune donnée. Le thread d'entrée brute appelle maintenant les crochets
+  du bureau d'entrée (`win32k::hook::call_low_level`) : chaque appel est un message envoyé sans fenêtre au thread
+  du crochet (`sent::SentMessage::hook`, `send_hook`, traité par `sent::dispatch_one` et `hook::call_sent`),
+  attendu au plus 300 ms puis retiré de la file. Une touche : après l'état du clavier, avant les raccourcis
+  (`input::low_level_key` : WM_KEYDOWN, WM_SYSKEYDOWN ou WM_KEYUP, LLKHF_EXTENDED, ALTDOWN, UP). Un mouvement :
+  avant que le curseur bouge, car Wine tire l'écart de GetCursorPos ; un bouton après son état ; la molette
+  (`mouse::low_level_mouse`). CallNextHookEx d'un crochet de bas niveau rend 0. Tests hôte (`hook`, `input`,
+  `mouse`, `sent`), vérifiés par mutation (appeler tous les crochets au lieu de s'arrêter au premier qui avale,
+  oublier LLKHF_ALTDOWN : deux tests échouent) ; scénarios `ll-hooks` et `dinput`, AMD et Intel (le curseur déplacé
+  avant le crochet, les deux échouent : `dinput` lit `lX 0 lY 0`). **Écarts** : les
+  crochets sont appelés du dernier posé au premier jusqu'à ce que l'un avale (ReactOS les appelle tous) ; un
+  mouvement avalé ne déplace pas le curseur. **Pas encore** : le clavier de `dinput`, qui nomme ses touches par
+  GetKeyNameTextA à sa création : NtUserGetKeyNameText manque, le clavier n'a aucun objet et jette chaque touche
+  (le scénario `dinput` n'essaie que la souris) ; GetKeyboardType rend 0 ; WH_CALLWNDPROC (DISCL_FOREGROUND) pas
+  appelé ; SendInput et les drapeaux INJECTED ; les boutons X, ClipCursor, la souris exclusive. **Suite** :
+  NtUserGetKeyNameText (les tables `pKeyNames`, `pKeyNamesExt`, `pKeyNamesDead` de la disposition), puis DIK_A et
+  DIK_B dans le scénario `dinput`.
+
 - **Io suit les chaînes de clusters par des curseurs : les gros fichiers lus et écrits par morceaux**
   (`claude/fat-chain-cursor`, M7,
   [`compat/applications.md`](compat/applications.md#les-gros-fichiers-par-morceaux--la-vérification-dopenoffice-le-2026-12-04) ;
