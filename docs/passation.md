@@ -1,5 +1,19 @@
 # Notes de passation
 
+- **OleSetClipboard : `minoinit` enregistre `ole32`** (`claude/ole32-register`, M7,
+  [`compat/applications.md`](compat/applications.md#olesetclipboard--ole32-enregistré-le-2026-12-05) ; ce qui
+  arrêtait le parcours d'OpenOffice à son Ctrl+C). Mesuré avant de corriger : le Ctrl+C de Writer vidait le
+  presse-papiers sans rien y mettre ; `combase` ne trouvait pas le proxy d'IDataObject (« Failed to marshal the
+  interface {0000010e-…}, hr 0x80004002 »), qu'`ole32` enregistre et que `syssetup.inf` enregistre avant les autres
+  serveurs (EarlyRegisterDlls). `minoinit` enregistre maintenant `ole32` d'abord. Sur le disque système sans
+  `app =`, le DllRegisterServer des DLL de Wine charge `atl100.dll` par son nom (AtlCreateRegistrar) : sans elle,
+  `ole32`, `oleaut32` et `urlmon` rendaient E_NOINTERFACE ; et `urlmon` appelle ensuite RegInstall d'`advpack.dll`
+  sans vérifier qu'elle est chargée (`minoinit` mourait à l'adresse 0) : les deux vont sur le disque
+  (`xtask/src/userland.rs`). Scénario `ole-clipboard` (`tests/native/oleclip1.c` : OleSetClipboard, le texte relu et
+  rendu par l'objet, OleFlushClipboard), vérifié par mutation (sans `ole32` dans la liste : REGDB_E_IIDNOTREG puis
+  E_NOINTERFACE ; sans `atl100.dll` : E_NOINTERFACE). **Pas encore** : `actxprxy.dll` et les autres serveurs
+  d'OleControlDlls absents du disque système ; le DllInstall de `comctl32` et `netcfgx` ; OleGetClipboard d'un autre
+  processus, pas vérifié. **Suite** : le parcours d'OpenOffice (`claude/openoffice-route`).
 - **Io suit les chaînes de clusters par des curseurs : les gros fichiers lus et écrits par morceaux**
   (`claude/fat-chain-cursor`, M7,
   [`compat/applications.md`](compat/applications.md#les-gros-fichiers-par-morceaux--la-vérification-dopenoffice-le-2026-12-04) ;
