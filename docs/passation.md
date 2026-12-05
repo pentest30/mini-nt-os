@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **La revue de Vortex de la PR 211 : l'attente des crochets de bas niveau** (`claude/ll-hooks-review`, M8, sur
+  `mg-stack-3` ;
+  [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-211--les-crochets-de-bas-niveau-wh_keyboard_ll-wh_mouse_ll)).
+  Deux remarques, vérifiées contre ReactOS épinglé ; aucun comportement ne change.
+  - Le point d'un mouvement, rangé après les crochets, recouvre un SetCursorPos fait pendant leur attente. ReactOS
+    fait de même ; c'est écrit dans `mouse::process_mouse_input` et dans `compat/m8-directinput.md`. À revoir avec
+    la souris exclusive de `dinput`, dont le retour au centre peut tomber pendant l'attente.
+  - Un appel de crochet échu que son thread a déjà pris va au bout, et sa valeur est perdue, comme dans ReactOS. La
+    documentation de `sent::send_hook` disait le contraire.
+  - Vérifié : `cargo xtask lint` et les tests hôte. Aucun scénario, puisque seuls des commentaires changent.
+
 - **Le nom des touches (NtUserGetKeyNameText) : le clavier de DirectInput** (`claude/key-name-text`, M8, empilée
   sur `claude/ll-hooks`, PR 211 ;
   [`compat/m8-directinput.md`](compat/m8-directinput.md#le-nom-des-touches-ntusergetkeynametext) ; la suite de la

@@ -42,10 +42,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [176](https://github.com/pentest30/mini-nt-os/pull/176) | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | [177](https://github.com/pentest30/mini-nt-os/pull/177) | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
 | [206](https://github.com/pentest30/mini-nt-os/pull/206) | 2 | 0 | 0 | 0 | 0 | 2 | 0 |
-| **Total** | **103** | **57** | **11** | **4** | **4** | **27** | **6** |
+| [211](https://github.com/pentest30/mini-nt-os/pull/211) | 2 | 1 | 0 | 0 | 0 | 1 | 0 |
+| **Total** | **105** | **58** | **11** | **4** | **4** | **28** | **6** |
 
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178 et 206 ; sur les PR
-173, 175 et 178, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
+Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206 et 211 ; sur les
+PR 173, 175, 178 et 212, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
 `f623515` et `dd65dcd` ne sont pas encore dans sa section.
 
 Ce qui ressort :
@@ -424,5 +425,18 @@ puis répétée à `1f21eb5` (l'évaluation, poussée avant la réponse dans le 
 |---|---|---|---|---|
 | `tests/native/minoinit.c:561` | CreateDirectoryW rend aussi ERROR_ALREADY_EXISTS quand un fichier occupe le chemin ; `make_named_directory` l'accepte comme un répertoire, et `minoinit` redémarre avec un `%ProgramFiles%` inutilisable : vérifier que ce qui existe est un répertoire. | Sans suite | Le fait est vrai, mais c'est ce que fait ReactOS : InitializeProgramFilesDir de `syssetup` (`dll/win32/syssetup/install.c`) n'échoue sur CreateDirectoryW que si `GetLastError() != ERROR_ALREADY_EXISTS`, sans regarder ce qui existe. Aucun chemin de Mino n'y mène non plus : `minoinit` ne tourne qu'au premier démarrage, sur un disque construit par `xtask` (`tools/mkfat`) où rien ne s'appelle `Program Files` ; et si un fichier y était, le scénario `program-files` le dirait (`progdir1` : « FAIL … is not a directory »). | Aucune ; réponse dans le fil. |
 | idem (sur `1f21eb5`, hors des lignes changées) | La même. | Sans suite | Redite. | Aucune. |
+
+Aucun défaut manqué vérifié.
+
+## PR 211 : les crochets de bas niveau (WH_KEYBOARD_LL, WH_MOUSE_LL)
+
+Commit relu par Vortex : `d4d0d3f`. Évalué le 2026-12-05. Deux remarques ; Codex n'en a posté aucune. La PR 212
+(`9f3ff13`, NtUserGetKeyNameText), empilée sur elle, est approuvée sans remarque. ReactOS lu à `51bfc703`
+(`win32ss/user/ntuser/mouse.c`, `cursoricon.c`, `msgqueue.c`, `hook.c` ; `dll/directx/wine/dinput/mouse.c`).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/win32k/src/mouse.rs:359` | Le point d'un mouvement est calculé sous un premier verrou et rangé sous un second, après les crochets, attendus jusqu'à 300 ms verrou lâché : un SetCursorPos fait entre-temps est recouvert, et le WM_MOUSEMOVE part du point périmé. Relire l'état sous le second verrou. | Sans suite | Le fait est vrai : `process_mouse_input` range `(x, y)` sans regarder si l'état a changé pendant les crochets. Mais ReactOS fait de même. UserSendMouseInput calcule le point de `gpsi->ptCursor` avant les crochets ; UserSetCursorPos appelle co_MsqInsertMouseMessage, dont co_HOOK_CallHooks(WH_MOUSE_LL) attend dans co_MsqSendMessage verrou de USER lâché (UserLeaveCo, KeWaitForMultipleObjects, UserEnterCo), puis range `gpsi->ptCursor = pt`. Le WM_MOUSEMOVE porte le point de l'entrée, pas un point périmé. Le cas est atteignable : en mode exclusif, le `dinput` de Wine ramène le curseur au centre depuis GetDeviceState ou GetDeviceData (`warp_check`), dans le thread de l'application, pendant que le RIT peut attendre son crochet. | `bc73357` : la fenêtre décrite dans `process_mouse_input` et dans `compat/m8-directinput.md`, avec son effet sur la souris exclusive (pas encore essayée) ; réponse dans le fil. |
+| `kernel/win32k/src/sent.rs:382` | La documentation de `send_hook` dit qu'un appel échu ne sera pas fait plus tard. Or `withdraw` ne retire qu'un appel encore dans la file : déjà pris par `dispatch_one`, il va au bout et sa valeur est perdue. Le documenter, ou marquer l'appel abandonné pour que `dispatch_one` le saute. | Fondé | La documentation contredisait le code ; `compat/m8-directinput.md` aussi. Le comportement est celui de ReactOS : à l'échéance, co_MsqSendMessage ne retire qu'un message encore dans `SentMessagesListHead`. La seconde correction proposée ne changerait rien : un appel encore dans la file est déjà retiré sous le verrou de la file, et un appel commencé ne peut plus être sauté. | `bc73357` : la documentation corrigée dans `sent.rs` et `compat/m8-directinput.md` ; réponse dans le fil. |
 
 Aucun défaut manqué vérifié.
