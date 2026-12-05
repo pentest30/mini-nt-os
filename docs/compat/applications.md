@@ -1288,6 +1288,53 @@ Sans la correction, la lecture de la première étape ne finissait pas en 300 s.
   seul au disque (`write_into`).
 - Deux lecteurs d'un même fichier à des endroits différents se partagent un curseur, comme dans vfatfs.
 
+### OleSetClipboard : `ole32` enregistré, le 2026-12-05
+
+**Le constat.** Dans le parcours d'OpenOffice, Ctrl+A puis Ctrl+C dans Writer changent le numéro de séquence du
+presse-papiers, mais le banc n'y trouve aucun texte (GetClipboardData de CF_UNICODETEXT rend NULL). Le journal du
+run, sur le thread du presse-papiers de `soffice.bin` :
+- « Failed to create ifstub, hr 0x80004002 » (`combase/marshal.c:2088`) ;
+- « Failed to marshal the interface {0000010e-0000-0000-c000-000000000046}, hr 0x80004002 » (`marshal.c:551`) ;
+- « SetClipboardData(49252, …) failed » (`user32`, `clipboard.c:372`).
+
+**La cause.** OleSetClipboard d'`ole32` (`clipboard.c` de ReactOS 0.4.16) ouvre le presse-papiers, le vide (le
+numéro de séquence change), puis marshale l'objet de données de l'application pour OleGetClipboard des autres
+processus (CoMarshalInterface d'IDataObject). Le marshaleur standard de `combase` cherche le proxy et le stub de
+l'interface : CoGetPSClsid lit `HKCR\Interface\{0000010E-…}\ProxyStubClsid32`, qu'`ole32` écrit à son
+DllRegisterServer (sa PSFactoryBuffer, {00000320-…}). Sans cette clé, le marshaling échoue avec E_NOINTERFACE ;
+OleSetClipboard ferme alors le presse-papiers, vide, et le SetClipboardData de sa remise à zéro échoue (le
+presse-papiers est fermé). `syssetup` de ReactOS enregistre `ole32` dans EarlyRegisterDlls (EarlyPhaseSetup de
+`syssetup.inf`, avant les serveurs d'OleControlDlls) ; `minoinit` ne faisait que les seconds.
+
+Une seconde cause le cachait sur le disque des scénarios sans `app =` : le DllRegisterServer des DLL de Wine
+(`__wine_register_resources` de `libwine`) charge `atl100.dll` par son nom pour exécuter leurs scripts
+d'enregistrement (AtlCreateRegistrar), et rend E_NOINTERFACE sans elle. Les enregistrements d'`oleaut32` et
+d'`urlmon` échouaient ainsi sur ce disque (`80004002` dans le journal de `minoinit`), et celui d'`ole32` aussi une
+fois ajouté. Avec `atl100.dll`, `urlmon` va plus loin : son `register_inf` charge `advpack.dll` par son nom et appelle
+RegInstall sans vérifier qu'elle est chargée, et `minoinit` mourait à l'adresse 0. Le disque complet des scénarios
+`app-*` a les deux DLL : `urlmon` y rend 80004005 (RegInstall d'`advpack`), sans planter.
+
+**La correction.** `minoinit` enregistre `ole32` d'abord, comme EarlyRegisterDlls (`register_the_dlls`) ; les deux
+autres DLL d'EarlyRegisterDlls ne sont pas faites (le DllInstall de `comctl32`, `netcfgx`). `atl100.dll` et
+`advpack.dll` vont sur le disque système (`xtask/src/userland.rs`), où personne ne les importe.
+
+**Le test.** Scénario `ole-clipboard` (`tests/native/oleclip1.c`, le shell de la session, 93 s) :
+1. OleInitialize ; CoGetPSClsid d'IDataObject : {00000320-0000-0000-c000-000000000046} ;
+2. OleSetClipboard d'un objet de données qui a un texte (CF_UNICODETEXT) : 0 ;
+3. le texte relu par GetClipboardData, rendu par le GetData de l'objet (WM_RENDERFORMAT à la fenêtre d'`ole32`, dans
+   le même thread), une fois ;
+4. OleFlushClipboard : l'objet lâché, le texte toujours là.
+
+Vérifié par mutation : sans `ole32` dans la liste de `minoinit`, CoGetPSClsid rend REGDB_E_IIDNOTREG (80040155) et
+OleSetClipboard 80004002, comme dans Writer ; sans `atl100.dll` sur le disque, le DllRegisterServer d'`ole32` rend
+80004002 et le scénario échoue de même.
+
+**Pas encore.** Les serveurs d'OleControlDlls absents du disque système (le disque `app-*` les a tous) ; parmi eux
+`actxprxy.dll`, les proxys d'IServiceProvider et d'autres interfaces d'ActiveX, que `combase` ne trouve pas non plus
+dans la boîte Enregistrer sous d'OpenOffice (« Failed to marshal the interface {6d5140c1-…} ») : sans effet visible
+sur le parcours, pas enregistrés. Le DllInstall de `comctl32` et `netcfgx`. OleGetClipboard depuis un autre processus
+(l'objet marshalé, « Wine Marshalled DataObject ») n'est pas vérifié par le scénario.
+
 ### Les dix applications sous ReactOS 0.4.16, le 2026-12-02
 
 Pour séparer, dans l'état du banc, ce qui vient de Mino de ce qui vient du mode utilisateur de ReactOS, les dix

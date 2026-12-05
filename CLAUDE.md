@@ -667,6 +667,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   cluster est libéré). Un fichier lu ou écrit par morceaux ne suit plus sa chaîne depuis son début à chaque morceau,
   ce qui prenait un temps en carré de sa taille : l'installeur d'OpenOffice (143 Mo) mettait 2 580 s à se vérifier et
   à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`).
+  `minoinit` enregistre `ole32` d'abord, comme EarlyRegisterDlls de `syssetup.inf` (le proxy et le stub
+  d'IDataObject : sans eux, OleSetClipboard rendait E_NOINTERFACE après avoir vidé le presse-papiers, et le Ctrl+C de
+  Writer ne copiait rien) ; `atl100.dll` (AtlCreateRegistrar, que le DllRegisterServer des DLL de Wine charge par son
+  nom) et `advpack.dll` (RegInstall d'`urlmon`) vont sur le disque système. Scénario `ole-clipboard`
+  (`tests/native/oleclip1.c`).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

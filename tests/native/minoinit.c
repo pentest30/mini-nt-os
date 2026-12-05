@@ -26,8 +26,10 @@
  *    profiles: userenv's InitializeProfiles (ordinal 100), which creates the
  *    profiles directory, Default User and All Users, and writes ProfileList
  *    and the shell folders of HKU\.DEFAULT;
- * 3. the COM servers registered (syssetup.inf's OleControlDlls,
- *    RegistrationPhase2, which syssetup runs after the profiles): CoInitialize,
+ * 3. the COM servers registered: ole32 first (syssetup.inf's
+ *    EarlyRegisterDlls, which syssetup runs before the others: the proxies and
+ *    stubs of OLE's interfaces), then syssetup.inf's OleControlDlls
+ *    (RegistrationPhase2, which syssetup runs after the profiles): CoInitialize,
  *    then the DllRegisterServer of each one on the disk, which writes its
  *    classes under HKCR (browseui: the Start menu and the taskbar's band site,
  *    which explorer creates; shell32: the CLSIDs of the shell's folders and
@@ -609,10 +611,18 @@ static void make_the_profiles(WCHAR *profile, DWORD size)
     DbgPrint("[minoinit] profiles: Default User in %s\n", ascii(profile));
 }
 
-/* 3. The COM servers of syssetup.inf's OleControlDlls (RegistrationPhase2)
- * that are on the disk, in its order, as syssetup's RegisterDlls does it:
- * CoInitialize, then each DLL's DllRegisterServer, which writes its classes
- * in HKCR (SOFTWARE\Classes), before the hive of Default User is saved
+/* 3. ole32, then the COM servers of syssetup.inf's OleControlDlls
+ * (RegistrationPhase2) that are on the disk, in its order, as syssetup's
+ * RegisterDlls does it: CoInitialize, then each DLL's DllRegisterServer, which
+ * writes its classes in HKCR (SOFTWARE\Classes). ole32 is in syssetup.inf's
+ * EarlyRegisterDlls (EarlyPhaseSetup, run before RegistrationPhase2): it
+ * registers the proxies and stubs of OLE's interfaces
+ * (HKCR\Interface\{IID}\ProxyStubClsid32, its PSFactoryBuffer); without them
+ * CoMarshalInterface of IDataObject fails with E_NOINTERFACE, and so does
+ * OleSetClipboard, after it has emptied the clipboard (OpenOffice copied
+ * nothing). The other two of EarlyRegisterDlls are not done: comctl32's
+ * DllInstall, netcfgx (the network's configuration). All of it is written
+ * before the hive of Default User is saved
  * (shell32 also writes the user's shell folders). explorer needs them: the
  * Start menu and the taskbar's band site are browseui's, the desktop's
  * folders shell32's; Authenticode (WinVerifyTrust, CryptQueryObject) needs
@@ -625,6 +635,7 @@ static void make_the_profiles(WCHAR *profile, DWORD size)
 static void register_the_dlls(void)
 {
     static const WCHAR *const dlls[] = {
+        L"ole32.dll",
         L"browseui.dll", L"cryptnet.dll", L"mscat32.dll", L"msisip.dll", L"oleaut32.dll", L"rpcrt4.dll", L"rsabase.dll",
         L"rsaenh.dll", L"shdocvw.dll", L"shell32.dll", L"softpub.dll", L"urlmon.dll", L"windowscodecs.dll",
         L"wininet.dll", L"wintrust.dll",

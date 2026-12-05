@@ -136,6 +136,17 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         // without them stops the logoff ("Failed to create Logoff security
         // descriptor").
         "ntmarta.dll",
+        // Loaded by name by the DllRegisterServer of ReactOS's Wine DLLs
+        // (`__wine_register_resources` of libwine: AtlCreateRegistrar runs
+        // their registration scripts). Without it, minoinit's registrations
+        // of ole32 (the proxies and stubs of OLE's interfaces), oleaut32
+        // and urlmon failed with E_NOINTERFACE, and OleSetClipboard with
+        // them.
+        "atl100.dll",
+        // Loaded by name by urlmon's DllRegisterServer (`register_inf`:
+        // RegInstall of its INF), which calls RegInstall without checking
+        // that advpack loaded: without it, minoinit dies at address 0.
+        "advpack.dll",
         // The Display panel (M6): `rundll32 shell32.dll,Control_RunDLL
         // desk.cpl`, which `control desk.cpl` starts; shell32 loads the
         // applet by name.
