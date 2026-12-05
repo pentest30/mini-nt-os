@@ -46,13 +46,19 @@ GetCursorPos().x`) : le curseur ne doit bouger qu'après les crochets. Une touch
 et les raccourcis la voient encore, comme dans ProcessKeyEvent de ReactOS ; un mouvement, un bouton ou un pas de
 molette avalés ne vont à aucune fenêtre.
 
+Le point d'un mouvement est calculé avant les crochets et rangé après eux. Un SetCursorPos fait pendant qu'on les
+attend, par leur procédure ou par un autre thread, est donc recouvert par le point de l'entrée. C'est aussi le cas
+dans ReactOS : UserSetCursorPos range `gpsi->ptCursor` après co_MsqInsertMouseMessage, dont l'attente des crochets
+(co_MsqSendMessage) lâche le verrou de USER. Seul un mouvement avalé laisse le curseur où il est (voir les écarts).
+
 Chaque crochet est appelé dans le thread qui l'a posé, par sa file (co_IntCallLowLevelHook, `MSQ_ISHOOK`) :
 l'appel est un message envoyé sans fenêtre (`win32k::sent::SentMessage::hook`, `send_hook`), avec la copie de
 l'enregistrement, que ce thread traite avec ses autres messages envoyés (GetMessage, PeekMessage, ses attentes :
 `sent::dispatch_one`, `hook::call_sent`). Le RIT, qui n'a pas de file, attend la valeur au plus 300 ms
 (`hook::LOW_LEVEL_TIMEOUT_MS`, le `LowLevelHooksTimeout` par défaut ; ReactOS ne le lit pas du registre non plus) ;
-à l'échéance, l'appel est retiré de la file et ne sera pas fait plus tard, et l'entrée continue sans ce crochet
-(journalisé une fois). Pendant l'appel, le crochet est le crochet courant de son thread, sans suivant
+à l'échéance, l'entrée continue sans ce crochet (journalisé une fois). Un appel encore dans la file en est retiré et
+ne sera pas fait ; un appel que le thread a déjà pris va au bout, et sa valeur est perdue. ReactOS fait de même :
+à l'échéance, co_MsqSendMessage ne retire qu'un message pas encore distribué. Pendant l'appel, le crochet est le crochet courant de son thread, sans suivant
 (`phkNext` à 0) : CallNextHookEx y rend 0 sans appel système, et NtUserCallNextHookEx rend 0 sans lire `lParam`
 pour un crochet de bas niveau courant.
 
@@ -141,4 +147,10 @@ Tests hôte :
   sa fenêtre), WH_KEYBOARD et WH_MOUSE.
 - La souris exclusive (DISCL_EXCLUSIVE) : `dinput` y ramène le curseur au centre de la fenêtre par SetCursorPos,
   dont le WM_MOUSEMOVE ne passe pas par les crochets (UserSetCursorPos sans les crochets) ; pas encore essayée.
+  - Son crochet ne fait que demander le retour (`need_warp`) et n'avale aucun mouvement. Le retour se fait plus tard,
+    dans GetDeviceState ou GetDeviceData (`warp_check`), dans le thread de l'application.
+  - Ce retour peut donc tomber pendant que le RIT attend le crochet. Il est alors recouvert par le point de l'entrée,
+    comme dans ReactOS (voir plus haut), et refait après le mouvement suivant.
+  - S'il tombe avant que le crochet lise GetCursorPos, l'écart que le crochet en tire part du centre : un saut,
+    dans ReactOS aussi.
 - Les manettes (`joystick` de `dinput` : WinMM ou HID), le retour de force.
