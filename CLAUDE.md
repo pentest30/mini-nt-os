@@ -667,6 +667,14 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   cluster est libéré). Un fichier lu ou écrit par morceaux ne suit plus sa chaîne depuis son début à chaque morceau,
   ce qui prenait un temps en carré de sa taille : l'installeur d'OpenOffice (143 Mo) mettait 2 580 s à se vérifier et
   à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`).
+  M8 commencé ([`docs/compat/m8-directinput.md`](docs/compat/m8-directinput.md)) : les crochets de bas niveau
+  (WH_KEYBOARD_LL, WH_MOUSE_LL), d'où le `dinput` de Wine tire son clavier et sa souris. Le thread d'entrée brute
+  les appelle (`win32k::hook::call_low_level`) par un message envoyé sans fenêtre au thread de chaque crochet
+  (`sent::send_hook`, attendu au plus 300 ms, puis retiré) : une touche après l'état du clavier et avant les
+  raccourcis (`input::low_level_key`), un mouvement avant que le curseur bouge (Wine tire l'écart de GetCursorPos),
+  un bouton, la molette (`mouse::low_level_mouse`) ; jusqu'au premier qui avale l'entrée ; CallNextHookEx y rend 0.
+  Scénarios `ll-hooks` (`tests/native/llhook1.c`) et `dinput` (`tests/native/dinput1.c` : la souris de `dinput8`,
+  GetDeviceState et GetDeviceData). Son clavier attend NtUserGetKeyNameText : il nomme ses touches à sa création.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

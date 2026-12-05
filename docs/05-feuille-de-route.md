@@ -144,7 +144,8 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   (ADR-025 ; spike : [`compat/m8-direct3d.md`](compat/m8-direct3d.md)). Optimisation du moteur DIB et de
   `StretchDIBits`.
 - Son : pilote HDA, et ADR à rédiger sur l'interface `winmm` et `dsound` (*kernel streaming* ou interface simplifiée).
-- DirectInput, timers haute résolution (`timeBeginPeriod(1)` réel).
+- DirectInput (les crochets de bas niveau dont le `dinput` de Wine tire ses données :
+  [`compat/m8-directinput.md`](compat/m8-directinput.md)), timers haute résolution (`timeBeginPeriod(1)` réel).
 
 **Critères de sortie**
 - [ ] *Ghost Recon* (GOG) atteint le menu principal, puis une mission jouable (`docs/compat/ghost-recon.md`).
