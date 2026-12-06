@@ -431,7 +431,7 @@ Aucun défaut manqué vérifié.
 ## PR 221 : l'ICD Mesa sur le disque d'un scénario, le triangle de Direct3D 9
 
 Commit relu par Vortex : `f1f3d0b` (avec `9f8fa79`). Évalué le 2026-12-06. Une remarque ; Codex n'en avait pas
-encore posté.
+encore posté. Vortex a relu ensuite `629571c` (le correctif et cette évaluation) : rien à corriger.
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
