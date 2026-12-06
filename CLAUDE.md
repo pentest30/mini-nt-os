@@ -671,7 +671,6 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   dates d'une écriture en une fois ; le nœud rendu sans relire) : une petite écriture fait cinq transferts ATA au
   lieu de dix. Dev-C++, dont le `kernel32` réécrit les INI clé par clé, vivait encore 15 s après WM_CLOSE sur un
   hôte chargé (`app-devcpp` échouait sur AMD ; `int 2Eh` n'y coûte que 0,43 µs de plus par appel).
-  à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`).
   `minoinit` enregistre `ole32` d'abord, comme EarlyRegisterDlls de `syssetup.inf` (le proxy et le stub
   d'IDataObject : sans eux, OleSetClipboard rendait E_NOINTERFACE après avoir vidé le presse-papiers, et le Ctrl+C de
   Writer ne copiait rien) ; `atl100.dll` (AtlCreateRegistrar, que le DllRegisterServer des DLL de Wine charge par son
