@@ -43,25 +43,17 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [177](https://github.com/pentest30/mini-nt-os/pull/177) | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
 | [206](https://github.com/pentest30/mini-nt-os/pull/206) | 2 | 0 | 0 | 0 | 0 | 2 | 0 |
 | [211](https://github.com/pentest30/mini-nt-os/pull/211) | 2 | 1 | 0 | 0 | 0 | 1 | 0 |
-| **Total** | **105** | **58** | **11** | **4** | **4** | **28** | **6** |
-
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206 et 211 ; sur les
-PR 173, 175, 178 et 212, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
 | [216](https://github.com/pentest30/mini-nt-os/pull/216) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | [218](https://github.com/pentest30/mini-nt-os/pull/218) | 4 | 1 | 0 | 3 | 0 | 0 | 0 |
-| **Total** | **108** | **58** | **11** | **8** | **4** | **27** | **6** |
-
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206 et 220 ; sur
-les PR 173, 175, 178 et 220, Vortex n'avait rien à corriger et Codex aucune remarque. Sur la PR 220 (`cf954bf`, le
-2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué. Les remarques de Vortex sur la PR 160 à
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 215, 216 et
-218 ; sur les PR 173, 175, 178 et 215, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
 | [221](https://github.com/pentest30/mini-nt-os/pull/221) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| **Total** | **104** | **57** | **12** | **4** | **4** | **27** | **6** |
+| [224](https://github.com/pentest30/mini-nt-os/pull/224) | 4 | 4 | 0 | 0 | 0 | 0 | 0 |
+| **Total** | **115** | **63** | **12** | **8** | **4** | **28** | **6** |
 
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206 et 221 ; sur les PR
-173, 175 et 178, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
-`f623515` et `dd65dcd` ne sont pas encore dans sa section.
+Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216,
+218, 220, 221 et 224 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
+remarque. Sur la PR 220 (`cf954bf`, le 2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué. Les
+remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
+recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux.
 
 Ce qui ressort :
 
@@ -456,6 +448,7 @@ Commit relu par Vortex : `d4d0d3f`. Évalué le 2026-12-05. Deux remarques ; Cod
 |---|---|---|---|---|
 | `kernel/win32k/src/mouse.rs:359` | Le point d'un mouvement est calculé sous un premier verrou et rangé sous un second, après les crochets, attendus jusqu'à 300 ms verrou lâché : un SetCursorPos fait entre-temps est recouvert, et le WM_MOUSEMOVE part du point périmé. Relire l'état sous le second verrou. | Sans suite | Le fait est vrai : `process_mouse_input` range `(x, y)` sans regarder si l'état a changé pendant les crochets. Mais ReactOS fait de même. UserSendMouseInput calcule le point de `gpsi->ptCursor` avant les crochets ; UserSetCursorPos appelle co_MsqInsertMouseMessage, dont co_HOOK_CallHooks(WH_MOUSE_LL) attend dans co_MsqSendMessage verrou de USER lâché (UserLeaveCo, KeWaitForMultipleObjects, UserEnterCo), puis range `gpsi->ptCursor = pt`. Le WM_MOUSEMOVE porte le point de l'entrée, pas un point périmé. Le cas est atteignable : en mode exclusif, le `dinput` de Wine ramène le curseur au centre depuis GetDeviceState ou GetDeviceData (`warp_check`), dans le thread de l'application, pendant que le RIT peut attendre son crochet. | `bc73357` : la fenêtre décrite dans `process_mouse_input` et dans `compat/m8-directinput.md`, avec son effet sur la souris exclusive (pas encore essayée) ; réponse dans le fil. |
 | `kernel/win32k/src/sent.rs:382` | La documentation de `send_hook` dit qu'un appel échu ne sera pas fait plus tard. Or `withdraw` ne retire qu'un appel encore dans la file : déjà pris par `dispatch_one`, il va au bout et sa valeur est perdue. Le documenter, ou marquer l'appel abandonné pour que `dispatch_one` le saute. | Fondé | La documentation contredisait le code ; `compat/m8-directinput.md` aussi. Le comportement est celui de ReactOS : à l'échéance, co_MsqSendMessage ne retire qu'un message encore dans `SentMessagesListHead`. La seconde correction proposée ne changerait rien : un appel encore dans la file est déjà retiré sous le verrou de la file, et un appel commencé ne peut plus être sauté. | `bc73357` : la documentation corrigée dans `sent.rs` et `compat/m8-directinput.md` ; réponse dans le fil. |
+
 ## PR 216 : le parcours d'OpenOffice
 
 Commit relu par les bots : `ed5f8ac`. Évalué le 2026-12-06. Vortex a posté une remarque, Codex aucune. La PR 215
@@ -479,6 +472,7 @@ remarque restée ouverte sur la PR 216.
 | `tests/native/appbench.c:468` | Quand la racine et 63 descendants remplissent `family`, la boucle cesse d'en ajouter sans rien dire, et `terminate_program` laisse les autres. Détecter le dépassement. | Inatteignable | C'est vrai de la fonction, mais aucune famille n'en approche. OpenOffice en a deux processus. Le GIMP interroge ses greffons un à un (le journal redonne le même PID 184 à chacun). La compilation de Dev-C++ (`mingw32-make`, `cmd`, `gcc`, `cc1`, `as`, `ld`) en a moins de dix à la fois. | Aucune. |
 | `tests/native/appbench.c:487` | Un membre qui finit entre l'instantané et `OpenProcess(PROCESS_TERMINATE, …)` peut laisser son PID à un autre processus, que le banc terminerait. Garder et vérifier un handle de chaque membre. | Inatteignable | La course existe entre deux appels du même thread. Pour qu'elle nuise, il faut que l'objet du membre soit détruit dans cette fenêtre (son parent tient en général le handle de CreateProcess) et qu'un autre processus y soit créé. Pendant les pas du banc, seuls les processus du programme en créent : le banc est le shell de la session, `userinit` a fini, et pendant un parcours les journaux des runs ne montrent que des threads du programme et de `rpcss` (lancé avant le banc, il prend des threads pour le COM d'OpenOffice et de SumatraPDF). Un remplaçant aurait donc pour parent un membre de la famille, et le terminer est voulu. | Aucune. |
 | `tests/native/oleclip1.c:233` | Les champs de `factory` sont imprimés même si `CoGetPSClsid` échoue, alors qu'il ne garantit pas de l'avoir écrit : c'est une lecture de pile non initialisée. N'imprimer que si `found` réussit, ou initialiser. | Fondé | Le `CoGetPSClsid` de ReactOS (`dll/win32/combase/combase.c`, que `ole32` réexporte) rend `REGDB_E_IIDNOTREG` sans écrire `*pclsid` quand la clé `Interface\{IID}\ProxyStubClsid32` manque : `get_ps_clsid_from_registry` sort avant `CLSIDFromString`. Ce chemin est celui pour lequel la ligne existe. Le run de mutation de la PR 215 (`ole32` pas enregistré) l'a pris et a imprimé « 80040155: {00000000-0000-0000-0000-000000000000} » : des zéros, restés là par hasard. | `factory` est mis à zéro (`987e51b`). Aucun test ne peut le montrer, puisque les octets non initialisés valaient déjà zéro ; le scénario `ole-clipboard` passe. |
+
 ## PR 221 : l'ICD Mesa sur le disque d'un scénario, le triangle de Direct3D 9
 
 Commit relu par Vortex : `f1f3d0b` (avec `9f8fa79`). Évalué le 2026-12-06. Une remarque ; Codex n'en avait pas
@@ -487,5 +481,19 @@ encore posté. Vortex a relu ensuite `629571c` (le correctif et cette évaluatio
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `tests/native/d3d1.c:194` | La sonde jette le HRESULT d'`IDirect3DQuery9_Issue` : s'il échoue, GetData rend S_FALSE jusqu'au bout des 120 s, et la sonde dit « the frame is presented: 1, after 120000 ms » au lieu de l'appel qui a échoué ; vérifier le résultat et finir sur « FAIL Issue ». | Partiellement fondé | Le résultat est bien jeté. L'effet décrit est faux : le `d3d9` épinglé ne fait pas attendre une requête jamais émise. wined3d rend `WINED3DERR_INVALIDCALL` pour une requête dans l'état `QUERY_CREATED` (`wined3d_query_get_data`, `dll/directx/wine/wined3d/query.c`), et `d3d9_query_GetData` (`dll/directx/wine/d3d9/query.c`) change ce `D3DERR_INVALIDCALL` en S_OK. Un Issue raté passerait donc tout de suite pour une trame présentée ; seuls les pixels de la capture le verraient. La correction proposée est la bonne. | `ec85ec1` : la sonde imprime le résultat (« Issue(END) ») et finit sur « FAIL Issue » ; le scénario attend « Issue(END): 0 ». |
+
+Aucun défaut manqué vérifié.
+
+## PR 224 : le débit de Direct3D 9 à 800×600
+
+Commit relu par Vortex : `06a8abc` (la PR entière, après la fusion de `main`). Évalué le 2026-12-06. Quatre
+remarques ; Codex n'en avait pas encore posté.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-direct3d.md:239` | « StretchDIBits et la scène vont 20 à 60 fois moins vite » : la table donne 124 à 182 ms contre 4,5 à 13 ms pour StretchDIBits, soit 10 à 40 fois ; 20 à 60 ne vaut que pour la scène. | Fondé | La phrase contredisait la table voisine. Pour la scène, la table donne 0,5 à 1,3 contre 27 à 35 images par seconde : 20 à 70 fois. | `4ad6b90` : 9 à 40 fois pour StretchDIBits (un run sous TCG l'a donné depuis à 116 ms), 20 à 70 pour la scène. |
+| `tests/native/d3d2.c:130` | `wait_frame` attend la requête sans fin : une trame que le thread de wined3d ne finit pas laisse la sonde tourner jusqu'au délai de 900 s du scénario, sans « [fps] FAIL ». | Fondé | La boucle de GetData n'avait pas d'échéance, alors que celle de `d3d1.c` s'arrête à 120 s. | `4ad6b90` : 120 s par trame (`FRAME_LIMIT_MS`), puis « FAIL a frame not done in time ». Vérifié avec l'échéance à 0 : le scénario échoue sur ce marqueur. Comptée d'abord par QueryPerformanceCounter, l'échéance divisait le débit par cinq avec WHPX (un appel système à chaque tour de la boucle) : elle l'est par GetTickCount, comme dans `d3d1.c`, dont le retard sous TCG ne fait que l'allonger. |
+| `tests/native/d3d2.c:233` | La mesure de StretchDIBits dure 4 s (`MEASURE_MS / 2`), alors que l'en-tête de la sonde et la PR disent 8 s pour chacune. | Fondé | | `4ad6b90` : l'en-tête, `compat/m8-direct3d.md`, la passation et la PR disent 4 s pour StretchDIBits. |
+| `xtask/src/qemu.rs:83` | Un `QEMU_ACCEL` vide donne `-accel ""` à QEMU, qui refuse de démarrer, au lieu de TCG. | Fondé | `std::env::var` rend `Ok("")` pour une variable vide. | `eaba1af` : `accelerator` tient une valeur vide (de `--accel` comme de `QEMU_ACCEL`) pour absente ; test `the_flag_names_the_accelerator_before_the_variable_and_empty_is_none`, qui échoue si la variable vide passe. |
 
 Aucun défaut manqué vérifié.
