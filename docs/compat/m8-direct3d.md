@@ -205,6 +205,53 @@ le 2026-12-06).
   deux rouges près de la base, un bleu à côté de la pointe (pas retourné), un bleu dans le coin de la zone cliente.
   AMD et Intel.
 
+## Le débit à 800×600 (scénario `d3d9-fps`)
+
+Mesuré le 2026-12-06 pour le second critère du M8 (20 images par seconde en 800×600 sous QEMU). La sonde
+`tests/native/d3d2.c` (`D3D2.EXE`, commande initiale à la place de `winlogon`) ouvre une fenêtre dont la zone cliente
+fait 800×600 (AdjustWindowRectEx) et un device fenêtré de cette taille (D24S8, PRESENTATION_INTERVAL_IMMEDIATE,
+sommets traités en logiciel). Elle prend quatre mesures, chacune une trame d'échauffement puis des trames jusqu'à 8 s
+(3 au moins, 120 au plus), chaque trame attendue par une requête d'événement :
+
+- **StretchDIBits** d'une DIB de 800×600 à 32 bits sur la fenêtre, 1:1 : la copie que fait le SwapBuffers de l'ICD,
+  win32k seul ;
+- **des trames vides** : Clear de la cible et de la profondeur, Present ;
+- **la scène sans Present** : Clear, un quad qui couvre la fenêtre, puis une grille de 40×30 cases (2 400 triangles,
+  DrawPrimitiveUP de sommets XYZRHW et DIFFUSE) en damier rouge et vert ;
+- **la scène** avec Present : la trame d'un jeu, en très simple.
+
+Elle mesure par le compteur de performance (QueryPerformanceCounter) et rend aussi le temps passé dans les appels de
+Direct3D (le thread de la sonde) et dans l'attente de la requête (le thread de wined3d et llvmpipe).
+
+Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), en images par seconde :
+
+| Mesure | TCG (par défaut) | WHPX (`--accel whpx`) |
+|---|---|---|
+| StretchDIBits 800×600 | 124 à 182 ms | 4,5 à 13 ms |
+| Trames vides | 2,4 à 4,7 | 60 à 80 |
+| La scène sans Present | 0,6 à 1,5 | 59 à 72 |
+| La scène | 0,5 à 1,3 | 29 à 34 |
+
+- **`--accel ACCEL`** (ou `QEMU_ACCEL`) donne à QEMU son accélérateur (`-accel`) : `whpx` sous Windows, `kvm` sous
+  Linux. Sans lui, QEMU émule le processeur (TCG), comme avant. Les mesures sous TCG varient du simple au double avec
+  la charge de l'hôte.
+- **Sous TCG**, le critère est hors de portée : environ une image par seconde. Le code de llvmpipe, compilé à la volée
+  par LLVM, est émulé avec le reste : StretchDIBits et la scène vont 20 à 60 fois moins vite qu'avec WHPX.
+- **Avec WHPX**, la scène simple dépasse 20 images par seconde : 29 à 35 ms par trame, dont 6 ms dans les appels de
+  Direct3D, le reste en attente. Present ajoute 13 à 17 ms à la scène, autant qu'une trame vide entière (12 à 16 ms,
+  Clear et Present) ; le StretchDIBits de 800×600 en coûte 4,5 à 13 seul. Le reste n'est pas encore mesuré à part : la
+  fin de trame de llvmpipe, la copie de son tampon arrondi à ses tuiles.
+- **Ce qui limite** :
+  - Mino est monoprocesseur (le SMP est au M10) : les threads de rastérisation de llvmpipe et celui de wined3d
+    partagent un processeur, et le critère parle de 4 cœurs de l'hôte ;
+  - la scène n'est pas celle d'un jeu (ni textures, ni shaders, ni sommets dans un tampon) ;
+  - le critère ne dit pas l'accélérateur de QEMU : c'est au mainteneur de le préciser.
+- **Le StretchDIBits de win32k** (`sys::gdi::nt_gdi_stretch_dibits_internal`, `gdi::dibits::stretch_dibits`) copie
+  toute la DIB du processus dans un tampon mis à zéro, la décode en couleurs (`Dib::decode`), puis traite chaque pixel :
+  `source_of` (une division), `Dib::pixel`, `layout.pixel`, `set_pixel`. Le cas de l'ICD (1:1, 32 bits vers une
+  surface de 32 bits) pourrait copier des lignes. C'est la première optimisation : la feuille de route la nomme
+  (« Optimisation du moteur DIB et de `StretchDIBits` »).
+
 ## Vu en chemin
 
 - NtGdiGetDeviceGammaRamp (0x10ab) n'a pas de handler : wined3d le demande à la création du device et s'en passe.
@@ -213,6 +260,15 @@ le 2026-12-06).
 - NtGdiExtEscape (0x108e) n'avait pas de handler : `opengl32` demande QUERYESCSUPPORT pour OPENGL_GETINFO et, sans
   réponse, prend son rendu logiciel. Fait à l'étape 2 (ci-dessus).
 - Un crochet de type 4 (WH_CALLWNDPROC) est posé par la pile sans être encore appelé par win32k.
+- **Sous TCG, le compte de ticks retarde** quand le système calcule. Pendant les mesures de `d3d9-fps`, GetTickCount
+  avance de 64 à 65 % de ce qu'avance le compteur de performance (2 730 ms contre 4 191, 5 280 contre 8 173). Avec WHPX,
+  les deux sont d'accord. C'est le compteur de performance (le TSC) qui suit l'heure de l'hôte : chaque ligne de la
+  sonde horodatée par l'hôte (une aide temporaire, jamais commitée), il passe de 10,30 à 11,60 s d'hôte entre deux
+  lignes, pour 10 334 à 11 601 ms du compteur, à 0,5 % près. Le temps d'interruption (`hal::timer::tick`) avance
+  d'un intervalle par interruption de l'horloge ; il en manque donc environ un tiers, des interruptions de l'APIC
+  perdues ou fusionnées. GetTickCount, le temps système et les attentes à échéance (Sleep, minuteries) en
+  dépendent. **À diagnostiquer** : où se perdent ces interruptions (l'hôte, ou le système qui les masque trop
+  longtemps), et si le temps d'interruption doit suivre le TSC.
 
 ## Le scénario
 
@@ -227,3 +283,11 @@ absente, versions différentes, échappement promis sans réponse). Retirer Wind
 `d3d9-triangle` (`requires = icd`) lance la même sonde avec l'ICD sur le disque : il attend l'ICD annoncé,
 llvmpipe comme renderer, chaque appel de la sonde à 0 jusqu'à la trame présentée, et interdit « Could not load
 the ICD DLL », un refus de version et un STOP ; puis quatre pixels de la capture (`screen`).
+
+`d3d9-fps` (`requires = icd`) lance `D3D2.EXE` : il attend la zone cliente de 800×600 en (4, 24), la fin de chacune
+des quatre mesures et la réussite, interdit « [fps] FAIL » et un STOP, puis vérifie quatre cases du damier de la
+dernière trame (deux rouges, deux vertes, aux deux coins opposés de la zone cliente). Il ne fixe aucun plancher au
+débit, qui dépend de l'hôte et de l'accélérateur : on lit les mesures dans son journal série
+(`cargo xtask test --boot --scenario d3d9-fps [--accel whpx]`). Le StretchDIBits de win32k arrêté à la ligne 400
+le fait échouer sur ses deux cases du bas, restées de la couleur du bureau (vérifié) ; `d3d9-triangle` (320×240) ne
+le voit pas.

@@ -6,6 +6,7 @@ LIBRARY user32.dll
 EXPORTS
 GetClassNameW@12
 GetClassNameA@12
+AdjustWindowRectEx@16
 AppendMenuW@16
 BeginDeferWindowPos@4
 BeginPaint@8
