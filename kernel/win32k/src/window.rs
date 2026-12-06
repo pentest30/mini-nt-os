@@ -1542,6 +1542,13 @@ fn call_window(
     let hooks = if hooked && !internal { WndProcHooks::new(window, message, &lparam) } else { None };
     if let Some(hooks) = &hooks {
         hooks.call(window, message, wparam, &lparam, None);
+        // Un crochet qui a détruit la fenêtre arrête le message : ni la
+        // procédure (après WM_NCDESTROY, son `WND` rendu au tas du bureau)
+        // ni WH_CALLWNDPROCRET ne le voient. Wine fait de même ; ReactOS
+        // appelle la procédure de la fenêtre détruite.
+        if !window.is_alive() {
+            return Ok(0);
+        }
     }
     if !internal {
         if let Some(result) = server_window_proc(window, message, wparam, &mut lparam) {

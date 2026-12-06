@@ -25,6 +25,10 @@
       passe au premier plan, et les reprend au retour.
   - **Écarts** : le `lParam` d'un SendMessage du thread va sans copie ; ReactOS rappelle le crochet courant au lieu
     du suivant dans CallNextHookEx, Mino appelle le suivant.
+  - **La revue de Codex** (PR 217) : un crochet WH_CALLWNDPROC qui détruit la fenêtre laissait le message aller à
+    la procédure, après WM_NCDESTROY, et au crochet WH_CALLWNDPROCRET. Reproduit par `callwndproc` (« called apr,
+    result 77 ») ; le message s'arrête là et rend 0 (`window::call_window`), comme chez Wine. ReactOS appelle la
+    procédure : l'écart est dans `compat/m8-directinput.md`.
   - **Pas encore** :
     - les noms en ANSI d'une fenêtre créée en ANSI ;
     - le `lppos` de NCCALCSIZE_PARAMS dans la copie ;

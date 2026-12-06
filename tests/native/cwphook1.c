@@ -17,6 +17,8 @@
  * - a message sent by another thread: the hooks run in the window's thread;
  * - a posted message (DispatchMessage) is not seen;
  * - the activation's WM_ACTIVATE, which win32k sends itself;
+ * - a hook that destroys the window: the message goes no further, neither
+ *   to the procedure nor to the WH_CALLWNDPROCRET hook (SendMessage gives 0);
  * - unhooked, nothing is seen.
  * Each step goes to the debug port (DbgPrint).
  *
@@ -27,7 +29,7 @@
 
 #define TAG "[cwp] "
 
-static HWND main_window, second_window;
+static HWND main_window, second_window, doomed_window;
 static DWORD main_thread;
 /* The hooks and the procedure that saw the watched message, in order. */
 static char calls[32];
@@ -104,6 +106,7 @@ static LRESULT CALLBACK hook_a(int code, WPARAM wparam, LPARAM lparam)
         seen.hwnd = cwp->hwnd;
         seen.thread = GetCurrentThreadId();
         if (cwp->message == WM_SETTEXT) ascii(text, sizeof text, (const WCHAR *)cwp->lParam);
+        if (cwp->hwnd == doomed_window) DestroyWindow(cwp->hwnd);
     }
     if (record_create && (cwp->message == WM_NCCREATE || cwp->message == WM_CREATE)) {
         CREATESTRUCTW *cs = (CREATESTRUCTW *)cwp->lParam;
@@ -160,6 +163,8 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         return 0x55;
     case WM_APP + 3:
         return 0x66;
+    case WM_APP + 7:
+        return 0x77;
     }
     return DefWindowProcW(hwnd, message, wparam, lparam);
 }
@@ -274,6 +279,12 @@ DWORD WINAPI GuiStartup(void)
     ShowWindow(second_window, SW_SHOW);
     record_activate = FALSE;
     DbgPrint(TAG "activation: WM_ACTIVATE %s\n", activations[0] ? activations : "(nothing seen)");
+
+    doomed_window = CreateWindowExW(0, L"MinoCwp", L"Doomed", WS_POPUP, 0, 0, 50, 50, 0, 0, instance, 0);
+    reset(WM_APP + 7);
+    result = SendMessageW(doomed_window, WM_APP + 7, 0, 0);
+    DbgPrint(TAG "a hook that destroys the window: called %s, result %lx, the window %s\n", calls, (long)result,
+             IsWindow(doomed_window) ? "lives" : "is gone");
 
     UnhookWindowsHookEx(a);
     UnhookWindowsHookEx(r);

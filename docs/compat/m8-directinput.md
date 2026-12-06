@@ -163,6 +163,11 @@ suivant de la chaîne (`hook::call_next_wnd_proc`) et met ce qu'il rend dans `Re
 - **Le suivant de CallNextHookEx.** ReactOS passe à co_IntCallHookProc la procédure du crochet courant
   (`Hook->Proc`) et non celle du suivant : le crochet courant est rappelé, le suivant jamais. Mino appelle le
   suivant.
+- **Une fenêtre que son crochet détruit.** Un crochet WH_CALLWNDPROC qui détruit la fenêtre arrête le message : ni
+  la procédure ni les crochets WH_CALLWNDPROCRET ne le voient, et SendMessage rend 0, comme le `call_window_proc`
+  de Wine, qui cherche la procédure après le crochet. ReactOS, qui garde une référence au `WND`, appelle la
+  procédure d'une fenêtre détruite, après son WM_NCDESTROY, quand l'application a pu libérer ce qu'elle y avait
+  attaché ; chez Mino, son `WND` est déjà rendu au tas du bureau. Relevé par la revue de Codex de la PR 217.
 
 ## Les scénarios
 
@@ -195,6 +200,8 @@ suivant de la chaîne (`hook::call_next_wnd_proc`) et met ce qu'il rend dans `Re
   - Un message envoyé par un autre thread : les crochets sont appelés dans le thread de la fenêtre.
   - Un message posté : la procédure seule.
   - ShowWindow d'une seconde fenêtre : WM_ACTIVATE de la première (inactive), puis de la seconde.
+  - Un crochet qui détruit la fenêtre : la procédure et le crochet WH_CALLWNDPROCRET ne voient pas le message,
+    SendMessage rend 0.
   - Les crochets retirés : plus rien.
 
 Tests hôte :

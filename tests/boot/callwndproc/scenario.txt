@@ -30,6 +30,10 @@ expect = [cwp] from another thread: called apr; the hook ran in the window's thr
 expect = [cwp] a posted message: called p
 # Sent by win32k: the window that loses the activation, then the other.
 expect = [cwp] activation: WM_ACTIVATE m0 s1
+# The hook destroyed the window: neither the procedure nor the RET hook see
+# the message, which gives 0 (Wine's call_window_proc; ReactOS calls the
+# procedure of a destroyed window).
+expect = [cwp] a hook that destroys the window: called a, result 0, the window is gone
 expect = [cwp] unhooked: called p
 expect = [cwp] done
 
