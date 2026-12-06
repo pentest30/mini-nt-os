@@ -3,5 +3,10 @@
 ; dlltool --kill-at).
 LIBRARY ole32.dll
 EXPORTS
+CoGetPSClsid@8
 CoInitialize@4
 CreateStreamOnHGlobal@12
+OleFlushClipboard@0
+OleInitialize@4
+OleSetClipboard@4
+OleUninitialize@0
