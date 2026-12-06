@@ -436,6 +436,19 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 }
             }
         }
+        // The Mesa ICD (ADR-025), for the scenario's own system disk.
+        let icd_files = if sc.requires_icd {
+            match icd::disk_files(ws) {
+                Some(files) => files,
+                None => {
+                    println!("xtask: SKIP {}: needs the Mesa ICD (cargo xtask icd-build)", sc.name);
+                    skipped.push(sc.name.clone());
+                    continue;
+                }
+            }
+        } else {
+            Vec::new()
+        };
         if let Some(program) = &sc.initial_command {
             put_initial_command(&mut extra_files, program)?;
         }
@@ -500,6 +513,8 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     }
                     println!("xtask: {}: {} MiB free on C: for {}", app.id, app.free_mib, app.name);
                     apps_disk(ws, &run_dir, image, &extra_files, &in_apps, app.free_mib)?;
+                } else if sc.requires_icd {
+                    icd_disk(ws, &run_dir, image, &extra_files, &icd_files)?;
                 } else {
                     std::fs::copy(esp.join("fat.img"), image).map_err(|e| format!("{}: {e}", image.display()))?;
                 }
@@ -740,8 +755,39 @@ fn apps_disk(
         .collect();
     let tree = userland::whole_tree(ws, &have).ok_or("app: needs the ReactOS userland (cargo xtask fetch-userland)")?;
     let lines = apps_disk_lines(extra_files, &tree, in_apps);
-    let list = run_dir.join("app-disk.lst");
-    std::fs::write(&list, lines.join("\n")).map_err(|e| format!("{}: {e}", list.display()))?;
+    mkfat_disk(ws, &run_dir.join("app-disk.lst"), image, &lines, free_mib)
+}
+
+/// What the system writes on the system disk of a `requires = icd`
+/// scenario (its hives, the logs of its programs), beside its files.
+const ICD_DISK_FREE_MIB: u32 = 32;
+
+/// The system disk `C:` of a scenario with the Mesa ICD (`requires = icd`):
+/// the ramdisk's files (`extra_files`) and the ICD's (`icd_files`: the DLL
+/// in `system32`, its licence notices), larger than the ramdisk can be.
+fn icd_disk(
+    ws: &Workspace,
+    run_dir: &Path,
+    image: &Path,
+    extra_files: &[String],
+    icd_files: &[(PathBuf, String)],
+) -> Result<()> {
+    let lines = icd_disk_lines(extra_files, icd_files);
+    mkfat_disk(ws, &run_dir.join("icd-disk.lst"), image, &lines, ICD_DISK_FREE_MIB)
+}
+
+/// The `HOST:FAT_PATH` lines of [`icd_disk`] for `mkfat`.
+fn icd_disk_lines(extra_files: &[String], icd_files: &[(PathBuf, String)]) -> Vec<String> {
+    let mut lines = extra_files.to_vec();
+    lines.extend(icd_files.iter().map(|(path, fat)| format!("{}:{fat}", path.display())));
+    lines
+}
+
+/// Writes the FAT32 `image` of `lines` (`HOST:FAT_PATH`) with `free_mib` of
+/// free room, through the file `list`: a whole tree does not fit a command
+/// line.
+fn mkfat_disk(ws: &Workspace, list: &Path, image: &Path, lines: &[String], free_mib: u32) -> Result<()> {
+    std::fs::write(list, lines.join("\n")).map_err(|e| format!("{}: {e}", list.display()))?;
     let image = image.to_str().ok_or_else(|| format!("non UTF-8 path: {}", image.display()))?;
     let (free, list) = (free_mib.to_string(), format!("@{}", list.display()));
     println!("xtask: C: has {} files and {free_mib} MiB free", lines.len());
@@ -904,6 +950,25 @@ mod tests {
             ]
         );
         assert!(put_initial_command(&mut files, "NONE.EXE").is_err());
+    }
+
+    /// `C:` of a `requires = icd` scenario: what the ramdisk has (the
+    /// system boots from `C:`), then the ICD and its licence notices.
+    #[test]
+    fn the_icd_disk_has_the_ramdisk_files_and_the_icd() {
+        let files = ["/u/ntdll.dll:WINDOWS/SYSTEM32/NTDLL.DLL".to_string(), "/n/D3D1.EXE:D3D1.EXE".to_string()];
+        let icd = [
+            (PathBuf::from("/m/mesaicd.dll"), "WINDOWS/SYSTEM32/MESAICD.DLL".to_string()),
+            (PathBuf::from("/m/MESA.TXT"), "WINDOWS/LICENCES/MESA.TXT".to_string()),
+        ];
+        let lines = icd_disk_lines(&files, &icd);
+        let expected = [
+            "/u/ntdll.dll:WINDOWS/SYSTEM32/NTDLL.DLL".to_string(),
+            "/n/D3D1.EXE:D3D1.EXE".to_string(),
+            format!("{}:WINDOWS/SYSTEM32/MESAICD.DLL", PathBuf::from("/m/mesaicd.dll").display()),
+            format!("{}:WINDOWS/LICENCES/MESA.TXT", PathBuf::from("/m/MESA.TXT").display()),
+        ];
+        assert_eq!(lines, expected);
     }
 
     #[test]

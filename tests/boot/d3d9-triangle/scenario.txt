@@ -1,0 +1,43 @@
+# M8, step 3 of the "ICD XP" spike (ADR-025, docs/compat/m8-direct3d.md):
+# the Direct3D 9 probe of d3d9-spike (tests/native/d3d1.c) draws its
+# triangle through the pinned ReactOS stack and the Mesa ICD. The ICD that
+# `cargo xtask icd-build` built and checked, with its licence notices, is on
+# a system disk C: of the scenario's own (`requires = icd`: 50 MiB, past
+# what the ramdisk holds); without it, the scenario is skipped. The display
+# driver announces the ICD (NtGdiExtEscape), opengl32 loads mesaicd.dll by
+# LoadLibrary (the probe does not import it), wined3d keeps its formats that
+# are not PFD_GENERIC_FORMAT and reads llvmpipe's renderer; Direct3DCreate9,
+# CreateDevice(HAL), a blue Clear, a red triangle by DrawPrimitiveUP, then
+# Present. wined3d renders in its own thread (its command stream): an event
+# query issued after Present tells the probe when the frame is on the
+# screen, which then shows the triangle, apex up, on the blue window (a
+# point near its base red, one beside its apex blue: not mirrored).
+# d3d9-spike stays the floor without the ICD (opengl32 keeps its software
+# renderer).
+features = test-smss, interactive
+requires = userland, native, icd
+initial-command = D3D1.EXE
+cpus = default, intel
+timeout = 300
+expect = [d3d] the probe starts
+expect = [d3d] OPENGL_GETINFO: 1, Mesa, version 2, driver version 1
+expect = using GL_RENDERER "llvmpipe
+expect = [d3d] CreateDevice(HAL): 0
+expect = [d3d] Clear: 0
+expect = [d3d] DrawPrimitiveUP: 0
+expect = [d3d] Present: 0
+expect = [d3d] CreateQuery(EVENT): 0
+expect = [d3d] Issue(END): 0
+expect = [d3d] the frame is presented: 0, after
+expect = [d3d] PASS
+expect = [d3d] the probe ends
+forbid = Could not load the ICD DLL
+forbid = mismatch between registry
+forbid = [d3d] FAIL
+forbid = *** STOP:
+# The window's client area starts at (104, 124); the triangle's vertices
+# (160, 40), (280, 200), (40, 200) are in it.
+screen = 264 270 FF0000
+screen = 164 319 FF0000
+screen = 164 174 0000FF
+screen = 114 133 0000FF
