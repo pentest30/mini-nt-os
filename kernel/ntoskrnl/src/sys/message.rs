@@ -10,9 +10,10 @@
 
 use abi::ntstatus::NtStatus;
 use abi::user::{
-    Msg32, FNID_DEFWINDOWPROC, FNID_FIRST, FNID_SENDMESSAGE, FNID_SENDMESSAGEWTOOPTION, FNID_SENDNOTIFYMESSAGE,
-    ONEPARAM_ROUTINE_GETQUEUESTATUS, ONEPARAM_ROUTINE_POSTQUITMESSAGE, PM_REMOVE, PM_VALID_FLAGS, QS_ALLINPUT,
-    QS_ALLPOSTMESSAGE, QS_SMRESULT, WM_MAXIMUM, WM_QUIT,
+    Msg32, FNID_CALLWNDPROC, FNID_CALLWNDPROCRET, FNID_DEFWINDOWPROC, FNID_FIRST, FNID_SENDMESSAGE,
+    FNID_SENDMESSAGEWTOOPTION, FNID_SENDNOTIFYMESSAGE, ONEPARAM_ROUTINE_GETQUEUESTATUS,
+    ONEPARAM_ROUTINE_POSTQUITMESSAGE, PM_REMOVE, PM_VALID_FLAGS, QS_ALLINPUT, QS_ALLPOSTMESSAGE, QS_SMRESULT,
+    WM_MAXIMUM, WM_QUIT,
 };
 use abi::winerror::{
     dos_error, ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_FLAGS, ERROR_INVALID_PARAMETER, ERROR_INVALID_WINDOW_HANDLE,
@@ -239,15 +240,27 @@ pub(super) fn nt_user_call_one_param(arguments: &[u32]) -> NtStatus {
 /// une structure du message illisible ou un `ResultInfo` où l'on ne peut
 /// pas écrire (ReactOS n'a pas de garde autour du traitement : une faute y
 /// arrêterait le système). SendMessage, SendMessageTimeout et
-/// SendNotifyMessage : `send_message_call`. Les autres types (la barre de
-/// défilement, le bureau, les menus…) rendent FALSE et
-/// `ERROR_CALL_NOT_IMPLEMENTED`, journalisés une fois chacun. `Ansi` ne
-/// sert pas encore : aucun des messages traités n'a de texte.
+/// SendNotifyMessage : `send_message_call`. `FNID_CALLWNDPROC` et
+/// `FNID_CALLWNDPROCRET` (CallNextHookEx d'un crochet WH_CALLWNDPROC ou
+/// WH_CALLWNDPROCRET) : le crochet suivant (`win32k::hook::call_next_wnd_proc`),
+/// dont le résultat va en `ResultInfo` ; TRUE, FALSE si l'on ne peut pas l'y
+/// écrire. Les autres types (la barre de défilement, le bureau, les menus…)
+/// rendent FALSE et `ERROR_CALL_NOT_IMPLEMENTED`, journalisés une fois
+/// chacun. `Ansi` ne sert pas encore : aucun des messages traités n'a de
+/// texte.
 pub(super) fn nt_user_message_call(arguments: &[u32]) -> NtStatus {
     let (handle, message, wparam, lparam, result_info, kind) =
         (arguments[0], arguments[1], arguments[2], arguments[3], arguments[4], arguments[5]);
     if matches!(kind, FNID_SENDMESSAGE | FNID_SENDMESSAGEWTOOPTION | FNID_SENDNOTIFYMESSAGE) {
         return send_message_call(handle, message, wparam, lparam, result_info, kind);
+    }
+    if matches!(kind, FNID_CALLWNDPROC | FNID_CALLWNDPROCRET) {
+        let ret = kind == FNID_CALLWNDPROCRET;
+        let result = win32k::hook::call_next_wnd_proc(&current(), handle, message, wparam, lparam, ret);
+        if result_info != 0 && copy_to_user(u64::from(result_info), &result.to_le_bytes()).is_err() {
+            return NtStatus(0);
+        }
+        return NtStatus(1);
     }
     if kind != FNID_DEFWINDOWPROC {
         let bit = 1 << kind.wrapping_sub(FNID_FIRST).min(31);
