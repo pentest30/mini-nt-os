@@ -614,17 +614,24 @@ fn a_long_name_takes_a_run_of_free_slots_past_a_short_hole() {
 }
 
 /// What a [`ReadCounting`] disk counts: the calls that read it, and the
-/// sectors they read.
+/// sectors they read; the sectors written to it.
 #[derive(Default)]
 struct Reads {
     calls: core::sync::atomic::AtomicU32,
     sectors: core::sync::atomic::AtomicU32,
+    writes: core::sync::atomic::AtomicU32,
 }
 
 impl Reads {
     fn take(&self) -> (u32, u32) {
         use core::sync::atomic::Ordering::Relaxed;
         (self.calls.swap(0, Relaxed), self.sectors.swap(0, Relaxed))
+    }
+
+    /// The sectors read and written since the last call.
+    fn transfers(&self) -> (u32, u32) {
+        let (_, sectors) = self.take();
+        (sectors, self.writes.swap(0, core::sync::atomic::Ordering::Relaxed))
     }
 }
 
@@ -649,6 +656,7 @@ impl BlockDevice for ReadCounting {
         Ok(())
     }
     fn write_sector(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+        self.1.writes.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         self.0.write_sector(lba, data)
     }
 }
@@ -702,6 +710,53 @@ fn file_reads_take_runs_of_contiguous_clusters() {
     assert_eq!(counted, (8, 8), "a run per cluster: its clusters are not contiguous");
     let (out, _) = read(&two, 512 + 17, 1024);
     assert!(out[..] == second[512 + 17..512 + 17 + 1024]);
+}
+
+#[test]
+fn a_small_write_reads_and_writes_the_entry_once() {
+    use crate::fat::nt_time;
+    use crate::File;
+
+    // 2026-12-06 10:00:00, then 10:00:02.
+    const DATE: u16 = ((2026 - 1980) << 9) | (12 << 5) | 6;
+    const TEN: u16 = 10 << 11;
+    static CLOCK: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    fn now() -> u64 {
+        CLOCK.load(core::sync::atomic::Ordering::Relaxed)
+    }
+    CLOCK.store(nt_time(DATE, TEN, 0), core::sync::atomic::Ordering::Relaxed);
+    let reads = alloc::sync::Arc::new(Reads::default());
+    let disk = alloc::sync::Arc::new(fat32(64));
+    let device = alloc::boxed::Box::new(ReadCounting(disk, reads.clone()));
+    let volume = alloc::sync::Arc::new(crate::Volume::mount(device).unwrap().with_clock(now));
+    let root = File::open(&volume, "\\").unwrap();
+    let file = root.create_child("DEVCPP.INI", false, 0).unwrap();
+    file.write(0, b"[Options]\r\n").unwrap();
+
+    // A line added inside the file's last sector, as kernel32 writes an INI
+    // file a line at a time: the entry read, the data sector read and
+    // written, the entry read and written once with its size and its date.
+    // (Its size, then its date, each read the entry twice to write it, and
+    // the entry was read once more after: ten transfers, and Dev-C++, which
+    // rewrites its INI for each key at exit, took more than 15 s to end.)
+    CLOCK.store(nt_time(DATE, TEN | 1, 0), core::sync::atomic::Ordering::Relaxed);
+    reads.transfers();
+    file.write(11, b"Version=4.9.9.2\r\n").unwrap();
+    assert_eq!(reads.transfers(), (3, 2), "sectors read, written");
+    let node = file.node().unwrap();
+    assert_eq!((node.size, node.last_write_time), (28, nt_time(DATE, TEN | 1, 0)), "what the write did");
+    let mut out = [0u8; 28];
+    assert_eq!(volume.read(&node, 0, &mut out), Ok(28));
+    assert_eq!(&out, b"[Options]\r\nVersion=4.9.9.2\r\n");
+
+    // Cut to nothing (CREATE_ALWAYS): the entry read, the freed cluster in
+    // both FATs before the entry that no longer names it, the entry read and
+    // written once.
+    reads.transfers();
+    file.set_size(0).unwrap();
+    assert_eq!(reads.transfers(), (2, 3), "sectors read, written");
+    let node = file.node().unwrap();
+    assert_eq!((node.size, node.first_cluster), (0, 0));
 }
 
 #[test]

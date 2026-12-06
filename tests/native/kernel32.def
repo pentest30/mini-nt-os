@@ -97,6 +97,9 @@ GetThreadPriority@4
 SetThreadPriority@8
 GetSystemDefaultUILanguage@0
 GetUserDefaultUILanguage@0
+CreateToolhelp32Snapshot@8
+Process32FirstW@8
+Process32NextW@8
 SetEndOfFile@4
 lstrcpynA@12
 lstrlenA@4

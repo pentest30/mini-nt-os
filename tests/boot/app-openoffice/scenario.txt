@@ -9,8 +9,41 @@ session = APPBENCH.EXE
 boots = 2
 app = openoffice
 cpus = default
-timeout = 2100
+timeout = 4800
+keys = [appbench] route step: opened => "Mino writes in Writer" ctrl-s
+# The name replaces the dialog's (Home, Shift+End: its field is not selected), without a path: a typed
+# path races the autocompletion of ReactOS's browseui. The pause lets its worker thread finish before Enter
+# closes the dialog, which frees the autocompletion without waiting for it.
+keys = [appbench] route step: save as => home shift-end "ROUTE.odt" pause:3000 ret
+keys = [appbench] route step: reopened => ctrl-a ctrl-c
 # What works today, a floor: the installer starts.
+# The floor: it installs, its welcome wizard opens (in soffice.bin, which
+# soffice.exe starts and waits for), and its route goes through Writer:
+# a line typed, saved as ROUTE.odt (an ODF document is a ZIP: PK 03 04),
+# titled, closed, opened again on the file, its text copied and read back
+# from the clipboard (OleSetClipboard: ole32 registered by minoinit).
 expect = [appbench] installer started
+expect = [appbench] installer ended: exit code 0
+expect = [appbench] installed: C:\Program Files\OpenOffice 4\program\soffice.exe
+expect = [appbench] program started
+expect = [appbench] program window after
+expect = "Welcome to OpenOffice 4.1.17"
+expect = [appbench] route step: opened
+expect = [appbench] route step: save as
+expect = [appbench] route step: saved
+expect = [appbench] route step: titled
+expect = [appbench] route step: reopened
+expect = [appbench] route step: copied
+expect = route clipboard: Mino writes in Writer
+expect = [appbench] route ended after
+expect = [appbench] route: ROUTE.odt,
+expect = begins 50 4b 03 04
 expect = [appbench] Apache OpenOffice 4.1.17: report done
+forbid = [appbench] installer still running after
+forbid = [appbench] program ended by itself
+forbid = [appbench] route still running after
+forbid = [appbench] route did not start
+forbid = [appbench] route program ended by itself
+forbid = before its file
+forbid = route clipboard: no text
 forbid = *** STOP:

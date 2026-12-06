@@ -11,6 +11,7 @@
    `session`), it runs in that user's session, on the user's desktop, under
    the user's token, with lsass and the user's profile. */
 #include "app_probe.h"
+#include <tlhelp32.h>
 
 #define TAG "[appbench] "
 static char text[4096];
@@ -379,14 +380,126 @@ static DWORD run_installer(WCHAR *command, DWORD limit)
     return code;
 }
 
-/* A visible top-level window of `pid` with a title. */
+/* The program's processes: the one the bench started, the ones it started,
+   and theirs. OpenOffice's soffice.exe starts soffice.bin, which shows the
+   program's windows, and waits for it. A Toolhelp snapshot taken for that
+   root before each look at the windows; without one, the root alone.
+   A parent is only a process ID, which the system gives again once its
+   process object is gone: the bench is a child of userinit, which ends
+   during the installation, and soffice.bin took its ID; the family took
+   the bench in, which terminated itself with OpenOffice. A process alive
+   before the program started (an elder, noted just before) is never of
+   its family. The bench holds a handle to each elder until the next start,
+   so that no process of the program gets an elder's ID: a snapshot also
+   lists a process that has ended but whose object lives on (a handle
+   still open, csrss's), and the soffice.bin of the route took the ID of
+   the one the welcome had, ended just before the elders were noted. */
+static DWORD family[64], family_root, elders[256];
+static HANDLE elder_handles[256];
+static unsigned int family_count, elder_count;
+static BOOL in_family(DWORD pid)
+{
+    for (unsigned int i = 0; i < family_count; ++i)
+        if (family[i] == pid) return TRUE;
+    return FALSE;
+}
+static BOOL is_elder(DWORD pid)
+{
+    for (unsigned int i = 0; i < elder_count; ++i)
+        if (elders[i] == pid) return TRUE;
+    return FALSE;
+}
+/* The processes alive, their IDs and their parents', at most `max`; 0 if
+   there is no snapshot. */
+static unsigned int snapshot_processes(DWORD *ids, DWORD *parents, unsigned int max)
+{
+    unsigned int n = 0;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        static BOOL said;
+        if (!said) DbgPrint(TAG "no process snapshot (error %lu): the program's own process only\n", GetLastError());
+        said = TRUE;
+        return 0;
+    }
+    PROCESSENTRY32W entry;
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = Process32FirstW(snapshot, &entry); more && n < max; more = Process32NextW(snapshot, &entry)) {
+        ids[n] = entry.th32ProcessID;
+        parents[n] = entry.th32ParentProcessID;
+        ++n;
+    }
+    CloseHandle(snapshot);
+    return n;
+}
+/* Before the bench starts a program: the processes still running, each
+   held by a handle (those of the program before go). A process that has
+   ended, or that does not open, is no elder: its ID may come again. */
+static void note_elders(void)
+{
+    static DWORD ids[256], parents[256];
+    static HANDLE handles[256];
+    unsigned int n = snapshot_processes(ids, parents, 256), count = 0;
+    for (unsigned int i = 0; i < n; ++i) {
+        HANDLE handle = OpenProcess(SYNCHRONIZE, FALSE, ids[i]);
+        if (!handle) continue;
+        if (WaitForSingleObject(handle, 0) != WAIT_TIMEOUT) {
+            CloseHandle(handle);
+            continue;
+        }
+        ids[count] = ids[i];
+        handles[count++] = handle;
+    }
+    for (unsigned int i = 0; i < elder_count; ++i) CloseHandle(elder_handles[i]);
+    for (unsigned int i = 0; i < count; ++i) {
+        elders[i] = ids[i];
+        elder_handles[i] = handles[i];
+    }
+    elder_count = count;
+}
+static void take_family(DWORD root)
+{
+    static DWORD ids[256], parents[256];
+    family_root = root;
+    family[0] = root;
+    family_count = 1;
+    unsigned int n = snapshot_processes(ids, parents, 256);
+    for (BOOL grew = TRUE; grew;) {
+        grew = FALSE;
+        for (unsigned int i = 0; i < n && family_count < 64; ++i)
+            if (ids[i] != parents[i] && !is_elder(ids[i]) && !in_family(ids[i]) && in_family(parents[i])) {
+                family[family_count++] = ids[i];
+                grew = TRUE;
+            }
+    }
+}
+/* `pid` is one of the program's whose root is `root`. */
+static BOOL of_program(DWORD pid, DWORD root)
+{
+    return pid == root || (family_root == root && in_family(pid));
+}
+/* Terminates the program: its processes, then the one the bench started.
+   soffice.bin outlives a terminated soffice.exe, and the next start of
+   OpenOffice hands its request to it, out of that start's processes. */
+static void terminate_program(HANDLE process, DWORD root)
+{
+    take_family(root);
+    for (unsigned int i = 1; i < family_count; ++i) {
+        HANDLE member = OpenProcess(PROCESS_TERMINATE, FALSE, family[i]);
+        if (!member) continue;
+        TerminateProcess(member, 0xDEAD);
+        CloseHandle(member);
+    }
+    TerminateProcess(process, 0xDEAD);
+}
+
+/* A visible top-level window of the program with a title. */
 struct find_any { DWORD pid; HWND window; };
 static BOOL CALLBACK find_titled(HWND window, LPARAM argument)
 {
     struct find_any *find = (struct find_any *)argument;
     DWORD pid = 0;
     GetWindowThreadProcessId(window, &pid);
-    if (pid == find->pid && IsWindowVisible(window) && GetWindowTextLengthW(window) > 0) {
+    if (of_program(pid, find->pid) && IsWindowVisible(window) && GetWindowTextLengthW(window) > 0) {
         find->window = window;
         return FALSE;
     }
@@ -399,21 +512,29 @@ static BOOL CALLBACK find_other_titled(HWND window, LPARAM argument)
     struct find_other *find = (struct find_other *)argument;
     DWORD pid = 0;
     GetWindowThreadProcessId(window, &pid);
-    if (pid == find->pid && window != find->first && IsWindowVisible(window) && GetWindowTextLengthW(window) > 0) {
+    if (of_program(pid, find->pid) && window != find->first && IsWindowVisible(window) && GetWindowTextLengthW(window) > 0) {
         find->window = window;
         return FALSE;
     }
     return TRUE;
 }
+/* WM_CLOSE to the program's windows. A close then waits for the process
+   the bench started, and does not terminate the others: one that outlived
+   it would matter if a later start handed its request to it, but
+   OpenOffice's soffice.exe, the only launcher of the ten programs, waits
+   for soffice.bin and ends after it. */
 static BOOL CALLBACK close_window(HWND window, LPARAM pid)
 {
     DWORD owner = 0;
     GetWindowThreadProcessId(window, &owner);
-    if (owner == (DWORD)pid && IsWindowVisible(window)) PostMessageW(window, WM_CLOSE, 0, 0);
+    if (of_program(owner, (DWORD)pid) && IsWindowVisible(window)) PostMessageW(window, WM_CLOSE, 0, 0);
     return TRUE;
 }
 
 /* The installed program: its first window, then WM_CLOSE. */
+/* How long the program step waits for a first window: OpenOffice's
+   first start shows its welcome wizard after 78 to 175 s under QEMU. */
+#define PROGRAM_WINDOW_SECONDS 300
 static void run_program(void)
 {
     char line[300];
@@ -429,6 +550,7 @@ static void run_program(void)
     command[n + 1] = L'"'; command[n + 2] = 0;
     STARTUPINFOW startup = {0}; PROCESS_INFORMATION process = {0};
     startup.cb = sizeof(startup); startup.lpDesktop = L"WinSta0\\Default";
+    note_elders();
     if (!CreateProcessW(program, command, 0, 0, FALSE, 0, 0, dir, &startup, &process)) {
         DbgPrint(TAG "the program did not start (error %lu)\n", GetLastError());
         return;
@@ -436,8 +558,9 @@ static void run_program(void)
     DbgPrint(TAG "program started: PID %lu\n", process.dwProcessId);
     struct find_any find = {process.dwProcessId, 0};
     DWORD started = GetTickCount();
-    while (!find.window && GetTickCount() - started < 90000) {
+    while (!find.window && GetTickCount() - started < PROGRAM_WINDOW_SECONDS * 1000) {
         if (WaitForSingleObject(process.hProcess, 500) == WAIT_OBJECT_0) break;
+        take_family(process.dwProcessId);
         EnumWindows(find_titled, (LPARAM)&find);
     }
     if (find.window) {
@@ -455,6 +578,7 @@ static void run_program(void)
             while (!other.window && waited < settle_seconds) {
                 if (WaitForSingleObject(process.hProcess, 5000) == WAIT_OBJECT_0) break;
                 waited += 5;
+                take_family(process.dwProcessId);
                 EnumWindows(find_other_titled, (LPARAM)&other);
                 if (!other.window && waited % 60 == 0) {
                     DbgPrint(TAG "program running after %lu s:\n", (GetTickCount() - started) / 1000);
@@ -477,10 +601,11 @@ static void run_program(void)
         GetExitCodeProcess(process.hProcess, &code);
         DbgPrint(TAG "program ended by itself: exit code %lx\n", code);
     } else if (!find.window) {
-        DbgPrint(TAG "program shows no window after 90 s: the windows, then terminated\n");
+        DbgPrint(TAG "program shows no window after %u s: the windows, then terminated\n", PROGRAM_WINDOW_SECONDS);
         print_windows(TRUE);
-        TerminateProcess(process.hProcess, 0xDEAD);
+        terminate_program(process.hProcess, process.dwProcessId);
     } else {
+        take_family(process.dwProcessId);
         EnumWindows(close_window, (LPARAM)process.dwProcessId);
         if (WaitForSingleObject(process.hProcess, 15000) == WAIT_OBJECT_0) {
             GetExitCodeProcess(process.hProcess, &code);
@@ -488,7 +613,7 @@ static void run_program(void)
         } else {
             DbgPrint(TAG "program still running 15 s after WM_CLOSE: the windows, then terminated\n");
             print_windows(TRUE);
-            TerminateProcess(process.hProcess, 0xDEAD);
+            terminate_program(process.hProcess, process.dwProcessId);
         }
     }
     CloseHandle(process.hThread);
@@ -625,7 +750,8 @@ static BOOL CALLBACK find_part_window(HWND window, LPARAM argument)
     WCHAR title[260];
     DWORD pid = 0;
     GetWindowThreadProcessId(window, &pid);
-    if (pid == find->pid && window != find->except && IsWindowVisible(window) && GetWindowTextW(window, title, 260) > 0 &&
+    if (of_program(pid, find->pid) && window != find->except && IsWindowVisible(window) &&
+        GetWindowTextW(window, title, 260) > 0 &&
         contains(title, find->part)) {
         find->window = window;
         return FALSE;
@@ -650,7 +776,7 @@ static BOOL CALLBACK find_child_window(HWND window, LPARAM argument)
     struct find_part *find = (struct find_part *)argument;
     DWORD pid = 0;
     GetWindowThreadProcessId(window, &pid);
-    if (pid != find->pid || window == find->except || !IsWindowVisible(window)) return TRUE;
+    if (!of_program(pid, find->pid) || window == find->except || !IsWindowVisible(window)) return TRUE;
     struct find_part child = {find->pid, find->part, 0, 0};
     EnumChildWindows(window, find_part_child, (LPARAM)&child);
     if (!child.window) return TRUE;
@@ -674,7 +800,7 @@ static BOOL CALLBACK print_controls_of(HWND window, LPARAM pid)
 {
     DWORD owner = 0;
     GetWindowThreadProcessId(window, &owner);
-    if (owner == (DWORD)pid && IsWindowVisible(window)) {
+    if (of_program(owner, (DWORD)pid) && IsWindowVisible(window)) {
         WCHAR title[160]; char line[200];
         int count = 0;
         title[0] = 0;
@@ -765,6 +891,7 @@ static void run_window_route(void)
             for (const WCHAR *c = step + 5; *c && n < 2398; ++c) command[n++] = *c;
             command[n] = 0;
             DbgPrint(TAG "route: %s\n", narrow(command, line, sizeof(line)));
+            note_elders();
             if (!CreateProcessW(0, command, 0, 0, FALSE, 0, 0, L"C:\\APPS", &startup, &process)) {
                 DbgPrint(TAG "route did not start (error %lu)\n", GetLastError());
                 return;
@@ -778,6 +905,7 @@ static void run_window_route(void)
         }
         if (prefix_w(step, L"close") && step[5] == 0) {
             DWORD code = 0;
+            take_family(process.dwProcessId);
             EnumWindows(close_window, (LPARAM)process.dwProcessId);
             if (WaitForSingleObject(process.hProcess, 15000) == WAIT_OBJECT_0) {
                 GetExitCodeProcess(process.hProcess, &code);
@@ -785,7 +913,7 @@ static void run_window_route(void)
             } else {
                 DbgPrint(TAG "route program still running 15 s after WM_CLOSE: the windows, then terminated\n");
                 print_windows(TRUE);
-                TerminateProcess(process.hProcess, 0xDEAD);
+                terminate_program(process.hProcess, process.dwProcessId);
                 WaitForSingleObject(process.hProcess, 5000);
             }
             CloseHandle(process.hThread);
@@ -799,6 +927,7 @@ static void run_window_route(void)
             WaitForSingleObject(process.hProcess, seconds * 1000);
             DbgPrint(TAG "route windows after %lu s:\n", (GetTickCount() - started) / 1000);
             print_windows(TRUE);
+            take_family(process.dwProcessId);
             EnumWindows(print_controls_of, (LPARAM)process.dwProcessId);
             /* Whether the program takes the keys: the foreground window, and
                whether its window answers a sent message. */
@@ -826,6 +955,7 @@ static void run_window_route(void)
         while (*part && *part != L' ') ++part;
         if (*part) ++part;
         DWORD sequence = GetClipboardSequenceNumber();
+        BOOL said_ended = FALSE;
         for (;;) {
             BOOL done;
             if (clipboard) {
@@ -834,6 +964,7 @@ static void run_window_route(void)
                 done = GetFileAttributesW(part) != INVALID_FILE_ATTRIBUTES;
             } else {
                 struct find_part find = {process.dwProcessId, part, 0, fresh ? found : 0};
+                take_family(process.dwProcessId);
                 EnumWindows(child ? find_child_window : find_part_window, (LPARAM)&find);
                 done = none ? !find.window : find.window != 0;
                 if (done && !none) found = find.window;
@@ -843,6 +974,13 @@ static void run_window_route(void)
             /* One wait: its program may end between two (a race). */
             BOOL ended = WaitForSingleObject(process.hProcess, 250) == WAIT_OBJECT_0;
             if (ended && file) {
+                /* A program may end before its file appears (PeaZip's
+                   extraction, by a child): said once, the wait goes on. */
+                if (!said_ended) {
+                    GetExitCodeProcess(process.hProcess, &code);
+                    DbgPrint(TAG "route program ended at \"%s\" before its file: exit code %lx\n", label, code);
+                    said_ended = TRUE;
+                }
                 Sleep(250);
             } else if (ended) {
                 GetExitCodeProcess(process.hProcess, &code);
@@ -855,7 +993,7 @@ static void run_window_route(void)
                 DbgPrint(TAG "route still running after %lu s, at \"%s\": the windows, then terminated\n",
                          route_seconds, label);
                 print_windows(TRUE);
-                TerminateProcess(process.hProcess, 0xDEAD);
+                terminate_program(process.hProcess, process.dwProcessId);
                 WaitForSingleObject(process.hProcess, 5000);
                 CloseHandle(process.hThread);
                 CloseHandle(process.hProcess);
@@ -867,7 +1005,7 @@ static void run_window_route(void)
     }
     if (process.hProcess) {
         DbgPrint(TAG "route ends with the program running: terminated\n");
-        TerminateProcess(process.hProcess, 0xDEAD);
+        terminate_program(process.hProcess, process.dwProcessId);
         WaitForSingleObject(process.hProcess, 5000);
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);

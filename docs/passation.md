@@ -46,6 +46,103 @@
     documentation de `sent::send_hook` disait le contraire.
   - Vérifié : `cargo xtask lint` et les tests hôte. Aucun scénario, puisque seuls des commentaires changent.
 
+- **La fin de Dev-C++ après WM_CLOSE : Io écrivait l'entrée d'un fichier deux fois par écriture**
+  (`claude/devcpp-exit`, M7,
+  [`compat/applications.md`](compat/applications.md#la-fin-de-dev-c-après-wm_close-le-2026-12-06) ; le diagnostic
+  de l'échec de `app-devcpp` sur AMD, sur `main`).
+  - **Mesuré** (outils temporaires, jamais commités) :
+    - `int 2Eh` coûte 0,43 µs de plus par appel que SYSENTER (2,06 µs contre 1,64), soit 24 ms sur la fin de
+      Dev-C++ : pas la cause ;
+    - l'échec suit la charge de l'hôte : au repos, la fin prend 9 à 10 s sur AMD et Intel ; sur batterie, Intel
+      échoue aussi (15,1 s) ;
+    - sur la fin qui échouait, 13,9 s des 15,1 s passent dans les services : NtWriteFile (1 947 appels, 5,45 ms
+      chacun), NtCreateFile (543, 4,4 ms). Le `profile.c` de `kernel32` réécrit l'INI en entier pour chaque clé ;
+    - une petite écriture faisait dix transferts de secteurs ATA (sept lectures, trois écritures), de 175 à 240 µs
+      chacun sous TCG.
+  - **Ce qui change.** `io::fat::FatVolume::patch_entry` change une entrée en une lecture et une écriture de son
+    secteur, toujours après les secteurs sales de la FAT. `record_change` y met le premier cluster, la taille et
+    les dates d'une écriture ; `FatMount::change` rend le nœud tiré des octets écrits. Une petite écriture fait cinq
+    transferts, un fichier vidé aussi.
+  - **Vérifié.**
+    - Test hôte `a_small_write_reads_and_writes_the_entry_once`, qui échoue sans la correction (sept lectures et
+      trois écritures au lieu de trois et deux) ; 1 372 tests hôte, lint.
+    - Un banc A/B temporaire, l'ancien et le nouvel Io dos à dos sur le disque ATA : 100 fois CREATE_ALWAYS et
+      huit petits WriteFile, 43 % de transferts en moins, 38 % de temps en moins à vitesse d'hôte égale.
+    - `app-devcpp` sans trace, l'hôte sur secteur : AMD (357 s) et Intel (259 s) passent ; Dev-C++ finit en 8 s
+      et 7 s après WM_CLOSE. Profilé sur batterie, il passait aussi (13,7 s et 12,1 s, contre 15,1 s et l'échec
+      d'Intel avant).
+  - **Pas encore** :
+    - l'entrée est écrite à chaque écriture (vfatfs : au changement d'allocation, au cleanup, au flush) ;
+    - pas de cache des secteurs de répertoire ;
+    - la réécriture de l'INI par clé est celle de ReactOS.
+  - **Suite** : un cache des secteurs de répertoire, si une autre fin d'application dépasse encore 15 s ; sinon
+    la suite du M7.
+- **Le triangle de Direct3D 9 par l'ICD Mesa (étape 3 du spike « ICD XP »)** (`claude/d3d9-triangle`, M8,
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-triangle-étape-3-du-spike--icd-xp-) ; ADR-025).
+  - **Avant.** L'ICD (50 Mio) ne tenait pas sur le disque RAM (64 Mio au plus pour le chargeur) et aucun scénario ne
+    l'avait. Un disque système sans la DLL : « Could not load the ICD DLL: mesaicd.dll. », 36 formats, tous
+    génériques.
+  - **Ce qui change.**
+    - `requires = icd` (`xtask/src/scenario.rs`) : la DLL vérifiée par `icd-build` (son tampon égal à l'empreinte de
+      ses octets, `icd::disk_files`) et ses trois licences vont sur un disque système `C:` à part (`icd_disk` de
+      `xtask/src/main.rs`, par `tools/mkfat`, 32 Mio libres) ; sans eux, le scénario est sauté.
+    - Scénario `d3d9-triangle` : la sonde de `d3d9-spike` (`tests/native/d3d1.c`) attend maintenant la trame
+      présentée par une requête d'événement, car wined3d rend dans son propre thread ; quatre pixels de la capture.
+    - `icd::PATCHES` : la vérification de Mako sans `distutils` (Python 3.12 et plus).
+  - **Vérifié.**
+    - L'ICD reconstruit sur cet hôte : GCC 14.3.0 de winlibs (i686, TLS émulée), Python 3.15 et Meson dans un
+      environnement à part, `/c/msys64/usr/bin` juste après ses `Scripts` dans le `PATH` (le `yacc` de MSYS2) ;
+      Mesa en 19 min une fois LLVM construit.
+    - `d3d9-triangle`, AMD et Intel : 132 formats (36 génériques), llvmpipe, la trame à l'écran après 1,9 à 2,6 s, le
+      triangle rouge pointe en haut sur le bleu. `d3d9-spike` inchangé.
+    - Tests hôte de `xtask` (le disque de l'ICD, `disk_files` : pas construite, sans tampon, tampon faux, une
+      licence absente ; l'analyse de `requires = icd`) ; six mutations prises chacune par un test.
+  - **Pas encore** : NtGdiGetDeviceGammaRamp (wined3d s'en passe) ; mesurer les images par seconde (le second
+    critère du M8 : 20 en 800×600) ; un hôte Linux pour `icd-build`.
+  - **Suite** : le son ou les timers du M8, ou une mesure de débit de llvmpipe sous QEMU.
+
+- **Le parcours d'OpenOffice : le dixième du M7** (`claude/openoffice-route`, M7, sur `claude/ole32-register`,
+  [`compat/applications.md`](compat/applications.md#le-parcours-dopenoffice-le-2026-12-05)). Writer, au clavier de
+  QEMU : une ligne tapée, Ctrl+S, « ROUTE.odt » dans My Documents (8 763 octets, un ZIP), fermé ; rouvert sur le
+  fichier, Ctrl+A, Ctrl+C : « Mino writes in Writer » relu dans le presse-papiers. Le banc suit les processus du
+  programme (`soffice.bin`, enfant de `soffice.exe` : Toolhelp, `take_family`, `terminate_program`), sauf ceux qui
+  vivaient avant lui (`note_elders` : `soffice.bin` reprenait le PID d'`userinit`, parent du banc, qui se terminait
+  avec OpenOffice), sur lesquels il garde un handle (sur Intel, le `soffice.bin` du parcours reprenait le PID de celui
+  de la bienvenue, fini mais encore dans l'instantané, et le banc ne voyait pas sa fenêtre) ; l'étape du programme
+  attend 300 s sa première fenêtre. **Contourné, défaut de ReactOS** : un
+  chemin tapé dans la boîte Enregistrer sous faisait mourir `soffice.bin` (lecture de 0 en `browseui.dll+0x163f9`,
+  `CACListISF::Next`) : la complétion de `browseui` remet sa liste à zéro sur le thread de la boîte pendant que son
+  thread de travail l'énumère, sans verrou ; le parcours tape un nom sans chemin et attend 3 s avant Entrée. Mesuré par
+  une trace temporaire, jamais commitée. Scénario `app-openoffice` : plancher relevé au parcours entier (1 934 s, AMD ;
+  passé aussi sur Intel à la main, 2 425 s). Dix parcours sur dix ; les neuf autres scénarios `app-*` repassés sur la
+  pile, sauf `app-devcpp` sur AMD (ci-dessous). **Pas encore** : la lenteur de Writer (259 à 473 s pour sa première
+  fenêtre) ; les chemins de GDI, NtGdiSetLayout, NtGdiGetTransform ; FileRenameInformation ; `actxprxy` ; la fin du
+  Writer rouvert sur Intel (plus de 15 s après WM_CLOSE). **`app-devcpp` échoue sur AMD sur cet hôte** (4 runs sur 4
+  le 2026-12-05, Intel passe) : « route program still running 15 s after WM_CLOSE ». Ce n'est pas cette pile : le même
+  échec avec le banc de `main` et sans l'enregistrement d'`ole32`. Mesuré (NMI, et un compteur temporaire de
+  NtQueryDebugFilterState, jamais commité) : `devcpp.exe` n'attend pas, il calcule ; il fait 1,27 million d'appels
+  NtQueryDebugFilterState dans sa vie, niveau TRACE, des canaux de `kernel32` (`kernel32.h` de ReactOS : 200
+  `kernel32file`, 203 `resource`, 206 `profile`, 207 `nls`) ; pendant sa fin, surtout `profile` : il écrit sa
+  configuration clé par clé dans le `devcpp.ini` de 4 lignes que lui donne le banc, et `profile.c` de ReactOS relit
+  puis réécrit tout le fichier pour chaque clé écrite moins de 2,1 s après la précédente (`is_not_current`), chaque
+  ligne coûtant un TRACE (un appel système dans cette version DBG) et un WriteFile. Les dates de FAT d'Io sont bien en
+  UTC, comme l'heure du système : le cache sert les lectures. **Suite** : mesurer la part de Mino dans cette fin
+  (appels système, écritures FAT), puis décider ; le premier critère du M7 (les dix applications installées et leurs
+  parcours faits) attend ce plancher ; puis le M8.
+- **OleSetClipboard : `minoinit` enregistre `ole32`** (`claude/ole32-register`, M7,
+  [`compat/applications.md`](compat/applications.md#olesetclipboard--ole32-enregistré-le-2026-12-05) ; ce qui
+  arrêtait le parcours d'OpenOffice à son Ctrl+C). Mesuré avant de corriger : le Ctrl+C de Writer vidait le
+  presse-papiers sans rien y mettre ; `combase` ne trouvait pas le proxy d'IDataObject (« Failed to marshal the
+  interface {0000010e-…}, hr 0x80004002 »), qu'`ole32` enregistre et que `syssetup.inf` enregistre avant les autres
+  serveurs (EarlyRegisterDlls). `minoinit` enregistre maintenant `ole32` d'abord. Sur le disque système sans
+  `app =`, le DllRegisterServer des DLL de Wine charge `atl100.dll` par son nom (AtlCreateRegistrar) : sans elle,
+  `ole32`, `oleaut32` et `urlmon` rendaient E_NOINTERFACE ; et `urlmon` appelle ensuite RegInstall d'`advpack.dll`
+  sans vérifier qu'elle est chargée (`minoinit` mourait à l'adresse 0) : les deux vont sur le disque
+  (`xtask/src/userland.rs`). Scénario `ole-clipboard` (`tests/native/oleclip1.c` : OleSetClipboard, le texte relu et
+  rendu par l'objet, OleFlushClipboard), vérifié par mutation (sans `ole32` dans la liste : REGDB_E_IIDNOTREG puis
+  E_NOINTERFACE ; sans `atl100.dll` : E_NOINTERFACE). **Pas encore** : `actxprxy.dll` et les autres serveurs
+  d'OleControlDlls absents du disque système ; le DllInstall de `comctl32` et `netcfgx` ; OleGetClipboard d'un autre
+  processus, pas vérifié. **Suite** : le parcours d'OpenOffice (`claude/openoffice-route`).
 - **Le nom des touches (NtUserGetKeyNameText) : le clavier de DirectInput** (`claude/key-name-text`, M8, empilée
   sur `claude/ll-hooks`, PR 211 ;
   [`compat/m8-directinput.md`](compat/m8-directinput.md#le-nom-des-touches-ntusergetkeynametext) ; la suite de la
@@ -3205,8 +3302,9 @@ aussi (étape 8). `NtOpenKey`, `NtQueryValueKey`, `NtOpenDirectoryObject`, `NtOp
   (`claude/m8-ext-escape`, PR 198) : win32k annonce l'ICD (NtGdiExtEscape : QUERYESCSUPPORT, OPENGL_GETINFO `Mesa` 2/1,
   `win32k::gdi::escape`, `DisplayDriver::opengl_icd`), `mino.inf` écrit `OpenGLDrivers\Mesa` ; `opengl32` va
   jusqu'à LoadLibrary de `mesaicd.dll` (scénario `d3d9-spike`). Une image de 50 Mio se charge maintenant avec
-  256 Mio (`claude/image-read`, sections d'image paginées). Reste le scénario `d3d9-spike` jusqu'au triangle
-  (étape 3), avec la DLL et ses licences sur le disque.
+  256 Mio (`claude/image-read`, sections d'image paginées). Étape 3 faite (`claude/d3d9-triangle`) : la DLL et
+  ses licences sur le disque d'un scénario (`requires = icd`), le triangle à l'écran (scénario `d3d9-triangle`) ;
+  le spike « ICD XP » est fini.
 - Router #DB, #BR, #NP, #SS, #AC du mode utilisateur vers KiDispatchException (aujourd'hui seuls #DE, #BP, #UD,
   #GP, #PF et `int 2Ch`).
 - KiDispatchException : si la pile utilisateur ne reçoit pas le contexte, le processus se termine avec le code de

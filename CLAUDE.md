@@ -666,7 +666,21 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   huit chaînes, comme `LastCluster` et `LastOffset` d'un FCB de vfatfs ; effacés quand un lien change ou qu'un
   cluster est libéré). Un fichier lu ou écrit par morceaux ne suit plus sa chaîne depuis son début à chaque morceau,
   ce qui prenait un temps en carré de sa taille : l'installeur d'OpenOffice (143 Mo) mettait 2 580 s à se vérifier et
+  à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`). Io change l'entrée d'un fichier en une
+  lecture et une écriture de son secteur (`FatVolume::patch_entry`, `record_change` : premier cluster, taille et
+  dates d'une écriture en une fois ; le nœud rendu sans relire) : une petite écriture fait cinq transferts ATA au
+  lieu de dix. Dev-C++, dont le `kernel32` réécrit les INI clé par clé, vivait encore 15 s après WM_CLOSE sur un
+  hôte chargé (`app-devcpp` échouait sur AMD ; `int 2Eh` n'y coûte que 0,43 µs de plus par appel).
   à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`).
+  `minoinit` enregistre `ole32` d'abord, comme EarlyRegisterDlls de `syssetup.inf` (le proxy et le stub
+  d'IDataObject : sans eux, OleSetClipboard rendait E_NOINTERFACE après avoir vidé le presse-papiers, et le Ctrl+C de
+  Writer ne copiait rien) ; `atl100.dll` (AtlCreateRegistrar, que le DllRegisterServer des DLL de Wine charge par son
+  nom) et `advpack.dll` (RegInstall d'`urlmon`) vont sur le disque système. Scénario `ole-clipboard`
+  (`tests/native/oleclip1.c`). Le parcours d'OpenOffice, le dixième : Writer tape une ligne, l'enregistre en
+  `ROUTE.odt` et la rouvre, son texte copié ; le banc suit les processus du programme (`soffice.bin`, par Toolhelp),
+  sauf ceux d'avant lui, qu'il tient par un handle (un PID redonné : le banc se terminait avec OpenOffice, ou ne voyait
+  pas Writer) ; la boîte Enregistrer sous reçoit un nom sans chemin, qui évite une course de la complétion de
+  `browseui` (un défaut de ReactOS, documenté).
   M8 commencé ([`docs/compat/m8-directinput.md`](docs/compat/m8-directinput.md)) : les crochets de bas niveau
   (WH_KEYBOARD_LL, WH_MOUSE_LL), d'où le `dinput` de Wine tire son clavier et sa souris. Le thread d'entrée brute
   les appelle (`win32k::hook::call_low_level`) par un message envoyé sans fenêtre au thread de chaque crochet
@@ -683,6 +697,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   NtUserMessageCall(FNID_CALLWNDPROC, FNID_CALLWNDPROCRET) (`hook::call_next_wnd_proc`) : `dinput` relâche un
   périphérique DISCL_FOREGROUND quand sa fenêtre perd le premier plan ; scénario `callwndproc`
   (`tests/native/cwphook1.c`).
+  Le spike « ICD XP » fini (étape 3, [`docs/compat/m8-direct3d.md`](docs/compat/m8-direct3d.md)) : `requires = icd`
+  met l'ICD Mesa vérifié et ses licences sur un disque système à part (`icd::disk_files`) ; `opengl32` charge
+  `mesaicd.dll`, wined3d rend par llvmpipe, et la sonde Direct3D 9 attend sa trame par une requête d'événement (le
+  flux de commandes de wined3d est un thread) : le triangle s'affiche (scénario `d3d9-triangle`).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
@@ -727,6 +745,10 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - Les scénarios `requires = userland` demandent `cargo xtask fetch-userland` ; `requires = native` demande MinGW
   (`i686-w64-mingw32-gcc`, paquet `gcc-mingw-w64-i686`), clang, `lld-link` et `llvm-dlltool` (paquets `clang`, `lld`,
   `llvm`). Sans eux, ils sont sautés.
+- `requires = icd` (avec `requires = userland`) : l'ICD Mesa (ADR-025) que `cargo xtask icd-build` a construit et
+  vérifié, `WINDOWS\SYSTEM32\MESAICD.DLL`, et ses avis de licence (`WINDOWS\LICENCES`) vont sur un disque système
+  `C:` à part, plus grand que le disque RAM (50 Mio : le chargeur en prend 64 au plus) ; sans l'ICD, le scénario est
+  sauté (scénario `d3d9-triangle`).
 - `screen = X Y RRGGBB` : une fois les marqueurs trouvés, le moniteur de QEMU fait une capture de l'écran
   (`screen.ppm` dans le répertoire du run) où le pixel (X, Y) doit avoir cette couleur.
 - `screen-wait = SECONDES` : l'écran peut mettre ce temps à montrer les pixels de `screen` après les marqueurs

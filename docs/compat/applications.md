@@ -30,7 +30,7 @@ pour que chaque application teste autre chose. Elles sont rangées de la plus si
 | 7 | PeaZip 3.9.1 (2011) | LGPL | Inno Setup | Lazarus et Free Pascal (LCL) | ouvrir une archive, l'extraire (fait le 2026-11-23 : l'archive listée dans son titre, l'extraction par `-ext2folder`) |
 | 8 | Dev-C++ 4.9.9.2 (2005) | GPL | NSIS | Delphi (VCL), processus `gcc` lancés | ouvrir un projet, le compiler, lancer le programme (fait au clavier, le 2026-12-03 : `RUN.TXT` relu, écrit par le programme compilé) |
 | 9 | GIMP 2.6.12 (2011) | GPL | Inno Setup | GTK2, nombreuses DLL, fontconfig | ouvrir une image, appliquer un filtre, exporter en PNG (fait en Script-Fu, le 2026-11-22) |
-| 10 | Apache OpenOffice 4.1.17 (2026) | Apache 2.0 | NSIS, qui déballe son installeur MSI | très grosse application, runtimes de Visual C++ (WinSxS, à mesurer) | Writer : taper, enregistrer en `.odt`, rouvrir |
+| 10 | Apache OpenOffice 4.1.17 (2026) | Apache 2.0 | NSIS, qui déballe son installeur MSI | très grosse application, runtimes de Visual C++ (WinSxS, à mesurer) | Writer : taper, enregistrer en `.odt`, rouvrir (fait au clavier, le 2026-12-05 : `ROUTE.odt` relu, un ZIP, et son texte copié) |
 
 ### Les installeurs épinglés
 
@@ -1226,7 +1226,8 @@ parcours évite : à mesurer (lenteur de TCG, ou une attente). La fin de Dev-C++
 lancement du banc (sans `-c`, la boîte « Beta version Notice » et la configuration du premier démarrage à l'écran) :
 il a fini avec 0 dans la plupart des runs de ce parcours (les trois derniers), mais vivait encore 15 s après dans un
 run de l'exploration et dans celui de la note 7 des [dix applications sous
-ReactOS](#les-dix-applications-sous-reactos-0416-le-2026-12-02) ; le plancher ne l'attend donc pas. Vus dans le
+ReactOS](#les-dix-applications-sous-reactos-0416-le-2026-12-02) ; le plancher ne l'attend donc pas (mesurée
+depuis : [la fin de Dev-C++ après WM_CLOSE](#la-fin-de-dev-c-après-wm_close-le-2026-12-06)). Vus dans le
 journal du run, sans arrêter le parcours : NtGdiGetTransform (« NtGdiGetTransform failed! » de `gdi32`,
 `font.c:1455`, des dizaines de fois) et NtUserAlterWindowStyle.
 
@@ -1287,6 +1288,212 @@ Sans la correction, la lecture de la première étape ne finissait pas en 300 s.
 - Chaque lecture relit l'entrée du fichier sur le disque (`FatVolume::current_locked`), et chaque secteur écrit va
   seul au disque (`write_into`).
 - Deux lecteurs d'un même fichier à des endroits différents se partagent un curseur, comme dans vfatfs.
+
+### La fin de Dev-C++ après WM_CLOSE, le 2026-12-06
+
+**Le constat.** Sur `main`, `app-devcpp` échouait sur AMD (le CPU par défaut de QEMU) et passait sur Intel. À
+l'étape du programme comme à la fin du parcours, Dev-C++ vivait encore 15 s après WM_CLOSE (« route program still
+running 15 s after WM_CLOSE », que le scénario interdit). Deux suspects :
+- le chemin `int 2Eh` d'AMD (`KiIntSystemCall`), au lieu de SYSENTER ;
+- les 1,27 million de NtQueryDebugFilterState de la vie de Dev-C++ (les TRACE du `kernel32` de la variante DBG).
+
+**Ce qui a été mesuré** (outils temporaires, jamais commités) :
+- **`int 2Eh` n'est pas la cause.** Un programme natif chronométrait un aller-retour : NtQueryDebugFilterState
+  coûte 2,06 µs sur AMD et 1,64 µs sur Intel, soit 0,43 µs de plus par appel. Une boucle de calcul prend le même
+  temps sur les deux (82 ms). Sur la fin de Dev-C++ (55 000 appels), l'écart fait 24 ms ; sur toute sa vie, 0,5 s.
+- **L'échec suit la charge de l'hôte, pas le fabricant.** Hôte au repos, la fin prend 9 à 10 s sur les deux CPU,
+  qui passent. Portable sur batterie (processeur bridé), Intel échoue aussi : 15,1 s.
+- **Où va le temps.** Un profileur temporaire de `sys::gates` mesurait le temps exclusif de chaque service pour le
+  processus de Dev-C++, de WM_CLOSE à sa fin. Sur la fin qui échouait, 13,9 s des 15,1 s passent dans les services
+  et 1,2 s en mode utilisateur :
+
+  | Service | Appels | Temps | Par appel |
+  |---|---|---|---|
+  | NtWriteFile | 1 947 | 10,6 s | 5,45 ms |
+  | NtCreateFile | 543 | 2,4 s | 4,4 ms |
+  | NtReadFile | 268 | 0,47 s | 1,8 ms |
+  | NtQueryInformationFile | 810 | 0,23 s | 0,28 ms |
+  | NtQueryDebugFilterState | 55 560 | 0,09 s | 1,6 µs |
+- **Qui écrit autant.** Dev-C++ enregistre ses réglages clé par clé dans ses fichiers INI, par
+  WritePrivateProfileString. Le `profile.c` de `kernel32` (celui de Wine) relit le fichier s'il a moins de 2,1 s
+  (`is_not_current`). Puis il le réécrit en entier pour chaque clé (`PROFILE_FlushFile` : CREATE_ALWAYS, un WriteFile
+  par ligne). Ici, 543 réécritures de 3,6 lignes en moyenne. C'est le code de ReactOS, que Mino ne change pas.
+- **Ce que coûte une petite écriture dans Io.** Dix transferts de secteurs, sept lectures et trois écritures :
+  - l'entrée lue (`current_locked`) ;
+  - le secteur de données lu et écrit ;
+  - la taille écrite (`update_entry` : l'entrée lue, puis son secteur relu pour l'écrire) ;
+  - les dates écrites (`set_times` : de même) ;
+  - l'entrée relue pour rendre le nœud.
+
+  Un secteur ATA en PIO coûte de 175 à 240 µs sous TCG sur cet hôte, deux fois plus quand il est bridé : de 2,4 à
+  5,5 ms par écriture, ce que montre le profil. vfatfs (la spécification) garde la taille et les dates dans le FCB.
+  Il n'écrit l'entrée que si l'allocation change, au cleanup ou au flush (`rw.c`, `finfo.c`, `cleanup.c`,
+  `flush.c`).
+
+**La décision.** Un défaut de Mino : Io lisait deux fois chaque entrée qu'il changeait, et l'écrivait deux fois par
+écriture. Le banc n'a pas à attendre plus longtemps.
+
+**La correction.** `FatVolume::patch_entry` change une entrée en une lecture et une écriture de son secteur, après
+les secteurs sales de la FAT (l'ordre d'écriture prudent de `write_entry`). Les autres changements passent par lui :
+- `record_change` met en une fois le premier cluster, la taille et les dates d'une écriture ;
+- `FatMount::change` rend le nœud tiré des octets écrits, sans relire ;
+- la création rend l'entrée datée par `set_times`, sans la relire ;
+- `update_entry` et `set_basic`.
+
+Une petite écriture fait cinq transferts (trois lectures, deux écritures). Un fichier vidé (CREATE_ALWAYS) en fait
+cinq aussi : deux lectures, trois écritures, dont la FAT dans ses deux copies.
+
+**Le test.** `a_small_write_reads_and_writes_the_entry_once` (`kernel/io/src/write_tests.rs`) compte les secteurs lus
+et écrits par une ligne ajoutée à un INI, puis par le fichier vidé. Il vérifie aussi la taille, la date et les
+octets. Sans la correction, il échoue : sept lectures et trois écritures au lieu de trois et deux.
+
+**L'effet.**
+- **Un banc A/B** (temporaire, jamais commité) : un programme natif sur le disque système ATA, et les secteurs
+  comptés par le pilote ATA. L'ancien et le nouvel Io tournaient dos à dos, sur AMD, quatre fois en alternance. Le
+  programme répète 100 fois CREATE_ALWAYS, huit WriteFile de 11 octets et la fermeture :
+
+  | Io | Secteurs lus | Secteurs écrits | Par tour |
+  |---|---|---|---|
+  | avant | 7 341 | 3 098 | 17,5 et 18,6 ms |
+  | après | 3 743 | 2 199 | 11,2 ms |
+
+  43 % de transferts en moins, 38 % de temps en moins. La boucle de calcul et NtQueryDebugFilterState servaient de
+  témoins de la vitesse de l'hôte : 11,2 ms vient du tour qui avait la même vitesse que les deux d'avant. Le tour
+  plus rapide (2,5 fois, l'hôte en charge) donne 6,2 ms. Soixante clés écrites par WritePrivateProfileString lisent
+  et écrivent 3 025 secteurs avant, 2 428 après : les relectures de l'INI et du répertoire y dominent.
+- **`app-devcpp` profilé**, sur l'hôte sur batterie : AMD et Intel passent. La fin du parcours a la même charge
+  qu'avant (2 276 écritures, 600 créations). Elle prend 13,7 s sur AMD et 12,1 s sur Intel ; Intel échouait à 15,1 s
+  avant la correction. La vitesse de l'hôte changeait d'un facteur 2 d'un run à l'autre : ces durées ne mesurent pas
+  la correction seule.
+- **Sans trace, l'hôte sur secteur** : `app-devcpp` passe sur AMD (357 s) et sur Intel (259 s). Dev-C++ finit
+  avec 0 à l'étape du programme comme à la fin du parcours ; celle-ci prend 8 s sur AMD et 7 s sur Intel (de
+  RUN.TXT relu à la fin du parcours, WM_CLOSE compris).
+
+**Pas encore.**
+- L'entrée est encore écrite à chaque écriture : vfatfs ne l'écrit qu'au changement d'allocation, au cleanup ou au
+  flush, avec un FCB que Io n'a pas.
+- Chaque ouverture relit les secteurs des répertoires de son chemin : Io n'a pas de cache de secteurs.
+- La réécriture complète de l'INI pour chaque clé vient du `kernel32` de ReactOS.
+- 15 s reste peu sur un hôte très bridé : sur celui-ci, la fin de Dev-C++ passe encore 9 à 10 s dans les
+  services, presque tous de fichiers.
+### OleSetClipboard : `ole32` enregistré, le 2026-12-05
+
+**Le constat.** Dans le parcours d'OpenOffice, Ctrl+A puis Ctrl+C dans Writer changent le numéro de séquence du
+presse-papiers, mais le banc n'y trouve aucun texte (GetClipboardData de CF_UNICODETEXT rend NULL). Le journal du
+run, sur le thread du presse-papiers de `soffice.bin` :
+- « Failed to create ifstub, hr 0x80004002 » (`combase/marshal.c:2088`) ;
+- « Failed to marshal the interface {0000010e-0000-0000-c000-000000000046}, hr 0x80004002 » (`marshal.c:551`) ;
+- « SetClipboardData(49252, …) failed » (`user32`, `clipboard.c:372`).
+
+**La cause.** OleSetClipboard d'`ole32` (`clipboard.c` de ReactOS 0.4.16) ouvre le presse-papiers, le vide (le
+numéro de séquence change), puis marshale l'objet de données de l'application pour OleGetClipboard des autres
+processus (CoMarshalInterface d'IDataObject). Le marshaleur standard de `combase` cherche le proxy et le stub de
+l'interface : CoGetPSClsid lit `HKCR\Interface\{0000010E-…}\ProxyStubClsid32`, qu'`ole32` écrit à son
+DllRegisterServer (sa PSFactoryBuffer, {00000320-…}). Sans cette clé, le marshaling échoue avec E_NOINTERFACE ;
+OleSetClipboard ferme alors le presse-papiers, vide, et le SetClipboardData de sa remise à zéro échoue (le
+presse-papiers est fermé). `syssetup` de ReactOS enregistre `ole32` dans EarlyRegisterDlls (EarlyPhaseSetup de
+`syssetup.inf`, avant les serveurs d'OleControlDlls) ; `minoinit` ne faisait que les seconds.
+
+Une seconde cause le cachait sur le disque des scénarios sans `app =` : le DllRegisterServer des DLL de Wine
+(`__wine_register_resources` de `libwine`) charge `atl100.dll` par son nom pour exécuter leurs scripts
+d'enregistrement (AtlCreateRegistrar), et rend E_NOINTERFACE sans elle. Les enregistrements d'`oleaut32` et
+d'`urlmon` échouaient ainsi sur ce disque (`80004002` dans le journal de `minoinit`), et celui d'`ole32` aussi une
+fois ajouté. Avec `atl100.dll`, `urlmon` va plus loin : son `register_inf` charge `advpack.dll` par son nom et appelle
+RegInstall sans vérifier qu'elle est chargée, et `minoinit` mourait à l'adresse 0. Le disque complet des scénarios
+`app-*` a les deux DLL : `urlmon` y rend 80004005 (RegInstall d'`advpack`), sans planter.
+
+**La correction.** `minoinit` enregistre `ole32` d'abord, comme EarlyRegisterDlls (`register_the_dlls`) ; les deux
+autres DLL d'EarlyRegisterDlls ne sont pas faites (le DllInstall de `comctl32`, `netcfgx`). `atl100.dll` et
+`advpack.dll` vont sur le disque système (`xtask/src/userland.rs`), où personne ne les importe.
+
+**Le test.** Scénario `ole-clipboard` (`tests/native/oleclip1.c`, le shell de la session, 93 s) :
+1. OleInitialize ; CoGetPSClsid d'IDataObject : {00000320-0000-0000-c000-000000000046} ;
+2. OleSetClipboard d'un objet de données qui a un texte (CF_UNICODETEXT) : 0 ;
+3. le texte relu par GetClipboardData, rendu par le GetData de l'objet (WM_RENDERFORMAT à la fenêtre d'`ole32`, dans
+   le même thread), une fois ;
+4. OleFlushClipboard : l'objet lâché, le texte toujours là.
+
+Vérifié par mutation : sans `ole32` dans la liste de `minoinit`, CoGetPSClsid rend REGDB_E_IIDNOTREG (80040155) et
+OleSetClipboard 80004002, comme dans Writer ; sans `atl100.dll` sur le disque, le DllRegisterServer d'`ole32` rend
+80004002 et le scénario échoue de même.
+
+**Pas encore.** Les serveurs d'OleControlDlls absents du disque système (le disque `app-*` les a tous) ; parmi eux
+`actxprxy.dll`, les proxys d'IServiceProvider et d'autres interfaces d'ActiveX, que `combase` ne trouve pas non plus
+dans la boîte Enregistrer sous d'OpenOffice (« Failed to marshal the interface {6d5140c1-…} ») : sans effet visible
+sur le parcours, pas enregistrés. Le DllInstall de `comctl32` et `netcfgx`. OleGetClipboard depuis un autre processus
+(l'objet marshalé, « Wine Marshalled DataObject ») n'est pas vérifié par le scénario.
+
+### Le parcours d'OpenOffice, le 2026-12-05
+
+**Le banc et les processus d'OpenOffice.** `soffice.exe`, que le banc lance, démarre `soffice.bin` et l'attend ; les
+fenêtres sont celles de `soffice.bin`. Le banc regarde maintenant les processus du programme : celui qu'il a lancé,
+ceux que celui-ci a lancés, et les leurs (un instantané Toolhelp, CreateToolhelp32Snapshot et Process32FirstW/NextW
+de `kernel32`, pris avant chaque regard sur les fenêtres). Il les termine tous quand il termine le programme
+(`terminate_program`) : `soffice.bin` survit à un `soffice.exe` terminé, et le démarrage suivant d'OpenOffice lui
+passerait sa demande. Un parent n'est qu'un PID, que le système redonne une fois l'objet de son processus détruit : le
+banc est un enfant d'`userinit`, qui finit pendant l'installation, et `soffice.bin` a repris son PID (160). Dans un
+run, la famille d'OpenOffice a donc compté le banc, qui s'est terminé avec elle. Un processus vivant avant le
+démarrage du programme n'en fait plus jamais partie (`note_elders`), et le banc garde un handle sur chacun jusqu'au
+démarrage suivant : aucun processus du programme ne peut prendre son PID. Sans ce handle, un run sur Intel a attendu
+1 800 s une fenêtre de Writer déjà là. L'instantané (SystemProcessInformation, qui rend tout processus dont l'objet
+vit, `ps::eprocess::snapshots`) comptait encore parmi les aînés le `soffice.bin` de la bienvenue, fini juste avant
+mais dont l'objet vivait encore ; son PID (140) est ensuite allé au `soffice.bin` du parcours, pris pour un aîné. Un
+processus fini, ou qui ne s'ouvre pas, n'est donc pas un aîné. L'étape du programme attend sa première fenêtre
+jusqu'à 300 s : l'assistant de bienvenue du premier démarrage (« Welcome to OpenOffice 4.1.17 ») paraît entre 78 et
+219 s.
+
+**Le parcours** (« Writer : taper, enregistrer en `.odt`, rouvrir »), au clavier de QEMU (`steps` d'`apps::Route`,
+les touches dans `tests/boot/app-openoffice/scenario.txt`) :
+- `soffice.exe -writer -nofirststartwizard -norestore` : « Untitled 1 - OpenOffice Writer » paraît en 259 à 473 s
+  (333 s au dernier run) ;
+- « Mino writes in Writer » tapé, puis Ctrl+S : la boîte Enregistrer sous de `comdlg32`. Son champ du nom montre le
+  nom proposé sans être sélectionné : Début, Maj+Fin, « ROUTE.odt », une pause de 3 s, Entrée ;
+- le fichier va dans My Documents (le dossier par défaut d'OpenOffice), le titre devient « ROUTE.odt - OpenOffice
+  Writer », et WM_CLOSE le ferme (code 0) ;
+- relancé sur le fichier, Writer le montre à 467 s du début du parcours ; Ctrl+A, Ctrl+C : le banc lit « Mino writes in Writer » dans le
+  presse-papiers ([OleSetClipboard](#olesetclipboard--ole32-enregistré-le-2026-12-05)) ; WM_CLOSE, code 0 ;
+- `ROUTE.odt` a 8 763 octets et commence par « PK », 03 04 : un document ODF est un ZIP.
+
+Le parcours prend 518 s, le run entier 1 934 s (l'installation 1 027 s). Le plancher d'`app-openoffice` va jusque-là
+et interdit la fin du programme avant son fichier et un presse-papiers vide. Sur Intel (`--cpu intel`, à la main : le
+scénario ne tourne que sur le CPU par défaut), le parcours passe aussi, en 518 s (le run en 2 425 s) ; le Writer
+rouvert y vit encore 15 s après WM_CLOSE, et le banc le termine, son texte déjà relu.
+
+**La boîte Enregistrer sous et la complétion de `browseui`.** Le nom tapé avec son chemin (`C:\APPS\ROUTE.odt`),
+`soffice.bin` finissait juste après Entrée, sans fichier (« route program ended at "saved" before its file: exit code
+0 »). Mesuré par une trace temporaire (jamais commitée) des exceptions et de NtTerminateProcess :
+- le thread 260 de `soffice.bin` lit l'adresse 0 en `0x78db63f9`, soit `browseui.dll` (chargée en `0x78da0000`) +
+  `0x163f9` : `mov 0x3c(%ebx),%eax`, `mov (%eax),%edx`, `call *0x24(%edx)`, l'appel de GetAttributesOf (entrée 9 de
+  la vtable d'IShellFolder) de `CACListISF::Next` (`dll/win32/browseui/aclistisf.cpp:251`), sur un `m_pShellFolder`
+  nul ;
+- le gestionnaire d'OpenOffice termine ensuite le processus (NtTerminateProcess(-1, 0)), et `soffice.exe` finit avec
+  le même code.
+
+Dans les sources de ReactOS 0.4.16, `CAutoComplete::OnAutoCompStart` (`CAutoComplete.cpp`) s'exécute sur le thread de
+la boîte quand la racine du texte tapé change, à chaque nouveau dossier d'un chemin (`C:\`, puis `C:\APPS\`). Il
+appelle Reset de l'énumérateur et Expand de la liste, deux `CACListISF::SetLocation`, qui commencent par lâcher
+`m_pShellFolder`. Pendant ce temps, le thread de travail de la complétion (`AutoCompThreadProc`, `ReLoadInnerList`)
+appelle Next du même énumérateur, sans verrou. Le journal montre trois Reset (`aclistisf.cpp:301`) sur le thread de la
+boîte avant la faute du thread de travail. Le destructeur de `CAutoComplete` ferme aussi le handle de ce thread sans
+l'attendre. C'est un défaut du mode utilisateur de ReactOS, pas de Mino. Il est contourné, comme le `cmd` détaché de
+PeaZip : le parcours tape un nom sans chemin, qui laisse la racine vide (le fichier va dans My Documents), et attend
+3 s avant Entrée, que le thread de travail ait fini. Sous ReactOS, la même boîte levait une assertion d'ATL
+(`atlcomcli.h:208`, un `CComPtr` nul ; [note 8](#les-dix-applications-sous-reactos-0416-le-2026-12-02)) : sans doute la
+même course, pas vérifié.
+
+**Pas encore.** Vus dans le journal du run, sans arrêter le parcours :
+- la lenteur de Writer : de 259 à 473 s pour sa première fenêtre, et de 78 à 219 s pour l'assistant de bienvenue ;
+  pas mesuré où (TCG, ou une attente) ;
+- les chemins de GDI (NtGdiBeginPath, NtGdiEndPath, NtGdiPolyDraw, NtGdiSelectClipPath), NtGdiSetLayout,
+  NtGdiGetTransform (« NtGdiGetTransform failed! » de `gdi32`, des dizaines de fois), NtGdiGetTextFaceW,
+  NtGdiGetKerningPairs ;
+- FileRenameInformation : `kernel32` fait ses MoveFile par copie (« Forcing copy, renaming not supported by FSD »,
+  `move.c:955`) ;
+- les proxys d'IServiceProvider (`actxprxy.dll`, pas sur le disque système ni enregistré) dans la boîte Enregistrer
+  sous ;
+- NtUserGetThreadState de la classe 0xb, NtUserAttachThreadInput, NtUserGetKeyNameText, NtUserMapVirtualKeyEx, la
+  partie noyau de DefWindowProc pour WM_KEYDOWN ;
+- la fin du Writer rouvert sur Intel, plus de 15 s après WM_CLOSE (sur AMD, il finit avec 0) : pas mesurée.
 
 ### Les dix applications sous ReactOS 0.4.16, le 2026-12-02
 
@@ -1388,7 +1595,8 @@ parcours de WinMerge).
 7. **Dev-C++.** Les deux systèmes montrent les mêmes fenêtres (la boîte « Beta version Notice », « Dev-C++ first time
    configuration », la fenêtre `TSplashForm` et celle de `TApplication`), et le banc poste WM_CLOSE à chacune. Sous
    ReactOS, le processus finit (code 0). Sous Mino, aucune fenêtre ne reste, mais le processus vit encore 15 s après :
-   une attente ou de la lenteur (TCG), pas mesurée. Écart de Mino. Le parcours, pas essayé alors sous Mino, y passe
+   une attente ou de la lenteur (TCG), pas mesurée alors. Écart de Mino : Io écrivait deux fois l'entrée d'un
+   fichier à chaque écriture ([la fin de Dev-C++ après WM_CLOSE](#la-fin-de-dev-c-après-wm_close-le-2026-12-06)). Le parcours, pas essayé alors sous Mino, y passe
    depuis ([le parcours de Dev-C++](#le-parcours-de-dev-c-le-2026-12-03) : un `.bat` refusé par Mm) ; la fin après
    WM_CLOSE reste variable.
 8. **OpenOffice.** L'installeur NSIS, même avec `/S`, lance l'assistant MSI, qui attend Entrée : le banc ne répond
@@ -1398,7 +1606,10 @@ parcours de WinMerge).
    barres d'outils et du volet latéral disparaissent après Enregistrer sous (« GreDeleteObject: Trying to delete
    invalid object » et « Trying to delete system object » de `win32k` et `gdi32`), et la boîte Enregistrer sous lève
    une assertion d'ATL (`sdk/lib/atl/atlcomcli.h`, ligne 208, `p != 0`), puis « Exception when calling unicode
-   WndProc … Msg 6 » de `user32`. Sous Mino, le parcours de Writer n'a pas été fait.
+   WndProc … Msg 6 » de `user32`. Sous Mino, le parcours de Writer passe depuis ([le parcours
+   d'OpenOffice](#le-parcours-dopenoffice-le-2026-12-05)) ; la même boîte y faisait finir `soffice.bin` par une
+   lecture de l'adresse 0 dans la complétion de `browseui` (une course entre ses deux threads), que le parcours
+   évite : l'assertion d'ATL vient sans doute de la même course.
 
 Ce que Mino a à faire de ce bilan : `C:\Program Files` sur le disque des scénarios (SumatraPDF), NtUserCallOneParam
 de GETKEYBOARDLAYOUT (AbiWord), les menus de WinMerge (faits depuis, PR 203), et la fin de Dev-C++ après WM_CLOSE. Rien ne vient de ReactOS
