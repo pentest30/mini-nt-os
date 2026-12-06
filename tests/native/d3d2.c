@@ -1,8 +1,8 @@
 /* M8: the frame rate of Direct3D 9 under Mino at 800x600, through the
    pinned ReactOS stack and the Mesa ICD (llvmpipe), and where a frame's
    time goes. Four measures, each a warm-up frame, then frames until 8 s
-   (at least 3, at most 120), each frame waited for by an event query
-   (wined3d renders in a thread of its own):
+   (4 s for StretchDIBits; at least 3, at most 120), each frame waited for
+   by an event query (wined3d renders in a thread of its own):
    - StretchDIBits of an 800x600 DIB of 32 bits to the window: the copy the
      ICD's SwapBuffers makes of each frame (win32k, without Direct3D);
    - empty frames: Clear of the target and depth, then Present;
@@ -22,6 +22,7 @@
 #define MEASURE_MS 8000
 #define MIN_FRAMES 3
 #define MAX_FRAMES 120
+#define FRAME_LIMIT_MS 120000
 
 typedef struct {
     float x, y, z, rhw;
@@ -120,15 +121,25 @@ static void build_scene(void)
 }
 
 /* Issues an event query and waits for it: the frame went through wined3d's
-   thread. Sleep(0) leaves the processor to that thread. */
+   thread. Sleep(0) leaves the processor to that thread. A frame not done
+   in FRAME_LIMIT_MS (as d3d1.c waits for its one frame) fails the probe at
+   once, rather than at the scenario's timeout. The tick count times it:
+   read from shared memory, it costs the loop nothing, where a system call
+   each turn (QueryPerformanceCounter) made frames five times slower under
+   WHPX; its lag under TCG only lengthens the limit. */
 static void wait_frame(IDirect3DQuery9 *query)
 {
+    DWORD start = GetTickCount();
     HRESULT hr = IDirect3DQuery9_Issue(query, D3DISSUE_END);
     if (FAILED(hr)) {
         DbgPrint(TAG "Issue(END): %lx\n", (DWORD)hr);
         finish("FAIL Issue");
     }
     while ((hr = IDirect3DQuery9_GetData(query, 0, 0, D3DGETDATA_FLUSH)) == S_FALSE) {
+        if (GetTickCount() - start > FRAME_LIMIT_MS) {
+            DbgPrint(TAG "GetData: S_FALSE for %lu ms\n", (ULONG)FRAME_LIMIT_MS);
+            finish("FAIL a frame not done in time");
+        }
         pump();
         Sleep(0);
     }

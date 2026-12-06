@@ -211,7 +211,8 @@ Mesuré le 2026-12-06 pour le second critère du M8 (20 images par seconde en 80
 `tests/native/d3d2.c` (`D3D2.EXE`, commande initiale à la place de `winlogon`) ouvre une fenêtre dont la zone cliente
 fait 800×600 (AdjustWindowRectEx) et un device fenêtré de cette taille (D24S8, PRESENTATION_INTERVAL_IMMEDIATE,
 sommets traités en logiciel). Elle prend quatre mesures, chacune une trame d'échauffement puis des trames jusqu'à 8 s
-(3 au moins, 120 au plus), chaque trame attendue par une requête d'événement :
+(4 s pour StretchDIBits ; 3 au moins, 120 au plus), chaque trame attendue par une requête d'événement, 120 s au plus
+(au-delà, la sonde échoue) :
 
 - **StretchDIBits** d'une DIB de 800×600 à 32 bits sur la fenêtre, 1:1 : la copie que fait le SwapBuffers de l'ICD,
   win32k seul ;
@@ -227,19 +228,19 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
 
 | Mesure | TCG (par défaut) | WHPX (`--accel whpx`) |
 |---|---|---|
-| StretchDIBits 800×600 | 124 à 182 ms | 4,5 à 13 ms |
-| Trames vides | 2,4 à 4,7 | 60 à 80 |
-| La scène sans Present | 0,6 à 1,5 | 59 à 72 |
-| La scène | 0,5 à 1,3 | 29 à 35 |
+| StretchDIBits 800×600 | 116 à 182 ms | 4,5 à 13 ms |
+| Trames vides | 2,4 à 4,7 | 59 à 80 |
+| La scène sans Present | 0,6 à 1,5 | 59 à 78 |
+| La scène | 0,5 à 1,3 | 27 à 35 |
 
 - **`--accel ACCEL`** (ou `QEMU_ACCEL`) donne à QEMU son accélérateur (`-accel`) : `whpx` sous Windows, `kvm` sous
-  Linux. Sans lui, QEMU émule le processeur (TCG), comme avant. Les mesures sous TCG varient du simple au double avec
-  la charge de l'hôte.
+  Linux. Sans lui, QEMU émule le processeur (TCG), comme avant. Les mesures varient avec la charge de l'hôte : du
+  simple au double sous TCG ; avec WHPX, le run le plus lent (372 s au lieu de 105) donne la scène à 26,7.
 - **Sous TCG**, le critère est hors de portée : environ une image par seconde. Le code de llvmpipe, compilé à la volée
-  par LLVM, est émulé avec le reste : StretchDIBits et la scène vont 20 à 60 fois moins vite qu'avec WHPX.
-- **Avec WHPX**, la scène simple dépasse 20 images par seconde : 29 à 35 ms par trame, dont 6 ms dans les appels de
-  Direct3D, le reste en attente. Present ajoute 13 à 17 ms à la scène, autant qu'une trame vide entière (12 à 16 ms,
-  Clear et Present) ; le StretchDIBits de 800×600 en coûte 4,5 à 13 seul. Le reste n'est pas encore mesuré à part : la
+  par LLVM, est émulé avec le reste : StretchDIBits va 9 à 40 fois moins vite qu'avec WHPX, la scène 20 à 70 fois.
+- **Avec WHPX**, la scène simple dépasse 20 images par seconde : 29 à 38 ms par trame, dont 6 à 8 ms dans les appels
+  de Direct3D, le reste en attente. Present ajoute 13 à 25 ms à la scène, autant ou plus qu'une trame vide entière (12
+  à 17 ms, Clear et Present) ; le StretchDIBits de 800×600 en coûte 4,5 à 13 seul. Le reste n'est pas encore mesuré à part : la
   fin de trame de llvmpipe, la copie de son tampon arrondi à ses tuiles.
 - **Ce qui limite** :
   - Mino est monoprocesseur (le SMP est au M10) : les threads de rastérisation de llvmpipe et celui de wined3d
@@ -260,15 +261,23 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
 - NtGdiExtEscape (0x108e) n'avait pas de handler : `opengl32` demande QUERYESCSUPPORT pour OPENGL_GETINFO et, sans
   réponse, prend son rendu logiciel. Fait à l'étape 2 (ci-dessus).
 - Un crochet de type 4 (WH_CALLWNDPROC) est posé par la pile sans être encore appelé par win32k.
-- **Sous TCG, le compte de ticks retarde** quand le système calcule. Pendant les mesures de `d3d9-fps`, GetTickCount
-  avance de 64 à 65 % de ce qu'avance le compteur de performance (2 730 ms contre 4 191, 5 280 contre 8 173). Avec WHPX,
-  les deux sont d'accord. C'est le compteur de performance (le TSC) qui suit l'heure de l'hôte : chaque ligne de la
+- **Le compte de ticks retarde** quand le système calcule, selon l'hôte. Pendant les mesures de `d3d9-fps`, dans la
+  plupart des runs sous TCG, GetTickCount avance de 64 à 65 % de ce qu'avance le compteur de performance (2 730 ms
+  contre 4 191, 5 280 contre 8 173) ; dans le dernier, les deux sont d'accord à 1 % près (4 030 contre 4 073). Avec
+  WHPX, ils sont d'accord, sauf dans le run où l'hôte était chargé : 81 % (1 140 ms contre 1 404, 3 650 contre
+  4 499). C'est le compteur de performance (le TSC) qui suit l'heure de l'hôte : chaque ligne de la
   sonde horodatée par l'hôte (une aide temporaire, jamais commitée), il passe de 10,30 à 11,60 s d'hôte entre deux
   lignes, pour 10 334 à 11 601 ms du compteur, à 0,5 % près. Le temps d'interruption (`hal::timer::tick`) avance
   d'un intervalle par interruption de l'horloge ; il en manque donc environ un tiers, des interruptions de l'APIC
   perdues ou fusionnées. GetTickCount, le temps système et les attentes à échéance (Sleep, minuteries) en
   dépendent. **À diagnostiquer** : où se perdent ces interruptions (l'hôte, ou le système qui les masque trop
   longtemps), et si le temps d'interruption doit suivre le TSC.
+- **Une boucle d'attente qui lit le compteur de performance à chaque tour** divise le débit par cinq avec WHPX. La
+  première échéance de `wait_frame` appelait QueryPerformanceCounter (un appel système) à chaque tour, avec GetData,
+  la file de messages et Sleep(0) : la scène à 5,7 images par seconde, les trames vides à 12,8. Avec GetTickCount, lu
+  dans la mémoire partagée : 26,7 et 59, dans les mêmes conditions. Les jeux attendent souvent leur trame ainsi.
+  **À mesurer** : le coût de NtQueryPerformanceCounter, et ce que Sleep(0) laisse aux threads de wined3d et de
+  llvmpipe.
 
 ## Le scénario
 
