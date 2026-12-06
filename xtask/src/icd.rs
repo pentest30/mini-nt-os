@@ -108,6 +108,16 @@ pub const PATCHES: &[Patch] = &[
         to: "if host_machine.system() != 'windows' and cc.has_function('dladdr', dependencies : dep_dl)",
         count: 1,
     },
+    // Mesa checks Mako's version with `distutils`, which Python no longer
+    // has from 3.12: the check failed with any Mako ("Python (3.x) mako
+    // module >= 0.8.0 required"). The same check, without it.
+    Patch {
+        file: "meson.build",
+        from: "from distutils.version import StrictVersion\nimport mako\n\
+               assert StrictVersion(mako.__version__) > StrictVersion(\"0.8.0\")",
+        to: "import mako\nassert tuple(int(part) for part in mako.__version__.split(\".\")[:2]) > (0, 8)",
+        count: 1,
+    },
     // Meson stops on the path of a `dumpbin` it did not find (MSVC's).
     Patch {
         file: "meson.build",
