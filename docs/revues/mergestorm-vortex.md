@@ -42,9 +42,10 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [176](https://github.com/pentest30/mini-nt-os/pull/176) | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | [177](https://github.com/pentest30/mini-nt-os/pull/177) | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
 | [206](https://github.com/pentest30/mini-nt-os/pull/206) | 2 | 0 | 0 | 0 | 0 | 2 | 0 |
-| **Total** | **103** | **57** | **11** | **4** | **4** | **27** | **6** |
+| [221](https://github.com/pentest30/mini-nt-os/pull/221) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| **Total** | **104** | **57** | **12** | **4** | **4** | **27** | **6** |
 
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178 et 206 ; sur les PR
+Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206 et 221 ; sur les PR
 173, 175 et 178, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
 `f623515` et `dd65dcd` ne sont pas encore dans sa section.
 
@@ -424,5 +425,16 @@ puis répétée à `1f21eb5` (l'évaluation, poussée avant la réponse dans le 
 |---|---|---|---|---|
 | `tests/native/minoinit.c:561` | CreateDirectoryW rend aussi ERROR_ALREADY_EXISTS quand un fichier occupe le chemin ; `make_named_directory` l'accepte comme un répertoire, et `minoinit` redémarre avec un `%ProgramFiles%` inutilisable : vérifier que ce qui existe est un répertoire. | Sans suite | Le fait est vrai, mais c'est ce que fait ReactOS : InitializeProgramFilesDir de `syssetup` (`dll/win32/syssetup/install.c`) n'échoue sur CreateDirectoryW que si `GetLastError() != ERROR_ALREADY_EXISTS`, sans regarder ce qui existe. Aucun chemin de Mino n'y mène non plus : `minoinit` ne tourne qu'au premier démarrage, sur un disque construit par `xtask` (`tools/mkfat`) où rien ne s'appelle `Program Files` ; et si un fichier y était, le scénario `program-files` le dirait (`progdir1` : « FAIL … is not a directory »). | Aucune ; réponse dans le fil. |
 | idem (sur `1f21eb5`, hors des lignes changées) | La même. | Sans suite | Redite. | Aucune. |
+
+Aucun défaut manqué vérifié.
+
+## PR 221 : l'ICD Mesa sur le disque d'un scénario, le triangle de Direct3D 9
+
+Commit relu par Vortex : `f1f3d0b` (avec `9f8fa79`). Évalué le 2026-12-06. Une remarque ; Codex n'en avait pas
+encore posté.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `tests/native/d3d1.c:194` | La sonde jette le HRESULT d'`IDirect3DQuery9_Issue` : s'il échoue, GetData rend S_FALSE jusqu'au bout des 120 s, et la sonde dit « the frame is presented: 1, after 120000 ms » au lieu de l'appel qui a échoué ; vérifier le résultat et finir sur « FAIL Issue ». | Partiellement fondé | Le résultat est bien jeté. L'effet décrit est faux : le `d3d9` épinglé ne fait pas attendre une requête jamais émise. wined3d rend `WINED3DERR_INVALIDCALL` pour une requête dans l'état `QUERY_CREATED` (`wined3d_query_get_data`, `dll/directx/wine/wined3d/query.c`), et `d3d9_query_GetData` (`dll/directx/wine/d3d9/query.c`) change ce `D3DERR_INVALIDCALL` en S_OK. Un Issue raté passerait donc tout de suite pour une trame présentée ; seuls les pixels de la capture le verraient. La correction proposée est la bonne. | `ec85ec1` : la sonde imprime le résultat (« Issue(END) ») et finit sur « FAIL Issue » ; le scénario attend « Issue(END): 0 ». |
 
 Aucun défaut manqué vérifié.
