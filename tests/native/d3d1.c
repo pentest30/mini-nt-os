@@ -180,6 +180,25 @@ DWORD WINAPI GuiStartup(void)
     hr = IDirect3DDevice9_Present(device, 0, 0, 0, 0);
     DbgPrint(TAG "Present: %lx\n", (DWORD)hr);
     if (FAILED(hr)) finish("FAIL Present");
+
+    /* wined3d renders in a thread of its own (its command stream): the calls
+       above only queue their work. An event query issued after Present
+       signals once that thread went past it, the frame on the screen (the
+       ICD's SwapBuffers blits it to the window by StretchDIBits). */
+    {
+        IDirect3DQuery9 *query = 0;
+        DWORD start = GetTickCount();
+        hr = IDirect3DDevice9_CreateQuery(device, D3DQUERYTYPE_EVENT, &query);
+        DbgPrint(TAG "CreateQuery(EVENT): %lx\n", (DWORD)hr);
+        if (FAILED(hr) || !query) finish("FAIL CreateQuery");
+        IDirect3DQuery9_Issue(query, D3DISSUE_END);
+        while ((hr = IDirect3DQuery9_GetData(query, 0, 0, D3DGETDATA_FLUSH)) == S_FALSE &&
+               GetTickCount() - start < 120000)
+            pump(10);
+        DbgPrint(TAG "the frame is presented: %lx, after %lu ms\n", (DWORD)hr, GetTickCount() - start);
+        if (hr != S_OK) finish("FAIL the frame is not presented");
+        IDirect3DQuery9_Release(query);
+    }
     finish("PASS");
     return 0;
 }

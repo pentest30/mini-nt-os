@@ -4,7 +4,9 @@
 //! SHA-256), unpacks them in `third_party/mesa-icd/` (not in Git), patches
 //! Mesa ([`PATCHES`]), builds LLVM's libraries, then Mesa, and refuses a
 //! `mesaicd.dll` that the pinned loader would not load ([`check`]). The
-//! checked DLL is stamped with its SHA-256 ([`dll`]).
+//! checked DLL is stamped with its SHA-256, and a scenario with
+//! `requires = icd` puts it and its licence notices on its system disk
+//! while the stamp still matches ([`disk_files`]).
 //!
 //! The build needs, beside `curl` and `xz`: a MinGW-w64 i686 GCC whose
 //! `__thread` is emulated (`__emutls_get_address`, GCC 14 and older as
@@ -151,10 +153,40 @@ pub fn dir(ws: &Workspace) -> PathBuf {
     ws.root.join("third_party").join("mesa-icd")
 }
 
-/// The ICD, once `icd-build` checked it; `None` before.
-#[expect(dead_code, reason = "the disk of the d3d9-spike scenario takes it next (ADR-025, spike step 3)")]
-pub fn dll(ws: &Workspace) -> Option<PathBuf> {
-    let path = dir(ws).join("mesaicd.dll");
+/// Where the ICD goes on the system disk: the `Dll` of `OpenGLDrivers\Mesa`
+/// (`tools/mkhive/mino.inf`), which `opengl32` loads from `system32`.
+const DLL_ON_DISK: &str = "WINDOWS/SYSTEM32/MESAICD.DLL";
+
+/// Where its licence notices go on the system disk (ADR-025: they go with
+/// it), under the names `copy_licences` gives them.
+const LICENCES_ON_DISK: &str = "WINDOWS/LICENCES";
+
+/// The licence notices of `third_party/mesa-icd/licences/`.
+const LICENCES: [&str; 3] = ["MESA.TXT", "LLVM.TXT", "ZLIB.TXT"];
+
+/// The ICD and its licence notices for the system disk, as (host file,
+/// path on the disk): `None` until `icd-build` built and checked the DLL,
+/// or when a notice is missing (the DLL does not go without them).
+pub fn disk_files(ws: &Workspace) -> Option<Vec<(PathBuf, String)>> {
+    disk_files_in(&dir(ws))
+}
+
+fn disk_files_in(dir: &Path) -> Option<Vec<(PathBuf, String)>> {
+    let mut files = vec![(checked_dll(dir)?, DLL_ON_DISK.to_string())];
+    for name in LICENCES {
+        let path = dir.join("licences").join(name);
+        if !path.is_file() {
+            return None;
+        }
+        files.push((path, format!("{LICENCES_ON_DISK}/{name}")));
+    }
+    Some(files)
+}
+
+/// The ICD of `dir`, once `icd-build` checked it: its bytes still have the
+/// SHA-256 it stamped after the checks; `None` before, or if it changed.
+fn checked_dll(dir: &Path) -> Option<PathBuf> {
+    let path = dir.join("mesaicd.dll");
     let stamped = fs::read_to_string(stamp(&path)).ok()?;
     let bytes = fs::read(&path).ok()?;
     (crate::userland::digest(&bytes) == stamped.trim()).then_some(path)
@@ -816,6 +848,43 @@ fn output(command: &mut Command) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The DLL goes to the disk only as `icd-build` checked it, and only with
+    /// its three licence notices.
+    #[test]
+    fn the_checked_dll_goes_to_the_disk_with_its_licences() {
+        let root = std::env::temp_dir().join(format!("mino-icd-disk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("licences")).unwrap();
+        assert!(disk_files_in(&root).is_none(), "not built");
+        let dll = root.join("mesaicd.dll");
+        fs::write(&dll, b"MZ the ICD").unwrap();
+        assert!(disk_files_in(&root).is_none(), "built, not checked: no stamp");
+        fs::write(stamp(&dll), format!("{}\n", crate::userland::digest(b"MZ the ICD"))).unwrap();
+        for name in LICENCES {
+            fs::write(root.join("licences").join(name), name).unwrap();
+        }
+        let files = disk_files_in(&root).expect("checked, with its licences");
+        let on_disk: Vec<&str> = files.iter().map(|(_, fat)| fat.as_str()).collect();
+        assert_eq!(
+            on_disk,
+            [
+                "WINDOWS/SYSTEM32/MESAICD.DLL",
+                "WINDOWS/LICENCES/MESA.TXT",
+                "WINDOWS/LICENCES/LLVM.TXT",
+                "WINDOWS/LICENCES/ZLIB.TXT"
+            ]
+        );
+        assert_eq!(files[0].0, dll);
+        assert_eq!(fs::read_to_string(&files[2].0).unwrap(), "LLVM.TXT");
+
+        fs::remove_file(root.join("licences").join("ZLIB.TXT")).unwrap();
+        assert!(disk_files_in(&root).is_none(), "a licence missing");
+        fs::write(root.join("licences").join("ZLIB.TXT"), "zlib").unwrap();
+        fs::write(&dll, b"MZ the ICD, changed after the checks").unwrap();
+        assert!(disk_files_in(&root).is_none(), "the bytes are no longer those checked");
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn a_patch_applies_only_where_expected() {
