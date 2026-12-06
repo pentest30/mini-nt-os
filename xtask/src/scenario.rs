@@ -34,7 +34,13 @@
 //!     `tests/native/`, compiled with MinGW or clang (`xtask/src/native.rs`);
 //!   - `rostests`: the ramdisk gets the ReactOS apitests (`NTAPITST.EXE`,
 //!     `K32APITST.EXE` and their runners, `xtask/src/rostests.rs`), built
-//!     from the tree that `cargo xtask rostests-fetch` clones.
+//!     from the tree that `cargo xtask rostests-fetch` clones;
+//!   - `icd`: the Mesa ICD of Direct3D (ADR-025), `mesaicd.dll` as
+//!     `cargo xtask icd-build` built and checked it, with its licence
+//!     notices (`xtask/src/icd.rs`). At 50 MiB, it does not fit the ramdisk,
+//!     which the loader takes at 64 MiB at most: the scenario gets a system
+//!     disk `C:` of its own, the ramdisk's files and the ICD's (with
+//!     `requires = userland`; no other `disk`, no `app`).
 //! - `apitests-floor = N` (with `requires = rostests`, and only then): at
 //!   least N apitests must pass, the count of the last measurement; the
 //!   share of passing tests is also compared to the M5 threshold, and only
@@ -116,6 +122,8 @@ pub struct Scenario {
     pub requires_native: bool,
     /// Les apitests de ReactOS (rostests-build) au disque de démarrage.
     pub requires_rostests: bool,
+    /// The Mesa ICD (`requires = icd`) on a system disk `C:` of its own.
+    pub requires_icd: bool,
     /// Les apitests qui doivent passer au moins (`apitests-floor`) : ceux
     /// qui passaient à la dernière mesure.
     pub apitests_floor: Option<u32>,
@@ -307,6 +315,7 @@ impl Scenario {
             requires_userland: false,
             requires_native: false,
             requires_rostests: false,
+            requires_icd: false,
             apitests_floor: None,
             system_disk: false,
             ntfs_disk: false,
@@ -437,6 +446,10 @@ impl Scenario {
                             "userland" => sc.requires_userland = true,
                             "native" => sc.requires_native = true,
                             "rostests" => sc.requires_rostests = true,
+                            "icd" => {
+                                sc.requires_icd = true;
+                                sc.system_disk = true;
+                            }
                             _ => return Err(format!("{}: unknown requirement `{requirement}`", at())),
                         }
                     }
@@ -477,6 +490,14 @@ impl Scenario {
         }
         if sc.shell && !sc.requires_userland {
             return Err(format!("{name}/{SCENARIO_FILE}: `shell` needs `requires = userland`"));
+        }
+        if sc.requires_icd && !sc.requires_userland {
+            return Err(format!("{name}/{SCENARIO_FILE}: `requires = icd` needs `requires = userland`"));
+        }
+        if sc.requires_icd && (sc.app.is_some() || sc.gpt_disk || sc.target_disk || sc.ntfs_disk) {
+            return Err(format!(
+                "{name}/{SCENARIO_FILE}: `requires = icd` brings its own system disk: no `app`, no other `disk`"
+            ));
         }
         if sc.requires_rostests != sc.apitests_floor.is_some() {
             return Err(format!("{name}/{SCENARIO_FILE}: `requires = rostests` goes with `apitests-floor`"));
@@ -663,6 +684,15 @@ requires = userland
         let app = Scenario::parse("x", "expect = a\napp = keepass").unwrap();
         assert!(app.app.as_deref() == Some("keepass") && app.system_disk, "an application installs on C:");
         assert_eq!(sc.app, None);
+        let icd = Scenario::parse("x", "expect = a\nrequires = userland, native, icd").unwrap();
+        assert!(icd.requires_icd && icd.system_disk, "the ICD does not fit the ramdisk: a C: of its own");
+        assert!(!sc.requires_icd && !sc.system_disk);
+        assert!(Scenario::parse("x", "expect = a\nrequires = icd").is_err(), "an ICD without opengl32");
+        assert!(Scenario::parse("x", "expect = a\nrequires = userland, icd\ndisk = system").is_ok());
+        for other in ["app = keepass", "disk = system-gpt", "disk = installed", "disk = target", "disk = ntfs-data"] {
+            let text = format!("expect = a\nrequires = userland, icd\n{other}");
+            assert!(Scenario::parse("x", &text).is_err(), "`{other}` makes another disk");
+        }
         assert!(Scenario::parse("x", "expect = a\napp = word").is_err(), "not an application of the bench");
     }
 

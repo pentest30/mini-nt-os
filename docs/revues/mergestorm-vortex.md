@@ -48,6 +48,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 215, 216 et
 218 ; sur les PR 173, 175, 178 et 215, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
+| [221](https://github.com/pentest30/mini-nt-os/pull/221) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| **Total** | **104** | **57** | **12** | **4** | **4** | **27** | **6** |
+
+Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206 et 221 ; sur les PR
+173, 175 et 178, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
 `f623515` et `dd65dcd` ne sont pas encore dans sa section.
 
 Ce qui ressort :
@@ -456,5 +461,13 @@ remarque restée ouverte sur la PR 216.
 | `tests/native/appbench.c:468` | Quand la racine et 63 descendants remplissent `family`, la boucle cesse d'en ajouter sans rien dire, et `terminate_program` laisse les autres. Détecter le dépassement. | Inatteignable | C'est vrai de la fonction, mais aucune famille n'en approche. OpenOffice en a deux processus. Le GIMP interroge ses greffons un à un (le journal redonne le même PID 184 à chacun). La compilation de Dev-C++ (`mingw32-make`, `cmd`, `gcc`, `cc1`, `as`, `ld`) en a moins de dix à la fois. | Aucune. |
 | `tests/native/appbench.c:487` | Un membre qui finit entre l'instantané et `OpenProcess(PROCESS_TERMINATE, …)` peut laisser son PID à un autre processus, que le banc terminerait. Garder et vérifier un handle de chaque membre. | Inatteignable | La course existe entre deux appels du même thread. Pour qu'elle nuise, il faut que l'objet du membre soit détruit dans cette fenêtre (son parent tient en général le handle de CreateProcess) et qu'un autre processus y soit créé. Pendant les pas du banc, seuls les processus du programme en créent : le banc est le shell de la session, `userinit` a fini, et pendant un parcours les journaux des runs ne montrent que des threads du programme et de `rpcss` (lancé avant le banc, il prend des threads pour le COM d'OpenOffice et de SumatraPDF). Un remplaçant aurait donc pour parent un membre de la famille, et le terminer est voulu. | Aucune. |
 | `tests/native/oleclip1.c:233` | Les champs de `factory` sont imprimés même si `CoGetPSClsid` échoue, alors qu'il ne garantit pas de l'avoir écrit : c'est une lecture de pile non initialisée. N'imprimer que si `found` réussit, ou initialiser. | Fondé | Le `CoGetPSClsid` de ReactOS (`dll/win32/combase/combase.c`, que `ole32` réexporte) rend `REGDB_E_IIDNOTREG` sans écrire `*pclsid` quand la clé `Interface\{IID}\ProxyStubClsid32` manque : `get_ps_clsid_from_registry` sort avant `CLSIDFromString`. Ce chemin est celui pour lequel la ligne existe. Le run de mutation de la PR 215 (`ole32` pas enregistré) l'a pris et a imprimé « 80040155: {00000000-0000-0000-0000-000000000000} » : des zéros, restés là par hasard. | `factory` est mis à zéro (`987e51b`). Aucun test ne peut le montrer, puisque les octets non initialisés valaient déjà zéro ; le scénario `ole-clipboard` passe. |
+## PR 221 : l'ICD Mesa sur le disque d'un scénario, le triangle de Direct3D 9
+
+Commit relu par Vortex : `f1f3d0b` (avec `9f8fa79`). Évalué le 2026-12-06. Une remarque ; Codex n'en avait pas
+encore posté. Vortex a relu ensuite `629571c` (le correctif et cette évaluation) : rien à corriger.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `tests/native/d3d1.c:194` | La sonde jette le HRESULT d'`IDirect3DQuery9_Issue` : s'il échoue, GetData rend S_FALSE jusqu'au bout des 120 s, et la sonde dit « the frame is presented: 1, after 120000 ms » au lieu de l'appel qui a échoué ; vérifier le résultat et finir sur « FAIL Issue ». | Partiellement fondé | Le résultat est bien jeté. L'effet décrit est faux : le `d3d9` épinglé ne fait pas attendre une requête jamais émise. wined3d rend `WINED3DERR_INVALIDCALL` pour une requête dans l'état `QUERY_CREATED` (`wined3d_query_get_data`, `dll/directx/wine/wined3d/query.c`), et `d3d9_query_GetData` (`dll/directx/wine/d3d9/query.c`) change ce `D3DERR_INVALIDCALL` en S_OK. Un Issue raté passerait donc tout de suite pour une trame présentée ; seuls les pixels de la capture le verraient. La correction proposée est la bonne. | `ec85ec1` : la sonde imprime le résultat (« Issue(END) ») et finit sur « FAIL Issue » ; le scénario attend « Issue(END): 0 ». |
 
 Aucun défaut manqué vérifié.
