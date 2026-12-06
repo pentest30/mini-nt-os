@@ -1376,6 +1376,13 @@ octets. Sans la correction, il échoue : sept lectures et trois écritures au li
 - La réécriture complète de l'INI pour chaque clé vient du `kernel32` de ReactOS.
 - 15 s reste peu sur un hôte très bridé : sur celui-ci, la fin de Dev-C++ passe encore 9 à 10 s dans les
   services, presque tous de fichiers.
+- Après la fusion de `main` (le soir du 2026-12-06), `app-devcpp` échoue de nouveau sur AMD : trois runs sur
+  trois, le premier avec le QEMU d'une autre session sur l'hôte, les deux autres l'hôte seul et sur secteur. Profilée,
+  la fin du parcours fait le même travail qu'avant la fusion (2 276 écritures, 600 créations) ; l'hôte était plus
+  lent (NtQueryDebugFilterState à 2,16 µs au lieu de 1,24 µs, une écriture à 3,9 ms au lieu de 3,0). Intel passe
+  (10 s). Pour tenir 15 s sur un hôte lent, Io doit écrire l'entrée moins souvent ou garder ses secteurs de
+  répertoire.
+
 ### OleSetClipboard : `ole32` enregistré, le 2026-12-05
 
 **Le constat.** Dans le parcours d'OpenOffice, Ctrl+A puis Ctrl+C dans Writer changent le numéro de séquence du

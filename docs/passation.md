@@ -29,8 +29,13 @@
     - l'entrée est écrite à chaque écriture (vfatfs : au changement d'allocation, au cleanup, au flush) ;
     - pas de cache des secteurs de répertoire ;
     - la réécriture de l'INI par clé est celle de ReactOS.
-  - **Suite** : un cache des secteurs de répertoire, si une autre fin d'application dépasse encore 15 s ; sinon
-    la suite du M7.
+  - **Après la fusion de `main`** (le soir du 2026-12-06) : `app-devcpp` échoue de nouveau sur AMD, trois runs sur
+    trois, dont deux l'hôte seul et sur secteur ; Intel passe. Profilée, la fin du parcours fait le même travail
+    (2 276 écritures, 600 créations), mais l'hôte était plus lent : NtQueryDebugFilterState à 2,16 µs au lieu de
+    1,24 µs, une écriture à 3,9 ms au lieu de 3,0. Rien de la fusion n'y ajoute ; 15 s reste peu sur un hôte lent.
+  - **Suite** : le parcours d'OpenOffice est sur `main` ; le premier critère du M7 attend que les dix scénarios
+    `app-*` passent ensemble. Pour `app-devcpp` sur AMD : écrire l'entrée moins souvent (vfatfs l'écrit au
+    changement d'allocation, au cleanup, au flush) ou garder les secteurs de répertoire dans un cache.
 - **Le triangle de Direct3D 9 par l'ICD Mesa (étape 3 du spike « ICD XP »)** (`claude/d3d9-triangle`, M8,
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-triangle-étape-3-du-spike--icd-xp-) ; ADR-025).
   - **Avant.** L'ICD (50 Mio) ne tenait pas sur le disque RAM (64 Mio au plus pour le chargeur) et aucun scénario ne
