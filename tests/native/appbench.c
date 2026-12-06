@@ -518,6 +518,11 @@ static BOOL CALLBACK find_other_titled(HWND window, LPARAM argument)
     }
     return TRUE;
 }
+/* WM_CLOSE to the program's windows. A close then waits for the process
+   the bench started, and does not terminate the others: one that outlived
+   it would matter if a later start handed its request to it, but
+   OpenOffice's soffice.exe, the only launcher of the ten programs, waits
+   for soffice.bin and ends after it. */
 static BOOL CALLBACK close_window(HWND window, LPARAM pid)
 {
     DWORD owner = 0;
