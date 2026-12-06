@@ -347,6 +347,11 @@ pub const SRVINFO_IMM32: u32 = 0x0004;
 
 /// CI_INITTHREAD (`CLIENTINFO.CI_flags`): `user32` has set the thread up.
 pub const CI_INITTHREAD: u32 = 0x0008;
+/// CI_CURTHPRHOOK (`CLIENTINFO.CI_flags`): the WH_CALLWNDPROC or
+/// WH_CALLWNDPROCRET hook being called got a nonzero `wParam` (a message of
+/// the current thread); `user32` sets it before CallNextHookEx calls the
+/// next one through NtUserMessageCall.
+pub const CI_CURTHPRHOOK: u32 = 0x0010;
 
 /// TIF_SYSTEMTHREAD (`THREADINFO` flags): a system thread of win32k.
 pub const TIF_SYSTEMTHREAD: u32 = 0x0000_0004;
@@ -429,6 +434,13 @@ pub const DLGWINDOWEXTRA: u32 = 30;
 /// ANSI window (IntCreateWindow).
 pub const FNID_IME: u32 = 0x02A9;
 pub const FNID_GHOST: u32 = 0x02AA;
+/// FNID_CALLWNDPROC, FNID_CALLWNDPROCRET: NtUserMessageCall of
+/// CallNextHookEx when the next hook is a WH_CALLWNDPROC or
+/// WH_CALLWNDPROCRET one: the message's fields are the arguments, the
+/// result of a WH_CALLWNDPROCRET message is in `CLIENTINFO.dwHookData`, and
+/// what the hook returns goes to `ResultInfo`.
+pub const FNID_CALLWNDPROC: u32 = 0x02AB;
+pub const FNID_CALLWNDPROCRET: u32 = 0x02AC;
 /// FNID_SENDMESSAGE, FNID_SENDMESSAGEWTOOPTION, FNID_SENDNOTIFYMESSAGE: the
 /// kinds of NtUserMessageCall behind SendMessage, SendMessageTimeout (its
 /// `ResultInfo` a DOSENDMESSAGE) and SendNotifyMessage (read from the pinned
@@ -1979,6 +1991,37 @@ pub struct CbtCreateWndExtra32 {
     pub insert_after: u32,
 }
 
+/// CWPSTRUCT, 32-bit: what a WH_CALLWNDPROC hook gets in `lParam`, the
+/// message sent to a window of its thread, before the window procedure.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CwpStruct32 {
+    pub l_param: u32,
+    pub w_param: u32,
+    pub message: u32,
+    pub hwnd: u32,
+}
+
+/// CWPRETSTRUCT, 32-bit: what a WH_CALLWNDPROCRET hook gets in `lParam`,
+/// the message after the window procedure, with what it returned.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CwpRetStruct32 {
+    pub l_result: u32,
+    pub l_param: u32,
+    pub w_param: u32,
+    pub message: u32,
+    pub hwnd: u32,
+}
+
+/// The room after the CWPSTRUCT of `CWP_Struct`, or the CWPRETSTRUCT of
+/// `CWPR_Struct` (`PBYTE Extra[4]`, ReactOS's `callback.h`): the arguments
+/// of a WH_CALLWNDPROC or WH_CALLWNDPROCRET call are HookProcArguments32,
+/// the structure, these bytes, then `l_param_size` more. The copy of what
+/// the message's `lParam` points to starts there; `user32` points the
+/// structure's `lParam` at it when `l_param_size` is not 0.
+pub const CWP_EXTRA_SIZE: usize = 16;
+
 /// HC_ACTION: the code of a hook call about a message or an event.
 pub const HC_ACTION: i32 = 0;
 
@@ -2208,6 +2251,12 @@ const _: () = {
     assert!(offset_of!(CbtCreateWnd32, insert_after) == 4);
     assert!(offset_of!(CbtCreateWndExtra32, insert_after) == 0x30);
     assert!(size_of::<CbtCreateWndExtra32>() == 0x34);
+    assert!(offset_of!(CwpStruct32, message) == 8);
+    assert!(offset_of!(CwpStruct32, hwnd) == 12);
+    assert!(size_of::<CwpStruct32>() == 16);
+    assert!(offset_of!(CwpRetStruct32, l_param) == 4);
+    assert!(offset_of!(CwpRetStruct32, hwnd) == 16);
+    assert!(size_of::<CwpRetStruct32>() == 20);
     assert!(offset_of!(ClientThreadInfo32, time_last_read) == 0x0C);
     assert!(size_of::<ClientThreadInfo32>() == 0x14);
     assert!(size_of::<UserHandleEntry32>() == 12);
@@ -2250,6 +2299,7 @@ const _: () = {
     assert!(offset_of!(ClientInfo32, desk_info) == 0x18);
     assert!(offset_of!(ClientInfo32, callback_wnd) == 0x28);
     assert!(offset_of!(ClientInfo32, client_thread_info) == 0x3C);
+    assert!(offset_of!(ClientInfo32, hook_data) == 0x40);
     assert!(offset_of!(ClientInfo32, hkl) == 0x64);
     assert!(offset_of!(ClientInfo32, code_page) == 0x68);
     assert!(offset_of!(ClientInfo32, msg_dbcs_cb) == 0x6C);
@@ -2868,6 +2918,8 @@ macro_rules! as_bytes {
 
 as_bytes!(
     CallProcData32,
+    CwpStruct32,
+    CwpRetStruct32,
     NonClientMetricsW32,
     Msg32,
     UserHandleEntry32,

@@ -60,21 +60,21 @@ use abi::peb32::Peb32;
 use abi::process_parameters::RtlUserProcessParameters32;
 use abi::teb32::Teb32;
 use abi::user::{
-    CallbackWnd32, CbtCreateWndExtra32, ClientInfo32, Cls32, CreateStructW32, DeskInfoHead32, LargeUnicodeString32,
-    MinMaxInfo32, Msg32, Rect32, StyleStruct32, WindowProcArguments32, Wnd32, CPD_A2U, CPD_CLASS, CPD_U2A, CPD_WINDOW,
-    CSF_ANSIPROC, CSF_SERVERSIDEPROC, CSF_SYSTEMCLASS, CS_DBLCLKS, CW_USEDEFAULT, DLGWINDOWEXTRA, FNID_BUTTON,
-    FNID_DESKTOP, FNID_DESTROY, FNID_DIALOG, FNID_EDIT, FNID_FIRST, FNID_GHOST, FNID_IME, FNID_MENU, FNID_MESSAGEWND,
-    FNID_SWITCH, GWLP_HINSTANCE, GWLP_HWNDPARENT, GWLP_ID, GWLP_USERDATA, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE,
-    HRGN_WINDOW, HWND_BOTTOM, HWND_MESSAGE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SIZE_MAXIMIZED, SIZE_MINIMIZED,
-    SIZE_RESTORED, STARTF_USEPOSITION, STARTF_USESIZE, SW_SHOW, SW_SHOWMINIMIZED, TYPE_WINDOW, WC_DESKTOP,
-    WINVER_WIN2K, WINVER_WIN31, WINVER_WINNT4, WM_CREATE, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOVE, WM_NCCALCSIZE,
-    WM_NCCREATE, WM_NCPAINT, WM_PAINT, WM_PARENTNOTIFY, WM_SIZE, WM_STYLECHANGED, WM_STYLECHANGING, WM_SYSTIMER,
-    WM_TIMER, WNDS2_WIN31COMPAT, WNDS2_WIN40COMPAT, WNDS2_WIN50COMPAT, WNDS2_WMCREATEMSGPROCESSED, WNDS2_WMPAINTSENT,
-    WNDS_ANSICREATOR, WNDS_ANSIWINDOWPROC, WNDS_DIALOGWINDOW, WNDS_ERASEBACKGROUND, WNDS_HASMENU,
-    WNDS_MAXIMIZESTOMONITOR, WNDS_PAINTNOTPROCESSED, WNDS_SENDERASEBACKGROUND, WNDS_SENDSIZEMOVEMSGS,
-    WNDS_SERVERSIDEWINDOWPROC, WND_UNICODE, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME,
-    WS_EX_DLGMODALFRAME, WS_EX_NOPARENTNOTIFY, WS_EX_SETANSICREATOR, WS_EX_STATICEDGE, WS_EX_TOPMOST, WS_EX_WINDOWEDGE,
-    WS_MAXIMIZE, WS_MINIMIZE, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
+    CallbackWnd32, CbtCreateWndExtra32, ClientInfo32, Cls32, CreateStructW32, CwpRetStruct32, CwpStruct32,
+    DeskInfoHead32, LargeUnicodeString32, MinMaxInfo32, Msg32, Rect32, StyleStruct32, WindowProcArguments32, Wnd32,
+    CPD_A2U, CPD_CLASS, CPD_U2A, CPD_WINDOW, CSF_ANSIPROC, CSF_SERVERSIDEPROC, CSF_SYSTEMCLASS, CS_DBLCLKS,
+    CW_USEDEFAULT, DLGWINDOWEXTRA, FNID_BUTTON, FNID_DESKTOP, FNID_DESTROY, FNID_DIALOG, FNID_EDIT, FNID_FIRST,
+    FNID_GHOST, FNID_IME, FNID_MENU, FNID_MESSAGEWND, FNID_SWITCH, GWLP_HINSTANCE, GWLP_HWNDPARENT, GWLP_ID,
+    GWLP_USERDATA, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HRGN_WINDOW, HWND_BOTTOM, HWND_MESSAGE, HWND_NOTOPMOST,
+    HWND_TOP, HWND_TOPMOST, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED, STARTF_USEPOSITION, STARTF_USESIZE, SW_SHOW,
+    SW_SHOWMINIMIZED, TYPE_WINDOW, WC_DESKTOP, WINVER_WIN2K, WINVER_WIN31, WINVER_WINNT4, WM_CREATE, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_MOVE, WM_NCCALCSIZE, WM_NCCREATE, WM_NCPAINT, WM_PAINT, WM_PARENTNOTIFY, WM_SIZE,
+    WM_STYLECHANGED, WM_STYLECHANGING, WM_SYSTIMER, WM_TIMER, WNDS2_WIN31COMPAT, WNDS2_WIN40COMPAT, WNDS2_WIN50COMPAT,
+    WNDS2_WMCREATEMSGPROCESSED, WNDS2_WMPAINTSENT, WNDS_ANSICREATOR, WNDS_ANSIWINDOWPROC, WNDS_DIALOGWINDOW,
+    WNDS_ERASEBACKGROUND, WNDS_HASMENU, WNDS_MAXIMIZESTOMONITOR, WNDS_PAINTNOTPROCESSED, WNDS_SENDERASEBACKGROUND,
+    WNDS_SENDSIZEMOVEMSGS, WNDS_SERVERSIDEWINDOWPROC, WND_UNICODE, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_DLGFRAME, WS_EX_DLGMODALFRAME, WS_EX_NOPARENTNOTIFY, WS_EX_SETANSICREATOR, WS_EX_STATICEDGE,
+    WS_EX_TOPMOST, WS_EX_WINDOWEDGE, WS_MAXIMIZE, WS_MINIMIZE, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
 };
 use abi::winerror::{
     ERROR_CANNOT_FIND_WND_CLASS, ERROR_INVALID_MENU_HANDLE, ERROR_INVALID_WINDOW_HANDLE, ERROR_NOT_ENOUGH_MEMORY,
@@ -1465,7 +1465,7 @@ pub fn dispatch_message(message: &Msg32) -> Result<u32, NtStatus> {
     if paint {
         update(&window, |state| state.state |= WNDS_PAINTNOTPROCESSED);
     }
-    let result = send_message(&window, message.message, message.w_param, LParam::Value(message.l_param))?;
+    let result = call_window(&window, message.message, message.w_param, LParam::Value(message.l_param), false)?;
     if paint && get(window.handle).is_some() && window.state().state & WNDS_PAINTNOTPROCESSED != 0 {
         update(&window, |state| state.state2 &= !WNDS2_WMPAINTSENT);
         crate::paint::paint_window(&window);
@@ -1473,8 +1473,6 @@ pub fn dispatch_message(message: &Msg32) -> Result<u32, NtStatus> {
     Ok(result)
 }
 
-/// co_IntSendMessage : `message` à la procédure de `window` ; rend ce
-/// qu'elle rend. Une procédure dans win32k (DesktopWindowProc) est appelée
 /// Le bit des messages internes de win32k (`Msg & 0x80000000`).
 const INTERNAL_MESSAGE: u32 = 0x8000_0000;
 
@@ -1491,15 +1489,24 @@ fn internal_message(window: &Arc<Window>, message: u32, wparam: u32) -> u32 {
     }
 }
 
+/// co_IntSendMessage : `message` à la procédure de `window` ; rend ce
+/// qu'elle rend. Une procédure dans win32k (DesktopWindowProc) est appelée
 /// directement ; une procédure du client l'est par un rappel, le
 /// `CLIENTINFO` du thread désignant la fenêtre. La fenêtre d'un autre thread
 /// reçoit le message par sa file ([`crate::sent::send`]), le thread courant
 /// attendant la réponse.
 ///
+/// Dans le thread de la fenêtre, les crochets WH_CALLWNDPROC voient le
+/// message avant sa procédure, ceux de WH_CALLWNDPROCRET après elle, avec ce
+/// qu'elle a rendu ([`WndProcHooks`]) ; comme dans ReactOS, ceux de
+/// WH_CALLWNDPROCRET ne voient pas un message traité par une procédure de
+/// win32k. Le message d'un autre thread les rencontre dans le thread de la
+/// fenêtre, qui le traite (`crate::sent::dispatch_one`).
+///
 /// Un tampon du noyau voyage vers un autre thread par sa copie
 /// ([`crate::sent::send_buffer`]). Un message interne de win32k
 /// (`WM_ASYNC_*`, le bit haut) n'a pas de procédure : dans le thread de la
-/// fenêtre, win32k le traite lui-même ([`internal_message`]).
+/// fenêtre, win32k le traite lui-même ([`internal_message`]), sans crochets.
 ///
 /// # Errors
 /// Celles du rappel ; un envoi à un autre thread sans réponse
@@ -1508,6 +1515,21 @@ fn internal_message(window: &Arc<Window>, message: u32, wparam: u32) -> u32 {
 /// # IRQL
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir.
 pub fn send_message(window: &Arc<Window>, message: u32, wparam: u32, lparam: LParam<'_>) -> Result<u32, NtStatus> {
+    call_window(window, message, wparam, lparam, true)
+}
+
+/// [`send_message`], avec les crochets WH_CALLWNDPROC et WH_CALLWNDPROCRET
+/// si `hooked` (IntDispatchMessage ne les appelle pas).
+///
+/// # IRQL
+/// Comme [`send_message`].
+fn call_window(
+    window: &Arc<Window>,
+    message: u32,
+    wparam: u32,
+    lparam: LParam<'_>,
+    hooked: bool,
+) -> Result<u32, NtStatus> {
     let mut lparam = lparam;
     let value = match &lparam {
         LParam::Value(value) => *value,
@@ -1516,6 +1538,17 @@ pub fn send_message(window: &Arc<Window>, message: u32, wparam: u32, lparam: LPa
     let internal = message & INTERNAL_MESSAGE != 0;
     if internal && crate::convert_current_thread().is_ok_and(|thread| thread.server == window.pti) {
         return Ok(internal_message(window, message, wparam));
+    }
+    let hooks = if hooked && !internal { WndProcHooks::new(window, message, &lparam) } else { None };
+    if let Some(hooks) = &hooks {
+        hooks.call(window, message, wparam, &lparam, None);
+        // Un crochet qui a détruit la fenêtre arrête le message : ni la
+        // procédure (après WM_NCDESTROY, son `WND` rendu au tas du bureau)
+        // ni WH_CALLWNDPROCRET ne le voient. Wine fait de même ; ReactOS
+        // appelle la procédure de la fenêtre détruite.
+        if !window.is_alive() {
+            return Ok(0);
+        }
     }
     if !internal {
         if let Some(result) = server_window_proc(window, message, wparam, &mut lparam) {
@@ -1545,14 +1578,129 @@ pub fn send_message(window: &Arc<Window>, message: u32, wparam: u32, lparam: LPa
         ..WindowProcArguments32::default()
     };
     let previous = set_callback_window(window);
-    let result = match lparam {
+    let result = match &mut lparam {
         LParam::Value(_) => crate::callback::window_proc(arguments, None, false),
-        LParam::Buffer { bytes, write_back } => crate::callback::window_proc(arguments, Some(bytes), write_back),
+        LParam::Buffer { bytes, write_back } => {
+            crate::callback::window_proc(arguments, Some(&mut bytes[..]), *write_back)
+        }
     };
     if let Some(previous) = previous {
         restore_callback_window(previous);
     }
+    if let (Some(hooks), Ok(result)) = (&hooks, &result) {
+        hooks.call(window, message, wparam, &lparam, Some(*result));
+    }
     result
+}
+
+/// IntCallWndProc et IntCallWndProcRet : ce que les crochets WH_CALLWNDPROC
+/// et WH_CALLWNDPROCRET voient d'un message envoyé à une fenêtre du thread
+/// courant. Un `lParam` qui est une valeur leur va tel quel : un nombre, ou
+/// un pointeur de l'appelant, de ce processus (ReactOS en passe une copie) ;
+/// un tampon du noyau, par sa copie, que `user32` leur fait désigner. Pour
+/// WM_NCCREATE et WM_CREATE, un CREATESTRUCTW dont les noms sont copiés dans
+/// le tas du bureau ([`hook_create_struct`]), rendus à la fin du message ;
+/// sans lui, les crochets ne sont pas appelés, comme dans ReactOS. Pas
+/// encore : les noms en ANSI d'une fenêtre créée en ANSI
+/// (`WNDS_ANSICREATOR`), ni les pointeurs dans une structure (le `lppos` de
+/// NCCALCSIZE_PARAMS).
+struct WndProcHooks {
+    thread: Arc<crate::gui::ThreadInfo>,
+    /// WM_NCCREATE et WM_CREATE : leur CREATESTRUCTW, et les blocs de ses
+    /// noms.
+    create: Option<(CreateStructW32, HeapBlocks)>,
+}
+
+impl WndProcHooks {
+    /// `None` sans crochet de ces types, ou hors du thread de `window` (un
+    /// thread qui n'est pas un thread GUI ne le devient pas ici : le thread
+    /// d'entrée brute envoie à la fenêtre du bureau).
+    fn new(window: &Window, message: u32, lparam: &LParam<'_>) -> Option<Self> {
+        if !crate::hook::is_set(abi::user::wh::CALLWNDPROC) && !crate::hook::is_set(abi::user::wh::CALLWNDPROCRET) {
+            return None;
+        }
+        let current = ps::ethread::current_thread()?.win32_thread()?;
+        let thread = Some(crate::gui::thread_info(current)).filter(|thread| thread.server == window.pti)?;
+        let create = match lparam {
+            LParam::Buffer { bytes, .. } if is_create_message(message) => hook_create_struct(window, bytes),
+            _ => None,
+        };
+        Some(Self { thread, create })
+    }
+
+    /// Les crochets WH_CALLWNDPROC avant la procédure (`result` : `None`),
+    /// ceux de WH_CALLWNDPROCRET après elle, avec ce qu'elle a rendu.
+    fn call(&self, window: &Window, message: u32, wparam: u32, lparam: &LParam<'_>, result: Option<u32>) {
+        let (l_param, data): (u32, &[u8]) = match (&self.create, lparam) {
+            (Some((create, _)), _) => (0, create.as_bytes()),
+            (None, LParam::Buffer { .. }) if is_create_message(message) => return,
+            (None, LParam::Value(value)) => (*value, &[]),
+            (None, LParam::Buffer { bytes, .. }) => (0, &bytes[..]),
+        };
+        let (hwnd, w_param) = (window.handle, wparam);
+        match result {
+            None => crate::hook::call_wnd_proc(&self.thread, CwpStruct32 { l_param, w_param, message, hwnd }, data),
+            Some(l_result) => {
+                let cwpr = CwpRetStruct32 { l_result, l_param, w_param, message, hwnd };
+                crate::hook::call_wnd_proc_ret(&self.thread, cwpr, data);
+            }
+        }
+    }
+}
+
+/// WM_NCCREATE et WM_CREATE, dont le `lParam` est un CREATESTRUCT.
+const fn is_create_message(message: u32) -> bool {
+    matches!(message, WM_NCCREATE | WM_CREATE)
+}
+
+/// Des blocs du tas d'un bureau (position, taille), rendus quand ils
+/// partent.
+struct HeapBlocks {
+    heap: Arc<DesktopHeap>,
+    blocks: Vec<(u32, u32)>,
+}
+
+impl HeapBlocks {
+    /// `units` et leur NUL dans un bloc neuf ; rend sa position.
+    fn string(&mut self, units: &[u16]) -> Option<u32> {
+        let bytes: Vec<u8> = units.iter().chain(&[0]).flat_map(|unit| unit.to_le_bytes()).collect();
+        let size = bytes.len() as u32;
+        let at = self.heap.alloc(size).ok()?;
+        self.blocks.push((at, size));
+        self.heap.section.write_kernel(u64::from(at), &bytes).ok()?;
+        Some(at)
+    }
+}
+
+impl Drop for HeapBlocks {
+    fn drop(&mut self) {
+        for &(at, size) in &self.blocks {
+            self.heap.free(at, size);
+        }
+    }
+}
+
+/// IntMsgCreateStructW : le CREATESTRUCTW que voient les crochets
+/// WH_CALLWNDPROC et WH_CALLWNDPROCRET pour WM_NCCREATE et WM_CREATE de
+/// `window`, d'après `packed` (PackParam, [`pack_create_struct`]) : le style
+/// de la fenêtre, et ses noms copiés dans le tas de son bureau, à leur
+/// adresse dans la vue du processus courant (une classe donnée par son
+/// atome reste l'atome ; un nom vide, NULL) ; avec les blocs de ces copies.
+/// `None` pour des octets qui ne sont pas un CREATESTRUCT emballé, sans vue
+/// du tas ou sans place.
+fn hook_create_struct(window: &Window, packed: &[u8]) -> Option<(CreateStructW32, HeapBlocks)> {
+    let (mut create, name, class) = unpack_create_struct(packed)?;
+    let thread = ps::ethread::current_thread()?;
+    let view = crate::process_info(thread.process()).ok()?.heap_view(&window.heap)?;
+    let mut blocks = HeapBlocks { heap: window.heap.clone(), blocks: Vec::new() };
+    create.style = window.state().style;
+    create.name = if name.is_empty() { 0 } else { view + blocks.string(&name)? };
+    create.class = match &class {
+        ClassName::Atom(atom) => u32::from(*atom),
+        ClassName::String(string) if string.is_empty() => 0,
+        ClassName::String(string) => view + blocks.string(string)?,
+    };
+    Some((create, blocks))
 }
 
 /// Le thread courant et l'adresse du `CallbackWnd` de son `CLIENTINFO`.
@@ -1822,6 +1970,48 @@ pub fn pack_create_struct(create: &CreateStructW32, name: &[u16], class: &ClassN
     let at = offset_of!(CreateStructW32, class);
     packed[at..at + 4].copy_from_slice(&class_at.to_le_bytes());
     packed
+}
+
+/// Le contraire de [`pack_create_struct`] : le `CREATESTRUCT` de `packed`,
+/// le nom de la fenêtre et sa classe ; `None` pour des octets qui n'en sont
+/// pas (trop courts, une position hors d'eux, une chaîne sans NUL, une
+/// classe sans `A` ni `S`).
+pub fn unpack_create_struct(packed: &[u8]) -> Option<(CreateStructW32, Vec<u16>, ClassName)> {
+    let head = packed.get(..size_of::<CreateStructW32>())?;
+    let word = |i: usize| u32::from_le_bytes([head[4 * i], head[4 * i + 1], head[4 * i + 2], head[4 * i + 3]]);
+    let create = CreateStructW32 {
+        create_params: word(0),
+        instance: word(1),
+        menu: word(2),
+        parent: word(3),
+        cy: word(4) as i32,
+        cx: word(5) as i32,
+        y: word(6) as i32,
+        x: word(7) as i32,
+        style: word(8),
+        name: word(9),
+        class: word(10),
+        ex_style: word(11),
+    };
+    let units = |at: u32| -> Option<Vec<u16>> {
+        let bytes = packed.get(at as usize..)?;
+        let mut string = Vec::new();
+        for pair in bytes.chunks_exact(2) {
+            match u16::from_le_bytes([pair[0], pair[1]]) {
+                0 => return Some(string),
+                unit => string.push(unit),
+            }
+        }
+        None
+    };
+    let name = units(create.name)?;
+    let tag = packed.get(create.class as usize..)?.get(..4)?;
+    let class = match u16::from_le_bytes([tag[0], tag[1]]) {
+        kind if kind == u16::from(b'A') => ClassName::Atom(u16::from_le_bytes([tag[2], tag[3]])),
+        kind if kind == u16::from(b'S') => ClassName::String(units(create.class + 2)?),
+        _ => return None,
+    };
+    Some((create, name, class))
 }
 
 /// FixClientRect : la zone cliente, ramenée dans le rectangle de la fenêtre.
@@ -2744,6 +2934,29 @@ mod tests {
         let by_atom = pack_create_struct(&create, &[], &ClassName::Atom(0xC00A));
         assert_eq!(by_atom.len(), 0x30 + 2 + 4, "an empty name's NUL, then A and the atom");
         assert_eq!(&by_atom[0x32..], &[b'A', 0, 0x0A, 0xC0]);
+    }
+
+    #[test]
+    fn a_packed_create_struct_unpacks_to_its_names() {
+        let create = CreateStructW32 { x: 10, y: 20, cx: 50, cy: 40, style: WS_POPUP, ..CreateStructW32::default() };
+        let name: Vec<u16> = "Child".encode_utf16().collect();
+        let class = ClassName::String("MinoCwp".encode_utf16().collect());
+        let packed = pack_create_struct(&create, &name, &class);
+        let (unpacked, unpacked_name, unpacked_class) = unpack_create_struct(&packed).expect("a packed CREATESTRUCT");
+        assert_eq!((unpacked.x, unpacked.y, unpacked.cx, unpacked.cy), (10, 20, 50, 40));
+        assert_eq!(unpacked.style, WS_POPUP);
+        assert_eq!(unpacked_name, name);
+        assert_eq!(unpacked_class, class);
+        let by_atom = pack_create_struct(&create, &[], &ClassName::Atom(0xC00A));
+        let (_, no_name, atom) = unpack_create_struct(&by_atom).expect("a class by its atom");
+        assert!(no_name.is_empty(), "an empty name");
+        assert_eq!(atom, ClassName::Atom(0xC00A));
+        assert!(unpack_create_struct(&packed[..0x20]).is_none(), "shorter than a CREATESTRUCT");
+        assert!(unpack_create_struct(&packed[..0x30 + 4]).is_none(), "the name cut short, without its NUL");
+        assert!(unpack_create_struct(&packed[..packed.len() - 2]).is_none(), "the class without its NUL");
+        let mut neither = by_atom.clone();
+        neither[0x32] = b'X';
+        assert!(unpack_create_struct(&neither).is_none(), "a class neither A nor S");
     }
 
     #[test]

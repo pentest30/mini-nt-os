@@ -33,11 +33,15 @@
 //! la boucle d'un menu avec MSGF_MENU) ; WH_CBT pour HCBT_CREATEWND
 //! ([`create_window`] : la fenêtre que CreateWindowEx crée, avant tout
 //! message ; MFC y attache son `CWnd` et la sous-classe), pas encore pour
-//! les autres codes de HCBT ; WH_KEYBOARD_LL (`crate::input`) et
+//! les autres codes de HCBT ; WH_CALLWNDPROC et WH_CALLWNDPROCRET
+//! ([`call_wnd_proc`], [`call_wnd_proc_ret`] : chaque message envoyé à une
+//! fenêtre, dans son thread, avant et après sa procédure,
+//! `crate::window::send_message` ; le `dinput` de Wine y voit son
+//! application perdre le premier plan) ; WH_KEYBOARD_LL (`crate::input`) et
 //! WH_MOUSE_LL (`crate::mouse`). Les autres types se posent, mais ne sont
-//! pas encore appelés (journalisé une fois par type) : WH_CALLWNDPROC,
-//! WH_CALLWNDPROCRET, WH_KEYBOARD, WH_MOUSE, WH_SHELL, WH_FOREGROUNDIDLE,
-//! WH_JOURNALRECORD, WH_JOURNALPLAYBACK, WH_DEBUG, WH_HARDWARE.
+//! pas encore appelés (journalisé une fois par type) : WH_KEYBOARD,
+//! WH_MOUSE, WH_SHELL, WH_FOREGROUNDIDLE, WH_JOURNALRECORD,
+//! WH_JOURNALPLAYBACK, WH_DEBUG, WH_HARDWARE.
 //!
 //! Un crochet est rendu par UnhookWindowsHookEx, à la fin du thread qu'il
 //! accroche, à celle du thread qui l'a posé, ou à celle de son processus.
@@ -54,8 +58,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use abi::teb32::Teb32;
 use abi::user::{
-    hcbt, hook_flag, wh, CbtCreateWndExtra32, ClientInfo32, CreateStructW32, DeskInfoHead32, Hook32,
-    HookProcArguments32, Msg32, HC_ACTION, TIF_CSRSSTHREAD, TIF_SYSTEMTHREAD, TYPE_HOOK, USER32_CALLBACK_HOOKPROC,
+    hcbt, hook_flag, wh, CbtCreateWndExtra32, ClientInfo32, CreateStructW32, CwpRetStruct32, CwpStruct32,
+    DeskInfoHead32, Hook32, HookProcArguments32, Msg32, CI_CURTHPRHOOK, CWP_EXTRA_SIZE, HC_ACTION, TIF_CSRSSTHREAD,
+    TIF_SYSTEMTHREAD, TYPE_HOOK, USER32_CALLBACK_HOOKPROC,
 };
 use abi::winerror::{
     ERROR_ACCESS_DENIED, ERROR_GLOBAL_ONLY_HOOK, ERROR_HOOK_NEEDS_HMOD, ERROR_HOOK_TYPE_NOT_ALLOWED,
@@ -208,6 +213,21 @@ impl Table {
 static TABLE: KSpinLock<Table> = KSpinLock::new(Table { hooks: Vec::new(), current: Vec::new() });
 /// Le nombre de crochets posés : sans eux, PeekMessage ne prend aucun verrou.
 static COUNT: AtomicUsize = AtomicUsize::new(0);
+/// Le nombre de crochets posés de chaque type (de `wh::MIN` à `wh::MAX`) :
+/// sans crochet WH_CALLWNDPROC ni WH_CALLWNDPROCRET, un message envoyé ne
+/// prend aucun verrou ([`is_set`]).
+static TYPE_COUNTS: [AtomicUsize; (wh::MAX - wh::MIN + 1) as usize] =
+    [const { AtomicUsize::new(0) }; (wh::MAX - wh::MIN + 1) as usize];
+
+/// Le compte des crochets de type `id` (dans `wh::MIN..=wh::MAX`).
+fn type_count(id: i32) -> &'static AtomicUsize {
+    &TYPE_COUNTS[(id - wh::MIN) as usize]
+}
+
+/// Un crochet de type `id` est posé, quelque part.
+pub fn is_set(id: i32) -> bool {
+    (wh::MIN..=wh::MAX).contains(&id) && type_count(id).load(Ordering::Relaxed) != 0
+}
 /// Les types posés sans être encore appelés, déjà journalisés (un bit par
 /// type).
 static REPORTED: AtomicU32 = AtomicU32::new(0);
@@ -222,7 +242,8 @@ static TIMED_OUT: AtomicBool = AtomicBool::new(false);
 
 /// Le type est appelé par Mino.
 const fn is_called(id: i32) -> bool {
-    matches!(id, wh::GETMESSAGE | wh::MSGFILTER | wh::SYSMSGFILTER | wh::CBT) || is_low_level(id)
+    matches!(id, wh::GETMESSAGE | wh::MSGFILTER | wh::SYSMSGFILTER | wh::CBT | wh::CALLWNDPROC | wh::CALLWNDPROCRET)
+        || is_low_level(id)
 }
 
 /// Un crochet de bas niveau : appelé par le thread d'entrée brute, dans le
@@ -245,6 +266,13 @@ pub enum HookParam<'a> {
     /// Les octets d'un enregistrement que la procédure lit seulement : le
     /// KBDLLHOOKSTRUCT de WH_KEYBOARD_LL, le MSLLHOOKSTRUCT de WH_MOUSE_LL.
     Record(&'a [u8]),
+    /// WH_CALLWNDPROC : le CWPSTRUCT du message, et la copie de ce que
+    /// désigne son `lParam` (vide : `lParam` est une valeur), que `user32`
+    /// lui fait désigner ; la procédure ne change rien.
+    CallWndProc { cwp: CwpStruct32, data: &'a [u8] },
+    /// WH_CALLWNDPROCRET : le CWPRETSTRUCT du message, avec ce que sa
+    /// procédure a rendu, et la copie de ce que désigne son `lParam`.
+    CallWndProcRet { cwpr: CwpRetStruct32, data: &'a [u8] },
 }
 
 /// Le type ne se pose que global.
@@ -410,6 +438,7 @@ pub fn set_windows_hook(thread: &ThreadInfo, request: Request) -> Result<u32, u3
     });
     TABLE.lock().hooks.insert(0, hook);
     COUNT.fetch_add(1, Ordering::Relaxed);
+    type_count(id).fetch_add(1, Ordering::Relaxed);
     publish_flags(place.chain(), Some((&desktop.heap, desktop.desk_info)));
     Ok(handle)
 }
@@ -424,6 +453,7 @@ fn remove(handle: u32) -> bool {
     };
     let Some(hook) = removed else { return false };
     COUNT.fetch_sub(1, Ordering::Relaxed);
+    type_count(hook.place.id).fetch_sub(1, Ordering::Relaxed);
     let _ = crate::handles::free(handle);
     publish_flags(hook.place.chain(), Some((&*hook.heap, hook.desk_info)));
     true
@@ -468,9 +498,15 @@ impl ProcCall {
 }
 
 /// Les arguments du rappel d'une procédure de crochet
-/// (HOOKPROC_CALLBACK_ARGUMENTS, puis ce que désigne `lParam` : le MSG, ou
-/// HOOKPROC_CBT_CREATEWND_EXTRA_ARGUMENTS).
+/// (HOOKPROC_CALLBACK_ARGUMENTS, puis ce que désigne `lParam` : le MSG,
+/// HOOKPROC_CBT_CREATEWND_EXTRA_ARGUMENTS, ou le `CWP_Struct` et le
+/// `CWPR_Struct` de ReactOS : la structure, la copie de ce que désigne le
+/// `lParam` du message, de `l_param_size` octets, et la place de `Extra`).
 fn arguments(call: &ProcCall, code: i32, w_param: u32, param: &HookParam<'_>) -> Vec<u8> {
+    let data = match param {
+        HookParam::CallWndProc { data, .. } | HookParam::CallWndProcRet { data, .. } => *data,
+        _ => &[],
+    };
     let mut arguments = HookProcArguments32 {
         hook_id: call.id,
         code,
@@ -480,6 +516,7 @@ fn arguments(call: &ProcCall, code: i32, w_param: u32, param: &HookParam<'_>) ->
         module: call.module,
         off_pfn: call.off_pfn,
         ansi: u32::from(call.ansi),
+        l_param_size: data.len() as u32,
         ..HookProcArguments32::default()
     };
     let length = call.module_name.len().min(arguments.module_name.len() - 1);
@@ -489,6 +526,16 @@ fn arguments(call: &ProcCall, code: i32, w_param: u32, param: &HookParam<'_>) ->
         HookParam::Message(message) => bytes.extend_from_slice(message.as_bytes()),
         HookParam::CreateWindow(create) => bytes.extend_from_slice(create.as_bytes()),
         HookParam::Record(record) => bytes.extend_from_slice(record),
+        HookParam::CallWndProc { cwp, data } => {
+            bytes.extend_from_slice(cwp.as_bytes());
+            bytes.extend_from_slice(data);
+            bytes.extend_from_slice(&[0; CWP_EXTRA_SIZE]);
+        }
+        HookParam::CallWndProcRet { cwpr, data } => {
+            bytes.extend_from_slice(cwpr.as_bytes());
+            bytes.extend_from_slice(data);
+            bytes.extend_from_slice(&[0; CWP_EXTRA_SIZE]);
+        }
     }
     bytes
 }
@@ -561,7 +608,10 @@ fn call_proc(call: ProcCall, code: i32, w_param: u32, param: &mut HookParam<'_>)
                 create.insert_after = changed.insert_after;
             }
         }
-        HookParam::Message(_) | HookParam::Record(_) => {}
+        HookParam::Message(_)
+        | HookParam::Record(_)
+        | HookParam::CallWndProc { .. }
+        | HookParam::CallWndProcRet { .. } => {}
     }
     u32::from_le_bytes([result[0], result[1], result[2], result[3]])
 }
@@ -648,6 +698,29 @@ pub fn create_window(thread: &ThreadInfo, hwnd: u32, create: &mut CbtCreateWndEx
 pub fn get_message(thread: &ThreadInfo, message: &mut Msg32, removed: bool) {
     let _ =
         call_hooks(thread, wh::GETMESSAGE, abi::user::HC_ACTION, u32::from(removed), &mut HookParam::Message(message));
+}
+
+/// IntCallWndProc : `cwp`, un message envoyé à une fenêtre du thread courant
+/// `thread`, dans ce thread, avant sa procédure, aux crochets
+/// WH_CALLWNDPROC, avec `data`, la copie de ce que désigne son `lParam`
+/// (vide pour une valeur). `wParam` est 1, comme dans ReactOS, qui compare
+/// le thread de la fenêtre au thread courant : un message d'un autre thread
+/// y est aussi « du thread courant » (Windows documente 0).
+///
+/// # IRQL
+/// Comme [`call_hooks`].
+pub fn call_wnd_proc(thread: &ThreadInfo, cwp: CwpStruct32, data: &[u8]) {
+    let _ = call_hooks(thread, wh::CALLWNDPROC, HC_ACTION, 1, &mut HookParam::CallWndProc { cwp, data });
+}
+
+/// IntCallWndProcRet : `cwpr`, le même message après sa procédure, avec ce
+/// qu'elle a rendu, aux crochets WH_CALLWNDPROCRET ; `data` comme pour
+/// [`call_wnd_proc`], après la procédure.
+///
+/// # IRQL
+/// Comme [`call_hooks`].
+pub fn call_wnd_proc_ret(thread: &ThreadInfo, cwpr: CwpRetStruct32, data: &[u8]) {
+    let _ = call_hooks(thread, wh::CALLWNDPROCRET, HC_ACTION, 1, &mut HookParam::CallWndProcRet { cwpr, data });
 }
 
 /// IntCallMsgFilter : WH_SYSMSGFILTER, puis WH_MSGFILTER si le premier rend
@@ -781,6 +854,43 @@ pub fn call_next(thread: &ThreadInfo, code: i32, w_param: u32, param: &mut HookP
     } else {
         0
     }
+}
+
+/// NtUserMessageCall(FNID_CALLWNDPROC, FNID_CALLWNDPROCRET) : CallNextHookEx
+/// d'un crochet WH_CALLWNDPROC ou WH_CALLWNDPROCRET (`ret`) du thread
+/// courant `thread`. Le suivant est appelé ([`call_next`]) avec HC_ACTION et
+/// le message que l'appelant a reçu (`hwnd`, `message`, `w_param`,
+/// `l_param` : son `lParam` désigne la copie que `user32` lui a faite, dans
+/// ce processus, et lui va tel quel) ; pour WH_CALLWNDPROCRET, avec la
+/// valeur de la procédure, que `user32` a mise dans `CLIENTINFO.dwHookData`.
+/// Son `wParam` est 1 si `CLIENTINFO.CI_flags` porte `CI_CURTHPRHOOK`, que
+/// `user32` pose d'après le `wParam` de l'appelant. Rend ce que rend le
+/// suivant, 0 sans suivant.
+///
+/// # IRQL
+/// Comme [`call_hooks`].
+pub fn call_next_wnd_proc(thread: &ThreadInfo, hwnd: u32, message: u32, w_param: u32, l_param: u32, ret: bool) -> u32 {
+    let (flags, hook_data) = client_info_hook_fields();
+    let this_thread = u32::from(flags & CI_CURTHPRHOOK != 0);
+    let mut param = if ret {
+        let cwpr = CwpRetStruct32 { l_result: hook_data, l_param, w_param, message, hwnd };
+        HookParam::CallWndProcRet { cwpr, data: &[] }
+    } else {
+        HookParam::CallWndProc { cwp: CwpStruct32 { l_param, w_param, message, hwnd }, data: &[] }
+    };
+    call_next(thread, HC_ACTION, this_thread, &mut param)
+}
+
+/// `CI_flags` et `dwHookData` du `CLIENTINFO` du thread courant (0 pour ce
+/// qui ne se lit pas).
+fn client_info_hook_fields() -> (u32, u32) {
+    let Some(thread) = ps::ethread::current_thread() else { return (0, 0) };
+    let base = u64::from(thread.teb()) + offset_of!(Teb32, win32_client_info) as u64;
+    let read = |offset: usize| {
+        let mut word = [0u8; 4];
+        ke::usermem::copy_from_user(&mut word, base + offset as u64).map_or(0, |()| u32::from_le_bytes(word))
+    };
+    (read(offset_of!(ClientInfo32, ci_flags)), read(offset_of!(ClientInfo32, hook_data)))
 }
 
 /// Le type du crochet courant du thread courant `thread`, s'il en a un
@@ -942,6 +1052,39 @@ mod tests {
         assert_eq!(bytes[8..12], abi::user::WM_KEYUP.to_le_bytes(), "wParam: the message");
         assert_eq!(bytes[12..16], 0x428u32.to_le_bytes(), "lParam: the record's offset");
         assert_eq!(bytes[0x428..], *record.as_bytes());
+    }
+
+    #[test]
+    fn a_callwndproc_hook_gets_the_message_then_its_copy_and_room() {
+        assert!(is_called(wh::CALLWNDPROC), "Wine's dinput sees its window lose the foreground");
+        assert!(is_called(wh::CALLWNDPROCRET));
+        const WM_SETTEXT: u32 = 0x000C;
+        let call = ProcCall {
+            id: wh::CALLWNDPROC,
+            proc_: 0x0040_1234,
+            module: 0,
+            off_pfn: 0,
+            ansi: false,
+            module_name: Vec::new(),
+        };
+        let cwp = CwpStruct32 { l_param: 0, w_param: 7, message: WM_SETTEXT, hwnd: 0x0001_0042 };
+        let text = [b'M', 0, b'i', 0, 0, 0];
+        let bytes = arguments(&call, HC_ACTION, 1, &HookParam::CallWndProc { cwp, data: &text });
+        assert_eq!(bytes.len(), 0x428 + 16 + 16 + 6, "CWP_Struct (its Extra too), then the copy beyond it");
+        let size = offset_of!(HookProcArguments32, l_param_size);
+        assert_eq!(bytes[size..size + 4], 6u32.to_le_bytes(), "lParamSize: the copy's");
+        assert_eq!(bytes[..4], wh::CALLWNDPROC.to_le_bytes());
+        assert_eq!(bytes[8..12], 1u32.to_le_bytes(), "wParam: a message of this thread");
+        assert_eq!(bytes[0x428..0x438], *cwp.as_bytes(), "the CWPSTRUCT after the arguments");
+        assert_eq!(bytes[0x438..0x43E], text, "the copy at Extra, where user32 points lParam");
+        assert!(bytes[0x43E..].iter().all(|&byte| byte == 0), "the rest of the room");
+
+        let ret = ProcCall { id: wh::CALLWNDPROCRET, ..call };
+        let cwpr = CwpRetStruct32 { l_result: 0x55, l_param: 6, w_param: 5, message: 0x8002, hwnd: 0x0001_0042 };
+        let bytes = arguments(&ret, HC_ACTION, 1, &HookParam::CallWndProcRet { cwpr, data: &[] });
+        assert_eq!(bytes.len(), 0x428 + 20 + 16, "CWPR_Struct, without a copy");
+        assert_eq!(bytes[size..size + 4], 0u32.to_le_bytes(), "no copy: lParam stays the value");
+        assert_eq!(bytes[0x428..0x43C], *cwpr.as_bytes(), "the CWPRETSTRUCT, with the procedure's result");
     }
 
     #[test]
