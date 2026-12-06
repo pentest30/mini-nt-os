@@ -27,6 +27,7 @@ expect = [d3d] Clear: 0
 expect = [d3d] DrawPrimitiveUP: 0
 expect = [d3d] Present: 0
 expect = [d3d] CreateQuery(EVENT): 0
+expect = [d3d] Issue(END): 0
 expect = [d3d] the frame is presented: 0, after
 expect = [d3d] PASS
 expect = [d3d] the probe ends

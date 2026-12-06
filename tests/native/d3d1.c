@@ -191,7 +191,12 @@ DWORD WINAPI GuiStartup(void)
         hr = IDirect3DDevice9_CreateQuery(device, D3DQUERYTYPE_EVENT, &query);
         DbgPrint(TAG "CreateQuery(EVENT): %lx\n", (DWORD)hr);
         if (FAILED(hr) || !query) finish("FAIL CreateQuery");
-        IDirect3DQuery9_Issue(query, D3DISSUE_END);
+        /* A query never issued would not keep the loop below waiting: the
+           pinned d3d9 answers its GetData S_OK (d3d9_query_GetData turns
+           wined3d's INVALIDCALL into S_OK), a frame said presented. */
+        hr = IDirect3DQuery9_Issue(query, D3DISSUE_END);
+        DbgPrint(TAG "Issue(END): %lx\n", (DWORD)hr);
+        if (FAILED(hr)) finish("FAIL Issue");
         while ((hr = IDirect3DQuery9_GetData(query, 0, 0, D3DGETDATA_FLUSH)) == S_FALSE &&
                GetTickCount() - start < 120000)
             pump(10);
