@@ -703,7 +703,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   flux de commandes de wined3d est un thread) : le triangle s'affiche (scénario `d3d9-triangle`).
   Le débit à 800×600 mesuré (scénario `d3d9-fps`, `tests/native/d3d2.c`). Ses quatre mesures : StretchDIBits seul,
   des trames vides, une scène de 2 400 triangles sans Present, puis avec. Environ une image par seconde sous TCG,
-  29 à 34 avec WHPX (`--accel whpx`). Sous TCG, le compte de ticks retarde sur le compteur de performance (à
+  29 à 35 avec WHPX (`--accel whpx`). Sous TCG, le compte de ticks retarde sur le compteur de performance (à
   diagnostiquer).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,

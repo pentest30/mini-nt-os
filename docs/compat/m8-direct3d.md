@@ -230,7 +230,7 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
 | StretchDIBits 800×600 | 124 à 182 ms | 4,5 à 13 ms |
 | Trames vides | 2,4 à 4,7 | 60 à 80 |
 | La scène sans Present | 0,6 à 1,5 | 59 à 72 |
-| La scène | 0,5 à 1,3 | 29 à 34 |
+| La scène | 0,5 à 1,3 | 29 à 35 |
 
 - **`--accel ACCEL`** (ou `QEMU_ACCEL`) donne à QEMU son accélérateur (`-accel`) : `whpx` sous Windows, `kvm` sous
   Linux. Sans lui, QEMU émule le processeur (TCG), comme avant. Les mesures sous TCG varient du simple au double avec

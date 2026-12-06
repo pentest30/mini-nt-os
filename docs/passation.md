@@ -13,7 +13,7 @@
 
     | Mesure | TCG | WHPX |
     |---|---|---|
-    | La scène | 0,5 à 1,3 | 29 à 34 |
+    | La scène | 0,5 à 1,3 | 29 à 35 |
     | Sans Present | 0,6 à 1,5 | 59 à 72 |
     | Trames vides | 2,4 à 4,7 | 60 à 80 |
     | StretchDIBits 800×600 | 124 à 182 ms | 4,5 à 13 ms |
