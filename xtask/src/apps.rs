@@ -208,6 +208,34 @@ const DEVCPP_ROUTE_STEPS: &[&str] = &[
     "close",
 ];
 
+/// OpenOffice's route, through Writer's window: started with `-writer`
+/// (`-nofirststartwizard`: the welcome wizard of a first start is the
+/// program step's; `-norestore`), a line typed, saved by Ctrl+S in the Save
+/// As dialog as `ROUTE.odt`, in My Documents (OpenOffice's default
+/// folder), closed; then started on the document, its text selected and
+/// copied (Ctrl+A, Ctrl+C), which the probe reads on the clipboard. The
+/// windows are those of `soffice.bin`, which `soffice.exe` starts and waits
+/// for: the probe looks at the program's processes. The keys are in
+/// `tests/boot/app-openoffice/scenario.txt`.
+///
+/// The name has no path: each new folder of a typed path (`C:\`, then
+/// `C:\APPS\`) makes the autocompletion of ReactOS's `browseui` reset its
+/// list on the dialog's thread while its worker thread enumerates the same
+/// list, without a lock, and `soffice.bin` dies of it
+/// (`docs/compat/applications.md`, OpenOffice's route).
+const OPENOFFICE_ROUTE_STEPS: &[&str] = &[
+    "start -writer -nofirststartwizard -norestore",
+    "window Untitled 1 => opened",
+    "window Save As => save as",
+    r"file C:\Documents and Settings\Administrator\My Documents\ROUTE.odt => saved",
+    "window ROUTE => titled",
+    "close",
+    r#"start -nofirststartwizard -norestore "C:\Documents and Settings\Administrator\My Documents\ROUTE.odt""#,
+    "window ROUTE => reopened",
+    "clipboard => copied",
+    "close",
+];
+
 /// Dev-C++'s configuration for the route (`-c C:\APPS`): the keys it
 /// writes itself once its first-time configuration is done (`First=0`, its
 /// `Version`), without the tip of the day at startup; the others take
@@ -436,6 +464,12 @@ pub enum Kind {
     Msi,
     /// Nullsoft: `/S`.
     Nsis,
+    /// Apache OpenOffice's Nullsoft, which unpacks an installation set and
+    /// runs its `setup.exe`, which runs its Windows Installer package: `/S`
+    /// alone gives the package `/qr`, whose wizard stays on the screen;
+    /// `/GUILEVEL=qn` gives it no interface, and `/PARAM1` its verbose log
+    /// (`setup.exe` hands both to `msiexec`).
+    NsisSetup,
     /// Inno Setup: `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`, with its log.
     Inno,
     /// SumatraPDF's own installer: `/s`.
@@ -646,13 +680,19 @@ pub const APPS: [App; 10] = [
         url: "https://downloads.apache.org/openoffice/4.1.17/binaries/en-US/Apache_OpenOffice_4.1.17_Win_x86_install_en-US.exe",
         size: 143_243_640,
         sha256: "dd56646e4cb7183c9144b9ee1c9ae1f4d24edbb5a92b04f5d9573ac00f80a992",
-        kind: Kind::Nsis,
+        kind: Kind::NsisSetup,
         program: r"C:\Program Files\OpenOffice 4\program\soffice.exe",
         free_mib: 1024,
-        install_seconds: 1500,
+        install_seconds: 3600,
         program_seconds: 5,
         memory_mb: 768,
-        route: None,
+        route: Some(Route {
+            command: r#""C:\Program Files\OpenOffice 4\program\soffice.exe""#,
+            seconds: 1800,
+            files: Vec::new,
+            output: r"C:\Documents and Settings\Administrator\My Documents\ROUTE.odt",
+            steps: OPENOFFICE_ROUTE_STEPS,
+        }),
     },
 ];
 
@@ -783,6 +823,7 @@ pub fn probe_commands_for(app: &App, interactive: bool) -> String {
     let (install, log) = match app.kind {
         Kind::Msi => (format!(r#""C:\WINDOWS\SYSTEM32\MSIEXEC.EXE" /i {installer} /qn /l*v {INSTALL_LOG}"#), true),
         Kind::Nsis => (format!(r#""{installer}" /S"#), false),
+        Kind::NsisSetup => (format!(r#""{installer}" /S /GUILEVEL=qn /PARAM1="/l*v {INSTALL_LOG}""#), true),
         Kind::Inno => (format!(r#""{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{INSTALL_LOG}""#), true),
         Kind::Sumatra => (format!(r#""{installer}" /s"#), false),
     };
@@ -835,13 +876,7 @@ mod tests {
         assert!(text.contains("route-seconds=600\r\n"));
         assert!(text.contains("route-output=C:\\APPS\\ROUTE.PNG\r\n"));
         assert!(!text.contains("route-step="));
-        assert!(APPS
-            .iter()
-            .filter(|app| {
-                !["gimp", "7zip", "notepadpp", "keepass", "peazip", "abiword", "winmerge", "sumatrapdf", "devcpp"]
-                    .contains(&app.id)
-            })
-            .all(|app| app.route.is_none()));
+        assert!(APPS.iter().all(|app| app.route.is_some()), "each application of the list has its route");
     }
 
     #[test]
@@ -975,6 +1010,26 @@ mod tests {
         assert!(probe.contains("route-step=start -c C:\\APPS C:\\APPS\\route.dev\r\n"), "configuration, project");
         assert!(probe.contains("route-step=child &Close => compile done\r\n"), "the compile's end");
         assert!(probe.contains("route-output=C:\\APPS\\RUN.TXT\r\n"));
+    }
+
+    #[test]
+    fn openoffice_installs_its_package_without_an_interface_and_has_a_writer_route() {
+        let app = find("openoffice").unwrap();
+        let probe = probe_commands_for(app, false);
+        // `/GUILEVEL` and `/PARAM1` go through `setup.exe` to `msiexec`:
+        // no wizard on the screen, and the package's log for the probe.
+        let install = r#"install="C:\APPS\Apache_OpenOffice_4.1.17_Win_x86_install_en-US.exe" /S /GUILEVEL=qn "#;
+        assert!(probe.contains(&format!("{install}/PARAM1=\"/l*v C:\\APPS\\INSTALL.LOG\"\r\n")), "{probe}");
+        assert!(probe.contains("\r\nlog=C:\\APPS\\INSTALL.LOG\r\n"));
+        assert!(!probe.contains("visible="), "the log says why it fails");
+        assert!(probe.contains("route=\"C:\\Program Files\\OpenOffice 4\\program\\soffice.exe\"\r\n"));
+        assert!(probe.contains("route-step=start -writer -nofirststartwizard -norestore\r\n"), "Writer, no wizard");
+        assert!(probe.contains("route-step=clipboard => copied\r\n"), "the text read back");
+        // Saved under a bare name, in My Documents.
+        assert!(probe.contains("route-output=C:\\Documents and Settings\\Administrator\\My Documents\\ROUTE.odt\r\n"));
+        // The interactive image runs the installer as a person would.
+        let interactive = probe_commands_for(app, true);
+        assert!(interactive.contains("install=\"C:\\APPS\\Apache_OpenOffice_4.1.17_Win_x86_install_en-US.exe\"\r\n"));
     }
 
     #[test]

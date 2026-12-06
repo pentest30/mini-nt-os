@@ -671,7 +671,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   d'IDataObject : sans eux, OleSetClipboard rendait E_NOINTERFACE après avoir vidé le presse-papiers, et le Ctrl+C de
   Writer ne copiait rien) ; `atl100.dll` (AtlCreateRegistrar, que le DllRegisterServer des DLL de Wine charge par son
   nom) et `advpack.dll` (RegInstall d'`urlmon`) vont sur le disque système. Scénario `ole-clipboard`
-  (`tests/native/oleclip1.c`).
+  (`tests/native/oleclip1.c`). Le parcours d'OpenOffice, le dixième : Writer tape une ligne, l'enregistre en
+  `ROUTE.odt` et la rouvre, son texte copié ; le banc suit les processus du programme (`soffice.bin`, par Toolhelp),
+  sauf ceux d'avant lui, qu'il tient par un handle (un PID redonné : le banc se terminait avec OpenOffice, ou ne voyait
+  pas Writer) ; la boîte Enregistrer sous reçoit un nom sans chemin, qui évite une course de la complétion de
+  `browseui` (un défaut de ReactOS, documenté).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
