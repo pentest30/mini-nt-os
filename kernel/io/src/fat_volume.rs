@@ -503,12 +503,13 @@ impl FatMount {
         let (mut first, mut size) =
             (node.first_cluster, u32::try_from(node.size).map_err(|_| STATUS_FILE_CORRUPT_ERROR)?);
         let changed = change(&self.fat, &mut first, &mut size, *hint);
-        // What `change` did to the chain stays described, even if it failed.
-        self.fat.update_entry(at, first, size).map_err(device_error)?;
-        self.fat.set_times(at, None, self.now()).map_err(device_error)?;
+        // What `change` did to the chain stays described, even if it failed,
+        // with the date of the write: one write of the entry, and the node
+        // taken from what it wrote.
+        let entry = self.fat.record_change(at, first, size, self.now()).map_err(device_error)?;
         changed.map_err(device_error)?;
         *hint = first.max(2);
-        self.current_locked(&node)
+        Ok(Node::from_entry(&DirEntry::parse(&entry), Some(at)))
     }
 
     /// Change ce que NtSetInformationFile(FileBasicInformation) change de
@@ -610,8 +611,7 @@ impl FatMount {
             let attr = (attributes & SETTABLE_ATTRIBUTES) as u8 | FILE_ATTRIBUTE_ARCHIVE as u8;
             self.fat.add_entry_long(directory.first_cluster, name, attr, *hint).map_err(device_error)?
         };
-        self.fat.set_times(at, self.now(), None).map_err(device_error)?;
-        let entry = self.fat.read_entry(at).map_err(device_error)?;
+        let entry = self.fat.set_times(at, self.now(), None).map_err(device_error)?;
         Ok(Node::from_entry(&DirEntry::parse(&entry), Some(at)))
     }
 }
