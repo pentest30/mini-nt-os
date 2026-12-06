@@ -19,6 +19,11 @@
  * GetCursorPos, the cursor not moved yet), GetDeviceData the move and the
  * left button down and up; the cursor itself has moved (non-exclusive).
  *
+ * The foreground (DISCL_FOREGROUND): another window of the program comes to
+ * the foreground; dinput's WH_CALLWNDPROC hook sees the WM_ACTIVATE of the
+ * devices' window and lets both devices go (DIERR_NOTACQUIRED), and Acquire
+ * fails (DIERR_OTHERAPPHASPRIO) until the window is back in the foreground.
+ *
  * Each step goes to the debug port (DbgPrint). The data formats are
  * DirectInput's c_dfDIKeyboard and c_dfDIMouse, which an application takes
  * from dinput8.lib (data, not functions); the program builds the same here,
@@ -181,6 +186,34 @@ static void test_mouse(IDirectInputDevice8W *mouse)
     DbgPrint(TAG "mouse: lX %ld lY %ld; cursor %ld,%ld\n", dx, dy, cursor.x, cursor.y);
 }
 
+/* DISCL_FOREGROUND: another window of the program comes to the foreground;
+   dinput's WH_CALLWNDPROC hook sees the WM_ACTIVATE that the window of the
+   devices receives and lets them go. Acquire then fails until the window is
+   in the foreground again. */
+static void test_foreground(IDirectInputDevice8W *keyboard, IDirectInputDevice8W *mouse, HWND hwnd)
+{
+    BYTE keys[256];
+    DIMOUSESTATE state;
+    HRESULT k, m, a;
+    HWND other;
+
+    other = CreateWindowExW(0, L"MinoDInput", L"Other", WS_POPUP, 0, 0, 200, 100, 0, 0, GetModuleHandleW(0), 0);
+    ShowWindow(other, SW_SHOW);
+    SetForegroundWindow(other);
+    wait(200);
+    k = IDirectInputDevice8_GetDeviceState(keyboard, sizeof(keys), keys);
+    m = IDirectInputDevice8_GetDeviceState(mouse, sizeof(state), &state);
+    DbgPrint(TAG "another window in the foreground: keyboard %08lx, mouse %08lx\n", k, m);
+    a = IDirectInputDevice8_Acquire(keyboard);
+    DbgPrint(TAG "Acquire in the background: %08lx\n", a);
+    SetForegroundWindow(hwnd);
+    wait(200);
+    a = IDirectInputDevice8_Acquire(keyboard);
+    k = IDirectInputDevice8_GetDeviceState(keyboard, sizeof(keys), keys);
+    DbgPrint(TAG "back in the foreground: Acquire %08lx, GetDeviceState %08lx\n", a, k);
+    DestroyWindow(other);
+}
+
 DWORD WINAPI GuiStartup(void)
 {
     WNDCLASSW wc = {0};
@@ -220,6 +253,7 @@ DWORD WINAPI GuiStartup(void)
 
     test_keyboard(keyboard);
     test_mouse(mouse);
+    test_foreground(keyboard, mouse, hwnd);
 
     IDirectInputDevice8_Unacquire(keyboard);
     IDirectInputDevice8_Release(keyboard);

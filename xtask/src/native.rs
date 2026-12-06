@@ -138,6 +138,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["oleclip1.c"], "OLECLIP1.EXE", Toolchain::MinGwWin32),
     (&["llhook1.c"], "LLHOOK1.EXE", Toolchain::MinGwWin32),
     (&["dinput1.c"], "DINPUT1.EXE", Toolchain::MinGwWin32),
+    (&["cwphook1.c"], "CWPHOOK1.EXE", Toolchain::MinGwWin32),
     (&["minoinit.c"], "MINOINIT.EXE", Toolchain::MinGwWin32),
 ];
 

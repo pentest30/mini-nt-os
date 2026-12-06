@@ -379,8 +379,11 @@ pub fn send(
 /// `code`, `wparam` et la copie `record` de ce que désigne `lParam`, mis
 /// parmi les messages envoyés de `target` (le thread qui l'a posé), depuis
 /// un thread sans file (le thread d'entrée brute) ; rend la valeur de la
-/// procédure, attendue au plus `timeout_ms` ms. À l'échéance, l'appel est
-/// retiré de la file : il ne sera pas fait plus tard.
+/// procédure, attendue au plus `timeout_ms` ms. À l'échéance, un appel
+/// encore dans la file en est retiré et ne sera pas fait ; un appel que
+/// `target` a déjà pris ([`dispatch_one`]) va au bout, et sa valeur est
+/// perdue. ReactOS ne retire aussi qu'un message pas encore distribué
+/// (co_MsqSendMessage).
 ///
 /// # Errors
 /// [`SendError::Timeout`], [`SendError::Gone`] (le thread a fini),

@@ -6,7 +6,9 @@
 # the foreground, and the keyboard and the mouse are acquired
 # non-exclusively for it, with event buffers. dinput8 keeps only the keys
 # GetKeyNameText names: the names of three objects (GetObjectInfo) are those
-# of the US layout of ReactOS, A by its character.
+# of the US layout of ReactOS, A by its character. DISCL_FOREGROUND: dinput's
+# WH_CALLWNDPROC hook lets the devices go when another window comes to the
+# foreground (see `callwndproc`).
 features = test-smss
 requires = userland, native
 initial-command = DINPUT1.EXE
@@ -37,6 +39,11 @@ expect = [dinput] mouse event: offset 12 data 128
 expect = [dinput] mouse event: offset 12 data 0
 # Non-exclusive: the cursor has moved too, from the centre (640, 400).
 expect = [dinput] mouse: lX 20 lY -10; cursor 660,390
+# DIERR_NOTACQUIRED, then DIERR_OTHERAPPHASPRIO; back in the foreground,
+# the keyboard is acquired again.
+expect = [dinput] another window in the foreground: keyboard 8007000c, mouse 8007000c
+expect = [dinput] Acquire in the background: 80070005
+expect = [dinput] back in the foreground: Acquire 00000000, GetDeviceState 00000000
 expect = [dinput] done
 
 forbid = *** STOP:
@@ -44,3 +51,4 @@ forbid = [dinput] FAIL
 forbid = sys: NtUserGetKeyNameText (0x119e) is not implemented
 forbid = a hook of type 13 is set, but hooks of that type are not called yet
 forbid = a hook of type 14 is set, but hooks of that type are not called yet
+forbid = a hook of type 4 is set, but hooks of that type are not called yet

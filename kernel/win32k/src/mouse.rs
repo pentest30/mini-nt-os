@@ -344,7 +344,12 @@ pub fn process_mouse_input(data: &MouseInputData) {
     let time = crate::input::message_time();
     let centre = (mode.width as i32 / 2, mode.height as i32 / 2);
     // L'état change sous son verrou ; les crochets et les messages partent
-    // hors de lui.
+    // hors de lui. Le point est calculé avant les crochets et rangé après
+    // eux : un SetCursorPos fait pendant qu'on les attend (par leur
+    // procédure, ou par un autre thread) est recouvert par celui de
+    // l'entrée, comme dans ReactOS (UserSetCursorPos range `gpsi->ptCursor`
+    // après co_MsqInsertMouseMessage, dont l'attente des crochets lâche le
+    // verrou de USER). Un mouvement avalé laisse le curseur où il est.
     let (x, y, moved_now, first) = {
         let mut guard = STATE.lock();
         let first = guard.is_none();

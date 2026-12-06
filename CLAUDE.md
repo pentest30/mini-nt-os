@@ -691,6 +691,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   de `dinput8`, GetObjectInfo, GetDeviceState et GetDeviceData). Le clavier de `dinput8` nomme ses touches à sa
   création : NtUserGetKeyNameText (`kbdtables::Tables::key_name` : les listes `pKeyNames` et `pKeyNamesExt` de la
   disposition, le bit 25 qui ignore le côté, sinon le caractère de la touche ; scénario `keyboard`).
+  WH_CALLWNDPROC et WH_CALLWNDPROCRET (`win32k::hook::call_wnd_proc`, `call_wnd_proc_ret`) : chaque message
+  envoyé à une fenêtre, dans son thread, avant et après sa procédure (`window::send_message`, `WndProcHooks` ; le
+  CREATESTRUCT de WM_NCCREATE et WM_CREATE avec ses noms dans le tas du bureau) ; CallNextHookEx par
+  NtUserMessageCall(FNID_CALLWNDPROC, FNID_CALLWNDPROCRET) (`hook::call_next_wnd_proc`) : `dinput` relâche un
+  périphérique DISCL_FOREGROUND quand sa fenêtre perd le premier plan ; scénario `callwndproc`
+  (`tests/native/cwphook1.c`).
   Le spike « ICD XP » fini (étape 3, [`docs/compat/m8-direct3d.md`](docs/compat/m8-direct3d.md)) : `requires = icd`
   met l'ICD Mesa vérifié et ses licences sur un disque système à part (`icd::disk_files`) ; `opengl32` charge
   `mesaicd.dll`, wined3d rend par llvmpipe, et la sonde Direct3D 9 attend sa trame par une requête d'événement (le
