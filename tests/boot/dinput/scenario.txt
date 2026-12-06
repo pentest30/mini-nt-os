@@ -1,0 +1,46 @@
+# DirectInput 8 (M8): the keyboard and the mouse through the pinned dinput8
+# (Wine's dinput), whose system devices take their input from the low-level
+# hooks its own thread sets (see `ll-hooks`). DINPUT1.EXE
+# (tests/native/dinput1.c, MinGW, linked to ReactOS's kernel32, user32 and
+# dinput8) takes the place of winlogon.exe; its window covers the screen, in
+# the foreground, and the keyboard and the mouse are acquired
+# non-exclusively for it, with event buffers. dinput8 keeps only the keys
+# GetKeyNameText names: the names of three objects (GetObjectInfo) are those
+# of the US layout of ReactOS, A by its character.
+features = test-smss
+requires = userland, native
+initial-command = DINPUT1.EXE
+cpus     = default, intel
+timeout  = 180
+
+keys = [dinput] waiting for keys => a b
+keys = [dinput] waiting for the mouse => move:20,-10 press:1 release
+
+expect = [dinput] on WinSta0\Default
+expect = [dinput] DirectInput8Create: 00000000
+expect = [dinput] keyboard acquired: 00000000
+expect = [dinput] mouse acquired: 00000000
+expect = [dinput] key names: Esc, a, Right Ctrl
+expect = [dinput] waiting for keys
+# DIK_A and DIK_B, down (0x80) and up.
+expect = [dinput] key 1e 80
+expect = [dinput] key 1e 00
+expect = [dinput] key 30 80
+expect = [dinput] key 30 00
+expect = [dinput] keyboard: 4 events; GetDeviceState 00000000, 0 keys down
+expect = [dinput] waiting for the mouse
+# DIMOFS_X, DIMOFS_Y, DIMOFS_BUTTON0: Wine takes the move's delta from the
+# hook's point and GetCursorPos, which still gives the old point.
+expect = [dinput] mouse event: offset 0 data 20
+expect = [dinput] mouse event: offset 4 data -10
+expect = [dinput] mouse event: offset 12 data 128
+expect = [dinput] mouse event: offset 12 data 0
+# Non-exclusive: the cursor has moved too, from the centre (640, 400).
+expect = [dinput] mouse: lX 20 lY -10; cursor 660,390
+expect = [dinput] done
+
+forbid = *** STOP:
+forbid = [dinput] FAIL
+forbid = sys: NtUserGetKeyNameText (0x119e) is not implemented
+forbid = a hook of type 13 is set, but hooks of that type are not called yet
+forbid = a hook of type 14 is set, but hooks of that type are not called yet

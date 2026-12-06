@@ -44,6 +44,18 @@ expect = [keys] down 0d 001c0001
 expect = [keys] char 0d 001c0001; Shift 0001
 expect = [keys] typed: Hi; GetKeyState: Shift 0001, Enter ff81; GetAsyncKeyState(I) 0001; GetKeyboardState: Shift 01, H 01
 expect = [keys] ToUnicodeEx(Q, Shift): 1, 0051
+# GetKeyNameTextW (M8: dinput names its keys by it): the names of the US
+# layout of ReactOS, the extended list for E0, either side of Ctrl and
+# Shift, the key's character when the layout has no name (ReactOS: the
+# character without Shift), the name cut to the buffer, no key.
+expect = [keys] GetKeyNameTextW(Esc): 3 'Esc'
+expect = [keys] GetKeyNameTextW(A): 1 'a'
+expect = [keys] GetKeyNameTextW(E0 1D): 10 'Right Ctrl'
+expect = [keys] GetKeyNameTextW(E0 1D, either side): 4 'Ctrl'
+expect = [keys] GetKeyNameTextW(36): 11 'Right Shift'
+expect = [keys] GetKeyNameTextW(36, either side): 5 'Shift'
+expect = [keys] GetKeyNameTextW(Backspace, 4 characters): 3 'Bac'
+expect = [keys] GetKeyNameTextW(60): 0, error 87
 expect = [keys] SetFocus(NULL): before it, the window
 expect = [keys] unfocused
 expect = [keys] sysdown 41 001e0001
@@ -62,3 +74,4 @@ forbid = sys: NtUserGetKeyboardState (0x119d) is not implemented
 forbid = sys: NtUserToUnicodeEx (0x122f) is not implemented
 forbid = sys: NtUserGetAsyncKeyState (0x117e) is not implemented
 forbid = sys: NtUserSetFocus (0x1200) is not implemented
+forbid = sys: NtUserGetKeyNameText (0x119e) is not implemented

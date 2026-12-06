@@ -72,6 +72,7 @@ GetGuiResources@8
 GetIconInfo@8
 GetKeyboardState@4
 GetKeyState@4
+GetKeyNameTextW@12
 GetMenu@4
 GetMenuBarInfo@16
 GetMenuContextHelpId@4
@@ -238,3 +239,4 @@ SetTaskmanWindow@4
 GetTaskmanWindow@0
 SwitchToThisWindow@8
 ShowWindowAsync@8
+wsprintfA

@@ -138,11 +138,16 @@ pub(super) fn nt_user_unhook_windows_hook_ex(arguments: &[u32]) -> NtStatus {
 /// le crochet suivant du crochet courant du thread (`win32k::hook::call_next`)
 /// ; 0 sans crochet courant ou sans suivant. `lParam` est le MSG des
 /// crochets de messages, relu ici et réécrit pour WH_GETMESSAGE ; un MSG
-/// illisible rend 0 sans appel.
+/// illisible rend 0 sans appel. Un crochet de bas niveau n'a pas de suivant
+/// (`win32k::hook::call_low_level` appelle les autres) : 0, sans lire
+/// `lParam`.
 pub(super) fn nt_user_call_next_hook_ex(arguments: &[u32]) -> NtStatus {
     let [code, w_param, l_param, _ansi] = arguments[..4] else { unreachable!("4 arguments") };
     let thread = current();
     let Some(id) = win32k::hook::current_id(&thread) else { return NtStatus(0) };
+    if win32k::hook::is_low_level(id) {
+        return NtStatus(0);
+    }
     if id == wh::CBT {
         // Only HCBT_CREATEWND is called: its CBT_CREATEWNDW, read and
         // written back where the caller has it.
