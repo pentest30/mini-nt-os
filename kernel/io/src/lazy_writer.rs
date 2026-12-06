@@ -8,15 +8,21 @@
 //! ([`MountedVolumes::write_behind`]) ; l'arrêt les vide tous
 //! ([`MountedVolumes::flush`]).
 //!
-//! Sur un volume FAT, ce qui attend est le cache du disque, et les secteurs
-//! de la première FAT gardée en mémoire (`fat::FatVolume`) qu'aucune entrée
-//! n'a encore fait écrire : les données et les entrées des répertoires vont
-//! au disque dès qu'elles sont écrites, et la FAT avant chaque entrée qui
-//! la désigne, puis après la chaîne libérée d'une entrée effacée. Une
+//! Sur un volume FAT, ce qui attend est le cache du disque, les secteurs de
+//! la première FAT gardée en mémoire (`fat::FatVolume`) qu'aucune entrée
+//! n'a encore fait écrire, et les entrées que des écritures ont changées
+//! sans changer les clusters de leur fichier (`fat::FatVolume::hold_change`,
+//! comme le FCB de vfatfs ; la dernière fermeture du fichier les écrit
+//! aussi). Les données vont au disque dès qu'elles sont écrites, une entrée
+//! dont le fichier change de clusters aussi, et la FAT avant chaque entrée
+//! qui la désigne, puis après la chaîne libérée d'une entrée effacée. Une
 //! coupure de courant laisse ainsi un volume que fsck trouve propre ; elle
-//! ne perd que ce que le cache du disque tenait encore. (Avant cet ordre,
-//! une entrée écrite moins d'une seconde avant la coupure désignait une
-//! chaîne restée en mémoire : `C:\RECYCLED` du scénario `logon`.)
+//! ne perd que ce que le cache du disque tenait encore, et la taille et les
+//! dates qu'une entrée gardée n'avait pas écrites (une seconde au plus : les
+//! octets écrits au-delà de l'ancienne fin, dans les clusters du fichier,
+//! sont sur le disque, hors du fichier). (Avant cet ordre, une entrée
+//! écrite moins d'une seconde avant la coupure désignait une chaîne restée
+//! en mémoire : `C:\RECYCLED` du scénario `logon`.)
 //!
 //! Avant lui, la FAT de `C:` n'allait sur le disque qu'à un vidage explicite
 //! (NtFlushBuffersFile, la réécriture d'une ruche) : ce qu'une session

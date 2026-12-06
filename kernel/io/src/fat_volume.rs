@@ -13,9 +13,17 @@
 //!
 //! L'écriture : [`FatMount::create`] crée un fichier ou un répertoire,
 //! [`FatMount::write`] écrit dans un fichier, [`FatMount::set_size`] change sa
-//! taille ; l'entrée du fichier est réécrite à chaque fois. Un [`Node`] garde
-//! la place de son entrée : [`FatMount::current`] relit ce qu'elle dit, que
-//! tous les fichiers ouverts sur lui voient donc pareil.
+//! taille. Comme vfatfs garde la taille et les dates d'un fichier dans son
+//! FCB, l'entrée n'est réécrite que si les clusters du fichier changent (le
+//! premier, ou leur nombre) ; sinon le changement attend en mémoire
+//! (`FatVolume::hold_change`), jusqu'à la dernière fermeture du fichier
+//! ([`FatMount::write_entry_of`]), un vidage ([`FatMount::flush`]) ou
+//! l'écrivain paresseux ([`FatMount::write_behind`]). L'entrée du disque
+//! nomme toujours la chaîne du fichier : une coupure de courant laisse un
+//! volume propre, le fichier à sa taille d'avant. Un [`Node`] garde la place
+//! de son entrée : [`FatMount::current`] relit ce qu'elle dit (en mémoire
+//! d'abord), que tous les fichiers ouverts sur lui voient donc pareil, comme
+//! une recherche et une énumération du répertoire.
 //!
 //! Un verrou sérialise les opérations du volume : un verrou tournant, tant
 //! que le disque est en mémoire (un mutex viendra avec les vrais disques) ;
@@ -491,25 +499,54 @@ impl FatMount {
     }
 
     /// Change la chaîne et la taille du fichier `node` par `change`, puis
-    /// réécrit son entrée.
+    /// son entrée : réécrite si ses clusters changent (le premier, ou leur
+    /// nombre), sinon gardée en mémoire jusqu'à la dernière fermeture du
+    /// fichier, un vidage ou l'écrivain paresseux (`FatVolume::hold_change`,
+    /// comme le FCB de vfatfs).
     fn change(
         &self,
         node: &Node,
         change: impl FnOnce(&FatVolume<SharedBlockDevice>, &mut u32, &mut u32, u32) -> Result<(), FatError>,
     ) -> Result<Node, NtStatus> {
         let mut hint = self.lock.lock();
-        let node = self.current_locked(node)?;
-        let Some(at) = node.entry.filter(|_| !node.directory) else { return Err(STATUS_INVALID_DEVICE_REQUEST) };
+        let Some(at) = node.entry else { return Err(STATUS_INVALID_DEVICE_REQUEST) };
+        // What its entry says now (`current_locked`), kept for `hold_change`.
+        let held = self.fat.read_entry(at).map_err(device_error)?;
+        let node = Node::from_entry(&DirEntry::parse(&held), Some(at));
+        if node.directory {
+            return Err(STATUS_INVALID_DEVICE_REQUEST);
+        }
         let (mut first, mut size) =
             (node.first_cluster, u32::try_from(node.size).map_err(|_| STATUS_FILE_CORRUPT_ERROR)?);
+        let clusters = |size: u32| size.div_ceil(self.fat.cluster_bytes());
+        let before = (first, clusters(size));
         let changed = change(&self.fat, &mut first, &mut size, *hint);
         // What `change` did to the chain stays described, even if it failed,
         // with the date of the write: one write of the entry, and the node
-        // taken from what it wrote.
-        let entry = self.fat.record_change(at, first, size, self.now()).map_err(device_error)?;
+        // taken from what it wrote. Within the same clusters, the disk's
+        // entry still names the chain: the change waits in memory (a small
+        // write of a file cost five sector transfers, its data's two and its
+        // entry's three, and Dev-C++, which rewrites its INI a line at a time
+        // for each key at exit, took more than 15 s to end on a slow host).
+        let entry = if changed.is_ok() && (first, clusters(size)) == before {
+            self.fat.hold_change(at, held, first, size, self.now())
+        } else {
+            self.fat.record_change(at, first, size, self.now()).map_err(device_error)?
+        };
         changed.map_err(device_error)?;
         *hint = first.max(2);
         Ok(Node::from_entry(&DirEntry::parse(&entry), Some(at)))
+    }
+
+    /// La dernière fermeture du fichier `node` (IRP_MJ_CLEANUP du dernier
+    /// handle) : son entrée, si elle attend en mémoire, va au disque.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn write_entry_of(&self, node: &Node) -> Result<(), NtStatus> {
+        let Some(at) = node.entry else { return Ok(()) };
+        let _guard = self.lock.lock();
+        self.fat.write_held(at).map(|_| ()).map_err(device_error)
     }
 
     /// Change ce que NtSetInformationFile(FileBasicInformation) change de
