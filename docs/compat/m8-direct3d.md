@@ -115,7 +115,12 @@ privilège ; le `tar` de Windows ne lit pas le xz).
   construction s'arrête) : en-têtes d'XP (`_WIN32_WINNT` et `WINVER` à 0x0501, au lieu de 0x0A00) ; pas de
   `dlopen` ni de `dladdr` sous Windows (une libdl sans `<dlfcn.h>` faisait compiler `dladdr`) ; pas de `dumpbin`
   exigé ; les types récents de `gldrv.h` compilés quel que soit `WINVER` (DrvSetCallbackProcs ne copie que les
-  rappels que donne `opengl32`).
+  rappels que donne `opengl32`) ; la version de Mako vérifiée sans `distutils`, que Python n'a plus depuis la 3.12
+  (« Python (3.x) mako module >= 0.8.0 required » avec tout Mako : trouvé à l'étape 3, avec Python 3.15).
+- **Le `PATH` sous Windows** (trouvé à l'étape 3) : Meson prend `win_bison`, sinon le `yacc` de MSYS2, un script
+  que seul le `sh` de MSYS2 lance (« /usr/bin/bison: No such file or directory » sinon). L'ordre qui marche : les
+  `Scripts` de l'environnement Python de Meson et de Mako, puis `/c/msys64/usr/bin`, puis le reste ;
+  `--toolchain` désigne le GCC.
 - **Les fonctions récentes de LLVM** (`xtask/icd-src/xpcompat.c`) : GetFinalPathNameByHandleW,
   GetLogicalProcessorInformationEx, Get/SetThreadGroupAffinity, SetFileInformationByHandle, K32EnumProcessModules
   et K32GetProcessMemoryInfo (`psapi` sous XP), SHGetKnownFolderPath. Chacune est définie sous son nom et sous son
@@ -143,9 +148,10 @@ privilège ; le `tar` de Windows ne lit pas le xz).
   précisée) : une section d'image ne lit que ses en-têtes, ses pages viennent du fichier à la faute, et son fichier
   ne s'écrit ni ne s'efface tant qu'elle vit. Vérifié le 2026-11-25 avec les mêmes crochets d'essai, sans
   `memory = 1024` : l'ICD se charge avec 256 Mio (143 Mio libres au démarrage) et le triangle s'affiche.
-- Le disque RAM de démarrage ne dépasse pas 64 Mio : l'ICD ira sur un disque système plus grand (comme `app =`).
-- Les avis de licence (Mesa, LLVM, zlib) sont copiés dans `third_party/mesa-icd/licences/` ; ils iront sur le
-  disque avec la DLL.
+- ~~Le disque RAM de démarrage ne dépasse pas 64 Mio~~ : **fait** à l'étape 3, l'ICD va sur un disque système
+  plus grand (`requires = icd`, comme `app =`).
+- ~~Les avis de licence (Mesa, LLVM, zlib)~~, copiés dans `third_party/mesa-icd/licences/` : **fait** à l'étape 3,
+  ils vont sur le disque avec la DLL (`WINDOWS\LICENCES`).
 - Un hôte Linux demanderait une construction croisée de LLVM (`llvm-config` et `tblgen` de l'hôte) : pas encore,
   `icd-build` s'y arrête en le disant.
 
@@ -170,9 +176,40 @@ Le chemin ordinaire de l'`opengl32` épinglé (`icdload.c`, IntGetIcdData), sans
   the ICD DLL: mesaicd.dll. », et il garde son rendu logiciel. Avec `Version` 3 dans `mino.inf`, le scénario
   échoue (« Version mismatch between registry (3) and display driver (2) », vérifié).
 
+## Le triangle (étape 3 du spike « ICD XP »)
+
+L'ICD va sur le disque d'un scénario, et la sonde de `d3d9-spike` va jusqu'au triangle (scénario `d3d9-triangle`,
+le 2026-12-06).
+
+- **`requires = icd`** (`xtask/src/scenario.rs`, avec `requires = userland`) : `icd::disk_files` donne la DLL que
+  `icd-build` a vérifiée, si son tampon est encore l'empreinte de ses octets, et les trois avis de licence ; sinon
+  le scénario est sauté (« needs the Mesa ICD »). `icd_disk` (`xtask/src/main.rs`) écrit un disque système `C:` à
+  part par `tools/mkfat` : les fichiers du disque RAM, `WINDOWS\SYSTEM32\MESAICD.DLL`, `WINDOWS\LICENCES\MESA.TXT`,
+  `LLVM.TXT`, `ZLIB.TXT`, et 32 Mio libres. `requires = icd` refuse `app =` et tout autre `disk` : il apporte le sien.
+- **Avant** : le même scénario avec un disque système sans la DLL échoue sur « Could not load the ICD DLL:
+  mesaicd.dll. » ; `opengl32` garde son rendu logiciel, la sonde voit 36 formats, tous génériques.
+- **Avec l'ICD** : 132 formats de pixel, dont 36 génériques (les 96 autres sont ceux de l'ICD, sans
+  PFD_GENERIC_FORMAT ; le premier a les drapeaux 0x8024, PFD_DRAW_TO_WINDOW, PFD_SUPPORT_OPENGL,
+  PFD_SUPPORT_COMPOSITION) ; wined3d garde ceux de l'ICD et lit GL_RENDERER « llvmpipe (LLVM 11.1.0, 128 bits) » ;
+  faute de fabricant connu, il annonce sa carte par défaut (« NVIDIA GeForce 8800 GTX », `nv4_disp.dll`), shaders
+  3.0 (0xFFFE0300, 0xFFFF0300) ; CreateDevice(HAL), Clear, DrawPrimitiveUP et Present rendent 0.
+- **Le flux de commandes de wined3d** : Clear, DrawPrimitiveUP et Present ne font que mettre leur travail en file ;
+  un thread de wined3d le fait plus tard, et le SwapBuffers de l'ICD copie le tampon de llvmpipe (384×256 : la
+  zone cliente de 320×240 arrondie à ses tuiles) dans la fenêtre par un seul StretchDIBits sur son DC, que win32k
+  découpe à la zone cliente. Une capture prise à la fin de la sonde, juste après Present, montrait encore la
+  couleur du bureau (5A7EDC) dans la zone cliente. La sonde émet donc une requête d'événement après Present
+  (D3DQUERYTYPE_EVENT, D3DISSUE_END) et attend qu'elle rende S_OK (GetData, D3DGETDATA_FLUSH) : le StretchDIBits
+  vient avant, et la trame est à l'écran après 1,9 à 2,6 s sous QEMU (une trace d'essai, non commitée, des services de
+  win32k de la sonde).
+- **Vérifié** : la capture montre le triangle rouge, pointe en haut, sur le bleu de la fenêtre ; quatre pixels :
+  deux rouges près de la base, un bleu à côté de la pointe (pas retourné), un bleu dans le coin de la zone cliente.
+  AMD et Intel.
+
 ## Vu en chemin
 
 - NtGdiGetDeviceGammaRamp (0x10ab) n'a pas de handler : wined3d le demande à la création du device et s'en passe.
+- Avec l'ICD, wined3d écrit « PolygonOffset scale factor detection failed, using fallback value 2^23 » à la
+  création du device : sans effet sur le triangle.
 - NtGdiExtEscape (0x108e) n'avait pas de handler : `opengl32` demande QUERYESCSUPPORT pour OPENGL_GETINFO et, sans
   réponse, prend son rendu logiciel. Fait à l'étape 2 (ci-dessus).
 - Un crochet de type 4 (WH_CALLWNDPROC) est posé par la pile sans être encore appelé par win32k.
@@ -185,4 +222,8 @@ renderer de Mesa ;
 il vérifie ce que win32k dit des formats de pixel (aucun décrit, posé ni échangé ; un DC en mémoire et un handle
 faux) et interdit les deux échecs corrigés, les six services sans handler et les refus d'`opengl32` (clé
 absente, versions différentes, échappement promis sans réponse). Retirer WindowFromDC le fait échouer
-(vérifié). Quand l'ICD sera là, le plancher montera jusqu'au triangle (`screen` sur ses pixels).
+(vérifié). Il reste le plancher sans l'ICD : `opengl32` y garde son rendu logiciel.
+
+`d3d9-triangle` (`requires = icd`) lance la même sonde avec l'ICD sur le disque : il attend l'ICD annoncé,
+llvmpipe comme renderer, chaque appel de la sonde à 0 jusqu'à la trame présentée, et interdit « Could not load
+the ICD DLL », un refus de version et un STOP ; puis quatre pixels de la capture (`screen`).

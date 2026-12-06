@@ -1,5 +1,29 @@
 # Notes de passation
 
+- **Le triangle de Direct3D 9 par l'ICD Mesa (étape 3 du spike « ICD XP »)** (`claude/d3d9-triangle`, M8,
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-triangle-étape-3-du-spike--icd-xp-) ; ADR-025).
+  - **Avant.** L'ICD (50 Mio) ne tenait pas sur le disque RAM (64 Mio au plus pour le chargeur) et aucun scénario ne
+    l'avait. Un disque système sans la DLL : « Could not load the ICD DLL: mesaicd.dll. », 36 formats, tous
+    génériques.
+  - **Ce qui change.**
+    - `requires = icd` (`xtask/src/scenario.rs`) : la DLL vérifiée par `icd-build` (son tampon égal à l'empreinte de
+      ses octets, `icd::disk_files`) et ses trois licences vont sur un disque système `C:` à part (`icd_disk` de
+      `xtask/src/main.rs`, par `tools/mkfat`, 32 Mio libres) ; sans eux, le scénario est sauté.
+    - Scénario `d3d9-triangle` : la sonde de `d3d9-spike` (`tests/native/d3d1.c`) attend maintenant la trame
+      présentée par une requête d'événement, car wined3d rend dans son propre thread ; quatre pixels de la capture.
+    - `icd::PATCHES` : la vérification de Mako sans `distutils` (Python 3.12 et plus).
+  - **Vérifié.**
+    - L'ICD reconstruit sur cet hôte : GCC 14.3.0 de winlibs (i686, TLS émulée), Python 3.15 et Meson dans un
+      environnement à part, `/c/msys64/usr/bin` juste après ses `Scripts` dans le `PATH` (le `yacc` de MSYS2) ;
+      Mesa en 19 min une fois LLVM construit.
+    - `d3d9-triangle`, AMD et Intel : 132 formats (36 génériques), llvmpipe, la trame à l'écran après 1,9 à 2,6 s, le
+      triangle rouge pointe en haut sur le bleu. `d3d9-spike` inchangé.
+    - Tests hôte de `xtask` (le disque de l'ICD, `disk_files` : pas construite, sans tampon, tampon faux, une
+      licence absente ; l'analyse de `requires = icd`) ; six mutations prises chacune par un test.
+  - **Pas encore** : NtGdiGetDeviceGammaRamp (wined3d s'en passe) ; mesurer les images par seconde (le second
+    critère du M8 : 20 en 800×600) ; un hôte Linux pour `icd-build`.
+  - **Suite** : le son ou les timers du M8, ou une mesure de débit de llvmpipe sous QEMU.
+
 - **Le parcours d'OpenOffice : le dixième du M7** (`claude/openoffice-route`, M7, sur `claude/ole32-register`,
   [`compat/applications.md`](compat/applications.md#le-parcours-dopenoffice-le-2026-12-05)). Writer, au clavier de
   QEMU : une ligne tapée, Ctrl+S, « ROUTE.odt » dans My Documents (8 763 octets, un ZIP), fermé ; rouvert sur le
@@ -3201,8 +3225,9 @@ aussi (étape 8). `NtOpenKey`, `NtQueryValueKey`, `NtOpenDirectoryObject`, `NtOp
   (`claude/m8-ext-escape`, PR 198) : win32k annonce l'ICD (NtGdiExtEscape : QUERYESCSUPPORT, OPENGL_GETINFO `Mesa` 2/1,
   `win32k::gdi::escape`, `DisplayDriver::opengl_icd`), `mino.inf` écrit `OpenGLDrivers\Mesa` ; `opengl32` va
   jusqu'à LoadLibrary de `mesaicd.dll` (scénario `d3d9-spike`). Une image de 50 Mio se charge maintenant avec
-  256 Mio (`claude/image-read`, sections d'image paginées). Reste le scénario `d3d9-spike` jusqu'au triangle
-  (étape 3), avec la DLL et ses licences sur le disque.
+  256 Mio (`claude/image-read`, sections d'image paginées). Étape 3 faite (`claude/d3d9-triangle`) : la DLL et
+  ses licences sur le disque d'un scénario (`requires = icd`), le triangle à l'écran (scénario `d3d9-triangle`) ;
+  le spike « ICD XP » est fini.
 - Router #DB, #BR, #NP, #SS, #AC du mode utilisateur vers KiDispatchException (aujourd'hui seuls #DE, #BP, #UD,
   #GP, #PF et `int 2Ch`).
 - KiDispatchException : si la pile utilisateur ne reçoit pas le contexte, le processus se termine avec le code de
