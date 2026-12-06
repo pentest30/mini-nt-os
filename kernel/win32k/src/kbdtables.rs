@@ -11,22 +11,27 @@
 //!   touche selon l'état du clavier (les modificateurs de la disposition,
 //!   Caps Lock, AltGr), les touches mortes, et Ctrl + lettre ;
 //! - [`to_unicode`] (IntToUnicodeEx) : ToUnicode, avec la touche morte en
-//!   attente.
+//!   attente ;
+//! - [`Tables::key_name`] (NtUserGetKeyNameText) : le nom d'une touche,
+//!   celui des listes de la disposition (`pKeyNames`, `pKeyNamesExt`), ou
+//!   son caractère.
 //!
 //! L'état du clavier est celui que rend GetKeyboardState : un octet par
 //! touche virtuelle, [`DOWN`] pour une touche enfoncée, [`LOCKED`] pour une
 //! touche basculée (Caps Lock).
 //!
-//! Pas encore : les ligatures (`pLigature`), les noms des touches.
+//! Pas encore : les ligatures (`pLigature`), les noms des touches mortes
+//! (`pKeyNamesDead`), que GetKeyNameText ne lit pas non plus chez ReactOS.
 
 use alloc::vec::Vec;
 use core::mem::size_of;
 
 use abi::kbd::{
-    DeadKey32, KbdTables32, Modifiers32, VkToWcharTable32, VscVk32, CAPLOK, CAPLOKALTGR, KBDALT, KBDCTRL, KBDSHIFT,
-    KLLF_ALTGR, MODIFIERS_MOD_NUMBER, WCH_DEAD, WCH_LGTR, WCH_NONE,
+    DeadKey32, KbdTables32, Modifiers32, VkToWcharTable32, VscLpwstr32, VscVk32, CAPLOK, CAPLOKALTGR, KBDALT, KBDCTRL,
+    KBDSHIFT, KLLF_ALTGR, MODIFIERS_MOD_NUMBER, WCH_DEAD, WCH_LGTR, WCH_NONE,
 };
 use abi::user::vk::{VK_CAPITAL, VK_CONTROL, VK_MENU, VK_RMENU};
+use abi::user::KF_EXTENDED;
 
 /// L'état du clavier : un octet par touche virtuelle.
 pub type KeyState = [u8; 256];
@@ -49,6 +54,20 @@ pub fn is_locked(state: &KeyState, vk: u8) -> bool {
 const MAX_ENTRIES: usize = 512;
 /// Les tables de caractères au plus.
 const MAX_WCHAR_TABLES: usize = 16;
+/// Les caractères au plus du nom d'une touche, sans son NUL.
+const MAX_NAME: usize = 64;
+
+/// Le bit 25 du `lParam` de GetKeyNameText (LP_DO_NOT_CARE_BIT) : Shift,
+/// Ctrl et Alt sans distinguer leur côté.
+pub const KEY_NAME_EITHER_SIDE: u32 = 1 << 25;
+/// Les scan codes que ce bit confond (`SCANCODE_*` de ReactOS).
+const SCAN_LSHIFT: u8 = 0x2A;
+const SCAN_RSHIFT: u8 = 0x36;
+const SCAN_CTRL: u8 = 0x1D;
+const SCAN_ALT: u8 = 0x38;
+
+/// Une liste de noms : un scan code et son nom.
+pub type KeyNames = Vec<(u8, Vec<u16>)>;
 
 /// Une ligne d'une table de caractères (VK_TO_WCHARS).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +109,10 @@ pub struct Tables {
     pub vsc_to_vk_e0: Vec<(u8, u16)>,
     pub vsc_to_vk_e1: Vec<(u8, u16)>,
     pub locale_flags: u32,
+    /// Les noms des scan codes sans préfixe (`pKeyNames`).
+    pub key_names: KeyNames,
+    /// Les noms des touches étendues, après `E0` (`pKeyNamesExt`).
+    pub key_names_ext: KeyNames,
 }
 
 /// Lit `count` octets en `va` (une adresse à la base `base`) par `read`.
@@ -120,6 +143,28 @@ fn list<'a, T>(
         entries.push(entry);
     }
     None
+}
+
+/// La chaîne large terminée par un NUL en `va`, sans lui ; `None` si elle
+/// sort de l'image ou dépasse [`MAX_NAME`] caractères.
+fn wide_string<'a>(read: &dyn Fn(u32, usize) -> Option<&'a [u8]>, base: u32, va: u32) -> Option<Vec<u16>> {
+    let mut chars = Vec::new();
+    for index in 0..=MAX_NAME {
+        let unit = at(read, base, va.checked_add(2 * index as u32)?, 2)?;
+        match u16::from_le_bytes([unit[0], unit[1]]) {
+            0 => return Some(chars),
+            ch => chars.push(ch),
+        }
+    }
+    None
+}
+
+/// Les noms (VSC_LPWSTR) en `va`, jusqu'à celui sans chaîne.
+fn key_names<'a>(read: &dyn Fn(u32, usize) -> Option<&'a [u8]>, base: u32, va: u32) -> Option<KeyNames> {
+    list(read, base, va, size_of::<VscLpwstr32>(), VscLpwstr32::from_bytes, |entry| entry.name == 0)?
+        .into_iter()
+        .map(|entry| Some((entry.vsc, wide_string(read, base, entry.name)?)))
+        .collect()
 }
 
 impl Tables {
@@ -182,7 +227,36 @@ impl Tables {
             vsc_to_vk_e0: prefixed(head.vsc_to_vk_e0)?,
             vsc_to_vk_e1: prefixed(head.vsc_to_vk_e1)?,
             locale_flags: head.locale_flags,
+            key_names: key_names(read, base, head.key_names)?,
+            key_names_ext: key_names(read, base, head.key_names_ext)?,
         })
+    }
+
+    /// NtUserGetKeyNameText : le nom de la touche de `l_param` (son scan
+    /// code dans les bits 16 à 23 ; le bit 24, `KF_EXTENDED` du mot haut :
+    /// une touche étendue ; [`KEY_NAME_EITHER_SIDE`] : Shift, Ctrl ou Alt
+    /// sans leur côté), celui de la liste de la disposition (étendue ou non),
+    /// ou, sans nom, le caractère sans modificateur de la touche virtuelle du
+    /// scan code sans préfixe (IntVkToChar, comme ReactOS : « a » pour A) ;
+    /// `None` sans l'un ni l'autre.
+    pub fn key_name(&self, l_param: u32) -> Option<Vec<u16>> {
+        let mut scan = (l_param >> 16) as u8;
+        let mut extended = (l_param >> 16) & KF_EXTENDED != 0;
+        if l_param & KEY_NAME_EITHER_SIDE != 0 {
+            if scan == SCAN_RSHIFT && !extended {
+                scan = SCAN_LSHIFT;
+            } else if scan == SCAN_CTRL || scan == SCAN_ALT {
+                extended = false;
+            }
+        }
+        let names = if extended { &self.key_names_ext } else { &self.key_names };
+        if let Some((_, name)) = names.iter().find(|&&(vsc, _)| vsc == scan) {
+            return Some(name.clone());
+        }
+        // A virtual key with flags (KBDEXT, KBDNUMPAD…) is in no row.
+        let vk = u8::try_from(self.vsc_to_vk(u16::from(scan))).ok().filter(|&vk| vk != 0)?;
+        let ch = self.translate_char(vk, None)?.ch;
+        (ch != 0).then(|| alloc::vec![ch])
     }
 
     /// IntVscToVk : la touche virtuelle (avec ses drapeaux) du scan code
@@ -291,7 +365,9 @@ mod tests {
     extern crate std;
 
     use super::*;
+    use abi::kbd::KBDEXT;
     use abi::user::vk::{VK_LSHIFT, VK_SHIFT};
+    use std::string::String;
 
     /// A layout's image, flat (its RVAs are offsets), at base 0x1000_0000:
     /// a QWERTY subset with Shift, Ctrl and Alt, a dead key and AltGr.
@@ -328,6 +404,26 @@ mod tests {
     }
 
     const ACUTE: u16 = 0x00B4;
+    /// Bit 24 of GetKeyNameText's `lParam`: an extended key.
+    const EXTENDED: u32 = 1 << 24;
+
+    /// `text`, a wide string with its NUL: its address.
+    fn put_name(image: &mut Image, text: &str) -> u32 {
+        let units: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        image.put(&units)
+    }
+
+    /// A list of names (VSC_LPWSTR), up to its empty entry: its address.
+    fn put_names(image: &mut Image, names: &[(u8, &str)]) -> u32 {
+        let mut entries = Vec::new();
+        for &(vsc, text) in names {
+            let at = put_name(image, text);
+            entries.extend_from_slice(&[vsc, 0, 0, 0]);
+            entries.extend_from_slice(&at.to_le_bytes());
+        }
+        entries.extend_from_slice(&[0; 8]);
+        image.put(&entries)
+    }
 
     /// The tables: their RVA in the image.
     fn layout(image: &mut Image) -> u32 {
@@ -360,6 +456,7 @@ mod tests {
         vsc[0x02] = u16::from(b'1');
         vsc[0x12] = u16::from(b'E');
         vsc[0x10] = 0xFF;
+        vsc[0x11] = KBDEXT | u16::from(b'A');
         vsc[0x2A % 0x13] = u16::from(VK_LSHIFT);
         let vsc: Vec<u8> = vsc.iter().flat_map(|vk| vk.to_le_bytes()).collect();
         let vsc = image.put(&vsc);
@@ -373,6 +470,10 @@ mod tests {
         head[28] = 0x13;
         head[32..36].copy_from_slice(&e0.to_le_bytes());
         head[40..44].copy_from_slice(&KLLF_ALTGR.to_le_bytes());
+        let names = put_names(image, &[(0x01, "Esc"), (0x1D, "Ctrl"), (0x2A, "Shift"), (0x36, "Right Shift")]);
+        let names_ext = put_names(image, &[(0x1D, "Right Ctrl")]);
+        head[12..16].copy_from_slice(&names.to_le_bytes());
+        head[16..20].copy_from_slice(&names_ext.to_le_bytes());
         image.put(&head) - BASE
     }
 
@@ -390,6 +491,10 @@ mod tests {
         down.iter().for_each(|&vk| state[usize::from(vk)] |= DOWN);
         locked.iter().for_each(|&vk| state[usize::from(vk)] |= LOCKED);
         state
+    }
+
+    fn name(tables: &Tables, l_param: u32) -> Option<String> {
+        tables.key_name(l_param).map(|name| String::from_utf16(&name).unwrap())
     }
 
     fn ch(tables: &Tables, vk: u8, state: &KeyState) -> Option<char> {
@@ -462,6 +567,45 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_named_by_its_layout_or_by_its_character() {
+        let tables = tables();
+        assert_eq!((tables.key_names.len(), tables.key_names_ext.len()), (4, 1));
+        assert_eq!(name(&tables, 0x01 << 16).as_deref(), Some("Esc"));
+        assert_eq!(name(&tables, 0x01 << 16 | 0xFFFF).as_deref(), Some("Esc"), "the low word does not count");
+        assert_eq!(name(&tables, 0x1D << 16).as_deref(), Some("Ctrl"));
+        assert_eq!(name(&tables, EXTENDED | 0x1D << 16).as_deref(), Some("Right Ctrl"), "E0: the other list");
+        assert_eq!(name(&tables, 0x36 << 16).as_deref(), Some("Right Shift"));
+        // Either side: right Shift is left Shift, Ctrl and Alt lose E0.
+        assert_eq!(name(&tables, KEY_NAME_EITHER_SIDE | 0x36 << 16).as_deref(), Some("Shift"));
+        assert_eq!(name(&tables, KEY_NAME_EITHER_SIDE | EXTENDED | 0x1D << 16).as_deref(), Some("Ctrl"));
+        assert_eq!(name(&tables, KEY_NAME_EITHER_SIDE | EXTENDED | 0x36 << 16), None, "E0 36 stays itself");
+        // Without a name, the character of the key without modifiers.
+        assert_eq!(name(&tables, 0x12 << 16).as_deref(), Some("e"), "E, not Shift+E");
+        assert_eq!(name(&tables, EXTENDED | 0x02 << 16).as_deref(), Some("1"), "no extended name: the plain key");
+        assert_eq!(name(&tables, 0x11 << 16), None, "a virtual key with flags is in no row");
+        assert_eq!(name(&tables, 0x10 << 16), None, "0xFF: no key");
+        assert_eq!(name(&tables, 0x40 << 16), None, "past the table");
+    }
+
+    /// The layout's name of Esc replaced by `count` times 'x' and a NUL.
+    fn long_name(count: usize) -> Option<Tables> {
+        let mut image = Image::new();
+        let rva = layout(&mut image);
+        let text: std::string::String = core::iter::repeat_n('x', count).collect();
+        let list = put_names(&mut image, &[(0x01, &text)]);
+        image.bytes[rva as usize + 12..rva as usize + 16].copy_from_slice(&list.to_le_bytes());
+        let read = image.read();
+        Tables::parse(&read, BASE, rva)
+    }
+
+    #[test]
+    fn a_name_is_read_up_to_its_nul_within_a_limit() {
+        let tables = long_name(MAX_NAME).expect("a name of the longest length");
+        assert_eq!(tables.key_name(0x01 << 16).map(|name| name.len()), Some(MAX_NAME));
+        assert!(long_name(MAX_NAME + 1).is_none(), "one character more: refused");
+    }
+
+    #[test]
     fn malformed_tables_are_refused() {
         let mut image = Image::new();
         let rva = layout(&mut image);
@@ -500,5 +644,10 @@ mod tests {
         assert_eq!(ch(&tables, b'1', &state(&[VK_SHIFT], &[])), Some('!'));
         assert_eq!(ch(&tables, 0x0D, &none), Some('\r'));
         assert_eq!(ch(&tables, 0x20, &none), Some(' '));
+        assert_eq!((tables.key_names.len(), tables.key_names_ext.len()), (52, 23));
+        assert_eq!(name(&tables, 0x01 << 16).as_deref(), Some("Esc"));
+        assert_eq!(name(&tables, EXTENDED | 0x1D << 16).as_deref(), Some("Right Ctrl"));
+        assert_eq!(name(&tables, 0x1E << 16).as_deref(), Some("a"));
+        assert_eq!(name(&tables, 0x3A << 16).as_deref(), Some("CAPLOK Lock"), "ReactOS's name for Caps Lock");
     }
 }

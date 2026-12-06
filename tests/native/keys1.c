@@ -9,7 +9,8 @@
  * types keys through QEMU's monitor (`keys =`), which the raw input thread
  * turns into WM_KEYDOWN and WM_KEYUP for the window, and TranslateMessage
  * into WM_CHAR. On Enter, it says what it was typed, with GetKeyState,
- * GetKeyboardState and ToUnicodeEx; then it takes the keyboard from its
+ * GetKeyboardState and ToUnicodeEx, and the names of a few keys
+ * (GetKeyNameTextW); then it takes the keyboard from its
  * window (SetFocus(NULL)): the next key is a system key (WM_SYSKEYDOWN)
  * for the active window, after which it gives the keyboard back and ends
  * with EXIT_STATUS. Each result goes to the debug port (DbgPrint), where
@@ -111,6 +112,7 @@ __declspec(dllimport) unsigned long __cdecl DbgPrint(const char *format, ...);
 __declspec(dllimport) void __stdcall ExitProcess(UINT code);
 __declspec(dllimport) DWORD __stdcall GetCurrentProcessId(void);
 __declspec(dllimport) HINSTANCE __stdcall GetModuleHandleW(const WCHAR *name);
+__declspec(dllimport) DWORD __stdcall GetLastError(void);
 
 __declspec(dllimport) HDESK __stdcall CreateDesktopW(const WCHAR *name, const WCHAR *device, void *mode, DWORD flags,
                                                      DWORD access, void *attributes);
@@ -125,6 +127,7 @@ __declspec(dllimport) BOOL __stdcall EndPaint(HWND window, const PAINTSTRUCT *pa
 __declspec(dllimport) LRESULT __stdcall DispatchMessageW(const MSG *message);
 __declspec(dllimport) SHORT __stdcall GetAsyncKeyState(int key);
 __declspec(dllimport) BOOL __stdcall GetKeyboardState(BYTE *state);
+__declspec(dllimport) int __stdcall GetKeyNameTextW(LONG l, WCHAR *buffer, int size);
 __declspec(dllimport) SHORT __stdcall GetKeyState(int key);
 __declspec(dllimport) BOOL __stdcall GetMessageW(MSG *message, HWND window, UINT min, UINT max);
 __declspec(dllimport) HKL __stdcall LoadKeyboardLayoutW(const WCHAR *klid, UINT flags);
@@ -172,8 +175,30 @@ static BOOL take_a_desktop(void)
     return 1;
 }
 
-/* What the thread's key state says on Enter (Shift is up), and a
-   translation by ToUnicodeEx with Shift down. */
+/* GetKeyNameTextW in a buffer of `size` characters: the name of the
+   layout's list for the scan code in bits 16-23 (bit 24: an extended key,
+   its other list; bit 25: either side of Shift, Ctrl and Alt), else the
+   key's character without modifiers; 0 and ERROR_INVALID_PARAMETER for a
+   key without either. */
+static void key_name(const char *label, LONG l, int size)
+{
+    WCHAR wide[16];
+    char narrow[16];
+    int count, i;
+
+    memset(wide, 0, sizeof wide);
+    count = GetKeyNameTextW(l, wide, size);
+    for (i = 0; i < 15 && wide[i]; ++i)
+        narrow[i] = (char)wide[i];
+    narrow[i] = 0;
+    if (count)
+        DbgPrint("[keys] GetKeyNameTextW(%s): %d '%s'\n", label, count, narrow);
+    else
+        DbgPrint("[keys] GetKeyNameTextW(%s): 0, error %lu\n", label, GetLastError());
+}
+
+/* What the thread's key state says on Enter (Shift is up), a translation
+   by ToUnicodeEx with Shift down, and the names of a few keys. */
 static void report(void)
 {
     BYTE state[256];
@@ -192,6 +217,14 @@ static void report(void)
     state[VK_SHIFT] = 0x80;
     count = ToUnicodeEx('Q', 0x10, state, chars, 4, 0, 0);
     DbgPrint("[keys] ToUnicodeEx(Q, Shift): %d, %04x\n", count, chars[0]);
+    key_name("Esc", 0x00010000, 16);
+    key_name("A", 0x001E0000, 16);
+    key_name("E0 1D", 0x011D0000, 16);
+    key_name("E0 1D, either side", 0x031D0000, 16);
+    key_name("36", 0x00360000, 16);
+    key_name("36, either side", 0x02360000, 16);
+    key_name("Backspace, 4 characters", 0x000E0000, 4);
+    key_name("60", 0x00600000, 16);
 }
 
 static LRESULT __stdcall keys_procedure(HWND window, UINT message, WPARAM w, LPARAM l)

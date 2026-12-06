@@ -45,7 +45,13 @@
 //! Une touche d'un raccourci (RegisterHotKey) devient WM_HOTKEY
 //! (`crate::hotkey::process`) au lieu d'un message de touche.
 //!
-//! Pas encore : la souris, les crochets (WH_KEYBOARD_LL), Alt + pavé
+//! Chaque touche passe d'abord par les crochets WH_KEYBOARD_LL
+//! ([`low_level_key`], co_CallLowLevelKeyboardHook ;
+//! `crate::hook::call_low_level`), une fois l'état du clavier changé : s'ils
+//! l'avalent, elle ne va à aucune fenêtre ; elle reste dans l'état du
+//! clavier, et les raccourcis la voient encore (ProcessKeyEvent).
+//!
+//! Pas encore : les crochets WH_KEYBOARD, Alt + pavé
 //! numérique, Alt + Tab, le changement de disposition par Alt + Maj, les
 //! voyants, Impr. écran, SendInput, la règle du premier plan (CanForceFG,
 //! LockSetForegroundWindow), une application qui refuse WM_NCACTIVATE pour
@@ -60,10 +66,10 @@ use abi::user::vk::{
     VK_RSHIFT, VK_SHIFT, VK_UP,
 };
 use abi::user::{
-    Msg32, KF_ALTDOWN, KF_EXTENDED, KF_REPEAT, KF_UP, WA_ACTIVE, WA_INACTIVE, WM_ACTIVATE, WM_ACTIVATEAPP, WM_CHAR,
-    WM_DEADCHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_NCACTIVATE, WM_SETFOCUS, WM_SYSCHAR, WM_SYSDEADCHAR,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WNDS_ACTIVEFRAME, WS_CHILD, WS_DISABLED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_MINIMIZE, WS_POPUP, WS_VISIBLE,
+    llkhf, wh, KbdLlHookStruct32, Msg32, KF_ALTDOWN, KF_EXTENDED, KF_REPEAT, KF_UP, WA_ACTIVE, WA_INACTIVE,
+    WM_ACTIVATE, WM_ACTIVATEAPP, WM_CHAR, WM_DEADCHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_NCACTIVATE, WM_SETFOCUS,
+    WM_SYSCHAR, WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDS_ACTIVEFRAME, WS_CHILD, WS_DISABLED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZE, WS_POPUP, WS_VISIBLE,
 };
 use abi::user::{HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE};
 use hal::sync::KSpinLock;
@@ -257,6 +263,37 @@ pub fn key_message(keys: &mut AsyncKeys, input: &KeyInput, hwnd: u32, no_focus: 
     }
     let l_param = 1 | (u32::from(input.scan) | flags) << 16;
     Msg32 { hwnd, message, w_param: u32::from(fixed), l_param, time, ..Msg32::default() }
+}
+
+/// co_CallLowLevelKeyboardHook : ce que les crochets WH_KEYBOARD_LL
+/// reçoivent de la touche `input`, dans l'état `keys` du clavier qu'elle a
+/// changé, au temps `time` : son `wParam` et son KBDLLHOOKSTRUCT. Le
+/// `wParam` est WM_KEYUP pour toute touche relâchée (jamais WM_SYSKEYUP,
+/// comme ReactOS), WM_SYSKEYDOWN si Alt est enfoncée sans Ctrl, WM_KEYDOWN
+/// sinon ; la touche virtuelle est celle de la disposition (VK_LSHIFT, pas
+/// VK_SHIFT).
+pub fn low_level_key(input: &KeyInput, keys: &KeyState, time: u32) -> (u32, KbdLlHookStruct32) {
+    let alt = is_down(keys, VK_MENU);
+    let mut flags = 0;
+    if input.extended {
+        flags |= llkhf::EXTENDED;
+    }
+    if alt {
+        flags |= llkhf::ALTDOWN;
+    }
+    if input.up {
+        flags |= llkhf::UP;
+    }
+    let message = if input.up {
+        WM_KEYUP
+    } else if alt && !is_down(keys, VK_CONTROL) {
+        WM_SYSKEYDOWN
+    } else {
+        WM_KEYDOWN
+    };
+    let record =
+        KbdLlHookStruct32 { vk_code: input.vk.into(), scan_code: input.scan.into(), flags, time, extra_info: 0 };
+    (message, record)
 }
 
 /// L'état du clavier.
@@ -504,8 +541,11 @@ pub fn activate_other_min(window: &Arc<Window>) -> bool {
 }
 
 /// La disposition de `thread` (aucun : la première chargée,
-/// W32kGetDefaultKeyLayout).
-fn layout_of(thread: Option<&ThreadInfo>) -> Option<Arc<KeyboardLayout>> {
+/// W32kGetDefaultKeyLayout) ; `None` sans disposition chargée.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn layout_of(thread: Option<&ThreadInfo>) -> Option<Arc<KeyboardLayout>> {
     thread
         .and_then(ThreadInfo::keyboard_layout)
         .or_else(|| crate::keyboard::layouts().first().and_then(|&hkl| crate::keyboard::layout(hkl)))
@@ -547,19 +587,23 @@ pub fn process_keyboard_input(data: &KeyboardInputData) {
     }
 }
 
-/// ProcessKeyEvent : `input` change l'état du clavier et, s'il y a un
-/// premier plan, devient un message pour sa fenêtre qui a le clavier (ou sa
-/// fenêtre active).
+/// ProcessKeyEvent : `input` change l'état du clavier, passe par les
+/// crochets WH_KEYBOARD_LL et, s'ils ne l'avalent pas, devient un message
+/// pour la fenêtre du premier plan qui a le clavier (ou sa fenêtre active).
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans le thread d'entrée brute : attend les crochets.
 fn send_key(input: &KeyInput, foreground: Option<&ThreadInfo>) {
     let (active, focus) = foreground.map_or((0, 0), |thread| thread.queue.with(|q| (q.active, q.focus)).0);
     let hwnd = if focus != 0 { focus } else { active };
-    let (message, modifiers) = {
+    let (message, modifiers, (hook_message, record)) = {
         let mut keys = ASYNC.lock();
         let message = key_message(&mut keys, input, hwnd, foreground.is_some() && focus == 0, message_time());
-        (message, crate::hotkey::modifiers(&keys.state))
+        (message, crate::hotkey::modifiers(&keys.state), low_level_key(input, &keys.state, message.time))
     };
+    let swallowed = crate::hook::call_low_level(wh::KEYBOARD_LL, hook_message, record.as_bytes()) != 0;
     // A hotkey (Ctrl+Alt+Del for winlogon) takes the key: no key message.
-    if crate::hotkey::process(simplify_vk(input.vk), !input.up, modifiers, message.time) {
+    if crate::hotkey::process(simplify_vk(input.vk), !input.up, modifiers, message.time) || swallowed {
         return;
     }
     if let Some(thread) = foreground {
@@ -989,6 +1033,48 @@ mod tests {
 
     fn key(vk: u8, scan: u16, extended: bool, up: bool) -> KeyInput {
         KeyInput { vk, scan, extended, up }
+    }
+
+    /// The `wParam` and KBDLLHOOKSTRUCT a key gives WH_KEYBOARD_LL, once it
+    /// has changed `keys` (as `send_key` takes them).
+    fn hooked(keys: &mut AsyncKeys, input: KeyInput, time: u32) -> (u32, KbdLlHookStruct32) {
+        let _ = key_message(keys, &input, 0x10, false, time);
+        low_level_key(&input, &keys.state, time)
+    }
+
+    #[test]
+    fn a_low_level_keyboard_hook_sees_the_layout_s_key_and_its_flags() {
+        use abi::user::vk::VK_LMENU;
+        let mut keys = AsyncKeys::default();
+        let (message, record) = hooked(&mut keys, key(b'A', 0x1E, false, false), 1000);
+        assert_eq!(message, WM_KEYDOWN);
+        assert_eq!(record, KbdLlHookStruct32 { vk_code: 0x41, scan_code: 0x1E, flags: 0, time: 1000, extra_info: 0 });
+        let (message, record) = hooked(&mut keys, key(b'A', 0x1E, false, true), 1010);
+        assert_eq!((message, record.flags, record.time), (WM_KEYUP, llkhf::UP, 1010));
+        // The left Shift keeps its own key (not VK_SHIFT); the right Ctrl is
+        // extended.
+        let (_, record) = hooked(&mut keys, key(VK_LSHIFT, 0x2A, false, false), 0);
+        assert_eq!((record.vk_code, record.flags), (u32::from(VK_LSHIFT), 0));
+        let (_, record) = hooked(&mut keys, key(VK_LSHIFT, 0x2A, false, true), 0);
+        assert_eq!(record.flags, llkhf::UP);
+        let (message, record) = hooked(&mut keys, key(VK_RCONTROL, 0x1D, true, false), 0);
+        assert_eq!((message, record.vk_code, record.flags), (WM_KEYDOWN, u32::from(VK_RCONTROL), llkhf::EXTENDED));
+        let _ = hooked(&mut keys, key(VK_RCONTROL, 0x1D, true, true), 0);
+        // Alt itself, then a key with Alt down: WM_SYSKEYDOWN, LLKHF_ALTDOWN;
+        // their releases are WM_KEYUP (ReactOS gives no WM_SYSKEYUP).
+        let (message, record) = hooked(&mut keys, key(VK_LMENU, 0x38, false, false), 0);
+        assert_eq!((message, record.flags), (WM_SYSKEYDOWN, llkhf::ALTDOWN));
+        let (message, record) = hooked(&mut keys, key(b'X', 0x2D, false, false), 0);
+        assert_eq!((message, record.flags), (WM_SYSKEYDOWN, llkhf::ALTDOWN));
+        let (message, record) = hooked(&mut keys, key(b'X', 0x2D, false, true), 0);
+        assert_eq!((message, record.flags), (WM_KEYUP, llkhf::ALTDOWN | llkhf::UP));
+        // Ctrl+Alt: not a system key.
+        let _ = hooked(&mut keys, key(VK_LCONTROL, 0x1D, false, false), 0);
+        let (message, record) = hooked(&mut keys, key(b'X', 0x2D, false, false), 0);
+        assert_eq!((message, record.flags), (WM_KEYDOWN, llkhf::ALTDOWN));
+        let _ = hooked(&mut keys, key(VK_LCONTROL, 0x1D, false, true), 0);
+        let (message, record) = hooked(&mut keys, key(VK_LMENU, 0x38, false, true), 0);
+        assert_eq!((message, record.flags), (WM_KEYUP, llkhf::UP), "Alt is up once released");
     }
 
     #[test]

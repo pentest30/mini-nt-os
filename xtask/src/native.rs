@@ -136,6 +136,8 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["batch1.c"], "BATCH1.EXE", Toolchain::MinGwWin32),
     (&["seqfile1.c"], "SEQFILE1.EXE", Toolchain::MinGwWin32),
     (&["oleclip1.c"], "OLECLIP1.EXE", Toolchain::MinGwWin32),
+    (&["llhook1.c"], "LLHOOK1.EXE", Toolchain::MinGwWin32),
+    (&["dinput1.c"], "DINPUT1.EXE", Toolchain::MinGwWin32),
     (&["minoinit.c"], "MINOINIT.EXE", Toolchain::MinGwWin32),
 ];
 
@@ -146,8 +148,9 @@ const SYSTEM_PROGRAMS: &[&str] = &["MINOINIT.EXE"];
 
 /// The DLLs of the import libraries (`tests/native/NAME.def`): ntdll for
 /// every program, kernel32, user32 and gdi32 for the Win32 ones; d3d9 for
-/// the Direct3D probe (M8), whose import closure brings wined3d and Mesa.
-const LIBRARIES: &[&str] = &["ntdll", "kernel32", "user32", "gdi32", "ole32", "oleaut32", "d3d9"];
+/// the Direct3D probe (M8), whose import closure brings wined3d and Mesa;
+/// dinput8 for the DirectInput test (M8).
+const LIBRARIES: &[&str] = &["ntdll", "kernel32", "user32", "gdi32", "ole32", "oleaut32", "d3d9", "dinput8"];
 
 /// MinGW: no C runtime, no stack protector, no unwind tables.
 const GCC_FLAGS: &[&str] = &[

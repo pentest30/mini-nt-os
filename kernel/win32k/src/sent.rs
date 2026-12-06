@@ -39,8 +39,16 @@
 //! de premier niveau ([`broadcast`]) : co_IntSendMessageTimeout de
 //! HWND_BROADCAST.
 //!
+//! Les crochets de bas niveau passent aussi par là ([`send_hook`],
+//! `MSQ_ISHOOK` de ReactOS) : le thread d'entrée brute, sans file, met
+//! l'appel du crochet parmi les messages envoyés du thread qui l'a posé, et
+//! attend sa valeur un temps borné ; ce thread appelle sa procédure
+//! (`crate::hook::call_sent`) quand il traite ses messages envoyés. Un tel
+//! appel n'a pas de fenêtre (`hwnd` nul) : aucune destruction de fenêtre ne
+//! le retire.
+//!
 //! Pas encore : InSendMessage(Ex), ReplyMessage, SendMessageCallback,
-//! SMTO_ABORTIFHUNG et SMTO_BLOCK, les crochets (WH_CALLWNDPROC), la
+//! SMTO_ABORTIFHUNG et SMTO_BLOCK, les crochets WH_CALLWNDPROC, la
 //! diffusion demandée par le mode utilisateur (HWND_BROADCAST de
 //! SendMessage).
 
@@ -62,12 +70,24 @@ pub const SLICE_MS: u32 = 250;
 /// Une milliseconde en unités du temps d'interruption (100 ns).
 const MILLISECOND: u64 = 10_000;
 
+/// L'appel d'un crochet de bas niveau mis parmi les messages envoyés : le
+/// crochet et son code (le type est le `message`, le `wParam` le `wparam`,
+/// ce que désigne `lParam` le tampon).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HookCall {
+    pub handle: u32,
+    pub code: i32,
+}
+
 /// Un message envoyé (`USER_SENT_MESSAGE`).
 pub struct SentMessage {
     pub hwnd: u32,
     pub message: u32,
     pub wparam: u32,
     pub lparam: u32,
+    /// L'appel d'un crochet de bas niveau plutôt qu'un message à une
+    /// fenêtre.
+    pub hook: Option<HookCall>,
     /// La valeur de la procédure, une fois revenue.
     reply: KSpinLock<Option<u32>>,
     /// Le destinataire ne répondra pas : son thread a fini, ou sa fenêtre
@@ -85,16 +105,31 @@ impl SentMessage {
     /// Le message `message` pour la fenêtre `hwnd` ; `waited` : son
     /// envoyeur en attend la réponse.
     pub fn new(hwnd: u32, message: u32, wparam: u32, lparam: u32, waited: bool) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new(Self::build(hwnd, message, wparam, lparam, waited))
+    }
+
+    fn build(hwnd: u32, message: u32, wparam: u32, lparam: u32, waited: bool) -> Self {
+        Self {
             hwnd,
             message,
             wparam,
             lparam,
+            hook: None,
             reply: KSpinLock::new(None),
             abandoned: AtomicBool::new(false),
             buffer: KSpinLock::new(None),
             done: waited.then(|| Event::create(EventType::NotificationEvent, false)),
-        })
+        }
+    }
+
+    /// L'appel du crochet `handle`, de type `id`, avec `code`, `wparam` et
+    /// la copie `record` de ce que désigne `lParam`, que la procédure lit
+    /// seulement ; son envoyeur en attend la valeur. Sans fenêtre.
+    pub fn hook(handle: u32, id: i32, code: i32, wparam: u32, record: Vec<u8>) -> Arc<Self> {
+        let mut sent = Self::build(0, id as u32, wparam, 0, true);
+        sent.hook = Some(HookCall { handle, code });
+        sent.buffer = KSpinLock::new(Some((record, false)));
+        Arc::new(sent)
     }
 
     /// Le message `message` pour la fenêtre `hwnd`, dont `lParam` est la
@@ -175,6 +210,7 @@ impl core::fmt::Debug for SentMessage {
             .field("message", &self.message)
             .field("wparam", &self.wparam)
             .field("lparam", &self.lparam)
+            .field("hook", &self.hook)
             .field("reply", &self.reply())
             .finish()
     }
@@ -336,7 +372,32 @@ pub fn send(
     if unmarshalled(current, target, message, wparam, lparam) {
         return Err(SendError::Unmarshalled);
     }
-    wait_reply(current, target, SentMessage::new(hwnd, message, wparam, lparam, true), timeout_ms)
+    wait_reply(Some(current), target, SentMessage::new(hwnd, message, wparam, lparam, true), timeout_ms)
+}
+
+/// co_IntCallLowLevelHook : l'appel du crochet `handle`, de type `id`, avec
+/// `code`, `wparam` et la copie `record` de ce que désigne `lParam`, mis
+/// parmi les messages envoyés de `target` (le thread qui l'a posé), depuis
+/// un thread sans file (le thread d'entrée brute) ; rend la valeur de la
+/// procédure, attendue au plus `timeout_ms` ms. À l'échéance, l'appel est
+/// retiré de la file : il ne sera pas fait plus tard.
+///
+/// # Errors
+/// [`SendError::Timeout`], [`SendError::Gone`] (le thread a fini),
+/// [`SendError::Wait`].
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sans rien tenir.
+pub fn send_hook(
+    target: &Arc<ThreadInfo>,
+    handle: u32,
+    id: i32,
+    code: i32,
+    wparam: u32,
+    record: &[u8],
+    timeout_ms: u32,
+) -> Result<u32, SendError> {
+    wait_reply(None, target, SentMessage::hook(handle, id, code, wparam, record.to_vec()), Some(timeout_ms))
 }
 
 /// co_MsqSendMessage d'un message de win32k dont `lParam` est le tampon du
@@ -359,16 +420,17 @@ pub fn send_buffer(
     write_back: bool,
 ) -> Result<u32, SendError> {
     let sent = SentMessage::with_buffer(hwnd, message, wparam, bytes.to_vec(), write_back);
-    let result = wait_reply(current, target, sent.clone(), None)?;
+    let result = wait_reply(Some(current), target, sent.clone(), None)?;
     sent.copy_back(bytes);
     Ok(result)
 }
 
 /// Met `sent` parmi les messages envoyés de `target` et attend sa réponse,
 /// au plus `timeout_ms` ms s'il est donné, en traitant les messages envoyés
-/// à `current`.
+/// à `current` ; sans `current` (un thread du système sans file), l'attente
+/// est celle du noyau, sur la réponse seule.
 fn wait_reply(
-    current: &ThreadInfo,
+    current: Option<&ThreadInfo>,
     target: &Arc<ThreadInfo>,
     sent: Arc<SentMessage>,
     timeout_ms: Option<u32>,
@@ -401,14 +463,19 @@ fn wait_reply(
         }
         let until = deadline.map_or(next_check, |deadline| deadline.min(next_check));
         let wait = until.saturating_sub(now).max(1);
-        let objects = [done.dispatcher_object(), current.queue.event().dispatcher_object()];
-        // SAFETY: the current Ps thread, at PASSIVE_LEVEL; `done` and
+        let both = current.map(|current| [done.dispatcher_object(), current.queue.event().dispatcher_object()]);
+        let alone = [done.dispatcher_object()];
+        let (objects, mode): (&[_], _) = match &both {
+            Some(both) => (both, ke::dispatcher::ProcessorMode::User),
+            None => (&alone, ke::dispatcher::ProcessorMode::Kernel),
+        };
+        // SAFETY: the current thread, at PASSIVE_LEVEL; `done` and
         // `current`, held here, keep their events for the whole wait.
         let status = unsafe {
             ke::dispatcher::ke_wait_for_multiple_objects::<ke::sched::KePlatform>(
-                &objects,
+                objects,
                 ke::dispatcher::WaitType::WaitAny,
-                ke::dispatcher::ProcessorMode::User,
+                mode,
                 false,
                 Some(-(wait as i64)),
                 None,
@@ -418,7 +485,9 @@ fn wait_reply(
             // The reply, or a deadline: looked at above.
             STATUS_WAIT_0 | STATUS_TIMEOUT => {}
             status if status == NtStatus::wait(1) => {
-                dispatch_all(current);
+                if let Some(current) = current {
+                    dispatch_all(current);
+                }
             }
             other => {
                 withdraw(target, &sent);
@@ -447,8 +516,9 @@ pub fn notify(target: &Arc<ThreadInfo>, hwnd: u32, message: u32, wparam: u32, lp
 }
 
 /// co_MsqDispatchOneSentMessage : le premier message envoyé au thread
-/// courant `thread`, à la procédure de sa fenêtre (0 si elle n'est plus) ;
-/// sa valeur réveille l'envoyeur. Rend s'il y en avait un.
+/// courant `thread`, à la procédure de sa fenêtre (0 si elle n'est plus), ou
+/// l'appel d'un crochet de bas niveau à sa procédure ; sa valeur réveille
+/// l'envoyeur. Rend s'il y en avait un.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans le thread, sans rien tenir. Rappelle le mode
@@ -457,6 +527,16 @@ pub fn dispatch_one(thread: &ThreadInfo) -> bool {
     let (sent, wake, change) = thread.queue.with(crate::queue::QueueState::pop_sent);
     thread.mirror_queue_bits(wake, change);
     let Some(sent) = sent else { return false };
+    if let Some(call) = sent.hook {
+        let result = match sent.take_buffer() {
+            Some((record, _)) => {
+                crate::hook::call_sent(thread, call.handle, sent.message as i32, call.code, sent.wparam, &record)
+            }
+            None => 0,
+        };
+        sent.complete(result);
+        return true;
+    }
     let result = match crate::window::get(sent.hwnd) {
         Some(window) if window.pti == thread.server => match sent.take_buffer() {
             Some((mut bytes, write_back)) => {
@@ -527,6 +607,32 @@ mod tests {
         let read_only = SentMessage::with_buffer(0x20, 0x0081, 0, alloc::vec![7, 7], false);
         read_only.copy_back(&mut kept);
         assert_eq!(kept, [1, 2], "a buffer the procedure only reads stays");
+    }
+
+    #[test]
+    fn a_low_level_hook_call_is_a_sent_message_without_a_window() {
+        let target = Arc::new(ThreadInfo::new(crate::gui::thread_server_address(12), 0));
+        let record = [1u8, 2, 3, 4, 5];
+        let call = SentMessage::hook(0x2_0040, abi::user::wh::KEYBOARD_LL, 0, 0x0100, record.to_vec());
+        assert_eq!((call.hwnd, call.message, call.wparam), (0, 13, 0x0100), "the type in `message`");
+        assert_eq!(call.hook, Some(HookCall { handle: 0x2_0040, code: 0 }));
+        assert!(call.done.is_some(), "its sender waits");
+        queue_to(&target, call.clone());
+        // Destroying a window takes that window's sent messages, not a hook
+        // call.
+        let gone = target.queue.with(|queue| queue.remove_window_messages(0x2_0086)).0;
+        assert!(gone.is_empty());
+        let popped = target.queue.with(crate::queue::QueueState::pop_sent).0.expect("still queued");
+        assert!(Arc::ptr_eq(&popped, &call));
+        // At its deadline, the call is withdrawn: never made later.
+        queue_to(&target, call.clone());
+        withdraw(&target, &call);
+        assert!(target.queue.with(crate::queue::QueueState::pop_sent).0.is_none());
+        let (copy, write_back) = call.take_buffer().expect("the record");
+        assert_eq!((copy.as_slice(), write_back), (&record[..], false), "read only");
+        let mut kept = [0u8; 5];
+        call.copy_back(&mut kept);
+        assert_eq!(kept, [0; 5], "nothing comes back");
     }
 
     #[test]
