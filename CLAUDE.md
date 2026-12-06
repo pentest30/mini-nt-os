@@ -666,7 +666,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   huit chaînes, comme `LastCluster` et `LastOffset` d'un FCB de vfatfs ; effacés quand un lien change ou qu'un
   cluster est libéré). Un fichier lu ou écrit par morceaux ne suit plus sa chaîne depuis son début à chaque morceau,
   ce qui prenait un temps en carré de sa taille : l'installeur d'OpenOffice (143 Mo) mettait 2 580 s à se vérifier et
-  à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`).
+  à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`). Io change l'entrée d'un fichier en une
+  lecture et une écriture de son secteur (`FatVolume::patch_entry`, `record_change` : premier cluster, taille et
+  dates d'une écriture en une fois ; le nœud rendu sans relire) : une petite écriture fait cinq transferts ATA au
+  lieu de dix. Dev-C++, dont le `kernel32` réécrit les INI clé par clé, vivait encore 15 s après WM_CLOSE sur un
+  hôte chargé (`app-devcpp` échouait sur AMD ; `int 2Eh` n'y coûte que 0,43 µs de plus par appel).
   M8 commencé ([`docs/compat/m8-directinput.md`](docs/compat/m8-directinput.md)) : les crochets de bas niveau
   (WH_KEYBOARD_LL, WH_MOUSE_LL), d'où le `dinput` de Wine tire son clavier et sa souris. Le thread d'entrée brute
   les appelle (`win32k::hook::call_low_level`) par un message envoyé sans fenêtre au thread de chaque crochet
