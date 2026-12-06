@@ -44,8 +44,9 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [206](https://github.com/pentest30/mini-nt-os/pull/206) | 2 | 0 | 0 | 0 | 0 | 2 | 0 |
 | **Total** | **103** | **57** | **11** | **4** | **4** | **27** | **6** |
 
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178 et 206 ; sur les PR
-173, 175 et 178, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
+Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206 et 220 ; sur
+les PR 173, 175, 178 et 220, Vortex n'avait rien à corriger et Codex aucune remarque. Sur la PR 220 (`cf954bf`, le
+2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué. Les remarques de Vortex sur la PR 160 à
 `f623515` et `dd65dcd` ne sont pas encore dans sa section.
 
 Ce qui ressort :
