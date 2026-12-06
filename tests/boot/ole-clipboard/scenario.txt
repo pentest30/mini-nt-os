@@ -1,0 +1,34 @@
+# A text put on the clipboard through OLE (tests/native/oleclip1.c as the
+# shell of Administrator), as OpenOffice copies. OleSetClipboard marshals its
+# data object (CoMarshalInterface of IDataObject), which needs the proxy and
+# stub that ole32 registers; syssetup.inf registers ole32 before the other
+# COM servers (EarlyRegisterDlls), minoinit did not: CoGetPSClsid found
+# nothing, OleSetClipboard failed with E_NOINTERFACE after it had emptied the
+# clipboard, and Writer's Ctrl+C left it empty (docs/compat/applications.md).
+# ole32's DllRegisterServer runs its script through atl100.dll
+# (AtlCreateRegistrar), which xtask puts on the system disk with advpack.dll.
+# 1. OleInitialize, the PSFactoryBuffer of IDataObject (ole32's);
+# 2. OleSetClipboard of a data object with one text;
+# 3. the text read back, rendered by the object (WM_RENDERFORMAT);
+# 4. OleFlushClipboard: the object let go, the text stays.
+features = test-smss, interactive
+requires = userland, native
+session = OLECLIP1.EXE
+disk = system
+boots = 2
+cpus = default
+timeout = 600
+
+expect = [minoinit] DllRegisterServer ole32.dll: 0
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [oleclip] step 1: OleInitialize 0; CoGetPSClsid of IDataObject 0: {00000320-0000-0000-c000-000000000046}
+expect = [oleclip] step 2: OleSetClipboard 0
+expect = [oleclip] step 3: GetClipboardData of CF_UNICODETEXT: "Mino puts this on the clipboard through OLE"
+expect = [oleclip] step 3: rendered by GetData 1 time(s)
+expect = [oleclip] step 4: OleFlushClipboard 0; the object's references 1
+expect = [oleclip] step 4: GetClipboardData of CF_UNICODETEXT: "Mino puts this on the clipboard through OLE"
+expect = [oleclip] done
+forbid = [minoinit] stopped:
+forbid = [oleclip] FAIL
+forbid = *** STOP:
