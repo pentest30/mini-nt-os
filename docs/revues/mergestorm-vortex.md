@@ -42,10 +42,12 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [176](https://github.com/pentest30/mini-nt-os/pull/176) | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | [177](https://github.com/pentest30/mini-nt-os/pull/177) | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
 | [206](https://github.com/pentest30/mini-nt-os/pull/206) | 2 | 0 | 0 | 0 | 0 | 2 | 0 |
-| **Total** | **103** | **57** | **11** | **4** | **4** | **27** | **6** |
+| [216](https://github.com/pentest30/mini-nt-os/pull/216) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
+| [218](https://github.com/pentest30/mini-nt-os/pull/218) | 4 | 1 | 0 | 3 | 0 | 0 | 0 |
+| **Total** | **108** | **58** | **11** | **8** | **4** | **27** | **6** |
 
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178 et 206 ; sur les PR
-173, 175 et 178, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
+Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 215, 216 et
+218 ; sur les PR 173, 175, 178 et 215, Vortex n'avait rien à corriger et Codex aucune remarque. Les remarques de Vortex sur la PR 160 à
 `f623515` et `dd65dcd` ne sont pas encore dans sa section.
 
 Ce qui ressort :
@@ -61,6 +63,10 @@ Ce qui ressort :
   des procédures d'appel de la PR 161 revient sur les PR 163 et 164.
 - **Ce qu'il manque.** La concurrence et l'IRQL : dans la PR 149, il n'a vu ni la course entre l'ouverture et le
   dernier close, ni l'effacement sous un `KSpinLock`.
+- **Le code de test.** Sur les PR 216 et 218, quatre remarques sur cinq portent sur le banc des applications
+  (`appbench.c`) : survivants, descendants perdus, capacité, PID redonné. Il les juge comme du code du noyau. Elles
+  sont vraies des fonctions, mais aucun des dix programmes ne les atteint, ce que montrent les journaux des runs (les
+  fins de processus que win32k journalise). Il faut les lire avant d'agir.
 
 ## Ajouter une évaluation
 
@@ -424,5 +430,31 @@ puis répétée à `1f21eb5` (l'évaluation, poussée avant la réponse dans le 
 |---|---|---|---|---|
 | `tests/native/minoinit.c:561` | CreateDirectoryW rend aussi ERROR_ALREADY_EXISTS quand un fichier occupe le chemin ; `make_named_directory` l'accepte comme un répertoire, et `minoinit` redémarre avec un `%ProgramFiles%` inutilisable : vérifier que ce qui existe est un répertoire. | Sans suite | Le fait est vrai, mais c'est ce que fait ReactOS : InitializeProgramFilesDir de `syssetup` (`dll/win32/syssetup/install.c`) n'échoue sur CreateDirectoryW que si `GetLastError() != ERROR_ALREADY_EXISTS`, sans regarder ce qui existe. Aucun chemin de Mino n'y mène non plus : `minoinit` ne tourne qu'au premier démarrage, sur un disque construit par `xtask` (`tools/mkfat`) où rien ne s'appelle `Program Files` ; et si un fichier y était, le scénario `program-files` le dirait (`progdir1` : « FAIL … is not a directory »). | Aucune ; réponse dans le fil. |
 | idem (sur `1f21eb5`, hors des lignes changées) | La même. | Sans suite | Redite. | Aucune. |
+
+Aucun défaut manqué vérifié.
+
+## PR 216 : le parcours d'OpenOffice
+
+Commit relu par les bots : `ed5f8ac`. Évalué le 2026-12-06. Vortex a posté une remarque, Codex aucune. La PR 215
+(`1c3d007`, `minoinit` enregistre `ole32` d'abord), sous elle, n'en a eu aucune.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `tests/native/appbench.c:605` (et le pas `close` d'un parcours, ligne 905) | Une fermeture réussit dès que le processus lancé par le banc a fini, sans terminer ceux de sa famille qui vivent encore. Un `soffice.bin` survivant devient alors un ancien au `note_elders` suivant ; le Writer rouvert lui confie sa demande, ses fenêtres sont hors de la famille, et la recherche attend jusqu'au délai. Terminer la famille après une fermeture réussie aussi, ou dire pourquoi rien ne survit. | Inatteignable | C'est vrai du code : après `WaitForSingleObject(process.hProcess, 15000) == WAIT_OBJECT_0`, rien ne termine les autres. Mais l'effet demande qu'un démarrage suivant confie sa demande à un survivant. Le seul lanceur des dix programmes, le `soffice.exe` d'OpenOffice, attend `soffice.bin` et finit après lui : à chacune des cinq fermetures réussies des runs (trois sur AMD, deux sur Intel), win32k journalise « process … (soffice.bin) ended », puis « process … (soffice.exe) ended », avant « closed ». Les autres programmes sont un seul processus quand ils se ferment (les greffons du GIMP finissent avant lui), sauf PeaZip : ses premières fermetures passent par `terminate_program` (il ne se ferme pas seul), et son dernier démarrage (`-ext2folder`) finit seul avant le pas `close`. Celui-là peut laisser des processus (win32k ne journalise pas la fin d'un processus de console), mais c'est le dernier pas du parcours. Si un survivant prenait la demande, le pas finirait par « route still running after », qui est interdit : ce serait un échec, pas un faux succès. | Le commentaire de `close_window` le dit (`9822f1a`). |
+
+Aucun défaut manqué vérifié.
+
+## PR 218 : l'unité 4 (les PR 215 et 216 vers main)
+
+Commit relu par Vortex : `527d218` (`mg-stack-4`, après la fusion de main). Évalué le 2026-12-06. Vortex a posté
+quatre remarques, sur le code des PR 215 et 216 ; Codex n'en a posté aucune. La description de la PR reprend la
+remarque restée ouverte sur la PR 216.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `tests/native/appbench.c:463` | `take_family` repart de la racine à chaque instantané. Si un enfant intermédiaire finit après avoir lancé un petit-enfant qui lui survit, l'instantané suivant ne le liste plus, le petit-enfant n'est plus rattaché, et le nettoyage le manque. Garder les descendants déjà trouvés. | Inatteignable | C'est vrai de la fonction : un processus dont le parent a fini, et dont l'objet est parti, n'a plus de chemin jusqu'à la racine (qui garde son PID, car `process.hProcess` la tient). Mais dans les dix programmes, les fenêtres cherchées et fermées sont celles de la racine ou de ses enfants (`soffice.bin`, enfant de `soffice.exe`). `terminate_program` ne rencontre que la racine vivante et ses enfants : les `cmd.exe` de PeaZip (le seul autre processus est la racine), `soffice.bin` sur Intel, et chez Dev-C++ le programme qu'il a lancé (sa compilation est alors finie). | Aucune. |
+| `tests/native/appbench.c:468` | Quand la racine et 63 descendants remplissent `family`, la boucle cesse d'en ajouter sans rien dire, et `terminate_program` laisse les autres. Détecter le dépassement. | Inatteignable | C'est vrai de la fonction, mais aucune famille n'en approche. OpenOffice en a deux processus. Le GIMP interroge ses greffons un à un (le journal redonne le même PID 184 à chacun). La compilation de Dev-C++ (`mingw32-make`, `cmd`, `gcc`, `cc1`, `as`, `ld`) en a moins de dix à la fois. | Aucune. |
+| `tests/native/appbench.c:487` | Un membre qui finit entre l'instantané et `OpenProcess(PROCESS_TERMINATE, …)` peut laisser son PID à un autre processus, que le banc terminerait. Garder et vérifier un handle de chaque membre. | Inatteignable | La course existe entre deux appels du même thread. Pour qu'elle nuise, il faut que l'objet du membre soit détruit dans cette fenêtre (son parent tient en général le handle de CreateProcess) et qu'un autre processus y soit créé. Pendant les pas du banc, seuls les processus du programme en créent : le banc est le shell de la session, `userinit` a fini, et pendant un parcours les journaux des runs ne montrent que des threads du programme et de `rpcss` (lancé avant le banc, il prend des threads pour le COM d'OpenOffice et de SumatraPDF). Un remplaçant aurait donc pour parent un membre de la famille, et le terminer est voulu. | Aucune. |
+| `tests/native/oleclip1.c:233` | Les champs de `factory` sont imprimés même si `CoGetPSClsid` échoue, alors qu'il ne garantit pas de l'avoir écrit : c'est une lecture de pile non initialisée. N'imprimer que si `found` réussit, ou initialiser. | Fondé | Le `CoGetPSClsid` de ReactOS (`dll/win32/combase/combase.c`, que `ole32` réexporte) rend `REGDB_E_IIDNOTREG` sans écrire `*pclsid` quand la clé `Interface\{IID}\ProxyStubClsid32` manque : `get_ps_clsid_from_registry` sort avant `CLSIDFromString`. Ce chemin est celui pour lequel la ligne existe. Le run de mutation de la PR 215 (`ole32` pas enregistré) l'a pris et a imprimé « 80040155: {00000000-0000-0000-0000-000000000000} » : des zéros, restés là par hasard. | `factory` est mis à zéro (`987e51b`). Aucun test ne peut le montrer, puisque les octets non initialisés valaient déjà zéro ; le scénario `ole-clipboard` passe. |
 
 Aucun défaut manqué vérifié.
