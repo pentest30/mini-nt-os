@@ -225,7 +225,8 @@ static void read_back(const char *step)
 
 DWORD WINAPI GuiStartup(void)
 {
-    CLSID factory;
+    /* Zero if the lookup fails: CoGetPSClsid then leaves it unwritten. */
+    CLSID factory = {0};
     HRESULT initialized = OleInitialize(0);
     HRESULT found = CoGetPSClsid(&iid_data_object, &factory);
     DbgPrint(TAG "step 1: OleInitialize %lx; CoGetPSClsid of IDataObject %lx: "
