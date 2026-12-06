@@ -666,6 +666,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   huit chaînes, comme `LastCluster` et `LastOffset` d'un FCB de vfatfs ; effacés quand un lien change ou qu'un
   cluster est libéré). Un fichier lu ou écrit par morceaux ne suit plus sa chaîne depuis son début à chaque morceau,
   ce qui prenait un temps en carré de sa taille : l'installeur d'OpenOffice (143 Mo) mettait 2 580 s à se vérifier et
+  à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`). Io change l'entrée d'un fichier en une
+  lecture et une écriture de son secteur (`FatVolume::patch_entry`, `record_change` : premier cluster, taille et
+  dates d'une écriture en une fois ; le nœud rendu sans relire) : une petite écriture fait cinq transferts ATA au
+  lieu de dix. Dev-C++, dont le `kernel32` réécrit les INI clé par clé, vivait encore 15 s après WM_CLOSE sur un
+  hôte chargé (`app-devcpp` échouait sur AMD ; `int 2Eh` n'y coûte que 0,43 µs de plus par appel).
   à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`).
   `minoinit` enregistre `ole32` d'abord, comme EarlyRegisterDlls de `syssetup.inf` (le proxy et le stub
   d'IDataObject : sans eux, OleSetClipboard rendait E_NOINTERFACE après avoir vidé le presse-papiers, et le Ctrl+C de
@@ -686,6 +691,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   de `dinput8`, GetObjectInfo, GetDeviceState et GetDeviceData). Le clavier de `dinput8` nomme ses touches à sa
   création : NtUserGetKeyNameText (`kbdtables::Tables::key_name` : les listes `pKeyNames` et `pKeyNamesExt` de la
   disposition, le bit 25 qui ignore le côté, sinon le caractère de la touche ; scénario `keyboard`).
+  WH_CALLWNDPROC et WH_CALLWNDPROCRET (`win32k::hook::call_wnd_proc`, `call_wnd_proc_ret`) : chaque message
+  envoyé à une fenêtre, dans son thread, avant et après sa procédure (`window::send_message`, `WndProcHooks` ; le
+  CREATESTRUCT de WM_NCCREATE et WM_CREATE avec ses noms dans le tas du bureau) ; CallNextHookEx par
+  NtUserMessageCall(FNID_CALLWNDPROC, FNID_CALLWNDPROCRET) (`hook::call_next_wnd_proc`) : `dinput` relâche un
+  périphérique DISCL_FOREGROUND quand sa fenêtre perd le premier plan ; scénario `callwndproc`
+  (`tests/native/cwphook1.c`).
   Le spike « ICD XP » fini (étape 3, [`docs/compat/m8-direct3d.md`](docs/compat/m8-direct3d.md)) : `requires = icd`
   met l'ICD Mesa vérifié et ses licences sur un disque système à part (`icd::disk_files`) ; `opengl32` charge
   `mesaicd.dll`, wined3d rend par llvmpipe, et la sonde Direct3D 9 attend sa trame par une requête d'événement (le

@@ -1226,7 +1226,8 @@ parcours évite : à mesurer (lenteur de TCG, ou une attente). La fin de Dev-C++
 lancement du banc (sans `-c`, la boîte « Beta version Notice » et la configuration du premier démarrage à l'écran) :
 il a fini avec 0 dans la plupart des runs de ce parcours (les trois derniers), mais vivait encore 15 s après dans un
 run de l'exploration et dans celui de la note 7 des [dix applications sous
-ReactOS](#les-dix-applications-sous-reactos-0416-le-2026-12-02) ; le plancher ne l'attend donc pas. Vus dans le
+ReactOS](#les-dix-applications-sous-reactos-0416-le-2026-12-02) ; le plancher ne l'attend donc pas (mesurée
+depuis : [la fin de Dev-C++ après WM_CLOSE](#la-fin-de-dev-c-après-wm_close-le-2026-12-06)). Vus dans le
 journal du run, sans arrêter le parcours : NtGdiGetTransform (« NtGdiGetTransform failed! » de `gdi32`,
 `font.c:1455`, des dizaines de fois) et NtUserAlterWindowStyle.
 
@@ -1288,6 +1289,93 @@ Sans la correction, la lecture de la première étape ne finissait pas en 300 s.
   seul au disque (`write_into`).
 - Deux lecteurs d'un même fichier à des endroits différents se partagent un curseur, comme dans vfatfs.
 
+### La fin de Dev-C++ après WM_CLOSE, le 2026-12-06
+
+**Le constat.** Sur `main`, `app-devcpp` échouait sur AMD (le CPU par défaut de QEMU) et passait sur Intel. À
+l'étape du programme comme à la fin du parcours, Dev-C++ vivait encore 15 s après WM_CLOSE (« route program still
+running 15 s after WM_CLOSE », que le scénario interdit). Deux suspects :
+- le chemin `int 2Eh` d'AMD (`KiIntSystemCall`), au lieu de SYSENTER ;
+- les 1,27 million de NtQueryDebugFilterState de la vie de Dev-C++ (les TRACE du `kernel32` de la variante DBG).
+
+**Ce qui a été mesuré** (outils temporaires, jamais commités) :
+- **`int 2Eh` n'est pas la cause.** Un programme natif chronométrait un aller-retour : NtQueryDebugFilterState
+  coûte 2,06 µs sur AMD et 1,64 µs sur Intel, soit 0,43 µs de plus par appel. Une boucle de calcul prend le même
+  temps sur les deux (82 ms). Sur la fin de Dev-C++ (55 000 appels), l'écart fait 24 ms ; sur toute sa vie, 0,5 s.
+- **L'échec suit la charge de l'hôte, pas le fabricant.** Hôte au repos, la fin prend 9 à 10 s sur les deux CPU,
+  qui passent. Portable sur batterie (processeur bridé), Intel échoue aussi : 15,1 s.
+- **Où va le temps.** Un profileur temporaire de `sys::gates` mesurait le temps exclusif de chaque service pour le
+  processus de Dev-C++, de WM_CLOSE à sa fin. Sur la fin qui échouait, 13,9 s des 15,1 s passent dans les services
+  et 1,2 s en mode utilisateur :
+
+  | Service | Appels | Temps | Par appel |
+  |---|---|---|---|
+  | NtWriteFile | 1 947 | 10,6 s | 5,45 ms |
+  | NtCreateFile | 543 | 2,4 s | 4,4 ms |
+  | NtReadFile | 268 | 0,47 s | 1,8 ms |
+  | NtQueryInformationFile | 810 | 0,23 s | 0,28 ms |
+  | NtQueryDebugFilterState | 55 560 | 0,09 s | 1,6 µs |
+- **Qui écrit autant.** Dev-C++ enregistre ses réglages clé par clé dans ses fichiers INI, par
+  WritePrivateProfileString. Le `profile.c` de `kernel32` (celui de Wine) relit le fichier s'il a moins de 2,1 s
+  (`is_not_current`). Puis il le réécrit en entier pour chaque clé (`PROFILE_FlushFile` : CREATE_ALWAYS, un WriteFile
+  par ligne). Ici, 543 réécritures de 3,6 lignes en moyenne. C'est le code de ReactOS, que Mino ne change pas.
+- **Ce que coûte une petite écriture dans Io.** Dix transferts de secteurs, sept lectures et trois écritures :
+  - l'entrée lue (`current_locked`) ;
+  - le secteur de données lu et écrit ;
+  - la taille écrite (`update_entry` : l'entrée lue, puis son secteur relu pour l'écrire) ;
+  - les dates écrites (`set_times` : de même) ;
+  - l'entrée relue pour rendre le nœud.
+
+  Un secteur ATA en PIO coûte de 175 à 240 µs sous TCG sur cet hôte, deux fois plus quand il est bridé : de 2,4 à
+  5,5 ms par écriture, ce que montre le profil. vfatfs (la spécification) garde la taille et les dates dans le FCB.
+  Il n'écrit l'entrée que si l'allocation change, au cleanup ou au flush (`rw.c`, `finfo.c`, `cleanup.c`,
+  `flush.c`).
+
+**La décision.** Un défaut de Mino : Io lisait deux fois chaque entrée qu'il changeait, et l'écrivait deux fois par
+écriture. Le banc n'a pas à attendre plus longtemps.
+
+**La correction.** `FatVolume::patch_entry` change une entrée en une lecture et une écriture de son secteur, après
+les secteurs sales de la FAT (l'ordre d'écriture prudent de `write_entry`). Les autres changements passent par lui :
+- `record_change` met en une fois le premier cluster, la taille et les dates d'une écriture ;
+- `FatMount::change` rend le nœud tiré des octets écrits, sans relire ;
+- la création rend l'entrée datée par `set_times`, sans la relire ;
+- `update_entry` et `set_basic`.
+
+Une petite écriture fait cinq transferts (trois lectures, deux écritures). Un fichier vidé (CREATE_ALWAYS) en fait
+cinq aussi : deux lectures, trois écritures, dont la FAT dans ses deux copies.
+
+**Le test.** `a_small_write_reads_and_writes_the_entry_once` (`kernel/io/src/write_tests.rs`) compte les secteurs lus
+et écrits par une ligne ajoutée à un INI, puis par le fichier vidé. Il vérifie aussi la taille, la date et les
+octets. Sans la correction, il échoue : sept lectures et trois écritures au lieu de trois et deux.
+
+**L'effet.**
+- **Un banc A/B** (temporaire, jamais commité) : un programme natif sur le disque système ATA, et les secteurs
+  comptés par le pilote ATA. L'ancien et le nouvel Io tournaient dos à dos, sur AMD, quatre fois en alternance. Le
+  programme répète 100 fois CREATE_ALWAYS, huit WriteFile de 11 octets et la fermeture :
+
+  | Io | Secteurs lus | Secteurs écrits | Par tour |
+  |---|---|---|---|
+  | avant | 7 341 | 3 098 | 17,5 et 18,6 ms |
+  | après | 3 743 | 2 199 | 11,2 ms |
+
+  43 % de transferts en moins, 38 % de temps en moins. La boucle de calcul et NtQueryDebugFilterState servaient de
+  témoins de la vitesse de l'hôte : 11,2 ms vient du tour qui avait la même vitesse que les deux d'avant. Le tour
+  plus rapide (2,5 fois, l'hôte en charge) donne 6,2 ms. Soixante clés écrites par WritePrivateProfileString lisent
+  et écrivent 3 025 secteurs avant, 2 428 après : les relectures de l'INI et du répertoire y dominent.
+- **`app-devcpp` profilé**, sur l'hôte sur batterie : AMD et Intel passent. La fin du parcours a la même charge
+  qu'avant (2 276 écritures, 600 créations). Elle prend 13,7 s sur AMD et 12,1 s sur Intel ; Intel échouait à 15,1 s
+  avant la correction. La vitesse de l'hôte changeait d'un facteur 2 d'un run à l'autre : ces durées ne mesurent pas
+  la correction seule.
+- **Sans trace, l'hôte sur secteur** : `app-devcpp` passe sur AMD (357 s) et sur Intel (259 s). Dev-C++ finit
+  avec 0 à l'étape du programme comme à la fin du parcours ; celle-ci prend 8 s sur AMD et 7 s sur Intel (de
+  RUN.TXT relu à la fin du parcours, WM_CLOSE compris).
+
+**Pas encore.**
+- L'entrée est encore écrite à chaque écriture : vfatfs ne l'écrit qu'au changement d'allocation, au cleanup ou au
+  flush, avec un FCB que Io n'a pas.
+- Chaque ouverture relit les secteurs des répertoires de son chemin : Io n'a pas de cache de secteurs.
+- La réécriture complète de l'INI pour chaque clé vient du `kernel32` de ReactOS.
+- 15 s reste peu sur un hôte très bridé : sur celui-ci, la fin de Dev-C++ passe encore 9 à 10 s dans les
+  services, presque tous de fichiers.
 ### OleSetClipboard : `ole32` enregistré, le 2026-12-05
 
 **Le constat.** Dans le parcours d'OpenOffice, Ctrl+A puis Ctrl+C dans Writer changent le numéro de séquence du
@@ -1507,7 +1595,8 @@ parcours de WinMerge).
 7. **Dev-C++.** Les deux systèmes montrent les mêmes fenêtres (la boîte « Beta version Notice », « Dev-C++ first time
    configuration », la fenêtre `TSplashForm` et celle de `TApplication`), et le banc poste WM_CLOSE à chacune. Sous
    ReactOS, le processus finit (code 0). Sous Mino, aucune fenêtre ne reste, mais le processus vit encore 15 s après :
-   une attente ou de la lenteur (TCG), pas mesurée. Écart de Mino. Le parcours, pas essayé alors sous Mino, y passe
+   une attente ou de la lenteur (TCG), pas mesurée alors. Écart de Mino : Io écrivait deux fois l'entrée d'un
+   fichier à chaque écriture ([la fin de Dev-C++ après WM_CLOSE](#la-fin-de-dev-c-après-wm_close-le-2026-12-06)). Le parcours, pas essayé alors sous Mino, y passe
    depuis ([le parcours de Dev-C++](#le-parcours-de-dev-c-le-2026-12-03) : un `.bat` refusé par Mm) ; la fin après
    WM_CLOSE reste variable.
 8. **OpenOffice.** L'installeur NSIS, même avec `/S`, lance l'assistant MSI, qui attend Entrée : le banc ne répond

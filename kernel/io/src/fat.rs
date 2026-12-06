@@ -902,6 +902,14 @@ pub fn make_entry(name: &[u8; 11], attr: u8, first_cluster: u32, size: u32) -> [
     entry
 }
 
+/// The last write (date and time) and access (the date) of `entry`, set to
+/// `written`.
+fn set_written(entry: &mut [u8; 32], written: FatTime) {
+    entry[18..20].copy_from_slice(&written.date.to_le_bytes());
+    entry[22..24].copy_from_slice(&written.time.to_le_bytes());
+    entry[24..26].copy_from_slice(&written.date.to_le_bytes());
+}
+
 /// The 8.3 name of `name`, padded, in upper case; `Unsupported` if 8.3
 /// cannot hold it.
 pub fn short_name(name: &str) -> Result<[u8; 11], FatError> {
@@ -981,7 +989,8 @@ pub(crate) fn long_name_entries(long: &str, short: &[u8; 11]) -> Vec<[u8; 32]> {
 /// Writing (M4, ADR-017). The caller serialises the calls that write, and
 /// the reads that may see them. Every FAT copy is written; the FSInfo
 /// sector is left as it is (its free count stays "unknown"). New clusters
-/// are zeroed. Dates are written by [`FatVolume::set_times`].
+/// are zeroed. Dates are written by [`FatVolume::set_times`] and
+/// [`FatVolume::record_change`].
 impl<D: BlockDevice> FatVolume<D> {
     fn bytes_per_sector(&self) -> usize {
         usize::from(self.bpb.bytes_per_sector)
@@ -1341,38 +1350,74 @@ impl<D: BlockDevice> FatVolume<D> {
     /// pass of the lazy writer used to leave an entry whose chain ended on a
     /// free cluster, which fsck truncates).
     pub fn write_entry(&self, at: EntryRef, entry: &[u8; 32]) -> Result<(), FatError> {
+        self.patch_entry(at, |old| *old = *entry).map(|_| ())
+    }
+
+    /// Changes the entry at `at` by `patch`, in one read and one write of
+    /// its sector, after the dirty FAT sectors (as [`write_entry`]); returns
+    /// the entry as written. (A change used to read the entry, then read its
+    /// sector again to write it, a second change doing the same: a small
+    /// write of a file cost ten sector transfers instead of five, and
+    /// Dev-C++, which rewrites its INI line by line at exit, took more than
+    /// 15 s to end.)
+    ///
+    /// [`write_entry`]: Self::write_entry
+    fn patch_entry(&self, at: EntryRef, patch: impl FnOnce(&mut [u8; 32])) -> Result<[u8; 32], FatError> {
         self.flush_fats()?;
         let (lba, within) = self.entry_place(at)?;
         let mut sector = vec![0u8; self.bytes_per_sector()];
         self.device.read_sector(lba, &mut sector)?;
-        sector[within..within + 32].copy_from_slice(entry);
-        self.write_device(lba, &sector)
+        let mut entry = [0u8; 32];
+        entry.copy_from_slice(&sector[within..within + 32]);
+        patch(&mut entry);
+        sector[within..within + 32].copy_from_slice(&entry);
+        self.write_device(lba, &sector)?;
+        Ok(entry)
     }
 
     /// The first cluster and the size of the entry at `at`, rewritten.
     pub fn update_entry(&self, at: EntryRef, first_cluster: u32, size: u32) -> Result<(), FatError> {
-        let mut entry = self.read_entry(at)?;
-        entry[20..22].copy_from_slice(&((first_cluster >> 16) as u16).to_le_bytes());
-        entry[26..28].copy_from_slice(&(first_cluster as u16).to_le_bytes());
-        entry[28..32].copy_from_slice(&size.to_le_bytes());
-        self.write_entry(at, &entry)
+        self.record_change(at, first_cluster, size, None).map(|_| ())
+    }
+
+    /// What a write or a change of size did to the file at `at`: its first
+    /// cluster, its size and, if `written`, its last write and access dates,
+    /// rewritten in one write of its entry; returns the entry as written.
+    pub fn record_change(
+        &self,
+        at: EntryRef,
+        first_cluster: u32,
+        size: u32,
+        written: Option<FatTime>,
+    ) -> Result<[u8; 32], FatError> {
+        self.patch_entry(at, |entry| {
+            entry[20..22].copy_from_slice(&((first_cluster >> 16) as u16).to_le_bytes());
+            entry[26..28].copy_from_slice(&(first_cluster as u16).to_le_bytes());
+            entry[28..32].copy_from_slice(&size.to_le_bytes());
+            if let Some(written) = written {
+                set_written(entry, written);
+            }
+        })
     }
 
     /// Writes the dates of the entry at `at`: its creation (and then its
     /// last write and access too) if `created`, else its last write and
-    /// access if `written`.
-    pub fn set_times(&self, at: EntryRef, created: Option<FatTime>, written: Option<FatTime>) -> Result<(), FatError> {
-        let Some(written) = written.or(created) else { return Ok(()) };
-        let mut entry = self.read_entry(at)?;
-        if let Some(created) = created {
-            entry[13] = created.tenths;
-            entry[14..16].copy_from_slice(&created.time.to_le_bytes());
-            entry[16..18].copy_from_slice(&created.date.to_le_bytes());
-        }
-        entry[18..20].copy_from_slice(&written.date.to_le_bytes());
-        entry[22..24].copy_from_slice(&written.time.to_le_bytes());
-        entry[24..26].copy_from_slice(&written.date.to_le_bytes());
-        self.write_entry(at, &entry)
+    /// access if `written`. Returns the entry as it then is.
+    pub fn set_times(
+        &self,
+        at: EntryRef,
+        created: Option<FatTime>,
+        written: Option<FatTime>,
+    ) -> Result<[u8; 32], FatError> {
+        let Some(written) = written.or(created) else { return self.read_entry(at) };
+        self.patch_entry(at, |entry| {
+            if let Some(created) = created {
+                entry[13] = created.tenths;
+                entry[14..16].copy_from_slice(&created.time.to_le_bytes());
+                entry[16..18].copy_from_slice(&created.date.to_le_bytes());
+            }
+            set_written(entry, written);
+        })
     }
 
     /// Changes what NtSetInformationFile(FileBasicInformation) changes in
@@ -1387,23 +1432,24 @@ impl<D: BlockDevice> FatVolume<D> {
         accessed: Option<FatTime>,
         written: Option<FatTime>,
     ) -> Result<(), FatError> {
-        let mut entry = self.read_entry(at)?;
-        if let Some(attributes) = attributes {
-            entry[11] = (entry[11] & 0x10) | (attributes & 0x27);
-        }
-        if let Some(created) = created {
-            entry[13] = created.tenths;
-            entry[14..16].copy_from_slice(&created.time.to_le_bytes());
-            entry[16..18].copy_from_slice(&created.date.to_le_bytes());
-        }
-        if let Some(accessed) = accessed {
-            entry[18..20].copy_from_slice(&accessed.date.to_le_bytes());
-        }
-        if let Some(written) = written {
-            entry[22..24].copy_from_slice(&written.time.to_le_bytes());
-            entry[24..26].copy_from_slice(&written.date.to_le_bytes());
-        }
-        self.write_entry(at, &entry)
+        self.patch_entry(at, |entry| {
+            if let Some(attributes) = attributes {
+                entry[11] = (entry[11] & 0x10) | (attributes & 0x27);
+            }
+            if let Some(created) = created {
+                entry[13] = created.tenths;
+                entry[14..16].copy_from_slice(&created.time.to_le_bytes());
+                entry[16..18].copy_from_slice(&created.date.to_le_bytes());
+            }
+            if let Some(accessed) = accessed {
+                entry[18..20].copy_from_slice(&accessed.date.to_le_bytes());
+            }
+            if let Some(written) = written {
+                entry[22..24].copy_from_slice(&written.time.to_le_bytes());
+                entry[24..26].copy_from_slice(&written.date.to_le_bytes());
+            }
+        })
+        .map(|_| ())
     }
 
     /// The number of data clusters.

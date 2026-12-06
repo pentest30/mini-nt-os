@@ -1,6 +1,6 @@
 # Notes de passation
 
-- **Le débit de Direct3D 9 à 800×600** (`claude/d3d9-fps`, M8, sur `claude/d3d9-triangle`,
+- **Le débit de Direct3D 9 à 800×600** (`claude/d3d9-fps`, M8,
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-débit-à-800600-scénario-d3d9-fps)).
   - **Ce qui change.**
     - Sonde `tests/native/d3d2.c` (`D3D2.EXE`), scénario `d3d9-fps` (`requires = icd`). Quatre mesures par le
@@ -33,6 +33,84 @@
     - une scène de jeu (textures, shaders) ;
     - préciser l'accélérateur du critère (le mainteneur).
   - **Suite** : le chemin direct de StretchDIBits, ou le diagnostic du compte de ticks.
+
+- **WH_CALLWNDPROC et WH_CALLWNDPROCRET : le premier plan de DirectInput** (`claude/callwndproc`, M8, empilée sur
+  `claude/ll-hooks-review`, PR 214 ; [`compat/m8-directinput.md`](compat/m8-directinput.md#le-premier-plan-wh_callwndproc)).
+  - **Avant la correction.** Le `dinput` de Wine pose un crochet WH_CALLWNDPROC pour relâcher un périphérique
+    DISCL_FOREGROUND quand sa fenêtre perd le premier plan. Mino posait ces crochets sans jamais les appeler.
+    Mesuré par deux scénarios, AMD et Intel : `callwndproc` (« a hook of type 4 is set, but hooks of that type are
+    not called yet », puis le type 12 ; la procédure seule voit chaque message) et `dinput` (le même marqueur).
+  - **Ce qui change.**
+    - `window::send_message` appelle, dans le thread de la fenêtre, WH_CALLWNDPROC avant la procédure et
+      WH_CALLWNDPROCRET après celle du client, avec sa valeur (`window::WndProcHooks`, `hook::call_wnd_proc`,
+      `call_wnd_proc_ret`).
+    - L'appel a la forme de `CWP_Struct` de ReactOS : la copie de ce que désigne `lParam` après la structure.
+    - WM_NCCREATE et WM_CREATE donnent un CREATESTRUCTW dont les noms sont copiés dans le tas du bureau
+      (`window::hook_create_struct`, `unpack_create_struct`).
+    - CallNextHookEx de ces crochets passe par NtUserMessageCall(FNID_CALLWNDPROC, FNID_CALLWNDPROCRET)
+      (`hook::call_next_wnd_proc`).
+    - IntDispatchMessage ne les appelle pas (`window::call_window`), comme ReactOS. Sans crochet de ces types, un
+      message envoyé ne prend aucun verrou (`hook::is_set`).
+  - **Vérifié.**
+    - Tests hôte : la forme de l'appel, et le CREATESTRUCT emballé relu. Neuf mutations sont prises chacune par un
+      test (dont `lParamSize` oublié, la copie avant `Extra`, un type de crochet qui n'est plus appelé, la classe par
+      atome mal lue, une chaîne sans NUL acceptée).
+    - `callwndproc` et `dinput`, AMD et Intel. `dinput` relâche le clavier et la souris quand une autre fenêtre
+      passe au premier plan, et les reprend au retour.
+  - **Écarts** : le `lParam` d'un SendMessage du thread va sans copie ; ReactOS rappelle le crochet courant au lieu
+    du suivant dans CallNextHookEx, Mino appelle le suivant.
+  - **La revue de Codex** (PR 217) : un crochet WH_CALLWNDPROC qui détruit la fenêtre laissait le message aller à
+    la procédure, après WM_NCDESTROY, et au crochet WH_CALLWNDPROCRET. Reproduit par `callwndproc` (« called apr,
+    result 77 ») ; le message s'arrête là et rend 0 (`window::call_window`), comme chez Wine. ReactOS appelle la
+    procédure : l'écart est dans `compat/m8-directinput.md`.
+  - **Pas encore** :
+    - les noms en ANSI d'une fenêtre créée en ANSI ;
+    - le `lppos` de NCCALCSIZE_PARAMS dans la copie ;
+    - le message d'un autre thread à une fenêtre à procédure de win32k ;
+    - et, du M8 : GetKeyboardType, SendInput, la souris exclusive, WH_KEYBOARD, WH_MOUSE.
+
+- **La revue de Vortex de la PR 211 : l'attente des crochets de bas niveau** (`claude/ll-hooks-review`, M8, sur
+  `mg-stack-3` ;
+  [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-211--les-crochets-de-bas-niveau-wh_keyboard_ll-wh_mouse_ll)).
+  Deux remarques, vérifiées contre ReactOS épinglé ; aucun comportement ne change.
+  - Le point d'un mouvement, rangé après les crochets, recouvre un SetCursorPos fait pendant leur attente. ReactOS
+    fait de même ; c'est écrit dans `mouse::process_mouse_input` et dans `compat/m8-directinput.md`. À revoir avec
+    la souris exclusive de `dinput`, dont le retour au centre peut tomber pendant l'attente.
+  - Un appel de crochet échu que son thread a déjà pris va au bout, et sa valeur est perdue, comme dans ReactOS. La
+    documentation de `sent::send_hook` disait le contraire.
+  - Vérifié : `cargo xtask lint` et les tests hôte. Aucun scénario, puisque seuls des commentaires changent.
+
+- **La fin de Dev-C++ après WM_CLOSE : Io écrivait l'entrée d'un fichier deux fois par écriture**
+  (`claude/devcpp-exit`, M7,
+  [`compat/applications.md`](compat/applications.md#la-fin-de-dev-c-après-wm_close-le-2026-12-06) ; le diagnostic
+  de l'échec de `app-devcpp` sur AMD, sur `main`).
+  - **Mesuré** (outils temporaires, jamais commités) :
+    - `int 2Eh` coûte 0,43 µs de plus par appel que SYSENTER (2,06 µs contre 1,64), soit 24 ms sur la fin de
+      Dev-C++ : pas la cause ;
+    - l'échec suit la charge de l'hôte : au repos, la fin prend 9 à 10 s sur AMD et Intel ; sur batterie, Intel
+      échoue aussi (15,1 s) ;
+    - sur la fin qui échouait, 13,9 s des 15,1 s passent dans les services : NtWriteFile (1 947 appels, 5,45 ms
+      chacun), NtCreateFile (543, 4,4 ms). Le `profile.c` de `kernel32` réécrit l'INI en entier pour chaque clé ;
+    - une petite écriture faisait dix transferts de secteurs ATA (sept lectures, trois écritures), de 175 à 240 µs
+      chacun sous TCG.
+  - **Ce qui change.** `io::fat::FatVolume::patch_entry` change une entrée en une lecture et une écriture de son
+    secteur, toujours après les secteurs sales de la FAT. `record_change` y met le premier cluster, la taille et
+    les dates d'une écriture ; `FatMount::change` rend le nœud tiré des octets écrits. Une petite écriture fait cinq
+    transferts, un fichier vidé aussi.
+  - **Vérifié.**
+    - Test hôte `a_small_write_reads_and_writes_the_entry_once`, qui échoue sans la correction (sept lectures et
+      trois écritures au lieu de trois et deux) ; 1 372 tests hôte, lint.
+    - Un banc A/B temporaire, l'ancien et le nouvel Io dos à dos sur le disque ATA : 100 fois CREATE_ALWAYS et
+      huit petits WriteFile, 43 % de transferts en moins, 38 % de temps en moins à vitesse d'hôte égale.
+    - `app-devcpp` sans trace, l'hôte sur secteur : AMD (357 s) et Intel (259 s) passent ; Dev-C++ finit en 8 s
+      et 7 s après WM_CLOSE. Profilé sur batterie, il passait aussi (13,7 s et 12,1 s, contre 15,1 s et l'échec
+      d'Intel avant).
+  - **Pas encore** :
+    - l'entrée est écrite à chaque écriture (vfatfs : au changement d'allocation, au cleanup, au flush) ;
+    - pas de cache des secteurs de répertoire ;
+    - la réécriture de l'INI par clé est celle de ReactOS.
+  - **Suite** : un cache des secteurs de répertoire, si une autre fin d'application dépasse encore 15 s ; sinon
+    la suite du M7.
 
 - **Le triangle de Direct3D 9 par l'ICD Mesa (étape 3 du spike « ICD XP »)** (`claude/d3d9-triangle`, M8,
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-triangle-étape-3-du-spike--icd-xp-) ; ADR-025).
