@@ -36,6 +36,7 @@ Pour changer une décision acceptée, on écrit une nouvelle ADR qui la remplace
 | 023 | Premier démarrage en mode installation : couche Mino des ruches (`mino.inf`) et fin d'installation par un programme Mino | **Proposée** (scénario `logon`) |
 | 024 | Sections de fichiers : les pages lues à la faute, partagées par le segment du fichier ; le fichier d'une image tenu | **Proposée** (scénarios `section-cache` et `folder-apps`) |
 | 025 | Direct3D : un ICD OpenGL Mesa llvmpipe construit pour XP depuis des sources épinglées, annoncé par le pilote d'affichage | Acceptée |
+| 026 | Horloge : le temps d'interruption suit le TSC, pas le compte des interruptions | **Proposée** (scénarios `smoke` et `d3d9-fps`) |
 
 ---
 
@@ -584,3 +585,75 @@ vient, comment il se construit et comment `opengl32` le trouve.
 ses vérifications ; NtGdiExtEscape annonce l'ICD ; le scénario `d3d9-spike` va jusqu'au triangle par le chemin
 ordinaire (`opengl32` charge l'ICD par LoadLibrary, sans import de la sonde), vérifié par `screen` sur un pixel
 rouge et un pixel bleu. Puis le jeu D3D9 de référence du M8 mesure les images par seconde.
+
+---
+
+## ADR-026 — Horloge : le temps d'interruption suit le TSC, pas le compte des interruptions
+
+**Statut.** Proposée le 2026-12-07.
+
+**Contexte.** Sous XP, chaque interruption d'horloge avance le temps d'interruption d'un intervalle
+(KeTimeIncrement) : `KUSER_SHARED_DATA` (InterruptTime, SystemTime, TickCount), GetTickCount, timeGetTime, le
+temps système et les échéances des attentes et des minuteries en dépendent. Mino faisait de même
+(`hal::timer::tick`). Une interruption perdue y est du temps perdu, et l'APIC n'en garde qu'une en attente par
+vecteur. Mesuré le 2026-12-07 ([`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)) :
+- sous TCG, sur un hôte Windows 11 sur batterie, QEMU demande une résolution de minuterie de 1 ms, que le système
+  ignore pour un processus sans fenêtre (bridage d'énergie) : son minuteur de l'APIC ne se réveille que toutes les
+  15,6 ms, et l'invité reçoit 64 interruptions par seconde au lieu de 100. Le temps d'interruption avançait de 51 à
+  64 % du TSC pendant `smoke`, GetTickCount de 65 % du compteur de performance pendant `d3d9-fps` ;
+- avec WHPX, 81 % dans un run où l'hôte était chargé ; l'APIC de WHPX n'est pas bridé (dans `smoke`, ses
+  interruptions arrivent toutes les 8 à 12 ms) ;
+- l'étalonnage de l'APIC compte aussi la programmation du PIT, lente sous TCG : sa période dure de 10,1 à 10,45 ms au
+  lieu de 10, et le compte des interruptions retardait encore d'autant sans en perdre aucune.
+
+Mino tourne surtout en machine virtuelle (QEMU, VirtualBox), où un XP invité perd l'heure de la même façon (les
+outils des hyperviseurs la recalent). Le compteur de performance de Mino lit déjà le TSC, étalonné sur la même
+fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
+
+**Décision.**
+- À chaque interruption d'horloge, `hal::timer::tick` met le temps d'interruption au temps que le TSC a compté
+  depuis l'étalonnage (`hal::timer::performance_counter`), jamais en arrière. Une interruption perdue, fusionnée ou
+  en retard ne coûte plus de temps : la suivante rattrape. Sans TSC étalonné (tests hôte), chaque tick ajoute
+  l'intervalle programmé.
+- Le temps système (temps du démarrage plus temps d'interruption), le compte de ticks et les échéances de Ke
+  suivent. La roue des timers parcourt déjà tous les emplacements atteints depuis le dernier tick (`ke::timer`) :
+  les timers échus pendant un intervalle sauté expirent au tick suivant.
+- Le quantum reste compté par interruption (KeUpdateRunTime). L'intervalle reste la période de l'APIC, que
+  NtSetTimerResolution change et que NtQueryTimerResolution rend.
+- `KUSER_SHARED_DATA` garde ses champs, ses unités et son protocole d'écriture (High1Time, LowPart, High2Time) ;
+  ses champs de version ne changent pas (ADR-003). Seuls les pas changent : le temps avance de ce qui s'est écoulé,
+  plus forcément d'un multiple de l'intervalle.
+- Côté hôte, `xtask` laisse à chaque QEMU la résolution qu'il demande (`xtask/src/timer_resolution.rs`) :
+  l'APIC émulé interrompt toutes les 10 ms, comme le matériel qu'il imite.
+
+**Conséquences.**
+- ✅ GetTickCount, timeGetTime, le temps système et les attentes suivent l'heure de l'hôte quoi qu'il arrive aux
+  interruptions. GetTickCount et QueryPerformanceCounter sont d'accord, à un tick près : un jeu qui mêle les deux ne
+  voit plus deux vitesses.
+- ✅ Un masquage trop long dans le noyau ne décale plus l'horloge : il se voit en latence, plus en temps perdu.
+- ❌ L'horloge dépend d'un TSC qui compte à rythme constant, y compris à l'arrêt en HLT. C'est déjà le cas du
+  compteur de performance, et les machines de Mino démarrent par UEFI : leur TSC est invariant en pratique.
+- ❌ Une lecture du TSC et deux divisions de plus par interruption d'horloge.
+- ⚠️ L'erreur d'étalonnage du TSC devient la dérive de l'horloge : de 0,2 à 0,6 % sous TCG et avec WHPX (le
+  dépassement du sondage du port 0x61 sur 10 ms), une fois 2 % avec WHPX. C'était déjà celle de l'APIC, étalonné sur
+  la même fenêtre. Une fenêtre plus longue la réduirait.
+- ⚠️ La période de l'APIC reste celle de l'étalonnage, de 1 à 4,5 % plus longue que l'intervalle sous TCG. Elle ne
+  fait plus l'horloge, seulement le quantum et le moment où les minuteries échues expirent. Dater ensemble les
+  lectures de l'APIC et du TSC la corrigerait sous TCG, pas avec WHPX, où chaque lecture de l'APIC sort vers l'hôte
+  (1,2 % d'écart mesuré) : c'est une tâche à part, avec l'étalonnage du TSC.
+- ⚠️ Les pas de GetTickCount ne sont plus des multiples de 10 ms. Aucune application connue n'en dépend.
+
+**Alternatives écartées.**
+- *Compter les interruptions, comme XP* : l'heure dépend de l'hôte ; jusqu'à 49 % de retard mesuré.
+- *Ajouter les périodes manquées (n intervalles, n tiré du TSC)* : la même source, avec un arrondi par tick et deux
+  horloges à réconcilier quand leurs étalonnages diffèrent.
+- *Le plus grand des deux temps (interruptions comptées, TSC)* : l'horloge suivrait la plus rapide des deux, erreur
+  d'étalonnage de l'APIC comprise.
+- *Seulement corriger l'hôte (`xtask`)* : ni WHPX sur un hôte chargé, ni VirtualBox, ni la machine de l'utilisateur.
+- *Recaler l'heure sur le RTC de temps en temps* (comme les outils des hyperviseurs) : des sauts, et les échéances
+  restent fausses entre deux recalages.
+
+**À valider.** `smoke` : dix périodes de l'APIC masquées à HIGH_LEVEL ne coûtent pas de temps
+(`clock_self_test`). `d3d9-fps` : la sonde échoue si le compte de ticks s'écarte du compteur de performance de plus
+de 5 % et 100 ms sur une mesure, sous TCG (QEMU bridé ou non) et avec WHPX. Puis VirtualBox, où l'heure d'un XP
+invité dérive aussi sans ses additions.
