@@ -126,7 +126,7 @@ static void build_scene(void)
    once, rather than at the scenario's timeout. The tick count times it:
    read from shared memory, it costs the loop nothing, where a system call
    each turn (QueryPerformanceCounter) made frames five times slower under
-   WHPX; its lag under TCG only lengthens the limit. */
+   WHPX. */
 static void wait_frame(IDirect3DQuery9 *query)
 {
     DWORD start = GetTickCount();
@@ -178,12 +178,25 @@ static void frame(IDirect3DDevice9 *device, BOOL scene, BOOL present)
     }
 }
 
+/* The tick count over a measure of `total` microseconds by the
+   performance counter: both follow the TSC (ADR-026), the tick count as of
+   the last clock interrupt, so they agree within an interrupt's gap at each
+   end. Counted by interrupts, it fell to 64 to 68 % of the performance
+   counter under TCG on a Windows host that throttled QEMU's timers
+   (docs/compat/m8-direct3d.md). */
+static void check_ticks(const char *name, ULONG total, ULONG ticks)
+{
+    ULONG ms = total / 1000, slack = ms / 20 + 100;
+    if (ticks + slack < ms || ticks > ms + slack) {
+        DbgPrint(TAG "%s: tick count %lu ms for %lu ms of the performance counter\n", name, ticks, ms);
+        finish("FAIL the tick count does not follow the performance counter");
+    }
+}
+
 /* Prints a measure: its frames, the time of each, the frames a second,
    and how the time splits between making the calls and waiting for
-   wined3d's thread; then the tick count over the same frames, which
-   counts clock interrupts and not the performance counter. Under TCG it
-   lags (docs/compat/m8-direct3d.md): the performance counter is the one
-   that follows the host's clock. */
+   wined3d's thread; then the tick count over the same frames, which must
+   follow the performance counter (check_ticks). */
 static void report(const char *name, ULONG first, ULONG frames, ULONG total, ULONG calls, ULONG ticks)
 {
     ULONG each = total / frames, rate = (ULONG)divide((ULONGLONG)frames * 100000000ULL, total ? total : 1);
@@ -191,6 +204,7 @@ static void report(const char *name, ULONG first, ULONG frames, ULONG total, ULO
                  "calls %lu ms, wait %lu ms; tick count %lu ms\n",
              name, first / 1000, frames, total / 1000, each / 1000, each % 1000, rate / 100, rate % 100,
              calls / 1000, (total - calls) / 1000, ticks);
+    check_ticks(name, total, ticks);
 }
 
 static void measure(const char *name, IDirect3DDevice9 *device, IDirect3DQuery9 *query, BOOL scene, BOOL present)
@@ -221,7 +235,7 @@ static void measure_blit(HWND hwnd)
     BITMAPINFO info;
     HDC dc = GetDC(hwnd);
     ULONGLONG start;
-    ULONG first, blits = 0, total, tick;
+    ULONG first, blits = 0, total, tick, ticks;
     int x, y, lines;
     if (!dc) finish("FAIL GetDC");
     for (y = 0; y < HEIGHT; ++y)
@@ -247,8 +261,10 @@ static void measure_blit(HWND hwnd)
         ++blits;
         total = micros(now() - start);
     } while (blits < MAX_FRAMES && (blits < MIN_FRAMES || total < MEASURE_MS * 1000UL / 2));
+    ticks = GetTickCount() - tick;
     DbgPrint(TAG "StretchDIBits 800x600: first %lu ms; %lu in %lu ms: %lu.%03lu ms each; tick count %lu ms\n",
-             first / 1000, blits, total / 1000, total / blits / 1000, total / blits % 1000, GetTickCount() - tick);
+             first / 1000, blits, total / 1000, total / blits / 1000, total / blits % 1000, ticks);
+    check_ticks("StretchDIBits", total, ticks);
     ReleaseDC(hwnd, dc);
 }
 
