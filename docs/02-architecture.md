@@ -149,7 +149,7 @@ Chaque composant est une crate dont l'API publique est minimale. Les dépendance
 
 - **Processeur** : GDT et TSS par CPU, IDT, MSR, CPUID, `FXSAVE`/`XSAVE`, `SWAPGS` et zone par CPU (`KPCR`/`KPRCB`) accessible via `GS`.
 - **Interruptions** : APIC local, IOAPIC, routage ACPI (tables MADT, puis `_PRT` si nécessaire), objets d'interruption (`KINTERRUPT`) et association vecteur → IRQL.
-- **Horloges** : APIC timer calibré (PIT ou HPET), TSC. L'interruption d'horloge appelle `KeUpdateSystemTime`, `KeUpdateRunTime` et la mise à jour de `KUSER_SHARED_DATA`.
+- **Horloges** : APIC timer calibré (PIT ou HPET), TSC. L'interruption d'horloge appelle `KeUpdateSystemTime`, `KeUpdateRunTime` et la mise à jour de `KUSER_SHARED_DATA` ; le temps d'interruption y prend le temps du TSC, pas un intervalle de plus (ADR-026).
 - **Accès matériels** : ports d'E/S, espace de configuration PCI (CF8/CFC puis ECAM), MMIO non cacheable.
 - **Console de démarrage** : sortie série (COM1) et texte sur le framebuffer GOP pour l'écran de démarrage « /SOS » et l'écran d'erreur fatale.
 

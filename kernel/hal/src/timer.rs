@@ -8,15 +8,22 @@
 //!   5. Set APIC timer to periodic mode, initial count = ticks_per_ms × 10.
 //!   6. Enable interrupts — ISR at vector [`CLOCK_VECTOR`] calls `tick()` + EOI.
 //!
-//! Each tick advances the interrupt time ([`interrupt_time`], in 100 ns) by
-//! the interval currently programmed, which `set_resolution` can change: the
-//! clock stays right at any resolution. `get_tick_count()` returns real
-//! milliseconds since boot, feeding `kernel32!GetTickCount` and
-//! `winmm!timeGetTime`.
-//!
 //! The same 10 ms of PIT also calibrate the time-stamp counter, which gives
 //! the performance counter ([`performance_counter`],
 //! KeQueryPerformanceCounter).
+//!
+//! Each tick sets the interrupt time ([`interrupt_time`], in 100 ns) to the
+//! time the time-stamp counter has counted since the calibration (ADR-026),
+//! and not to one more interval: a clock interrupt that the APIC merged with
+//! the next one while the IRQL masked it, or that the host of a virtual
+//! machine delivered late, costs no time. A Windows 11 host that throttles
+//! QEMU's timer resolution delivers one every 15.6 ms instead of 10: counted
+//! by interrupts, the clock ran at 51 to 64 % of the time-stamp counter's
+//! in `smoke` (docs/compat/m8-direct3d.md). The interval, which `set_resolution`
+//! changes, is the period of the interrupts; without the time-stamp counter
+//! (before the calibration, on the host), each tick adds it.
+//! `get_tick_count()` returns real milliseconds since boot, feeding
+//! `kernel32!GetTickCount` and `winmm!timeGetTime`.
 //!
 //! Real machines differ from QEMU in two ways handled here. Recent chipsets
 //! may clock-gate the PIT, which then never counts: the rates then come from
@@ -135,12 +142,13 @@ const PIT_10MS: u16 = 11_931;
 
 // ── Counters ──────────────────────────────────────────────────────────────────
 
-/// Interrupt time: 100 ns units since the timer started (NT's InterruptTime,
-/// KUSER_SHARED_DATA). Advanced by the APIC timer ISR ([`CLOCK_VECTOR`]).
+/// Interrupt time: 100 ns units since the calibration (NT's InterruptTime,
+/// KUSER_SHARED_DATA). Set by the APIC timer ISR ([`CLOCK_VECTOR`]).
 static INTERRUPT_TIME: AtomicU64 = AtomicU64::new(0);
 
 /// Interval between two ticks, in 100 ns units: the period the APIC timer is
-/// programmed with ([`TICK_INTERVAL_MS`], then `set_resolution`). Public :
+/// programmed with ([`TICK_INTERVAL_MS`], then `set_resolution`), which a
+/// tick adds to the interrupt time without the time-stamp counter. Public :
 /// NtQuery/NtSetTimerResolution le rend à l'appelant.
 pub static TICK_INTERVAL_100NS: AtomicU64 = AtomicU64::new(TICK_INTERVAL_MS * 10_000);
 
@@ -346,11 +354,16 @@ pub unsafe fn init() {
 
 /// Called by the timer ISR on every APIC tick. Async-signal-safe.
 ///
+/// The interrupt time becomes the time-stamp counter's time
+/// ([`next_interrupt_time`]), which KUSER_SHARED_DATA then gives.
+///
 /// # IRQL: CLOCK_LEVEL (hardware interrupt context)
 #[inline]
 pub fn tick() {
     let interval = TICK_INTERVAL_100NS.load(Ordering::Relaxed);
-    let interrupt_time_100ns = INTERRUPT_TIME.fetch_add(interval, Ordering::Relaxed).wrapping_add(interval);
+    let previous = INTERRUPT_TIME.load(Ordering::Relaxed);
+    let interrupt_time_100ns = next_interrupt_time(previous, interval, counter_time());
+    INTERRUPT_TIME.store(interrupt_time_100ns, Ordering::Relaxed);
     for target in [&SHARED_USER_DATA_VA, &SHARED_DATA_ALIAS] {
         let sud = target.load(Ordering::Relaxed);
         if sud != 0 {
@@ -360,6 +373,34 @@ pub fn tick() {
         }
     }
     crate::splash::tick();
+}
+
+/// The interrupt time at a clock interrupt (ADR-026): the time-stamp
+/// counter's time (`counter`, in 100 ns since the calibration), whatever
+/// number of interrupts it took to get there; without the counter, one more
+/// `interval`. Never less than `previous`.
+fn next_interrupt_time(previous: u64, interval: u64, counter: Option<u64>) -> u64 {
+    match counter {
+        Some(time) => time.max(previous),
+        None => previous.wrapping_add(interval),
+    }
+}
+
+/// The time the time-stamp counter has counted since the calibration, in
+/// 100 ns units; `None` before it (and on the host).
+fn counter_time() -> Option<u64> {
+    if TSC_FREQUENCY.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    let (count, frequency) = performance_counter();
+    Some(to_100ns(count, frequency))
+}
+
+/// `count` ticks of a counter at `frequency` Hz (not 0), in 100 ns units.
+/// Split in seconds and their remainder: no overflow for a counter of up to
+/// 2^64 ticks at up to 1.8 THz.
+fn to_100ns(count: u64, frequency: u64) -> u64 {
+    count / frequency * 10_000_000 + count % frequency * 10_000_000 / frequency
 }
 
 /// Writes the times of the KUSER_SHARED_DATA page at `sud`: InterruptTime
@@ -398,7 +439,7 @@ pub fn get_tick_count() -> u64 {
     interrupt_time() / 10_000
 }
 
-/// Interrupt time: 100 ns units since the timer started, at the resolution of
+/// Interrupt time: 100 ns units since the calibration, at the resolution of
 /// the last tick.
 ///
 /// # IRQL
@@ -442,8 +483,9 @@ pub fn set_resolution(hundred_ns: u32) {
     let ms = ((hundred_ns / 10_000) as u64).clamp(1, MAXIMUM_INTERVAL_MS);
     let new_count = (ticks_per_ms * ms) as u32;
 
-    // The interrupt time follows the new period. Writing the initial count
-    // restarts the countdown: at most one tick is counted with the old one.
+    // The new period (what NtQueryTimerResolution gives, and what a tick adds
+    // without the time-stamp counter). Writing the initial count restarts the
+    // countdown.
     set_tick_interval_ms(ms);
     // SAFETY: APIC MMIO is mapped at apic_reg(0) (HHDM); caller guarantees
     // PASSIVE_LEVEL.
@@ -581,8 +623,9 @@ mod tests {
         assert_eq!(crystal_rates(0, 0, 0), None);
     }
 
-    /// After `set_resolution`, a tick adds the new interval, not 10 ms
-    /// (GetTickCount ran up to 10 times too fast after `timeBeginPeriod(1)`).
+    /// Without the time-stamp counter (on the host), a tick adds the interval;
+    /// after `set_resolution`, the new one, not 10 ms (GetTickCount ran up to
+    /// 10 times too fast after `timeBeginPeriod(1)`).
     #[test]
     fn interrupt_time_advances_by_the_programmed_interval() {
         let start = interrupt_time();
@@ -594,5 +637,35 @@ mod tests {
         set_tick_interval_ms(TICK_INTERVAL_MS);
         assert_eq!(interrupt_time() - start, (TICK_INTERVAL_MS + 2) * 10_000);
         assert_eq!(get_tick_count(), interrupt_time() / 10_000);
+    }
+
+    /// Three clock interrupts lost (merged by the APIC while masked, or late
+    /// from a virtual machine's host): the next one catches up with the
+    /// time-stamp counter. Counted by interrupts, the clock lost them
+    /// (GetTickCount at 64 % of the performance counter under TCG on a
+    /// throttled Windows host, ADR-026).
+    #[test]
+    fn a_tick_catches_up_with_the_counter() {
+        let interval = TICK_INTERVAL_MS * 10_000;
+        assert_eq!(next_interrupt_time(10 * interval, interval, Some(11 * interval + 37)), 11 * interval + 37);
+        assert_eq!(next_interrupt_time(10 * interval, interval, Some(14 * interval)), 14 * interval);
+        // Never back, never stuck without the counter.
+        assert_eq!(next_interrupt_time(10 * interval, interval, Some(9 * interval)), 10 * interval);
+        assert_eq!(next_interrupt_time(10 * interval, interval, None), 11 * interval);
+    }
+
+    /// The counter's time in 100 ns, exact and without overflow: a 2.6112 GHz
+    /// TSC after one second, after a year, and near the end of its 64 bits.
+    #[test]
+    fn counter_ticks_become_100ns_units() {
+        const TSC_HZ: u64 = 2_611_200_000;
+        assert_eq!(to_100ns(TSC_HZ, TSC_HZ), 10_000_000);
+        assert_eq!(to_100ns(TSC_HZ / 1000 * 15 + TSC_HZ / 2000, TSC_HZ), 155_000);
+        let year = 365 * 24 * 3600;
+        assert_eq!(to_100ns(TSC_HZ * year, TSC_HZ), year * 10_000_000);
+        assert_eq!(
+            to_100ns(u64::MAX, TSC_HZ),
+            u64::MAX / TSC_HZ * 10_000_000 + u64::MAX % TSC_HZ * 10_000_000 / TSC_HZ
+        );
     }
 }

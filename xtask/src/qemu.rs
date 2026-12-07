@@ -378,6 +378,10 @@ fn boot_once(
     if let Err(why) = crate::job::contain(&child) {
         eprintln!("xtask: QEMU may outlive this run: {why}");
     }
+    #[cfg(windows)]
+    if let Err(why) = crate::timer_resolution::keep(&child) {
+        eprintln!("xtask: QEMU's clocks may tick every 15.6 ms: {why}");
+    }
 
     // The state of an earlier run's hang, which this one replaces.
     let hang = run_dir.join("hang.txt");

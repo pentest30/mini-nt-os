@@ -247,11 +247,63 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
     partagent un processeur, et le critère parle de 4 cœurs de l'hôte ;
   - la scène n'est pas celle d'un jeu (ni textures, ni shaders, ni sommets dans un tampon) ;
   - le critère ne dit pas l'accélérateur de QEMU : c'est au mainteneur de le préciser.
-- **Le StretchDIBits de win32k** (`sys::gdi::nt_gdi_stretch_dibits_internal`, `gdi::dibits::stretch_dibits`) copie
-  toute la DIB du processus dans un tampon mis à zéro, la décode en couleurs (`Dib::decode`), puis traite chaque pixel :
-  `source_of` (une division), `Dib::pixel`, `layout.pixel`, `set_pixel`. Le cas de l'ICD (1:1, 32 bits vers une
-  surface de 32 bits) pourrait copier des lignes. C'est la première optimisation : la feuille de route la nomme
-  (« Optimisation du moteur DIB et de `StretchDIBits` »).
+- **Le StretchDIBits de win32k** (`sys::gdi::nt_gdi_stretch_dibits_internal`, `gdi::dibits::stretch_dibits`) copiait
+  toute la DIB du processus dans un tampon mis à zéro, la décodait en couleurs (`Dib::decode`), puis traitait chaque
+  pixel : `source_of` (une division), `Dib::pixel`, `layout.pixel`, `set_pixel`. Le cas de l'ICD copie désormais des
+  lignes : la section suivante.
+
+### Le chemin direct de StretchDIBits
+
+Le premier pas de « Optimisation du moteur DIB et de `StretchDIBits` » (2026-12-07). Le SwapBuffers de l'ICD peint
+chaque trame par StretchDIBits : une DIB de 32 bits, BI_RGB, descendante, 1:1, SRCCOPY (`gdi_sw_display` de Mesa
+20.3.5). win32k la peint maintenant par lignes :
+
+- une DIB de 32 bits sans compression (ou avec les masques de BI_RGB) reste telle que le processus l'a donnée
+  (`Dib::from_bits`) : ni couleurs décodées, ni tableau d'alpha ;
+- peinte 1:1 sur une surface qui n'est pas monochrome, chaque ligne de chaque rectangle de découpage prend une suite
+  de mots de la ligne de la source (`gdi::dibits::paint_direct`, `Bitmap::copy_bgra_row`, EngCopyBits) : l'octet
+  alpha gardé sur un bitmap de 32 bits, à zéro ailleurs ; le rouge et le bleu échangés sur un écran RGBX ;
+- le reste (une DIB étirée, d'une autre profondeur, un bitmap monochrome) passe par le cas général, pixel par pixel
+  (`paint_stretched`).
+
+Les pixels sont ceux du cas général. Les tests hôte peignent par les deux chemins des DIB montantes et descendantes,
+avec ou sans les masques de BI_RGB, découpées en plusieurs rectangles, à cheval sur les bords de la surface et de la
+DIB, sur des surfaces Bgrx, Rgbx et montantes, puis comparent chaque pixel. Douze mutations du chemin direct sont
+prises (décalages, bornes, alpha, ordre des octets, lignes montantes, cas refusés). `Dib::alpha` rend 0 hors de la
+DIB : une DIB décodée rendait celui de la ligne suivante pour un x au-delà de sa largeur (aucun appelant ne le
+demandait).
+
+Mesuré par paires, l'ancien noyau (`af27f941`) et le nouveau l'un après l'autre, le 2026-12-07. L'hôte a changé
+pendant les mesures : sur batterie avec jusqu'à trois QEMU d'autres sessions, puis, pour la paire 4 sous TCG, sur
+secteur et seul. Deux runs du même noyau diffèrent alors du simple au triple. StretchDIBits en millisecondes par
+appel, le reste en images par seconde, avant → après :
+
+| Paire | QEMU | StretchDIBits 800×600 | Trames vides | La scène sans Present | La scène |
+|---|---|---|---|---|---|
+| 1 | TCG | 575 → 48 | 1,0 → 2,8 | 0,32 → 0,53 | 0,24 → 0,37 |
+| 2 | TCG | 183 → 44 | 2,6 → 3,0 | 0,82 → 0,64 | 0,56 → 0,60 |
+| 3 | TCG | 345 → 211 | 1,3 → 3,0 | 0,48 → 0,69 | 0,35 → 0,59 |
+| 4 | TCG | 77 → 50 | 2,1 → 4,2 | 0,75 → 1,9 | 0,62 → 1,5 |
+| 1 | WHPX | 12,6 → 4,0 | 48 → 111 | 70 → 50 | 24 → 39 |
+| 2 | WHPX | 6,9 → 2,8 | 92 → 150 | 74 → 68 | 32 → 32 |
+| 3 | WHPX | 11,3 → 2,7 | 35 → 61 | 33 → 47 | 17 → 23 |
+| 4 | WHPX | 9,4 → 3,7 | 93 → 102 | 71 → 30 | 58 → 15 |
+
+- **StretchDIBits** va plus vite dans chaque paire : 2,5 à 4,5 fois avec WHPX (6,9 à 12,6 ms avant, 2,7 à 4,0
+  après) ; 1,5 à 4 fois sous TCG dans les paires 2 à 4 (77 à 345 ms avant, 44 à 211 après). Une demi-heure de tests
+  de mutation sépare les deux runs de la paire 1, le premier avec trois QEMU sur l'hôte : son facteur 12 ne compte
+  pas.
+- **Les trames vides** (Clear et Present) aussi : 35 à 93 images par seconde avant, 61 à 150 après, avec WHPX.
+- **La scène** : les quelques millisecondes gagnées par trame se perdent dans la dispersion. La scène sans Present,
+  qui n'appelle pas StretchDIBits, varie autant d'un run à l'autre, quel que soit le noyau : de 30 à 74 images par
+  seconde avec WHPX, de 0,32 à 1,9 sous TCG. Avec Present, de 15 à 58 avec WHPX. Le constat d'avant tient : le critère
+  est hors de portée sous TCG, et la scène dépasse 20 images par seconde avec WHPX dans la plupart des runs.
+- **Ce qui reste** du StretchDIBits direct n'est pas mesuré à part : environ 3 ms avec WHPX, mais encore 44 à 50 ms
+  sous TCG sur un hôte calme (la paire 4). Il reste le tampon du noyau mis à zéro, la DIB copiée du processus, puis
+  ses lignes écrites dans la mémoire vidéo (1,9 Mo chaque fois), et le curseur retiré puis remis.
+- **Avec l'horloge du TSC** (la PR 227, fusionnée ensuite : `xtask` sort QEMU du bridage des minuteries), un run de
+  chaque : StretchDIBits à 26,5 ms sous TCG et 3,4 avec WHPX, la scène à 0,74 et 38,8 images par seconde, le compte
+  de ticks d'accord avec le compteur de performance.
 
 ## Vu en chemin
 
@@ -261,17 +313,45 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
 - NtGdiExtEscape (0x108e) n'avait pas de handler : `opengl32` demande QUERYESCSUPPORT pour OPENGL_GETINFO et, sans
   réponse, prend son rendu logiciel. Fait à l'étape 2 (ci-dessus).
 - Un crochet de type 4 (WH_CALLWNDPROC) est posé par la pile sans être encore appelé par win32k.
-- **Le compte de ticks retarde** quand le système calcule, selon l'hôte. Pendant les mesures de `d3d9-fps`, dans la
-  plupart des runs sous TCG, GetTickCount avance de 64 à 65 % de ce qu'avance le compteur de performance (2 730 ms
-  contre 4 191, 5 280 contre 8 173) ; dans le dernier, les deux sont d'accord à 1 % près (4 030 contre 4 073). Avec
-  WHPX, ils sont d'accord, sauf dans le run où l'hôte était chargé : 81 % (1 140 ms contre 1 404, 3 650 contre
-  4 499). C'est le compteur de performance (le TSC) qui suit l'heure de l'hôte : chaque ligne de la
-  sonde horodatée par l'hôte (une aide temporaire, jamais commitée), il passe de 10,30 à 11,60 s d'hôte entre deux
-  lignes, pour 10 334 à 11 601 ms du compteur, à 0,5 % près. Le temps d'interruption (`hal::timer::tick`) avance
-  d'un intervalle par interruption de l'horloge ; il en manque donc environ un tiers, des interruptions de l'APIC
-  perdues ou fusionnées. GetTickCount, le temps système et les attentes à échéance (Sleep, minuteries) en
-  dépendent. **À diagnostiquer** : où se perdent ces interruptions (l'hôte, ou le système qui les masque trop
-  longtemps), et si le temps d'interruption doit suivre le TSC.
+- **Le compte de ticks retardait** quand le système calcule, selon l'hôte. Pendant les mesures de `d3d9-fps`, dans
+  la plupart des runs sous TCG, GetTickCount avançait de 64 à 65 % de ce qu'avance le compteur de performance (2 730 ms
+  contre 4 191, 5 280 contre 8 173) ; dans un autre, les deux étaient d'accord à 1 % près. Avec WHPX, ils étaient
+  d'accord, sauf dans le run où l'hôte était chargé : 81 % (1 140 ms contre 1 404). C'est le compteur de performance
+  (le TSC) qui suit l'heure de l'hôte : chaque ligne de la sonde horodatée par l'hôte (une aide temporaire, jamais
+  commitée), il passe de 10,30 à 11,60 s d'hôte entre deux lignes, pour 10 334 à 11 601 ms du compteur, à 0,5 % près.
+  Le temps d'interruption (`hal::timer::tick`) avançait d'un intervalle par interruption de l'horloge : il en
+  manquait. Une trace temporaire de `tick` (jamais commitée : l'écart entre deux interruptions au TSC, le temps
+  d'interruption contre le TSC toutes les 500 interruptions) a montré où, sur un hôte Windows 11 sur batterie :
+  - **L'hôte.** QEMU demande une résolution de minuterie de 1 ms (timeBeginPeriod) ; Windows 11 l'ignore pour un
+    processus sans fenêtre (`-display none`) quand il économise l'énergie, et ses attentes finissent sur le pas de
+    15,6 ms. Une sonde de l'hôte attend 17,7 ms pour 10 ; sortie du bridage (SetProcessInformation,
+    `ProcessPowerThrottling`, `PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION`), 10,7 ms. L'APIC de QEMU sous TCG
+    n'interrompait donc que toutes les 15,6 ms, 64 fois par seconde au lieu de 100 : dans `smoke`, le temps
+    d'interruption avançait de 51 à 64 % du TSC, et 81 à 93 % des écarts duraient de 12 à 18 ms. QEMU sorti du
+    bridage par `xtask` : 96 %, les écarts de 8 à 12 ms (deux fois chacun, en alternance).
+  - **L'étalonnage.** L'APIC compte aussi la programmation du PIT, lente sous TCG : sa période dure de 10,1 à
+    10,45 ms au lieu de 10, les 4 % qui restaient.
+  - **Pas le système.** Avec la trace, pendant les mesures de `d3d9-fps`, chaque fenêtre de 500 interruptions est à
+    95-97 % du TSC (l'étalonnage), sans trou ; un seul de 590 ms, au démarrage. Le noyau ne masque pas les
+    interruptions de l'horloge assez longtemps pour en perdre.
+  - **WHPX.** Son APIC n'est pas bridé : dans `smoke`, les écarts durent de 8 à 12 ms. Le run à 81 % avait un hôte
+    chargé.
+
+  Corrigé (ADR-026, proposée) : à chaque interruption de l'horloge, le temps d'interruption prend le temps du TSC,
+  et `xtask` sort chaque QEMU du bridage (`xtask/src/timer_resolution.rs`). Le compte de ticks de chaque mesure est
+  alors à 0,4 % du compteur de performance : avec QEMU bridé (4 061 ms contre 4 075, 9 628 contre 9 624), sans
+  bridage (4 087 contre 4 086, 8 398 contre 8 404), avec WHPX (1 992 contre 1 989, 3 679 contre 3 676). La sonde
+  échoue s'il s'en écarte de plus de 5 % et 100 ms : avec l'ancienne horloge et QEMU bridé, sur StretchDIBits (2 810 ms
+  contre 4 159). `smoke` vérifie que dix périodes de l'APIC masquées à HIGH_LEVEL ne coûtent pas de temps
+  (`clock_self_test`). La période de l'APIC n'est pas corrigée ici : elle ne fait plus l'horloge (une tâche à part,
+  avec l'étalonnage du TSC).
+
+  Sous VirtualBox 7.2 (une image de `cargo xtask image --app 7zip` avec `heartbeat`, chaque battement daté par
+  l'hôte à son arrivée dans le journal série), le système va jusqu'au bureau d'`explorer`, et le temps de l'invité
+  avance de 98,4 % du temps de l'hôte au premier démarrage, 96,8 % au second, régulier à 0,1 % près sur chaque minute :
+  exactement l'erreur d'étalonnage du TSC de chacun (2,6556 et 2,6968 GHz pour 2,6112). Avec l'ancienne horloge,
+  97,6 et 99,1 % (TSC étalonné à +1,1 et +0,4 %) : VirtualBox perd peu d'interruptions, mais son étalonnage est le
+  plus mauvais des trois (sans doute les sorties vers l'hôte à chaque accès aux ports du PIT ; pas mesuré).
 - **Une boucle d'attente qui lit le compteur de performance à chaque tour** divise le débit par cinq avec WHPX. La
   première échéance de `wait_frame` appelait QueryPerformanceCounter (un appel système) à chaque tour, avec GetData,
   la file de messages et Sleep(0) : la scène à 5,7 images par seconde, les trames vides à 12,8. Avec GetTickCount, lu
