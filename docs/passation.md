@@ -1,5 +1,31 @@
 # Notes de passation
 
+- **La boucle d'attente de `d3d9-fps` et QueryPerformanceCounter** (`claude/qpc-polling`, M8,
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
+  - **Mesuré** avec WHPX, par des mesures temporaires jamais commitées, sur un portable sur batterie qui faisait
+    tourner les QEMU d'autres sessions.
+    - La PR 224 disait qu'une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour divise le débit
+      par cinq : c'est faux. Ses deux chiffres venaient de deux runs.
+    - Dans un même run, quatre boucles alternées en trois tours donnent la scène à 11,2 à 13,0 images par seconde,
+      QueryPerformanceCounter compris, à quatre tours par trame.
+    - L'appel coûte 0,5 à 2,2 µs avec WHPX, 5,3 µs sous TCG. GetTickCount coûte 2 à 14 ns.
+    - Sleep(0) laisse le processeur au thread de wined3d, où llvmpipe rastérise (llvmpipe n'a pas de threads sur
+      un seul processeur) : un tour de la boucle dure un quantum de ce thread.
+  - **Ce qui change.**
+    - `tests/native/d3d2.c` imprime ce que coûte un appel à QueryPerformanceCounter, GetTickCount et Sleep(0)
+      (« a call: », que `d3d9-fps` attend). Pour chaque mesure, elle imprime les tours de l'attente par trame.
+      Plus de 500 tours par trame la font échouer.
+    - La suite de la revue de Vortex sur la PR 224, corrigée (`f14764a`) et évaluée. Ses trois remarques portent
+      sur le délai d'une trame (en temps du compte de ticks), l'accord du compteur avec l'hôte (trois
+      intervalles, que la phrase faisait lire comme un seul) et le texte du bilan des revues.
+  - **Vérifié.**
+    - Avec un noyau dont Sleep(0) ne cède rien (une mutation), on compte 5 805 tours par trame vide, et la sonde
+      finit sur « FAIL Sleep(0) does not leave the processor to wined3d's thread ».
+    - `d3d9-fps` passe avec WHPX : la scène à 29 images par seconde, 0,8 à 1,9 tour par trame. Il passe aussi sous
+      TCG, avec 12 à 56 tours par trame.
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+  - **Pas encore** : voir sur un hôte calme si les chutes du débit d'un même code viennent de l'hôte (3,5 puis
+    11,4 images par seconde dans un même run, avec 11 puis 4 tours par trame).
 - **Le débit de Direct3D 9 à 800×600** (`claude/d3d9-fps`, M8,
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-débit-à-800600-scénario-d3d9-fps)).
   - **Ce qui change.**
@@ -31,8 +57,8 @@
     - GetTickCount avance de 65 % du temps réel quand le système calcule, dans la plupart des runs sous TCG (81 %
       avec WHPX sur un hôte chargé ; d'accord dans un run TCG). Le compteur de performance suit l'heure de l'hôte à 0,5 % près, vérifié en horodatant les lignes par
       l'hôte. Le temps d'interruption compte les interruptions de l'horloge, et il en manque un tiers ;
-    - une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour divise le débit par cinq avec WHPX
-      (5,7 images par seconde contre 26,7 avec GetTickCount) ; les jeux attendent souvent ainsi.
+    - ~~une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour divise le débit par cinq avec
+      WHPX~~ : faux, mesuré par `claude/qpc-polling` (ci-dessus) ; les deux chiffres venaient de deux runs.
   - **Pas encore** :
     - le StretchDIBits direct de win32k (1:1, 32 bits : des lignes copiées, sans décodage ni division par pixel) ;
     - mesurer ce que Present coûte au-delà de StretchDIBits ;

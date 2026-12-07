@@ -704,7 +704,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   Le débit à 800×600 mesuré (scénario `d3d9-fps`, `tests/native/d3d2.c`). Ses quatre mesures : StretchDIBits seul,
   des trames vides, une scène de 2 400 triangles sans Present, puis avec. Environ une image par seconde sous TCG,
   27 à 35 avec WHPX (`--accel whpx`). Le compte de ticks retarde souvent sur le compteur de performance, selon l'hôte
-  (à diagnostiquer).
+  (à diagnostiquer). Une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour ne coûte rien de
+  mesurable (0,5 à 2,2 µs l'appel avec WHPX) : Sleep(0) y laisse le processeur au thread de wined3d, où llvmpipe
+  rastérise ; la sonde compte les tours de son attente (56 par trame au plus, sous TCG) et échoue au-delà de 500.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

@@ -9,6 +9,8 @@
    - the scene without Present: Clear, a full-window quad, then a grid of
      40x30 cells (2400 triangles) in a red and green checkerboard;
    - the scene with Present: what a game's frame costs.
+   Before the device, it prints what one call to QueryPerformanceCounter,
+   GetTickCount and Sleep(0) costs, and each measure the turns of its wait.
    It replaces winlogon (initial-command), taking WinSta0\Default. */
 #define COBJMACROS
 #include "app_probe.h"
@@ -23,6 +25,8 @@
 #define MIN_FRAMES 3
 #define MAX_FRAMES 120
 #define FRAME_LIMIT_MS 120000
+#define CALLS 10000
+#define MAX_TURNS 500
 
 typedef struct {
     float x, y, z, rhw;
@@ -120,13 +124,18 @@ static void build_scene(void)
             v = rectangle(v, i * w, j * h, (i + 1) * w, (j + 1) * h, ((i + j) & 1) ? 0xFF00C000 : 0xFFC00000);
 }
 
+/* Turns of wait_frame's loop since the measure began its frames. */
+static ULONG turns;
+
 /* Issues an event query and waits for it: the frame went through wined3d's
-   thread. Sleep(0) leaves the processor to that thread. A frame not done
-   in FRAME_LIMIT_MS (as d3d1.c waits for its one frame) fails the probe at
-   once, rather than at the scenario's timeout. The tick count times it:
-   read from shared memory, it costs the loop nothing, where a system call
-   each turn (QueryPerformanceCounter) made frames five times slower under
-   WHPX; its lag under TCG only lengthens the limit. */
+   thread. Sleep(0) leaves the processor to that thread, which also does
+   llvmpipe's work (on one processor, llvmpipe has no threads of its own):
+   a turn of the loop lasts about a quantum of that thread, and the turns
+   of a frame stay few. A frame not done in FRAME_LIMIT_MS (as d3d1.c waits
+   for its one frame) fails the probe at once, rather than at the
+   scenario's timeout. The tick count times it, as in d3d1.c; its lag under
+   TCG only lengthens the limit. A QueryPerformanceCounter each turn would
+   cost the frame nothing measurable either (docs/compat/m8-direct3d.md). */
 static void wait_frame(IDirect3DQuery9 *query)
 {
     DWORD start = GetTickCount();
@@ -140,6 +149,7 @@ static void wait_frame(IDirect3DQuery9 *query)
             DbgPrint(TAG "GetData: S_FALSE for %lu ms\n", (ULONG)FRAME_LIMIT_MS);
             finish("FAIL a frame not done in time");
         }
+        ++turns;
         pump();
         Sleep(0);
     }
@@ -180,17 +190,19 @@ static void frame(IDirect3DDevice9 *device, BOOL scene, BOOL present)
 
 /* Prints a measure: its frames, the time of each, the frames a second,
    and how the time splits between making the calls and waiting for
-   wined3d's thread; then the tick count over the same frames, which
-   counts clock interrupts and not the performance counter. Under TCG it
-   lags (docs/compat/m8-direct3d.md): the performance counter is the one
-   that follows the host's clock. */
+   wined3d's thread, with the turns of the wait a frame (to a tenth); then
+   the tick count over the same frames, which counts clock interrupts and
+   not the performance counter. Under TCG it lags
+   (docs/compat/m8-direct3d.md): the performance counter is the one that
+   follows the host's clock. */
 static void report(const char *name, ULONG first, ULONG frames, ULONG total, ULONG calls, ULONG ticks)
 {
     ULONG each = total / frames, rate = (ULONG)divide((ULONGLONG)frames * 100000000ULL, total ? total : 1);
+    ULONG tenths = turns * 10 / frames;
     DbgPrint(TAG "%s: first %lu ms; %lu frames in %lu ms: %lu.%03lu ms each, %lu.%02lu a second; "
-                 "calls %lu ms, wait %lu ms; tick count %lu ms\n",
+                 "calls %lu ms, wait %lu ms (%lu.%lu turns a frame); tick count %lu ms\n",
              name, first / 1000, frames, total / 1000, each / 1000, each % 1000, rate / 100, rate % 100,
-             calls / 1000, (total - calls) / 1000, ticks);
+             calls / 1000, (total - calls) / 1000, tenths / 10, tenths % 10, ticks);
 }
 
 static void measure(const char *name, IDirect3DDevice9 *device, IDirect3DQuery9 *query, BOOL scene, BOOL present)
@@ -202,6 +214,7 @@ static void measure(const char *name, IDirect3DDevice9 *device, IDirect3DQuery9 
     first = micros(now() - start);
     tick = GetTickCount();
     start = now();
+    turns = 0;
     do {
         mark = now();
         frame(device, scene, present);
@@ -211,6 +224,44 @@ static void measure(const char *name, IDirect3DDevice9 *device, IDirect3DQuery9 
         total = micros(now() - start);
     } while (frames < MAX_FRAMES && (frames < MIN_FRAMES || total < MEASURE_MS * 1000UL));
     report(name, first, frames, total, micros(calls), GetTickCount() - tick);
+    /* Sleep(0) gives the processor to wined3d's thread: a turn of the wait
+       lasts about a quantum of that thread, and a frame takes a few turns
+       (up to 11 seen under WHPX, 56 under TCG). If it gave nothing, the
+       loop would turn until the end of its own quantum: 5805 turns an empty
+       frame under WHPX, with a kernel whose Sleep(0) yields nothing. */
+    if (turns / frames > MAX_TURNS) {
+        DbgPrint(TAG "%lu turns of the wait a frame, more than %lu\n", turns / frames, (ULONG)MAX_TURNS);
+        finish("FAIL Sleep(0) does not leave the processor to wined3d's thread");
+    }
+}
+
+/* Nanoseconds a call, of CALLS calls taking `micro` microseconds. */
+static ULONG nanos(ULONG micro)
+{
+    return (ULONG)divide((ULONGLONG)micro * 1000ULL, CALLS);
+}
+
+/* What one call costs, before the device: QueryPerformanceCounter (a
+   system call), GetTickCount (read from shared memory), and Sleep(0) with
+   no thread of the probe's priority ready, which returns at once. In
+   wait_frame a turn lasts far longer: Sleep(0) gives the processor to
+   wined3d's thread. */
+static void measure_calls(void)
+{
+    LARGE_INTEGER counter;
+    ULONGLONG start;
+    ULONG i, counter_cost, tick_cost, sleep_cost;
+    start = now();
+    for (i = 0; i < CALLS; ++i) QueryPerformanceCounter(&counter);
+    counter_cost = micros(now() - start);
+    start = now();
+    for (i = 0; i < CALLS; ++i) GetTickCount();
+    tick_cost = micros(now() - start);
+    start = now();
+    for (i = 0; i < CALLS; ++i) Sleep(0);
+    sleep_cost = micros(now() - start);
+    DbgPrint(TAG "a call: QueryPerformanceCounter %lu ns, GetTickCount %lu ns, Sleep(0) %lu ns\n",
+             nanos(counter_cost), nanos(tick_cost), nanos(sleep_cost));
 }
 
 /* StretchDIBits of a whole 800x600 DIB of 32 bits, top-down, 1:1, as the
@@ -287,6 +338,7 @@ DWORD WINAPI GuiStartup(void)
     pump();
 
     measure_blit(hwnd);
+    measure_calls();
 
     d3d = Direct3DCreate9(D3D_SDK_VERSION);
     if (!d3d) finish("FAIL Direct3DCreate9");

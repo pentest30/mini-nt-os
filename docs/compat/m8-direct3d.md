@@ -223,7 +223,10 @@ compte de ticks au plus (au-delà, la sonde échoue ; davantage en temps réel q
 - **la scène** avec Present : la trame d'un jeu, en très simple.
 
 Elle mesure par le compteur de performance (QueryPerformanceCounter) et rend aussi le temps passé dans les appels de
-Direct3D (le thread de la sonde) et dans l'attente de la requête (le thread de wined3d et llvmpipe).
+Direct3D (le thread de la sonde) et dans l'attente de la requête (le thread de wined3d et llvmpipe), avec les tours
+de la boucle d'attente par trame. Avant le device, elle imprime ce que coûte un appel à QueryPerformanceCounter, à
+GetTickCount et à Sleep(0). Une trame dont l'attente tourne plus de 500 fois la fait échouer : Sleep(0) ne
+laisserait plus le processeur au thread de wined3d (voir « Vu en chemin »).
 
 Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), en images par seconde :
 
@@ -244,8 +247,9 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
   à 17 ms, Clear et Present) ; le StretchDIBits de 800×600 en coûte 4,5 à 13 seul. Le reste n'est pas encore mesuré à part : la
   fin de trame de llvmpipe, la copie de son tampon arrondi à ses tuiles.
 - **Ce qui limite** :
-  - Mino est monoprocesseur (le SMP est au M10) : les threads de rastérisation de llvmpipe et celui de wined3d
-    partagent un processeur, et le critère parle de 4 cœurs de l'hôte ;
+  - Mino est monoprocesseur (le SMP est au M10) : llvmpipe n'y crée pas de threads de rastérisation
+    (`num_threads` vaut 0 sur un seul processeur, `lp_screen.c`) et rastérise dans le thread de wined3d, qui
+    partage le processeur avec celui du jeu ; le critère parle de 4 cœurs de l'hôte ;
   - la scène n'est pas celle d'un jeu (ni textures, ni shaders, ni sommets dans un tampon) ;
   - le critère ne dit pas l'accélérateur de QEMU : c'est au mainteneur de le préciser.
 - **Le StretchDIBits de win32k** (`sys::gdi::nt_gdi_stretch_dibits_internal`, `gdi::dibits::stretch_dibits`) copie
@@ -274,12 +278,30 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
   perdues ou fusionnées. GetTickCount, le temps système et les attentes à échéance (Sleep, minuteries) en
   dépendent. **À diagnostiquer** : où se perdent ces interruptions (l'hôte, ou le système qui les masque trop
   longtemps), et si le temps d'interruption doit suivre le TSC.
-- **Une boucle d'attente qui lit le compteur de performance à chaque tour** divise le débit par cinq avec WHPX. La
-  première échéance de `wait_frame` appelait QueryPerformanceCounter (un appel système) à chaque tour, avec GetData,
-  la file de messages et Sleep(0) : la scène à 5,7 images par seconde, les trames vides à 12,8. Avec GetTickCount, lu
-  dans la mémoire partagée : 26,7 et 59, dans les mêmes conditions. Les jeux attendent souvent leur trame ainsi.
-  **À mesurer** : le coût de NtQueryPerformanceCounter, et ce que Sleep(0) laisse aux threads de wined3d et de
-  llvmpipe.
+- ~~**Une boucle d'attente qui lit le compteur de performance à chaque tour** divise le débit par cinq avec WHPX~~ :
+  **faux**, mesuré le 2026-12-07 (`claude/qpc-polling`). Les deux chiffres (la scène à 5,7 images par seconde avec
+  QueryPerformanceCounter, 26,7 avec GetTickCount) venaient de deux runs. Dans un même run avec WHPX, des mesures
+  temporaires (jamais commitées) ont alterné quatre boucles d'attente de la scène, en trois tours :
+  - telle quelle : 11,4, 12,6 et 12,8 images par seconde ;
+  - avec un QueryPerformanceCounter à chaque tour, comme l'échéance d'alors : 11,4, 12,3 et 12,8 ;
+  - avec un GetThreadPriority, un autre appel système qui ne fait presque rien : 12,2, 11,2 et 13,0 ;
+  - avec QueryPerformanceCounter, sans la file de messages : 12,9, 12,6 et 12,7.
+
+  Chaque fois, quatre tours de la boucle par trame. Avec WHPX, un appel à QueryPerformanceCounter coûte 0,5 à
+  2,2 µs selon les runs (GetThreadPriority 1,8 à 2,1 µs, GetTickCount 2 à 14 ns, Sleep(0) sans autre thread prêt
+  0,5 à 2,6 µs) ; sous TCG, 5,3 µs (GetTickCount 55 ns, Sleep(0) 6 µs). Ce n'est rien sur une trame de 80 ms.
+  Sleep(0) laisse le processeur au thread de wined3d (`ke::sched::Scheduler::yield_to_equal`, un thread prêt de
+  même priorité), qui fait aussi le travail de llvmpipe : un tour dure environ un quantum de ce thread (deux ticks de
+  10 ms). Une trame fait en moyenne 0,8 à 11 tours avec WHPX, jusqu'à 56 sous TCG (des trames de 1,8 s). Sans ce don (une
+  mutation du noyau où Sleep(0) ne cède rien), la boucle tourne jusqu'à la fin de son propre quantum : 5 805 tours
+  par trame vide avec WHPX.
+
+  Le débit d'un même code varie pourtant d'un run à l'autre, et parfois dans un même run : la boucle sans la file de
+  messages a donné 3,5 puis 11,4 images par seconde dans un premier run (11 puis 4 tours par trame), sur un portable
+  sur batterie qui faisait tourner les QEMU d'autres sessions. Dans le run d'alors avec QueryPerformanceCounter,
+  StretchDIBits allait vite (8,8 ms), mais toutes les mesures de Direct3D étaient lentes. **À voir** sur un hôte
+  calme : si ces chutes viennent de l'hôte, qui prive le processeur virtuel de temps. La sonde compte désormais les
+  tours de son attente, imprime le coût d'un appel, et échoue si une trame tourne plus de 500 fois.
 
 ## Le scénario
 
