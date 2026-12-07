@@ -1,5 +1,40 @@
 # Notes de passation
 
+- **L'entrée d'un fichier gardée en mémoire : la fin de Dev-C++ sur un hôte lent** (`claude/held-entries`, M7,
+  [`compat/applications.md`](compat/applications.md#lentrée-gardée-en-mémoire--la-fin-de-dev-c-sur-un-hôte-lent-le-2026-12-06)).
+  - **Avant.** Une ligne écrite dans un INI faisait cinq transferts ATA, dont trois pour l'entrée du fichier. Sur
+    `main`, l'hôte sur batterie, `app-devcpp` échouait encore sur AMD : Dev-C++ vivait plus de 15 s après
+    WM_CLOSE, NtWriteFile à 9,3 ms.
+  - **Le choix, mesuré sur l'hôte** (un cycle de `profile.c` : vider l'INI, 30 lignes, fermer). Un cache des
+    secteurs de répertoire n'ôterait que les lectures de l'entrée. La garder en mémoire, comme le FCB de vfatfs,
+    ôte aussi son écriture : 175 transferts par cycle sur `main`, 85 après.
+  - **Ce qui change.**
+    - `FatMount::change` garde l'entrée en mémoire (`FatVolume::hold_change`) si l'écriture laisse au fichier son
+      premier cluster et leur nombre ; sinon il l'écrit tout de suite, après la FAT. L'entrée du disque nomme
+      toujours la chaîne du fichier.
+    - `read_entry` et `read_cluster` voient les entrées gardées. Elles vont au disque à la prochaine écriture de
+      leur secteur, à la dernière fermeture du fichier (`Volume::cleanup`, `FatMount::write_entry_of`), au vidage
+      et par l'écrivain paresseux.
+    - Un secteur d'un cluster qu'une écriture ajoute est fait de zéros au lieu d'être lu.
+  - **Vérifié.**
+    - Trois tests hôte nouveaux et un renommé, qui échouent tous avec l'Io de `main` : ce que voient un autre
+      handle, l'énumération et une coupure de courant, puis `fsck.vfat`. 1 380 tests hôte, lint.
+    - Scénarios `sequential-file`, `persistence`, `registry-persistence`, `power-cut`, `section-cache`.
+    - Le banc A/B temporaire, trois runs consécutifs à vitesse d'hôte égale : une réécriture de 11 octets en
+      0,40 et 0,51 ms contre 1,26 ms, un tour CREATE_ALWAYS et 8 lignes en 10,4 et 12,7 ms contre 20,8 ms.
+    - `app-devcpp` profilé, l'hôte sur batterie, dos à dos : `main` échoue, l'entrée gardée passe (la fin en
+      10,7 s, NtWriteFile à 1,97 ms ; les témoins différaient d'un facteur 4).
+    - **`app-devcpp` sans trace échoue encore**, sur AMD et Intel, l'hôte 1,4 à 1,9 fois plus lent que pour les
+      runs profilés (la compilation en 10 s contre 6 et 7 s). La fin de Dev-C++ prend 11 s sur l'hôte au repos :
+      le scénario passe là, et pas sur un hôte chargé.
+  - **Pas encore** :
+    - la suite de `app-devcpp` : à sa fin, Dev-C++ fait 9 transferts ATA par NtWriteFile (12 071 secteurs lus,
+      6 542 écrits pour 2 002 écritures), une ligne du banc 2. Répartir ces transferts (écritures partielles,
+      allocations des clusters de 512 octets, chemin des ouvertures) avant de choisir ;
+    - un cache des secteurs de répertoire (chaque ouverture relit son chemin et l'entrée : NtCreateFile à 3,2 ms
+      à la fin de Dev-C++) ;
+    - au premier lancement du banc, Dev-C++ vit encore 15 s après WM_CLOSE sur batterie (le plancher ne l'attend
+      pas).
 - **Le StretchDIBits direct** (`claude/stretch-dibits-direct`, M8, « Optimisation du moteur DIB et de
   `StretchDIBits` » ; [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-chemin-direct-de-stretchdibits)).
   - **Avant.** Le SwapBuffers de l'ICD peint chaque trame par StretchDIBits (32 bits, BI_RGB, descendante, 1:1,

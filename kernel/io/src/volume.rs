@@ -386,7 +386,9 @@ impl Volume {
     /// before its handle: with `delete_on_close` (FILE_DELETE_ON_CLOSE), the
     /// deletion of the file becomes pending; with the last of its file
     /// objects, a pending deletion is done. A directory that holds something
-    /// then stays, as with vfatfs (`STATUS_DIRECTORY_NOT_EMPTY`).
+    /// then stays, as with vfatfs (`STATUS_DIRECTORY_NOT_EMPTY`). Else, with
+    /// the last of them, its entry goes to the disk if a write left it in
+    /// memory (`FatMount::write_entry_of`).
     ///
     /// # IRQL
     /// PASSIVE_LEVEL; may write the device.
@@ -408,7 +410,10 @@ impl Volume {
             delete
         };
         if !delete {
-            return Ok(());
+            return match &self.backend {
+                Backend::Fat(v) => v.write_entry_of(node),
+                Backend::Ntfs(_) => Ok(()),
+            };
         }
         self.changed(node);
         match &self.backend {

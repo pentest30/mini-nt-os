@@ -1,3 +1,4 @@
+use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -329,6 +330,20 @@ pub struct FatVolume<D: BlockDevice> {
     /// Something went to the device since its last flush: its own cache
     /// (an ATA disk's) may still hold it.
     written: AtomicBool,
+    /// The entries newer than the disk's ([`hold_change`]), as vfatfs keeps
+    /// the size and the dates of a file in its FCB: a write or a change of
+    /// size that leaves a file its clusters changes them here, by place. The
+    /// disk's entry then names the same first cluster and as many clusters
+    /// (a power cut leaves a volume that fsck finds clean, the file at its
+    /// size of before); every read of an entry or of a directory sees these.
+    /// Each goes to the disk at the next write of its sector (its file's
+    /// clusters change, its deletion, a change of its attributes or dates,
+    /// [`write_held`] at the last close of its file), at a flush, or by the
+    /// lazy writer.
+    ///
+    /// [`hold_change`]: Self::hold_change
+    /// [`write_held`]: Self::write_held
+    held: KSpinLock<BTreeMap<EntryRef, [u8; 32]>>,
 }
 
 /// The cached first FAT copy and its per-sector dirty marks.
@@ -514,6 +529,7 @@ impl<D: BlockDevice> FatVolume<D> {
             clusters: if bpb_ok { (total_sectors - first_data_sector) / u32::from(spc) } else { 0 },
             fat_cache: KSpinLock::new(FatCache::new(fat_bytes, fat_sectors)),
             written: AtomicBool::new(false),
+            held: KSpinLock::new(BTreeMap::new()),
         };
         Ok(vol)
     }
@@ -559,13 +575,15 @@ impl<D: BlockDevice> FatVolume<D> {
     }
 
     /// Makes what was written reach the medium: the dirty FAT sectors to
-    /// each copy, then the device flush, if anything went to the device
-    /// since the last one.
+    /// each copy, the held entries ([`hold_change`](Self::hold_change)),
+    /// then the device flush, if anything went to the device since the last
+    /// one.
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL (device I/O may wait actively).
     pub fn flush(&self) -> Result<(), FatError> {
         self.flush_fats()?;
+        self.write_all_held()?;
         if self.written.swap(false, Ordering::AcqRel) {
             if let Err(error) = self.device.flush() {
                 self.written.store(true, Ordering::Release);
@@ -576,13 +594,22 @@ impl<D: BlockDevice> FatVolume<D> {
     }
 
     /// What was written has not all reached the medium: a FAT sector is
-    /// dirty, or the device has not been flushed since a write. What the
-    /// lazy writer looks for (`crate::lazy_writer`).
+    /// dirty, an entry is held, or the device has not been flushed since a
+    /// write. What the lazy writer looks for (`crate::lazy_writer`).
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn is_dirty(&self) -> bool {
-        self.written.load(Ordering::Acquire) || self.fat_cache.lock().dirty_count != 0
+        self.written.load(Ordering::Acquire) || self.fat_cache.lock().dirty_count != 0 || !self.held.lock().is_empty()
+    }
+
+    /// Writes every held entry to the disk (a flush, the lazy writer),
+    /// after the dirty FAT sectors.
+    fn write_all_held(&self) -> Result<(), FatError> {
+        loop {
+            let Some(at) = self.held.lock().keys().next().copied() else { return Ok(()) };
+            self.patch_entry(at, |_| {})?;
+        }
     }
 
     /// Writes the sector `lba` to the device, which then needs a flush.
@@ -853,6 +880,8 @@ impl<D: BlockDevice> FatVolume<D> {
         }
     }
 
+    /// Reads the directory cluster `cluster`, the entries held in memory in
+    /// place of the disk's ([`hold_change`](Self::hold_change)).
     fn read_cluster(&self, cluster: u32, out: &mut [u8]) -> Result<(), FatError> {
         if cluster < 2 {
             return Err(FatError::InvalidBpb);
@@ -862,7 +891,15 @@ impl<D: BlockDevice> FatVolume<D> {
         if out.len() != bytes_per_sector * sectors_per_cluster {
             return Err(FatError::InvalidBpb);
         }
-        self.device.read_sectors(self.cluster_to_lba(cluster), out)
+        self.device.read_sectors(self.cluster_to_lba(cluster), out)?;
+        let held = self.held.lock();
+        for (at, entry) in held.range(EntryRef { cluster, index: 0 }..=EntryRef { cluster, index: u32::MAX }) {
+            let offset = at.index as usize * 32;
+            if let Some(place) = out.get_mut(offset..offset + 32) {
+                place.copy_from_slice(entry);
+            }
+        }
+        Ok(())
     }
 
     fn cluster_to_lba(&self, cluster: u32) -> u64 {
@@ -908,6 +945,17 @@ fn set_written(entry: &mut [u8; 32], written: FatTime) {
     entry[18..20].copy_from_slice(&written.date.to_le_bytes());
     entry[22..24].copy_from_slice(&written.time.to_le_bytes());
     entry[24..26].copy_from_slice(&written.date.to_le_bytes());
+}
+
+/// What a write or a change of size did to a file, in its `entry`: its
+/// first cluster, its size and, if `written`, its last write and access.
+fn record(entry: &mut [u8; 32], first_cluster: u32, size: u32, written: Option<FatTime>) {
+    entry[20..22].copy_from_slice(&((first_cluster >> 16) as u16).to_le_bytes());
+    entry[26..28].copy_from_slice(&(first_cluster as u16).to_le_bytes());
+    entry[28..32].copy_from_slice(&size.to_le_bytes());
+    if let Some(written) = written {
+        set_written(entry, written);
+    }
 }
 
 /// The 8.3 name of `name`, padded, in upper case; `Unsupported` if 8.3
@@ -1248,7 +1296,10 @@ impl<D: BlockDevice> FatVolume<D> {
 
     /// Writes `data` at the byte `offset` of the chain from `first`, which
     /// holds it (`Corrupt` otherwise); its clusters found from its cursor.
-    fn write_into(&self, first: u32, offset: u64, data: &[u8]) -> Result<(), FatError> {
+    /// A sector it writes part of is read first, unless it starts at or past
+    /// the byte `fresh` (the clusters a write adds): it is then made from
+    /// zeros.
+    fn write_into(&self, first: u32, offset: u64, data: &[u8], fresh: u64) -> Result<(), FatError> {
         let bps = self.bytes_per_sector() as u64;
         let per_cluster = bps * u64::from(self.bpb.sectors_per_cluster);
         let mut sector = vec![0u8; bps as usize];
@@ -1263,7 +1314,11 @@ impl<D: BlockDevice> FatVolume<D> {
             let within = (at % bps) as usize;
             let take = (bps as usize - within).min(data.len() - done);
             if take < bps as usize {
-                self.device.read_sector(lba, &mut sector)?;
+                if at - within as u64 >= fresh {
+                    sector.fill(0);
+                } else {
+                    self.device.read_sector(lba, &mut sector)?;
+                }
             }
             sector[within..within + take].copy_from_slice(&data[done..done + take]);
             self.write_device(lba, &sector)?;
@@ -1280,9 +1335,12 @@ impl<D: BlockDevice> FatVolume<D> {
     /// The clusters it adds are not zeroed beforehand: each starts at or past
     /// the old end, which the gap and the data write over up to `end`; the
     /// rest of the last one, past `end`, is zeroed after. Each byte goes to
-    /// the device once (copying a file onto a new volume wrote it twice). If
-    /// a write fails, the chain gets back its old length: no cluster added
-    /// stays with what it held before.
+    /// the device once (copying a file onto a new volume wrote it twice). A
+    /// sector of these clusters that the gap or the data write in part is
+    /// made from zeros, not read: the rest of the sector of `end` is then
+    /// zeros already (a small write that took a cluster read its sector
+    /// twice). If a write fails, the chain gets back its old length: no
+    /// cluster added stays with what it held before.
     pub fn write_file(
         &self,
         first: &mut u32,
@@ -1299,17 +1357,25 @@ impl<D: BlockDevice> FatVolume<D> {
         let count = new_size.div_ceil(per_cluster) as usize;
         self.set_chain_length(first, count, hint, false)?;
         let chain = *first;
+        // Where the clusters it adds begin.
+        let fresh = if count > before { before as u64 * per_cluster } else { u64::MAX };
         let written = (|| {
             if offset > u64::from(*size) {
                 // Bytes past the old end may hold what a truncation left there.
                 let gap = vec![0u8; (offset - u64::from(*size)) as usize];
-                self.write_into(chain, u64::from(*size), &gap)?;
+                self.write_into(chain, u64::from(*size), &gap, fresh)?;
             }
-            self.write_into(chain, offset, data)?;
+            self.write_into(chain, offset, data, fresh)?;
             let chain_end = count as u64 * per_cluster;
-            if count > before && end < chain_end {
-                // The rest of the last cluster added, as zeroing it first did.
-                self.write_into(chain, end, &vec![0u8; (chain_end - end) as usize])?;
+            if count > before {
+                // The rest of the last cluster added, as zeroing it first did;
+                // in an added cluster, the rest of the sector of `end` was
+                // made from zeros.
+                let bps = self.bytes_per_sector() as u64;
+                let rest = if end >= fresh { end.next_multiple_of(bps) } else { end };
+                if rest < chain_end {
+                    self.write_into(chain, rest, &vec![0u8; (chain_end - rest) as usize], fresh)?;
+                }
             }
             Ok(())
         })();
@@ -1334,8 +1400,13 @@ impl<D: BlockDevice> FatVolume<D> {
         Ok(())
     }
 
-    /// The 32 bytes of the entry at `at`.
+    /// The 32 bytes of the entry at `at`: the held ones
+    /// ([`hold_change`](Self::hold_change)), without reading the disk, or
+    /// the disk's.
     pub fn read_entry(&self, at: EntryRef) -> Result<[u8; 32], FatError> {
+        if let Some(entry) = self.held.lock().get(&at) {
+            return Ok(*entry);
+        }
         let (lba, within) = self.entry_place(at)?;
         let mut sector = vec![0u8; self.bytes_per_sector()];
         self.device.read_sector(lba, &mut sector)?;
@@ -1361,17 +1432,37 @@ impl<D: BlockDevice> FatVolume<D> {
     /// Dev-C++, which rewrites its INI line by line at exit, took more than
     /// 15 s to end.)
     ///
+    /// A held entry ([`hold_change`](Self::hold_change)) is changed in place
+    /// of the disk's; the sector written carries it, and the others held in
+    /// the same sector, which then no longer wait.
+    ///
     /// [`write_entry`]: Self::write_entry
     fn patch_entry(&self, at: EntryRef, patch: impl FnOnce(&mut [u8; 32])) -> Result<[u8; 32], FatError> {
         self.flush_fats()?;
         let (lba, within) = self.entry_place(at)?;
         let mut sector = vec![0u8; self.bytes_per_sector()];
         self.device.read_sector(lba, &mut sector)?;
+        // The entries of this sector, by their index in its cluster.
+        let first = at.index - (within / 32) as u32;
+        let others = EntryRef { index: first, ..at }..EntryRef { index: first + (sector.len() / 32) as u32, ..at };
+        let held: Vec<(EntryRef, [u8; 32])> =
+            self.held.lock().range(others).map(|(&place, &entry)| (place, entry)).collect();
+        for (place, entry) in &held {
+            let offset = (place.index - first) as usize * 32;
+            sector[offset..offset + 32].copy_from_slice(entry);
+        }
         let mut entry = [0u8; 32];
         entry.copy_from_slice(&sector[within..within + 32]);
         patch(&mut entry);
         sector[within..within + 32].copy_from_slice(&entry);
         self.write_device(lba, &sector)?;
+        // Written: held no longer (a change held since, under the volume's
+        // lock, cannot come between).
+        let mut kept = self.held.lock();
+        for (place, _) in &held {
+            kept.remove(place);
+        }
+        kept.remove(&at);
         Ok(entry)
     }
 
@@ -1390,14 +1481,37 @@ impl<D: BlockDevice> FatVolume<D> {
         size: u32,
         written: Option<FatTime>,
     ) -> Result<[u8; 32], FatError> {
-        self.patch_entry(at, |entry| {
-            entry[20..22].copy_from_slice(&((first_cluster >> 16) as u16).to_le_bytes());
-            entry[26..28].copy_from_slice(&(first_cluster as u16).to_le_bytes());
-            entry[28..32].copy_from_slice(&size.to_le_bytes());
-            if let Some(written) = written {
-                set_written(entry, written);
-            }
-        })
+        self.patch_entry(at, |entry| record(entry, first_cluster, size, written))
+    }
+
+    /// [`record_change`](Self::record_change) in memory: `entry`, the entry
+    /// at `at` as [`read_entry`](Self::read_entry) gives it now (the caller
+    /// read it to make the change), is held with the change, which must
+    /// leave the file the first cluster and the number of clusters the
+    /// disk's entry names (a write or a change of size within its clusters),
+    /// until its sector is written (see the field `held`). Returns the entry
+    /// as held.
+    pub fn hold_change(
+        &self,
+        at: EntryRef,
+        mut entry: [u8; 32],
+        first_cluster: u32,
+        size: u32,
+        written: Option<FatTime>,
+    ) -> [u8; 32] {
+        record(&mut entry, first_cluster, size, written);
+        self.held.lock().insert(at, entry);
+        entry
+    }
+
+    /// Writes the entry at `at` if it is held (the last close of its file);
+    /// returns whether it was.
+    pub fn write_held(&self, at: EntryRef) -> Result<bool, FatError> {
+        if !self.held.lock().contains_key(&at) {
+            return Ok(false);
+        }
+        self.patch_entry(at, |_| {})?;
+        Ok(true)
     }
 
     /// Writes the dates of the entry at `at`: its creation (and then its
@@ -1788,11 +1902,11 @@ fn short_name_from_entry(ent: &[u8]) -> String {
 
 impl<D: BlockDevice> Drop for FatVolume<D> {
     fn drop(&mut self) {
-        // The dirty FAT sectors reach the device even without an explicit
-        // flush: a fresh mount over the same device must see the written
-        // chains. Errors are swallowed (the drop cannot report them); the
-        // explicit flush paths report theirs.
-        let _ = self.flush_fats();
+        // The dirty FAT sectors and the held entries reach the device even
+        // without an explicit flush: a fresh mount over the same device must
+        // see the written chains and sizes. Errors are swallowed (the drop
+        // cannot report them); the explicit flush paths report theirs.
+        let _ = self.flush_fats().and_then(|_| self.write_all_held());
     }
 }
 
