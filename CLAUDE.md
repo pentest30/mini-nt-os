@@ -705,6 +705,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   des trames vides, une scène de 2 400 triangles sans Present, puis avec. Environ une image par seconde sous TCG,
   27 à 35 avec WHPX (`--accel whpx`). Le compte de ticks retarde souvent sur le compteur de performance, selon l'hôte
   (à diagnostiquer).
+  Le StretchDIBits direct : une DIB de 32 bits sans compression reste telle que le processus l'a donnée
+  (`Dib::from_bits`) et, peinte 1:1 sur une surface qui n'est pas monochrome, se copie par lignes
+  (`gdi::dibits::paint_direct`, `Bitmap::copy_bgra_row`), les pixels du cas général (`paint_stretched`) : la copie du
+  SwapBuffers de l'ICD passe de 7 à 13 ms à 3 ou 4 avec WHPX ; la scène n'en change pas de façon mesurable.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

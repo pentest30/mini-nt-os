@@ -247,11 +247,60 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
     partagent un processeur, et le critère parle de 4 cœurs de l'hôte ;
   - la scène n'est pas celle d'un jeu (ni textures, ni shaders, ni sommets dans un tampon) ;
   - le critère ne dit pas l'accélérateur de QEMU : c'est au mainteneur de le préciser.
-- **Le StretchDIBits de win32k** (`sys::gdi::nt_gdi_stretch_dibits_internal`, `gdi::dibits::stretch_dibits`) copie
-  toute la DIB du processus dans un tampon mis à zéro, la décode en couleurs (`Dib::decode`), puis traite chaque pixel :
-  `source_of` (une division), `Dib::pixel`, `layout.pixel`, `set_pixel`. Le cas de l'ICD (1:1, 32 bits vers une
-  surface de 32 bits) pourrait copier des lignes. C'est la première optimisation : la feuille de route la nomme
-  (« Optimisation du moteur DIB et de `StretchDIBits` »).
+- **Le StretchDIBits de win32k** (`sys::gdi::nt_gdi_stretch_dibits_internal`, `gdi::dibits::stretch_dibits`) copiait
+  toute la DIB du processus dans un tampon mis à zéro, la décodait en couleurs (`Dib::decode`), puis traitait chaque
+  pixel : `source_of` (une division), `Dib::pixel`, `layout.pixel`, `set_pixel`. Le cas de l'ICD copie désormais des
+  lignes : la section suivante.
+
+### Le chemin direct de StretchDIBits
+
+Le premier pas de « Optimisation du moteur DIB et de `StretchDIBits` » (2026-12-07). Le SwapBuffers de l'ICD peint
+chaque trame par StretchDIBits : une DIB de 32 bits, BI_RGB, descendante, 1:1, SRCCOPY (`gdi_sw_display` de Mesa
+20.3.5). win32k la peint maintenant par lignes :
+
+- une DIB de 32 bits sans compression (ou avec les masques de BI_RGB) reste telle que le processus l'a donnée
+  (`Dib::from_bits`) : ni couleurs décodées, ni tableau d'alpha ;
+- peinte 1:1 sur une surface qui n'est pas monochrome, chaque ligne de chaque rectangle de découpage prend une suite
+  de mots de la ligne de la source (`gdi::dibits::paint_direct`, `Bitmap::copy_bgra_row`, EngCopyBits) : l'octet
+  alpha gardé sur un bitmap de 32 bits, à zéro ailleurs ; le rouge et le bleu échangés sur un écran RGBX ;
+- le reste (une DIB étirée, d'une autre profondeur, un bitmap monochrome) passe par le cas général, pixel par pixel
+  (`paint_stretched`).
+
+Les pixels sont ceux du cas général. Les tests hôte peignent par les deux chemins des DIB montantes et descendantes,
+avec ou sans les masques de BI_RGB, découpées en plusieurs rectangles, à cheval sur les bords de la surface et de la
+DIB, sur des surfaces Bgrx, Rgbx et montantes, puis comparent chaque pixel. Douze mutations du chemin direct sont
+prises (décalages, bornes, alpha, ordre des octets, lignes montantes, cas refusés). `Dib::alpha` rend 0 hors de la
+DIB : une DIB décodée rendait celui de la ligne suivante pour un x au-delà de sa largeur (aucun appelant ne le
+demandait).
+
+Mesuré par paires, l'ancien noyau (`af27f941`) et le nouveau l'un après l'autre, le 2026-12-07. L'hôte a changé
+pendant les mesures : sur batterie avec jusqu'à trois QEMU d'autres sessions, puis, pour la paire 4 sous TCG, sur
+secteur et seul. Deux runs du même noyau diffèrent alors du simple au triple. StretchDIBits en millisecondes par
+appel, le reste en images par seconde, avant → après :
+
+| Paire | QEMU | StretchDIBits 800×600 | Trames vides | La scène sans Present | La scène |
+|---|---|---|---|---|---|
+| 1 | TCG | 575 → 48 | 1,0 → 2,8 | 0,32 → 0,53 | 0,24 → 0,37 |
+| 2 | TCG | 183 → 44 | 2,6 → 3,0 | 0,82 → 0,64 | 0,56 → 0,60 |
+| 3 | TCG | 345 → 211 | 1,3 → 3,0 | 0,48 → 0,69 | 0,35 → 0,59 |
+| 4 | TCG | 77 → 50 | 2,1 → 4,2 | 0,75 → 1,9 | 0,62 → 1,5 |
+| 1 | WHPX | 12,6 → 4,0 | 48 → 111 | 70 → 50 | 24 → 39 |
+| 2 | WHPX | 6,9 → 2,8 | 92 → 150 | 74 → 68 | 32 → 32 |
+| 3 | WHPX | 11,3 → 2,7 | 35 → 61 | 33 → 47 | 17 → 23 |
+| 4 | WHPX | 9,4 → 3,7 | 93 → 102 | 71 → 30 | 58 → 15 |
+
+- **StretchDIBits** va plus vite dans chaque paire : 2,5 à 4,5 fois avec WHPX (6,9 à 12,6 ms avant, 2,7 à 4,0
+  après) ; 1,5 à 4 fois sous TCG dans les paires 2 à 4 (77 à 345 ms avant, 44 à 211 après). Une demi-heure de tests
+  de mutation sépare les deux runs de la paire 1, le premier avec trois QEMU sur l'hôte : son facteur 12 ne compte
+  pas.
+- **Les trames vides** (Clear et Present) aussi : 35 à 93 images par seconde avant, 61 à 150 après, avec WHPX.
+- **La scène** : les quelques millisecondes gagnées par trame se perdent dans la dispersion. La scène sans Present,
+  qui n'appelle pas StretchDIBits, varie autant d'un run à l'autre, quel que soit le noyau : de 30 à 74 images par
+  seconde avec WHPX, de 0,32 à 1,9 sous TCG. Avec Present, de 15 à 58 avec WHPX. Le constat d'avant tient : le critère
+  est hors de portée sous TCG, et la scène dépasse 20 images par seconde avec WHPX dans la plupart des runs.
+- **Ce qui reste** du StretchDIBits direct n'est pas mesuré à part : environ 3 ms avec WHPX, mais encore 44 à 50 ms
+  sous TCG sur un hôte calme (la paire 4). Il reste le tampon du noyau mis à zéro, la DIB copiée du processus, puis
+  ses lignes écrites dans la mémoire vidéo (1,9 Mo chaque fois), et le curseur retiré puis remis.
 
 ## Vu en chemin
 
