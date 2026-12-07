@@ -703,8 +703,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   flux de commandes de wined3d est un thread) : le triangle s'affiche (scénario `d3d9-triangle`).
   Le débit à 800×600 mesuré (scénario `d3d9-fps`, `tests/native/d3d2.c`). Ses quatre mesures : StretchDIBits seul,
   des trames vides, une scène de 2 400 triangles sans Present, puis avec. Environ une image par seconde sous TCG,
-  27 à 35 avec WHPX (`--accel whpx`). Le compte de ticks retarde souvent sur le compteur de performance, selon l'hôte
-  (à diagnostiquer).
+  27 à 35 avec WHPX (`--accel whpx`). Le temps d'interruption suit le TSC (ADR-026 proposée, `hal::timer::tick`) :
+  compté par interruptions, il avançait de 51 à 65 % du TSC sous TCG, un hôte Windows 11 ne donnant pas à QEMU sans
+  fenêtre la résolution de minuterie qu'il demande (`xtask` la lui rend : `xtask/src/timer_resolution.rs`) ;
+  `smoke` (`clock_self_test`) et la sonde de `d3d9-fps` le vérifient.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

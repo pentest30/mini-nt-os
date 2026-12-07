@@ -402,6 +402,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
         core::ptr::null_mut(),
     );
     tpr_self_test();
+    clock_self_test();
     deferred_preemption_self_test();
     dpc_self_test();
     ke_self_test();
@@ -926,6 +927,34 @@ fn tpr_self_test() {
     }
     assert!(hal::timer::interrupt_time() > masked_at, "pending clock interrupt not delivered on IRQL drop");
     log::info!("[smoke] TPR: clock ticks at DISPATCH_LEVEL, masked at HIGH_LEVEL, delivered on drop");
+}
+
+/// The clock (ADR-026): periods masked at HIGH_LEVEL cost no time. The APIC
+/// keeps one interrupt pending, and the interrupt time catches up with the
+/// TSC when it runs; counted by interrupts, the clock lost all the others
+/// (here, 51 to 64 % of the TSC under TCG on a Windows host that throttled
+/// QEMU's timers, docs/compat/m8-direct3d.md).
+fn clock_self_test() {
+    use core::sync::atomic::Ordering;
+    use hal::irql::{Irql, IrqlGuard};
+
+    const PERIODS: u32 = 10;
+    let interval = hal::timer::TICK_INTERVAL_100NS.load(Ordering::Relaxed);
+    let before;
+    {
+        let _high = IrqlGuard::raise(Irql::High);
+        before = hal::timer::interrupt_time();
+        hal::timer::spin_periods(1 + PERIODS);
+    }
+    // The last tick before the masking, then more than 11 periods: more than
+    // 10 intervals, the period being the interval to the calibration's error
+    // (it lasts up to 4.5 % more under TCG).
+    let advance = hal::timer::interrupt_time() - before;
+    assert!(
+        advance >= u64::from(PERIODS) * interval,
+        "{PERIODS} periods masked advanced the interrupt time by {advance} x 100 ns"
+    );
+    log::info!("[smoke] clock: {PERIODS} periods masked at HIGH_LEVEL cost no time");
 }
 
 /// Starts a kernel thread on a fresh guarded kernel stack (`mm::kstack`);

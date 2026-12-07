@@ -22,7 +22,7 @@
 //! WI7e Ch.3 "Trap Dispatching", Ch.2 "System Service Dispatching"
 
 use crate::sync::Once;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use x86_64::instructions::port::Port;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
 use x86_64::VirtAddr;
@@ -586,6 +586,9 @@ extern "x86-interrupt" fn exception_segment_not_present(frame: InterruptStackFra
 
 // ── IRQ handlers ─────────────────────────────────────────────────────────────
 
+/// The second of the last heartbeat line (feature `heartbeat`).
+static HEARTBEAT_SECOND: AtomicU64 = AtomicU64::new(0);
+
 extern "x86-interrupt" fn irq_timer(_frame: InterruptStackFrame) {
     // ── 0. CLOCK_LEVEL for the ISR (the APIC already masks up to it) ─────────
     let interrupted = super::irql::enter_interrupt(super::irql::Irql::Clock);
@@ -601,8 +604,10 @@ extern "x86-interrupt" fn irq_timer(_frame: InterruptStackFrame) {
     // Debugging only (feature `heartbeat`): unconditional logging in an ISR
     // is not allowed (06 §5), and its lines would split the serial markers of
     // the boot scenarios.
+    // Once a second: the tick count follows the TSC (ADR-026), its steps
+    // are not multiples of 10 ms.
     let ms = super::timer::get_tick_count();
-    if cfg!(feature = "heartbeat") && ms.is_multiple_of(1000) {
+    if cfg!(feature = "heartbeat") && HEARTBEAT_SECOND.swap(ms / 1000, Ordering::Relaxed) != ms / 1000 {
         super::serial::write_str_isr("[alive] tick=");
         let mut buf = [0u8; 20];
         let mut n = ms;
