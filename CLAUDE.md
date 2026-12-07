@@ -701,6 +701,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   met l'ICD Mesa vérifié et ses licences sur un disque système à part (`icd::disk_files`) ; `opengl32` charge
   `mesaicd.dll`, wined3d rend par llvmpipe, et la sonde Direct3D 9 attend sa trame par une requête d'événement (le
   flux de commandes de wined3d est un thread) : le triangle s'affiche (scénario `d3d9-triangle`).
+  Le débit à 800×600 mesuré (scénario `d3d9-fps`, `tests/native/d3d2.c`). Ses quatre mesures : StretchDIBits seul,
+  des trames vides, une scène de 2 400 triangles sans Present, puis avec. Environ une image par seconde sous TCG,
+  27 à 35 avec WHPX (`--accel whpx`). Le compte de ticks retarde souvent sur le compteur de performance, selon l'hôte
+  (à diagnostiquer).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
@@ -715,6 +719,7 @@ cargo xtask lint                                     # cargo fmt --check, clippy
 cargo xtask test                                     # tests hôte, puis scénarios de démarrage QEMU (tests/boot/)
 cargo xtask test --boot --scenario smoke --cpu intel # un scénario, un CPU
 cargo xtask run [--cpu intel] [--gdb] [--headless]   # démarre dans QEMU, port série sur stdio
+cargo xtask test --boot --scenario d3d9-fps --accel whpx  # avec un accélérateur de QEMU (whpx, kvm ; QEMU_ACCEL)
 cargo xtask build [--features trace-syscalls]        # mino-loader et ntoskrnl
 cargo xtask image [--output F] [--initial-command P] # image GPT (ESP + système) à démarrer, VirtualBox compris
 cargo xtask image --apps [--app ID]                  # avec les installeurs du banc du M7 dans C:\APPS, logon, explorer

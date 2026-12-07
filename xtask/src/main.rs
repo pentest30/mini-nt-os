@@ -18,7 +18,9 @@
 //! The firmware and the emulator are found automatically, or given with
 //! `--ovmf FILE` (combined image), `--ovmf-code FILE` and `--ovmf-vars FILE`
 //! (pflash pair), `--qemu FILE`, or the `OVMF_PATH`, `OVMF_CODE`, `OVMF_VARS`
-//! and `QEMU` environment variables.
+//! and `QEMU` environment variables. QEMU emulates the processor (TCG)
+//! unless `--accel ACCEL` (or `QEMU_ACCEL`) names an accelerator: `whpx`,
+//! `kvm`.
 
 mod apps;
 mod fat32;
@@ -118,6 +120,8 @@ commands:
 
 firmware and emulator (run, test):
   --ovmf FILE | --ovmf-code FILE [--ovmf-vars FILE] | --qemu FILE
+  --accel ACCEL       QEMU's accelerator (whpx, kvm; or QEMU_ACCEL); TCG
+                      without it
 ";
 
 fn main() -> ExitCode {

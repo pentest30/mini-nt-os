@@ -1,0 +1,35 @@
+# M8: the frame rate of Direct3D 9 at 800x600 (tests/native/d3d2.c,
+# docs/compat/m8-direct3d.md), through the pinned ReactOS stack and the
+# Mesa ICD (`requires = icd`; without the ICD, skipped). The probe measures,
+# and prints, four things: StretchDIBits of an 800x600 DIB (the copy the
+# ICD's SwapBuffers makes of each frame), empty frames (Clear, Present), a
+# scene without Present (a full-window quad and 2400 triangles in a
+# checkerboard), and the scene with Present. The scenario checks that each
+# measure ends and that the last frame is on the screen; it sets no floor
+# on the numbers, which depend on the host and on QEMU's accelerator (TCG
+# by default; `cargo xtask test --accel whpx` on Windows, `kvm` on Linux).
+features = test-smss, interactive
+requires = userland, native, icd
+initial-command = D3D2.EXE
+cpus = default
+timeout = 900
+expect = [fps] the probe starts
+expect = [fps] client area 800x600 at (4, 24)
+expect = [fps] StretchDIBits 800x600:
+expect = [fps] CreateDevice(HAL): 0
+expect = [fps] empty frames:
+expect = [fps] the scene without Present:
+expect = [fps] the scene:
+expect = [fps] PASS
+expect = [fps] the probe ends
+forbid = Could not load the ICD DLL
+forbid = [fps] FAIL
+forbid = *** STOP:
+# The checkerboard's cells are 20x20, from the client area's corner at
+# (4, 24): red where the cell's column and line add up to an even number,
+# green elsewhere (the stripes of the StretchDIBits measure are yellow and
+# blue).
+screen = 14 34 C00000
+screen = 34 34 00C000
+screen = 794 614 C00000
+screen = 774 614 00C000

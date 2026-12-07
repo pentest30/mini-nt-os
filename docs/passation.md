@@ -1,5 +1,45 @@
 # Notes de passation
 
+- **Le débit de Direct3D 9 à 800×600** (`claude/d3d9-fps`, M8,
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-débit-à-800600-scénario-d3d9-fps)).
+  - **Ce qui change.**
+    - Sonde `tests/native/d3d2.c` (`D3D2.EXE`), scénario `d3d9-fps` (`requires = icd`). Quatre mesures par le
+      compteur de performance : StretchDIBits de 800×600 seul, des trames vides, la scène (un quad et 2 400 triangles
+      en damier) sans Present, puis avec. Chaque mesure dure 8 s (4 pour StretchDIBits), chaque trame est attendue
+      par une requête d'événement, 120 s au plus ; quatre cases du damier sont vérifiées dans la capture ; aucun
+      plancher.
+    - `cargo xtask run|test --accel ACCEL` (ou `QEMU_ACCEL`) : `-accel` pour QEMU (`whpx`, `kvm`). Sans lui, TCG,
+      comme avant.
+  - **Mesuré** (Core i7-1355U, QEMU 11.1, Mino monoprocesseur), en images par seconde :
+
+    | Mesure | TCG | WHPX |
+    |---|---|---|
+    | La scène | 0,5 à 1,3 | 27 à 35 |
+    | Sans Present | 0,6 à 1,5 | 59 à 78 |
+    | Trames vides | 2,4 à 4,7 | 59 à 80 |
+    | StretchDIBits 800×600 | 116 à 182 ms | 4,5 à 13 ms |
+
+    Sous TCG, le critère est hors de portée. Avec WHPX, la scène simple le passe ; Present y ajoute 13 à 25 ms par
+    trame.
+  - **Vérifié.**
+    - `d3d9-fps` passe sous TCG et sous WHPX ; `d3d9-triangle` aussi, AMD et Intel.
+    - StretchDIBits arrêté à 400 lignes dans win32k : le scénario échoue sur ses pixels du bas, que
+      `d3d9-triangle` (320×240) ne voit pas.
+    - Le test hôte de `--accel` est pris par sa mutation, celui d'un `QEMU_ACCEL` vide aussi.
+    - L'échéance de `wait_frame` à 0 : la sonde finit sur « FAIL a frame not done in time ».
+  - **Vu, à diagnostiquer** :
+    - GetTickCount avance de 65 % du temps réel quand le système calcule, dans la plupart des runs sous TCG (81 %
+      avec WHPX sur un hôte chargé ; d'accord dans un run TCG). Le compteur de performance suit l'heure de l'hôte à 0,5 % près, vérifié en horodatant les lignes par
+      l'hôte. Le temps d'interruption compte les interruptions de l'horloge, et il en manque un tiers ;
+    - une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour divise le débit par cinq avec WHPX
+      (5,7 images par seconde contre 26,7 avec GetTickCount) ; les jeux attendent souvent ainsi.
+  - **Pas encore** :
+    - le StretchDIBits direct de win32k (1:1, 32 bits : des lignes copiées, sans décodage ni division par pixel) ;
+    - mesurer ce que Present coûte au-delà de StretchDIBits ;
+    - une scène de jeu (textures, shaders) ;
+    - préciser l'accélérateur du critère (le mainteneur).
+  - **Suite** : le chemin direct de StretchDIBits, ou le diagnostic du compte de ticks.
+
 - **WH_CALLWNDPROC et WH_CALLWNDPROCRET : le premier plan de DirectInput** (`claude/callwndproc`, M8, empilée sur
   `claude/ll-hooks-review`, PR 214 ; [`compat/m8-directinput.md`](compat/m8-directinput.md#le-premier-plan-wh_callwndproc)).
   - **Avant la correction.** Le `dinput` de Wine pose un crochet WH_CALLWNDPROC pour relâcher un périphérique
@@ -77,6 +117,7 @@
     - la réécriture de l'INI par clé est celle de ReactOS.
   - **Suite** : un cache des secteurs de répertoire, si une autre fin d'application dépasse encore 15 s ; sinon
     la suite du M7.
+
 - **Le triangle de Direct3D 9 par l'ICD Mesa (étape 3 du spike « ICD XP »)** (`claude/d3d9-triangle`, M8,
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-triangle-étape-3-du-spike--icd-xp-) ; ADR-025).
   - **Avant.** L'ICD (50 Mio) ne tenait pas sur le disque RAM (64 Mio au plus pour le chargeur) et aucun scénario ne
