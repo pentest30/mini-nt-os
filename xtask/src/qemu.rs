@@ -64,6 +64,10 @@ pub struct Options {
     ovmf_code: Option<PathBuf>,
     ovmf_vars: Option<PathBuf>,
     qemu: Option<PathBuf>,
+    /// QEMU's accelerator (`-accel`): `whpx` on Windows, `kvm` on Linux;
+    /// without it, QEMU emulates the processor (TCG). The frame rate of
+    /// Direct3D is measured with one (scenario `d3d9-fps`).
+    accel: Option<String>,
 }
 
 impl Options {
@@ -76,8 +80,16 @@ impl Options {
             ovmf_code: pick(args.value("--ovmf-code")?, "OVMF_CODE"),
             ovmf_vars: pick(args.value("--ovmf-vars")?, "OVMF_VARS"),
             qemu: pick(args.value("--qemu")?, "QEMU"),
+            accel: accelerator(args.value("--accel")?, std::env::var("QEMU_ACCEL").ok()),
         })
     }
+}
+
+/// The accelerator of `--accel`, else of `QEMU_ACCEL`; an empty value is
+/// none (`QEMU_ACCEL=` keeps TCG instead of giving QEMU `-accel ""`).
+fn accelerator(flag: Option<String>, var: Option<String>) -> Option<String> {
+    let given = |value: Option<String>| value.filter(|value| !value.is_empty());
+    given(flag).or_else(|| given(var))
 }
 
 /// UEFI firmware for QEMU.
@@ -175,6 +187,9 @@ impl Machine {
         let mut cmd = Command::new(qemu_binary(opts)?);
         if let Some(model) = self.cpu.model() {
             cmd.args(["-cpu", model]);
+        }
+        if let Some(accel) = &opts.accel {
+            cmd.args(["-accel", accel]);
         }
         match &self.firmware {
             Firmware::Bios(image) => {
@@ -525,7 +540,46 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 
 #[cfg(test)]
 mod tests {
-    use super::outside_end;
+    use super::{accelerator, outside_end, Cpu, Firmware, Machine, Options};
+    use std::path::PathBuf;
+
+    /// QEMU's arguments for a machine booting the `esp` directory, with
+    /// `accel`.
+    fn arguments(accel: Option<&str>) -> Vec<String> {
+        // Any existing file stands for QEMU: the command is not run.
+        let qemu = std::env::current_exe().expect("the test's executable");
+        let options =
+            Options { ovmf: None, ovmf_code: None, ovmf_vars: None, qemu: Some(qemu), accel: accel.map(String::from) };
+        let machine = Machine {
+            firmware: Firmware::Bios(PathBuf::from("ovmf.fd")),
+            esp: PathBuf::from("esp"),
+            cpu: Cpu::Default,
+            memory_mb: 256,
+            data_dir: None,
+            system_disk: None,
+            boot_disk: None,
+        };
+        let command = machine.command(&options).expect("a command");
+        command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn an_accelerator_given_goes_to_qemu() {
+        let with = arguments(Some("whpx"));
+        assert!(with.windows(2).any(|pair| pair == ["-accel", "whpx"]), "{with:?}");
+        let without = arguments(None);
+        assert!(!without.iter().any(|arg| arg == "-accel"), "TCG: no -accel, {without:?}");
+    }
+
+    #[test]
+    fn the_flag_names_the_accelerator_before_the_variable_and_empty_is_none() {
+        let some = |value: &str| Some(String::from(value));
+        assert_eq!(accelerator(some("whpx"), some("kvm")), some("whpx"));
+        assert_eq!(accelerator(None, some("kvm")), some("kvm"));
+        assert_eq!(accelerator(None, some("")), None, "QEMU_ACCEL= keeps TCG");
+        assert_eq!(accelerator(some(""), some("kvm")), some("kvm"), "--accel '' is no flag");
+        assert_eq!(accelerator(None, None), None);
+    }
 
     #[test]
     fn a_silent_exit_with_1_on_windows_is_an_end_from_outside() {
