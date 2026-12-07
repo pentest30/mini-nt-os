@@ -4,10 +4,13 @@
 # and prints, four things: StretchDIBits of an 800x600 DIB (the copy the
 # ICD's SwapBuffers makes of each frame), empty frames (Clear, Present), a
 # scene without Present (a full-window quad and 2400 triangles in a
-# checkerboard), and the scene with Present. The scenario checks that each
-# measure ends and that the last frame is on the screen; it sets no floor
-# on the numbers, which depend on the host and on QEMU's accelerator (TCG
-# by default; `cargo xtask test --accel whpx` on Windows, `kvm` on Linux).
+# checkerboard), and the scene with Present; with each, the turns of its
+# wait for a frame. Before the device, it prints what one call to
+# QueryPerformanceCounter, GetTickCount and Sleep(0) costs. The scenario
+# checks that each measure ends and that the last frame is on the screen;
+# it sets no floor on the numbers, which depend on the host and on QEMU's
+# accelerator (TCG by default; `cargo xtask test --accel whpx` on Windows,
+# `kvm` on Linux).
 # The probe fails if the tick count of a measure strays from the performance
 # counter (ADR-026: both follow the TSC).
 features = test-smss, interactive
@@ -18,6 +21,7 @@ timeout = 900
 expect = [fps] the probe starts
 expect = [fps] client area 800x600 at (4, 24)
 expect = [fps] StretchDIBits 800x600:
+expect = [fps] a call: QueryPerformanceCounter
 expect = [fps] CreateDevice(HAL): 0
 expect = [fps] empty frames:
 expect = [fps] the scene without Present:

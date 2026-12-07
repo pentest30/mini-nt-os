@@ -713,6 +713,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   compté par interruptions, il avançait de 51 à 64 % du TSC sous TCG, un hôte Windows 11 ne donnant pas à QEMU sans
   fenêtre la résolution de minuterie qu'il demande (`xtask` la lui rend : `xtask/src/timer_resolution.rs`) ;
   `smoke` (`clock_self_test`) et la sonde de `d3d9-fps` le vérifient.
+  Une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour ne coûte rien de mesurable (0,5 à 2,2 µs
+  l'appel avec WHPX) : Sleep(0) y laisse le processeur au thread de wined3d, où llvmpipe rastérise ; la sonde compte
+  les tours de son attente (56 par trame au plus, sous TCG) et échoue au-delà de 500.
   Le StretchDIBits direct : une DIB de 32 bits sans compression reste telle que le processus l'a donnée
   (`Dib::from_bits`) et, peinte 1:1 sur une surface qui n'est pas monochrome, se copie par lignes
   (`gdi::dibits::paint_direct`, `Bitmap::copy_bgra_row`), les pixels du cas général (`paint_stretched`) : la copie du

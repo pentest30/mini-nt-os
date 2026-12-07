@@ -1,5 +1,32 @@
 # Notes de passation
 
+- **La boucle d'attente de `d3d9-fps` et QueryPerformanceCounter** (`claude/qpc-polling`, M8,
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
+  - **Mesuré** avec WHPX, par des mesures temporaires jamais commitées, sur un portable sur batterie qui faisait
+    tourner les QEMU d'autres sessions.
+    - La PR 224 disait qu'une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour divise le débit
+      par cinq : c'est faux. Ses deux chiffres venaient de deux runs.
+    - Dans un même run, quatre boucles alternées en trois tours donnent la scène à 11,2 à 13,0 images par seconde,
+      QueryPerformanceCounter compris, à quatre tours par trame.
+    - L'appel coûte 0,5 à 2,2 µs avec WHPX, 5,3 µs sous TCG. GetTickCount coûte 2 à 14 ns.
+    - Sleep(0) laisse le processeur au thread de wined3d, où llvmpipe rastérise (llvmpipe n'a pas de threads sur
+      un seul processeur) : un tour de la boucle dure un quantum de ce thread.
+  - **Ce qui change.**
+    - `tests/native/d3d2.c` imprime ce que coûte un appel à QueryPerformanceCounter, GetTickCount et Sleep(0)
+      (« a call: », que `d3d9-fps` attend). Pour chaque mesure, elle imprime les tours de l'attente par trame.
+      Plus de 500 tours par trame la font échouer.
+    - La suite de la revue de Vortex sur la PR 224, corrigée (`f14764a`) et évaluée. Ses trois remarques portent
+      sur le délai d'une trame (en temps du compte de ticks), l'accord du compteur avec l'hôte (trois
+      intervalles, que la phrase faisait lire comme un seul) et le texte du bilan des revues.
+  - **Vérifié.**
+    - Avec un noyau dont Sleep(0) ne cède rien (une mutation), on compte 5 805 tours par trame vide, et la sonde
+      finit sur « FAIL Sleep(0) does not leave the processor to wined3d's thread ».
+    - `d3d9-fps` passe avec WHPX : la scène à 29 images par seconde, 0,8 à 1,9 tour par trame. Il passe aussi sous
+      TCG, avec 12 à 56 tours par trame.
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+  - **Pas encore** : voir sur un hôte calme si les chutes du débit d'un même code viennent de l'hôte (3,5 puis
+    11,4 images par seconde dans un même run, avec 11 puis 4 tours par trame).
+
 - **L'entrée d'un fichier gardée en mémoire : la fin de Dev-C++ sur un hôte lent** (`claude/held-entries`, M7,
   [`compat/applications.md`](compat/applications.md#lentrée-gardée-en-mémoire--la-fin-de-dev-c-sur-un-hôte-lent-le-2026-12-06)).
   - **Avant.** Une ligne écrite dans un INI faisait cinq transferts ATA, dont trois pour l'entrée du fichier. Sur
@@ -35,6 +62,7 @@
       à la fin de Dev-C++) ;
     - au premier lancement du banc, Dev-C++ vit encore 15 s après WM_CLOSE sur batterie (le plancher ne l'attend
       pas).
+
 - **Le StretchDIBits direct** (`claude/stretch-dibits-direct`, M8, « Optimisation du moteur DIB et de
   `StretchDIBits` » ; [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-chemin-direct-de-stretchdibits)).
   - **Avant.** Le SwapBuffers de l'ICD peint chaque trame par StretchDIBits (32 bits, BI_RGB, descendante, 1:1,
@@ -65,8 +93,6 @@
   - **Suite** : mesurer ce que Present coûte au-delà de StretchDIBits, ou ce que coûtent les copies du chemin
     direct sous TCG.
 
-- **L'horloge suit le TSC** (`claude/tick-count-tsc`, M8, ADR-026 proposée,
-  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
 - **L'horloge suit le TSC** (PR 227 fusionnée ; les mesures sous VirtualBox : `claude/clock-virtualbox` ; M8,
   ADR-026 proposée, [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
   - **Pourquoi le compte de ticks retardait** (une trace temporaire de `hal::timer::tick`, jamais commitée) :
@@ -109,8 +135,8 @@
     - Sonde `tests/native/d3d2.c` (`D3D2.EXE`), scénario `d3d9-fps` (`requires = icd`). Quatre mesures par le
       compteur de performance : StretchDIBits de 800×600 seul, des trames vides, la scène (un quad et 2 400 triangles
       en damier) sans Present, puis avec. Chaque mesure dure 8 s (4 pour StretchDIBits), chaque trame est attendue
-      par une requête d'événement, 120 s au plus ; quatre cases du damier sont vérifiées dans la capture ; aucun
-      plancher.
+      par une requête d'événement, 120 s du compte de ticks au plus ; quatre cases du damier sont vérifiées dans la
+      capture ; aucun plancher.
     - `cargo xtask run|test --accel ACCEL` (ou `QEMU_ACCEL`) : `-accel` pour QEMU (`whpx`, `kvm`). Sans lui, TCG,
       comme avant.
   - **Mesuré** (Core i7-1355U, QEMU 11.1, Mino monoprocesseur), en images par seconde :
@@ -133,8 +159,8 @@
   - **Vu, à diagnostiquer** :
     - GetTickCount avançait de 65 % du temps réel quand le système calcule : diagnostiqué et corrigé (l'horloge
       suit le TSC, ci-dessus) ;
-    - une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour divise le débit par cinq avec WHPX
-      (5,7 images par seconde contre 26,7 avec GetTickCount) ; les jeux attendent souvent ainsi.
+    - ~~une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour divise le débit par cinq avec
+      WHPX~~ : faux, mesuré par `claude/qpc-polling` (ci-dessus) ; les deux chiffres venaient de deux runs.
   - **Pas encore** :
     - mesurer ce que Present coûte au-delà de StretchDIBits ;
     - une scène de jeu (textures, shaders) ;

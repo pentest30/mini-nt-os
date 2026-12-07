@@ -46,9 +46,9 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [216](https://github.com/pentest30/mini-nt-os/pull/216) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | [218](https://github.com/pentest30/mini-nt-os/pull/218) | 4 | 1 | 0 | 3 | 0 | 0 | 0 |
 | [221](https://github.com/pentest30/mini-nt-os/pull/221) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| [224](https://github.com/pentest30/mini-nt-os/pull/224) | 4 | 4 | 0 | 0 | 0 | 0 | 0 |
+| [224](https://github.com/pentest30/mini-nt-os/pull/224) | 7 | 6 | 1 | 0 | 0 | 0 | 0 |
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | **116** | **64** | **12** | **8** | **4** | **28** | **6** |
+| **Total** | **119** | **66** | **13** | **8** | **4** | **28** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216,
 218, 220, 221, 224 et 227 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
@@ -58,10 +58,10 @@ recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois table
 
 Ce qui ressort :
 
-- **Ce qui a servi.** La moitié des remarques sont fondées, et 14 ont donné un correctif. Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (66 sur 119). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 16 sur 52. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 119. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -493,11 +493,20 @@ remarques ; Codex n'en avait pas encore posté.
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `docs/compat/m8-direct3d.md:239` | « StretchDIBits et la scène vont 20 à 60 fois moins vite » : la table donne 124 à 182 ms contre 4,5 à 13 ms pour StretchDIBits, soit 10 à 40 fois ; 20 à 60 ne vaut que pour la scène. | Fondé | La phrase contredisait la table voisine. Pour la scène, la table donne 0,5 à 1,3 contre 27 à 35 images par seconde : 20 à 70 fois. | `4ad6b90` : 9 à 40 fois pour StretchDIBits (un run sous TCG l'a donné depuis à 116 ms), 20 à 70 pour la scène. |
-| `tests/native/d3d2.c:130` | `wait_frame` attend la requête sans fin : une trame que le thread de wined3d ne finit pas laisse la sonde tourner jusqu'au délai de 900 s du scénario, sans « [fps] FAIL ». | Fondé | La boucle de GetData n'avait pas d'échéance, alors que celle de `d3d1.c` s'arrête à 120 s. | `4ad6b90` : 120 s par trame (`FRAME_LIMIT_MS`), puis « FAIL a frame not done in time ». Vérifié avec l'échéance à 0 : le scénario échoue sur ce marqueur. Comptée d'abord par QueryPerformanceCounter, l'échéance divisait le débit par cinq avec WHPX (un appel système à chaque tour de la boucle) : elle l'est par GetTickCount, comme dans `d3d1.c`, dont le retard sous TCG ne fait que l'allonger. |
+| `tests/native/d3d2.c:130` | `wait_frame` attend la requête sans fin : une trame que le thread de wined3d ne finit pas laisse la sonde tourner jusqu'au délai de 900 s du scénario, sans « [fps] FAIL ». | Fondé | La boucle de GetData n'avait pas d'échéance, alors que celle de `d3d1.c` s'arrête à 120 s. | `4ad6b90` : 120 s par trame (`FRAME_LIMIT_MS`), puis « FAIL a frame not done in time ». Vérifié avec l'échéance à 0 : le scénario échoue sur ce marqueur. L'échéance est comptée par GetTickCount, comme dans `d3d1.c`, dont le retard sous TCG ne fait que l'allonger. Comptée d'abord par QueryPerformanceCounter, on lui prêtait un débit cinq fois moindre avec WHPX : c'était faux, les deux chiffres venaient de deux runs (mesuré par `claude/qpc-polling`, voir `compat/m8-direct3d.md`). |
 | `tests/native/d3d2.c:233` | La mesure de StretchDIBits dure 4 s (`MEASURE_MS / 2`), alors que l'en-tête de la sonde et la PR disent 8 s pour chacune. | Fondé | | `4ad6b90` : l'en-tête, `compat/m8-direct3d.md`, la passation et la PR disent 4 s pour StretchDIBits. |
 | `xtask/src/qemu.rs:83` | Un `QEMU_ACCEL` vide donne `-accel ""` à QEMU, qui refuse de démarrer, au lieu de TCG. | Fondé | `std::env::var` rend `Ok("")` pour une variable vide. | `eaba1af` : `accelerator` tient une valeur vide (de `--accel` comme de `QEMU_ACCEL`) pour absente ; test `the_flag_names_the_accelerator_before_the_variable_and_empty_is_none`, qui échoue si la variable vide passe. |
 
 Aucun défaut manqué vérifié.
+
+Relu le 2026-12-07, la PR fusionnée : une remarque de plus sur `06a8abc`, que l'évaluation avait manquée, et deux
+sur `b91bee6`.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-direct3d.md:267` | « à 0,5 % près » ne tient pas : l'hôte va de 10,30 à 11,60 s (1,30 s) quand le compteur va de 10 334 à 11 601 ms (1 267 ms), 2,5 % de moins. | Partiellement fondé | Les chiffres sont ceux de deux intervalles entre des lignes de la sonde, pas les bornes d'un seul. Lignes horodatées par l'hôte : 10,297 s d'hôte pour 10 334 ms du compteur (première trame et mesure des trames vides), 11,599 s pour 11 601 ms, 11,292 s pour 11 340 ms, soit 0,4 % au plus. La phrase se lisait bien comme un seul intervalle. | `f14764a` : la phrase donne les trois intervalles. |
+| `docs/compat/m8-direct3d.md:214` | « 120 s au plus » par trame n'est pas une borne en temps réel sous TCG : `wait_frame` compte par GetTickCount, qui y avance de 65 % du temps réel, soit environ 185 s ; la passation le répète. | Fondé | `wait_frame` compare `GetTickCount() - start` à `FRAME_LIMIT_MS`. | `f14764a` : « 120 s du compte de ticks au plus », davantage en temps réel quand il retarde, dans la page et la passation. |
+| `docs/revues/mergestorm-vortex.md:63` | « Elles sont 16 sur 52 » ne suit plus le bilan recomposé : 28 remarques sans suite sur 115. | Fondé | Le texte datait d'un bilan de 52 remarques ; « 14 ont donné un correctif » aussi. | `f14764a` : 28 sur 115, la part des remarques fondées (63 sur 115, puis 65 sur 118 avec cette évaluation) ; le compte des correctifs est retiré. |
 
 ## PR 227 : le temps d'interruption suit le TSC (ADR-026)
 
