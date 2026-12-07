@@ -47,10 +47,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [218](https://github.com/pentest30/mini-nt-os/pull/218) | 4 | 1 | 0 | 3 | 0 | 0 | 0 |
 | [221](https://github.com/pentest30/mini-nt-os/pull/221) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
 | [224](https://github.com/pentest30/mini-nt-os/pull/224) | 4 | 4 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | **115** | **63** | **12** | **8** | **4** | **28** | **6** |
+| [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| **Total** | **116** | **64** | **12** | **8** | **4** | **28** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216,
-218, 220, 221 et 224 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
+218, 220, 221, 224 et 227 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
 remarque. Sur la PR 220 (`cf954bf`, le 2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué. Les
 remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
 recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux.
@@ -495,5 +496,16 @@ remarques ; Codex n'en avait pas encore posté.
 | `tests/native/d3d2.c:130` | `wait_frame` attend la requête sans fin : une trame que le thread de wined3d ne finit pas laisse la sonde tourner jusqu'au délai de 900 s du scénario, sans « [fps] FAIL ». | Fondé | La boucle de GetData n'avait pas d'échéance, alors que celle de `d3d1.c` s'arrête à 120 s. | `4ad6b90` : 120 s par trame (`FRAME_LIMIT_MS`), puis « FAIL a frame not done in time ». Vérifié avec l'échéance à 0 : le scénario échoue sur ce marqueur. Comptée d'abord par QueryPerformanceCounter, l'échéance divisait le débit par cinq avec WHPX (un appel système à chaque tour de la boucle) : elle l'est par GetTickCount, comme dans `d3d1.c`, dont le retard sous TCG ne fait que l'allonger. |
 | `tests/native/d3d2.c:233` | La mesure de StretchDIBits dure 4 s (`MEASURE_MS / 2`), alors que l'en-tête de la sonde et la PR disent 8 s pour chacune. | Fondé | | `4ad6b90` : l'en-tête, `compat/m8-direct3d.md`, la passation et la PR disent 4 s pour StretchDIBits. |
 | `xtask/src/qemu.rs:83` | Un `QEMU_ACCEL` vide donne `-accel ""` à QEMU, qui refuse de démarrer, au lieu de TCG. | Fondé | `std::env::var` rend `Ok("")` pour une variable vide. | `eaba1af` : `accelerator` tient une valeur vide (de `--accel` comme de `QEMU_ACCEL`) pour absente ; test `the_flag_names_the_accelerator_before_the_variable_and_empty_is_none`, qui échoue si la variable vide passe. |
+
+Aucun défaut manqué vérifié.
+
+## PR 227 : le temps d'interruption suit le TSC (ADR-026)
+
+Commit relu par Vortex : `bf85215` (la PR entière). Évalué le 2026-12-07, après la fusion. Une remarque ; Codex n'en
+a posté aucune. La correction va dans la PR 229, qui ajoute les mesures sous VirtualBox.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `CLAUDE.md:707` | « 51 à 65 % du TSC » : l'ADR-026 et la passation disent 51 à 64 % pour `smoke` ; 65 % est le compte de ticks de `d3d9-fps`. Le commentaire de `hal::timer` dit 51 à 68 %, qu'il faut accorder aussi. | Fondé | Les runs de `smoke` avec la trace temporaire ont donné 52, 56, 51 et 64 % du TSC ; GetTickCount avançait de 64 à 65 % du compteur de performance dans `d3d9-fps`. Aucune mesure ne donne 68 %. | `CLAUDE.md` et l'en-tête de `kernel/hal/src/timer.rs` disent 51 à 64 % du TSC dans `smoke` (PR 229). Pas de test : ce sont des chiffres de documentation. |
 
 Aucun défaut manqué vérifié.

@@ -18,8 +18,8 @@
 //! the next one while the IRQL masked it, or that the host of a virtual
 //! machine delivered late, costs no time. A Windows 11 host that throttles
 //! QEMU's timer resolution delivers one every 15.6 ms instead of 10: counted
-//! by interrupts, the clock ran at 51 to 68 % of the host's
-//! (docs/compat/m8-direct3d.md). The interval, which `set_resolution`
+//! by interrupts, the clock ran at 51 to 64 % of the time-stamp counter's
+//! in `smoke` (docs/compat/m8-direct3d.md). The interval, which `set_resolution`
 //! changes, is the period of the interrupts; without the time-stamp counter
 //! (before the calibration, on the host), each tick adds it.
 //! `get_tick_count()` returns real milliseconds since boot, feeding
