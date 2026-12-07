@@ -1369,13 +1369,143 @@ octets. Sans la correction, il échoue : sept lectures et trois écritures au li
   avec 0 à l'étape du programme comme à la fin du parcours ; celle-ci prend 8 s sur AMD et 7 s sur Intel (de
   RUN.TXT relu à la fin du parcours, WM_CLOSE compris).
 
+(Ce test s'appelle depuis `a_small_write_reads_its_entry_once_and_writes_its_data_alone` : voir [l'entrée gardée
+en mémoire](#lentrée-gardée-en-mémoire--la-fin-de-dev-c-sur-un-hôte-lent-le-2026-12-06).)
+
 **Pas encore.**
 - L'entrée est encore écrite à chaque écriture : vfatfs ne l'écrit qu'au changement d'allocation, au cleanup ou au
-  flush, avec un FCB que Io n'a pas.
+  flush, avec un FCB que Io n'a pas. (Fait : [l'entrée gardée en
+  mémoire](#lentrée-gardée-en-mémoire--la-fin-de-dev-c-sur-un-hôte-lent-le-2026-12-06).)
 - Chaque ouverture relit les secteurs des répertoires de son chemin : Io n'a pas de cache de secteurs.
 - La réécriture complète de l'INI pour chaque clé vient du `kernel32` de ReactOS.
 - 15 s reste peu sur un hôte très bridé : sur celui-ci, la fin de Dev-C++ passe encore 9 à 10 s dans les
   services, presque tous de fichiers.
+
+### L'entrée gardée en mémoire : la fin de Dev-C++ sur un hôte lent, le 2026-12-06
+
+**Le constat.** Après [la correction précédente](#la-fin-de-dev-c-après-wm_close-le-2026-12-06), une ligne écrite
+dans un INI coûtait encore cinq transferts de secteurs ATA : l'entrée lue (`current_locked`), le secteur de données
+lu et écrit, le secteur de l'entrée lu et écrit (`record_change`). Profilée sur un hôte bridé, la fin de Dev-C++
+prenait encore 13,7 s sur AMD, près des 15 s que le scénario permet.
+
+**Deux voies, mesurées sur l'hôte.** Un test temporaire (jamais commité) rejouait un cycle de `profile.c` sur un
+disque de test aux clusters de 512 octets, comme ceux de `libs/fatfs` : ouvrir l'INI, le vider (CREATE_ALWAYS),
+écrire 30 lignes, fermer, lire ses attributs. Sur `main`, le cycle fait 175 transferts, dont 160 pour les
+écritures ; une écriture qui n'alloue pas en fait cinq, dont trois pour l'entrée (deux lectures, une écriture).
+- **Un cache des secteurs de répertoire** ôterait les deux lectures de l'entrée, pas son écriture. Il doit aussi
+  rester juste face aux écritures de la FAT, des données et des répertoires.
+- **L'entrée gardée en mémoire**, comme vfatfs garde la taille et les dates dans son FCB, ôte les trois. C'est ce
+  que fait la spécification : l'entrée va au disque quand l'allocation change, au cleanup, au flush, et par
+  l'écrivain paresseux (`rw.c`, `cleanup.c`, `flush.c`).
+
+La seconde est retenue. Avec elle, le cycle fait 91 transferts.
+
+**La correction** (`io::fat`, `io::fat_volume`, `io::volume`) :
+- **L'entrée gardée.** `FatMount::change` compare les clusters du fichier avant et après une écriture ou un
+  changement de taille. Si le premier cluster et leur nombre restent les mêmes, l'entrée changée est gardée en
+  mémoire, par sa place (`FatVolume::hold_change`, le champ `held`). Sinon, elle est écrite tout de suite, après
+  la FAT (`record_change`). L'entrée du disque nomme donc toujours la chaîne du fichier : après une coupure de
+  courant, fsck trouve le volume propre, le fichier à sa taille d'avant. Les octets écrits au-delà sont dans ses
+  clusters, hors du fichier.
+- **Ce qui la voit.** `read_entry` rend l'entrée gardée sans lire le disque : `current` d'un autre handle,
+  `still_names`, la suppression. `read_cluster` la met à sa place dans un cluster de répertoire lu : recherche,
+  énumération (NtQueryDirectoryFile), place d'une nouvelle entrée.
+- **Quand elle va au disque.** À la prochaine écriture de son secteur (`patch_entry`, qui y met aussi les autres
+  entrées gardées de ce secteur) : ses clusters changent, elle est effacée, ses attributs ou ses dates changent. Et
+  aussi à la dernière fermeture du fichier (`Volume::cleanup`, `FatMount::write_entry_of`), au vidage
+  (`FatVolume::flush`, après la FAT) et par l'écrivain paresseux, pour qui une entrée gardée rend le volume sale
+  (`is_dirty`). Un fichier que le noyau écrit sans le fermer, une ruche par exemple, est ainsi écrit dans la
+  seconde, ou à son vidage.
+- **Les clusters ajoutés ne sont pas lus.** Un secteur qu'une écriture remplit en partie dans un cluster qu'elle
+  ajoute est fait de zéros au lieu d'être lu (`write_into`, l'octet `fresh` de `write_file`). Avant, la première
+  ligne d'un fichier vidé lisait son secteur deux fois : pour les données, puis pour les zéros d'après. Le cycle
+  passe à 85 transferts.
+
+Une ligne écrite coûte deux transferts au lieu de cinq : le secteur de données lu et écrit. La première ligne d'un
+fichier vidé en coûte six (l'entrée lue et écrite, les données, la FAT dans ses deux copies), et la fermeture deux.
+
+**Les tests** (`kernel/io/src/write_tests.rs`), écrits avant la correction :
+- `a_small_write_reads_and_writes_the_entry_once` devient
+  `a_small_write_reads_its_entry_once_and_writes_its_data_alone` : (2, 1) pour la ligne, (1, 3) pour le fichier vidé.
+- `a_write_within_its_clusters_leaves_its_entry_in_memory_until_the_close` : deux lignes ajoutées font (2, 1) puis
+  (1, 1) secteurs lus et écrits. Un autre handle, une lecture et l'énumération voient la nouvelle taille et la
+  nouvelle date, sans rien écrire. Une coupure à cet instant (un nouveau montage d'une copie des octets du disque)
+  trouve l'ancienne taille, la chaîne à la mesure de la taille. La fermeture du dernier handle écrit l'entrée en
+  (1, 1).
+- `an_entry_in_memory_goes_to_the_disk_with_its_clusters_a_flush_or_the_lazy_writer` : le vidage, l'écrivain
+  paresseux, un second cluster, une taille réduite dans ses clusters puis à rien, un fichier effacé dont l'entrée
+  attendait (il reste effacé, son cluster rendu), puis `fsck.vfat` sur l'image.
+- `the_clusters_a_write_adds_are_written_without_being_read` : sur un disque dont les clusters libres gardent
+  `0xA5`, la première écriture fait (0, 1), celle qui prend un second cluster (1, 2), et ce qui reste des clusters
+  ajoutés se lit à zéro.
+
+Avec l'Io de `main`, les quatre échouent :
+- (3, 2) au lieu de (2, 1) pour la ligne, dans le premier et le troisième ;
+- (2, 2) au lieu de (0, 1) pour le premier cluster ;
+- une taille de 200 sur le disque, où l'entrée gardée en laisse 100.
+
+**L'effet.** Mesuré sur AMD par des outils temporaires (jamais commités) : le banc A/B de la correction
+précédente, et le profileur de `sys::gates`. La vitesse de l'hôte, un portable sur secteur puis sur batterie,
+changeait d'un facteur 2 à 6 d'un run à l'autre. Chaque temps est donc donné avec ses témoins : une boucle de calcul
+et NtQueryDebugFilterState.
+- **Les secteurs**, comptés par le pilote ATA, ne dépendent pas de l'hôte. Le banc répète 100 fois CREATE_ALWAYS,
+  huit WriteFile de 11 octets et la fermeture. Il écrit ensuite 60 clés par WritePrivateProfileString, puis
+  réécrit 1 000 fois 11 octets au début d'un fichier ouvert (SetFilePointer, WriteFile) :
+
+  | Io | 100 tours | 60 clés | 1 000 réécritures |
+  |---|---|---|---|
+  | `main` | 3 743 lus, 2 199 écrits | 1 994 lus, 557 écrits | 3 000 lus, 2 000 écrits |
+  | entrée gardée | 2 343 lus, 1 499 écrits | 1 874 lus, 497 écrits | 1 000 lus, 1 000 écrits |
+
+- **Le temps, à vitesse égale.** Trois runs consécutifs : entrée gardée, `main`, entrée gardée. Leurs témoins :
+  130, 104 et 99 ms pour la boucle de calcul ; 5 577, 5 089 et 4 331 ns pour NtQueryDebugFilterState.
+
+  | | entrée gardée | `main` | entrée gardée |
+  |---|---|---|---|
+  | une réécriture de 11 octets | 0,40 ms | 1,26 ms | 0,51 ms |
+  | un tour (CREATE_ALWAYS, 8 lignes, fermeture) | 10,4 ms | 20,8 ms | 12,7 ms |
+  | une clé (WritePrivateProfileString) | 13,9 ms | 17,2 ms | 14,8 ms |
+
+  Une réécriture coûte deux à trois fois moins. Les trois transferts qu'elle ne fait plus valaient environ 0,8 ms,
+  270 µs chacun sur cet hôte. Un tour coûte à peu près moitié moins. Une clé gagne moins, car `profile.c` y relit
+  l'INI et son répertoire.
+
+  Les huit runs d'avant, l'hôte sur secteur, ne permettaient pas de conclure : leur vitesse variait d'un facteur 2,
+  sans deux runs consécutifs à vitesse égale. Deux autres, sur un hôte six fois plus lent, n'ont pas fini dans le
+  temps que la sonde de `smss` laisse au banc.
+- **`app-devcpp` profilé**, le 2026-12-07, l'hôte sur batterie, l'Io de `main` puis celui-ci, dos à dos :
+  - avec `main`, il échoue, à l'étape du programme comme à la fin du parcours (« still running 15 s after
+    WM_CLOSE »). À la fin du parcours, NtWriteFile coûte 9,3 ms (1 155 appels avant la fin forcée) et
+    NtQueryDebugFilterState 4,4 µs ;
+  - avec l'entrée gardée, il passe. La fin du parcours prend 10,7 s : 2 276 NtWriteFile à 1,97 ms, 600
+    NtCreateFile à 3,2 ms, et NtQueryDebugFilterState à 0,97 µs.
+
+  Les témoins de la fin du parcours diffèrent d'un facteur 4 : ce couple montre que l'échec disparaît, pas
+  l'ampleur du gain, que donne le banc. Sur secteur, la veille, l'entrée gardée passait aussi : la fin en 11,0 s,
+  NtWriteFile à 1,96 ms, NtQueryDebugFilterState à 1,1 µs.
+- **`app-devcpp` sans trace**, le 2026-12-07, l'hôte sur batterie : il échoue sur AMD et sur Intel, à la fin du
+  parcours (« still running 15 s after WM_CLOSE »). L'hôte y était plus lent que pour les deux runs profilés qui
+  passent : la compilation (de « compiling » à « compiled ») y prend 10 s, contre 6 et 7 s, et le projet s'ouvre
+  après 15 et 21 s, contre 11 s. La fin de Dev-C++, 11 s environ sur l'hôte au repos, dépasse donc les 15 s dès
+  que l'hôte est 1,4 fois plus lent. La correction rend le scénario sûr sur un hôte au repos, pas sur un hôte
+  chargé.
+- **Les secteurs de la fin de Dev-C++**, comptés par le pilote ATA dans un dernier run profilé (l'hôte 3,5 fois
+  plus lent, NtQueryDebugFilterState à 3,6 µs : il échoue) : de l'étape « ran » à la fin forcée, 12 071 secteurs
+  lus et 6 542 écrits, pour 2 002 NtWriteFile, 552 NtCreateFile et 285 NtReadFile. C'est 9 transferts par
+  écriture, quand une ligne du banc en coûte 2. Les clusters du disque font 512 octets (`libs/fatfs`) : un INI
+  réécrit après CREATE_ALWAYS prend un cluster par secteur, avec la FAT et l'entrée à chaque fois. La répartition
+  de ces transferts n'est pas encore mesurée.
+
+**Pas encore.**
+- Ce que coûte une écriture de Dev-C++ à sa fin : 9 transferts par NtWriteFile, NtWriteFile à 1,97 ms sur l'hôte
+  au repos, cinq fois une réécriture du banc. Les répartir (lectures des écritures partielles, allocations des
+  clusters de 512 octets, chemin des ouvertures) désignera la suite.
+- Chaque ouverture relit les secteurs des répertoires de son chemin, puis l'entrée du fichier (`still_names`,
+  `current`) : un cache des secteurs de répertoire les ôterait. À la fin de Dev-C++, NtCreateFile coûte 3,2 ms
+  (600 appels).
+- Au premier lancement du banc (la configuration du premier démarrage), Dev-C++ vit encore 15 s après WM_CLOSE
+  sur l'hôte sur batterie, avec l'entrée gardée aussi. Le plancher ne l'attend pas.
+
 ### OleSetClipboard : `ole32` enregistré, le 2026-12-05
 
 **Le constat.** Dans le parcours d'OpenOffice, Ctrl+A puis Ctrl+C dans Writer changent le numéro de séquence du

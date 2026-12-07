@@ -1123,7 +1123,9 @@ pub(super) fn nt_gdi_stretch_dibits_internal(arguments: &[u32]) -> NtStatus {
     if copy_from_user(&mut bits_bytes, u64::from(bits)).is_err() {
         return fail(ERROR_INVALID_PARAMETER, 0);
     }
-    let Some(dib) = Dib::decode(&format, &bits_bytes) else { return fail(ERROR_INVALID_PARAMETER, 0) };
+    // A DIB of 32 bits stays as the caller gave it: the ICD's SwapBuffers
+    // copies its lines without reading each pixel (`Dib::from_bits`).
+    let Some(dib) = Dib::from_bits(&format, bits_bytes) else { return fail(ERROR_INVALID_PARAMETER, 0) };
     let dst = (x as i32, y as i32, width as i32, height as i32);
     let src = (x_src as i32, y_src as i32, width_src as i32, height_src as i32);
     match dibits::stretch_dibits(hdc, dst, src, &dib, rop) {

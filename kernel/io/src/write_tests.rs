@@ -713,7 +713,7 @@ fn file_reads_take_runs_of_contiguous_clusters() {
 }
 
 #[test]
-fn a_small_write_reads_and_writes_the_entry_once() {
+fn a_small_write_reads_its_entry_once_and_writes_its_data_alone() {
     use crate::fat::nt_time;
     use crate::File;
 
@@ -735,28 +735,218 @@ fn a_small_write_reads_and_writes_the_entry_once() {
 
     // A line added inside the file's last sector, as kernel32 writes an INI
     // file a line at a time: the entry read, the data sector read and
-    // written, the entry read and written once with its size and its date.
+    // written; the entry, with its size and its date, waits in memory (see
+    // a_write_within_its_clusters_leaves_its_entry_in_memory_until_the_close).
     // (Its size, then its date, each read the entry twice to write it, and
-    // the entry was read once more after: ten transfers, and Dev-C++, which
-    // rewrites its INI for each key at exit, took more than 15 s to end.)
+    // the entry was read once more after: ten transfers; then the entry read
+    // and written once: five, and Dev-C++, which rewrites its INI for each key
+    // at exit, still took more than 15 s to end on a slow host.)
     CLOCK.store(nt_time(DATE, TEN | 1, 0), core::sync::atomic::Ordering::Relaxed);
     reads.transfers();
     file.write(11, b"Version=4.9.9.2\r\n").unwrap();
-    assert_eq!(reads.transfers(), (3, 2), "sectors read, written");
+    assert_eq!(reads.transfers(), (2, 1), "sectors read, written");
     let node = file.node().unwrap();
     assert_eq!((node.size, node.last_write_time), (28, nt_time(DATE, TEN | 1, 0)), "what the write did");
     let mut out = [0u8; 28];
     assert_eq!(volume.read(&node, 0, &mut out), Ok(28));
     assert_eq!(&out, b"[Options]\r\nVersion=4.9.9.2\r\n");
 
-    // Cut to nothing (CREATE_ALWAYS): the entry read, the freed cluster in
-    // both FATs before the entry that no longer names it, the entry read and
-    // written once.
+    // Cut to nothing (CREATE_ALWAYS): the freed cluster in both FATs before
+    // the entry that no longer names it, the entry (in memory: not read
+    // again) written once, in a read and a write of its sector.
     reads.transfers();
     file.set_size(0).unwrap();
-    assert_eq!(reads.transfers(), (2, 3), "sectors read, written");
+    assert_eq!(reads.transfers(), (1, 3), "sectors read, written");
     let node = file.node().unwrap();
     assert_eq!((node.size, node.first_cluster), (0, 0));
+}
+
+#[test]
+fn the_clusters_a_write_adds_are_written_without_being_read() {
+    // Their sectors are built from zeros: what the write leaves of them
+    // reads as zeros, as when they were zeroed first. Each read one (for a
+    // part of a sector), then read it again for the zeros after the data:
+    // the first line of an INI file that kernel32 rewrites cost four
+    // transfers more than the others.
+    let reads = alloc::sync::Arc::new(Reads::default());
+    let disk = alloc::sync::Arc::new(fat32(64));
+    let data_start = 32 + 2 * (66usize * 4).div_ceil(512);
+    // Cluster 2 is the root; the free ones hold what an old file left there.
+    disk.0.lock()[(data_start + 1) * 512..].fill(0xA5);
+    let volume = FatVolume::mount(ReadCounting(disk.clone(), reads.clone())).unwrap();
+    reads.transfers();
+    let (mut first, mut size) = (0, 0);
+    volume.write_file(&mut first, &mut size, 0, b"[Options]\r\n", 3).unwrap();
+    assert_eq!(reads.transfers(), (0, 1), "sectors read, written: its first cluster");
+    assert_eq!(read_all(&volume, first, 512), [&b"[Options]\r\n"[..], &[0u8; 501]].concat());
+
+    // Into a second cluster: the old last sector read, the new one not.
+    let line = [b'k'; 600];
+    reads.transfers();
+    volume.write_file(&mut first, &mut size, 11, &line, 3).unwrap();
+    assert_eq!(reads.transfers(), (1, 2), "sectors read, written");
+    let raw = read_all(&volume, first, 1024);
+    assert_eq!((&raw[..11], &raw[11..611]), (&b"[Options]\r\n"[..], &line[..]));
+    assert!(raw[611..].iter().all(|&b| b == 0), "the rest of the new cluster");
+
+    // Past the end, over two new clusters: the gap in the old one read.
+    reads.transfers();
+    volume.write_file(&mut first, &mut size, 2000, b"0123456789", 3).unwrap();
+    assert_eq!(reads.transfers().0, 1, "sectors read");
+    let raw = read_all(&volume, first, 2048);
+    assert!(raw[611..2000].iter().all(|&b| b == 0), "the gap");
+    assert_eq!(&raw[2000..2010], b"0123456789");
+    assert!(raw[2010..].iter().all(|&b| b == 0), "after the data");
+    assert_eq!(size, 2010);
+}
+
+/// What a power cut at this instant leaves of the root's file `name` on
+/// `disk`: its entry, and the length of its chain, read by a fresh mount of
+/// a copy of the disk's bytes (the FAT sectors kept in memory are lost).
+fn after_a_crash(disk: &RwDisk, name: &str) -> (crate::fat::DirEntry, usize) {
+    let bytes = disk.0.lock().clone();
+    let fresh = FatVolume::mount(RwDisk(KSpinLock::new(bytes))).unwrap();
+    let (entry, _) = fresh.find_entry(fresh.root_cluster(), name).unwrap();
+    let clusters = if entry.first_cluster == 0 { 0 } else { fresh.chain(entry.first_cluster).unwrap().len() };
+    assert_eq!(
+        clusters,
+        entry.file_size.div_ceil(fresh.cluster_bytes()) as usize,
+        "the chain the disk's entry names fits its size, as fsck wants"
+    );
+    (entry, clusters)
+}
+
+#[test]
+fn a_write_within_its_clusters_leaves_its_entry_in_memory_until_the_close() {
+    // vfatfs keeps the size and the dates of an open file in its FCB, and
+    // writes its entry when its clusters change, at its cleanup or at a
+    // flush. Io wrote it at each write: kernel32 rewrites an INI file a line
+    // at a time for each key, and Dev-C++, which writes hundreds of keys at
+    // exit, took more than 15 s to end on a slow host.
+    use crate::fat::nt_time;
+    use crate::File;
+    use ob::{AccessMask, HandleAttributes, HandleTable};
+
+    // 2026-12-06 10:00:00, then 10:00:02.
+    const DATE: u16 = ((2026 - 1980) << 9) | (12 << 5) | 6;
+    const TEN: u16 = 10 << 11;
+    static CLOCK: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    fn now() -> u64 {
+        CLOCK.load(core::sync::atomic::Ordering::Relaxed)
+    }
+    CLOCK.store(nt_time(DATE, TEN, 0), core::sync::atomic::Ordering::Relaxed);
+    let reads = alloc::sync::Arc::new(Reads::default());
+    let disk = alloc::sync::Arc::new(fat32(FSCK_CLUSTERS));
+    let device = alloc::boxed::Box::new(ReadCounting(disk.clone(), reads.clone()));
+    let volume = alloc::sync::Arc::new(crate::Volume::mount(device).unwrap().with_clock(now));
+    let table = HandleTable::new();
+    let root = File::open(&volume, "\\").unwrap();
+    // Its first cluster: the entry written at once.
+    root.create_child("DEVCPP.INI", false, 0).unwrap().write(0, b"[Options]\r\n").unwrap();
+    assert_eq!(after_a_crash(&disk, "DEVCPP.INI").0.file_size, 11);
+    let file = File::open(&volume, "\\DEVCPP.INI").unwrap();
+    file.begin_open(0).unwrap();
+    let handle = table.insert(file.clone(), AccessMask(0x001F_01FF), HandleAttributes::default()).unwrap();
+
+    // Lines added within its cluster: its data sector read and written, its
+    // entry read once, by the first, and kept in memory.
+    CLOCK.store(nt_time(DATE, TEN | 1, 0), core::sync::atomic::Ordering::Relaxed);
+    reads.transfers();
+    file.write(11, b"Version=4.9.9.2\r\n").unwrap();
+    assert_eq!(reads.transfers(), (2, 1), "sectors read, written: the entry read, the data read and written");
+    file.write(28, b"First=0\r\n").unwrap();
+    assert_eq!(reads.transfers(), (1, 1), "sectors read, written: the data alone");
+    let text = b"[Options]\r\nVersion=4.9.9.2\r\nFirst=0\r\n";
+    let written = nt_time(DATE, TEN | 1, 0);
+    assert!(volume.is_dirty(), "the lazy writer has the entry to write");
+
+    // Another open, a listing, a read: the size and the date in memory.
+    let other = File::open(&volume, "\\devcpp.ini").unwrap();
+    let node = other.node().unwrap();
+    assert_eq!((node.size, node.last_write_time), (37, written), "another open");
+    assert_eq!(other.read_all().unwrap(), text);
+    let listed = volume.entries(&volume.root()).unwrap();
+    let listed = listed.iter().find(|listed| listed.name == "DEVCPP.INI".encode_utf16().collect::<Vec<_>>()).unwrap();
+    assert_eq!((listed.size, listed.last_write_time), (37, written), "NtQueryDirectoryFile");
+    assert_eq!(reads.transfers().1, 0, "nothing written for them");
+
+    // A power cut now: the disk names the file as it was before the lines,
+    // with the same cluster (fsck finds it clean); the lines are past its end.
+    let (entry, clusters) = after_a_crash(&disk, "DEVCPP.INI");
+    assert_eq!((entry.file_size, entry.write_time, clusters), (11, TEN, 1));
+
+    // Its last handle closed: its entry written, in one read and one write
+    // of its sector.
+    table.close(handle).unwrap();
+    assert_eq!(reads.transfers(), (1, 1), "sectors read, written");
+    let (entry, _) = after_a_crash(&disk, "DEVCPP.INI");
+    assert_eq!((entry.file_size, entry.write_time), (37, TEN | 1), "on the disk");
+    assert_eq!(other.read_all().unwrap(), text, "the same for the open left");
+}
+
+#[test]
+fn an_entry_in_memory_goes_to_the_disk_with_its_clusters_a_flush_or_the_lazy_writer() {
+    use crate::File;
+    use abi::ntstatus::STATUS_OBJECT_NAME_NOT_FOUND;
+    use ob::{AccessMask, HandleAttributes, HandleTable};
+
+    let (volume, disk) = mounted(FSCK_CLUSTERS);
+    let root = File::open(&volume, "\\").unwrap();
+    let file = root.create_child("LOG.TXT", false, 0).unwrap();
+    file.write(0, &[1u8; 100]).unwrap();
+    file.write(100, &[2u8; 100]).unwrap();
+    assert_eq!(after_a_crash(&disk, "LOG.TXT").0.file_size, 100, "in memory");
+
+    // A flush (NtFlushBuffersFile, a hive written back) writes it.
+    volume.flush().unwrap();
+    assert_eq!(after_a_crash(&disk, "LOG.TXT").0.file_size, 200);
+    assert!(!volume.is_dirty());
+
+    // The lazy writer too: a file the kernel writes has no handle to close.
+    file.write(200, &[3u8; 100]).unwrap();
+    assert!(volume.is_dirty());
+    assert_eq!(volume.write_behind(), Ok(true));
+    assert_eq!(after_a_crash(&disk, "LOG.TXT").0.file_size, 300);
+    assert_eq!(volume.write_behind(), Ok(false), "nothing left");
+
+    // Its second cluster: the entry written at once, after the FAT that
+    // chains it, with what waited in memory.
+    file.write(300, &[4u8; 100]).unwrap();
+    file.write(400, &[5u8; 200]).unwrap();
+    let (entry, clusters) = after_a_crash(&disk, "LOG.TXT");
+    assert_eq!((entry.file_size, clusters), (600, 2));
+    // Cut within its clusters: in memory; to nothing: on the disk.
+    file.set_size(550).unwrap();
+    assert_eq!(after_a_crash(&disk, "LOG.TXT").0.file_size, 600);
+    assert_eq!(file.node().unwrap().size, 550);
+    file.set_size(0).unwrap();
+    let (entry, clusters) = after_a_crash(&disk, "LOG.TXT");
+    assert_eq!((entry.file_size, entry.first_cluster, clusters), (0, 0, 0));
+
+    // Deleted with its entry in memory: it stays deleted, its chain freed.
+    let table = HandleTable::new();
+    let doomed = root.create_child("DOOMED.TMP", false, 0).unwrap();
+    doomed.write(0, b"first").unwrap();
+    doomed.begin_open(0).unwrap();
+    let handle = table.insert(doomed.clone(), AccessMask(0x001F_01FF), HandleAttributes::default()).unwrap();
+    let free = volume.space().unwrap().free_clusters;
+    doomed.write(5, b", second").unwrap();
+    doomed.set_delete_pending(true).unwrap();
+    table.close(handle).unwrap();
+    volume.flush().unwrap();
+    assert_eq!(File::open(&volume, "\\DOOMED.TMP").err(), Some(STATUS_OBJECT_NAME_NOT_FOUND));
+    assert_eq!(volume.space().unwrap().free_clusters, free + 1, "its cluster given back");
+    assert!(!volume.list(&volume.root()).unwrap().contains(&String::from("DOOMED.TMP")));
+    let bytes = disk.0.lock().clone();
+    let fresh = FatVolume::mount(RwDisk(KSpinLock::new(bytes))).unwrap();
+    assert_eq!(fresh.find_entry(fresh.root_cluster(), "DOOMED.TMP").err(), Some(FatError::NotFound), "on the disk");
+    drop((root, file, doomed));
+    volume.flush().unwrap();
+    let bytes = core::mem::take(&mut *disk.0.lock());
+    match fsck(&bytes) {
+        Some(result) => result.unwrap_or_else(|report| panic!("fsck.vfat: {report}")),
+        None => std::eprintln!("fsck.vfat not found: the volume is not checked (dosfstools)"),
+    }
 }
 
 #[test]

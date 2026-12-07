@@ -670,7 +670,13 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   lecture et une écriture de son secteur (`FatVolume::patch_entry`, `record_change` : premier cluster, taille et
   dates d'une écriture en une fois ; le nœud rendu sans relire) : une petite écriture fait cinq transferts ATA au
   lieu de dix. Dev-C++, dont le `kernel32` réécrit les INI clé par clé, vivait encore 15 s après WM_CLOSE sur un
-  hôte chargé (`app-devcpp` échouait sur AMD ; `int 2Eh` n'y coûte que 0,43 µs de plus par appel).
+  hôte chargé (`app-devcpp` échouait sur AMD ; `int 2Eh` n'y coûte que 0,43 µs de plus par appel). Io garde
+  ensuite en mémoire l'entrée d'un fichier qu'une écriture laisse dans ses clusters, comme le FCB de vfatfs
+  (`FatVolume::hold_change` : vue par `read_entry` et `read_cluster`, écrite au prochain changement de ses
+  clusters, à la dernière fermeture, au vidage et par l'écrivain paresseux), et ne lit plus les clusters qu'une
+  écriture ajoute : une ligne d'un INI fait deux transferts au lieu de cinq, une réécriture coûte deux à trois fois
+  moins. La fin de Dev-C++ prend alors 11 s environ sur l'hôte au repos, où `app-devcpp` passe sur AMD ; sur un
+  hôte 1,4 fois plus lent, il échoue encore, sur AMD et Intel (9 transferts ATA par écriture à sa fin).
   à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`).
   `minoinit` enregistre `ole32` d'abord, comme EarlyRegisterDlls de `syssetup.inf` (le proxy et le stub
   d'IDataObject : sans eux, OleSetClipboard rendait E_NOINTERFACE après avoir vidé le presse-papiers, et le Ctrl+C de
@@ -703,10 +709,17 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   flux de commandes de wined3d est un thread) : le triangle s'affiche (scénario `d3d9-triangle`).
   Le débit à 800×600 mesuré (scénario `d3d9-fps`, `tests/native/d3d2.c`). Ses quatre mesures : StretchDIBits seul,
   des trames vides, une scène de 2 400 triangles sans Present, puis avec. Environ une image par seconde sous TCG,
-  27 à 35 avec WHPX (`--accel whpx`). Le compte de ticks retarde souvent sur le compteur de performance, selon l'hôte
-  (à diagnostiquer). Une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour ne coûte rien de
-  mesurable (0,5 à 2,2 µs l'appel avec WHPX) : Sleep(0) y laisse le processeur au thread de wined3d, où llvmpipe
-  rastérise ; la sonde compte les tours de son attente (56 par trame au plus, sous TCG) et échoue au-delà de 500.
+  27 à 35 avec WHPX (`--accel whpx`). Le temps d'interruption suit le TSC (ADR-026 proposée, `hal::timer::tick`) :
+  compté par interruptions, il avançait de 51 à 64 % du TSC sous TCG, un hôte Windows 11 ne donnant pas à QEMU sans
+  fenêtre la résolution de minuterie qu'il demande (`xtask` la lui rend : `xtask/src/timer_resolution.rs`) ;
+  `smoke` (`clock_self_test`) et la sonde de `d3d9-fps` le vérifient.
+  Une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour ne coûte rien de mesurable (0,5 à 2,2 µs
+  l'appel avec WHPX) : Sleep(0) y laisse le processeur au thread de wined3d, où llvmpipe rastérise ; la sonde compte
+  les tours de son attente (56 par trame au plus, sous TCG) et échoue au-delà de 500.
+  Le StretchDIBits direct : une DIB de 32 bits sans compression reste telle que le processus l'a donnée
+  (`Dib::from_bits`) et, peinte 1:1 sur une surface qui n'est pas monochrome, se copie par lignes
+  (`gdi::dibits::paint_direct`, `Bitmap::copy_bgra_row`), les pixels du cas général (`paint_stretched`) : la copie du
+  SwapBuffers de l'ICD passe de 7 à 13 ms à 3 ou 4 avec WHPX ; la scène n'en change pas de façon mesurable.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

@@ -11,6 +11,8 @@
 # it sets no floor on the numbers, which depend on the host and on QEMU's
 # accelerator (TCG by default; `cargo xtask test --accel whpx` on Windows,
 # `kvm` on Linux).
+# The probe fails if the tick count of a measure strays from the performance
+# counter (ADR-026: both follow the TSC).
 features = test-smss, interactive
 requires = userland, native, icd
 initial-command = D3D2.EXE

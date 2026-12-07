@@ -47,20 +47,21 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [218](https://github.com/pentest30/mini-nt-os/pull/218) | 4 | 1 | 0 | 3 | 0 | 0 | 0 |
 | [221](https://github.com/pentest30/mini-nt-os/pull/221) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
 | [224](https://github.com/pentest30/mini-nt-os/pull/224) | 7 | 6 | 1 | 0 | 0 | 0 | 0 |
-| **Total** | **118** | **65** | **13** | **8** | **4** | **28** | **6** |
+| [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| **Total** | **119** | **66** | **13** | **8** | **4** | **28** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216,
-218, 220, 221 et 224 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
+218, 220, 221, 224 et 227 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
 remarque. Sur la PR 220 (`cf954bf`, le 2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué. Les
 remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
 recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (65 sur 118). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (66 sur 119). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 118. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 119. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -506,3 +507,14 @@ sur `b91bee6`.
 | `docs/compat/m8-direct3d.md:267` | « à 0,5 % près » ne tient pas : l'hôte va de 10,30 à 11,60 s (1,30 s) quand le compteur va de 10 334 à 11 601 ms (1 267 ms), 2,5 % de moins. | Partiellement fondé | Les chiffres sont ceux de deux intervalles entre des lignes de la sonde, pas les bornes d'un seul. Lignes horodatées par l'hôte : 10,297 s d'hôte pour 10 334 ms du compteur (première trame et mesure des trames vides), 11,599 s pour 11 601 ms, 11,292 s pour 11 340 ms, soit 0,4 % au plus. La phrase se lisait bien comme un seul intervalle. | `f14764a` : la phrase donne les trois intervalles. |
 | `docs/compat/m8-direct3d.md:214` | « 120 s au plus » par trame n'est pas une borne en temps réel sous TCG : `wait_frame` compte par GetTickCount, qui y avance de 65 % du temps réel, soit environ 185 s ; la passation le répète. | Fondé | `wait_frame` compare `GetTickCount() - start` à `FRAME_LIMIT_MS`. | `f14764a` : « 120 s du compte de ticks au plus », davantage en temps réel quand il retarde, dans la page et la passation. |
 | `docs/revues/mergestorm-vortex.md:63` | « Elles sont 16 sur 52 » ne suit plus le bilan recomposé : 28 remarques sans suite sur 115. | Fondé | Le texte datait d'un bilan de 52 remarques ; « 14 ont donné un correctif » aussi. | `f14764a` : 28 sur 115, la part des remarques fondées (63 sur 115, puis 65 sur 118 avec cette évaluation) ; le compte des correctifs est retiré. |
+
+## PR 227 : le temps d'interruption suit le TSC (ADR-026)
+
+Commit relu par Vortex : `bf85215` (la PR entière). Évalué le 2026-12-07, après la fusion. Une remarque ; Codex n'en
+a posté aucune. La correction va dans la PR 229, qui ajoute les mesures sous VirtualBox.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `CLAUDE.md:707` | « 51 à 65 % du TSC » : l'ADR-026 et la passation disent 51 à 64 % pour `smoke` ; 65 % est le compte de ticks de `d3d9-fps`. Le commentaire de `hal::timer` dit 51 à 68 %, qu'il faut accorder aussi. | Fondé | Les runs de `smoke` avec la trace temporaire ont donné 52, 56, 51 et 64 % du TSC ; GetTickCount avançait de 64 à 65 % du compteur de performance dans `d3d9-fps`. Aucune mesure ne donne 68 %. | `CLAUDE.md` et l'en-tête de `kernel/hal/src/timer.rs` disent 51 à 64 % du TSC dans `smoke` (PR 229). Pas de test : ce sont des chiffres de documentation. |
+
+Aucun défaut manqué vérifié.
