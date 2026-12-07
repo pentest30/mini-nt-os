@@ -1,5 +1,38 @@
 # Notes de passation
 
+- **L'horloge suit le TSC** (`claude/tick-count-tsc`, M8, ADR-026 proposée,
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
+  - **Pourquoi le compte de ticks retardait** (une trace temporaire de `hal::timer::tick`, jamais commitée) :
+    - l'hôte : Windows 11 ignore le timeBeginPeriod de QEMU sans fenêtre quand il économise l'énergie (vu sur
+      batterie) ; l'APIC de QEMU sous TCG n'interrompt que toutes les 15,6 ms. Le temps d'interruption, qui comptait
+      les interruptions, avançait de 51 à 64 % du TSC dans `smoke`, GetTickCount de 64 à 65 % du compteur de
+      performance dans `d3d9-fps` ;
+    - l'étalonnage : la période de l'APIC dure de 10,1 à 10,45 ms sous TCG (il compte aussi la programmation du PIT) ;
+    - pas le noyau : aucun trou pendant les mesures de `d3d9-fps`.
+  - **Ce qui change.**
+    - `hal::timer::tick` met le temps d'interruption au temps du TSC depuis l'étalonnage (jamais en arrière ; sans
+      TSC, un intervalle de plus) : `KUSER_SHARED_DATA`, GetTickCount, le temps système et les échéances de Ke le
+      suivent. Le quantum reste compté par interruption ; `KUSER_SHARED_DATA` garde ses champs (ADR-003).
+    - `xtask/src/timer_resolution.rs` : chaque QEMU sort du bridage de la résolution des minuteries
+      (`PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION` ; Windows 10 devrait refuser ce drapeau, qu'il ne
+      connaît pas : l'appel sans lui le distingue d'un appel mal formé, pas vu).
+    - Le battement (`heartbeat`) s'imprime à chaque nouvelle seconde : les pas ne sont plus des multiples de 10 ms.
+  - **Vérifié.**
+    - Tests hôte : `a_tick_catches_up_with_the_counter`, `counter_ticks_become_100ns_units` ; sous Windows,
+      `a_child_keeps_its_timer_resolution` (`xtask`), qu'un état de la mauvaise taille fait échouer.
+    - `smoke` (AMD et Intel) : dix périodes masquées à HIGH_LEVEL ne coûtent pas de temps (`clock_self_test`) ;
+      avec l'ancien `tick`, le noyau s'arrête sur cette assertion.
+    - `d3d9-fps` : le compte de ticks de chaque mesure à 0,4 % du compteur de performance, sous TCG avec QEMU bridé ou
+      non et avec WHPX ; la sonde échoue au-delà de 5 % et 100 ms, ce qu'elle fait avec l'ancienne horloge et QEMU
+      bridé (2 810 ms contre 4 159).
+  - **Pas encore** :
+    - l'étalonnage : la période de l'APIC (1 à 4,5 % de trop sous TCG ; dater ensemble les lectures de l'APIC et du
+      TSC la corrige à 0,4 % près sous TCG, mais avec WHPX, où chaque lecture de l'APIC sort vers l'hôte, l'écart
+      restait de 1,2 %) et le TSC (0,2 à 0,6 % d'erreur, une fois 2 % avec WHPX : c'est maintenant la dérive de
+      l'horloge) ; une fenêtre plus longue que 10 ms ;
+    - VirtualBox ;
+    - le bridage d'énergie de QEMU sur batterie au-delà des minuteries (EcoQoS : la vitesse d'exécution), pas mesuré.
+
 - **Le débit de Direct3D 9 à 800×600** (`claude/d3d9-fps`, M8,
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-débit-à-800600-scénario-d3d9-fps)).
   - **Ce qui change.**
@@ -28,9 +61,8 @@
     - Le test hôte de `--accel` est pris par sa mutation, celui d'un `QEMU_ACCEL` vide aussi.
     - L'échéance de `wait_frame` à 0 : la sonde finit sur « FAIL a frame not done in time ».
   - **Vu, à diagnostiquer** :
-    - GetTickCount avance de 65 % du temps réel quand le système calcule, dans la plupart des runs sous TCG (81 %
-      avec WHPX sur un hôte chargé ; d'accord dans un run TCG). Le compteur de performance suit l'heure de l'hôte à 0,5 % près, vérifié en horodatant les lignes par
-      l'hôte. Le temps d'interruption compte les interruptions de l'horloge, et il en manque un tiers ;
+    - GetTickCount avançait de 65 % du temps réel quand le système calcule : diagnostiqué et corrigé (l'horloge
+      suit le TSC, ci-dessus) ;
     - une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour divise le débit par cinq avec WHPX
       (5,7 images par seconde contre 26,7 avec GetTickCount) ; les jeux attendent souvent ainsi.
   - **Pas encore** :

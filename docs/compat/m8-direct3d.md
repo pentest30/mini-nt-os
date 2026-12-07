@@ -261,17 +261,38 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
 - NtGdiExtEscape (0x108e) n'avait pas de handler : `opengl32` demande QUERYESCSUPPORT pour OPENGL_GETINFO et, sans
   réponse, prend son rendu logiciel. Fait à l'étape 2 (ci-dessus).
 - Un crochet de type 4 (WH_CALLWNDPROC) est posé par la pile sans être encore appelé par win32k.
-- **Le compte de ticks retarde** quand le système calcule, selon l'hôte. Pendant les mesures de `d3d9-fps`, dans la
-  plupart des runs sous TCG, GetTickCount avance de 64 à 65 % de ce qu'avance le compteur de performance (2 730 ms
-  contre 4 191, 5 280 contre 8 173) ; dans le dernier, les deux sont d'accord à 1 % près (4 030 contre 4 073). Avec
-  WHPX, ils sont d'accord, sauf dans le run où l'hôte était chargé : 81 % (1 140 ms contre 1 404, 3 650 contre
-  4 499). C'est le compteur de performance (le TSC) qui suit l'heure de l'hôte : chaque ligne de la
-  sonde horodatée par l'hôte (une aide temporaire, jamais commitée), il passe de 10,30 à 11,60 s d'hôte entre deux
-  lignes, pour 10 334 à 11 601 ms du compteur, à 0,5 % près. Le temps d'interruption (`hal::timer::tick`) avance
-  d'un intervalle par interruption de l'horloge ; il en manque donc environ un tiers, des interruptions de l'APIC
-  perdues ou fusionnées. GetTickCount, le temps système et les attentes à échéance (Sleep, minuteries) en
-  dépendent. **À diagnostiquer** : où se perdent ces interruptions (l'hôte, ou le système qui les masque trop
-  longtemps), et si le temps d'interruption doit suivre le TSC.
+- **Le compte de ticks retardait** quand le système calcule, selon l'hôte. Pendant les mesures de `d3d9-fps`, dans
+  la plupart des runs sous TCG, GetTickCount avançait de 64 à 65 % de ce qu'avance le compteur de performance (2 730 ms
+  contre 4 191, 5 280 contre 8 173) ; dans un autre, les deux étaient d'accord à 1 % près. Avec WHPX, ils étaient
+  d'accord, sauf dans le run où l'hôte était chargé : 81 % (1 140 ms contre 1 404). C'est le compteur de performance
+  (le TSC) qui suit l'heure de l'hôte : chaque ligne de la sonde horodatée par l'hôte (une aide temporaire, jamais
+  commitée), il passe de 10,30 à 11,60 s d'hôte entre deux lignes, pour 10 334 à 11 601 ms du compteur, à 0,5 % près.
+  Le temps d'interruption (`hal::timer::tick`) avançait d'un intervalle par interruption de l'horloge : il en
+  manquait. Une trace temporaire de `tick` (jamais commitée : l'écart entre deux interruptions au TSC, le temps
+  d'interruption contre le TSC toutes les 500 interruptions) a montré où, sur un hôte Windows 11 sur batterie :
+  - **L'hôte.** QEMU demande une résolution de minuterie de 1 ms (timeBeginPeriod) ; Windows 11 l'ignore pour un
+    processus sans fenêtre (`-display none`) quand il économise l'énergie, et ses attentes finissent sur le pas de
+    15,6 ms. Une sonde de l'hôte attend 17,7 ms pour 10 ; sortie du bridage (SetProcessInformation,
+    `ProcessPowerThrottling`, `PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION`), 10,7 ms. L'APIC de QEMU sous TCG
+    n'interrompait donc que toutes les 15,6 ms, 64 fois par seconde au lieu de 100 : dans `smoke`, le temps
+    d'interruption avançait de 51 à 64 % du TSC, et 81 à 93 % des écarts duraient de 12 à 18 ms. QEMU sorti du
+    bridage par `xtask` : 96 %, les écarts de 8 à 12 ms (deux fois chacun, en alternance).
+  - **L'étalonnage.** L'APIC compte aussi la programmation du PIT, lente sous TCG : sa période dure de 10,1 à
+    10,45 ms au lieu de 10, les 4 % qui restaient.
+  - **Pas le système.** Avec la trace, pendant les mesures de `d3d9-fps`, chaque fenêtre de 500 interruptions est à
+    95-97 % du TSC (l'étalonnage), sans trou ; un seul de 590 ms, au démarrage. Le noyau ne masque pas les
+    interruptions de l'horloge assez longtemps pour en perdre.
+  - **WHPX.** Son APIC n'est pas bridé : dans `smoke`, les écarts durent de 8 à 12 ms. Le run à 81 % avait un hôte
+    chargé.
+
+  Corrigé (ADR-026, proposée) : à chaque interruption de l'horloge, le temps d'interruption prend le temps du TSC,
+  et `xtask` sort chaque QEMU du bridage (`xtask/src/timer_resolution.rs`). Le compte de ticks de chaque mesure est
+  alors à 0,4 % du compteur de performance : avec QEMU bridé (4 061 ms contre 4 075, 9 628 contre 9 624), sans
+  bridage (4 087 contre 4 086, 8 398 contre 8 404), avec WHPX (1 992 contre 1 989, 3 679 contre 3 676). La sonde
+  échoue s'il s'en écarte de plus de 5 % et 100 ms : avec l'ancienne horloge et QEMU bridé, sur StretchDIBits (2 810 ms
+  contre 4 159). `smoke` vérifie que dix périodes de l'APIC masquées à HIGH_LEVEL ne coûtent pas de temps
+  (`clock_self_test`). La période de l'APIC n'est pas corrigée ici : elle ne fait plus l'horloge (une tâche à part,
+  avec l'étalonnage du TSC).
 - **Une boucle d'attente qui lit le compteur de performance à chaque tour** divise le débit par cinq avec WHPX. La
   première échéance de `wait_frame` appelait QueryPerformanceCounter (un appel système) à chaque tour, avec GetData,
   la file de messages et Sleep(0) : la scène à 5,7 images par seconde, les trames vides à 12,8. Avec GetTickCount, lu
