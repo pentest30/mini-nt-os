@@ -21,6 +21,14 @@
 //! Le point de la source se compte depuis le coin en haut à gauche de
 //! l'image, quel que soit le sens de ses lignes.
 //!
+//! Le chemin direct : une DIB de 32 bits sans compression (ou avec les
+//! masques de BI_RGB) reste telle que l'appelant l'a donnée
+//! ([`Dib::from_bits`]), et, peinte 1:1 sur une surface qui n'est pas
+//! monochrome, chaque ligne de la destination prend une suite de ses mots
+//! (EngCopyBits : [`Bitmap::copy_bgra_row`]), sans division ni décodage par
+//! pixel. C'est la copie que fait le SwapBuffers de l'ICD Mesa à chaque
+//! trame. Les pixels sont ceux du cas général, que les tests comparent.
+//!
 //! GetDIBits (NtGdiGetDIBitsInternal, GreGetDIBitsInternal) fait l'inverse :
 //! des lignes d'un bitmap en DIB de 1 bit (noir 0, blanc 1, la table de deux
 //! couleurs), de 4 ou 8 bits (la table de la DIB section indexée de même
@@ -56,7 +64,7 @@ use abi::gdi::{BitmapInfoHeader32, BI_BITFIELDS, BI_RGB, DIB_RGB_COLORS};
 use abi::winerror::{ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_PARAMETER};
 
 use super::dc;
-use super::dib::{ColorRef, Rect};
+use super::dib::{Bitmap, ColorRef, Rect};
 
 /// La taille d'un BITMAPCOREHEADER.
 const CORE_HEADER_SIZE: u32 = 12;
@@ -162,28 +170,58 @@ impl DibFormat {
     }
 }
 
-/// Une DIB lue : ses pixels en couleurs, la ligne du haut d'abord.
+/// Une DIB lue : ses pixels, depuis la ligne du haut.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dib {
     pub width: u32,
     pub height: u32,
-    pixels: Vec<ColorRef>,
-    /// L'alpha de chaque pixel d'une DIB de 32 bits (BI_RGB, ou les masques
-    /// de BI_RGB) ; vide sinon.
-    alpha: Vec<u8>,
+    pixels: Pixels,
+}
+
+/// Les pixels d'une [`Dib`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Pixels {
+    /// En couleurs, la ligne du haut d'abord ([`Dib::decode`]), avec l'alpha
+    /// de chaque pixel d'une DIB de 32 bits (BI_RGB, ou les masques de
+    /// BI_RGB) ; `alpha` vide sinon.
+    Colors { colors: Vec<ColorRef>, alpha: Vec<u8> },
+    /// Une DIB de 32 bits ([`is_bgra`]) telle que l'appelant l'a donnée
+    /// ([`Dib::from_bits`]) : ses lignes de mots BGRA, celle du bas d'abord
+    /// si `bottom_up`.
+    Bgra { bytes: Vec<u8>, bottom_up: bool },
+}
+
+/// Une DIB de 32 bits sans compression, ou avec les masques de BI_RGB : ses
+/// mots sont bleu, vert, rouge, puis l'alpha.
+fn is_bgra(format: &DibFormat) -> bool {
+    format.bit_count == 32 && (format.masks.is_none() || format.masks == Some(super::surface::RGB_MASKS))
 }
 
 impl Dib {
-    /// Les pixels de `format` dans `bits` ; `None` si `bits` ne tient pas
-    /// ses lignes, ou qu'un index sort de sa table.
+    /// Les pixels de `format` dans `bits`, sans les lire pour une DIB de 32
+    /// bits sans compression (ou avec les masques de BI_RGB) : `bits` gardé
+    /// tel quel, que StretchDIBits copie par lignes ([`Dib::bgra_line`]) ;
+    /// les autres lus en couleurs ([`Dib::decode`]). `None` comme `decode`.
+    pub fn from_bits(format: &DibFormat, bits: Vec<u8>) -> Option<Self> {
+        if !is_bgra(format) {
+            return Self::decode(format, &bits);
+        }
+        if bits.len() < format.bits_size() {
+            return None;
+        }
+        let pixels = Pixels::Bgra { bytes: bits, bottom_up: format.bottom_up };
+        Some(Self { width: format.width, height: format.height, pixels })
+    }
+
+    /// Les pixels de `format` dans `bits`, lus en couleurs ; `None` si `bits`
+    /// ne tient pas ses lignes, ou qu'un index sort de sa table.
     pub fn decode(format: &DibFormat, bits: &[u8]) -> Option<Self> {
         let (width, height, stride) = (format.width as usize, format.height as usize, format.stride());
         if bits.len() < format.bits_size() {
             return None;
         }
         let mut pixels = Vec::with_capacity(width * height);
-        let rgb_masks = Some([0x00FF_0000, 0x0000_FF00, 0x0000_00FF]);
-        let with_alpha = format.bit_count == 32 && (format.masks.is_none() || format.masks == rgb_masks);
+        let with_alpha = is_bgra(format);
         let mut alpha = Vec::with_capacity(if with_alpha { width * height } else { 0 });
         for y in 0..height {
             let line = if format.bottom_up { height - 1 - y } else { y };
@@ -222,18 +260,56 @@ impl Dib {
                 pixels.push(color);
             }
         }
-        Some(Self { width: format.width, height: format.height, pixels, alpha })
+        let pixels = Pixels::Colors { colors: pixels, alpha };
+        Some(Self { width: format.width, height: format.height, pixels })
     }
 
-    /// L'alpha du pixel en (`x`, `y`) ; 0 sans alpha.
+    /// Les 4 octets (BGRA) du pixel en (`x`, `y`) d'une DIB gardée telle
+    /// quelle ; `None` hors d'elle, ou pour une DIB lue en couleurs.
+    fn bgra(&self, x: u32, y: u32) -> Option<&[u8]> {
+        if x >= self.width {
+            return None;
+        }
+        let at = 4 * x as usize;
+        self.bgra_line(y).map(|line| &line[at..at + 4])
+    }
+
+    /// Les octets de la ligne `y` (depuis le haut) d'une DIB gardée telle
+    /// quelle ([`Dib::from_bits`]) : `width` mots BGRA ; `None` hors d'elle,
+    /// ou pour une DIB lue en couleurs.
+    pub fn bgra_line(&self, y: u32) -> Option<&[u8]> {
+        let Pixels::Bgra { bytes, bottom_up } = &self.pixels else { return None };
+        if y >= self.height {
+            return None;
+        }
+        let line = if *bottom_up { self.height - 1 - y } else { y };
+        let stride = 4 * self.width as usize;
+        Some(&bytes[line as usize * stride..][..stride])
+    }
+
+    /// L'alpha du pixel en (`x`, `y`) ; 0 sans alpha, ou hors de la DIB.
     pub fn alpha(&self, x: u32, y: u32) -> u8 {
-        let at = y as usize * self.width as usize + x as usize;
-        self.alpha.get(at).copied().unwrap_or(0)
+        if x >= self.width || y >= self.height {
+            return 0;
+        }
+        match &self.pixels {
+            Pixels::Colors { alpha, .. } => {
+                let at = y as usize * self.width as usize + x as usize;
+                alpha.get(at).copied().unwrap_or(0)
+            }
+            Pixels::Bgra { .. } => self.bgra(x, y).map_or(0, |bytes| bytes[3]),
+        }
     }
 
     /// Le pixel en (`x`, `y`), depuis le coin en haut à gauche.
     pub fn pixel(&self, x: u32, y: u32) -> Option<ColorRef> {
-        (x < self.width && y < self.height).then(|| self.pixels[y as usize * self.width as usize + x as usize])
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        match &self.pixels {
+            Pixels::Colors { colors, .. } => Some(colors[y as usize * self.width as usize + x as usize]),
+            Pixels::Bgra { .. } => self.bgra(x, y).map(|bytes| ColorRef::rgb(bytes[2], bytes[1], bytes[0])),
+        }
     }
 }
 
@@ -302,24 +378,95 @@ pub fn stretch_dibits(
     let top = y.saturating_add(oy);
     let rect = Rect::new(left, top, left.saturating_add(width), top.saturating_add(height));
     let clip: Vec<Rect> = state.rao().rects().iter().map(|visible| visible.intersect(&rect)).collect();
-    state.draw(|surface| {
-        let layout = surface.layout();
-        for part in clip.iter().filter(|part| !part.is_empty()) {
-            let part = part.intersect(&surface.bounds());
-            for py in part.top..part.bottom {
-                let sy = source_of(py - top, height, y_src, height_src);
-                for px in part.left..part.right {
-                    let sx = source_of(px - left, width, x_src, width_src);
-                    let (Ok(sx), Ok(sy)) = (u32::try_from(sx), u32::try_from(sy)) else { continue };
-                    let Some(color) = dib.pixel(sx, sy) else { continue };
-                    let color = if monochrome { to_monochrome(color) } else { color };
-                    let alpha = if keep_alpha { u32::from(dib.alpha(sx, sy)) << 24 } else { 0 };
-                    surface.set_pixel(px as u32, py as u32, layout.pixel(color) | alpha);
-                }
+    let placement = Placement {
+        dst: (left, top, width, height),
+        src: (x_src, y_src, width_src, height_src),
+        monochrome,
+        keep_alpha,
+    };
+    state.draw(|surface| paint(surface, &clip, &placement, dib));
+    Ok(height_src)
+}
+
+/// Où et comment StretchDIBits peint une DIB : le rectangle de la
+/// destination (son coin sur la surface, puis sa largeur et sa hauteur),
+/// celui de la source (depuis le coin en haut à gauche de la DIB), et la
+/// surface : monochrome (chaque couleur en noir ou blanc), ou de 32 bits
+/// (l'alpha de la DIB gardé).
+#[derive(Clone, Copy, Debug)]
+struct Placement {
+    dst: (i32, i32, i32, i32),
+    src: (i32, i32, i32, i32),
+    monochrome: bool,
+    keep_alpha: bool,
+}
+
+/// `dib` peinte sur `surface` selon `placement`, dans les rectangles de
+/// `clip` (coupés à la destination) : par lignes copiées quand
+/// [`paint_direct`] le peut, pixel par pixel sinon ([`paint_stretched`]).
+fn paint(surface: &mut Bitmap<'_>, clip: &[Rect], placement: &Placement, dib: &Dib) {
+    if !paint_direct(surface, clip, placement, dib) {
+        paint_stretched(surface, clip, placement, dib);
+    }
+}
+
+/// Le cas général : chaque pixel de la destination prend celui de la source
+/// qui lui répond ([`source_of`]) ; rien là où il sort de la DIB.
+fn paint_stretched(surface: &mut Bitmap<'_>, clip: &[Rect], placement: &Placement, dib: &Dib) {
+    let (left, top, width, height) = placement.dst;
+    let (x_src, y_src, width_src, height_src) = placement.src;
+    let layout = surface.layout();
+    for part in clip.iter().filter(|part| !part.is_empty()) {
+        let part = part.intersect(&surface.bounds());
+        for py in part.top..part.bottom {
+            let sy = source_of(py - top, height, y_src, height_src);
+            for px in part.left..part.right {
+                let sx = source_of(px - left, width, x_src, width_src);
+                let (Ok(sx), Ok(sy)) = (u32::try_from(sx), u32::try_from(sy)) else { continue };
+                let Some(color) = dib.pixel(sx, sy) else { continue };
+                let color = if placement.monochrome { to_monochrome(color) } else { color };
+                let alpha = if placement.keep_alpha { u32::from(dib.alpha(sx, sy)) << 24 } else { 0 };
+                surface.set_pixel(px as u32, py as u32, layout.pixel(color) | alpha);
             }
         }
-    });
-    Ok(height_src)
+    }
+}
+
+/// Le chemin direct, celui du SwapBuffers de l'ICD à chaque trame : une DIB
+/// gardée telle quelle ([`Dib::from_bits`] : 32 bits, BI_RGB), 1:1, sur une
+/// surface qui n'est pas monochrome. Chaque ligne de la destination prend
+/// une suite de mots de la ligne de la source ([`Bitmap::copy_bgra_row`]) :
+/// les pixels de [`paint_stretched`], sans division ni décodage par pixel.
+/// Faux, sans rien peindre, hors de ce cas.
+fn paint_direct(surface: &mut Bitmap<'_>, clip: &[Rect], placement: &Placement, dib: &Dib) -> bool {
+    let (left, top, width, height) = placement.dst;
+    let (x_src, y_src, width_src, height_src) = placement.src;
+    if placement.monochrome || width != width_src || height != height_src || !matches!(dib.pixels, Pixels::Bgra { .. })
+    {
+        return false;
+    }
+    // With the same extents, `source_of` is a shift: the destination's
+    // column `px` takes the source's column `px + dx`, its line `py` the
+    // source's line `py + dy` (in 64 bits: no sum wraps).
+    let dx = i64::from(x_src) - i64::from(left);
+    let dy = i64::from(y_src) - i64::from(top);
+    for part in clip.iter().filter(|part| !part.is_empty()) {
+        let part = part.intersect(&surface.bounds());
+        // The columns whose source is in the DIB.
+        let first = i64::from(part.left).max(-dx);
+        let end = i64::from(part.right).min(i64::from(dib.width) - dx);
+        if first >= end {
+            continue;
+        }
+        let from = 4 * (first + dx) as usize;
+        let to = 4 * (end + dx) as usize;
+        for py in part.top..part.bottom {
+            let Ok(sy) = u32::try_from(i64::from(py) + dy) else { continue };
+            let Some(line) = dib.bgra_line(sy) else { continue };
+            surface.copy_bgra_row((first as u32, py as u32), &line[from..to], placement.keep_alpha);
+        }
+    }
+    true
 }
 
 /// CBM_INIT : CreateDIBitmap initialise le bitmap des lignes données.
@@ -674,6 +821,7 @@ fn read_u16(bytes: &[u8], at: usize) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::dib::PixelLayout;
     use super::*;
 
     /// Un BITMAPINFOHEADER de `width` × `height`, `bit_count` bits, suivi de
@@ -886,6 +1034,156 @@ mod tests {
         assert_eq!(dib.pixel(0, 0), Some(ColorRef::rgb(3, 2, 1)));
         let format = DibFormat::parse(&info(1, 1, 24, &[]), DIB_RGB_COLORS).expect("valid");
         assert_eq!(Dib::decode(&format, &[1, 2, 3, 0]).map(|dib| dib.alpha(0, 0)), Some(0), "24 bits: no alpha");
+    }
+
+    /// Une DIB de 32 bits de `width` × |`height`| pixels, tous différents,
+    /// leur alpha compris (descendante si `height` est négative), avec les
+    /// masques de BI_RGB si `bitfields`.
+    fn bgra_dib(width: i32, height: i32, bitfields: bool) -> (DibFormat, Vec<u8>) {
+        let mut header = info(width, height, 32, &[]);
+        if bitfields {
+            header[16..20].copy_from_slice(&BI_BITFIELDS.to_le_bytes());
+            for mask in super::super::surface::RGB_MASKS {
+                header.extend_from_slice(&mask.to_le_bytes());
+            }
+        }
+        let format = DibFormat::parse(&header, DIB_RGB_COLORS).expect("valid");
+        let bits = (0..format.bits_size()).map(|at| (at * 37 + 11) as u8).collect();
+        (format, bits)
+    }
+
+    #[test]
+    fn a_dib_of_32_bits_kept_as_given_reads_as_decoded() {
+        for (height, bitfields) in [(-5, false), (5, false), (5, true)] {
+            let (format, bits) = bgra_dib(7, height, bitfields);
+            let decoded = Dib::decode(&format, &bits).expect("enough bits");
+            let kept = Dib::from_bits(&format, bits.clone()).expect("enough bits");
+            assert!(kept.bgra_line(0).is_some() && decoded.bgra_line(0).is_none());
+            for y in 0..6 {
+                for x in 0..8 {
+                    assert_eq!(kept.pixel(x, y), decoded.pixel(x, y), "({x}, {y}) of a DIB of height {height}");
+                    assert_eq!(kept.alpha(x, y), decoded.alpha(x, y), "the alpha of ({x}, {y})");
+                }
+            }
+            assert_eq!(Dib::from_bits(&format, bits[..bits.len() - 1].to_vec()), None, "a byte short");
+        }
+        // Another depth is read in colours.
+        let format = DibFormat::parse(&info(1, 1, 24, &[]), DIB_RGB_COLORS).expect("valid");
+        let dib = Dib::from_bits(&format, alloc::vec![0x30, 0x20, 0x10, 0]).expect("one line");
+        assert_eq!((dib.pixel(0, 0), dib.bgra_line(0)), (Some(ColorRef::rgb(0x10, 0x20, 0x30)), None));
+    }
+
+    /// `dib` (kept as given) and its decoded copy painted by each path on a
+    /// surface of `size` pixels (`stride` a line) filled with a pattern;
+    /// gives what each left, the stretched path's first.
+    fn paint_both(
+        (size, stride, layout, bottom_up): ((u32, u32), u32, PixelLayout, bool),
+        clip: &[Rect],
+        placement: &Placement,
+        (format, bits): &(DibFormat, Vec<u8>),
+    ) -> (Vec<u32>, Vec<u32>) {
+        let decoded = Dib::decode(format, bits).expect("enough bits");
+        let kept = Dib::from_bits(format, bits.clone()).expect("enough bits");
+        let length = (stride * size.1) as usize;
+        let pattern: Vec<u32> = (0..length as u32).map(|at| 0x5A00_0000 | at).collect();
+        let mut stretched = pattern.clone();
+        let mut direct = pattern;
+        let surface = |pixels| {
+            let bitmap = Bitmap::new(pixels, size.0, size.1, stride, layout).expect("a surface");
+            if bottom_up {
+                bitmap.bottom_up()
+            } else {
+                bitmap
+            }
+        };
+        paint_stretched(&mut surface(&mut stretched), clip, placement, &decoded);
+        assert!(paint_direct(&mut surface(&mut direct), clip, placement, &kept), "the direct path: {placement:?}");
+        (stretched, direct)
+    }
+
+    #[test]
+    fn the_direct_path_paints_the_pixels_of_the_stretched_one() {
+        // A DIB of 7 x 5 on a surface of 12 x 9 (13 pixels a line).
+        let full = |left: i32, top: i32| [Rect::new(left, top, left + 7, top + 5)];
+        // The destination's corner, the source's, and the parts of the region.
+        type Case<'a> = ((i32, i32), (i32, i32), &'a [Rect]);
+        let cases: [Case<'_>; 6] = [
+            // All of it, inside the surface.
+            ((3, 2), (0, 0), &full(3, 2)),
+            // Two parts of the region, one past the surface's right edge.
+            ((6, 1), (0, 0), &[Rect::new(6, 1, 13, 3), Rect::new(8, 4, 13, 6)]),
+            // Past the top left corner of the surface.
+            ((-2, -3), (0, 0), &full(-2, -3)),
+            // A source window past the DIB's right and bottom edges.
+            ((1, 1), (2, 3), &full(1, 1)),
+            // Before its left and top edges.
+            ((4, 3), (-3, -2), &full(4, 3)),
+            // Past the surface's bottom edge, a part off it entirely.
+            ((2, 6), (1, 0), &[Rect::new(2, 6, 9, 11), Rect::new(-9, -9, -2, -4)]),
+        ];
+        let mut painted = 0;
+        for (height, bitfields) in [(-5, false), (5, false), (-5, true)] {
+            let dib = bgra_dib(7, height, bitfields);
+            for ((left, top), (x_src, y_src), clip) in cases {
+                for keep_alpha in [false, true] {
+                    for layout in [PixelLayout::Bgrx, PixelLayout::Rgbx] {
+                        for bottom_up in [false, true] {
+                            let placement = Placement {
+                                dst: (left, top, 7, 5),
+                                src: (x_src, y_src, 7, 5),
+                                monochrome: false,
+                                keep_alpha,
+                            };
+                            let (stretched, direct) =
+                                paint_both(((12, 9), 13, layout, bottom_up), clip, &placement, &dib);
+                            assert_eq!(direct, stretched, "{placement:?}, {layout:?}, bottom-up surface {bottom_up}");
+                            painted += stretched.iter().filter(|&&pixel| pixel >> 24 != 0x5A).count();
+                        }
+                    }
+                }
+            }
+        }
+        assert!(painted > 1000, "the cases paint something: {painted} pixels");
+    }
+
+    #[test]
+    fn the_direct_path_copies_words() {
+        // Two pixels, top-down: B G R A each.
+        let header = info(2, -1, 32, &[]);
+        let format = DibFormat::parse(&header, DIB_RGB_COLORS).expect("valid");
+        let dib = (format, alloc::vec![1, 2, 3, 0x80, 4, 5, 6, 0xFF]);
+        let placement = Placement { dst: (0, 0, 2, 1), src: (0, 0, 2, 1), monochrome: false, keep_alpha: true };
+        let all = [Rect::new(0, 0, 2, 1)];
+        let (_, direct) = paint_both(((2, 1), 2, PixelLayout::Bgrx, false), &all, &placement, &dib);
+        assert_eq!(direct, [0x8003_0201, 0xFF06_0504], "the words as they are");
+        let placement = Placement { keep_alpha: false, ..placement };
+        let (_, direct) = paint_both(((2, 1), 2, PixelLayout::Bgrx, false), &all, &placement, &dib);
+        assert_eq!(direct, [0x0003_0201, 0x0006_0504], "no alpha but on a surface of 32 bits");
+        let (_, direct) = paint_both(((2, 1), 2, PixelLayout::Rgbx, false), &all, &placement, &dib);
+        assert_eq!(direct, [0x0001_0203, 0x0004_0506], "red first");
+    }
+
+    #[test]
+    fn the_direct_path_declines_what_it_does_not_copy() {
+        let (format, bits) = bgra_dib(4, -4, false);
+        let kept = Dib::from_bits(&format, bits.clone()).expect("enough bits");
+        let decoded = Dib::decode(&format, &bits).expect("enough bits");
+        let one_to_one = Placement { dst: (0, 0, 4, 4), src: (0, 0, 4, 4), monochrome: false, keep_alpha: false };
+        let all = [Rect::new(0, 0, 4, 4)];
+        let mut pixels = alloc::vec![0u32; 16];
+        let mut surface = Bitmap::new(&mut pixels, 4, 4, 4, PixelLayout::Bgrx).expect("a surface");
+        let wider = Placement { dst: (0, 0, 8, 4), ..one_to_one };
+        let monochrome = Placement { monochrome: true, ..one_to_one };
+        assert!(!paint_direct(&mut surface, &all, &wider, &kept), "stretched");
+        assert!(!paint_direct(&mut surface, &all, &monochrome, &kept), "on a monochrome bitmap");
+        assert!(!paint_direct(&mut surface, &all, &one_to_one, &decoded), "a DIB read in colours");
+        assert_eq!(pixels, [0; 16], "nothing painted");
+        // Monochrome, through `paint`: black or white, as before.
+        let mut pixels = alloc::vec![0u32; 16];
+        let mut surface = Bitmap::new(&mut pixels, 4, 4, 4, PixelLayout::Bgrx).expect("a surface");
+        paint(&mut surface, &all, &monochrome, &kept);
+        assert!(pixels.iter().all(|&pixel| pixel == 0 || pixel == 0x00FF_FFFF), "black or white: {pixels:x?}");
+        assert!(pixels.contains(&0) && pixels.contains(&0x00FF_FFFF), "both");
     }
 
     #[test]

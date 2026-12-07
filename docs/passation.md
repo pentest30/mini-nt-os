@@ -1,5 +1,37 @@
 # Notes de passation
 
+- **Le StretchDIBits direct** (`claude/stretch-dibits-direct`, M8, « Optimisation du moteur DIB et de
+  `StretchDIBits` » ; [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-chemin-direct-de-stretchdibits)).
+  - **Avant.** Le SwapBuffers de l'ICD peint chaque trame par StretchDIBits (32 bits, BI_RGB, descendante, 1:1,
+    SRCCOPY). win32k décodait toute la DIB en couleurs, puis faisait pour chaque pixel une division, deux lectures et
+    une écriture bornées.
+  - **Ce qui change.**
+    - Une DIB de 32 bits sans compression (ou avec les masques de BI_RGB) reste telle que le processus l'a donnée
+      (`Dib::from_bits`, appelé par `sys::gdi::nt_gdi_stretch_dibits_internal`).
+    - Peinte 1:1 sur une surface qui n'est pas monochrome, chaque ligne de la destination prend une suite de ses mots
+      (`gdi::dibits::paint_direct`, `Bitmap::copy_bgra_row`) ; le reste passe par le cas général (`paint_stretched`).
+    - `Dib::alpha` rend 0 hors de la DIB (une DIB décodée rendait l'alpha de la ligne suivante).
+  - **Mesuré**, par paires avant → après (le tableau est dans `compat/m8-direct3d.md`) : StretchDIBits 800×600 de
+    6,9–12,6 à 2,7–4,0 ms avec WHPX, 1,5 à 4 fois plus vite sous TCG (77 à 50 ms sur un hôte calme) ; les trames
+    vides plus rapides dans chaque paire. La scène ne change pas de façon visible : sa dispersion d'un run à l'autre
+    (15 à 58 images par seconde avec WHPX, pour les deux noyaux) couvre les millisecondes gagnées.
+    - Sous TCG, le chemin direct coûte encore 44 à 50 ms (3 avec WHPX) : ses copies de mémoire, pas encore mesurées à
+      part.
+  - **Vérifié.**
+    - Tests hôte : les deux chemins peignent les mêmes pixels (DIB montante, descendante, masques de BI_RGB ;
+      découpée, à cheval sur les bords de la surface et de la DIB ; alpha gardé ou non ; Bgrx, Rgbx, surface
+      montante) ; douze mutations du chemin direct sont prises chacune.
+    - `d3d9-fps` sous TCG et WHPX (seize runs, huit de chaque noyau, tous passés), `d3d9-triangle` AMD et Intel.
+  - **Pas encore** :
+    - ce que coûte chaque part du StretchDIBits direct (le tampon mis à zéro, la copie du processus, l'écriture
+      dans la mémoire vidéo) ;
+    - le cas étiré, et les autres profondeurs, restent pixel par pixel ;
+    - une mesure de la scène qui ne dépende pas de la charge de l'hôte.
+  - **Suite** : mesurer ce que Present coûte au-delà de StretchDIBits, ou ce que coûtent les copies du chemin
+    direct sous TCG.
+
+- **L'horloge suit le TSC** (`claude/tick-count-tsc`, M8, ADR-026 proposée,
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
 - **L'horloge suit le TSC** (PR 227 fusionnée ; les mesures sous VirtualBox : `claude/clock-virtualbox` ; M8,
   ADR-026 proposée, [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
   - **Pourquoi le compte de ticks retardait** (une trace temporaire de `hal::timer::tick`, jamais commitée) :
@@ -69,11 +101,10 @@
     - une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour divise le débit par cinq avec WHPX
       (5,7 images par seconde contre 26,7 avec GetTickCount) ; les jeux attendent souvent ainsi.
   - **Pas encore** :
-    - le StretchDIBits direct de win32k (1:1, 32 bits : des lignes copiées, sans décodage ni division par pixel) ;
     - mesurer ce que Present coûte au-delà de StretchDIBits ;
     - une scène de jeu (textures, shaders) ;
     - préciser l'accélérateur du critère (le mainteneur).
-  - **Suite** : le chemin direct de StretchDIBits, ou le diagnostic du compte de ticks.
+  - **Suite** : faits, le StretchDIBits direct et le compte de ticks (les entrées ci-dessus).
 
 - **WH_CALLWNDPROC et WH_CALLWNDPROCRET : le premier plan de DirectInput** (`claude/callwndproc`, M8, empilée sur
   `claude/ll-hooks-review`, PR 214 ; [`compat/m8-directinput.md`](compat/m8-directinput.md#le-premier-plan-wh_callwndproc)).
