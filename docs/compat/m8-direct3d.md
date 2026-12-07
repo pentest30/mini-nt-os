@@ -293,6 +293,13 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
   contre 4 159). `smoke` vérifie que dix périodes de l'APIC masquées à HIGH_LEVEL ne coûtent pas de temps
   (`clock_self_test`). La période de l'APIC n'est pas corrigée ici : elle ne fait plus l'horloge (une tâche à part,
   avec l'étalonnage du TSC).
+
+  Sous VirtualBox 7.2 (une image de `cargo xtask image --app 7zip` avec `heartbeat`, chaque battement daté par
+  l'hôte à son arrivée dans le journal série), le système va jusqu'au bureau d'`explorer`, et le temps de l'invité
+  avance de 98,4 % du temps de l'hôte au premier démarrage, 96,8 % au second, régulier à 0,1 % près sur chaque minute :
+  exactement l'erreur d'étalonnage du TSC de chacun (2,6556 et 2,6968 GHz pour 2,6112). Avec l'ancienne horloge,
+  97,6 et 99,1 % (TSC étalonné à +1,1 et +0,4 %) : VirtualBox perd peu d'interruptions, mais son étalonnage est le
+  plus mauvais des trois (sans doute les sorties vers l'hôte à chaque accès aux ports du PIT ; pas mesuré).
 - **Une boucle d'attente qui lit le compteur de performance à chaque tour** divise le débit par cinq avec WHPX. La
   première échéance de `wait_frame` appelait QueryPerformanceCounter (un appel système) à chaque tour, avec GetData,
   la file de messages et Sleep(0) : la scène à 5,7 images par seconde, les trames vides à 12,8. Avec GetTickCount, lu
