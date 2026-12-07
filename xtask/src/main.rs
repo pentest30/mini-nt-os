@@ -39,6 +39,8 @@ mod scenario;
 mod screen;
 mod sha256;
 mod tar;
+#[cfg(windows)]
+mod timer_resolution;
 mod userland;
 mod zip;
 
@@ -351,13 +353,18 @@ fn run_machine(machine: &Machine, options: &qemu::Options, headless: bool, gdb: 
     if gdb {
         println!("xtask: QEMU waits for gdb: target remote :1234");
     }
-    let status = machine
+    let mut child = machine
         .command(options)?
         .args(["-serial", "stdio"])
         .args(if headless { &["-display", "none"][..] } else { &[] })
         .args(if gdb { &["-s", "-S"][..] } else { &[] })
-        .status()
+        .spawn()
         .map_err(|e| format!("cannot start QEMU: {e}"))?;
+    #[cfg(windows)]
+    if let Err(why) = timer_resolution::keep(&child) {
+        eprintln!("xtask: QEMU's clocks may tick every 15.6 ms: {why}");
+    }
+    let status = child.wait().map_err(|e| format!("QEMU: {e}"))?;
     if status.success() {
         Ok(())
     } else {
