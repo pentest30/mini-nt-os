@@ -670,7 +670,13 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   lecture et une écriture de son secteur (`FatVolume::patch_entry`, `record_change` : premier cluster, taille et
   dates d'une écriture en une fois ; le nœud rendu sans relire) : une petite écriture fait cinq transferts ATA au
   lieu de dix. Dev-C++, dont le `kernel32` réécrit les INI clé par clé, vivait encore 15 s après WM_CLOSE sur un
-  hôte chargé (`app-devcpp` échouait sur AMD ; `int 2Eh` n'y coûte que 0,43 µs de plus par appel).
+  hôte chargé (`app-devcpp` échouait sur AMD ; `int 2Eh` n'y coûte que 0,43 µs de plus par appel). Io garde
+  ensuite en mémoire l'entrée d'un fichier qu'une écriture laisse dans ses clusters, comme le FCB de vfatfs
+  (`FatVolume::hold_change` : vue par `read_entry` et `read_cluster`, écrite au prochain changement de ses
+  clusters, à la dernière fermeture, au vidage et par l'écrivain paresseux), et ne lit plus les clusters qu'une
+  écriture ajoute : une ligne d'un INI fait deux transferts au lieu de cinq, une réécriture coûte deux à trois fois
+  moins. La fin de Dev-C++ prend alors 11 s environ sur l'hôte au repos, où `app-devcpp` passe sur AMD ; sur un
+  hôte 1,4 fois plus lent, il échoue encore, sur AMD et Intel (9 transferts ATA par écriture à sa fin).
   à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`).
   `minoinit` enregistre `ole32` d'abord, comme EarlyRegisterDlls de `syssetup.inf` (le proxy et le stub
   d'IDataObject : sans eux, OleSetClipboard rendait E_NOINTERFACE après avoir vidé le presse-papiers, et le Ctrl+C de
