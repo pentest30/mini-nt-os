@@ -301,6 +301,9 @@ appel, le reste en images par seconde, avant → après :
 - **Ce qui reste** du StretchDIBits direct n'est pas mesuré à part : environ 3 ms avec WHPX, mais encore 44 à 50 ms
   sous TCG sur un hôte calme (la paire 4). Il reste le tampon du noyau mis à zéro, la DIB copiée du processus, puis
   ses lignes écrites dans la mémoire vidéo (1,9 Mo chaque fois), et le curseur retiré puis remis.
+- **Avec l'horloge du TSC** (la PR 227, fusionnée ensuite : `xtask` sort QEMU du bridage des minuteries), un run de
+  chaque : StretchDIBits à 26,5 ms sous TCG et 3,4 avec WHPX, la scène à 0,74 et 38,8 images par seconde, le compte
+  de ticks d'accord avec le compteur de performance.
 
 ## Vu en chemin
 
