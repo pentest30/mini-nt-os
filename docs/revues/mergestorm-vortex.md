@@ -506,6 +506,6 @@ a posté aucune. La correction va dans la PR 229, qui ajoute les mesures sous Vi
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
-| `CLAUDE.md:707` | « 51 à 65 % du TSC » : l'ADR-026 et la passation disent 51 à 64 % pour `smoke` ; 65 % est le compte de ticks de `d3d9-fps`. Le commentaire de `hal::timer` dit 51 à 68 %, qu'il faut accorder aussi. | Fondé | Les runs de `smoke` avec la trace temporaire ont donné 52, 56, 51 et 64 % du TSC ; GetTickCount avançait de 64 à 65 % du compteur de performance dans `d3d9-fps`. Aucune mesure ne donne 68 %. | `CLAUDE.md` et l'en-tête de `kernel/hal/src/timer.rs` disent 51 à 64 % du TSC dans `smoke` (PR 229). Pas de test : ce sont des chiffres de documentation. |
+| `CLAUDE.md:707` | « 51 à 65 % du TSC » : l'ADR-026 et la passation disent 51 à 64 % pour `smoke` ; 65 % est le compte de ticks de `d3d9-fps`. Le commentaire de `hal::timer` dit 51 à 68 %, qu'il faut accorder aussi. | Fondé | Les runs de `smoke` avec la trace temporaire ont donné 52, 56, 51 et 64 % du TSC. Dans `d3d9-fps`, GetTickCount avançait de 64 à 65 % du compteur de performance, et de 68 % avec l'ancienne horloge dans le run de mutation (2 810 ms contre 4 159). `CLAUDE.md` et `hal::timer` mêlaient les deux mesures sans le dire. | `CLAUDE.md` et l'en-tête de `kernel/hal/src/timer.rs` disent 51 à 64 % du TSC dans `smoke` (PR 229). Pas de test : ce sont des chiffres de documentation. |
 
 Aucun défaut manqué vérifié.
