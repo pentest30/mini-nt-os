@@ -185,6 +185,35 @@ impl<'a> Bitmap<'a> {
         }
     }
 
+    /// Une ligne d'une DIB de 32 bits sans compression (EngCopyBits, une
+    /// traduction triviale) : les pixels de `bgra`, 4 octets chacun (bleu,
+    /// vert, rouge, alpha), posés de (`x`, `y`) vers la droite, coupés au
+    /// bord de la surface. Chacun prend le pixel de sa couleur
+    /// ([`PixelLayout::pixel`]), avec son alpha dans l'octet haut si
+    /// `keep_alpha` (une surface de 32 bits), à zéro sinon.
+    pub fn copy_bgra_row(&mut self, (x, y): (u32, u32), bgra: &[u8], keep_alpha: bool) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let count = (bgra.len() / 4).min((self.width - x) as usize);
+        let at = self.row(y) + x as usize;
+        let row = &mut self.pixels[at..at + count];
+        let keep = if keep_alpha { u32::MAX } else { 0x00FF_FFFF };
+        match self.layout {
+            // A word of the DIB is already the pixel of its colour.
+            PixelLayout::Bgrx => {
+                for (pixel, bytes) in row.iter_mut().zip(bgra.chunks_exact(4)) {
+                    *pixel = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) & keep;
+                }
+            }
+            PixelLayout::Rgbx => {
+                for (pixel, bytes) in row.iter_mut().zip(bgra.chunks_exact(4)) {
+                    *pixel = u32::from_le_bytes([bytes[2], bytes[1], bytes[0], bytes[3]]) & keep;
+                }
+            }
+        }
+    }
+
     /// PatBlt avec un pinceau plein (PATCOPY) : `rect`, coupé aux bords de
     /// la surface, prend la couleur `color`.
     pub fn fill_rect(&mut self, rect: Rect, color: ColorRef) {
