@@ -6,8 +6,8 @@
     - Sonde `tests/native/d3d2.c` (`D3D2.EXE`), scénario `d3d9-fps` (`requires = icd`). Quatre mesures par le
       compteur de performance : StretchDIBits de 800×600 seul, des trames vides, la scène (un quad et 2 400 triangles
       en damier) sans Present, puis avec. Chaque mesure dure 8 s (4 pour StretchDIBits), chaque trame est attendue
-      par une requête d'événement, 120 s au plus ; quatre cases du damier sont vérifiées dans la capture ; aucun
-      plancher.
+      par une requête d'événement, 120 s du compte de ticks au plus ; quatre cases du damier sont vérifiées dans la
+      capture ; aucun plancher.
     - `cargo xtask run|test --accel ACCEL` (ou `QEMU_ACCEL`) : `-accel` pour QEMU (`whpx`, `kvm`). Sans lui, TCG,
       comme avant.
   - **Mesuré** (Core i7-1355U, QEMU 11.1, Mino monoprocesseur), en images par seconde :

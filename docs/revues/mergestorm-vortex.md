@@ -57,10 +57,10 @@ recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois table
 
 Ce qui ressort :
 
-- **Ce qui a servi.** La moitié des remarques sont fondées, et 14 ont donné un correctif. Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (63 sur 115). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 16 sur 52. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 115. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR

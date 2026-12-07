@@ -211,8 +211,9 @@ Mesuré le 2026-12-06 pour le second critère du M8 (20 images par seconde en 80
 `tests/native/d3d2.c` (`D3D2.EXE`, commande initiale à la place de `winlogon`) ouvre une fenêtre dont la zone cliente
 fait 800×600 (AdjustWindowRectEx) et un device fenêtré de cette taille (D24S8, PRESENTATION_INTERVAL_IMMEDIATE,
 sommets traités en logiciel). Elle prend quatre mesures, chacune une trame d'échauffement puis des trames jusqu'à 8 s
-(4 s pour StretchDIBits ; 3 au moins, 120 au plus), chaque trame attendue par une requête d'événement, 120 s au plus
-(au-delà, la sonde échoue) :
+(4 s pour StretchDIBits ; 3 au moins, 120 au plus), chaque trame attendue par une requête d'événement, 120 s du
+compte de ticks au plus (au-delà, la sonde échoue ; davantage en temps réel quand le compte de ticks retarde, voir
+« Vu en chemin ») :
 
 - **StretchDIBits** d'une DIB de 800×600 à 32 bits sur la fenêtre, 1:1 : la copie que fait le SwapBuffers de l'ICD,
   win32k seul ;
@@ -266,8 +267,9 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
   contre 4 191, 5 280 contre 8 173) ; dans le dernier, les deux sont d'accord à 1 % près (4 030 contre 4 073). Avec
   WHPX, ils sont d'accord, sauf dans le run où l'hôte était chargé : 81 % (1 140 ms contre 1 404, 3 650 contre
   4 499). C'est le compteur de performance (le TSC) qui suit l'heure de l'hôte : chaque ligne de la
-  sonde horodatée par l'hôte (une aide temporaire, jamais commitée), il passe de 10,30 à 11,60 s d'hôte entre deux
-  lignes, pour 10 334 à 11 601 ms du compteur, à 0,5 % près. Le temps d'interruption (`hal::timer::tick`) avance
+  sonde horodatée par l'hôte (une aide temporaire, jamais commitée, qui relit le journal tous les dixièmes de
+  seconde), trois intervalles entre deux lignes durent 10,30, 11,60 et 11,29 s d'hôte, et 10 334, 11 601 et
+  11 340 ms du compteur : chacun à 0,5 % près. Le temps d'interruption (`hal::timer::tick`) avance
   d'un intervalle par interruption de l'horloge ; il en manque donc environ un tiers, des interruptions de l'APIC
   perdues ou fusionnées. GetTickCount, le temps système et les attentes à échéance (Sleep, minuteries) en
   dépendent. **À diagnostiquer** : où se perdent ces interruptions (l'hôte, ou le système qui les masque trop
