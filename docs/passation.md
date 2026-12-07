@@ -1,7 +1,7 @@
 # Notes de passation
 
-- **L'horloge suit le TSC** (`claude/tick-count-tsc`, M8, ADR-026 proposée,
-  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
+- **L'horloge suit le TSC** (PR 227 fusionnée ; les mesures sous VirtualBox : `claude/clock-virtualbox` ; M8,
+  ADR-026 proposée, [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
   - **Pourquoi le compte de ticks retardait** (une trace temporaire de `hal::timer::tick`, jamais commitée) :
     - l'hôte : Windows 11 ignore le timeBeginPeriod de QEMU sans fenêtre quand il économise l'énergie (vu sur
       batterie) ; l'APIC de QEMU sous TCG n'interrompt que toutes les 15,6 ms. Le temps d'interruption, qui comptait
