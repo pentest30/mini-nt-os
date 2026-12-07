@@ -25,12 +25,15 @@
     - `d3d9-fps` : le compte de ticks de chaque mesure à 0,4 % du compteur de performance, sous TCG avec QEMU bridé ou
       non et avec WHPX ; la sonde échoue au-delà de 5 % et 100 ms, ce qu'elle fait avec l'ancienne horloge et QEMU
       bridé (2 810 ms contre 4 159).
+    - VirtualBox 7.2 : une image de `cargo xtask image --app 7zip` va jusqu'au bureau d'`explorer` ; le temps de
+      l'invité avance de 98,4 puis 96,8 % de l'hôte, ce que prédit l'erreur d'étalonnage du TSC de chaque démarrage.
+      L'ancienne horloge y perdait peu d'interruptions (97,6 et 99,1 %).
   - **Pas encore** :
     - l'étalonnage : la période de l'APIC (1 à 4,5 % de trop sous TCG ; dater ensemble les lectures de l'APIC et du
       TSC la corrige à 0,4 % près sous TCG, mais avec WHPX, où chaque lecture de l'APIC sort vers l'hôte, l'écart
-      restait de 1,2 %) et le TSC (0,2 à 0,6 % d'erreur, une fois 2 % avec WHPX : c'est maintenant la dérive de
-      l'horloge) ; une fenêtre plus longue que 10 ms ;
-    - VirtualBox ;
+      restait de 1,2 %) et le TSC (0,2 à 0,6 % d'erreur sous QEMU, une fois 2 % avec WHPX, de 0,4 à 3,3 % sous
+      VirtualBox : c'est maintenant la dérive de l'horloge) ; une fenêtre plus longue que 10 ms, ou la fréquence que
+      donne l'hyperviseur ;
     - le bridage d'énergie de QEMU sur batterie au-delà des minuteries (EcoQoS : la vitesse d'exécution), pas mesuré.
 
 - **Le débit de Direct3D 9 à 800×600** (`claude/d3d9-fps`, M8,
