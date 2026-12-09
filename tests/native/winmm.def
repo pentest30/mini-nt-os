@@ -1,0 +1,11 @@
+; The exports of winmm.dll (ReactOS 0.4.16, i386: Wine's winmm) that the
+; Win32 test programs call, for their import library (`cargo xtask` builds it
+; with dlltool --kill-at). A program that imports it brings winmm to the boot
+; disk through the import closure.
+LIBRARY winmm.dll
+EXPORTS
+timeBeginPeriod@4
+timeEndPeriod@4
+timeGetTime@0
+timeKillEvent@4
+timeSetEvent@20
