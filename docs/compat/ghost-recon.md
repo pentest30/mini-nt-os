@@ -18,7 +18,7 @@ Le code correspondant disparaîtra, pas ces informations.
 |---|---|---|
 | Version de Windows | XP 5.1.2600 (ADR-003) | PEB, `KUSER_SHARED_DATA`, registre |
 | `QueryPerformanceFrequency` | Certains moteurs de l'époque attendent `1193182` (fréquence du PIT) | Ke (horloges), `NtQueryPerformanceCounter` |
-| `timeBeginPeriod(1)` | Résolution réelle de 1 ms | Ke (timers), `NtSetTimerResolution` |
+| `timeBeginPeriod(1)` | Résolution réelle de 1 ms | Ke (timers), HAL (horloge). Fait : une interruption par milliseconde dès le démarrage, le `winmm` de Wine n'appelant pas le noyau (ADR-027, [`m8-timers.md`](m8-timers.md)) |
 | `CreateMutexA("DirectDrawDeviceHandle")` | Mutant nommé dans `\BaseNamedObjects\` | Ob (espace de noms), Ex (mutants) |
 
 ### Clés de registre lues
