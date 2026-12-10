@@ -25,6 +25,11 @@
 //! d'abord), que tous les fichiers ouverts sur lui voient donc pareil, comme
 //! une recherche et une énumération du répertoire.
 //!
+//! Les secteurs que le volume lit et écrit restent en mémoire
+//! (`sector_cache::SectorCache`, à écriture immédiate) : les répertoires
+//! d'un chemin, l'entrée d'un fichier et le secteur où va une écriture ne se
+//! relisent pas, comme vfatfs les garde dans le gestionnaire de cache.
+//!
 //! Un verrou sérialise les opérations du volume : un verrou tournant, tant
 //! que le disque est en mémoire (un mutex viendra avec les vrais disques) ;
 //! les données passent par des tampons du noyau, jamais par la mémoire
@@ -72,6 +77,7 @@ use abi::ntstatus::{
 use hal::sync::KSpinLock;
 
 use crate::fat::{fat_time, nt_time, BlockDevice, DirEntry, EntryRef, FatError, FatFile, FatTime, FatVolume};
+use crate::sector_cache::SectorCache;
 
 /// Un périphérique de blocs que plusieurs threads peuvent lire.
 pub type SharedBlockDevice = Box<dyn BlockDevice + Send + Sync>;
@@ -223,6 +229,9 @@ impl FatMount {
     /// # IRQL
     /// PASSIVE_LEVEL.
     pub fn mount(device: SharedBlockDevice) -> Result<Self, NtStatus> {
+        // The sectors it reads and writes stay in memory: an open looked its
+        // path up on the disk, a write read its entry and its sector again.
+        let device: SharedBlockDevice = Box::new(SectorCache::new(device));
         let fat = FatVolume::mount(device).map_err(|_| STATUS_UNRECOGNIZED_VOLUME)?;
         Ok(Self { fat, lock: KSpinLock::new(2), clock: hal::rtc::system_time })
     }

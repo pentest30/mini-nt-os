@@ -498,16 +498,15 @@ impl<D: BlockDevice> FatVolume<D> {
             return Err(FatError::InvalidBpb);
         }
         // The first FAT copy, cached whole: the allocations and the chain
-        // walks read it in memory (one device read per FAT sector here, at
-        // mount), the updates mark the dirty sectors and the flush writes
-        // them back to every copy.
+        // walks read it in memory (read here at mount, in runs of
+        // MAX_RUN_BYTES: an ATA command each, too long for the sector cache
+        // of a mounted volume to keep them), the updates mark the dirty
+        // sectors and the flush writes them back to every copy.
         let fat_sectors = sectors_per_fat32 as usize;
         let mut fat_bytes = vec![0u8; fat_sectors * bytes_per_sector as usize];
-        for i in 0..fat_sectors {
-            device.read_sector(
-                rsvd as u64 + i as u64,
-                &mut fat_bytes[i * bytes_per_sector as usize..(i + 1) * bytes_per_sector as usize],
-            )?;
+        let run_sectors = MAX_RUN_BYTES / bytes_per_sector as usize;
+        for (i, run) in fat_bytes.chunks_mut(MAX_RUN_BYTES).enumerate() {
+            device.read_sectors(rsvd as u64 + (i * run_sectors) as u64, run)?;
         }
         let vol = Self {
             device,

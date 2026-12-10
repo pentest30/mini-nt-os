@@ -672,36 +672,42 @@ fn file_reads_take_runs_of_contiguous_clusters() {
 
     let reads = alloc::sync::Arc::new(Reads::default());
     let disk = alloc::sync::Arc::new(fat32(4096));
+    let (long, first, second) = (pattern(300 * 1024, 0x11), pattern(8 * 512, 0x22), pattern(8 * 512, 0x33));
+    {
+        let volume = alloc::sync::Arc::new(crate::Volume::mount(alloc::boxed::Box::new(Shared(disk.clone()))).unwrap());
+        let root = File::open(&volume, "\\").unwrap();
+        // 300 Kio in one write: 600 clusters of 512 bytes, one after the
+        // other.
+        root.create_child("WHOLE.BIN", false, 0).unwrap().write(0, &long).unwrap();
+        // Two files written in turns: their clusters alternate.
+        let one = root.create_child("ONE.BIN", false, 0).unwrap();
+        let two = root.create_child("TWO.BIN", false, 0).unwrap();
+        for at in (0..8 * 512).step_by(512) {
+            one.write(at as u64, &first[at..at + 512]).unwrap();
+            two.write(at as u64, &second[at..at + 512]).unwrap();
+        }
+    }
+    // Read by another mount, whose memory holds none of their sectors: the
+    // runs reach the disk. Opened first, which puts the root's sector, and
+    // their entries, in memory.
     let device = alloc::boxed::Box::new(ReadCounting(disk, reads.clone()));
     let volume = alloc::sync::Arc::new(crate::Volume::mount(device).unwrap());
-    let root = File::open(&volume, "\\").unwrap();
-    // 300 Kio in one write: 600 clusters of 512 bytes, one after the other.
-    let long = pattern(300 * 1024, 0x11);
-    let whole = root.create_child("WHOLE.BIN", false, 0).unwrap();
-    whole.write(0, &long).unwrap();
-    // Two files written in turns: their clusters alternate.
-    let (one, two) = (root.create_child("ONE.BIN", false, 0).unwrap(), root.create_child("TWO.BIN", false, 0).unwrap());
-    let (first, second) = (pattern(8 * 512, 0x22), pattern(8 * 512, 0x33));
-    for at in (0..8 * 512).step_by(512) {
-        one.write(at as u64, &first[at..at + 512]).unwrap();
-        two.write(at as u64, &second[at..at + 512]).unwrap();
-    }
+    let open = |path: &str| File::open(&volume, path).unwrap();
+    let (whole, one, two) = (open("\\WHOLE.BIN"), open("\\ONE.BIN"), open("\\TWO.BIN"));
 
     let read = |file: &File, offset: u64, length: usize| {
         let node = file.node().unwrap();
         reads.take();
         let mut out = vec![0u8; length];
         assert_eq!(volume.read(&node, offset, &mut out).unwrap(), length);
-        // The read checks the file's entry first: a sector of its own.
-        let (calls, sectors) = reads.take();
-        (out, (calls - 1, sectors - 1))
+        (out, reads.take())
     };
     let (out, counted) = read(&whole, 0, long.len());
     assert!(out == long, "the whole file");
     assert_eq!(counted, (3, 600), "three runs of 128 Kio at most: 256 + 256 + 88 sectors");
     let (out, counted) = read(&whole, 1000, 3000);
     assert!(out[..] == long[1000..4000], "from the middle of a cluster");
-    assert_eq!(counted, (1, 7), "clusters 1 to 7, one run");
+    assert_eq!(counted, (1, 7), "clusters 1 to 7, one run: the runs before were too long to stay in memory");
     let (out, counted) = read(&whole, 0, 128 * 1024 + 512);
     assert!(out[..] == long[..128 * 1024 + 512], "a cluster more than a run");
     assert_eq!(counted, (2, 257), "256 sectors a call at most");
@@ -710,10 +716,16 @@ fn file_reads_take_runs_of_contiguous_clusters() {
     assert_eq!(counted, (8, 8), "a run per cluster: its clusters are not contiguous");
     let (out, _) = read(&two, 512 + 17, 1024);
     assert!(out[..] == second[512 + 17..512 + 17 + 1024]);
+    // Read again, the short runs come from memory.
+    let (out, counted) = read(&one, 0, first.len());
+    assert!(out == first);
+    assert_eq!(counted, (0, 0), "the fragmented file again");
+    let (_, counted) = read(&whole, 1000, 3000);
+    assert_eq!(counted, (0, 0), "clusters 1 to 7 again");
 }
 
 #[test]
-fn a_small_write_reads_its_entry_once_and_writes_its_data_alone() {
+fn a_small_write_writes_its_data_alone() {
     use crate::fat::nt_time;
     use crate::File;
 
@@ -734,17 +746,19 @@ fn a_small_write_reads_its_entry_once_and_writes_its_data_alone() {
     file.write(0, b"[Options]\r\n").unwrap();
 
     // A line added inside the file's last sector, as kernel32 writes an INI
-    // file a line at a time: the entry read, the data sector read and
-    // written; the entry, with its size and its date, waits in memory (see
-    // a_write_within_its_clusters_leaves_its_entry_in_memory_until_the_close).
+    // file a line at a time: the data sector written; the entry, with its
+    // size and its date, waits in memory (see
+    // a_write_within_its_clusters_leaves_its_entry_in_memory_until_the_close);
+    // the entry and the data sector, written before, are read from memory.
     // (Its size, then its date, each read the entry twice to write it, and
     // the entry was read once more after: ten transfers; then the entry read
-    // and written once: five, and Dev-C++, which rewrites its INI for each key
-    // at exit, still took more than 15 s to end on a slow host.)
+    // and written once: five; then the entry kept in memory, but read, and
+    // the data sector read: three, and Dev-C++, which rewrites its INI for
+    // each key at exit, still took more than 15 s to end on a slow host.)
     CLOCK.store(nt_time(DATE, TEN | 1, 0), core::sync::atomic::Ordering::Relaxed);
     reads.transfers();
     file.write(11, b"Version=4.9.9.2\r\n").unwrap();
-    assert_eq!(reads.transfers(), (2, 1), "sectors read, written");
+    assert_eq!(reads.transfers(), (0, 1), "sectors read, written");
     let node = file.node().unwrap();
     assert_eq!((node.size, node.last_write_time), (28, nt_time(DATE, TEN | 1, 0)), "what the write did");
     let mut out = [0u8; 28];
@@ -752,11 +766,11 @@ fn a_small_write_reads_its_entry_once_and_writes_its_data_alone() {
     assert_eq!(&out, b"[Options]\r\nVersion=4.9.9.2\r\n");
 
     // Cut to nothing (CREATE_ALWAYS): the freed cluster in both FATs before
-    // the entry that no longer names it, the entry (in memory: not read
-    // again) written once, in a read and a write of its sector.
+    // the entry that no longer names it, the entry written once, its sector
+    // read from memory.
     reads.transfers();
     file.set_size(0).unwrap();
-    assert_eq!(reads.transfers(), (1, 3), "sectors read, written");
+    assert_eq!(reads.transfers(), (0, 3), "sectors read, written");
     let node = file.node().unwrap();
     assert_eq!((node.size, node.first_cluster), (0, 0));
 }
@@ -848,14 +862,14 @@ fn a_write_within_its_clusters_leaves_its_entry_in_memory_until_the_close() {
     file.begin_open(0).unwrap();
     let handle = table.insert(file.clone(), AccessMask(0x001F_01FF), HandleAttributes::default()).unwrap();
 
-    // Lines added within its cluster: its data sector read and written, its
-    // entry read once, by the first, and kept in memory.
+    // Lines added within its cluster: its data sector written, its entry
+    // kept in memory (their sectors, written before, read from memory).
     CLOCK.store(nt_time(DATE, TEN | 1, 0), core::sync::atomic::Ordering::Relaxed);
     reads.transfers();
     file.write(11, b"Version=4.9.9.2\r\n").unwrap();
-    assert_eq!(reads.transfers(), (2, 1), "sectors read, written: the entry read, the data read and written");
+    assert_eq!(reads.transfers(), (0, 1), "sectors read, written: the data");
     file.write(28, b"First=0\r\n").unwrap();
-    assert_eq!(reads.transfers(), (1, 1), "sectors read, written: the data alone");
+    assert_eq!(reads.transfers(), (0, 1), "sectors read, written: the data alone");
     let text = b"[Options]\r\nVersion=4.9.9.2\r\nFirst=0\r\n";
     let written = nt_time(DATE, TEN | 1, 0);
     assert!(volume.is_dirty(), "the lazy writer has the entry to write");
@@ -875,10 +889,9 @@ fn a_write_within_its_clusters_leaves_its_entry_in_memory_until_the_close() {
     let (entry, clusters) = after_a_crash(&disk, "DEVCPP.INI");
     assert_eq!((entry.file_size, entry.write_time, clusters), (11, TEN, 1));
 
-    // Its last handle closed: its entry written, in one read and one write
-    // of its sector.
+    // Its last handle closed: its entry written, in one write of its sector.
     table.close(handle).unwrap();
-    assert_eq!(reads.transfers(), (1, 1), "sectors read, written");
+    assert_eq!(reads.transfers(), (0, 1), "sectors read, written");
     let (entry, _) = after_a_crash(&disk, "DEVCPP.INI");
     assert_eq!((entry.file_size, entry.write_time), (37, TEN | 1), "on the disk");
     assert_eq!(other.read_all().unwrap(), text, "the same for the open left");
@@ -1725,4 +1738,61 @@ fn files_read_by_turns_keep_their_cursors_apart() {
             assert_eq!(piece_at(&volume, first, size, round * 512), piece, "file {n}, cluster {round}");
         }
     }
+}
+
+#[test]
+fn an_ini_file_rewritten_for_each_key_reads_nothing_from_the_disk_again() {
+    // kernel32 (profile.c) writes a key of an INI file by rewriting the file
+    // whole: it opens it by its path and reads it, empties it (CREATE_ALWAYS),
+    // writes it a line at a time and closes it. Dev-C++ does that for
+    // hundreds of keys at exit. Io read again each time what it had just read
+    // or written: the directories of the path, the entry of the file, the
+    // sector a line goes into, the file itself. That was 12 726 of the 20 173
+    // sectors transferred in the 15 s after WM_CLOSE (2 052 NtWriteFile, 558
+    // NtCreateFile), and Dev-C++ took more than 15 s to end on a slow host.
+    // A mounted volume keeps the sectors it reads and writes, as vfatfs keeps
+    // its directories, its FAT and its files in the cache manager.
+    use crate::File;
+    use ob::{AccessMask, HandleAttributes, HandleTable};
+
+    let reads = alloc::sync::Arc::new(Reads::default());
+    let disk = alloc::sync::Arc::new(fat32(FSCK_CLUSTERS));
+    let device = alloc::boxed::Box::new(ReadCounting(disk.clone(), reads.clone()));
+    let volume = alloc::sync::Arc::new(crate::Volume::mount(device).unwrap());
+    let table = HandleTable::new();
+    let root = File::open(&volume, "\\").unwrap();
+    root.create_child("Dev-Cpp", true, 0).unwrap().create_child("devcpp.ini", false, 0).unwrap();
+    // A section and 40 keys of 23 bytes: two sectors and some, lines across
+    // each boundary.
+    let rewrite = |value: u32| -> (Vec<u8>, Vec<u8>) {
+        let file = File::open(&volume, "\\Dev-Cpp\\DEVCPP.INI").unwrap();
+        file.begin_open(0).unwrap();
+        let handle = table.insert(file.clone(), AccessMask(0x001F_01FF), HandleAttributes::default()).unwrap();
+        let before = file.read_all().unwrap();
+        file.set_size(0).unwrap();
+        let mut text = b"[Options]\r\n".to_vec();
+        file.write(0, &text).unwrap();
+        for key in 0..40 {
+            let line = std::format!("Key{key:02}=Value {value:05}\r\n").into_bytes();
+            file.write(text.len() as u64, &line).unwrap();
+            text.extend_from_slice(&line);
+        }
+        table.close(handle).unwrap();
+        (before, text)
+    };
+    let (_, first) = rewrite(1);
+    reads.transfers();
+    let (before, second) = rewrite(2);
+    let (read, written) = reads.transfers();
+    assert_eq!(before, first, "the file as the first rewrite left it");
+    assert_eq!(read, 0, "sectors read by the second rewrite ({written} written)");
+
+    // The disk holds the file as the second rewrite closed it, read by a
+    // fresh mount of a copy of its bytes; fsck finds the volume clean.
+    let bytes = disk.0.lock().clone();
+    let fresh = FatVolume::mount(RwDisk(KSpinLock::new(bytes))).unwrap();
+    let (directory, _) = fresh.find_entry(fresh.root_cluster(), "Dev-Cpp").unwrap();
+    let (entry, _) = fresh.find_entry(directory.first_cluster, "devcpp.ini").unwrap();
+    assert!(read_all(&fresh, entry.first_cluster, entry.file_size) == second, "on the disk");
+    assert_clean(fresh);
 }
