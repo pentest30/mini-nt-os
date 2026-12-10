@@ -250,7 +250,7 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
     (`num_threads` vaut 0 sur un seul processeur, `lp_screen.c`) et rastérise dans le thread de wined3d, qui
     partage le processeur avec celui du jeu ; le critère parle de 4 cœurs de l'hôte ;
   - la scène n'est pas celle d'un jeu (ni textures, ni shaders, ni sommets dans un tampon) ;
-  - le critère ne dit pas l'accélérateur de QEMU : c'est au mainteneur de le préciser.
+  - l'accélérateur de QEMU : le mainteneur l'a précisé le 2026-12-10, le critère se mesure avec WHPX ou KVM.
 - **Le StretchDIBits de win32k** (`sys::gdi::nt_gdi_stretch_dibits_internal`, `gdi::dibits::stretch_dibits`) copiait
   toute la DIB du processus dans un tampon mis à zéro, la décodait en couleurs (`Dib::decode`), puis traitait chaque
   pixel : `source_of` (une division), `Dib::pixel`, `layout.pixel`, `set_pixel`. Le cas de l'ICD copie désormais des

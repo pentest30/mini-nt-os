@@ -150,7 +150,9 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
 
 **Critères de sortie**
 - [ ] *Ghost Recon* (GOG) atteint le menu principal, puis une mission jouable (`docs/compat/ghost-recon.md`).
-- [ ] Un jeu D3D9 libre de référence affiche au moins 20 images par seconde en 800×600 sous QEMU, sur 4 cœurs de l'hôte.
+- [ ] Un jeu D3D9 libre de référence affiche au moins 20 images par seconde en 800×600 sous QEMU avec un accélérateur
+  (WHPX sous Windows, KVM sous Linux : sous TCG, le critère est hors de portée ; précisé le 2026-12-10,
+  [la mesure](compat/m8-direct3d.md#le-débit-à-800600-scénario-d3d9-fps)), sur 4 cœurs de l'hôte.
 
 ## M9 — Matériel réel et réseau
 
