@@ -1,6 +1,6 @@
 /* M8: the reference game of the second criterion (docs/compat/m8-direct3d.md,
    « Le jeu de référence du second critère ») : Quake, the LibreQuake data
-   under the Direct3D 9 build of Mark V, from C:\QUAKE (`requires = game`,
+   under the Direct3D 8 build of Mark V, from C:\QUAKE (`requires = game`,
    with the Mesa ICD). The launcher replaces winlogon (initial-command),
    takes WinSta0\Default, starts the engine windowed at 800x600 on the
    `timedemo` of LibreQuake's demo1, with `-condebug`, and relays each new
@@ -10,13 +10,14 @@
    its windows is a dialog (Sys_Error shows a message box: its controls are
    printed, then "blocked by the engine's error: TEXT", the engine
    terminated: BLOCKED, how the game stops before its timedemo), when the
-   engine ends, or after LIMIT_MS (FAIL). Each window of the engine is
+   engine ends (on an exception, its code an NTSTATUS error: BLOCKED too;
+   otherwise FAIL), or after LIMIT_MS (FAIL). Each window of the engine is
    printed when it first shows.
    The engine gets APPDATA, as winlogon gives it to the programs of a session
    (CreateUserEnvironment, base/system/winlogon/environment.c): Mark V copies
-   getenv("APPDATA") without checking it (dx9_mark_v.exe at 0x48f110:
-   strlcpy of NULL: an access violation), and the launcher, which replaces
-   winlogon, has no session. */
+   getenv("APPDATA") without checking it (dx8_mark_v.exe at 0x494960,
+   dx9_mark_v.exe at 0x48f110: strlcpy of NULL, an access violation), and
+   the launcher, which replaces winlogon, has no session. */
 #include "app_probe.h"
 
 #define TAG "[quake] "
@@ -26,7 +27,7 @@
 static const WCHAR appdata[] = L"C:\\QUAKE\\Application Data";
 
 static WCHAR command[] =
-    L"C:\\QUAKE\\dx9_mark_v.exe -basedir C:\\QUAKE -condebug -window -width 800 -height 600 "
+    L"C:\\QUAKE\\dx8_mark_v.exe -basedir C:\\QUAKE -condebug -window -width 800 -height 600 "
     L"-nosound -nocdaudio -nojoy +timedemo demo1";
 
 /* The engine writes its log in its base directory or in the game's. */
@@ -246,6 +247,10 @@ DWORD WINAPI GuiStartup(void)
             GetExitCodeProcess(process.hProcess, &code);
             DbgPrint(TAG "+%lu s the engine ended, code %08lx, without a timedemo\n", elapsed_tenths() / 10,
                      code);
+            if (code >= 0xC0000000) {
+                DbgPrint(TAG "blocked by the engine's exception: %08lx\n", code);
+                finish("BLOCKED");
+            }
             finish("FAIL");
         }
         if (dialog) {
