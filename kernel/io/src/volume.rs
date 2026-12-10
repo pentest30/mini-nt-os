@@ -28,7 +28,7 @@ use abi::{
     file::{FileBasicInformation, FileFsDeviceInformation},
     ntstatus::*,
 };
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
 use hal::sync::KSpinLock;
 use ke::KGuardedMutex;
 
@@ -76,7 +76,7 @@ impl Volume {
     }
 }
 enum Backend {
-    Fat(FatMount),
+    Fat(Box<FatMount>),
     Ntfs(NtfsMount),
 }
 
@@ -85,7 +85,7 @@ impl Volume {
     /// # IRQL
     /// PASSIVE_LEVEL.
     pub fn mount(device: SharedBlockDevice) -> Result<Self, NtStatus> {
-        FatMount::mount(device).map(|v| Self::new(Backend::Fat(v)))
+        FatMount::mount(device).map(|v| Self::new(Backend::Fat(Box::new(v))))
     }
     /// Identify and mount a capacity-bounded partition. An NTFS signature
     /// never falls back to FAT if its metadata is invalid or unsupported.
@@ -106,7 +106,7 @@ impl Volume {
     /// Replace the FAT clock for deterministic tests.
     pub fn with_clock(self, clock: fn() -> u64) -> Self {
         let backend = match self.backend {
-            Backend::Fat(v) => Backend::Fat(v.with_clock(clock)),
+            Backend::Fat(v) => Backend::Fat(Box::new((*v).with_clock(clock))),
             other => other,
         };
         Self { backend, fcb: self.fcb, opened: self.opened, locks: self.locks }

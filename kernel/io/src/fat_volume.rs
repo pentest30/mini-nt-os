@@ -79,14 +79,19 @@ use hal::sync::KSpinLock;
 use crate::fat::{fat_time, nt_time, BlockDevice, DirEntry, EntryRef, FatError, FatFile, FatTime, FatVolume};
 use crate::sector_cache::SectorCache;
 
+/// Pas de cluster voulu : le premier libre après le dernier pris
+/// (`FatVolume::allocate_cluster`).
+const NO_HINT: u32 = 0;
+
 /// Un périphérique de blocs que plusieurs threads peuvent lire.
 pub type SharedBlockDevice = Box<dyn BlockDevice + Send + Sync>;
 
 /// Un système de fichiers monté.
 pub struct FatMount {
     fat: FatVolume<SharedBlockDevice>,
-    /// Le cluster d'où chercher un cluster libre ; sous lui, tout le volume.
-    lock: KSpinLock<u32>,
+    /// Sérialise les opérations du volume. Un cluster libre se cherche après
+    /// le dernier pris (`FatVolume::allocate_cluster`).
+    lock: KSpinLock<()>,
     /// Le temps système (KeQuerySystemTime) : la date d'un fichier créé ou
     /// écrit.
     clock: fn() -> u64,
@@ -233,7 +238,7 @@ impl FatMount {
         // path up on the disk, a write read its entry and its sector again.
         let device: SharedBlockDevice = Box::new(SectorCache::new(device));
         let fat = FatVolume::mount(device).map_err(|_| STATUS_UNRECOGNIZED_VOLUME)?;
-        Ok(Self { fat, lock: KSpinLock::new(2), clock: hal::rtc::system_time })
+        Ok(Self { fat, lock: KSpinLock::new(()), clock: hal::rtc::system_time })
     }
 
     /// Le même volume, dont `clock` donne le temps système (des tests).
@@ -448,7 +453,7 @@ impl FatMount {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn write(&self, node: &Node, offset: u64, data: &[u8]) -> Result<Node, NtStatus> {
-        self.change(node, |fat, first, size, hint| fat.write_file(first, size, offset, data, hint))
+        self.change(node, |fat, first, size| fat.write_file(first, size, offset, data, NO_HINT))
     }
 
     /// Donne au fichier `node` la taille `size` (des zéros s'il grandit) ;
@@ -459,7 +464,7 @@ impl FatMount {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn set_size(&self, node: &Node, size: u32) -> Result<Node, NtStatus> {
-        self.change(node, |fat, first, old, hint| fat.set_file_size(first, old, size, hint))
+        self.change(node, |fat, first, old| fat.set_file_size(first, old, size, NO_HINT))
     }
 
     /// Efface `node` (le dernier handle d'un fichier dont l'effacement était
@@ -515,9 +520,9 @@ impl FatMount {
     fn change(
         &self,
         node: &Node,
-        change: impl FnOnce(&FatVolume<SharedBlockDevice>, &mut u32, &mut u32, u32) -> Result<(), FatError>,
+        change: impl FnOnce(&FatVolume<SharedBlockDevice>, &mut u32, &mut u32) -> Result<(), FatError>,
     ) -> Result<Node, NtStatus> {
-        let mut hint = self.lock.lock();
+        let _guard = self.lock.lock();
         let Some(at) = node.entry else { return Err(STATUS_INVALID_DEVICE_REQUEST) };
         // What its entry says now (`current_locked`), kept for `hold_change`.
         let held = self.fat.read_entry(at).map_err(device_error)?;
@@ -529,7 +534,7 @@ impl FatMount {
             (node.first_cluster, u32::try_from(node.size).map_err(|_| STATUS_FILE_CORRUPT_ERROR)?);
         let clusters = |size: u32| size.div_ceil(self.fat.cluster_bytes());
         let before = (first, clusters(size));
-        let changed = change(&self.fat, &mut first, &mut size, *hint);
+        let changed = change(&self.fat, &mut first, &mut size);
         // What `change` did to the chain stays described, even if it failed,
         // with the date of the write: one write of the entry, and the node
         // taken from what it wrote. Within the same clusters, the disk's
@@ -543,7 +548,6 @@ impl FatMount {
             self.fat.record_change(at, first, size, self.now()).map_err(device_error)?
         };
         changed.map_err(device_error)?;
-        *hint = first.max(2);
         Ok(Node::from_entry(&DirEntry::parse(&entry), Some(at)))
     }
 
@@ -638,7 +642,7 @@ impl FatMount {
         if !directory.directory {
             return Err(STATUS_OBJECT_PATH_NOT_FOUND);
         }
-        let mut hint = self.lock.lock();
+        let _guard = self.lock.lock();
         match self.fat.find_entry(directory.first_cluster, name) {
             Ok(_) => return Err(STATUS_OBJECT_NAME_COLLISION),
             Err(FatError::NotFound) => {}
@@ -649,13 +653,10 @@ impl FatMount {
         // devant elle ; sinon ses entrées de nom long (VFAT) et l'entrée 8.3
         // de son alias (`fat::FatVolume::add_entry_long`).
         let at = if as_directory {
-            let (cluster, at) =
-                self.fat.create_directory(directory.first_cluster, name, *hint).map_err(device_error)?;
-            *hint = cluster + 1;
-            at
+            self.fat.create_directory(directory.first_cluster, name, NO_HINT).map_err(device_error)?.1
         } else {
             let attr = (attributes & SETTABLE_ATTRIBUTES) as u8 | FILE_ATTRIBUTE_ARCHIVE as u8;
-            self.fat.add_entry_long(directory.first_cluster, name, attr, *hint).map_err(device_error)?
+            self.fat.add_entry_long(directory.first_cluster, name, attr, NO_HINT).map_err(device_error)?
         };
         let entry = self.fat.set_times(at, self.now(), None).map_err(device_error)?;
         Ok(Node::from_entry(&DirEntry::parse(&entry), Some(at)))

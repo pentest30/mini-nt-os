@@ -1796,3 +1796,38 @@ fn an_ini_file_rewritten_for_each_key_reads_nothing_from_the_disk_again() {
     assert!(read_all(&fresh, entry.first_cluster, entry.file_size) == second, "on the disk");
     assert_clean(fresh);
 }
+
+#[test]
+fn a_file_emptied_then_written_again_takes_a_cluster_after_the_last_one_taken() {
+    // vfatfs looks for a free cluster from the last one it took
+    // (LastAvailableCluster), and from the start of the volume only past its
+    // end. Io looked from the first cluster of the file it had just
+    // changed: from cluster 2 after a CREATE_ALWAYS, which leaves the file
+    // none. Each INI that Dev-C++ rewrites at its exit then scanned the FAT
+    // from the start, over every cluster of the ReactOS tree and of the
+    // programs installed: 5.4 of the 7.2 s that its writes took on a slow
+    // host, the disk's writes 1.8 s.
+    use crate::File;
+
+    let (volume, _disk) = mounted(4096);
+    let root = File::open(&volume, "\\").unwrap();
+    let early = root.create_child("EARLY.TMP", false, 0).unwrap();
+    early.write(0, &[1; 512]).unwrap();
+    root.create_child("BIG.BIN", false, 0).unwrap().write(0, &pattern(100 * 512, 7)).unwrap();
+    let ini = root.create_child("DEVCPP.INI", false, 0).unwrap();
+    ini.write(0, b"[Options]\r\n").unwrap();
+    let taken = ini.node().unwrap().first_cluster;
+    // A free cluster near the start of the volume, then the INI emptied and
+    // written again.
+    early.set_size(0).unwrap();
+    ini.set_size(0).unwrap();
+    ini.write(0, b"[Options]\r\n").unwrap();
+    let again = ini.node().unwrap().first_cluster;
+    assert!(again > taken, "cluster {again}, before {taken}: the search went back to the start of the volume");
+    // Grown, it stays contiguous while the cluster after its last is free.
+    ini.write(11, &pattern(3 * 512, 9)).unwrap();
+    let node = ini.node().unwrap();
+    let mut out = vec![0u8; node.size as usize];
+    assert_eq!(volume.read(&node, 0, &mut out), Ok(out.len()));
+    assert_eq!(&out[11..], &pattern(3 * 512, 9)[..]);
+}
