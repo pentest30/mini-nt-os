@@ -48,8 +48,8 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [221](https://github.com/pentest30/mini-nt-os/pull/221) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
 | [224](https://github.com/pentest30/mini-nt-os/pull/224) | 7 | 6 | 1 | 0 | 0 | 0 | 0 |
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
-| [232](https://github.com/pentest30/mini-nt-os/pull/232) | 2 | 2 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | **121** | **68** | **13** | **8** | **4** | **28** | **6** |
+| [232](https://github.com/pentest30/mini-nt-os/pull/232) | 3 | 3 | 0 | 0 | 0 | 0 | 0 |
+| **Total** | **122** | **69** | **13** | **8** | **4** | **28** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216,
 218, 220, 221, 224, 227 et 232 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
@@ -59,10 +59,10 @@ recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois table
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (68 sur 121). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (69 sur 122). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 121. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 122. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -529,5 +529,11 @@ documentation ; Codex n'a pas relu la PR (limite d'usage de son compte).
 |---|---|---|---|---|
 | `CLAUDE.md:686` | La ligne « à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`). » répète la fin de la ligne 669, entre la phrase de Dev-C++ et le paragraphe de `minoinit`. | Fondé | Une ligne restée d'une ancienne fusion, avant la PR, mais juste après le texte qu'elle change. | `8ee07d1` : la ligne est ôtée. |
 | `docs/compat/applications.md:1609` | « 70 à 77 % de ce qui reste » : la table donne 4,3 s sur 6,3 s sur AMD (environ 68 %) et 7,4 s sur 9,6 s sur Intel (77 %). | Fondé | Les temps exacts des runs profilés donnent 4 327 ms sur 6 284 (69 %) et 7 360 sur 9 613 (77 %) : la borne basse était fausse ; le bot calcule 68 % sur les chiffres arrondis de la table. La passation la répétait. | `8ee07d1` : la page donne les deux rapports et leurs temps exacts (69 et 77 %), la passation 69 et 77 %. |
+
+Une remarque de plus sur `a429aee`, la seconde passe :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/applications.md:1592` | « `FatMount::write` y prend 1,1 s, contre 7,2 s » compare deux runs à des charges de l'hôte différentes (2,4 µs et 1,6 µs) ; le run des secteurs en mémoire seuls à 1,1 µs n'a que 5,1 s de services. Le rapport mêle la correction et la charge. | Fondé | La phrase disait le second hôte moins chargé, mais donnait le rapport comme l'effet de la correction. Ce qui ne dépend pas de la charge : dans le run de la branche, `FatMount::write` (1,14 s) n'est presque plus que les écritures ATA (1,09 s pour tout le run), quand le calcul faisait 5,4 s ; et NtWriteFile passe de 1,90 ms (secteurs en mémoire seuls, hôte à 1,1 µs) à 0,53 ms (hôte à 1,6 µs), la charge jouant contre la correction. | `85bdb08` : la page donne ces deux comparaisons, et dit que le rapport des 7,2 s aux 1,14 s mêle la correction et la charge. |
 
 Aucun défaut manqué vérifié.
