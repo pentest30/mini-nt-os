@@ -1369,14 +1369,17 @@ octets. Sans la correction, il échoue : sept lectures et trois écritures au li
   avec 0 à l'étape du programme comme à la fin du parcours ; celle-ci prend 8 s sur AMD et 7 s sur Intel (de
   RUN.TXT relu à la fin du parcours, WM_CLOSE compris).
 
-(Ce test s'appelle depuis `a_small_write_reads_its_entry_once_and_writes_its_data_alone` : voir [l'entrée gardée
-en mémoire](#lentrée-gardée-en-mémoire--la-fin-de-dev-c-sur-un-hôte-lent-le-2026-12-06).)
+(Ce test s'appelle depuis `a_small_write_reads_its_entry_once_and_writes_its_data_alone`, puis
+`a_small_write_writes_its_data_alone` : voir [l'entrée gardée
+en mémoire](#lentrée-gardée-en-mémoire--la-fin-de-dev-c-sur-un-hôte-lent-le-2026-12-06) et [les secteurs en
+mémoire](#les-secteurs-en-mémoire-et-le-cluster-libre--dev-c-sur-un-hôte-chargé-le-2026-12-10).)
 
 **Pas encore.**
 - L'entrée est encore écrite à chaque écriture : vfatfs ne l'écrit qu'au changement d'allocation, au cleanup ou au
   flush, avec un FCB que Io n'a pas. (Fait : [l'entrée gardée en
   mémoire](#lentrée-gardée-en-mémoire--la-fin-de-dev-c-sur-un-hôte-lent-le-2026-12-06).)
-- Chaque ouverture relit les secteurs des répertoires de son chemin : Io n'a pas de cache de secteurs.
+- Chaque ouverture relit les secteurs des répertoires de son chemin : Io n'a pas de cache de secteurs. (Fait :
+  [les secteurs en mémoire](#les-secteurs-en-mémoire-et-le-cluster-libre--dev-c-sur-un-hôte-chargé-le-2026-12-10).)
 - La réécriture complète de l'INI pour chaque clé vient du `kernel32` de ReactOS.
 - 15 s reste peu sur un hôte très bridé : sur celui-ci, la fin de Dev-C++ passe encore 9 à 10 s dans les
   services, presque tous de fichiers.
@@ -1427,6 +1430,7 @@ fichier vidé en coûte six (l'entrée lue et écrite, les données, la FAT dans
 **Les tests** (`kernel/io/src/write_tests.rs`), écrits avant la correction :
 - `a_small_write_reads_and_writes_the_entry_once` devient
   `a_small_write_reads_its_entry_once_and_writes_its_data_alone` : (2, 1) pour la ligne, (1, 3) pour le fichier vidé.
+  Il s'appelle depuis `a_small_write_writes_its_data_alone` ([les secteurs en mémoire](#les-secteurs-en-mémoire-et-le-cluster-libre--dev-c-sur-un-hôte-chargé-le-2026-12-10)).
 - `a_write_within_its_clusters_leaves_its_entry_in_memory_until_the_close` : deux lignes ajoutées font (2, 1) puis
   (1, 1) secteurs lus et écrits. Un autre handle, une lecture et l'énumération voient la nouvelle taille et la
   nouvelle date, sans rien écrire. Une coupure à cet instant (un nouveau montage d'une copie des octets du disque)
@@ -1499,12 +1503,126 @@ et NtQueryDebugFilterState.
 **Pas encore.**
 - Ce que coûte une écriture de Dev-C++ à sa fin : 9 transferts par NtWriteFile, NtWriteFile à 1,97 ms sur l'hôte
   au repos, cinq fois une réécriture du banc. Les répartir (lectures des écritures partielles, allocations des
-  clusters de 512 octets, chemin des ouvertures) désignera la suite.
+  clusters de 512 octets, chemin des ouvertures) désignera la suite. (Fait : [les secteurs en mémoire et le cluster
+  libre](#les-secteurs-en-mémoire-et-le-cluster-libre--dev-c-sur-un-hôte-chargé-le-2026-12-10).)
 - Chaque ouverture relit les secteurs des répertoires de son chemin, puis l'entrée du fichier (`still_names`,
   `current`) : un cache des secteurs de répertoire les ôterait. À la fin de Dev-C++, NtCreateFile coûte 3,2 ms
-  (600 appels).
+  (600 appels). (Fait : [les secteurs en mémoire](#les-secteurs-en-mémoire-et-le-cluster-libre--dev-c-sur-un-hôte-chargé-le-2026-12-10).)
 - Au premier lancement du banc (la configuration du premier démarrage), Dev-C++ vit encore 15 s après WM_CLOSE
   sur l'hôte sur batterie, avec l'entrée gardée aussi. Le plancher ne l'attend pas.
+
+### Les secteurs en mémoire et le cluster libre : Dev-C++ sur un hôte chargé, le 2026-12-10
+
+**Le constat.** Avec [l'entrée gardée](#lentrée-gardée-en-mémoire--la-fin-de-dev-c-sur-un-hôte-lent-le-2026-12-06),
+Dev-C++ finissait en 11 s environ sur l'hôte au repos, et `app-devcpp` échouait dès que l'hôte était 1,4 fois plus
+lent (« route program still running 15 s after WM_CLOSE »). À sa fin, Dev-C++ réécrit ses INI clé par clé : pour
+chaque clé, `profile.c` de `kernel32` ouvre l'INI, le lit, le vide (CREATE_ALWAYS) et le réécrit ligne à ligne.
+
+**Les transferts, par cause.** Des compteurs temporaires (jamais commités) classent chaque secteur que Io lit ou
+écrit, par sa cause et par l'opération de `FatMount` qui l'a demandé. Run profilé sur AMD, avec l'Io de `main` et
+l'hôte chargé (la compilation en 14 s, NtQueryDebugFilterState à 2,6 µs). Dans les 15 s qui suivent WM_CLOSE, Io
+lit 12 726 secteurs et en écrit 7 447 (2 052 NtWriteFile, 558 NtCreateFile, 335 NtReadFile) :
+
+| Cause | Secteurs | Part |
+|---|---|---|
+| répertoires d'un chemin (`lookup` : 559 ouvertures, 8 secteurs chacune) | 4 472 lus | 22 % |
+| entrée d'un fichier (`current` 1 661, `write` 873, `still_names` 558, `read` 335, `set_size` 222) | 3 649 lus | 18 % |
+| secteur d'une entrée, relu pour l'écrire (`patch_entry`) | 1 095 lus | 5 % |
+| secteur où va une écriture partielle | 1 608 lus | 8 % |
+| données relues (l'INI) | 1 902 lus | 9 % |
+| FAT, dans ses deux copies : 762 allocations de clusters de 512 octets (2 346), 222 fichiers vidés (1 268) | 3 614 écrits | 18 % |
+| données | 2 738 écrits | 14 % |
+| entrées | 1 095 écrits | 5 % |
+
+Les lectures font 63 % des transferts, et chacune relit un secteur que Io venait de lire ou d'écrire.
+
+**Première correction : les secteurs en mémoire** (`io::sector_cache`, sous `FatMount::mount`). Un volume FAT monté
+garde les secteurs qu'il lit et écrit, comme vfatfs, qui passe par le gestionnaire de cache pour ses répertoires, sa
+FAT et ses fichiers. Le cache est à écriture immédiate : chaque écriture va au disque dans l'appel même et dans le
+même ordre, et ce que tient le disque après une coupure de courant ne change pas. Une écriture qui échoue retire son
+secteur. Une lecture du disque qu'une écriture double ne remplit rien, une lecture de plus de 64 secteurs non
+plus. Le cache garde 2 048 secteurs au plus, repris par l'horloge. La FAT se lit au montage par suites de
+128 Kio : une commande ATA par suite au lieu d'une par secteur, et des suites trop longues pour remplir le cache.
+
+Profilé, l'hôte proche du repos (NtQueryDebugFilterState à 1,1 µs), la fin de Dev-C++ ne lit plus un secteur du
+disque : ses 13 808 lectures sont servies par la mémoire. NtCreateFile passe de 3,2 ms à 0,89 ms, NtReadFile à
+0,08 ms. Mais NtWriteFile reste à 1,90 ms (2 276 appels), et la fin prend encore 9,6 s.
+
+**Le temps des écritures.** Un second outil temporaire mesure, au TSC, le temps passé dans le pilote ATA et dans
+chaque opération de `FatMount`. Avec les secteurs en mémoire, sur l'hôte chargé (NtQueryDebugFilterState à 2,4 µs),
+les 2 039 `FatMount::write` prennent 7,2 s. Les écritures ATA n'en font que 1,8 s (0,28 ms par secteur ; le pilote n'a
+rien lu) ; les 5,4 s restantes sont du calcul.
+
+**Seconde correction : où chercher un cluster libre** (`FatVolume::allocate_cluster`). Un fichier qui grandit
+cherchait après son dernier cluster ; un fichier sans cluster, après un indice de `FatMount` : le premier cluster du
+dernier fichier changé. Un fichier vidé par CREATE_ALWAYS n'en a plus, et l'indice retombait à 2 : la recherche
+suivante parcourait la FAT sur tous les clusters de l'arbre de ReactOS et des programmes installés, pour chaque INI
+réécrit. Comme vfatfs (FAT32FindAndMarkAvailableCluster,
+depuis LastAvailableCluster), un cluster libre se cherche maintenant après le dernier pris, puis depuis le début du
+volume. Un fichier qui grandit prend le cluster qui suit son dernier s'il est libre, et reste contigu.
+
+**Les tests** (`kernel/io/src/write_tests.rs`, `kernel/io/src/sector_cache.rs`), écrits avant les corrections :
+- `an_ini_file_rewritten_for_each_key_reads_nothing_from_the_disk_again` : un INI de 41 lignes, dans un
+  sous-répertoire, rouvert par son chemin, lu, vidé et réécrit ligne à ligne. Avec l'Io de `main`, sa seconde
+  réécriture lisait 55 secteurs ; elle n'en lit plus. Le disque tient ensuite l'INI réécrit, et fsck trouve le volume
+  propre.
+- `a_file_emptied_then_written_again_takes_a_cluster_after_the_last_one_taken` : avec l'Io de `main`, l'INI vidé puis
+  réécrit reprenait le cluster 3, libéré au début du volume, au lieu d'un cluster après le 104.
+- Ceux du cache : une relecture servie par la mémoire, une écriture qui échoue, une lecture doublée par une
+  écriture, les longues lectures, la capacité et l'horloge.
+- `file_reads_take_runs_of_contiguous_clusters` lit par un second montage, dont la mémoire ne tient rien.
+  `a_small_write_reads_its_entry_once_and_writes_its_data_alone` devient `a_small_write_writes_its_data_alone` :
+  (0, 1) pour une ligne, (0, 3) pour le fichier vidé. Les écritures et la fermeture de
+  `a_write_within_its_clusters_leaves_its_entry_in_memory_until_the_close` font (0, 1).
+
+**L'effet**, profilé (le temps de chaque service de Dev-C++ au TSC, de RUN.TXT relu à sa fin). Les runs de `main`
+sont terminés à 15 s : leurs temps ne couvrent que ce qui était fait (sur Intel, 1 349 des 2 276 NtWriteFile). La
+ligne AMD de la correction complète vient d'un run qui mesurait aussi chaque opération de Io.
+
+| Io | CPU | NtQueryDebugFilterState | fin | services | hors des services | NtWriteFile | NtCreateFile |
+|---|---|---|---|---|---|---|---|
+| `main` | AMD | 2,6 µs | plus de 15 s (terminé) | 12,8 s | 2,3 s | 3,92 ms | 5,23 ms |
+| `main` | Intel | 1,6 µs | plus de 15 s (terminé) | 14,0 s | 1,0 s | 8,82 ms | 3,09 ms |
+| secteurs en mémoire | AMD | 1,1 µs | 9,6 s | 5,1 s | 4,4 s | 1,90 ms | 0,89 ms |
+| secteurs en mémoire, cluster libre | AMD | 1,6 µs | 6,3 s | 1,9 s | 4,3 s | 0,53 ms | 0,62 ms |
+| secteurs en mémoire, cluster libre | Intel | 2,0 µs | 9,6 s | 2,2 s | 7,4 s | 0,60 ms | 0,74 ms |
+
+Sur Intel, `main` échoue sur un hôte moins chargé (1,6 µs) que celui où la branche finit en 9,6 s (2,0 µs, 1,8 fois
+l'hôte au repos). Sur AMD, la branche finit en 6,3 s sur un hôte 1,4 fois plus lent que l'hôte au repos.
+`FatMount::write` y prend 1,14 s, presque tout en écritures ATA (1,09 s pour tout le run) : les 5,4 s de calcul du run
+des secteurs en mémoire seuls, sur un hôte plus chargé (2,4 µs), ont disparu. La charge n'explique pas 5,4 s devenues
+presque rien, mais le rapport des 7,2 s aux 1,14 s mêle la correction et la charge. À charge défavorable, NtWriteFile
+coûtait 1,90 ms avec les secteurs en mémoire seuls sur un hôte moins chargé (1,1 µs), et 0,53 ms ici : la correction
+le divise par 3,6 au moins. Les écritures de la FAT passent aussi de 3 916 à 2 178 secteurs : les clusters d'un INI
+réécrit se suivent, et tiennent dans moins de secteurs de la FAT.
+
+Sans trace, par paires (la branche puis `main`, l'hôte partagé avec les QEMU d'autres sessions), `app-devcpp` passe à
+chaque run de la branche. Les durées sont la fin de Dev-C++ (de « ran » à la fin du parcours), puis la compilation (de
+« compiling » à « compiled ») :
+- AMD : la branche 8 s (6 s) ; `main` 13 s (7 s), 15 s (10 s, échec) et 15 s (6 s). Avec les secteurs en mémoire
+  seuls : 10 s (5 s).
+- Intel : la branche 9 s (3 s) ; `main` 13 s (8 s), 8 s (5 s) et 7 s (5 s). Avec les secteurs en mémoire seuls :
+  12 s (6 s).
+
+Sans trace, ces fins varient du simple au double avec la charge de l'hôte, et se comptent en secondes entières. La
+compilation, qui lit et écrit par Io, n'est pas un témoin indépendant de la correction. Sur Intel, ces paires ne
+départagent pas les deux Io ; la paire profilée le fait.
+
+**Pas encore.**
+- Le temps hors des services fait l'essentiel de ce qui reste de la fin sur la branche : 4,3 s des 6,3 s sur AMD et
+  7,4 s des 9,6 s sur Intel (4 327 ms sur 6 284 et 7 360 sur 9 613, 69 et 77 %). Le profileur temporaire y compte tout
+  ce qui sépare deux services d'un thread de Dev-C++ : son code (`profile.c` de `kernel32` relit et analyse l'INI
+  entier pour chaque clé), mais aussi les fautes de page, les interruptions et les autres threads. Sur `main`, il n'en
+  compte que 1,0 à 2,3 s : 16 µs par appel sur Intel, contre 85 µs sur la branche. Une partie en est sans doute du
+  temps (interruptions, autres threads) que les services de `main` absorbaient. Pas mesuré plus avant.
+- Une allocation d'un cluster de 512 octets écrit encore un secteur de la FAT dans ses deux copies. Des clusters de
+  4 Kio sur les grands disques (`libs/fatfs`) en écriraient huit fois moins pour un petit fichier qui grandit.
+- Le cache des secteurs a une taille fixe (2 048 secteurs par volume) et reste à part de `io::section_cache`.
+- Au premier lancement du banc (la configuration du premier démarrage), Dev-C++ vit encore 15 s après WM_CLOSE dans 5
+  runs de `main` sur 7 ; sur la branche, dans 1 run sur 4 avec les deux corrections et dans 2 sur 3 avec les secteurs
+  en mémoire seuls. Le plancher ne l'attend pas.
+- `fsck.vfat` n'est pas installé sur l'hôte de ces mesures : `persistence` et `power-cut` y ont passé sans lui (la CI
+  l'a).
 
 ### OleSetClipboard : `ole32` enregistré, le 2026-12-05
 

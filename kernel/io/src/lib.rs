@@ -57,6 +57,7 @@ mod ntfs_volume;
 pub mod partition;
 pub mod request;
 pub mod section_cache;
+pub mod sector_cache;
 pub mod volume;
 
 pub use completion::{

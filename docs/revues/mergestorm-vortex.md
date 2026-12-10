@@ -48,20 +48,21 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [221](https://github.com/pentest30/mini-nt-os/pull/221) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
 | [224](https://github.com/pentest30/mini-nt-os/pull/224) | 7 | 6 | 1 | 0 | 0 | 0 | 0 |
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | **119** | **66** | **13** | **8** | **4** | **28** | **6** |
+| [232](https://github.com/pentest30/mini-nt-os/pull/232) | 7 | 4 | 1 | 0 | 2 | 0 | 0 |
+| **Total** | **126** | **70** | **14** | **8** | **6** | **28** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216,
-218, 220, 221, 224 et 227 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
+218, 220, 221, 224, 227 et 232 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
 remarque. Sur la PR 220 (`cf954bf`, le 2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué. Les
 remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
 recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (66 sur 119). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (70 sur 126). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 119. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 126. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -516,5 +517,38 @@ a posté aucune. La correction va dans la PR 229, qui ajoute les mesures sous Vi
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `CLAUDE.md:707` | « 51 à 65 % du TSC » : l'ADR-026 et la passation disent 51 à 64 % pour `smoke` ; 65 % est le compte de ticks de `d3d9-fps`. Le commentaire de `hal::timer` dit 51 à 68 %, qu'il faut accorder aussi. | Fondé | Les runs de `smoke` avec la trace temporaire ont donné 52, 56, 51 et 64 % du TSC. Dans `d3d9-fps`, GetTickCount avançait de 64 à 65 % du compteur de performance, et de 68 % avec l'ancienne horloge dans le run de mutation (2 810 ms contre 4 159). `CLAUDE.md` et `hal::timer` mêlaient les deux mesures sans le dire. | `CLAUDE.md` et l'en-tête de `kernel/hal/src/timer.rs` disent 51 à 64 % du TSC dans `smoke` (PR 229). Pas de test : ce sont des chiffres de documentation. |
+
+Aucun défaut manqué vérifié.
+
+## PR 232 : les secteurs en mémoire et le cluster libre (`app-devcpp` sur un hôte chargé)
+
+Commits relus par Vortex : `4f01f0d` (la PR entière), puis `a429aee`, `a773cea` et `5a52e8a` (quatre passes).
+Évalué le 2026-12-10. Sept remarques, toutes sur la documentation : deux à la première passe, une à la deuxième, trois
+à la troisième, une à la quatrième ; Codex n'a pas relu la PR (limite d'usage de son compte).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `CLAUDE.md:686` | La ligne « à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`). » répète la fin de la ligne 669, entre la phrase de Dev-C++ et le paragraphe de `minoinit`. | Fondé | Une ligne restée d'une ancienne fusion, avant la PR, mais juste après le texte qu'elle change. | `8ee07d1` : la ligne est ôtée. |
+| `docs/compat/applications.md:1609` | « 70 à 77 % de ce qui reste » : la table donne 4,3 s sur 6,3 s sur AMD (environ 68 %) et 7,4 s sur 9,6 s sur Intel (77 %). | Fondé | Les temps exacts des runs profilés donnent 4 327 ms sur 6 284 (69 %) et 7 360 sur 9 613 (77 %) : la borne basse était fausse ; le bot calcule 68 % sur les chiffres arrondis de la table. La passation la répétait. | `8ee07d1` : la page donne les deux rapports et leurs temps exacts (69 et 77 %), la passation 69 et 77 %. |
+
+Une remarque de plus sur `a429aee`, la seconde passe :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/applications.md:1592` | « `FatMount::write` y prend 1,1 s, contre 7,2 s » compare deux runs à des charges de l'hôte différentes (2,4 µs et 1,6 µs) ; le run des secteurs en mémoire seuls à 1,1 µs n'a que 5,1 s de services. Le rapport mêle la correction et la charge. | Fondé | La phrase disait le second hôte moins chargé, mais donnait le rapport comme l'effet de la correction. Ce qui ne dépend pas de la charge : dans le run de la branche, `FatMount::write` (1,14 s) n'est presque plus que les écritures ATA (1,09 s pour tout le run), quand le calcul faisait 5,4 s ; et NtWriteFile passe de 1,90 ms (secteurs en mémoire seuls, hôte à 1,1 µs) à 0,53 ms (hôte à 1,6 µs), la charge jouant contre la correction. | `85bdb08` : la page donne ces deux comparaisons, et dit que le rapport des 7,2 s aux 1,14 s mêle la correction et la charge. |
+
+Trois remarques sur `a773cea`, la troisième passe :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/applications.md:1592` | « Ce run-là était sur un hôte plus chargé (2,4 µs) » : la phrase d'avant parle du run de la branche, à 1,6 µs ; « ce run-là » se lit comme lui, ou reste ambigu. | Fondé | « Ce run-là » désignait le run des secteurs en mémoire seuls, que la phrase d'avant ne nommait qu'en passant. | `73bbf66` : la phrase nomme le run, à 2,4 µs. |
+| `docs/compat/applications.md:1619` | « 3 runs sur 7 avec les secteurs en mémoire » vaudrait pour la PR entière (les deux corrections), alors que « secteurs en mémoire » seul y désigne le cache seul. | Partiellement fondé | L'étiquette était ambiguë, mais la correction proposée est fausse : les sept runs mêlent les deux. Au premier lancement, Dev-C++ vit encore 15 s dans 1 run sur 4 avec les deux corrections et dans 2 sur 3 avec le cache seul (5 sur 7 sur `main`). | `73bbf66` : la page et la passation donnent les deux comptes ; la description de la PR aussi. |
+| `docs/revues/mergestorm-vortex.md:525` | L'en-tête de la section dit deux remarques, quand le bilan en compte trois : dire trois, ou que la troisième vient d'une seconde passe. | Faux | La section le disait : « Une remarque de plus sur `a429aee`, la seconde passe », comme celle de la PR 224. | L'en-tête compte maintenant les trois passes, ce que la troisième demandait de toute façon. |
+
+Une remarque sur `5a52e8a`, la quatrième passe :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/applications.md:1622` | « 1 run sur 4 avec les deux corrections » contredit la description de la PR, qui dit 3 runs sur 7 pour la branche ; donner la taille de l'échantillon si 1 sur 4 en est une partie. | Faux | La description a été corrigée avec la page (`73bbf66`), juste après la poussée de `5a52e8a` : le bot a lu l'ancienne. Elle dit depuis 1 sur 4 avec les deux corrections, 2 sur 3 avec les secteurs en mémoire seuls, 5 sur 7 sur `main`, comme la page, qui donne les deux tailles d'échantillon (4 et 3, les sept runs). | Aucune. |
 
 Aucun défaut manqué vérifié.
