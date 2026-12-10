@@ -48,8 +48,8 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [221](https://github.com/pentest30/mini-nt-os/pull/221) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
 | [224](https://github.com/pentest30/mini-nt-os/pull/224) | 7 | 6 | 1 | 0 | 0 | 0 | 0 |
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
-| [232](https://github.com/pentest30/mini-nt-os/pull/232) | 6 | 4 | 1 | 0 | 1 | 0 | 0 |
-| **Total** | **125** | **70** | **14** | **8** | **5** | **28** | **6** |
+| [232](https://github.com/pentest30/mini-nt-os/pull/232) | 7 | 4 | 1 | 0 | 2 | 0 | 0 |
+| **Total** | **126** | **70** | **14** | **8** | **6** | **28** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216,
 218, 220, 221, 224, 227 et 232 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
@@ -59,10 +59,10 @@ recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois table
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (70 sur 125). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (70 sur 126). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 125. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 126. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -522,9 +522,9 @@ Aucun défaut manqué vérifié.
 
 ## PR 232 : les secteurs en mémoire et le cluster libre (`app-devcpp` sur un hôte chargé)
 
-Commits relus par Vortex : `4f01f0d` (la PR entière), puis `a429aee` et `a773cea` (trois passes). Évalué le
-2026-12-10. Six remarques, toutes sur la documentation : deux à la première passe, une à la deuxième, trois à la
-troisième ; Codex n'a pas relu la PR (limite d'usage de son compte).
+Commits relus par Vortex : `4f01f0d` (la PR entière), puis `a429aee`, `a773cea` et `5a52e8a` (quatre passes).
+Évalué le 2026-12-10. Sept remarques, toutes sur la documentation : deux à la première passe, une à la deuxième, trois
+à la troisième, une à la quatrième ; Codex n'a pas relu la PR (limite d'usage de son compte).
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
@@ -544,5 +544,11 @@ Trois remarques sur `a773cea`, la troisième passe :
 | `docs/compat/applications.md:1592` | « Ce run-là était sur un hôte plus chargé (2,4 µs) » : la phrase d'avant parle du run de la branche, à 1,6 µs ; « ce run-là » se lit comme lui, ou reste ambigu. | Fondé | « Ce run-là » désignait le run des secteurs en mémoire seuls, que la phrase d'avant ne nommait qu'en passant. | `73bbf66` : la phrase nomme le run, à 2,4 µs. |
 | `docs/compat/applications.md:1619` | « 3 runs sur 7 avec les secteurs en mémoire » vaudrait pour la PR entière (les deux corrections), alors que « secteurs en mémoire » seul y désigne le cache seul. | Partiellement fondé | L'étiquette était ambiguë, mais la correction proposée est fausse : les sept runs mêlent les deux. Au premier lancement, Dev-C++ vit encore 15 s dans 1 run sur 4 avec les deux corrections et dans 2 sur 3 avec le cache seul (5 sur 7 sur `main`). | `73bbf66` : la page et la passation donnent les deux comptes ; la description de la PR aussi. |
 | `docs/revues/mergestorm-vortex.md:525` | L'en-tête de la section dit deux remarques, quand le bilan en compte trois : dire trois, ou que la troisième vient d'une seconde passe. | Faux | La section le disait : « Une remarque de plus sur `a429aee`, la seconde passe », comme celle de la PR 224. | L'en-tête compte maintenant les trois passes, ce que la troisième demandait de toute façon. |
+
+Une remarque sur `5a52e8a`, la quatrième passe :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/applications.md:1622` | « 1 run sur 4 avec les deux corrections » contredit la description de la PR, qui dit 3 runs sur 7 pour la branche ; donner la taille de l'échantillon si 1 sur 4 en est une partie. | Faux | La description a été corrigée avec la page (`73bbf66`), juste après la poussée de `5a52e8a` : le bot a lu l'ancienne. Elle dit depuis 1 sur 4 avec les deux corrections, 2 sur 3 avec les secteurs en mémoire seuls, 5 sur 7 sur `main`, comme la page, qui donne les deux tailles d'échantillon (4 et 3, les sept runs). | Aucune. |
 
 Aucun défaut manqué vérifié.
