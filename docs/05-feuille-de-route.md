@@ -150,13 +150,15 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
 
 **Critères de sortie**
 - [ ] *Ghost Recon* (GOG) atteint le menu principal, puis une mission jouable (`docs/compat/ghost-recon.md`).
-- [ ] Un jeu D3D9 libre de référence ([Quake : LibreQuake sous Mark V en Direct3D 9](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10),
-  choisi le 2026-12-10 ; essayé le même jour, il s'arrête avant son `timedemo` au compilateur HLSL de la pile
-  épinglée : [le blocage](compat/m8-direct3d.md#lessai-sous-mino-scénario-quake-timedemo)) affiche au moins 20 images
-  par seconde en 800×600 sous QEMU avec un accélérateur
+- [ ] Un jeu libre de référence, en Direct3D 9 ou 8 ([Quake : LibreQuake sous Mark V en Direct3D 8](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10),
+  choisi le 2026-12-10), affiche au moins 20 images par seconde en 800×600 sous QEMU avec un accélérateur
   (WHPX sous Windows, KVM sous Linux, ce dernier pas encore mesuré : sous TCG, le critère est hors de portée ;
   précisé le 2026-12-10, [la mesure](compat/m8-direct3d.md#le-débit-à-800600-scénario-d3d9-fps)), sur 4 cœurs de
-  l'hôte.
+  l'hôte. Reformulé le 2026-12-10 pour accepter Direct3D 8 : `d3d8` passe par le même wined3d et le même llvmpipe
+  que `d3d9`, et c'est le chemin de *Ghost Recon*. La version Direct3D 9 de Mark V s'arrête au compilateur HLSL de
+  la pile épinglée ([une limite connue](compat/m8-direct3d.md#la-version-direct3d-9--le-compilateur-hlsl-une-limite-connue-de-la-pile-épinglée)) ;
+  la version Direct3D 8 crée son device, puis meurt d'une récursion sans fin, le llvmpipe épinglé n'ayant pas de
+  filtrage anisotrope ([le blocage](compat/m8-direct3d.md#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)).
 
 ## M9 — Matériel réel et réseau
 
