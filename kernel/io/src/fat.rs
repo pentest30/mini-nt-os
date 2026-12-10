@@ -364,6 +364,10 @@ struct FatCache {
     cursors: [Option<ChainCursor>; CURSORS],
     /// The cursor that the next chain takes when none is free.
     next_cursor: usize,
+    /// Where the search for a free cluster begins: after the last cluster
+    /// taken, as vfatfs keeps LastAvailableCluster (2 at mount). Freeing a
+    /// cluster does not move it back.
+    next_free: u32,
     /// The FAT entries read through [`FatCache::entry`], for the tests.
     #[cfg(test)]
     lookups: usize,
@@ -390,6 +394,7 @@ impl FatCache {
             dirty_count: 0,
             cursors: [None; CURSORS],
             next_cursor: 0,
+            next_free: 2,
             #[cfg(test)]
             lookups: 0,
         }
@@ -498,16 +503,15 @@ impl<D: BlockDevice> FatVolume<D> {
             return Err(FatError::InvalidBpb);
         }
         // The first FAT copy, cached whole: the allocations and the chain
-        // walks read it in memory (one device read per FAT sector here, at
-        // mount), the updates mark the dirty sectors and the flush writes
-        // them back to every copy.
+        // walks read it in memory (read here at mount, in runs of
+        // MAX_RUN_BYTES: an ATA command each, too long for the sector cache
+        // of a mounted volume to keep them), the updates mark the dirty
+        // sectors and the flush writes them back to every copy.
         let fat_sectors = sectors_per_fat32 as usize;
         let mut fat_bytes = vec![0u8; fat_sectors * bytes_per_sector as usize];
-        for i in 0..fat_sectors {
-            device.read_sector(
-                rsvd as u64 + i as u64,
-                &mut fat_bytes[i * bytes_per_sector as usize..(i + 1) * bytes_per_sector as usize],
-            )?;
+        let run_sectors = MAX_RUN_BYTES / bytes_per_sector as usize;
+        for (i, run) in fat_bytes.chunks_mut(MAX_RUN_BYTES).enumerate() {
+            device.read_sectors(rsvd as u64 + (i * run_sectors) as u64, run)?;
         }
         let vol = Self {
             device,
@@ -1169,9 +1173,12 @@ impl<D: BlockDevice> FatVolume<D> {
         Ok(())
     }
 
-    /// A free cluster, from `hint` on, then from the start: zeroed, and the
-    /// last of its chain. `Full` without one; `ReadOnly` for a volume whose
-    /// size is unknown.
+    /// A free cluster, zeroed, and the last of its chain: `hint` if it is
+    /// free (the cluster after the last of a file that grows), otherwise the
+    /// first free one after the last cluster taken, then from the start of
+    /// the volume, as vfatfs does (FAT32FindAndMarkAvailableCluster, from
+    /// LastAvailableCluster). `Full` without one; `ReadOnly` for a volume
+    /// whose size is unknown.
     pub fn allocate_cluster(&self, hint: u32) -> Result<u32, FatError> {
         self.take_free_cluster(hint, true)
     }
@@ -1184,14 +1191,16 @@ impl<D: BlockDevice> FatVolume<D> {
             return Err(FatError::ReadOnly);
         }
         let end = self.clusters + 2;
-        let start = if (2..end).contains(&hint) { hint } else { 2 };
         // The scan reads the cached FAT; the found cluster's zeroing goes to
         // the device, its FAT entry through the cache (the lock is dropped
-        // first: it is not reentrant).
+        // first: it is not reentrant). A scan from `hint`, or from the
+        // first cluster of the file just changed, went over every cluster
+        // in use after it: from cluster 2 for a file that a CREATE_ALWAYS
+        // left without any, as each INI that Dev-C++ rewrites at its exit.
         let free = {
-            let cache = self.fat_cache.lock();
-            (start..end).chain(2..start).find(|cluster| {
-                let offset = self.fat_offset(*cluster);
+            let mut cache = self.fat_cache.lock();
+            let is_free = |cache: &FatCache, cluster: u32| {
+                let offset = self.fat_offset(cluster);
                 u32::from_le_bytes([
                     cache.bytes[offset],
                     cache.bytes[offset + 1],
@@ -1199,7 +1208,17 @@ impl<D: BlockDevice> FatVolume<D> {
                     cache.bytes[offset + 3],
                 ]) & 0x0FFF_FFFF
                     == 0
-            })
+            };
+            let free = if (2..end).contains(&hint) && is_free(&cache, hint) {
+                Some(hint)
+            } else {
+                let start = if (2..end).contains(&cache.next_free) { cache.next_free } else { 2 };
+                (start..end).chain(2..start).find(|&cluster| is_free(&cache, cluster))
+            };
+            if let Some(cluster) = free {
+                cache.next_free = cluster + 1;
+            }
+            free
         };
         match free {
             Some(cluster) => {
