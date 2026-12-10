@@ -1,5 +1,39 @@
 # Notes de passation
 
+- **Les secteurs en mémoire et le cluster libre : Dev-C++ sur un hôte chargé** (`claude/devcpp-transfers`, M7,
+  [`compat/applications.md`](compat/applications.md#les-secteurs-en-mémoire-et-le-cluster-libre--dev-c-sur-un-hôte-chargé-le-2026-12-10)).
+  - **Avant.** Sur `main`, la fin de Dev-C++ prenait 11 s sur l'hôte au repos et plus de 15 s sur un hôte 1,4 fois
+    plus lent : `app-devcpp` y échouait, sur AMD et Intel.
+  - **Mesuré**, par des compteurs et le TSC (outils temporaires, jamais commités), l'hôte chargé.
+    - Io relisait 12 726 secteurs, 63 % de ses transferts, qu'il venait de lire ou d'écrire : répertoires d'un
+      chemin, entrées des fichiers, secteurs des écritures partielles.
+    - Ces lectures ôtées, les écritures prenaient encore 7,2 s, dont 1,8 s d'ATA. Le reste était la recherche d'un
+      cluster libre, repartie du cluster 2 pour chaque INI vidé.
+  - **Ce qui change.**
+    - `io::sector_cache` : un volume FAT monté garde 2 048 secteurs lus et écrits. Le cache est à écriture
+      immédiate : le disque reçoit les mêmes écritures, dans le même ordre.
+    - La FAT se lit au montage par suites de 128 Kio.
+    - `FatVolume::allocate_cluster` cherche après le dernier cluster pris, comme vfatfs (LastAvailableCluster) ;
+      `FatMount` n'a plus d'indice, et `Backend::Fat` tient son `FatMount` dans une boîte.
+  - **Vérifié.**
+    - Deux tests hôte nouveaux qui échouent avec l'Io de `main` : un INI réécrit clé par clé (55 secteurs lus), un
+      INI vidé qui reprenait le cluster 3. Cinq tests du cache, trois tests mis à jour. 1 396 tests hôte, lint.
+    - Scénarios `sequential-file`, `persistence`, `registry-persistence`, `power-cut`, `section-cache`.
+      `fsck.vfat` n'est pas installé ici : `persistence` et `power-cut` ne l'ont pas lancé (la CI l'a).
+    - `app-devcpp` profilé sur AMD : la fin passe de plus de 15 s à 6,3 s, le temps des services de 12,8 s à
+      1,9 s, NtWriteFile de 3,9 ms à 0,53 ms. Elle ne lit plus un secteur du disque.
+    - `app-devcpp` profilé sur Intel : la branche finit en 9,6 s sur un hôte 1,8 fois plus lent que l'hôte au
+      repos ; `main` échoue sur un hôte moins chargé (14,0 s de services, NtWriteFile à 8,8 ms).
+    - `app-devcpp` sans trace, par paires branche/`main`, passe à chaque run de la branche. AMD : la fin en 8 s,
+      contre 13 s, 15 s (échec) et 15 s pour `main`. Intel : 9 s, contre 13, 8 et 7 s ; sans trace, la charge de
+      l'hôte fait varier ces fins du simple au double.
+  - **Pas encore** :
+    - le temps hors des services, 4,3 à 7,4 s de la fin de Dev-C++ (70 à 77 % de ce qui reste) : le code de
+      Dev-C++ et de `profile.c`, mais aussi fautes de page, interruptions et autres threads ; pas mesuré plus
+      avant ;
+    - au premier lancement du banc, Dev-C++ vit encore 15 s après WM_CLOSE dans 5 runs de `main` sur 7, et 3 sur 7
+      avec les secteurs en mémoire (le plancher ne l'attend pas).
+
 - **La boucle d'attente de `d3d9-fps` et QueryPerformanceCounter** (`claude/qpc-polling`, M8,
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
   - **Mesuré** avec WHPX, par des mesures temporaires jamais commitées, sur un portable sur batterie qui faisait
@@ -57,9 +91,10 @@
   - **Pas encore** :
     - la suite de `app-devcpp` : à sa fin, Dev-C++ fait 9 transferts ATA par NtWriteFile (12 071 secteurs lus,
       6 542 écrits pour 2 002 écritures), une ligne du banc 2. Répartir ces transferts (écritures partielles,
-      allocations des clusters de 512 octets, chemin des ouvertures) avant de choisir ;
+      allocations des clusters de 512 octets, chemin des ouvertures) avant de choisir (fait : les secteurs en
+      mémoire et le cluster libre) ;
     - un cache des secteurs de répertoire (chaque ouverture relit son chemin et l'entrée : NtCreateFile à 3,2 ms
-      à la fin de Dev-C++) ;
+      à la fin de Dev-C++) (fait : les secteurs en mémoire) ;
     - au premier lancement du banc, Dev-C++ vit encore 15 s après WM_CLOSE sur batterie (le plancher ne l'attend
       pas).
 

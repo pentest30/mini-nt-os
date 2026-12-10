@@ -675,8 +675,14 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`FatVolume::hold_change` : vue par `read_entry` et `read_cluster`, écrite au prochain changement de ses
   clusters, à la dernière fermeture, au vidage et par l'écrivain paresseux), et ne lit plus les clusters qu'une
   écriture ajoute : une ligne d'un INI fait deux transferts au lieu de cinq, une réécriture coûte deux à trois fois
-  moins. La fin de Dev-C++ prend alors 11 s environ sur l'hôte au repos, où `app-devcpp` passe sur AMD ; sur un
-  hôte 1,4 fois plus lent, il échoue encore, sur AMD et Intel (9 transferts ATA par écriture à sa fin).
+  moins. La fin de Dev-C++ prend alors 11 s environ sur l'hôte au repos, où `app-devcpp` passe sur AMD ; sur un hôte
+  1,4 fois plus lent, il échouait encore, sur AMD et Intel. Un volume FAT monté garde ensuite ses secteurs lus et
+  écrits (`io::sector_cache` : 2 048 secteurs, à écriture immédiate, le disque recevant les mêmes écritures dans le
+  même ordre ; la FAT lue au montage par suites de 128 Kio), et un cluster libre se cherche après le dernier pris,
+  comme vfatfs (`FatVolume::allocate_cluster`, LastAvailableCluster : la recherche repartait du cluster 2 pour chaque
+  INI vidé, 5,4 des 7,2 s de ses écritures). La fin de Dev-C++ ne lit plus un secteur du disque, ses services prennent
+  1,9 à 2,2 s au lieu de 12,8 à 14 s, et elle finit en 6,3 s sur AMD, 9,6 s sur Intel, sur un hôte 1,4 et 1,8 fois
+  plus lent que l'hôte au repos, où `main` dépasse les 15 s : `app-devcpp` passe sur AMD et Intel.
   à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`).
   `minoinit` enregistre `ole32` d'abord, comme EarlyRegisterDlls de `syssetup.inf` (le proxy et le stub
   d'IDataObject : sans eux, OleSetClipboard rendait E_NOINTERFACE après avoir vidé le presse-papiers, et le Ctrl+C de
