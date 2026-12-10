@@ -24,6 +24,7 @@
 
 mod apps;
 mod fat32;
+mod game;
 mod icd;
 mod inflate;
 mod install;
@@ -119,6 +120,10 @@ commands:
           check it; needs an i686 MinGW-w64 GCC with emulated TLS, CMake,
           Ninja, Meson, Python with Mako, bison, flex, xz (Windows host)
           --toolchain DIR     that GCC's bin directory (or MINO_ICD_TOOLCHAIN)
+  fetch-game
+          download the reference game of M8 (docs/compat/m8-direct3d.md):
+          the Mark V engine and the LibreQuake data, check their size and
+          SHA-256 and unpack what the disk needs into third_party/game/
 
 firmware and emulator (run, test):
   --ovmf FILE | --ovmf-code FILE [--ovmf-vars FILE] | --qemu FILE
@@ -173,6 +178,7 @@ fn dispatch(mut args: Args) -> Result<()> {
             }
         }
         Some("icd-build") => icd::build(&ws, args),
+        Some("fetch-game") => game::fetch(&ws, args),
         Some("help") | Some("-h") | Some("--help") | None => {
             print!("{USAGE}");
             Ok(())
@@ -460,6 +466,19 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
         } else {
             Vec::new()
         };
+        // The reference game of M8, in `C:\QUAKE` of the ICD's disk.
+        let game_files = if sc.requires_game {
+            match game::disk_files(ws) {
+                Some(files) => files,
+                None => {
+                    println!("xtask: SKIP {}: needs the reference game (cargo xtask fetch-game)", sc.name);
+                    skipped.push(sc.name.clone());
+                    continue;
+                }
+            }
+        } else {
+            Vec::new()
+        };
         if let Some(program) = &sc.initial_command {
             put_initial_command(&mut extra_files, program)?;
         }
@@ -524,6 +543,8 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     }
                     println!("xtask: {}: {} MiB free on C: for {}", app.id, app.free_mib, app.name);
                     apps_disk(ws, &run_dir, image, &extra_files, &in_apps, app.free_mib)?;
+                } else if sc.requires_game {
+                    game_disk(ws, &run_dir, image, &extra_files, &icd_files, &game_files)?;
                 } else if sc.requires_icd {
                     icd_disk(ws, &run_dir, image, &extra_files, &icd_files)?;
                 } else {
@@ -794,6 +815,46 @@ fn icd_disk_lines(extra_files: &[String], icd_files: &[(PathBuf, String)]) -> Ve
     lines
 }
 
+/// What the game writes on the system disk of a `requires = game` scenario
+/// (its configuration, `qconsole.log`), beside the system's own writes.
+const GAME_DISK_FREE_MIB: u32 = 64;
+
+/// The system disk `C:` of a scenario with the reference game of M8
+/// (`requires = game`): the ICD's ([`icd_disk`]), the rest of the ReactOS
+/// tree ([`userland::whole_tree`]: the engine loads `d3dx9_NN`,
+/// `d3dcompiler_NN` and `dsound` by name, out of any import closure), and
+/// the game in `QUAKE` (`game_files`, from [`game::disk_files`]).
+fn game_disk(
+    ws: &Workspace,
+    run_dir: &Path,
+    image: &Path,
+    extra_files: &[String],
+    icd_files: &[(PathBuf, String)],
+    game_files: &[(PathBuf, String)],
+) -> Result<()> {
+    let have: Vec<(PathBuf, String)> = extra_files
+        .iter()
+        .filter_map(|file| file.rsplit_once(':').map(|(host, fat)| (PathBuf::from(host), fat.to_string())))
+        .chain(icd_files.iter().cloned())
+        .collect();
+    let tree =
+        userland::whole_tree(ws, &have).ok_or("game: needs the ReactOS userland (cargo xtask fetch-userland)")?;
+    let lines = game_disk_lines(extra_files, icd_files, &tree, game_files);
+    mkfat_disk(ws, &run_dir.join("game-disk.lst"), image, &lines, GAME_DISK_FREE_MIB)
+}
+
+/// The `HOST:FAT_PATH` lines of [`game_disk`] for `mkfat`.
+fn game_disk_lines(
+    extra_files: &[String],
+    icd_files: &[(PathBuf, String)],
+    tree: &[(PathBuf, String)],
+    game_files: &[(PathBuf, String)],
+) -> Vec<String> {
+    let mut lines = icd_disk_lines(extra_files, icd_files);
+    lines.extend(tree.iter().chain(game_files).map(|(path, fat)| format!("{}:{fat}", path.display())));
+    lines
+}
+
 /// Writes the FAT32 `image` of `lines` (`HOST:FAT_PATH`) with `free_mib` of
 /// free room, through the file `list`: a whole tree does not fit a command
 /// line.
@@ -978,6 +1039,24 @@ mod tests {
             "/n/D3D1.EXE:D3D1.EXE".to_string(),
             format!("{}:WINDOWS/SYSTEM32/MESAICD.DLL", PathBuf::from("/m/mesaicd.dll").display()),
             format!("{}:WINDOWS/LICENCES/MESA.TXT", PathBuf::from("/m/MESA.TXT").display()),
+        ];
+        assert_eq!(lines, expected);
+    }
+
+    /// `C:` of a `requires = game` scenario: the ICD's disk, the rest of the
+    /// ReactOS tree (the DLLs the engine loads by name), then the game.
+    #[test]
+    fn the_game_disk_has_the_icd_the_tree_and_the_game() {
+        let files = ["/u/ntdll.dll:WINDOWS/SYSTEM32/NTDLL.DLL".to_string()];
+        let icd = [(PathBuf::from("/m/mesaicd.dll"), "WINDOWS/SYSTEM32/MESAICD.DLL".to_string())];
+        let tree = [(PathBuf::from("/u/d3dcompiler_43.dll"), "WINDOWS/system32/d3dcompiler_43.dll".to_string())];
+        let quake = [(PathBuf::from("/g/quake/id1/pak0.pak"), "QUAKE/id1/pak0.pak".to_string())];
+        let lines = game_disk_lines(&files, &icd, &tree, &quake);
+        let expected = [
+            "/u/ntdll.dll:WINDOWS/SYSTEM32/NTDLL.DLL".to_string(),
+            format!("{}:WINDOWS/SYSTEM32/MESAICD.DLL", PathBuf::from("/m/mesaicd.dll").display()),
+            format!("{}:WINDOWS/system32/d3dcompiler_43.dll", PathBuf::from("/u/d3dcompiler_43.dll").display()),
+            format!("{}:QUAKE/id1/pak0.pak", PathBuf::from("/g/quake/id1/pak0.pak").display()),
         ];
         assert_eq!(lines, expected);
     }

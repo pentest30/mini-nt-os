@@ -41,6 +41,10 @@
 //!     which the loader takes at 64 MiB at most: the scenario gets a system
 //!     disk `C:` of its own, the ramdisk's files and the ICD's (with
 //!     `requires = userland`; no other `disk`, no `app`).
+//!   - `game`: the reference game of M8 (`xtask/src/game.rs`) as
+//!     `cargo xtask fetch-game` checked and unpacked it, in `C:\QUAKE` of the
+//!     ICD's disk (with `requires = icd`), which also gets the rest of the
+//!     ReactOS tree: the engine loads DLLs by name.
 //! - `apitests-floor = N` (with `requires = rostests`, and only then): at
 //!   least N apitests must pass, the count of the last measurement; the
 //!   share of passing tests is also compared to the M5 threshold, and only
@@ -124,6 +128,9 @@ pub struct Scenario {
     pub requires_rostests: bool,
     /// The Mesa ICD (`requires = icd`) on a system disk `C:` of its own.
     pub requires_icd: bool,
+    /// The reference game of M8 (`requires = game`) in `C:\QUAKE` of the
+    /// ICD's disk.
+    pub requires_game: bool,
     /// Les apitests qui doivent passer au moins (`apitests-floor`) : ceux
     /// qui passaient à la dernière mesure.
     pub apitests_floor: Option<u32>,
@@ -316,6 +323,7 @@ impl Scenario {
             requires_native: false,
             requires_rostests: false,
             requires_icd: false,
+            requires_game: false,
             apitests_floor: None,
             system_disk: false,
             ntfs_disk: false,
@@ -450,6 +458,7 @@ impl Scenario {
                                 sc.requires_icd = true;
                                 sc.system_disk = true;
                             }
+                            "game" => sc.requires_game = true,
                             _ => return Err(format!("{}: unknown requirement `{requirement}`", at())),
                         }
                     }
@@ -498,6 +507,9 @@ impl Scenario {
             return Err(format!(
                 "{name}/{SCENARIO_FILE}: `requires = icd` brings its own system disk: no `app`, no other `disk`"
             ));
+        }
+        if sc.requires_game && !sc.requires_icd {
+            return Err(format!("{name}/{SCENARIO_FILE}: `requires = game` needs `requires = icd`, whose disk has it"));
         }
         if sc.requires_rostests != sc.apitests_floor.is_some() {
             return Err(format!("{name}/{SCENARIO_FILE}: `requires = rostests` goes with `apitests-floor`"));
@@ -693,6 +705,10 @@ requires = userland
             let text = format!("expect = a\nrequires = userland, icd\n{other}");
             assert!(Scenario::parse("x", &text).is_err(), "`{other}` makes another disk");
         }
+        let game = Scenario::parse("x", "expect = a\nrequires = userland, native, icd, game").unwrap();
+        assert!(game.requires_game && game.requires_icd && game.system_disk, "the game goes on the ICD's disk");
+        assert!(!icd.requires_game);
+        assert!(Scenario::parse("x", "expect = a\nrequires = userland, game").is_err(), "a game without the ICD");
         assert!(Scenario::parse("x", "expect = a\napp = word").is_err(), "not an application of the bench");
     }
 
