@@ -152,8 +152,9 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
 - [ ] *Ghost Recon* (GOG) atteint le menu principal, puis une mission jouable (`docs/compat/ghost-recon.md`).
 - [ ] Un jeu D3D9 libre de référence ([Quake : LibreQuake sous Mark V en Direct3D 9](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10),
   choisi le 2026-12-10) affiche au moins 20 images par seconde en 800×600 sous QEMU avec un accélérateur
-  (WHPX sous Windows, KVM sous Linux : sous TCG, le critère est hors de portée ; précisé le 2026-12-10,
-  [la mesure](compat/m8-direct3d.md#le-débit-à-800600-scénario-d3d9-fps)), sur 4 cœurs de l'hôte.
+  (WHPX sous Windows, KVM sous Linux, ce dernier pas encore mesuré : sous TCG, le critère est hors de portée ;
+  précisé le 2026-12-10, [la mesure](compat/m8-direct3d.md#le-débit-à-800600-scénario-d3d9-fps)), sur 4 cœurs de
+  l'hôte.
 
 ## M9 — Matériel réel et réseau
 
