@@ -313,15 +313,22 @@ appel, le reste en images par seconde, avant → après :
 
 ## Le jeu de référence du second critère (choisi le 2026-12-10)
 
-Le second critère du M8 demande un jeu D3D9 libre de référence. Choisi le 2026-12-10 : **Quake, avec les données de
-LibreQuake et le moteur Mark V dans sa version Direct3D 9**. Essayé sous Mino le même jour (scénario `quake-timedemo`,
-[plus bas](#lessai-sous-mino-scénario-quake-timedemo)) : il s'arrête avant son `timedemo`, au compilateur HLSL de la
-pile épinglée.
+Le second critère du M8 demandait un jeu D3D9 libre de référence. Choisi le 2026-12-10 : **Quake, avec les données
+de LibreQuake et le moteur Mark V**, d'abord dans sa version Direct3D 9. Essayée sous Mino le même jour (scénario
+`quake-timedemo`, [plus bas](#lessai-sous-mino-scénario-quake-timedemo)), cette version s'arrête avant son
+`timedemo`, au compilateur HLSL de la pile épinglée.
+
+Le mainteneur a tranché le même jour pour **la version Direct3D 8 de Mark V**, et le critère accepte désormais un jeu
+Direct3D 8 : `d3d8` passe par le même wined3d et le même llvmpipe que `d3d9`, et c'est le chemin de *Ghost Recon*
+([`ghost-recon.md`](ghost-recon.md)). Essayée le même jour, elle crée son device Direct3D 8, puis s'arrête elle aussi
+avant son `timedemo`, sur un débordement de pile : le llvmpipe épinglé n'a pas de filtrage anisotrope
+([plus bas](#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)).
 
 **Ce que le jeu devait avoir.**
 - Être libre, moteur et données : rien à acheter, des archives épinglées par `xtask` avec leur SHA-256, comme les
   applications du M7.
-- Un rendu Direct3D 9 sous Windows, en 32 bits, dans une version qui tourne sous XP.
+- Un rendu Direct3D 9 sous Windows (ou Direct3D 8, depuis la décision du 2026-12-10), en 32 bits, dans une version
+  qui tourne sous XP.
 - Assez léger pour llvmpipe sur un seul processeur, à 800×600.
 - Une mesure intégrée que le banc lit : le `timedemo` de Quake imprime à la console les trames, les secondes et les
   images par seconde d'une démo, et `-condebug` écrit la console dans `qconsole.log` (Mark V l'écrit dans
@@ -332,7 +339,8 @@ pile épinglée.
   le wrapper de MH, qui traduit ses appels OpenGL en Direct3D 9 : à fonctions fixes pour les pixels, mais avec un
   vertex shader en HLSL (`MainVS`, profil `vs_2_0` : les matrices de projection, de vue et de texture, et le
   décalage d'un demi-texel), compilé à la création du device par `D3DCompile`. Sur Quaddicted (`files/engines/`), la
-  dernière version Windows avec Direct3D 9 est `1028_mark_v_beta_dx9_opengl_dx8.zip` (2017-01-13, 2,1 Mio).
+  dernière version Windows avec Direct3D 9 est `1028_mark_v_beta_dx9_opengl_dx8.zip` (2017-01-13, 2,1 Mio). Sa
+  version Direct3D 8 (`dx8_mark_v.exe`, dans la même archive) passe par le wrapper de MH pour Direct3D 8, sans HLSL.
 - **Les données** : LibreQuake (v0.09-beta), un remplacement libre des données de Quake : l'art sous licence BSD, le
   QuakeC sous GPL. Avec le code de Quake, son README annonce un jeu entièrement libre.
 
@@ -353,13 +361,16 @@ pile épinglée.
   COMDLG32, SHELL32, ole32, WINMM, WS2_32, SHLWAPI). Il charge par leur nom `d3dx9_NN.dll`, de 99 à 24 (il en prend
   D3DXLoadSurfaceFromMemory et D3DXSaveSurfaceToFileA), et `d3dcompiler_NN.dll`, de 99 à 33 (D3DCompile). La pile
   épinglée a `d3dx9_24` à `d3dx9_43` (WineStaging-6.0-rc5) et `d3dcompiler_43` (WineStaging-4.18).
+- `dx8_mark_v.exe` (build 1028, 2017-01-13) importe `d3d8.dll`, les mêmes DLL d'XP et ADVAPI32. Ses chaînes ne
+  nomment ni `d3dx`, ni `d3dcompiler`, ni D3DCompile.
 - Les cartes de LibreQuake sont en BSP 29, le format de Quake. Ses trois démos (`demo1` à `demo3`, dans `pak0.pak`)
   sont au protocole 15, celui de Quake : `demo1` joue `maps/lq_e0m1.bsp` (« Baseless Base Banter », 4 533 blocs, dans
   `pak1.pak`). Mark V ne les a pas encore lues sous Mino : il s'arrête avant.
 
 **Épinglé** : `cargo xtask fetch-game` (`xtask/src/game.rs`) télécharge les deux archives, vérifie leur taille puis
-leur SHA-256, et déballe dans `third_party/game/quake` ce qui va sur le disque : `dx9_mark_v.exe` et `gnu.txt` de
-Mark V, `id1/pak0.pak`, `id1/pak1.pak` et les licences de LibreQuake. `requires = game` (avec `requires = icd`) met
+leur SHA-256, et déballe dans `third_party/game/quake` ce qui va sur le disque : `dx8_mark_v.exe` (`dx9_mark_v.exe`
+avant la décision du 2026-12-10) et `gnu.txt` de Mark V, `id1/pak0.pak`, `id1/pak1.pak` et les licences de
+LibreQuake. `requires = game` (avec `requires = icd`) met
 cet arbre dans `C:\QUAKE` du disque de l'ICD.
 
 | Archive | Taille | SHA-256 |
@@ -370,21 +381,25 @@ cet arbre dans `C:\QUAKE` du disque de l'ICD.
 ### L'essai sous Mino (scénario `quake-timedemo`)
 
 Le 2026-12-10, avec WHPX, sur secteur. `QUAKE1.EXE` (`tests/native/quake1.c`) prend la place de `winlogon` et
-lance :
+lance la version Direct3D 8 (au premier essai, la version Direct3D 9, `dx9_mark_v.exe`, avec les mêmes options) :
 
 ```
-C:\QUAKE\dx9_mark_v.exe -basedir C:\QUAKE -condebug -window -width 800 -height 600 -nosound -nocdaudio -nojoy
+C:\QUAKE\dx8_mark_v.exe -basedir C:\QUAKE -condebug -window -width 800 -height 600 -nosound -nocdaudio -nojoy
     +timedemo demo1
 ```
 
 Il relaie au port série chaque ligne nouvelle de `qconsole.log`, et imprime chaque fenêtre du moteur, avec le texte
-d'une boîte de dialogue.
+d'une boîte de dialogue. Il finit sur « [quake] BLOCKED » quand le moteur s'arrête avant son `timedemo` : une boîte
+d'erreur (Sys_Error), ou une exception dont il meurt (un code NTSTATUS d'erreur).
 
 **Le premier essai : APPDATA.** Le moteur meurt avant d'écrire sa console, sur une violation d'accès
 (c0000005 en `dx9_mark_v.exe+0x91130`, EAX = 0) : sa fonction en 0x48f110 copie `getenv("APPDATA")` par `strlcpy`
 sans voir qu'il est NULL. `winlogon` donne APPDATA aux programmes d'une session (CreateUserEnvironment,
 `base/system/winlogon/environment.c` de ReactOS), et le lanceur, qui le remplace, n'a pas de session : il donne
-donc APPDATA au moteur (`C:\QUAKE\Application Data`). C'est un écart du banc, pas un défaut de Mino.
+donc APPDATA au moteur (`C:\QUAKE\Application Data`). C'est un écart du banc, pas un défaut de Mino. La version
+Direct3D 8 a la même copie, en 0x494960.
+
+#### La version Direct3D 9 : le compilateur HLSL (une limite connue de la pile épinglée)
 
 **Le chemin, dans l'ordre** (en secondes depuis le lancement du moteur, sur deux runs) :
 - +21 et +23 s : la console (« DirectX 9 Mark V Windows (Build: 1028) »), le cache dans APPDATA.
@@ -411,17 +426,61 @@ l'exécution ne passera ce point avec la pile épinglée.
   (`effect.c`), que `d3dcompiler_43` refuse (« not yet supported » : D3DERR_INVALIDCALL). Pas essayé sous Mino.
 - **Les démos du partagiciel**, le repli de la mesure, n'y changent rien : c'est le moteur qui s'arrête.
 
-**Les suites possibles**, à trancher par le mainteneur (rien n'est contourné ici) :
+**Trois suites étaient possibles.** Le mainteneur a pris le 2026-12-10 la version Direct3D 8 de Mark V
+(`dx8_mark_v.exe`, dans la même archive : pas de HLSL, le `d3d8` de Wine sur wined3d), et le critère a été reformulé
+pour l'accepter. Les deux autres sont écartées pour l'instant :
 - Un compilateur HLSL dans la pile : les versions récentes de Wine compilent le HLSL par vkd3d-shader (quelle
   version, et pour quels profils : pas vérifié). Ce serait une DLL hors de ReactOS épinglé, comme l'ICD Mesa : une ADR.
-- La version Direct3D 8 de Mark V (`dx8_mark_v.exe`, dans la même archive) : pas de HLSL, le `d3d8` de Wine sur
-  wined3d. Ce n'est plus un jeu Direct3D 9 : le critère serait à reformuler.
 - Un autre jeu Direct3D 9 libre, dont les shaders sont livrés compilés (en bytecode) ou dont le rendu est à
   fonctions fixes.
 
-**Pas encore** : où vont les 80 à 108 s qui séparent le tas de la fenêtre. La console n'en dit rien, et le port
-série n'y montre que l'ouverture de wined3d et les 56 essais de `d3dx9` : à mesurer, par une trace d'essai des
-services du moteur.
+Tant qu'aucune n'est reprise, un jeu Direct3D 9 qui compile son HLSL à l'exécution s'arrête à ce point sous Mino.
+
+#### La version Direct3D 8 : le filtrage anisotrope de llvmpipe
+
+**Le chemin, dans l'ordre** (en secondes depuis le lancement du moteur, sur cinq runs ; dans quatre, l'hôte faisait
+tourner les QEMU d'une autre session) :
+- +17 à +26 s (+155 s dans le run le plus chargé) : la console (« DirectX 8 Mark V Windows (Build: 1028) »), le
+  cache dans APPDATA, pas de réseau, le tas de 256 Mio, et aussitôt la fenêtre « DirectX 8 Mark V », de zone cliente
+  800×600.
+- wined3d s'ouvre sur llvmpipe, comme pour Direct3D 9 (« No card selector available for card vendor 0000 (using
+  GL_RENDERER "llvmpipe (LLVM 11.1.0, 128 bits)") », « PolygonOffset scale factor detection failed »).
+- +93 à +224 s, de 70 à 126 s après la fenêtre : le device Direct3D 8 est créé. Le wrapper imprime ce qu'il
+  annonce à Mark V : « GL_VENDOR: NVIDIA GeForce 8800 GTX » et « GL_RENDERER: nv4_disp.dll » (la carte et le pilote
+  que wined3d donne faute de reconnaître llvmpipe : `card_fallback_nvidia`), « GL_VERSION: 1.1 », ses extensions,
+  dont `GL_EXT_texture_filter_anisotropic`. Puis « ?Warning: anisotropic filtering locked by driver. Current driver
+  setting is 1.000000 », la gamma refusée (NtGdiGetDeviceGammaRamp sans handler) et « Input initialized ».
+- Dans la même seconde : le moteur meurt sur STATUS_STACK_OVERFLOW (c00000fd), une écriture en 0x30fd4, sur la
+  dernière page de la pile de son thread principal (1 Mio, de 0x30000 à 0x130000), dans le runtime C (0x4e3bb1).
+
+**Le blocage : une récursion sans fin dans Mark V, sur un maximum d'anisotropie de 0.**
+- Une aide temporaire (jamais commitée) a relevé la pile à l'exception : les mêmes trois adresses de retour,
+  0x410da6, 0x473d7b et 0x410e44, chacune 9 304 fois. C'est une récursion, pas un gros cadre.
+- 0x410cd0 est Cvar_Set : s'il change la chaîne d'une variable, il appelle sa fonction de rappel. 0x410e10 est
+  Cvar_SetValue : il écrit la valeur par « %f » (0x497150, qui ôte les zéros de la fin) et appelle Cvar_Set.
+  0x473d30 est le rappel de `gl_texture_anisotropy` : il borne la variable entre 1 et le maximum du matériel (en
+  0xce1314), et la remet par Cvar_SetValue.
+- Ce maximum vient de `glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT)` (en 0x4675e3), que le moteur garde sans le
+  borner. Relevé à l'exception : 0,0, et la variable vaut « 0 ». Le rappel la met à 0 (au plus le maximum), puis à 1
+  (au moins 1), puis à 0 : chaque fois une autre chaîne, donc un nouvel appel, jusqu'au bout de la pile.
+- Ce 0 vient de la pile épinglée. Le llvmpipe de Mesa 20.3.5 laisse PIPE_CAP_ANISOTROPIC_FILTER à sa valeur par
+  défaut, 0 (`lp_screen.c`, `u_screen.c`) : Mesa n'annonce ni `GL_EXT_texture_filter_anisotropic` ni
+  `GL_ARB_texture_filter_anisotropic` (`st_extensions.c`). Sans elles, le wined3d de ReactOS 0.4.16 ne lit pas de
+  maximum (`limits.anisotropy` reste à 0, `directx.c`) et donne MaxAnisotropy = 0 au device ; le wrapper de MH le
+  rend tel quel à `glGetFloatv`.
+
+Rien de Mino ne manque sur ce chemin : la faute de la dernière page de la pile donne STATUS_STACK_OVERFLOW, comme
+sous XP. Rien n'est contourné. **Les suites possibles**, à trancher par le mainteneur :
+- Un llvmpipe qui ait le filtrage anisotrope, donc une version plus récente de Mesa (laquelle : pas vérifié) : la
+  recette de l'ADR-025 épingle Mesa 20.3.5.
+- Un moteur qui borne ce maximum à 1 : une autre version de Mark V ou un autre moteur (pas cherché).
+
+**Pas encore.**
+- Où vont les 80 à 108 s qui séparent le tas de la fenêtre avec Direct3D 9. La console n'en dit rien, et le port
+  série n'y montre que l'ouverture de wined3d et les 56 essais de `d3dx9`.
+- Avec Direct3D 8, la fenêtre vient tout de suite, et l'attente (70 à 126 s) se place entre elle et la fin de la
+  création du device : dans `d3d8`, wined3d ou llvmpipe, ou dans les services qu'ils appellent. À mesurer, par une
+  trace d'essai des services du moteur.
 
 ## Vu en chemin
 
@@ -429,7 +488,9 @@ services du moteur.
 - Mark V (le 2026-12-10, sans effet sur son chemin) : NtGdiSetDeviceGammaRamp (0x110d), NtIsProcessInJob,
   NtApphelpCacheControl et NtUserNotifyProcessCreate (CreateProcess de `kernel32`), NtSetInformationThread
   (classe 9), NtQuerySystemInformation (classe 0x2c) n'ont pas de handler ; puis, à sa boîte d'erreur,
-  NtUserCallOneParam (0x31), NtUserCallHwnd (0x49) et NtUserSystemParametersInfo (0x100a).
+  NtUserCallOneParam (0x31), NtUserCallHwnd (0x49) et NtUserSystemParametersInfo (0x100a). Sa version Direct3D 8,
+  une fois son device créé : NtUserSystemParametersInfo des classes 0x32, 0x34, 0x3a et 0x3b (les touches filtres,
+  bascules et rémanentes : le moteur coupe leurs raccourcis).
 - Avec l'ICD, wined3d écrit « PolygonOffset scale factor detection failed, using fallback value 2^23 » à la
   création du device : sans effet sur le triangle.
 - NtGdiExtEscape (0x108e) n'avait pas de handler : `opengl32` demande QUERYESCSUPPORT pour OPENGL_GETINFO et, sans
@@ -515,12 +576,15 @@ absente, versions différentes, échappement promis sans réponse). Retirer Wind
 llvmpipe comme renderer, chaque appel de la sonde à 0 jusqu'à la trame présentée, et interdit « Could not load
 the ICD DLL », un refus de version et un STOP ; puis quatre pixels de la capture (`screen`).
 
-`quake-timedemo` (`requires = icd, game`) est un plancher au premier blocage du jeu de référence : il attend APPDATA
-donné, la console de Mark V (sa version, son tas), wined3d sur llvmpipe, la fenêtre de 800×600, puis « HLSL shader
-parsing failed. », le texte de Sys_Error et « [quake] BLOCKED » ; il interdit « [quake] FAIL » (le lanceur qui
-échoue, le moteur qui finit ou plante sans boîte d'erreur) et un STOP. Avec un compilateur HLSL, il échouera sur
-« HLSL shader parsing failed. » : on le montera alors jusqu'au `timedemo` (« [quake] PASS », le débit), puis au
-plancher de 20 images par seconde.
+`quake-timedemo` (`requires = icd, game`) est un plancher au premier blocage de la version Direct3D 8 du jeu de
+référence : il attend APPDATA donné, la console de Mark V (sa version, son tas), la fenêtre de 800×600, wined3d sur
+llvmpipe, les chaînes du wrapper une fois le device créé, l'anisotropie « locked by driver », « Input initialized »,
+puis le moteur mort sur c00000fd et « [quake] BLOCKED » ; il interdit « [quake] FAIL » (le lanceur qui échoue, le
+moteur qui finit sans `timedemo` ni exception, la limite de temps) et un STOP. Il ne fixe pas l'adresse de la faute :
+le point de la récursion où la pile s'épuise dépend de sa profondeur au départ. Avec un llvmpipe qui a le filtrage
+anisotrope, il échouera sur l'anisotropie « locked by driver » : on le montera alors jusqu'au `timedemo`
+(« [quake] PASS », le débit), puis au plancher de 20 images par seconde. Jusqu'à la décision du 2026-12-10, il
+lançait la version Direct3D 9, au plancher de son blocage au compilateur HLSL.
 
 `d3d9-fps` (`requires = icd`) lance `D3D2.EXE` : il attend la zone cliente de 800×600 en (4, 24), la fin de chacune
 des quatre mesures et la réussite, interdit « [fps] FAIL » et un STOP, puis vérifie quatre cases du damier de la

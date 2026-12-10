@@ -1,32 +1,50 @@
 # Notes de passation
 
-- **Le jeu de référence du M8 sous Mino : le premier blocage** (`claude/m8-quake-timedemo`, M8, empilée sur
-  `claude/m8-reference-game` ; [`compat/m8-direct3d.md`](compat/m8-direct3d.md#lessai-sous-mino-scénario-quake-timedemo)).
+- **Le jeu de référence du M8 en Direct3D 8 : le blocage suivant** (`claude/m8-quake-dx8`, M8, après la PR 234 ;
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)).
+  - **Avant** (la PR 234, fusionnée) : `cargo xtask fetch-game` (`xtask/src/game.rs`) épingle le moteur Mark V
+    (build 1028, GPL v2) et les données de LibreQuake (v0.09-beta, lite), et `requires = game` les met dans
+    `C:\QUAKE` du disque de l'ICD. `tests/native/quake1.c` (`QUAKE1.EXE`, commande initiale) donne APPDATA au
+    moteur, comme `winlogon` aux programmes d'une session (sans lui, Mark V copie un NULL et meurt, dans ses deux
+    versions), le lance en fenêtre à 800×600 sur le `timedemo` de `demo1` avec `-condebug` et relaie `qconsole.log`
+    au port série. Le plancher `quake-timedemo` était au blocage HLSL de la version Direct3D 9.
   - **Ce qui change.**
-    - `cargo xtask fetch-game` (`xtask/src/game.rs`) épingle le moteur Mark V (build 1028, sa version Direct3D 9,
-      GPL v2) et les données de LibreQuake (v0.09-beta, lite) : taille et SHA-256 vérifiés, déballés dans
-      `third_party/game`, licences comprises. `requires = game` (avec `requires = icd`) les met dans `C:\QUAKE` du
-      disque de l'ICD.
-    - `tests/native/quake1.c` (`QUAKE1.EXE`, commande initiale) donne APPDATA au moteur, comme `winlogon` aux
-      programmes d'une session : sans lui, Mark V copie un NULL et meurt (c0000005). Il lance `dx9_mark_v.exe` en
-      fenêtre à 800×600 sur le `timedemo` de `demo1` avec `-condebug`, relaie `qconsole.log` au port série, imprime
-      les fenêtres du moteur et finit sur PASS (le débit de la démo), BLOCKED (la boîte d'erreur du moteur, avec son
-      texte) ou FAIL.
-    - Scénario `quake-timedemo`, un plancher au premier blocage.
-  - **Le blocage.** Le moteur démarre, écrit sa console, fait sa fenêtre de 800×600 et un device Direct3D 9 sur
-    wined3d et llvmpipe. Puis son wrapper D3D9 compile son vertex shader HLSL (`MainVS`, `vs_2_0`) par `D3DCompile`,
-    et le `d3dcompiler_43` épinglé (WineStaging-4.18) n'écrit pas de bytecode (« HLSL shader parsing failed. »).
-    Mark V s'arrête sur « failed to create Direct3D vertex shader with software VP device ». Rien de Mino ne manque
-    sur ce chemin. DirectQ, le second choix, compile ses effets (`fx_2_0`) par le même compilateur.
+    - `fetch-game` déballe `dx8_mark_v.exe` au lieu de `dx9_mark_v.exe` : la décision du mainteneur, le 2026-12-10.
+      L'archive épinglée ne change pas.
+    - `quake1.c` lance la version Direct3D 8. Un moteur qui meurt d'une exception (un code NTSTATUS d'erreur) finit
+      sur BLOCKED, comme sa boîte d'erreur ; FAIL reste au lanceur qui échoue, au moteur qui finit sans `timedemo`
+      ni exception, et à la limite de temps.
+    - Le plancher `quake-timedemo` suit le premier blocage de la version Direct3D 8.
+    - Le second critère du M8 reformulé (`05-feuille-de-route.md`) : un jeu Direct3D 9 ou 8 (`d3d8` passe par le
+      même wined3d et le même llvmpipe, et c'est le chemin de *Ghost Recon*).
+  - **La version Direct3D 9**, une limite connue de la pile épinglée : son wrapper compile un vertex shader HLSL par
+    `D3DCompile`, et le `d3dcompiler_43` épinglé (WineStaging-4.18) n'écrit pas de bytecode. Les deux autres voies
+    (un compilateur HLSL, une ADR ; un autre jeu D3D9) sont écartées pour l'instant.
+  - **Le blocage de la version Direct3D 8.** La fenêtre de 800×600 vient à +17 à +26 s, le device Direct3D 8 sur wined3d
+    et llvmpipe 70 à 126 s plus tard. Puis le moteur meurt de STATUS_STACK_OVERFLOW : le rappel de
+    `gl_texture_anisotropy` borne la variable entre 1 et le maximum du matériel par Cvar_SetValue, qui le rappelle,
+    et ce maximum vaut 0 (1, 0, 1… 9 304 fois, jusqu'au bout de la pile de 1 Mio). Le llvmpipe de Mesa 20.3.5 n'a
+    pas de filtrage anisotrope, wined3d donne alors MaxAnisotropy = 0, et Mark V ne le borne pas. Rien de Mino ne
+    manque sur ce chemin.
   - **Vérifié.**
-    - `quake-timedemo` passe avec WHPX, sur secteur, en 203 s : la fenêtre à +105 s, la boîte d'erreur à +135 s.
-    - Le premier run, avant APPDATA, finit sur « [quake] FAIL » : le moteur fini sans `timedemo`, sur c0000005.
-    - `cargo xtask fetch-game` depuis rien : les deux archives téléchargées, vérifiées, et les mêmes octets.
-    - `cargo xtask lint` ; `cargo test --release --workspace`.
-  - **À trancher (le mainteneur)** : un compilateur HLSL dans la pile (les versions récentes de Wine passent par
-    vkd3d-shader : une DLL hors de ReactOS épinglé, une ADR), la version Direct3D 8 de Mark V (le critère serait à
-    reformuler), ou un autre jeu D3D9 libre aux shaders compilés ou à fonctions fixes.
-  - **Pas encore** : où vont les 80 à 108 s du moteur entre son tas et sa fenêtre.
+    - Cinq runs de la version Direct3D 8 avec WHPX, sur secteur (quatre où l'hôte faisait tourner les QEMU d'une autre
+      session) : la même faute à chaque fois. Dans trois d'entre eux, une aide temporaire, jamais commitée, a relevé
+      la pile à l'exception, le maximum d'anisotropie (0,0) et la variable (« 0 »).
+    - `quake-timedemo` passe avec WHPX, sur secteur, en 158 s, seul sur l'hôte (la fenêtre à +17 s, le device à
+      +93 s).
+    - Le source de la pile épinglée : `lp_screen.c`, `u_screen.c` et `st_extensions.c` de Mesa 20.3.5, `directx.c`
+      du wined3d de ReactOS 0.4.16. Le code de Mark V désassemblé (Cvar_Set, Cvar_SetValue, le rappel, la lecture
+      du maximum).
+    - `cargo xtask fetch-game` déballe la version Direct3D 8 de l'archive vérifiée ; `cargo xtask lint` ;
+      `cargo test --release --workspace`.
+  - **À trancher (le mainteneur)** : un llvmpipe qui ait le filtrage anisotrope (un Mesa plus récent, lequel : pas
+    vérifié ; la recette de l'ADR-025 épingle Mesa 20.3.5), ou un moteur qui borne ce maximum à 1 (une autre version
+    de Mark V, un autre moteur : pas cherché).
+  - **Pas encore** : où vont les 80 à 108 s entre le tas et la fenêtre de la version Direct3D 9, et les 70 à 126 s
+    entre la fenêtre et le device de la version Direct3D 8.
+  - **Vu en chemin** : `clock_self_test` (ADR-026) a arrêté un démarrage avec WHPX sur l'hôte chargé, avant tout
+    processus (STOP 0x1E : « 10 periods masked advanced the interrupt time by 952609 x 100 ns », 95,3 ms au lieu
+    d'au moins 100) ; le run suivant a passé. Pas cherché plus avant.
 - **Les secteurs en mémoire et le cluster libre : Dev-C++ sur un hôte chargé** (`claude/devcpp-transfers`, M7,
   [`compat/applications.md`](compat/applications.md#les-secteurs-en-mémoire-et-le-cluster-libre--dev-c-sur-un-hôte-chargé-le-2026-12-10)).
   - **Avant.** Sur `main`, la fin de Dev-C++ prenait 11 s sur l'hôte au repos et plus de 15 s sur un hôte 1,4 fois
@@ -226,9 +244,10 @@
   - **Pas encore** :
     - mesurer ce que Present coûte au-delà de StretchDIBits ;
     - une scène de jeu (textures, shaders) : le jeu de référence est choisi le 2026-12-10 (Quake, LibreQuake sous
-      Mark V en Direct3D 9, [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10)),
-      essayé le même jour (`claude/m8-quake-timedemo`, plus haut) : il s'arrête au compilateur HLSL de la pile
-      épinglée ;
+      Mark V, [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10)),
+      essayé le même jour (PR 234 et `claude/m8-quake-dx8`, plus haut) : en Direct3D 9, il s'arrête au compilateur HLSL
+      de la pile épinglée ; en Direct3D 8 (la décision du mainteneur), après la création du device, sur le filtrage
+      anisotrope que llvmpipe n'a pas ;
     - ~~préciser l'accélérateur du critère (le mainteneur)~~ : WHPX ou KVM, précisé par le mainteneur le 2026-12-10.
   - **Suite** : faits, le StretchDIBits direct et le compte de ticks (les entrées ci-dessus).
 

@@ -1,6 +1,6 @@
 //! The reference game of M8's second criterion (`docs/compat/m8-direct3d.md`,
 //! « Le jeu de référence du second critère ») : Quake, the data of
-//! LibreQuake under the Mark V engine in its Direct3D 9 build. Both archives
+//! LibreQuake under the Mark V engine in its Direct3D 8 build. Both archives
 //! are pinned by their official source, their size and their SHA-256;
 //! `cargo xtask fetch-game` downloads them into `third_party/game/` (not in
 //! Git), checks them and unpacks the files the disk needs, with their
@@ -27,16 +27,18 @@ pub struct Archive {
 }
 
 /// Mark V (2017-01-13), a FitzQuake under the GPL version 2 (`gnu.txt`, the
-/// only text of the archive). Its Direct3D 9 build goes through MH's
-/// wrapper of OpenGL, which compiles its shaders at run time (`D3DCompile`
-/// of a `d3dcompiler_NN`). The archive also has the OpenGL build
-/// (`mark_v.exe`) and the Direct3D 8 one (`dx8_mark_v.exe`).
+/// only text of the archive). Its Direct3D 8 build goes through MH's
+/// wrapper of OpenGL and imports `d3d8.dll` alone, without D3DX or an HLSL
+/// compiler. The archive also has the OpenGL build (`mark_v.exe`) and the
+/// Direct3D 9 one (`dx9_mark_v.exe`), whose wrapper compiles an HLSL vertex
+/// shader at run time, which the `d3dcompiler_43` of the pinned ReactOS
+/// does not (`docs/compat/m8-direct3d.md`).
 pub const MARK_V: Archive = Archive {
     file: "1028_mark_v_beta_dx9_opengl_dx8.zip",
     url: "https://www.quaddicted.com/files/engines/1028_mark_v_beta_dx9_opengl_dx8.zip",
     size: 2_269_962,
     sha256: "4f7b26345bb30b1e66bd8f222e0fa9c6c0ef77c55e4ec8707a70a3afa5f57fae",
-    files: &[("dx9_mark_v.exe", "dx9_mark_v.exe"), ("gnu.txt", "gnu.txt")],
+    files: &[("dx8_mark_v.exe", "dx8_mark_v.exe"), ("gnu.txt", "gnu.txt")],
 };
 
 /// LibreQuake v0.09-beta (2025-11-05), its « lite » release, for older
@@ -196,7 +198,7 @@ mod tests {
         paths.sort_unstable();
         paths.dedup();
         assert_eq!(paths.len(), count, "a path given twice");
-        for needed in ["dx9_mark_v.exe", "gnu.txt", "id1/pak0.pak", "id1/pak1.pak", "id1/docs/COPYING"] {
+        for needed in ["dx8_mark_v.exe", "gnu.txt", "id1/pak0.pak", "id1/pak1.pak", "id1/docs/COPYING"] {
             assert!(paths.contains(&needed), "{needed} missing");
         }
         assert!(paths.contains(&"id1/docs/misc-docs/COPYING"), "the GPL of LibreQuake's QuakeC");
@@ -247,7 +249,7 @@ mod tests {
         fs::write(root.join(STAMP), stamp_text()).unwrap();
         let files = disk_files_in(&root).expect("unpacked and stamped");
         assert_eq!(files.len(), MARK_V.files.len() + LIBREQUAKE.files.len());
-        assert_eq!(files[0].1, "QUAKE/dx9_mark_v.exe");
+        assert_eq!(files[0].1, "QUAKE/dx8_mark_v.exe");
         assert!(files.iter().any(|(_, fat)| fat == "QUAKE/id1/pak0.pak"));
         let pak0 = files.iter().find(|(_, fat)| fat == "QUAKE/id1/pak0.pak").unwrap();
         assert_eq!(fs::read(&pak0.0).unwrap(), b"lite/id1/pak0.pak");
@@ -260,7 +262,7 @@ mod tests {
         assert!(disk_files_in(&root).is_none(), "a file missing");
 
         let without = zip::stored(&[("gnu.txt", &b"GPL"[..])]);
-        assert!(unpack(&MARK_V, &without, &root.join("other")).unwrap_err().contains("no dx9_mark_v.exe"));
+        assert!(unpack(&MARK_V, &without, &root.join("other")).unwrap_err().contains("no dx8_mark_v.exe"));
         let _ = fs::remove_dir_all(&root);
     }
 }
