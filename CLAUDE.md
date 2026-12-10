@@ -720,6 +720,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`Dib::from_bits`) et, peinte 1:1 sur une surface qui n'est pas monochrome, se copie par lignes
   (`gdi::dibits::paint_direct`, `Bitmap::copy_bgra_row`), les pixels du cas général (`paint_stretched`) : la copie du
   SwapBuffers de l'ICD passe de 7 à 13 ms à 3 ou 4 avec WHPX ; la scène n'en change pas de façon mesurable.
+  Le jeu de référence du second critère (Quake : LibreQuake sous Mark V en Direct3D 9) épinglé (`cargo xtask
+  fetch-game`, `xtask/src/game.rs`, `requires = game`) et essayé (scénario `quake-timedemo`, `tests/native/quake1.c` :
+  APPDATA donné au moteur, son `timedemo` à 800×600) : la fenêtre et le device Direct3D 9 sur llvmpipe, puis le
+  `d3dcompiler_43` épinglé ne compile pas le vertex shader HLSL de son wrapper, et Mark V s'arrête sur Sys_Error ; un
+  plancher à ce premier blocage, dont la suite est au mainteneur (un compilateur HLSL, une ADR).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

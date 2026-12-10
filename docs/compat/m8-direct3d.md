@@ -314,7 +314,9 @@ appel, le reste en images par seconde, avant → après :
 ## Le jeu de référence du second critère (choisi le 2026-12-10)
 
 Le second critère du M8 demande un jeu D3D9 libre de référence. Choisi le 2026-12-10 : **Quake, avec les données de
-LibreQuake et le moteur Mark V dans sa version Direct3D 9**. Rien n'est encore essayé sous Mino.
+LibreQuake et le moteur Mark V dans sa version Direct3D 9**. Essayé sous Mino le même jour (scénario `quake-timedemo`,
+[plus bas](#lessai-sous-mino-scénario-quake-timedemo)) : il s'arrête avant son `timedemo`, au compilateur HLSL de la
+pile épinglée.
 
 **Ce que le jeu devait avoir.**
 - Être libre, moteur et données : rien à acheter, des archives épinglées par `xtask` avec leur SHA-256, comme les
@@ -322,40 +324,112 @@ LibreQuake et le moteur Mark V dans sa version Direct3D 9**. Rien n'est encore e
 - Un rendu Direct3D 9 sous Windows, en 32 bits, dans une version qui tourne sous XP.
 - Assez léger pour llvmpipe sur un seul processeur, à 800×600.
 - Une mesure intégrée que le banc lit : le `timedemo` de Quake imprime à la console les trames, les secondes et les
-  images par seconde d'une démo, et `-condebug` écrit la console dans `qconsole.log` (le code d'id ; à vérifier dans
-  Mark V).
+  images par seconde d'une démo, et `-condebug` écrit la console dans `qconsole.log` (Mark V l'écrit dans
+  `id1\qconsole.log`, vu sous Mino).
 
 **Le choix.**
 - **Le moteur** : Mark V, dérivé de FitzQuake, sous GPL comme le moteur de Quake. Sa version Direct3D 9 passe par
-  le wrapper de MH, qui traduit ses appels OpenGL en Direct3D 9 à fonctions fixes : wined3d les rend par ses shaders de
-  remplacement, puis llvmpipe. Sur Quaddicted (`files/engines/`), la dernière version Windows avec Direct3D 9 est
-  `1028_mark_v_beta_dx9_opengl_dx8.zip` (2017-01-13, 2,1 Mio).
+  le wrapper de MH, qui traduit ses appels OpenGL en Direct3D 9 : à fonctions fixes pour les pixels, mais avec un
+  vertex shader en HLSL (`MainVS`, profil `vs_2_0` : les matrices de projection, de vue et de texture, et le
+  décalage d'un demi-texel), compilé à la création du device par `D3DCompile`. Sur Quaddicted (`files/engines/`), la
+  dernière version Windows avec Direct3D 9 est `1028_mark_v_beta_dx9_opengl_dx8.zip` (2017-01-13, 2,1 Mio).
 - **Les données** : LibreQuake (v0.09-beta), un remplacement libre des données de Quake : l'art sous licence BSD, le
   QuakeC sous GPL. Avec le code de Quake, son README annonce un jeu entièrement libre.
 
 **Écartés.**
 - **DirectQ 1.9.0** (MH, 2012 ; Windows 2000 et XP selon le readme de sa 1.8.4) : Direct3D 9 natif, mais ses
-  versions d'après la 1.8.666b demandent une carte à shaders (une Radeon 9500 ou mieux, dit ce readme). Ses shaders
-  passeraient par le compilateur HLSL de la pile épinglée, pas mesuré. C'est le second choix.
+  versions d'après la 1.8.666b demandent une carte à shaders (une Radeon 9500 ou mieux, dit ce readme). C'est le
+  second choix ; il bute sur le même compilateur ([plus bas](#lessai-sous-mino-scénario-quake-timedemo)).
 - **Le Quake partagiciel** (`pak0.pak` de la 1.06, avec ses démos `demo1` à `demo3`) : la mesure de Quake depuis 1996,
   mais ses données ne sont pas libres. C'est le repli de la mesure si LibreQuake n'a pas de démo que Mark V lise.
 - **Les jeux 2D par SDL2** : Direct3D 9 n'y affiche qu'une image calculée par le processeur ; ce n'est pas la charge
   d'un jeu 3D.
 - **Les jeux libres d'Ogre ou d'Irrlicht** : lourds pour llvmpipe sur un processeur, ou en OpenGL sous XP (Ogre 2).
 
-**Pas encore vérifié.**
-- Que Mark V en Direct3D 9 tourne sous XP (la page de Quaddicted ne le dit pas), et ce qu'il demande à `d3dx9`.
-- Sa licence, à lire dans son archive.
-- Que les cartes de LibreQuake se chargent dans Mark V (format BSP, limites du moteur).
-- Que LibreQuake a des démos lisibles par `timedemo` : sinon, en enregistrer une, ou mesurer avec celles du
-  partagiciel.
+**Vérifié dans les archives** (2026-12-10).
+- La licence de Mark V : `gnu.txt` de son archive, la GPL v2. Celles de LibreQuake : `id1/docs` de la sienne (BSD
+  pour l'art, GPL pour le QuakeC, Freedoom pour une partie des textures), copiées sur le disque avec le jeu.
+- `dx9_mark_v.exe` (build 1028, 2017-01-13) importe `d3d9.dll` et des DLL qu'XP a (KERNEL32, USER32, GDI32,
+  COMDLG32, SHELL32, ole32, WINMM, WS2_32, SHLWAPI). Il charge par leur nom `d3dx9_NN.dll`, de 99 à 24 (il en prend
+  D3DXLoadSurfaceFromMemory et D3DXSaveSurfaceToFileA), et `d3dcompiler_NN.dll`, de 99 à 33 (D3DCompile). La pile
+  épinglée a `d3dx9_24` à `d3dx9_43` (WineStaging-6.0-rc5) et `d3dcompiler_43` (WineStaging-4.18).
+- Les cartes de LibreQuake sont en BSP 29, le format de Quake. Ses trois démos (`demo1` à `demo3`, dans `pak0.pak`)
+  sont au protocole 15, celui de Quake : `demo1` joue `maps/lq_e0m1.bsp` (« Baseless Base Banter », 4 533 blocs, dans
+  `pak1.pak`). Mark V ne les a pas encore lues sous Mino : il s'arrête avant.
 
-**Suite** : épingler les deux archives (`xtask`, SHA-256), puis un scénario qui lance le `timedemo` à 800×600 avec
-`--accel` et fixe un plancher de 20 images par seconde.
+**Épinglé** : `cargo xtask fetch-game` (`xtask/src/game.rs`) télécharge les deux archives, vérifie leur taille puis
+leur SHA-256, et déballe dans `third_party/game/quake` ce qui va sur le disque : `dx9_mark_v.exe` et `gnu.txt` de
+Mark V, `id1/pak0.pak`, `id1/pak1.pak` et les licences de LibreQuake. `requires = game` (avec `requires = icd`) met
+cet arbre dans `C:\QUAKE` du disque de l'ICD.
+
+| Archive | Taille | SHA-256 |
+|---|---:|---|
+| `1028_mark_v_beta_dx9_opengl_dx8.zip` (Quaddicted, `files/engines/`) | 2 269 962 | `4f7b26345bb30b1e66bd8f222e0fa9c6c0ef77c55e4ec8707a70a3afa5f57fae` |
+| `lite.zip` de LibreQuake v0.09-beta (GitHub, `lavenderdotpet/LibreQuake`) | 55 987 573 | `428e736b2f01d953e09a08c60bee975bdc4a0ac2219e97fa095c8af41754da83` |
+
+### L'essai sous Mino (scénario `quake-timedemo`)
+
+Le 2026-12-10, avec WHPX, sur secteur. `QUAKE1.EXE` (`tests/native/quake1.c`) prend la place de `winlogon` et
+lance :
+
+```
+C:\QUAKE\dx9_mark_v.exe -basedir C:\QUAKE -condebug -window -width 800 -height 600 -nosound -nocdaudio -nojoy
+    +timedemo demo1
+```
+
+Il relaie au port série chaque ligne nouvelle de `qconsole.log`, et imprime chaque fenêtre du moteur, avec le texte
+d'une boîte de dialogue.
+
+**Le premier essai : APPDATA.** Le moteur meurt avant d'écrire sa console, sur une violation d'accès
+(c0000005 en `dx9_mark_v.exe+0x91130`, EAX = 0) : sa fonction en 0x48f110 copie `getenv("APPDATA")` par `strlcpy`
+sans voir qu'il est NULL. `winlogon` donne APPDATA aux programmes d'une session (CreateUserEnvironment,
+`base/system/winlogon/environment.c` de ReactOS), et le lanceur, qui le remplace, n'a pas de session : il donne
+donc APPDATA au moteur (`C:\QUAKE\Application Data`). C'est un écart du banc, pas un défaut de Mino.
+
+**Le chemin, dans l'ordre** (en secondes depuis le lancement du moteur, sur deux runs) :
+- +21 et +23 s : la console (« DirectX 9 Mark V Windows (Build: 1028) »), le cache dans APPDATA.
+- +23 et +25 s : pas de réseau (gethostbyname échoue : UDP et UDPv6 désactivés, le moteur continue), puis le tas
+  de 256 Mio.
+- wined3d s'ouvre sur llvmpipe (« No card selector available for card vendor 0000 (using GL_RENDERER "llvmpipe
+  (LLVM 11.1.0, 128 bits)") », « PolygonOffset scale factor detection failed ») ; `d3dx9_43` se charge, après 56
+  échecs attendus (les numéros 99 à 44).
+- +105 et +131 s : la fenêtre « DirectX 9 Mark V », de zone cliente 800×600.
+- Le wrapper crée un device à traitement matériel des sommets (`D3DCREATE_HARDWARE_VERTEXPROCESSING`), charge
+  `d3dcompiler_43` (après les mêmes 56 échecs) et compile `MainVS` : « HLSL shader parsing failed. »
+  (`dll/directx/wine/d3dcompiler_43/compiler.c:828`). Il relâche le device, en crée un à traitement logiciel des
+  sommets (`D3DCREATE_SOFTWARE_VERTEXPROCESSING`), et la compilation échoue encore.
+- +135 et +167 s : Sys_Error montre la boîte « Quake Error » : « failed to create Direct3D vertex shader with
+  software VP device ».
+
+**Le blocage : le compilateur HLSL de la pile épinglée.** Le `d3dcompiler_43` de ReactOS 0.4.16 est celui de
+WineStaging-4.18 (`media/doc/WINESYNC.txt`). Son analyseur (`hlsl.y`) lit le source mais n'écrit pas de bytecode :
+`parse_hlsl` rend toujours NULL, et `compile_shader` rend D3DXERR_INVALIDDATA (0x88760b59). Ce code de l'espace
+utilisateur ne dépend pas du noyau : rien de Mino ne manque sur ce chemin. Aucun jeu qui compile son HLSL à
+l'exécution ne passera ce point avec la pile épinglée.
+- **DirectQ**, le second choix, ne passe pas mieux : il importe `d3dx9_43` et crée ses effets par
+  `D3DXCreateEffect` depuis leur source. Le `d3dx9` épinglé les compile par `D3DCompile` au profil `fx_2_0`
+  (`effect.c`), que `d3dcompiler_43` refuse (« not yet supported » : D3DERR_INVALIDCALL). Pas essayé sous Mino.
+- **Les démos du partagiciel**, le repli de la mesure, n'y changent rien : c'est le moteur qui s'arrête.
+
+**Les suites possibles**, à trancher par le mainteneur (rien n'est contourné ici) :
+- Un compilateur HLSL dans la pile : les versions récentes de Wine compilent le HLSL par vkd3d-shader (quelle
+  version, et pour quels profils : pas vérifié). Ce serait une DLL hors de ReactOS épinglé, comme l'ICD Mesa : une ADR.
+- La version Direct3D 8 de Mark V (`dx8_mark_v.exe`, dans la même archive) : pas de HLSL, le `d3d8` de Wine sur
+  wined3d. Ce n'est plus un jeu Direct3D 9 : le critère serait à reformuler.
+- Un autre jeu Direct3D 9 libre, dont les shaders sont livrés compilés (en bytecode) ou dont le rendu est à
+  fonctions fixes.
+
+**Pas encore** : où vont les 80 à 108 s qui séparent le tas de la fenêtre. La console n'en dit rien, et le port
+série n'y montre que l'ouverture de wined3d et les 56 essais de `d3dx9` : à mesurer, par une trace d'essai des
+services du moteur.
 
 ## Vu en chemin
 
 - NtGdiGetDeviceGammaRamp (0x10ab) n'a pas de handler : wined3d le demande à la création du device et s'en passe.
+- Mark V (le 2026-12-10, sans effet sur son chemin) : NtGdiSetDeviceGammaRamp (0x110d), NtIsProcessInJob,
+  NtApphelpCacheControl et NtUserNotifyProcessCreate (CreateProcess de `kernel32`), NtSetInformationThread
+  (classe 9), NtQuerySystemInformation (classe 0x2c) n'ont pas de handler ; puis, à sa boîte d'erreur,
+  NtUserCallOneParam (0x31), NtUserCallHwnd (0x49) et NtUserSystemParametersInfo (0x100a).
 - Avec l'ICD, wined3d écrit « PolygonOffset scale factor detection failed, using fallback value 2^23 » à la
   création du device : sans effet sur le triangle.
 - NtGdiExtEscape (0x108e) n'avait pas de handler : `opengl32` demande QUERYESCSUPPORT pour OPENGL_GETINFO et, sans
@@ -440,6 +514,13 @@ absente, versions différentes, échappement promis sans réponse). Retirer Wind
 `d3d9-triangle` (`requires = icd`) lance la même sonde avec l'ICD sur le disque : il attend l'ICD annoncé,
 llvmpipe comme renderer, chaque appel de la sonde à 0 jusqu'à la trame présentée, et interdit « Could not load
 the ICD DLL », un refus de version et un STOP ; puis quatre pixels de la capture (`screen`).
+
+`quake-timedemo` (`requires = icd, game`) est un plancher au premier blocage du jeu de référence : il attend APPDATA
+donné, la console de Mark V (sa version, son tas), wined3d sur llvmpipe, la fenêtre de 800×600, puis « HLSL shader
+parsing failed. », le texte de Sys_Error et « [quake] BLOCKED » ; il interdit « [quake] FAIL » (le lanceur qui
+échoue, le moteur qui finit ou plante sans boîte d'erreur) et un STOP. Avec un compilateur HLSL, il échouera sur
+« HLSL shader parsing failed. » : on le montera alors jusqu'au `timedemo` (« [quake] PASS », le débit), puis au
+plancher de 20 images par seconde.
 
 `d3d9-fps` (`requires = icd`) lance `D3D2.EXE` : il attend la zone cliente de 800×600 en (4, 24), la fin de chacune
 des quatre mesures et la réussite, interdit « [fps] FAIL » et un STOP, puis vérifie quatre cases du damier de la
