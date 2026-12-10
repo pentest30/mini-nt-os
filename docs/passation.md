@@ -31,8 +31,8 @@
     - le temps hors des services, 4,3 à 7,4 s de la fin de Dev-C++ (69 et 77 % de ce qui reste, sur AMD et
       Intel) : le code de Dev-C++ et de `profile.c`, mais aussi fautes de page, interruptions et autres threads ;
       pas mesuré plus avant ;
-    - au premier lancement du banc, Dev-C++ vit encore 15 s après WM_CLOSE dans 5 runs de `main` sur 7, et 3 sur 7
-      avec les secteurs en mémoire (le plancher ne l'attend pas).
+    - au premier lancement du banc, Dev-C++ vit encore 15 s après WM_CLOSE dans 5 runs de `main` sur 7, dans 1 sur 4
+      avec les deux corrections et 2 sur 3 avec les secteurs en mémoire seuls (le plancher ne l'attend pas).
 
 - **La boucle d'attente de `d3d9-fps` et QueryPerformanceCounter** (`claude/qpc-polling`, M8,
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
