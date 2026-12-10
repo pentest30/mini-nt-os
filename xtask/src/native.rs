@@ -109,6 +109,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["appbench.c"], "APPBENCH.EXE", Toolchain::MinGwWin32),
     (&["d3d1.c"], "D3D1.EXE", Toolchain::MinGwWin32),
     (&["d3d2.c"], "D3D2.EXE", Toolchain::MinGwWin32),
+    (&["quake1.c"], "QUAKE1.EXE", Toolchain::MinGwWin32),
     (&["auth1.c"], "AUTH1.EXE", Toolchain::MinGwWin32),
     (&["calc1.c"], "CALC1.EXE", Toolchain::MinGwWin32),
     (&["mine1.c"], "MINE1.EXE", Toolchain::MinGwWin32),
