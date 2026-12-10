@@ -683,7 +683,6 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   INI vidé, 5,4 des 7,2 s de ses écritures). La fin de Dev-C++ ne lit plus un secteur du disque, ses services prennent
   1,9 à 2,2 s au lieu de 12,8 à 14 s, et elle finit en 6,3 s sur AMD, 9,6 s sur Intel, sur un hôte 1,4 et 1,8 fois
   plus lent que l'hôte au repos, où `main` dépasse les 15 s : `app-devcpp` passe sur AMD et Intel.
-  à se déballer. Scénario `sequential-file` (`tests/native/seqfile1.c`).
   `minoinit` enregistre `ole32` d'abord, comme EarlyRegisterDlls de `syssetup.inf` (le proxy et le stub
   d'IDataObject : sans eux, OleSetClipboard rendait E_NOINTERFACE après avoir vidé le presse-papiers, et le Ctrl+C de
   Writer ne copiait rien) ; `atl100.dll` (AtlCreateRegistrar, que le DllRegisterServer des DLL de Wine charge par son

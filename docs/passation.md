@@ -28,9 +28,9 @@
       contre 13 s, 15 s (échec) et 15 s pour `main`. Intel : 9 s, contre 13, 8 et 7 s ; sans trace, la charge de
       l'hôte fait varier ces fins du simple au double.
   - **Pas encore** :
-    - le temps hors des services, 4,3 à 7,4 s de la fin de Dev-C++ (70 à 77 % de ce qui reste) : le code de
-      Dev-C++ et de `profile.c`, mais aussi fautes de page, interruptions et autres threads ; pas mesuré plus
-      avant ;
+    - le temps hors des services, 4,3 à 7,4 s de la fin de Dev-C++ (69 et 77 % de ce qui reste, sur AMD et
+      Intel) : le code de Dev-C++ et de `profile.c`, mais aussi fautes de page, interruptions et autres threads ;
+      pas mesuré plus avant ;
     - au premier lancement du banc, Dev-C++ vit encore 15 s après WM_CLOSE dans 5 runs de `main` sur 7, et 3 sur 7
       avec les secteurs en mémoire (le plancher ne l'attend pas).
 

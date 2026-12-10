@@ -1606,12 +1606,12 @@ compilation, qui lit et écrit par Io, n'est pas un témoin indépendant de la c
 départagent pas les deux Io ; la paire profilée le fait.
 
 **Pas encore.**
-- Le temps hors des services fait 4,3 à 7,4 s de la fin sur la branche, 70 à 77 % de ce qui reste. Le profileur
-  temporaire y compte tout ce qui sépare deux services d'un thread de Dev-C++ : son code (`profile.c` de `kernel32`
-  relit et analyse l'INI entier pour chaque clé), mais aussi les fautes de page, les interruptions et les autres
-  threads. Sur `main`, il n'en compte que 1,0 à 2,3 s : 16 µs par appel sur Intel, contre 85 µs sur la branche. Une
-  partie en est sans doute du temps (interruptions, autres threads) que les services de `main` absorbaient. Pas mesuré
-  plus avant.
+- Le temps hors des services fait l'essentiel de ce qui reste de la fin sur la branche : 4,3 s des 6,3 s sur AMD et
+  7,4 s des 9,6 s sur Intel (4 327 ms sur 6 284 et 7 360 sur 9 613, 69 et 77 %). Le profileur temporaire y compte tout
+  ce qui sépare deux services d'un thread de Dev-C++ : son code (`profile.c` de `kernel32` relit et analyse l'INI
+  entier pour chaque clé), mais aussi les fautes de page, les interruptions et les autres threads. Sur `main`, il n'en
+  compte que 1,0 à 2,3 s : 16 µs par appel sur Intel, contre 85 µs sur la branche. Une partie en est sans doute du
+  temps (interruptions, autres threads) que les services de `main` absorbaient. Pas mesuré plus avant.
 - Une allocation d'un cluster de 512 octets écrit encore un secteur de la FAT dans ses deux copies. Des clusters de
   4 Kio sur les grands disques (`libs/fatfs`) en écriraient huit fois moins pour un petit fichier qui grandit.
 - Le cache des secteurs a une taille fixe (2 048 secteurs par volume) et reste à part de `io::section_cache`.
