@@ -1589,9 +1589,12 @@ ligne AMD de la correction complète vient d'un run qui mesurait aussi chaque op
 
 Sur Intel, `main` échoue sur un hôte moins chargé (1,6 µs) que celui où la branche finit en 9,6 s (2,0 µs, 1,8 fois
 l'hôte au repos). Sur AMD, la branche finit en 6,3 s sur un hôte 1,4 fois plus lent que l'hôte au repos.
-`FatMount::write` y prend 1,1 s, contre 7,2 s avec les secteurs en mémoire seuls, sur un hôte plus chargé. Les
-écritures de la FAT passent aussi de 3 916 à 2 178 secteurs : les clusters d'un INI réécrit se suivent, et tiennent
-dans moins de secteurs de la FAT.
+`FatMount::write` y prend 1,14 s, presque tout en écritures ATA (1,09 s pour tout le run) : les 5,4 s de calcul
+mesurées avec les secteurs en mémoire seuls ont disparu. Ce run-là était sur un hôte plus chargé (2,4 µs), ce qui
+n'explique pas 5,4 s devenues presque rien ; mais le rapport des 7,2 s aux 1,14 s mêle la correction et la charge. À
+charge défavorable, NtWriteFile coûtait 1,90 ms avec les secteurs en mémoire seuls sur un hôte moins chargé (1,1 µs),
+et 0,53 ms ici : la correction le divise par 3,6 au moins. Les écritures de la FAT passent aussi de 3 916 à 2 178
+secteurs : les clusters d'un INI réécrit se suivent, et tiennent dans moins de secteurs de la FAT.
 
 Sans trace, par paires (la branche puis `main`, l'hôte partagé avec les QEMU d'autres sessions), `app-devcpp` passe à
 chaque run de la branche. Les durées sont la fin de Dev-C++ (de « ran » à la fin du parcours), puis la compilation (de
