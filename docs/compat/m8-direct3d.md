@@ -250,7 +250,9 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
     (`num_threads` vaut 0 sur un seul processeur, `lp_screen.c`) et rastérise dans le thread de wined3d, qui
     partage le processeur avec celui du jeu ; le critère parle de 4 cœurs de l'hôte ;
   - la scène n'est pas celle d'un jeu (ni textures, ni shaders, ni sommets dans un tampon) ;
-  - l'accélérateur de QEMU : le mainteneur l'a précisé le 2026-12-10, le critère se mesure avec WHPX ou KVM.
+  - l'accélérateur de QEMU : le mainteneur l'a précisé le 2026-12-10, le critère se mesure avec WHPX ou KVM. KVM
+    n'est pas encore mesuré : `icd-build` ne tourne que sous Windows (`xtask/src/icd.rs`), et sans l'ICD les
+    scénarios `requires = icd` sont sautés.
 - **Le StretchDIBits de win32k** (`sys::gdi::nt_gdi_stretch_dibits_internal`, `gdi::dibits::stretch_dibits`) copiait
   toute la DIB du processus dans un tampon mis à zéro, la décodait en couleurs (`Dib::decode`), puis traitait chaque
   pixel : `source_of` (une division), `Dib::pixel`, `layout.pixel`, `set_pixel`. Le cas de l'ICD copie désormais des
@@ -308,6 +310,48 @@ appel, le reste en images par seconde, avant → après :
 - **Avec l'horloge du TSC** (la PR 227, fusionnée ensuite : `xtask` sort QEMU du bridage des minuteries), un run de
   chaque : StretchDIBits à 26,5 ms sous TCG et 3,4 avec WHPX, la scène à 0,74 et 38,8 images par seconde, le compte
   de ticks d'accord avec le compteur de performance.
+
+## Le jeu de référence du second critère (choisi le 2026-12-10)
+
+Le second critère du M8 demande un jeu D3D9 libre de référence. Choisi le 2026-12-10 : **Quake, avec les données de
+LibreQuake et le moteur Mark V dans sa version Direct3D 9**. Rien n'est encore essayé sous Mino.
+
+**Ce que le jeu devait avoir.**
+- Être libre, moteur et données : rien à acheter, des archives épinglées par `xtask` avec leur SHA-256, comme les
+  applications du M7.
+- Un rendu Direct3D 9 sous Windows, en 32 bits, dans une version qui tourne sous XP.
+- Assez léger pour llvmpipe sur un seul processeur, à 800×600.
+- Une mesure intégrée que le banc lit : le `timedemo` de Quake imprime à la console les trames, les secondes et les
+  images par seconde d'une démo, et `-condebug` écrit la console dans `qconsole.log` (le code d'id ; à vérifier dans
+  Mark V).
+
+**Le choix.**
+- **Le moteur** : Mark V, dérivé de FitzQuake, sous GPL comme le moteur de Quake. Sa version Direct3D 9 passe par
+  le wrapper de MH, qui traduit ses appels OpenGL en Direct3D 9 à fonctions fixes : wined3d les rend par ses shaders de
+  remplacement, puis llvmpipe. Sur Quaddicted (`files/engines/`), la dernière version Windows avec Direct3D 9 est
+  `1028_mark_v_beta_dx9_opengl_dx8.zip` (2017-01-13, 2,1 Mio).
+- **Les données** : LibreQuake (v0.09-beta), un remplacement libre des données de Quake : l'art sous licence BSD, le
+  QuakeC sous GPL. Avec le code de Quake, son README annonce un jeu entièrement libre.
+
+**Écartés.**
+- **DirectQ 1.9.0** (MH, 2012 ; Windows 2000 et XP selon le readme de sa 1.8.4) : Direct3D 9 natif, mais ses
+  versions d'après la 1.8.666b demandent une carte à shaders (une Radeon 9500 ou mieux, dit ce readme). Ses shaders
+  passeraient par le compilateur HLSL de la pile épinglée, pas mesuré. C'est le second choix.
+- **Le Quake partagiciel** (`pak0.pak` de la 1.06, avec ses démos `demo1` à `demo3`) : la mesure de Quake depuis 1996,
+  mais ses données ne sont pas libres. C'est le repli de la mesure si LibreQuake n'a pas de démo que Mark V lise.
+- **Les jeux 2D par SDL2** : Direct3D 9 n'y affiche qu'une image calculée par le processeur ; ce n'est pas la charge
+  d'un jeu 3D.
+- **Les jeux libres d'Ogre ou d'Irrlicht** : lourds pour llvmpipe sur un processeur, ou en OpenGL sous XP (Ogre 2).
+
+**Pas encore vérifié.**
+- Que Mark V en Direct3D 9 tourne sous XP (la page de Quaddicted ne le dit pas), et ce qu'il demande à `d3dx9`.
+- Sa licence, à lire dans son archive.
+- Que les cartes de LibreQuake se chargent dans Mark V (format BSP, limites du moteur).
+- Que LibreQuake a des démos lisibles par `timedemo` : sinon, en enregistrer une, ou mesurer avec celles du
+  partagiciel.
+
+**Suite** : épingler les deux archives (`xtask`, SHA-256), puis un scénario qui lance le `timedemo` à 800×600 avec
+`--accel` et fixe un plancher de 20 images par seconde.
 
 ## Vu en chemin
 

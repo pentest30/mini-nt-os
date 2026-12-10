@@ -48,6 +48,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [221](https://github.com/pentest30/mini-nt-os/pull/221) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
 | [224](https://github.com/pentest30/mini-nt-os/pull/224) | 7 | 6 | 1 | 0 | 0 | 0 | 0 |
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| [231](https://github.com/pentest30/mini-nt-os/pull/231) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| **Total** | **120** | **67** | **13** | **8** | **4** | **28** | **6** |
+
+Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216,
+218, 220, 221, 224, 227 et 231 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
 | [232](https://github.com/pentest30/mini-nt-os/pull/232) | 7 | 4 | 1 | 0 | 2 | 0 | 0 |
 | **Total** | **126** | **70** | **14** | **8** | **6** | **28** | **6** |
 
@@ -59,6 +64,10 @@ recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois table
 
 Ce qui ressort :
 
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (67 sur 120). Le bot est bon sur les
+  bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
+  sur les documents qui contredisent le code.
+- **Les remarques sans suite.** Elles sont 28 sur 120. Le bot juge d'après la documentation de Win32 ou Wine, alors que
 - **Ce qui a servi.** Plus de la moitié des remarques sont fondées (70 sur 126). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
@@ -520,6 +529,14 @@ a posté aucune. La correction va dans la PR 229, qui ajoute les mesures sous Vi
 
 Aucun défaut manqué vérifié.
 
+## PR 231 : l'accélérateur du second critère du M8
+
+Commit relu par Vortex : `604c56d` (la PR entière). Évalué le 2026-12-10, après la fusion. Une remarque. La
+correction va dans la PR suivante, avec le choix du jeu D3D9 de référence.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/05-feuille-de-route.md:154` | Le critère accepte KVM, mais la mesure liée ne donne que TCG et WHPX, et la passation dit qu'`icd-build` n'a pas encore d'hôte Linux : `d3d9-fps` (`requires = icd`) n'y tourne pas. Dire que KVM n'est pas mesuré, ou le retirer du critère. | Fondé | `icd-build` refuse tout hôte autre que Windows (`xtask/src/icd.rs:308`) ; sans l'ICD, les scénarios `requires = icd` sont sautés. Aucun run sous KVM. KVM reste dans le critère : c'est la décision du mainteneur. | `8e9cca5` : le critère et `compat/m8-direct3d.md` disent que KVM n'est pas encore mesuré, et pourquoi. |
 ## PR 232 : les secteurs en mémoire et le cluster libre (`app-devcpp` sur un hôte chargé)
 
 Commits relus par Vortex : `4f01f0d` (la PR entière), puis `a429aee`, `a773cea` et `5a52e8a` (quatre passes).

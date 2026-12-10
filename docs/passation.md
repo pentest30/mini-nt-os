@@ -198,7 +198,9 @@
       WHPX~~ : faux, mesuré par `claude/qpc-polling` (ci-dessus) ; les deux chiffres venaient de deux runs.
   - **Pas encore** :
     - mesurer ce que Present coûte au-delà de StretchDIBits ;
-    - une scène de jeu (textures, shaders) ;
+    - une scène de jeu (textures, shaders) : le jeu de référence est choisi le 2026-12-10 (Quake, LibreQuake sous
+      Mark V en Direct3D 9, [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10)),
+      pas encore essayé ;
     - ~~préciser l'accélérateur du critère (le mainteneur)~~ : WHPX ou KVM, précisé par le mainteneur le 2026-12-10.
   - **Suite** : faits, le StretchDIBits direct et le compte de ticks (les entrées ci-dessus).
 
