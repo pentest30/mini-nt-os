@@ -1,5 +1,32 @@
 # Notes de passation
 
+- **Le jeu de référence du M8 sous Mino : le premier blocage** (`claude/m8-quake-timedemo`, M8, empilée sur
+  `claude/m8-reference-game` ; [`compat/m8-direct3d.md`](compat/m8-direct3d.md#lessai-sous-mino-scénario-quake-timedemo)).
+  - **Ce qui change.**
+    - `cargo xtask fetch-game` (`xtask/src/game.rs`) épingle le moteur Mark V (build 1028, sa version Direct3D 9,
+      GPL v2) et les données de LibreQuake (v0.09-beta, lite) : taille et SHA-256 vérifiés, déballés dans
+      `third_party/game`, licences comprises. `requires = game` (avec `requires = icd`) les met dans `C:\QUAKE` du
+      disque de l'ICD.
+    - `tests/native/quake1.c` (`QUAKE1.EXE`, commande initiale) donne APPDATA au moteur, comme `winlogon` aux
+      programmes d'une session : sans lui, Mark V copie un NULL et meurt (c0000005). Il lance `dx9_mark_v.exe` en
+      fenêtre à 800×600 sur le `timedemo` de `demo1` avec `-condebug`, relaie `qconsole.log` au port série, imprime
+      les fenêtres du moteur et finit sur PASS (le débit de la démo), BLOCKED (la boîte d'erreur du moteur, avec son
+      texte) ou FAIL.
+    - Scénario `quake-timedemo`, un plancher au premier blocage.
+  - **Le blocage.** Le moteur démarre, écrit sa console, fait sa fenêtre de 800×600 et un device Direct3D 9 sur
+    wined3d et llvmpipe. Puis son wrapper D3D9 compile son vertex shader HLSL (`MainVS`, `vs_2_0`) par `D3DCompile`,
+    et le `d3dcompiler_43` épinglé (WineStaging-4.18) n'écrit pas de bytecode (« HLSL shader parsing failed. »).
+    Mark V s'arrête sur « failed to create Direct3D vertex shader with software VP device ». Rien de Mino ne manque
+    sur ce chemin. DirectQ, le second choix, compile ses effets (`fx_2_0`) par le même compilateur.
+  - **Vérifié.**
+    - `quake-timedemo` passe avec WHPX, sur secteur, en 203 s : la fenêtre à +105 s, la boîte d'erreur à +135 s.
+    - Le premier run, avant APPDATA, finit sur « [quake] FAIL » : le moteur fini sans `timedemo`, sur c0000005.
+    - `cargo xtask fetch-game` depuis rien : les deux archives téléchargées, vérifiées, et les mêmes octets.
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+  - **À trancher (le mainteneur)** : un compilateur HLSL dans la pile (les versions récentes de Wine passent par
+    vkd3d-shader : une DLL hors de ReactOS épinglé, une ADR), la version Direct3D 8 de Mark V (le critère serait à
+    reformuler), ou un autre jeu D3D9 libre aux shaders compilés ou à fonctions fixes.
+  - **Pas encore** : où vont les 80 à 108 s du moteur entre son tas et sa fenêtre.
 - **Les secteurs en mémoire et le cluster libre : Dev-C++ sur un hôte chargé** (`claude/devcpp-transfers`, M7,
   [`compat/applications.md`](compat/applications.md#les-secteurs-en-mémoire-et-le-cluster-libre--dev-c-sur-un-hôte-chargé-le-2026-12-10)).
   - **Avant.** Sur `main`, la fin de Dev-C++ prenait 11 s sur l'hôte au repos et plus de 15 s sur un hôte 1,4 fois
@@ -200,7 +227,8 @@
     - mesurer ce que Present coûte au-delà de StretchDIBits ;
     - une scène de jeu (textures, shaders) : le jeu de référence est choisi le 2026-12-10 (Quake, LibreQuake sous
       Mark V en Direct3D 9, [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10)),
-      pas encore essayé ;
+      essayé le même jour (`claude/m8-quake-timedemo`, plus haut) : il s'arrête au compilateur HLSL de la pile
+      épinglée ;
     - ~~préciser l'accélérateur du critère (le mainteneur)~~ : WHPX ou KVM, précisé par le mainteneur le 2026-12-10.
   - **Suite** : faits, le StretchDIBits direct et le compte de ticks (les entrées ci-dessus).
 

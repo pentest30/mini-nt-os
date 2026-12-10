@@ -725,6 +725,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`Dib::from_bits`) et, peinte 1:1 sur une surface qui n'est pas monochrome, se copie par lignes
   (`gdi::dibits::paint_direct`, `Bitmap::copy_bgra_row`), les pixels du cas général (`paint_stretched`) : la copie du
   SwapBuffers de l'ICD passe de 7 à 13 ms à 3 ou 4 avec WHPX ; la scène n'en change pas de façon mesurable.
+  Le jeu de référence du second critère (Quake : LibreQuake sous Mark V en Direct3D 9) épinglé (`cargo xtask
+  fetch-game`, `xtask/src/game.rs`, `requires = game`) et essayé (scénario `quake-timedemo`, `tests/native/quake1.c` :
+  APPDATA donné au moteur, son `timedemo` à 800×600) : la fenêtre et le device Direct3D 9 sur llvmpipe, puis le
+  `d3dcompiler_43` épinglé ne compile pas le vertex shader HLSL de son wrapper, et Mark V s'arrête sur Sys_Error ; un
+  plancher à ce premier blocage, dont la suite est au mainteneur (un compilateur HLSL, une ADR).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
@@ -747,6 +752,7 @@ cargo xtask syscall-gen                              # régénère abi/src/servi
 cargo xtask fetch-userland [--archive FICHIER]       # ReactOS épinglé : archive vérifiée, arborescence dans third_party/
 cargo xtask icd-build [--toolchain DIR]              # ICD Mesa pour XP (ADR-025), construit et vérifié dans third_party/
 cargo xtask fetch-apps [--app ID]                    # installeurs du banc du M7, vérifiés, dans third_party/apps/
+cargo xtask fetch-game                               # jeu de référence du M8 (Mark V, LibreQuake), vérifié, dans third_party/game/
 cargo xtask help
 ```
 
@@ -774,6 +780,10 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   vérifié, `WINDOWS\SYSTEM32\MESAICD.DLL`, et ses avis de licence (`WINDOWS\LICENCES`) vont sur un disque système
   `C:` à part, plus grand que le disque RAM (50 Mio : le chargeur en prend 64 au plus) ; sans l'ICD, le scénario est
   sauté (scénario `d3d9-triangle`).
+- `requires = game` (avec `requires = icd`) : le jeu de référence du M8 (`xtask/src/game.rs` : le moteur Mark V
+  et les données de LibreQuake, épinglés, que `cargo xtask fetch-game` vérifie et déballe) va dans `C:\QUAKE` du
+  disque de l'ICD, avec tout l'arbre de ReactOS (le moteur charge des DLL par leur nom) ; sans lui, le scénario est
+  sauté (scénario `quake-timedemo`).
 - `screen = X Y RRGGBB` : une fois les marqueurs trouvés, le moniteur de QEMU fait une capture de l'écran
   (`screen.ppm` dans le répertoire du run) où le pixel (X, Y) doit avoir cette couleur.
 - `screen-wait = SECONDES` : l'écran peut mettre ce temps à montrer les pixels de `screen` après les marqueurs

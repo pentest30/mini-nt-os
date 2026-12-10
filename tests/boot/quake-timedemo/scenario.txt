@@ -1,0 +1,39 @@
+# M8: the reference game of the second criterion (docs/compat/m8-direct3d.md,
+# « Le jeu de référence du second critère »): Quake, the LibreQuake data under
+# the Direct3D 9 build of Mark V, in C:\QUAKE (`requires = game`: `cargo xtask
+# fetch-game`; without it, or without the Mesa ICD, skipped). The launcher
+# (tests/native/quake1.c) starts the engine windowed at 800x600 on the
+# timedemo of demo1, relays its console log, and prints the result of the
+# demo, or the error dialog that stops the engine before it.
+#
+# A floor, the first blocker: the engine starts, writes its console log,
+# makes its 800x600 window and a Direct3D 9 device on wined3d and llvmpipe,
+# then compiles the HLSL vertex shader of its D3D9 wrapper by D3DCompile.
+# The pinned d3dcompiler_43 (WineStaging-4.18) parses HLSL but writes no
+# bytecode (parse_hlsl gives NULL: "HLSL shader parsing failed."), with a
+# hardware then a software vertex processing device, and Mark V stops on
+# Sys_Error. When the blocker goes, the floor goes up to the timedemo:
+# expect "[quake] PASS" and the frame rate, then a floor of 20 fps (the
+# criterion), measured with an accelerator (`cargo xtask test --accel whpx`,
+# `kvm` on Linux): under TCG, it is out of reach.
+features = test-smss, interactive
+requires = userland, native, icd, game
+initial-command = QUAKE1.EXE
+cpus = default
+memory = 512
+timeout = 1800
+expect = [quake] the launcher starts
+expect = [quake] APPDATA: C:\QUAKE\Application Data
+expect = [quake] the engine starts
+expect = log: DirectX 9 Mark V Windows (Build: 1028)
+expect = log: 256.0 megabyte heap
+expect = GL_RENDERER "llvmpipe
+expect = class DirectX 9 Mark V, "DirectX 9 Mark V"
+expect = client area 800x600
+expect = HLSL shader parsing failed.
+expect = MessageBox: L"failed to create Direct3D vertex shader with software VP device"
+expect = blocked by the engine's error: failed to create Direct3D vertex shader with software VP device
+expect = [quake] BLOCKED
+expect = [quake] the launcher ends
+forbid = [quake] FAIL
+forbid = *** STOP:
