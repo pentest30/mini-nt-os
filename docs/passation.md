@@ -164,7 +164,7 @@
   - **Pas encore** :
     - mesurer ce que Present coûte au-delà de StretchDIBits ;
     - une scène de jeu (textures, shaders) ;
-    - préciser l'accélérateur du critère (le mainteneur).
+    - ~~préciser l'accélérateur du critère (le mainteneur)~~ : WHPX ou KVM, précisé par le mainteneur le 2026-12-10.
   - **Suite** : faits, le StretchDIBits direct et le compte de ticks (les entrées ci-dessus).
 
 - **WH_CALLWNDPROC et WH_CALLWNDPROCRET : le premier plan de DirectInput** (`claude/callwndproc`, M8, empilée sur
