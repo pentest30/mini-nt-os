@@ -99,8 +99,9 @@ frontière de l'ADR-002.
 ## L'ICD construit pour XP : `cargo xtask icd-build` (étape 1 du spike « ICD XP »)
 
 `xtask/src/icd.rs` construit `third_party/mesa-icd/mesaicd.dll` depuis des sources épinglées (taille et SHA-256) :
-Mesa 20.3.5 (la dernière version qui a les variables de condition d'XP ; la 21.0 prend celles des systèmes
-suivants), LLVM 11.1.0 (bibliothèques X86 et `llvm-config` seulement : ses outils appellent des fonctions plus
+Mesa 21.3.9 depuis le 2026-12-11 (ADR-027, le premier llvmpipe qui filtre de façon anisotrope : voir
+[plus bas](#mesa-2139--le-filtrage-anisotrope-de-llvmpipe-adr-027) ; avant, Mesa 20.3.5, la dernière version qui
+avait les variables de condition d'XP), LLVM 11.1.0 (bibliothèques X86 et `llvm-config` seulement : ses outils appellent des fonctions plus
 récentes qu'XP) et zlib 1.2.11 (le wrap de Mesa, lié en statique, pris du cache de paquets de Meson, sans réseau).
 Les archives `.tar.xz` passent par `xz -dc` (dans un fichier : un tube depuis le `xz` de MSYS2 se bloque) et un
 lecteur tar de `xtask` (`xtask/src/tar.rs` : un lien devient la copie de sa cible, ce qui marche sous Windows sans
@@ -116,7 +117,9 @@ privilège ; le `tar` de Windows ne lit pas le xz).
   `dlopen` ni de `dladdr` sous Windows (une libdl sans `<dlfcn.h>` faisait compiler `dladdr`) ; pas de `dumpbin`
   exigé ; les types récents de `gldrv.h` compilés quel que soit `WINVER` (DrvSetCallbackProcs ne copie que les
   rappels que donne `opengl32`) ; la version de Mako vérifiée sans `distutils`, que Python n'a plus depuis la 3.12
-  (« Python (3.x) mako module >= 0.8.0 required » avec tout Mako : trouvé à l'étape 3, avec Python 3.15).
+  (« Python (3.x) mako module >= 0.8.0 required » avec tout Mako : trouvé à l'étape 3, avec Python 3.15). Depuis
+  Mesa 21.3.9 : les variables de condition d'XP remises dans les threads C11 de Mesa, et `qsort_s` (que le
+  `msvcrt.dll` d'XP n'exporte pas) plus cherché ; l'ICD est son pilote WGL, `libgallium_wgl.dll`.
 - **Le `PATH` sous Windows** (trouvé à l'étape 3) : Meson prend `win_bison`, sinon le `yacc` de MSYS2, un script
   que seul le `sh` de MSYS2 lance (« /usr/bin/bison: No such file or directory » sinon). L'ordre qui marche : les
   `Scripts` de l'environnement Python de Meson et de Mako, puis `/c/msys64/usr/bin`, puis le reste ;
@@ -136,7 +139,8 @@ privilège ; le `tar` de Windows ne lit pas le xz).
   trouvé dans les exports de la DLL du même nom du `system32` épinglé ; pas de modèle de TLS au-delà des marqueurs
   du CRT de MinGW (8 octets au plus) ni de lecture de `fs:[2Ch]` dans le code. La DLL de 50 Mio passe :
   sous-système 5.1, 275 imports trouvés, un modèle de TLS de 4 octets, 0 lecture de `fs:[2Ch]` (construite en
-  11 minutes une fois LLVM construit).
+  11 minutes une fois LLVM construit). Celle de Mesa 21.3.9 (52 Mio) aussi : 284 imports trouvés, un modèle de TLS
+  de 4 octets.
 - **Essayée sous Mino** (le 2026-11-24, la DLL que `icd-build` a construite et vérifiée ; crochets d'essai non
   commités : `C:\APPS` d'un disque du banc, clés d'`openglcfg.cpl`) : `opengl32` la charge par LoadLibrary, sans
   import de la sonde, et **le triangle s'affiche**.
@@ -475,12 +479,100 @@ sous XP. Rien n'est contourné. **Les suites possibles**, à trancher par le mai
   recette de l'ADR-025 épingle Mesa 20.3.5.
 - Un moteur qui borne ce maximum à 1 : une autre version de Mark V ou un autre moteur (pas cherché).
 
+Le mainteneur a pris la première le 2026-12-10 : voir
+[Mesa 21.3.9](#mesa-2139--le-filtrage-anisotrope-de-llvmpipe-adr-027).
+
 **Pas encore.**
 - Où vont les 80 à 108 s qui séparent le tas de la fenêtre avec Direct3D 9. La console n'en dit rien, et le port
   série n'y montre que l'ouverture de wined3d et les 56 essais de `d3dx9`.
 - Avec Direct3D 8, la fenêtre vient tout de suite, et l'attente (70 à 126 s) se place entre elle et la fin de la
   création du device : dans `d3d8`, wined3d ou llvmpipe, ou dans les services qu'ils appellent. À mesurer, par une
   trace d'essai des services du moteur.
+
+## Mesa 21.3.9 : le filtrage anisotrope de llvmpipe (ADR-027)
+
+Le 2026-12-10, le mainteneur a pris « Mesa plus récent » pour le blocage de la version Direct3D 8 de Mark V (plus
+haut) : un llvmpipe qui filtre de façon anisotrope, plutôt qu'un moteur corrigé.
+
+**La version.** Les notes de version de Mesa 21.3.0 annoncent « GL_ARB_texture_filter_anisotropic in llvmpipe » (et
+l'échantillonnage anisotrope de gallivm) ; celles de 21.0, 21.1 et 21.2 n'en parlent pas pour llvmpipe. Dans
+`lp_screen.c` de 21.3, PIPE_CAP_ANISOTROPIC_FILTER rend 1 et PIPE_CAPF_MAX_TEXTURE_ANISOTROPY 16 ; le state tracker
+en tire EXT et ARB_texture_filter_anisotropic. Le plus petit pas est donc la série 21.3 ; l'ICD prend sa dernière
+publication de corrections, 21.3.9 (2022-06-08). Son archive (16 607 716 octets, SHA-256 `91fe6f20…8b5c`) est
+signée par un responsable des publications de Mesa : la signature (`.sig` de `archive.mesa3d.org`) se vérifie avec
+la clé de Dylan Baker de `docs/release-maintainers-keys.asc` (sa clé a expiré depuis, la signature reste bonne). Les
+notes de 21.3.9 n'ont pas leur somme (« TBD »).
+
+**Ce qui empêchait XP, de 20.3.5 à 21.3.9.** Cherché dans les sources de 21.3.9 (les fonctions de Vista et
+d'après, hors des pilotes matériels et de Vulkan) :
+- les threads C11 de Mesa (`include/c11/threads_win32.h`) : `cnd_t` y est la CONDITION_VARIABLE de Vista
+  (InitializeConditionVariable, SleepConditionVariableCS, WakeConditionVariable, WakeAllConditionVariable), et
+  l'émulation pour XP de 20.3.5 a disparu. Sous `_WIN32_WINNT` 0x0501, les en-têtes de MinGW ne déclarent pas ces
+  fonctions : rien ne compilerait. `icd::PATCHES` y remet l'émulation de 20.3.5 (l'algorithme de Boost.Interprocess,
+  deux sémaphores et une section critique), son attente en millisecondes ;
+- `call_once` reste émulé sous XP (InitOnceExecuteOnce seulement à partir de 0x0600) ;
+- `src/util/rwlock.h` (verrous SRW) et `src/util/cnd_monotonic.h` : aucun fichier de l'ICD ne les inclut ;
+- `util_get_current_cpu` (GetCurrentProcessorNumber) est sous `_WIN32_WINNT >= 0x0600` : rend -1 sous XP.
+
+La construction en a trouvé deux autres (2026-12-11), que `icd::check` arrête avant le disque :
+- depuis Mesa 21, le pilote WGL (les fonctions `Drv` d'un ICD) est une DLL à part, `libgallium_wgl.dll`, que
+  l'`opengl32.dll` de Mesa (son remplaçant de celui du système) importe : « imports libgallium_wgl.dll, not in the
+  pinned system32 ». `icd-build` prend maintenant `targets/wgl/libgallium_wgl.dll`, installé sous le même nom,
+  `mesaicd.dll` ;
+- Meson trouve `qsort_s` dans la bibliothèque d'import de `msvcrt` de MinGW, qui suit les systèmes suivants :
+  « msvcrt.dll does not export qsort_s ». Le `msvcrt.dll` d'XP et celui de ReactOS ne l'ont pas ; une correction de
+  `meson.build` ne le cherche plus, et Mesa trie par son repli (`util_tls_qsort_r`, un `thread_local` que GCC 14
+  émule).
+
+Les corrections de 20.3.5 s'appliquent telles quelles (les mêmes lignes de `meson.build` et de `gldrv.h`), le wrap
+de zlib est le même, et llvmpipe accepte toujours LLVM 3.9 et suivants : LLVM 11.1.0 ne change pas. Une option a
+changé de forme : `osmesa` est un booléen (`-Dosmesa=false`).
+
+**Le chemin de la construction.** Le `third_party/mesa-icd` d'un worktree est d'ordinaire une jonction vers celui du
+checkout principal. CMake garde le chemin par lequel il a construit LLVM : par un autre worktree, il a régénéré le
+build et Ninja l'a refait en entier (1 545 étapes, plus d'une heure ici) ; et une fois ce worktree effacé, CMake
+refuserait le cache. `icd-build` résout maintenant le chemin (`icd::real_path`) : LLVM se construit toujours par
+celui du checkout principal.
+
+**Le tampon.** Le tampon de `mesaicd.dll` nomme ses octets et les sources épinglées (`icd::stamp_text`) : l'ICD de
+20.3.5 d'un checkout ne va plus sur le disque, et les scénarios `requires = icd` sont sautés jusqu'à son
+`cargo xtask icd-build`.
+
+**Vérifié** (2026-12-11, `cargo xtask icd-build`) : l'ICD de Mesa 21.3.9 (52 Mio) passe `icd::check` :
+sous-système 5.1, 284 imports trouvés dans le `system32` épinglé, un modèle de TLS de 4 octets. Mesa s'est construit
+en 51 minutes à basse priorité sur un hôte chargé, LLVM une fois de plus (le chemin, plus haut).
+
+`d3d9-triangle` passe (AMD en 117 s, Intel en 82 s) : `GL_RENDERER` « llvmpipe (LLVM 11.1.0, 128 bits) ».
+`d3d9-fps` passe avec WHPX.
+
+**Le débit comparé** (`d3d9-fps` avec WHPX, sur secteur, le 2026-12-11) : trois paires alternées, le même noyau et
+le même `xtask` (un worktree de `main`, son `third_party/mesa-icd` pointé sur l'un puis l'autre ICD ; la DLL de 21.3.9
+y va avec un tampon de l'ancienne forme, que le `xtask` de `main` lit). L'hôte faisait tourner deux QEMU d'une autre
+session. StretchDIBits ne passe pas par Mesa : il sert de témoin de la charge.
+
+| Run | ICD | StretchDIBits (ms) | Trames vides (/s) | Scène sans Present (/s) | Scène (/s) |
+|---|---|---|---|---|---|
+| 1 | 20.3.5 | 3,69 | 99,3 | 49,2 | 33,1 |
+| 1 | 21.3.9 | 6,42 | 50,0 | 32,0 | 9,4 |
+| 2 | 20.3.5 | 10,47 | 56,6 | 24,8 | 23,8 |
+| 2 | 21.3.9 | 6,47 | 124,4 | 64,3 | 43,6 |
+| 3 | 20.3.5 | 3,30 | 117,4 | 58,3 | 41,5 |
+| 3 | 21.3.9 | 5,99 | 82,2 | 53,1 | 29,8 |
+
+Le bruit de l'hôte domine : le témoin va de 3,3 à 10,5 ms. Les meilleurs runs se valent (41,5 et 43,6 images par
+seconde pour la scène), et la médiane de la scène passe de 33,1 à 29,8 : pas de régression au-delà du bruit. Une
+différence se voit pourtant, à confirmer : ce que Present ajoute à une trame (la scène moins la scène sans Present)
+reste de 2 à 10 ms avec 20.3.5, même au run 2 où l'hôte était le plus chargé, et va de 7 à 76 ms avec 21.3.9 (quatre
+runs, celui d'avant les paires compris : 41 ms). Une piste, pas vérifiée : le SwapBuffers de Mesa 21 attend la fin de
+la trame dans son flush (`stw_st_flush` ajoute `ST_FLUSH_WAIT` à la fin d'une trame, `stw_st.c`), ce que celui de
+20.3.5 ne faisait pas. Pas mesuré sur un hôte au repos.
+
+**Mark V.** Avec cet ICD, la version Direct3D 8 de Mark V passe la boucle de l'anisotropie (`quake-timedemo`, avec
+WHPX, le 2026-12-11) : son wrapper annonce GL_EXT_texture_filter_anisotropic, l'avertissement « anisotropic filtering
+locked by driver » ne vient plus, le moteur lit `default.cfg` et commence la démo (« Playing demo from demo1.dem », à
++48 s). wined3d prend une autre carte (« NVIDIA GeForce GTX 470 » au lieu de « GeForce 8800 GTX »). Le `timedemo`
+n'a pas fini dans les 30 minutes du scénario, sur un hôte chargé : son plancher (le débordement de pile) ne tient
+plus, et la suite se mesure à part.
 
 ## Vu en chemin
 

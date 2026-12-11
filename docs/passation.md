@@ -1,5 +1,36 @@
 # Notes de passation
 
+- **Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope** (`claude/m8-mesa-21.3`, M8, ADR-027 proposée ;
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#mesa-2139--le-filtrage-anisotrope-de-llvmpipe-adr-027)).
+  - **Avant.** L'ICD était construit de Mesa 20.3.5 (ADR-025). Son llvmpipe n'a pas de filtrage anisotrope, et la
+    version Direct3D 8 de Mark V mourait d'un débordement de pile (plus bas). Le mainteneur a pris « Mesa plus
+    récent » le 2026-12-10.
+  - **Ce qui change.**
+    - `icd::MESA` : Mesa 21.3.9 (taille, SHA-256 ; la signature de l'archive vérifiée à l'épinglage, clé de Dylan
+      Baker). La série 21.3 est la première dont llvmpipe annonce GL_ARB_texture_filter_anisotropic (notes de 21.3.0).
+    - `icd::PATCHES` : les variables de condition d'XP de Mesa 20.3.5 remises dans `include/c11/threads_win32.h`
+      (Mesa 21 prend celles de Vista) ; `qsort_s` plus cherché par `meson.build` (le `msvcrt.dll` d'XP ne l'a pas).
+    - L'ICD est le pilote WGL de Mesa 21, `libgallium_wgl.dll` (les `Drv` y sont passées).
+    - Un répertoire de construction par version ; `-Dosmesa=false`.
+    - Le tampon de `mesaicd.dll` nomme aussi les sources (`icd::stamp_text`) : l'ICD de 20.3.5 d'un checkout ne va
+      plus sur le disque, et les scénarios `requires = icd` sont sautés jusqu'au prochain `cargo xtask icd-build`.
+    - `icd-build` résout le chemin de `third_party/mesa-icd` (`icd::real_path`) : par la jonction d'un autre
+      worktree, CMake régénérait LLVM et Ninja le refaisait en entier.
+  - **Vérifié** (2026-12-11).
+    - `cargo xtask icd-build` : l'ICD (52 Mio) passe `icd::check`, sous-système 5.1, 284 imports trouvés, un modèle de
+      TLS de 4 octets.
+    - `d3d9-triangle` passe (AMD, Intel) ; `d3d9-fps` passe avec WHPX.
+    - Le débit de `d3d9-fps` comparé à 20.3.5 avec WHPX, trois paires alternées sur secteur, l'hôte chargé par deux
+      QEMU d'une autre session : pas de régression au-delà du bruit (le témoin StretchDIBits va de 3,3 à 10,5 ms).
+    - `quake-timedemo` : Mark V passe la boucle de l'anisotropie et commence la démo.
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+  - **Après la fusion** : `cargo xtask icd-build` dans le checkout principal (LLVM refait une fois s'il avait été
+    construit par une jonction, puis Mesa : une heure ou deux) ; sans lui, `requires = icd` est sauté.
+  - **Pas encore.**
+    - Le `timedemo` de Mark V n'a pas fini en 30 minutes sur l'hôte chargé, et le plancher de `quake-timedemo` (le
+      débordement de pile) ne tient plus : la mesure suivante, à part.
+    - Ce que Present ajoute à une trame varie plus avec 21.3.9 (7 à 76 ms) qu'avec 20.3.5 (2 à 10 ms) : à mesurer sur
+      un hôte au repos.
 - **Le jeu de référence du M8 en Direct3D 8 : le blocage suivant** (`claude/m8-quake-dx8`, M8, après la PR 234 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)).
   - **Avant** (la PR 234, fusionnée) : `cargo xtask fetch-game` (`xtask/src/game.rs`) épingle le moteur Mark V
@@ -37,9 +68,7 @@
       du maximum).
     - `cargo xtask fetch-game` déballe la version Direct3D 8 de l'archive vérifiée ; `cargo xtask lint` ;
       `cargo test --release --workspace`.
-  - **À trancher (le mainteneur)** : un llvmpipe qui ait le filtrage anisotrope (un Mesa plus récent, lequel : pas
-    vérifié ; la recette de l'ADR-025 épingle Mesa 20.3.5), ou un moteur qui borne ce maximum à 1 (une autre version
-    de Mark V, un autre moteur : pas cherché).
+  - **Tranché par le mainteneur** (2026-12-10) : un Mesa plus récent, Mesa 21.3.9 (plus haut).
   - **Pas encore** : où vont les 80 à 108 s entre le tas et la fenêtre de la version Direct3D 9, et les 70 à 126 s
     entre la fenêtre et le device de la version Direct3D 8.
   - **Vu en chemin** : `clock_self_test` (ADR-026) a arrêté un démarrage avec WHPX sur l'hôte chargé, avant tout
