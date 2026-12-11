@@ -326,8 +326,12 @@
     - l'entrée est écrite à chaque écriture (vfatfs : au changement d'allocation, au cleanup, au flush) ;
     - pas de cache des secteurs de répertoire ;
     - la réécriture de l'INI par clé est celle de ReactOS.
-  - **Suite** : un cache des secteurs de répertoire, si une autre fin d'application dépasse encore 15 s ; sinon
-    la suite du M7.
+  - **Après la fusion de `main`** (le soir du 2026-12-06) : `app-devcpp` échouait de nouveau sur AMD, trois runs
+    sur trois, dont deux l'hôte seul et sur secteur ; Intel passait. Profilée, la fin du parcours faisait le même
+    travail (2 276 écritures, 600 créations), mais l'hôte était plus lent : NtQueryDebugFilterState à 2,16 µs au
+    lieu de 1,24 µs, une écriture à 3,9 ms au lieu de 3,0. Rien de la fusion n'y ajoutait.
+  - **Suite** : faite. L'entrée gardée en mémoire (`claude/held-entries`), puis les secteurs en mémoire et le
+    cluster libre (`claude/devcpp-transfers`, PR 232) : leurs entrées plus haut.
 
 - **Le triangle de Direct3D 9 par l'ICD Mesa (étape 3 du spike « ICD XP »)** (`claude/d3d9-triangle`, M8,
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-triangle-étape-3-du-spike--icd-xp-) ; ADR-025).
