@@ -1383,6 +1383,12 @@ mémoire](#les-secteurs-en-mémoire-et-le-cluster-libre--dev-c-sur-un-hôte-char
 - La réécriture complète de l'INI pour chaque clé vient du `kernel32` de ReactOS.
 - 15 s reste peu sur un hôte très bridé : sur celui-ci, la fin de Dev-C++ passe encore 9 à 10 s dans les
   services, presque tous de fichiers.
+- Après la fusion de `main` (le soir du 2026-12-06), `app-devcpp` échouait de nouveau sur AMD : trois runs sur
+  trois, le premier avec le QEMU d'une autre session sur l'hôte, les deux autres l'hôte seul et sur secteur. Profilée,
+  la fin du parcours faisait le même travail qu'avant la fusion (2 276 écritures, 600 créations) ; l'hôte était plus
+  lent (NtQueryDebugFilterState à 2,16 µs au lieu de 1,24 µs, une écriture à 3,9 ms au lieu de 3,0). Intel passait
+  (10 s). Pour tenir 15 s sur un hôte lent, Io devait écrire l'entrée moins souvent ou garder ses secteurs de
+  répertoire : ce sont les deux corrections qui ont suivi (liens plus haut).
 
 ### L'entrée gardée en mémoire : la fin de Dev-C++ sur un hôte lent, le 2026-12-06
 
