@@ -49,29 +49,22 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [224](https://github.com/pentest30/mini-nt-os/pull/224) | 7 | 6 | 1 | 0 | 0 | 0 | 0 |
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [231](https://github.com/pentest30/mini-nt-os/pull/231) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | **120** | **67** | **13** | **8** | **4** | **28** | **6** |
+| [232](https://github.com/pentest30/mini-nt-os/pull/232) | 8 | 4 | 2 | 0 | 2 | 0 | 0 |
+| **Total** | **128** | **71** | **15** | **8** | **6** | **28** | **6** |
 
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216,
-218, 220, 221, 224, 227 et 231 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
-| [232](https://github.com/pentest30/mini-nt-os/pull/232) | 7 | 4 | 1 | 0 | 2 | 0 | 0 |
-| **Total** | **126** | **70** | **14** | **8** | **6** | **28** | **6** |
-
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216,
-218, 220, 221, 224, 227 et 232 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
-remarque. Sur la PR 220 (`cf954bf`, le 2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué. Les
-remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
-recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux.
+Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
+220, 221, 224, 227, 231 et 232 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex
+aucune remarque. Sur la PR 220 (`cf954bf`, le 2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué.
+Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
+recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 :
+les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (67 sur 120). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (71 sur 128). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 120. Le bot juge d'après la documentation de Win32 ou Wine, alors que
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (70 sur 126). Le bot est bon sur les
-  bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
-  sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 126. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 128. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -539,9 +532,10 @@ correction va dans la PR suivante, avec le choix du jeu D3D9 de référence.
 | `docs/05-feuille-de-route.md:154` | Le critère accepte KVM, mais la mesure liée ne donne que TCG et WHPX, et la passation dit qu'`icd-build` n'a pas encore d'hôte Linux : `d3d9-fps` (`requires = icd`) n'y tourne pas. Dire que KVM n'est pas mesuré, ou le retirer du critère. | Fondé | `icd-build` refuse tout hôte autre que Windows (`xtask/src/icd.rs:308`) ; sans l'ICD, les scénarios `requires = icd` sont sautés. Aucun run sous KVM. KVM reste dans le critère : c'est la décision du mainteneur. | `8e9cca5` : le critère et `compat/m8-direct3d.md` disent que KVM n'est pas encore mesuré, et pourquoi. |
 ## PR 232 : les secteurs en mémoire et le cluster libre (`app-devcpp` sur un hôte chargé)
 
-Commits relus par Vortex : `4f01f0d` (la PR entière), puis `a429aee`, `a773cea` et `5a52e8a` (quatre passes).
-Évalué le 2026-12-10. Sept remarques, toutes sur la documentation : deux à la première passe, une à la deuxième, trois
-à la troisième, une à la quatrième ; Codex n'a pas relu la PR (limite d'usage de son compte).
+Commits relus par Vortex : `4f01f0d` (la PR entière), puis `a429aee`, `a773cea`, `5a52e8a` et `ba9a995` (cinq
+passes). Évalué le 2026-12-10. Huit remarques, toutes sur la documentation : deux à la première passe, une à la
+deuxième, trois à la troisième, une à la quatrième et une à la cinquième ; Codex n'a pas relu la PR (limite d'usage de
+son compte).
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
@@ -552,7 +546,7 @@ Une remarque de plus sur `a429aee`, la seconde passe :
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
-| `docs/compat/applications.md:1592` | « `FatMount::write` y prend 1,1 s, contre 7,2 s » compare deux runs à des charges de l'hôte différentes (2,4 µs et 1,6 µs) ; le run des secteurs en mémoire seuls à 1,1 µs n'a que 5,1 s de services. Le rapport mêle la correction et la charge. | Fondé | La phrase disait le second hôte moins chargé, mais donnait le rapport comme l'effet de la correction. Ce qui ne dépend pas de la charge : dans le run de la branche, `FatMount::write` (1,14 s) n'est presque plus que les écritures ATA (1,09 s pour tout le run), quand le calcul faisait 5,4 s ; et NtWriteFile passe de 1,90 ms (secteurs en mémoire seuls, hôte à 1,1 µs) à 0,53 ms (hôte à 1,6 µs), la charge jouant contre la correction. | `85bdb08` : la page donne ces deux comparaisons, et dit que le rapport des 7,2 s aux 1,14 s mêle la correction et la charge. |
+| `docs/compat/applications.md:1592` | « `FatMount::write` y prend 1,1 s, contre 7,2 s » compare deux runs à des charges de l'hôte différentes (2,4 µs et 1,6 µs) ; le run des secteurs en mémoire seuls à 1,1 µs n'a que 5,1 s de services. Le rapport mêle la correction et la charge. | Fondé | La phrase disait le second hôte moins chargé, mais donnait le rapport comme l'effet de la correction. Ce que la charge n'explique pas : dans le run de la branche, `FatMount::write` (1,14 s) n'est presque plus que les écritures ATA (1,09 s pour tout le run), quand le calcul faisait 5,4 s ; et NtWriteFile passe de 1,90 ms (secteurs en mémoire seuls, hôte à 1,1 µs) à 0,53 ms (hôte à 1,6 µs), la charge jouant contre la correction. | `85bdb08` : la page donne ces deux comparaisons, et dit que le rapport des 7,2 s aux 1,14 s mêle la correction et la charge. |
 
 Trois remarques sur `a773cea`, la troisième passe :
 
@@ -567,5 +561,12 @@ Une remarque sur `5a52e8a`, la quatrième passe :
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `docs/compat/applications.md:1622` | « 1 run sur 4 avec les deux corrections » contredit la description de la PR, qui dit 3 runs sur 7 pour la branche ; donner la taille de l'échantillon si 1 sur 4 en est une partie. | Faux | La description a été corrigée avec la page (`73bbf66`), juste après la poussée de `5a52e8a` : le bot a lu l'ancienne. Elle dit depuis 1 sur 4 avec les deux corrections, 2 sur 3 avec les secteurs en mémoire seuls, 5 sur 7 sur `main`, comme la page, qui donne les deux tailles d'échantillon (4 et 3, les sept runs). | Aucune. |
+
+Une remarque sur `ba9a995`, la cinquième passe (elle redit aussi, hors des lignes changées, celle de la quatrième,
+comptée une fois) :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/revues/mergestorm-vortex.md:538` | « Ce qui ne dépend pas de la charge » : les 1,14 s viennent du run de la branche (1,6 µs), les 5,4 s de calcul du run des secteurs en mémoire seuls (2,4 µs) ; la comparaison dépend de la charge. Retirer cette formule, et « la charge n'explique pas 5,4 s » de la page. | Partiellement fondé | La formule allait trop loin : les 5,4 s viennent de l'autre run. Mais la phrase de la page tient, et la retirer serait faux : le calcul de `FatMount::write` (son temps moins ses écritures ATA, au temps moyen d'un secteur dans chaque run) passe de 5,4 s à 0,2 s environ, 27 fois moins, quand l'hôte n'était que 1,5 fois plus lent (2,4 µs contre 1,6) et un secteur écrit 1,6 fois plus long (0,28 ms contre 0,17). | La ligne de la seconde passe dit « Ce que la charge n'explique pas » ; `a25f37c` : la page donne ces chiffres. |
 
 Aucun défaut manqué vérifié.
