@@ -125,6 +125,11 @@ pub const PATCHES: &[Patch] = &[
         to: "import mako\nassert tuple(int(part) for part in mako.__version__.split(\".\")[:2]) > (0, 8)",
         count: 1,
     },
+    // Meson finds `qsort_s` in MinGW's import library of `msvcrt`, which
+    // follows later systems: the `msvcrt.dll` of XP (and ReactOS's) does not
+    // export it. Mesa then sorts by its fallback (`util_tls_qsort_r`, a
+    // `thread_local`, which GCC 14 emulates).
+    Patch { file: "meson.build", from: "'getrandom', 'qsort_r', 'qsort_s']", to: "'getrandom', 'qsort_r']", count: 1 },
     // Meson stops on the path of a `dumpbin` it did not find (MSVC's).
     Patch {
         file: "meson.build",
@@ -536,7 +541,10 @@ pub fn build(ws: &Workspace, mut args: Args) -> Result<()> {
     build_mesa(&toolchain, &mesa, &mesa_build, &native_file)?;
 
     // 5. Stripped, checked, stamped, with its licences.
-    let built = mesa_build.join("src").join("gallium").join("targets").join("libgl-gdi").join("opengl32.dll");
+    // The ICD is Mesa's WGL driver, with the `Drv` functions: since Mesa 21
+    // it is a DLL of its own, which `libgl-gdi/opengl32.dll` (Mesa's
+    // replacement for the system's `opengl32`, not used here) imports.
+    let built = mesa_build.join("src").join("gallium").join("targets").join("wgl").join("libgallium_wgl.dll");
     let dll = root.join("mesaicd.dll");
     let _ = fs::remove_file(stamp(&dll));
     run(toolchain.command(&toolchain.strip).arg("-o").arg(&dll).arg(&built))?;
@@ -812,7 +820,7 @@ fn native_file_text(toolchain: &Toolchain, python: &str, xpcompat: &Path) -> Str
 }
 
 /// The options of Mesa's build: the Gallium swrast driver (llvmpipe), its
-/// WGL front end (`libgl-gdi`), nothing else.
+/// WGL driver (`targets/wgl`, with `libgl-gdi`), nothing else.
 const MESA_OPTIONS: &[&str] = &[
     "--buildtype=release",
     "-Db_ndebug=true",
