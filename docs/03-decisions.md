@@ -716,12 +716,12 @@ ReactOS n'exportent pas.
   d'`icd-build` et les scénarios `requires = icd` ; pas avec la mise à jour de ReactOS épinglé.
 
 **Conséquences.**
-- ✅ llvmpipe filtre de façon anisotrope, et Direct3D en a un maximum : Mark V ne boucle plus sur son rappel (son
-  wrapper annonce GL_EXT_texture_filter_anisotropic, plus de « anisotropic filtering locked by driver »), et
-  `quake-timedemo` va jusqu'à « Playing demo from demo1.dem ».
-- ⚠️ Le débit de `d3d9-fps` ne change pas au-delà du bruit d'un hôte chargé (2026-12-11, trois paires alternées
-  avec WHPX) ; ce que Present ajoute à une trame varie davantage (7 à 76 ms contre 2 à 10) : à mesurer sur un hôte
-  au repos.
+- ✅ llvmpipe filtre de façon anisotrope, et Mark V ne lit plus un maximum de 0 : ni « anisotropic filtering locked
+  by driver », ni le débordement de pile de son rappel, et `quake-timedemo` va jusqu'à « Playing demo from
+  demo1.dem ».
+- ⚠️ Le débit de `d3d9-fps` comparé à 20.3.5 n'est pas tranché : trois paires alternées avec WHPX, sur un hôte
+  chargé (2026-12-11), où le bruit domine ; ce que Present ajoute à une trame varie davantage (7 à 76 ms contre 2
+  à 10). À mesurer sur un hôte au repos.
 - ⚠️ Le `timedemo` de Mark V n'a pas fini en 30 minutes sur un hôte chargé : le plancher de `quake-timedemo` (le
   débordement de pile) ne tient plus, et la suite se mesure à part.
 - ❌ Une correction de plus sur l'arbre de Mesa, du code de Mesa 20.3.5 qu'on maintient : la version suivante qui

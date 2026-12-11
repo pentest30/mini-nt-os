@@ -20,15 +20,16 @@
     - `cargo xtask icd-build` : l'ICD (52 Mio) passe `icd::check`, sous-système 5.1, 284 imports trouvés, un modèle de
       TLS de 4 octets.
     - `d3d9-triangle` passe (AMD, Intel) ; `d3d9-fps` passe avec WHPX.
-    - Le débit de `d3d9-fps` comparé à 20.3.5 avec WHPX, trois paires alternées sur secteur, l'hôte chargé par deux
-      QEMU d'une autre session : pas de régression au-delà du bruit (le témoin StretchDIBits va de 3,3 à 10,5 ms).
-    - `quake-timedemo` : Mark V passe la boucle de l'anisotropie et commence la démo.
     - `cargo xtask lint` ; `cargo test --release --workspace`.
+  - **Mesuré, pas tranché** : le débit de `d3d9-fps` comparé à 20.3.5 avec WHPX, trois paires alternées sur secteur,
+    l'hôte chargé par deux QEMU d'une autre session. Le bruit domine (le témoin StretchDIBits va de 3,3 à 10,5 ms) :
+    trois paires ne disent ni une régression ni son absence.
   - **Après la fusion** : `cargo xtask icd-build` dans le checkout principal (LLVM refait une fois s'il avait été
     construit par une jonction, puis Mesa : une heure ou deux) ; sans lui, `requires = icd` est sauté.
   - **Pas encore.**
-    - Le `timedemo` de Mark V n'a pas fini en 30 minutes sur l'hôte chargé, et le plancher de `quake-timedemo` (le
-      débordement de pile) ne tient plus : la mesure suivante, à part.
+    - `quake-timedemo` ne passe pas avec cet ICD. Mark V passe la boucle de l'anisotropie et commence la démo, mais son
+      `timedemo` n'a pas fini en 30 minutes sur l'hôte chargé, et le plancher du scénario (le débordement de pile) ne
+      tient plus : la mesure suivante, à part.
     - Ce que Present ajoute à une trame varie plus avec 21.3.9 (7 à 76 ms) qu'avec 20.3.5 (2 à 10 ms) : à mesurer sur
       un hôte au repos.
 - **Le jeu de référence du M8 en Direct3D 8 : le blocage suivant** (`claude/m8-quake-dx8`, M8, après la PR 234 ;

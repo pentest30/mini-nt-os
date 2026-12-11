@@ -452,7 +452,9 @@ tourner les QEMU d'une autre session) :
 - +93 à +224 s, de 70 à 126 s après la fenêtre : le device Direct3D 8 est créé. Le wrapper imprime ce qu'il
   annonce à Mark V : « GL_VENDOR: NVIDIA GeForce 8800 GTX » et « GL_RENDERER: nv4_disp.dll » (la carte et le pilote
   que wined3d donne faute de reconnaître llvmpipe : `card_fallback_nvidia`), « GL_VERSION: 1.1 », ses extensions,
-  dont `GL_EXT_texture_filter_anisotropic`. Puis « ?Warning: anisotropic filtering locked by driver. Current driver
+  dont `GL_EXT_texture_filter_anisotropic`. Cette liste est celle du wrapper, qui émule OpenGL 1.1 sur Direct3D 8, et
+  non celle de Mesa : la même avec Mesa 21.3.9 (plus bas), quand Mesa 20.3.5 n'annonce aucun filtrage anisotrope.
+  Puis « ?Warning: anisotropic filtering locked by driver. Current driver
   setting is 1.000000 », la gamma refusée (NtGdiGetDeviceGammaRamp sans handler) et « Input initialized ».
 - Dans la même seconde : le moteur meurt sur STATUS_STACK_OVERFLOW (c00000fd), une écriture en 0x30fd4, sur la
   dernière page de la pile de son thread principal (1 Mio, de 0x30000 à 0x130000), dans le runtime C (0x4e3bb1).
@@ -560,16 +562,16 @@ session. StretchDIBits ne passe pas par Mesa : il sert de témoin de la charge.
 | 3 | 21.3.9 | 5,99 | 82,2 | 53,1 | 29,8 |
 
 Le bruit de l'hôte domine : le témoin va de 3,3 à 10,5 ms. Les meilleurs runs se valent (41,5 et 43,6 images par
-seconde pour la scène), et la médiane de la scène passe de 33,1 à 29,8 : pas de régression au-delà du bruit. Une
-différence se voit pourtant, à confirmer : ce que Present ajoute à une trame (la scène moins la scène sans Present)
+seconde pour la scène), et la médiane de la scène passe de 33,1 à 29,8 : trois paires si bruitées ne disent ni une
+régression ni son absence. Une différence se voit pourtant, à confirmer : ce que Present ajoute à une trame (la scène moins la scène sans Present)
 reste de 2 à 10 ms avec 20.3.5, même au run 2 où l'hôte était le plus chargé, et va de 7 à 76 ms avec 21.3.9 (quatre
 runs, celui d'avant les paires compris : 41 ms). Une piste, pas vérifiée : le SwapBuffers de Mesa 21 attend la fin de
 la trame dans son flush (`stw_st_flush` ajoute `ST_FLUSH_WAIT` à la fin d'une trame, `stw_st.c`), ce que celui de
 20.3.5 ne faisait pas. Pas mesuré sur un hôte au repos.
 
 **Mark V.** Avec cet ICD, la version Direct3D 8 de Mark V passe la boucle de l'anisotropie (`quake-timedemo`, avec
-WHPX, le 2026-12-11) : son wrapper annonce GL_EXT_texture_filter_anisotropic, l'avertissement « anisotropic filtering
-locked by driver » ne vient plus, le moteur lit `default.cfg` et commence la démo (« Playing demo from demo1.dem », à
+WHPX, le 2026-12-11) : l'avertissement « anisotropic filtering locked by driver » ne vient plus (la liste
+d'extensions du wrapper, elle, ne change pas), il n'y a plus de débordement de pile, le moteur lit `default.cfg` et commence la démo (« Playing demo from demo1.dem », à
 +48 s). wined3d prend une autre carte (« NVIDIA GeForce GTX 470 » au lieu de « GeForce 8800 GTX »). Le `timedemo`
 n'a pas fini dans les 30 minutes du scénario, sur un hôte chargé : son plancher (le débordement de pile) ne tient
 plus, et la suite se mesure à part.

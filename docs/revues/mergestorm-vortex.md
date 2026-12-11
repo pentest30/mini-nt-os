@@ -50,21 +50,23 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [231](https://github.com/pentest30/mini-nt-os/pull/231) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [232](https://github.com/pentest30/mini-nt-os/pull/232) | 8 | 4 | 2 | 0 | 2 | 0 | 0 |
-| **Total** | **128** | **71** | **15** | **8** | **6** | **28** | **6** |
+| [235](https://github.com/pentest30/mini-nt-os/pull/235) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| [238](https://github.com/pentest30/mini-nt-os/pull/238) | 2 | 2 | 0 | 0 | 0 | 0 | 2 |
+| **Total** | **131** | **74** | **15** | **8** | **6** | **28** | **8** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231 et 232 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex
-aucune remarque. Sur la PR 220 (`cf954bf`, le 2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué.
+220, 221, 224, 227, 231, 232, 235 et 238 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger
+et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 220 (`cf954bf`, le 2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué.
 Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
 recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 :
 les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (71 sur 128). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (74 sur 131). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 128. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 131. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -570,3 +572,29 @@ comptée une fois) :
 | `docs/revues/mergestorm-vortex.md:538` | « Ce qui ne dépend pas de la charge » : les 1,14 s viennent du run de la branche (1,6 µs), les 5,4 s de calcul du run des secteurs en mémoire seuls (2,4 µs) ; la comparaison dépend de la charge. Retirer cette formule, et « la charge n'explique pas 5,4 s » de la page. | Partiellement fondé | La formule allait trop loin : les 5,4 s viennent de l'autre run. Mais la phrase de la page tient, et la retirer serait faux : le calcul de `FatMount::write` (son temps moins ses écritures ATA, au temps moyen d'un secteur dans chaque run) passe de 5,4 s à 0,2 s environ, 27 fois moins, quand l'hôte n'était que 1,5 fois plus lent (2,4 µs contre 1,6) et un secteur écrit 1,6 fois plus long (0,28 ms contre 0,17). | La ligne de la seconde passe dit « Ce que la charge n'explique pas » ; `a25f37c` : la page donne ces chiffres. |
 
 Aucun défaut manqué vérifié.
+
+## PR 235 : Quake en Direct3D 8, le filtrage anisotrope de llvmpipe
+
+Commit relu par Vortex : `a0b57e0` (la PR entière). Évalué le 2026-12-11, après la fusion. Une remarque. La
+correction va dans la PR 238, qui reprend ce passage.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-direct3d.md:451` | Le wrapper imprime `GL_EXT_texture_filter_anisotropic` parmi ses extensions, quand la cause donnée plus bas est que Mesa n'annonce pas cette extension : dire d'où vient sa liste. | Fondé | La liste est celle du wrapper (OpenGL 1.1 émulé sur Direct3D 8) : les mêmes trois extensions avec Mesa 20.3.5 (run 6 de la PR 235) et 21.3.9 (`quake-timedemo` du 2026-12-11), quand seul 21.3.9 annonce le filtrage anisotrope. | Une phrase dans la PR 238 ; la même erreur, la liste prise pour une preuve, y était aussi (manqué plus bas). |
+
+## PR 238 : l'ICD Mesa en 21.3.9 (ADR-027)
+
+Commit relu par Vortex : `9e22b35` (la PR entière). Évalué le 2026-12-11. Deux remarques, sur la documentation ;
+Codex n'a pas relu la PR (limite d'usage de son compte).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/passation.md:24` (et `CLAUDE.md:740`) | « Pas de régression au-delà du bruit » : trois paires bruitées ne le prouvent pas, un run tombe de 33,1 à 9,4 images par seconde, et ce que Present ajoute à une trame passe de 2-10 à 7-76 ms. | Fondé | Le témoin StretchDIBits va de 3,3 à 10,5 ms : trois paires ne disent ni une régression ni son absence. La remarque donne les médianes en ms (ce sont des images par seconde), et le coût de Present était déjà sous « Pas encore ». | Reformulé en « mesuré, pas tranché » dans la passation et CLAUDE.md, et dans l'ADR-027 et `compat/m8-direct3d.md` (manqué plus bas). |
+| `docs/passation.md:25` | `quake-timedemo` est sous « Vérifié » (la boucle passée, la démo commencée), quand la même entrée dit que son `timedemo` ne finit pas et que son plancher ne tient plus. | Fondé | Le scénario échoue avec cet ICD (expiré à 1 800 s, les marqueurs du plancher absents). | Sous « Pas encore » : le scénario ne passe pas, la boucle passée en est le progrès. |
+
+Défauts manqués, trouvés à la relecture :
+- Le même « pas de régression » dans une conséquence de l'ADR-027 (`docs/03-decisions.md:722`) et dans la conclusion
+  du débit comparé (`docs/compat/m8-direct3d.md:563`).
+- La liste d'extensions du wrapper prise pour une preuve que llvmpipe filtre de façon anisotrope
+  (`docs/03-decisions.md:720`, `docs/compat/m8-direct3d.md:571`) : elle est la même avec Mesa 20.3.5. Trouvé en
+  évaluant la remarque de la PR 235.
