@@ -1,5 +1,30 @@
 # Notes de passation
 
+- **IPI et TLB shootdown** (`claude/m8-smp-tlb`, M8, HAL, Mm ; ADR-029 proposée ; au-dessus de la PR 248, les AP
+  démarrés ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-4--ipi-et-tlb-shootdown)).
+  - **Avant.** Un processeur qui changeait une entrée présente des tables de pages n'invalidait que son propre
+    TLB : un autre processeur pouvait garder l'ancienne traduction, et lire une page rendue.
+  - **Ce qui change.**
+    - `hal::ipi` : le vecteur 0xE1 à IPI_LEVEL, des demandes en bits dans le KPCR (`ipi_requests`), servies par
+      l'ISR, et aussi par qui attend un verrou interruptions masquées (`hal::ipi::poll` dans `KSpinLock`, `IrqLock`
+      et le verrou dispatcher).
+    - `hal::tlb` : chaque KPCR tient le répertoire chargé (`load_directory`, enregistré avant CR3) ;
+      `invalidate(directory, scope)` invalide localement puis vise les processeurs du même répertoire (moitié
+      basse) ou tous (moitié haute), un shootdown à la fois, réponses attendues deux secondes au plus (au-delà,
+      STOP). Une entrée qui devient présente n'invalide rien.
+    - Mm : `MmPageTables::invalidate`, `invalidate_all` ; `unmap_page`, `update_flags` et l'élargissement d'une
+      table intermédiaire passent par lui ; `AddressSpace::destroy` vérifie qu'aucun processeur n'est dans
+      l'espace. Ke charge CR3 par `hal::tlb::load_directory`.
+    - `ntoskrnl::smp::check_shootdown` : un AP lit une page, le BSP en projette une autre à sa place, l'AP lit la
+      nouvelle, dans les deux moitiés. Scénario `tlb-shootdown` (`smp = 3`).
+  - **Vérifié** (2026-12-12, TCG, sur secteur, hôte chargé par d'autres sessions).
+    - `tlb-shootdown` passe sur AMD et Intel.
+    - Mutation : sans le shootdown vers les autres processeurs (`hal::tlb::invalidate`), il échoue (« TLB
+      shootdown failed » dans les deux moitiés : l'AP relit l'ancienne page).
+    - `cargo xtask lint` et les tests hôte passent.
+  - **Pas encore** : Ke sur N processeurs (files prêtes communes, IPI de réordonnancement, affinités,
+    `claude/m8-smp-ke`), le nombre de processeurs annoncé, et les mesures de Quake.
+
 - **Les autres processeurs démarrent** (`claude/m8-smp-boot`, M8, HAL, Mm ; ADR-029 proposée, PR 243 ;
   après la PR 246, `smp = N` ; [`compat/m8-smp.md`](compat/m8-smp.md)).
   - **Avant.** Mino ne démarrait que le processeur du firmware ; les autres attendaient INIT.
