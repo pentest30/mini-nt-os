@@ -522,9 +522,11 @@ pub(super) fn nt_duplicate_token(arguments: &[u32]) -> NtStatus {
 ///
 /// # Errors
 /// `STATUS_BAD_TOKEN_TYPE` pour un jeton d'emprunt d'identité ;
-/// `STATUS_PRIVILEGE_NOT_HELD` sans `SeAssignPrimaryTokenPrivilege` actif :
-/// Mino ne suit pas encore la parenté des jetons (SeIsTokenChild,
-/// SeIsTokenSibling), qui en dispense un jeton tiré de celui de l'appelant.
+/// `STATUS_PRIVILEGE_NOT_HELD` sans `SeAssignPrimaryTokenPrivilege` actif
+/// dans le jeton du sujet ([`privilege_enabled`] : `advapi32` l'active dans
+/// la copie du jeton de son processus dont il emprunte l'identité). Mino ne
+/// suit pas encore la parenté des jetons (SeIsTokenChild, SeIsTokenSibling),
+/// qui en dispense un jeton tiré de celui de l'appelant.
 pub(super) fn assign_primary_token(process: &ps::EProcess, handle: u32) -> Result<NtStatus, NtStatus> {
     let token = reference_token(handle, TOKEN_ASSIGN_PRIMARY)?;
     if token.token_type() != TOKEN_TYPE_PRIMARY {
@@ -538,11 +540,17 @@ pub(super) fn assign_primary_token(process: &ps::EProcess, handle: u32) -> Resul
 }
 
 /// SeSinglePrivilegeCheck : le privilège `privilege` (`SE_*_PRIVILEGE`) est
-/// actif dans le jeton primaire du processus courant (aucun thread n'emprunte
-/// d'identité). Le contrôle des privilèges s'applique : l'appelant active
-/// d'abord celui qu'il lui faut, comme `smss` le fait.
+/// actif dans le jeton du sujet, celui dont le thread courant emprunte
+/// l'identité, sinon le jeton primaire de son processus
+/// (`se::access::subject_has_privilege`). Le contrôle des privilèges
+/// s'applique : l'appelant active d'abord celui qu'il lui faut, comme `smss`
+/// le fait.
 pub(super) fn privilege_enabled(privilege: u32) -> bool {
-    super::current_process().primary_token().is_privilege_enabled(Luid(u64::from(privilege)))
+    let thread = ps::ethread::current_thread().expect("a system service outside a Ps thread");
+    let primary = thread.process().primary_token();
+    let impersonation = thread.impersonation();
+    let client = impersonation.as_ref().map(|impersonation| (&**impersonation.token, impersonation.level));
+    se::access::subject_has_privilege(&primary, client, Luid(u64::from(privilege)))
 }
 
 /// SeSetSecurityAccessMask et SeQuerySecurityAccessMask : les droits que
