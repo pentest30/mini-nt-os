@@ -113,10 +113,15 @@ Script-Fu, en secondes :
 | 5 | 1 ms | 363 | 590 | 221 |
 | 6 | 10 ms | 368 | 535 | 122 |
 
-Le premier run, sur un hôte resté au repos, va plus vite que tous les autres. Ensuite, les deux horloges font
-les mêmes temps, à la variation d'un run à l'autre près : l'horloge à 1 ms ne ralentit pas le GIMP de façon
-mesurable. La veille, un run à 1 ms passé sur batterie en cours de route n'avait pas eu sa boîte à outils en
-900 s.
+Le premier run, sur un hôte resté au repos, va plus vite que tous les autres. Ensuite, avec deux ou trois runs
+par horloge, aucun écart ne sort de la variation d'un run à l'autre, mais ces runs ne mesurent pas non plus un
+écart de 20 % :
+- la boîte à outils prend de 526 à 590 s à 1 ms, de 535 à 587 s à 10 ms ;
+- le parcours prend de 129 à 221 s à 1 ms, de 122 à 141 s à 10 ms. Sa moyenne est 22 % plus haute à 1 ms, à cause
+  d'un seul run (221 s) ; les médianes sont de 132 et 131,5 s ;
+- l'installeur va plus vite à 1 ms : de 316 à 363 s, contre 367 et 368 s.
+
+La veille, un run à 1 ms passé sur batterie en cours de route n'avait pas eu sa boîte à outils en 900 s.
 
 Ce que coûte au processeur de l'hôte une machine virtuelle au repos n'a pas été mesuré.
 
@@ -151,8 +156,9 @@ d'ATA dans le journal en est le premier pas.
 
 ## Écarts avec XP
 
-- L'horloge est à une milliseconde pour tous les processus, dès le démarrage. Sous XP, elle n'y est que tant
-  qu'un processus l'a demandé, et l'ordonnanceur garde son quantum.
+- L'horloge est à une milliseconde pour tous les processus, dès le démarrage (hors du timeBeginPeriod de l'ancien
+  chargeur, qu'aucun programme n'appelle : ADR-027). Sous XP, elle n'y est que tant qu'un processus l'a demandé, et
+  l'ordonnanceur garde son quantum.
 - GetTickCount avance à chaque interruption d'horloge, au temps d'interruption (ADR-026) : par pas d'une
   milliseconde quand les interruptions arrivent à l'heure (avec WHPX). Sous TCG, elles arrivent en retard ou
   fusionnées, et les pas mesurés vont jusqu'à 14 ms sur AMD, 2 ms sur Intel (la table plus haut). Sous XP, ses pas

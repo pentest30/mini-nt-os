@@ -708,18 +708,23 @@ Le quantum était compté par interruption : deux interruptions, 20 ms.
 - NtQueryTimerResolution rend la plus grossière (15 ms), la plus fine (1 ms) et la courante, 1 ms.
   NtSetTimerResolution rend la courante et garde l'état du processus (`STATUS_TIMER_RESOLUTION_NOT_SET`, ce que
   vérifient les apitests), sans changer la période.
-- L'ancien chargeur garde son timeBeginPeriod (`syscall.rs`), qui reprogramme la période : c'est l'ancienne
-  architecture, qui ne s'étend pas.
+- L'ancien chargeur garde son timeBeginPeriod (`syscall.rs`), qui reprogramme la période
+  (`hal::timer::set_resolution`) : c'est l'ancienne architecture, qui ne s'étend pas. Un programme de l'ancien
+  chargeur qui l'appellerait changerait la période de tous, et NtQueryTimerResolution rendrait la sienne. Aucun
+  ne le fait : ses deux programmes de test (`TEST.EXE`, `CMD.EXE` de `tools/mkfat`) n'importent pas `winmm`.
+  Ailleurs dans cette ADR, « 1 ms » s'entend hors de cette exception.
 
 **Conséquences.**
 - ✅ Sous TCG, Sleep(1) dure 1,8 ms en moyenne et une attente d'une milliseconde de même. La minuterie d'une
-  milliseconde rappelle mille fois par seconde, avec 2 à 9 écarts de plus de 5 ms. Avec WHPX, Sleep(1) dure 1,5 ms.
+  milliseconde rappelle mille fois par seconde, avec 2 à 8 écarts de plus de 5 ms. Avec WHPX, Sleep(1) dure 1,5 ms,
+  et la minuterie fait 9 écarts.
   Le binaire de Wine reste tel quel (ADR-002), et rien ne dépend de ce qu'un programme demande.
 - ✅ Le quantum ne change pas : 20 ms, dix commutations en 200 ms entre deux threads de même priorité.
 - ❌ Dix fois plus d'interruptions, même au repos. Le coût du travail n'a pas été mesurable : avec WHPX, une boucle de
   calcul s'est faite en 516 ms à 1 ms contre 508 ms à 10 ms (huit tours alternés, un écart de l'ordre du bruit).
   Sous TCG, elle allait même plus vite à 1 ms (11 %, inexpliqué ; chaque tour mesurait 1 ms d'abord). Le GIMP du
-  banc (`app-gimp`, six runs sous TCG, en alternant les noyaux) fait les mêmes temps à 1 ms et à 10 ms. Ce que
+  banc (`app-gimp`, six runs sous TCG, en alternant les noyaux) ne montre pas d'écart que sa variation d'un run à
+  l'autre ne couvre : deux ou trois runs par horloge ne mesurent pas un écart de 20 %. Ce que
   coûte au processeur de l'hôte une machine virtuelle au repos n'a pas été mesuré.
 - ⚠️ GetTickCount avance à chaque interruption : par pas d'une milliseconde quand elles arrivent à l'heure (avec
   WHPX), jusqu'à 14 ms sous TCG, où elles arrivent en retard ou fusionnées. Sous XP, ses pas restent ceux de

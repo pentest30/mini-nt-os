@@ -32,8 +32,9 @@
       compté par interruption fait échouer `smoke` (62 commutations en 200 ms au lieu de 10).
     - `cargo xtask lint` ; `cargo test --release --workspace` ; la suite des scénarios de démarrage (voir la PR).
   - **Pas encore** :
-    - ce que coûte au processeur de l'hôte une machine virtuelle au repos (ni le calcul avec WHPX ni le GIMP du
-      banc sous TCG n'ont ralenti de façon mesurable) ;
+    - ce que coûte au processeur de l'hôte une machine virtuelle au repos (le calcul avec WHPX n'a pas ralenti de
+      façon mesurable ; le GIMP du banc sous TCG, deux ou trois runs par horloge, ne montre pas d'écart hors de sa
+      variation, sans pouvoir en exclure un de 20 %) ;
     - *Ghost Recon* lui-même ;
     - un blocage vu une fois, à diagnostiquer : `minesweeper` figé au démarrage sur Intel, sur un hôte chargé,
       le thread idle courant et trois threads prêts que l'ordonnanceur ne trouve pas
