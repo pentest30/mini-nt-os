@@ -41,7 +41,8 @@ démarre les autres processeurs un à un.
 - **L'horloge** : seule l'interruption du BSP fait avancer le temps et appelle Ke (`hal::idt::boot_processor_clock`).
   Celle d'un AP compte ses interruptions dans son KPCR.
 - **Un AP démarré** le dit (« [smp] processor N (APIC N) running ») et reste inactif (`sti; hlt`). Le BSP vérifie
-  que l'horloge de chacun interrompt : dix interruptions au moins en 100 ms.
+  que l'horloge de chacun interrompt : dix interruptions au moins, attendues deux secondes au plus (QEMU sans
+  accélérateur fond les interruptions d'un vCPU qui attend un hôte chargé : 4 en 100 ms, vues ainsi).
 - **Un AP qui ne répond pas** en une seconde arrête les démarrages : il pourrait encore lire les paramètres du
   trampoline. Ses piles restent prises.
 

@@ -10,14 +10,18 @@
 
 use hal::smp::Start;
 
-/// Le temps sur lequel [`start`] compte les interruptions d'horloge des
-/// processeurs, en microsecondes.
-const CLOCK_CHECK_MICROSECONDS: u64 = 100_000;
-
-/// Les interruptions d'horloge qu'un processeur doit avoir reçues pendant
-/// [`CLOCK_CHECK_MICROSECONDS`] (cent à 1 ms ; dix laissent de la marge à
-/// un hôte chargé).
+/// Les interruptions d'horloge que [`start`] attend de chaque processeur.
 const CLOCK_CHECK_MINIMUM: u64 = 10;
+
+/// Le pas de cette attente, en microsecondes.
+const CLOCK_CHECK_STEP_MICROSECONDS: u64 = 10_000;
+
+/// Le temps qu'a chaque horloge pour en compter [`CLOCK_CHECK_MINIMUM`], en
+/// pas de [`CLOCK_CHECK_STEP_MICROSECONDS`] : deux secondes. Il en faut dix
+/// millisecondes à 1 ms, mais QEMU sans accélérateur, sur un hôte chargé,
+/// fond les interruptions d'un vCPU qui attend l'hôte : 4 en 100 ms, sur les
+/// trois processeurs à la fois, quand deux noyaux se compilaient à côté.
+const CLOCK_CHECK_STEPS: u64 = 200;
 
 /// Démarre les processeurs de la MADT des tables ACPI de `rsdp`, puis
 /// vérifie leurs horloges. Sans MADT, sans pages sous 1 Mio pour le
@@ -33,7 +37,8 @@ pub fn start(rsdp: u64) {
         return;
     };
     let ids = apics.ids();
-    log::info!("[smp] {} processors in the MADT", ids.len());
+    let plural = if ids.len() == 1 { "" } else { "s" };
+    log::info!("[smp] {} processor{plural} in the MADT", ids.len());
     if apics.ignored > 0 {
         log::warn!("[smp] {} more processors ignored: {} at most", apics.ignored, hal::pcr::MAX_PROCESSORS);
     }
@@ -66,7 +71,7 @@ pub fn start(rsdp: u64) {
 }
 
 /// Vérifie que l'horloge de chaque processeur démarré interrompt : chacun en
-/// reçoit au moins [`CLOCK_CHECK_MINIMUM`] en [`CLOCK_CHECK_MICROSECONDS`].
+/// reçoit au moins [`CLOCK_CHECK_MINIMUM`] en [`CLOCK_CHECK_STEPS`] pas.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, interruptions permises.
@@ -77,19 +82,27 @@ fn check_clocks() {
     for number in 0..count {
         before[number as usize] = interrupts(number);
     }
-    hal::timer::delay_microseconds(CLOCK_CHECK_MICROSECONDS);
-    let counted = (0..count).map(|number| interrupts(number) - before[number as usize]);
-    let (least, most) = counted.fold((u64::MAX, 0), |(least, most), n| (least.min(n), most.max(n)));
+    let counted = |before: &[u64]| {
+        (0..count)
+            .map(|number| interrupts(number) - before[number as usize])
+            .fold((u64::MAX, 0), |(least, most), n| (least.min(n), most.max(n)))
+    };
+    let mut steps = 0;
+    let (least, most) = loop {
+        hal::timer::delay_microseconds(CLOCK_CHECK_STEP_MICROSECONDS);
+        steps += 1;
+        let (least, most) = counted(&before);
+        if least >= CLOCK_CHECK_MINIMUM || steps == CLOCK_CHECK_STEPS {
+            break (least, most);
+        }
+    };
+    let elapsed = steps * CLOCK_CHECK_STEP_MICROSECONDS / 1000;
     if least >= CLOCK_CHECK_MINIMUM {
         log::info!(
-            "[smp] {count} processors running, their clocks interrupting ({least} to {most} interrupts in {} ms)",
-            CLOCK_CHECK_MICROSECONDS / 1000
+            "[smp] {count} processors running, their clocks interrupting ({least} to {most} interrupts in {elapsed} ms)"
         );
     } else {
-        log::error!(
-            "[smp] {count} processors, but a clock stopped: {least} to {most} interrupts in {} ms",
-            CLOCK_CHECK_MICROSECONDS / 1000
-        );
+        log::error!("[smp] {count} processors, but a clock stopped: {least} to {most} interrupts in {elapsed} ms");
     }
 }
 
