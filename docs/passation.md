@@ -1,5 +1,33 @@
 # Notes de passation
 
+- **Quake sous Mesa 21.3.9 : une image par seconde, le blocage suivant** (`claude/m8-quake-2139`, M8, au-dessus de
+  la PR 238 ;
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#quake-sous-mesa-2139--une-image-par-seconde-le-blocage-suivant)).
+  - **Avant** (la PR 238) : avec Mesa 21.3.9, Mark V passe la boucle de l'anisotropie et commence la démo, mais son
+    `timedemo` ne finit pas en 30 minutes, et le plancher de `quake-timedemo` (le débordement de pile) ne tient plus.
+  - **Ce qui change.**
+    - La sonde (`tests/native/quake1.c`) compte 300 s depuis « Playing demo » : sans résultat, elle dit BELOW (le
+      débit est sous le critère : les 4 533 images de `demo1.dem` en prennent 227 à 20 images par seconde) et termine
+      le moteur.
+    - `quake-timedemo` : un plancher à ce blocage (la démo jouée, puis BELOW). Il interdit le blocage d'avant
+      (« anisotropic filtering locked by driver »), BLOCKED et FAIL.
+  - **Mesuré** (2026-12-11, WHPX, sur secteur, un autre QEMU sur l'hôte ; des traces temporaires, `r_speeds` et
+    `host_speeds`, et 400 relevés des registres par le moniteur de QEMU).
+    - Le moteur joue la démo à 0,98 image par seconde pendant ses deux premières minutes, avec l'anisotropie à 2 (le
+      `default.cfg` de LibreQuake), et à 1,85 avec l'anisotropie à 1. Un run de chaque.
+    - Le thread de wined3d prend 83 % du processeur : le code de llvmpipe 43 %, le noyau 26 % (dont 14 % de fautes de
+      pages à zéro), `ntdll` 9,5 %. Mino n'a qu'un processeur actif, et llvmpipe n'a alors pas de threads.
+  - **Vérifié** (2026-12-12).
+    - `quake-timedemo` passe avec WHPX, sur secteur, seul sur l'hôte, en 407 s (la démo à +71 s, BELOW à +371 s).
+      Pas essayé sous TCG, pas plus que son plancher d'avant.
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+  - **À trancher par le mainteneur** : le critère demande 20 images par seconde, llvmpipe en fait une sur un seul
+    processeur. Les suites possibles, aucune choisie : le multiprocesseur (M10) avant le second critère ; les fautes
+    de pages à zéro et les commutations (un quart d'images en plus au mieux) ; un autre jeu ou d'autres réglages.
+  - **Pas encore.**
+    - Le `timedemo` entier n'est pas mesuré (75 minutes à ce débit).
+    - Qui fait les fautes de pages à zéro du thread de wined3d (14 % du processeur) : à diagnostiquer à part.
+    - Le relevé des threads (`nmi`) ne vient pas avec WHPX : pas diagnostiqué.
 - **Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope** (`claude/m8-mesa-21.3`, M8, ADR-027 proposée ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#mesa-2139--le-filtrage-anisotrope-de-llvmpipe-adr-027)).
   - **Avant.** L'ICD était construit de Mesa 20.3.5 (ADR-025). Son llvmpipe n'a pas de filtrage anisotrope, et la
@@ -29,7 +57,7 @@
   - **Pas encore.**
     - `quake-timedemo` ne passe pas avec cet ICD. Mark V passe la boucle de l'anisotropie et commence la démo, mais son
       `timedemo` n'a pas fini en 30 minutes sur l'hôte chargé, et le plancher du scénario (le débordement de pile) ne
-      tient plus : la mesure suivante, à part.
+      tient plus : la mesure suivante, à part (l'entrée du dessus).
     - Ce que Present ajoute à une trame varie plus avec 21.3.9 (7 à 76 ms) qu'avec 20.3.5 (2 à 10 ms) : à mesurer sur
       un hôte au repos.
 - **Le jeu de référence du M8 en Direct3D 8 : le blocage suivant** (`claude/m8-quake-dx8`, M8, après la PR 234 ;

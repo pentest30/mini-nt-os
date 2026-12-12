@@ -574,7 +574,83 @@ WHPX, le 2026-12-11) : l'avertissement « anisotropic filtering locked by driver
 d'extensions du wrapper, elle, ne change pas), il n'y a plus de débordement de pile, le moteur lit `default.cfg` et commence la démo (« Playing demo from demo1.dem », à
 +48 s). wined3d prend une autre carte (« NVIDIA GeForce GTX 470 » au lieu de « GeForce 8800 GTX »). Le `timedemo`
 n'a pas fini dans les 30 minutes du scénario, sur un hôte chargé : son plancher (le débordement de pile) ne tient
-plus, et la suite se mesure à part.
+plus. La suite est mesurée plus bas ([une image par seconde](#quake-sous-mesa-2139--une-image-par-seconde-le-blocage-suivant)).
+
+## Quake sous Mesa 21.3.9 : une image par seconde (le blocage suivant)
+
+Mesuré le 2026-12-11 avec WHPX, sur secteur, un autre QEMU sur l'hôte (Core i7-1355U, QEMU 11.1), Mino
+monoprocesseur. Les traces de ces mesures sont temporaires, jamais commitées : `+r_speeds 1` (le temps de chaque
+image dans R_RenderView) et `+host_speeds 1` ajoutés à la commande du moteur, qui écrit alors deux lignes par image
+dans son journal.
+
+**La démo.** `demo1.dem`, dans le `pak0.pak` épinglé de LibreQuake, a 4 533 blocs de messages, et un `timedemo` en
+lit un par image (CL_GetMessage). Elle dure 227 s à 20 images par seconde, 75 minutes à une : c'est pourquoi le
+`timedemo` ne finissait pas dans les 30 minutes du scénario. Le moteur ne s'arrête pas : les captures de l'écran
+montrent la démo qui avance, une image à la fois.
+
+**Le débit.** Le moteur dessine 470 polygones du monde et 6 649 polygones de modèles par image, pendant les deux
+premières minutes de la démo. Sur ces deux minutes :
+
+| `gl_texture_anisotropy` | Images | Durée | Images par seconde | R_RenderView, médiane |
+|---|---|---|---|---|
+| 2 (le `default.cfg` de LibreQuake ; le moteur a 1 par défaut) | 92 | 94 s | 0,98 | 996 ms |
+| 1 | 183 | 99 s | 1,85 | 531 ms |
+
+Un run de chaque, sans répétition. Le filtrage anisotrope de llvmpipe prendrait donc à peu près la moitié d'une
+image ; sans lui, le critère reste dix fois plus loin. Le temps d'une image est presque tout dans son dessin
+(`host_speeds`, en médiane : 572 ms de « gfx », 5 ms de serveur).
+
+**Où va le processeur.** 400 relevés des registres du processeur virtuel par le moniteur de QEMU (`info registers`,
+environ toutes les 50 ms, pendant 23 s de la démo, l'anisotropie à 1 ; un outil temporaire, jamais commité).
+Chaque relevé est attribué par son adresse : les symboles du noyau, la base de chaque DLL, et les symboles du
+`libgallium_wgl.dll` non dépouillé que garde la construction de l'ICD. Il est aussi attribué par son thread et son
+processus, d'après la base de FS (le TEB, que le descripteur suit à chaque commutation) et CR3.
+
+| Où | Part |
+|---|---|
+| Le thread de wined3d, où llvmpipe dessine | 83 % |
+| — le code compilé à la volée par llvmpipe (les shaders, la rastérisation) | 28 % |
+| — `mesaicd.dll` : le rastériseur, la mise en place des triangles, les états (`lp_rast_triangle_*`, `lp_setup_bin_triangle`, `hash_table_search`…) | 15 % |
+| — `ntdll` : le tas, `memmove` | 9,5 % |
+| — wined3d, `opengl32` | 5 % |
+| — le noyau : fautes de pages à zéro et VAD (`VadNode::page_state`, `memset`, tables de pages, `hal_exception_0e`) | 14 % |
+| — le noyau : commutations (`ke::sched::switch_to`) et le reste | 12 % |
+| Le thread du moteur (Mark V et ses appels à Direct3D 8 : 4 % ; le reste dans le noyau, dont l'écriture de son journal sur le disque ATA) | 12,5 % |
+| La sonde, qui relaie le journal par le port série | 3,5 % |
+
+Le journal et son relais (environ 7 %) sont le prix des traces : sans elles, le moteur n'écrit rien pendant la démo.
+Le reste est le dessin d'une image par llvmpipe, dans un seul thread : Mino n'a qu'un processeur actif jusqu'au M10
+(02 §2), et llvmpipe n'a alors pas de threads de rastérisation. Le code de llvmpipe lui-même (43 %) prend environ
+230 ms d'une image de 540, l'anisotropie à 1 : sans rien d'autre, la démo n'irait qu'à quatre images par seconde
+environ. Le critère
+(20 images par seconde) n'est pas à la portée d'un réglage.
+
+Deux faits du noyau, à diagnostiquer à part :
+
+- **Les fautes de pages à zéro.** Le thread de wined3d passe 14 % du processeur à faire des pages neuves. Dans
+  `hang.txt` d'un run de 30 minutes, CR2 montait de 37 Mio en 0,4 s : des pages touchées pour la première fois, sans
+  cesse. Qui alloue et rend cette mémoire à chaque image n'est pas trouvé. Deux pistes, pas vérifiées : des blocs du
+  tas rendus puis repris (décommit et commit), ou le tampon de sommets que wined3d remplace quand le
+  `DrawPrimitiveUP` de `d3d8` le reprend du début (`WINED3D_MAP_DISCARD`, une fois plein).
+- **Les attentes de wined3d.** Chaque Map passe par le thread de wined3d et l'attend (`wined3d_cs_map`), et le
+  `DrawPrimitiveUP` de `d3d8`, par lequel le wrapper de Mark V dessine, en fait un à chaque appel. Dans ReactOS,
+  ces attentes appellent Sleep(0) (`wined3d_pause`), et le thread de wined3d attend son événement dès que sa file
+  est vide (`WINED3D_CS_SPIN_COUNT` vaut 1 sous `__REACTOS__`). Aucun thread ne tourne donc à vide sur le seul
+  processeur ; les commutations prennent 7 % du processeur.
+
+**Le plancher.** Le scénario `quake-timedemo` attend la démo, puis 300 s (les 227 s de la démo au critère, plus le
+chargement de son niveau) : sans résultat, la sonde dit BELOW et termine le moteur. Il interdit le blocage d'avant
+(« anisotropic filtering locked by driver »). Quand le débit montera, le `timedemo` finira à temps : PASS, avec les
+images par seconde.
+
+**Ce qui reste au mainteneur.** Le critère demande 20 images par seconde en 800×600 ; llvmpipe en fait une sur un
+seul processeur, avec les réglages du jeu. Les suites possibles, aucune choisie :
+
+1. Le multiprocesseur (M10) avant le second critère : llvmpipe rastérise dans un thread par processeur. Son gain
+   n'est pas mesuré sous Mino.
+2. Les fautes de pages à zéro (14 %) et les commutations (7 %) : un gain borné, un quart d'images en plus au
+   mieux.
+3. Un autre jeu, ou d'autres réglages : ce que le critère mesure change.
 
 ## Vu en chemin
 
@@ -590,6 +666,14 @@ plus, et la suite se mesure à part.
 - NtGdiExtEscape (0x108e) n'avait pas de handler : `opengl32` demande QUERYESCSUPPORT pour OPENGL_GETINFO et, sans
   réponse, prend son rendu logiciel. Fait à l'étape 2 (ci-dessus).
 - Un crochet de type 4 (WH_CALLWNDPROC) est posé par la pile sans être encore appelé par win32k.
+- **Le relevé des threads ne vient pas avec WHPX** (le 2026-12-11) : le `nmi` du moniteur n'y donne aucune ligne
+  `[threads]` (le scénario `thread-report` échoue avec `--accel whpx`), alors que les touches tapées après lui
+  arrivent. Pas diagnostiqué. Pour un système qui tourne avec WHPX, les relevés de registres par le moniteur
+  (`info registers` : RIP, CR3, et la base de FS pour le thread) en tiennent lieu.
+- **Une mesure ne survit pas au sommeil de l'hôte.** Un hôte portable débranché s'endort (Modern Standby) même
+  quand un run tourne ; au réveil, le temps du système invité saute de la durée du sommeil (il suit le TSC,
+  ADR-026), et les limites de la sonde de Quake, comptées par GetTickCount, tombent toutes. Deux runs de la mesure
+  ci-dessus l'ont subi.
 - **Le compte de ticks retardait** quand le système calcule, selon l'hôte. Pendant les mesures de `d3d9-fps`, dans
   la plupart des runs sous TCG, GetTickCount avançait de 64 à 65 % de ce qu'avance le compteur de performance (2 730 ms
   contre 4 191, 5 280 contre 8 173) ; dans un autre, les deux étaient d'accord à 1 % près (4 030 contre 4 073). Avec
@@ -670,14 +754,16 @@ absente, versions différentes, échappement promis sans réponse). Retirer Wind
 llvmpipe comme renderer, chaque appel de la sonde à 0 jusqu'à la trame présentée, et interdit « Could not load
 the ICD DLL », un refus de version et un STOP ; puis quatre pixels de la capture (`screen`).
 
-`quake-timedemo` (`requires = icd, game`) est un plancher au premier blocage de la version Direct3D 8 du jeu de
-référence : il attend APPDATA donné, la console de Mark V (sa version, son tas), la fenêtre de 800×600, wined3d sur
-llvmpipe, les chaînes du wrapper une fois le device créé, l'anisotropie « locked by driver », « Input initialized »,
-puis le moteur mort sur c00000fd et « [quake] BLOCKED » ; il interdit « [quake] FAIL » (le lanceur qui échoue, le
-moteur qui finit sans `timedemo` ni exception, la limite de temps) et un STOP. Il ne fixe pas l'adresse de la faute :
-le point de la récursion où la pile s'épuise dépend de sa profondeur au départ. Avec un llvmpipe qui a le filtrage
-anisotrope, il échouera sur l'anisotropie « locked by driver » : on le montera alors jusqu'au `timedemo`
-(« [quake] PASS », le débit), puis au plancher de 20 images par seconde. Jusqu'à la décision du 2026-12-10, il
+`quake-timedemo` (`requires = icd, game`) est un plancher au blocage de la version Direct3D 8 du jeu de référence
+qui suit Mesa 21.3.9 (le débit) : il attend APPDATA donné, la console de Mark V (sa version, son tas), la fenêtre de
+800×600, wined3d sur llvmpipe, la carte que wined3d en tire (« NVIDIA GeForce GTX 470 »), « Input initialized »,
+« Playing demo from demo1.dem. », puis, 300 s plus tard, sans résultat, « [quake] BELOW » ; il interdit
+l'anisotropie « locked by driver » (le blocage de Mesa 20.3.5), « [quake] BLOCKED » (le moteur mort d'une exception
+ou arrêté par une erreur), « [quake] FAIL » (le lanceur qui échoue, le moteur qui finit sans `timedemo`, la limite
+de 1 500 s) et un STOP. Les 300 s viennent du critère : les 4 533 images de la démo en prennent 227 à 20 images par
+seconde, le chargement de son niveau le reste. Quand le débit montera, le `timedemo` finira avant : on le montera
+alors à « [quake] PASS » et au débit, puis au plancher de 20 images par seconde. Jusqu'au 2026-12-11, il finissait
+sur le débordement de pile de Mesa 20.3.5 (c00000fd, « [quake] BLOCKED ») ; jusqu'à la décision du 2026-12-10, il
 lançait la version Direct3D 9, au plancher de son blocage au compilateur HLSL.
 
 `d3d9-fps` (`requires = icd`) lance `D3D2.EXE` : il attend la zone cliente de 800×600 en (4, 24), la fin de chacune

@@ -723,7 +723,9 @@ ReactOS n'exportent pas.
   chargé (2026-12-11), où le bruit domine ; ce que Present ajoute à une trame varie davantage (7 à 76 ms contre 2
   à 10). À mesurer sur un hôte au repos.
 - ⚠️ Le `timedemo` de Mark V n'a pas fini en 30 minutes sur un hôte chargé : le plancher de `quake-timedemo` (le
-  débordement de pile) ne tient plus, et la suite se mesure à part.
+  débordement de pile) ne tient plus. Mesuré ensuite (2026-12-11) : le moteur joue la démo à une image par seconde
+  environ, llvmpipe dessinant dans le thread de wined3d sur le seul processeur de Mino ; le scénario a un plancher à
+  ce blocage (`compat/m8-direct3d.md`, « Quake sous Mesa 21.3.9 »).
 - ❌ Une correction de plus sur l'arbre de Mesa, du code de Mesa 20.3.5 qu'on maintient : la version suivante qui
   changera ses threads C11 demandera de la refaire.
 - ❌ Les attentes bornées de Mesa (`lp_fence_timedwait`, `util_queue_fence_wait_timeout`) rendent tout de suite sans
@@ -747,5 +749,5 @@ ReactOS n'exportent pas.
 
 **À valider.** Vu le 2026-12-11 : `cargo xtask icd-build` construit Mesa 21.3.9 et `icd::check` passe
 (sous-système 5.1, 284 imports trouvés, un modèle de TLS de 4 octets) ; `d3d9-triangle` passe (AMD et Intel),
-`d3d9-fps` aussi, avec WHPX ; Mark V passe la boucle de l'anisotropie. Reste : le débit de `d3d9-fps` sur un hôte
-au repos, et le `timedemo` de `quake-timedemo`.
+`d3d9-fps` aussi, avec WHPX ; Mark V passe la boucle de l'anisotropie et joue la démo, à une image par seconde
+environ. Reste : le débit de `d3d9-fps` sur un hôte au repos.

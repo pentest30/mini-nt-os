@@ -738,8 +738,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   plus `qsort_s` (absent du `msvcrt.dll` d'XP), et l'ICD est son pilote WGL (`libgallium_wgl.dll`). Le tampon de
   l'ICD nomme ses sources : un ICD d'une autre version attend le prochain `icd-build`, qui résout le chemin de
   `third_party/mesa-icd` (CMake refaisait LLVM par chaque jonction). `d3d9-triangle` et `d3d9-fps` passent ; leur
-  débit comparé à 20.3.5 n'est pas tranché (le bruit d'un hôte chargé domine). `quake-timedemo` ne passe pas : Mark V
-  passe la boucle de l'anisotropie, mais son `timedemo` ne finit pas en 30 minutes.
+  débit comparé à 20.3.5 n'est pas tranché (le bruit d'un hôte chargé domine). Mark V passe la boucle de
+  l'anisotropie et joue la démo, mais à une image par seconde environ : llvmpipe dessine dans le thread de wined3d,
+  sans threads à lui sur le seul processeur de Mino, et ce thread passe 14 % du processeur en fautes de pages à zéro
+  (400 relevés des registres par le moniteur de QEMU). `quake-timedemo` est un plancher à ce blocage : la sonde dit
+  BELOW 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. La suite
+  (multiprocesseur, fautes de pages, autre jeu) est au mainteneur.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
