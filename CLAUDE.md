@@ -766,7 +766,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
 cargo xtask lint                                     # cargo fmt --check, clippy -D warnings (hôte et bare-metal)
 cargo xtask test                                     # tests hôte, puis scénarios de démarrage QEMU (tests/boot/)
 cargo xtask test --boot --scenario smoke --cpu intel # un scénario, un CPU
-cargo xtask run [--cpu intel] [--gdb] [--headless]   # démarre dans QEMU, port série sur stdio
+cargo xtask test --boot --scenario smoke --smp 4     # avec 4 processeurs (QEMU -smp, ADR-029)
+cargo xtask run [--cpu intel] [--smp N] [--gdb] [--headless] # démarre dans QEMU, port série sur stdio
 cargo xtask test --boot --scenario d3d9-fps --accel whpx  # avec un accélérateur de QEMU (whpx, kvm ; QEMU_ACCEL)
 cargo xtask build [--features trace-syscalls]        # mino-loader et ntoskrnl
 cargo xtask image [--output F] [--initial-command P] # image GPT (ESP + système) à démarrer, VirtualBox compris
@@ -823,6 +824,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   fin du journal série. C'est l'outil pour un système figé.
 - `initial-command = PROGRAMME.EXE` : ce programme Win32 de `tests/native/` prend la place de `winlogon.exe` sur le
   disque, et `smss` le lance comme commande initiale (avec `requires = userland, native`).
+- `smp = N` : N processeurs (`-smp` de QEMU, 1 à 32, ADR-029) ; sans elle, ceux de `cargo xtask test --smp N`,
+  sinon un. La clé `cpus` nomme les modèles de CPU (`default`, `intel`), pas un nombre.
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
   charge le chargeur au-dessus de 4 Gio.
 - `session = PROGRAMME.EXE` : le vrai `winlogon` installe le système (`minoinit`, premier démarrage), ouvre la
