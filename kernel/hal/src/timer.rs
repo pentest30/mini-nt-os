@@ -1,12 +1,20 @@
-//! C3 — APIC timer: detect, calibrate via PIT, start at 100 Hz.
+//! C3 — APIC timer: detect, calibrate via PIT, start at 1000 Hz.
 //!
 //! Calibration procedure:
 //!   1. Software-enable local APIC (SVR bit 8 + spurious vector 0xFF).
 //!   2. Set APIC timer divisor = 16.
 //!   3. Program PIT channel 2 for a 10 ms one-shot delay.
 //!   4. Read remaining APIC count → derive `ticks_per_ms`.
-//!   5. Set APIC timer to periodic mode, initial count = ticks_per_ms × 10.
+//!   5. Set APIC timer to periodic mode, initial count = ticks_per_ms ×
+//!      [`CLOCK_INTERVAL_MS`].
 //!   6. Enable interrupts — ISR at vector [`CLOCK_VECTOR`] calls `tick()` + EOI.
+//!
+//! The clock interrupts every millisecond, the finest resolution, from the
+//! start (ADR-028): an XP clock once a program has called `timeBeginPeriod(1)`.
+//! The pinned ReactOS's winmm (Wine's) never asks the kernel: its
+//! timeBeginPeriod returns without a system call, and no DLL of the pinned
+//! userland calls NtSetTimerResolution. Ke still charges the quantum by
+//! 10 ms ticks ([`TICK_INTERVAL_MS`]), which `tick` counts from the time.
 //!
 //! The same 10 ms of PIT also calibrate the time-stamp counter, which gives
 //! the performance counter ([`performance_counter`],
@@ -23,7 +31,8 @@
 //! changes, is the period of the interrupts; without the time-stamp counter
 //! (before the calibration, on the host), each tick adds it.
 //! `get_tick_count()` returns real milliseconds since boot, feeding
-//! `kernel32!GetTickCount` and `winmm!timeGetTime`.
+//! `kernel32!GetTickCount` and `winmm!timeGetTime` (before a
+//! `timeBeginPeriod`, after which Wine's winmm reads the performance counter).
 //!
 //! Real machines differ from QEMU in two ways handled here. Recent chipsets
 //! may clock-gate the PIT, which then never counts: the rates then come from
@@ -38,14 +47,26 @@ use x86_64::instructions::port::Port;
 
 // ── Tick interval ─────────────────────────────────────────────────────────────
 
-/// Default tick interval in milliseconds (100 Hz = 10 ms, matching XP default).
+/// The scheduler's tick, in milliseconds (XP's default clock interval): Ke
+/// charges the quantum and counts starvation in these, whatever the clock
+/// interval, as NT counts the quantum in KeMaximumIncrement periods. [`tick`]
+/// says how many of them an interrupt completes.
 pub const TICK_INTERVAL_MS: u64 = 10;
+
+/// The period of the clock interrupt from the start, in milliseconds: the
+/// resolution of timers and waits (ADR-028). `Sleep(1)` lasts one or two
+/// periods.
+pub const CLOCK_INTERVAL_MS: u64 = 1;
 
 /// The longest interval [`set_resolution`] programs, in milliseconds.
 const MAXIMUM_INTERVAL_MS: u64 = 15;
 /// The longest clock interval, in 100 ns units (NT's KeMaximumIncrement,
-/// which `NtQuerySystemInformation` gives as the timer resolution).
+/// which `NtQuerySystemInformation` gives as the timer resolution, and
+/// NtQueryTimerResolution as the coarsest).
 pub const MAXIMUM_INCREMENT: u32 = MAXIMUM_INTERVAL_MS as u32 * 10_000;
+/// The shortest clock interval, in 100 ns units (NT's KeMinimumIncrement,
+/// which NtQueryTimerResolution gives as the finest): 1 ms.
+pub const MINIMUM_INCREMENT: u32 = 10_000;
 
 // ── APIC MMIO ─────────────────────────────────────────────────────────────────
 
@@ -146,11 +167,12 @@ const PIT_10MS: u16 = 11_931;
 /// KUSER_SHARED_DATA). Set by the APIC timer ISR ([`CLOCK_VECTOR`]).
 static INTERRUPT_TIME: AtomicU64 = AtomicU64::new(0);
 
-/// Interval between two ticks, in 100 ns units: the period the APIC timer is
-/// programmed with ([`TICK_INTERVAL_MS`], then `set_resolution`), which a
-/// tick adds to the interrupt time without the time-stamp counter. Public :
-/// NtQuery/NtSetTimerResolution le rend à l'appelant.
-pub static TICK_INTERVAL_100NS: AtomicU64 = AtomicU64::new(TICK_INTERVAL_MS * 10_000);
+/// Interval between two clock interrupts, in 100 ns units: the period the
+/// APIC timer is programmed with ([`CLOCK_INTERVAL_MS`], then
+/// `set_resolution`), which a tick adds to the interrupt time without the
+/// time-stamp counter. Public : NtQuery/NtSetTimerResolution le rend à
+/// l'appelant.
+pub static CLOCK_INTERVAL_100NS: AtomicU64 = AtomicU64::new(CLOCK_INTERVAL_MS * 10_000);
 
 /// APIC timer ticks per millisecond, stored after calibration.
 /// Zero means the timer has not been calibrated yet.
@@ -178,8 +200,8 @@ static CLOCK_HOOK: AtomicUsize = AtomicUsize::new(0);
 /// Initialise the APIC timer and enable hardware interrupts.
 ///
 /// Calibrates the APIC timer frequency using PIT channel 2 as a reference.
-/// After this call the timer fires at 100 Hz (10 ms intervals) and advances
-/// the interrupt time via the ISR registered in `idt.rs`.
+/// After this call the timer fires at 1000 Hz ([`CLOCK_INTERVAL_MS`]) and
+/// advances the interrupt time via the ISR registered in `idt.rs`.
 ///
 /// # Safety
 /// - Must run after `idt::init()` (IDT loaded; timer ISR at [`CLOCK_VECTOR`] reachable).
@@ -332,8 +354,8 @@ pub unsafe fn init() {
     log::info!(
         "HAL timer: calibrated — {} ticks/ms  initial_count={}  ({} Hz); TSC at {} Hz",
         ticks_per_ms,
-        ticks_per_ms * TICK_INTERVAL_MS,
-        1000 / TICK_INTERVAL_MS,
+        ticks_per_ms * CLOCK_INTERVAL_MS,
+        1000 / CLOCK_INTERVAL_MS,
         TSC_FREQUENCY.load(Ordering::Relaxed),
     );
 
@@ -344,7 +366,7 @@ pub unsafe fn init() {
     }
     unsafe {
         apic_write(APIC_TIMER_LVT, LVT_TIMER_PERIODIC | TIMER_VECTOR);
-        apic_write(APIC_TIMER_INIT, (ticks_per_ms * TICK_INTERVAL_MS) as u32);
+        apic_write(APIC_TIMER_INIT, (ticks_per_ms * CLOCK_INTERVAL_MS) as u32);
     }
 
     // ── 6. Enable hardware interrupts ────────────────────────────────────────
@@ -352,15 +374,18 @@ pub unsafe fn init() {
     log::info!("HAL timer: interrupts enabled — APIC timer running");
 }
 
-/// Called by the timer ISR on every APIC tick. Async-signal-safe.
+/// Called by the timer ISR on every APIC interrupt. Async-signal-safe.
 ///
 /// The interrupt time becomes the time-stamp counter's time
-/// ([`next_interrupt_time`]), which KUSER_SHARED_DATA then gives.
+/// ([`next_interrupt_time`]), which KUSER_SHARED_DATA then gives. Returns the
+/// number of scheduler ticks ([`TICK_INTERVAL_MS`]) the interrupt completes:
+/// 0 most of the time, 1 every tenth, more after interrupts the host
+/// delivered late ([`ticks_completed`]).
 ///
 /// # IRQL: CLOCK_LEVEL (hardware interrupt context)
 #[inline]
-pub fn tick() {
-    let interval = TICK_INTERVAL_100NS.load(Ordering::Relaxed);
+pub fn tick() -> u32 {
+    let interval = CLOCK_INTERVAL_100NS.load(Ordering::Relaxed);
     let previous = INTERRUPT_TIME.load(Ordering::Relaxed);
     let interrupt_time_100ns = next_interrupt_time(previous, interval, counter_time());
     INTERRUPT_TIME.store(interrupt_time_100ns, Ordering::Relaxed);
@@ -372,7 +397,20 @@ pub fn tick() {
             unsafe { write_times(sud, interrupt_time_100ns) };
         }
     }
-    crate::splash::tick();
+    let ticks = ticks_completed(previous, interrupt_time_100ns);
+    if ticks > 0 {
+        // The splash screen's beat stays the scheduler's tick.
+        crate::splash::tick();
+    }
+    ticks
+}
+
+/// The scheduler ticks ([`TICK_INTERVAL_MS`]) completed when the interrupt
+/// time goes from `previous` to `now` (in 100 ns, `now >= previous`): the
+/// multiples of the tick passed. Ke charges them to the quantum.
+fn ticks_completed(previous: u64, now: u64) -> u32 {
+    const TICK: u64 = TICK_INTERVAL_MS * 10_000;
+    u32::try_from(now / TICK - previous / TICK).unwrap_or(u32::MAX)
 }
 
 /// The interrupt time at a clock interrupt (ADR-026): the time-stamp
@@ -468,7 +506,9 @@ pub fn performance_counter() -> (u64, u64) {
 
 /// Reprogram the APIC timer to the requested resolution.
 ///
-/// Called by `NtSetTimerResolution(hundred_ns, TRUE)` (via `timeBeginPeriod`).
+/// NtSetTimerResolution does not call it: the clock stays at the finest
+/// resolution ([`CLOCK_INTERVAL_MS`], ADR-028). The old loader's
+/// `timeBeginPeriod` (`syscall.rs`) and the self-tests do.
 /// `hundred_ns = 10_000` → 1 ms; clamped to [1, 15] ms.
 ///
 /// # IRQL: PASSIVE_LEVEL only
@@ -486,7 +526,7 @@ pub fn set_resolution(hundred_ns: u32) {
     // The new period (what NtQueryTimerResolution gives, and what a tick adds
     // without the time-stamp counter). Writing the initial count restarts the
     // countdown.
-    set_tick_interval_ms(ms);
+    set_clock_interval_ms(ms);
     // SAFETY: APIC MMIO is mapped at apic_reg(0) (HHDM); caller guarantees
     // PASSIVE_LEVEL.
     unsafe {
@@ -518,29 +558,31 @@ pub fn spin_periods(periods: u32) {
 }
 
 /// The interval each tick adds to the interrupt time.
-fn set_tick_interval_ms(ms: u64) {
-    TICK_INTERVAL_100NS.store(ms * 10_000, Ordering::Relaxed);
+fn set_clock_interval_ms(ms: u64) {
+    CLOCK_INTERVAL_100NS.store(ms * 10_000, Ordering::Relaxed);
 }
 
-/// Registers Ke's clock interrupt handler, run by the timer ISR at each tick
-/// once the interrupt time has advanced, interrupts disabled.
+/// Registers Ke's clock interrupt handler, run by the timer ISR at each
+/// interrupt once the interrupt time has advanced, interrupts disabled, with
+/// the scheduler ticks the interrupt completes ([`tick`]).
 ///
 /// # IRQL
 /// Any level.
-pub fn set_clock_hook(hook: Option<fn()>) {
+pub fn set_clock_hook(hook: Option<fn(u32)>) {
     CLOCK_HOOK.store(hook.map_or(0, |f| f as usize), Ordering::Release);
 }
 
-/// Runs Ke's clock interrupt handler, if registered.
+/// Runs Ke's clock interrupt handler, if registered, with the scheduler ticks
+/// the interrupt completes.
 ///
 /// # IRQL
 /// In the timer ISR.
-pub(crate) fn call_clock_hook() {
+pub(crate) fn call_clock_hook(ticks: u32) {
     let hook = CLOCK_HOOK.load(Ordering::Acquire);
     if hook != 0 {
-        // SAFETY: `hook` was stored by `set_clock_hook` from a valid `fn()`.
-        let clock: fn() = unsafe { core::mem::transmute(hook) };
-        clock();
+        // SAFETY: `hook` was stored by `set_clock_hook` from a valid `fn(u32)`.
+        let clock: fn(u32) = unsafe { core::mem::transmute(hook) };
+        clock(ticks);
     }
 }
 
@@ -623,20 +665,38 @@ mod tests {
         assert_eq!(crystal_rates(0, 0, 0), None);
     }
 
-    /// Without the time-stamp counter (on the host), a tick adds the interval;
-    /// after `set_resolution`, the new one, not 10 ms (GetTickCount ran up to
-    /// 10 times too fast after `timeBeginPeriod(1)`).
+    /// Without the time-stamp counter (on the host), a tick adds the interval:
+    /// 1 ms from the start (ADR-028); after `set_resolution`, the new one
+    /// (GetTickCount ran up to 10 times too fast after `timeBeginPeriod(1)`).
+    /// Ten interrupts of 1 ms make one scheduler tick.
     #[test]
     fn interrupt_time_advances_by_the_programmed_interval() {
+        assert_eq!(CLOCK_INTERVAL_100NS.load(Ordering::Relaxed), 10_000, "1 ms from the start");
         let start = interrupt_time();
-        tick();
+        let ticks: u32 = (0..TICK_INTERVAL_MS).map(|_| tick()).sum();
         assert_eq!(interrupt_time() - start, TICK_INTERVAL_MS * 10_000);
-        set_tick_interval_ms(1);
-        tick();
-        tick();
-        set_tick_interval_ms(TICK_INTERVAL_MS);
-        assert_eq!(interrupt_time() - start, (TICK_INTERVAL_MS + 2) * 10_000);
+        assert_eq!(ticks, 1, "ten interrupts of 1 ms, one tick of 10 ms");
+        set_clock_interval_ms(TICK_INTERVAL_MS);
+        let ticks = tick() + tick();
+        set_clock_interval_ms(CLOCK_INTERVAL_MS);
+        assert_eq!(interrupt_time() - start, 3 * TICK_INTERVAL_MS * 10_000);
+        assert_eq!(ticks, 2, "two interrupts of 10 ms, two ticks");
         assert_eq!(get_tick_count(), interrupt_time() / 10_000);
+    }
+
+    /// The scheduler ticks an interrupt completes: none between two
+    /// multiples of 10 ms, one when it passes one, several when the host
+    /// delivered the interrupt late. Counted by interrupts, the quantum would
+    /// be ten times shorter at 1 ms (ADR-028).
+    #[test]
+    fn an_interrupt_completes_the_ticks_it_passes() {
+        let tick = TICK_INTERVAL_MS * 10_000;
+        assert_eq!(ticks_completed(10_000, 20_000), 0, "1 to 2 ms");
+        assert_eq!(ticks_completed(90_000, 100_000), 1, "9 to 10 ms");
+        assert_eq!(ticks_completed(99_999, 100_037), 1, "a TSC time just past 10 ms");
+        assert_eq!(ticks_completed(100_037, 110_041), 0, "10 to 11 ms");
+        assert_eq!(ticks_completed(5 * tick + 3, 8 * tick + 1), 3, "three ticks late");
+        assert_eq!(ticks_completed(7 * tick, 7 * tick), 0, "the time did not move");
     }
 
     /// Three clock interrupts lost (merged by the APIC while masked, or late

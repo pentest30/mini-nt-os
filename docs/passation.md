@@ -60,6 +60,53 @@
       tient plus : la mesure suivante, à part (l'entrée du dessus).
     - Ce que Present ajoute à une trame varie plus avec 21.3.9 (7 à 76 ms) qu'avec 20.3.5 (2 à 10 ms) : à mesurer sur
       un hôte au repos.
+
+
+- **Les timers d'une milliseconde : timeBeginPeriod(1)** (`claude/timer-1ms`, M8, ADR-028 proposée,
+  [`compat/m8-timers.md`](compat/m8-timers.md) ; l'ADR-027 est celle de la PR 238, l'ICD Mesa en 21.3.9).
+  - **Le défaut.** Le `winmm` de ReactOS épinglé (celui de Wine) n'appelle pas le noyau : son timeBeginPeriod de
+    5 ms ou moins fait seulement lire le compteur de performance à timeGetTime. Personne dans l'espace utilisateur
+    épinglé n'appelle NtSetTimerResolution. L'horloge de Mino interrompait toutes les 10 ms : Sleep(1) durait
+    10,1 ms en moyenne sous TCG, et une minuterie multimédia d'une milliseconde rappelait par salves.
+  - **Ce qui change.**
+    - L'horloge interrompt toutes les millisecondes dès le démarrage (`hal::timer::CLOCK_INTERVAL_MS`). La roue
+      des timers a déjà des emplacements d'une milliseconde.
+    - Le quantum, les boosts et la famine restent comptés en ticks de 10 ms (`hal::timer::TICK_INTERVAL_MS`).
+      `hal::timer::tick` rend les frontières de 10 ms qu'une interruption passe, tirées du temps d'interruption
+      (ADR-026, `ticks_completed`), et `ke::clock::ki_clock_interrupt` les impute (`ke::sched::clock_tick`).
+      L'écran de démarrage bat au même rythme.
+    - NtQueryTimerResolution rend 15 ms, 1 ms et 1 ms. NtSetTimerResolution rend la résolution courante, sans
+      reprogrammer l'APIC. `TICK_INTERVAL_100NS` s'appelle `CLOCK_INTERVAL_100NS`.
+    - Scénario `timer-resolution` (`tests/native/timeres1.c`, `tests/native/winmm.def`) ; `quantum_self_test`
+      dans `smoke`.
+    - `tpr_self_test` et `clock_self_test` comptent leurs attentes en périodes : elles gardent la durée qu'elles
+      avaient à 10 ms, 30 et 100 ms (`clock_periods`). Trois périodes de 1 ms ne suffisaient pas sur un hôte
+      chargé (STOP dans `minmax`, Intel).
+    - Le scénario `timers` veut le troisième WM_TIMER d'une minuterie de 100 ms 290 ms au moins après SetTimer,
+      et non plus 90 ms entre deux : une minuterie repart de son expiration, et un message pris en retard
+      rapproche le suivant ; sans les pas de 10 ms de GetTickCount, le test a échoué une fois sur un hôte
+      chargé.
+  - **Vérifié.**
+    - `timer-resolution` passe sur AMD et Intel : Sleep(1) et une attente d'une milliseconde en 1,8 ms en moyenne,
+      et la minuterie d'une milliseconde rappelle 1 001 à 1 005 fois par seconde, avec 2 à 8 écarts de plus de
+      5 ms. Avec WHPX, Sleep(1) prend 1,5 ms.
+    - Mutations : l'horloge à 10 ms fait échouer la sonde, et chacun de ses trois contrôles échoue seul. Le quantum
+      compté par interruption fait échouer `smoke` (62 commutations en 200 ms au lieu de 10).
+    - `cargo xtask lint` ; `cargo test --release --workspace` ; la suite des scénarios de démarrage (voir la PR).
+  - **Pas encore** :
+    - ce que coûte au processeur de l'hôte une machine virtuelle au repos (le calcul avec WHPX n'a pas ralenti de
+      façon mesurable ; le GIMP du banc sous TCG, deux ou trois runs par horloge, ne montre pas d'écart hors de sa
+      variation, sans pouvoir en exclure un de 20 %) ;
+    - *Ghost Recon* lui-même ;
+    - un blocage vu une fois, à diagnostiquer : `minesweeper` figé au démarrage sur Intel, sur un hôte chargé,
+      le thread idle courant et trois threads prêts que l'ordonnanceur ne trouve pas
+      ([`compat/m8-timers.md`](compat/m8-timers.md#un-blocage-vu-une-fois)). Seize runs ensuite passent, sur
+      les deux noyaux ;
+    - un échec de `persistence` vu une fois en CI (STATUS_IO_DEVICE_ERROR au premier démarrage), le seul en 316
+      runs de ce job, trois sur quatre pour la branche ; l'horloge à 1 ms ne raccourcit pas la borne des attentes
+      d'ATA. Io jette l'erreur du disque : la garder dans le journal, puis diagnostiquer
+      ([`compat/m8-timers.md`](compat/m8-timers.md#un-échec-de-persistence-en-ci)).
+
 - **Le jeu de référence du M8 en Direct3D 8 : le blocage suivant** (`claude/m8-quake-dx8`, M8, après la PR 234 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)).
   - **Avant** (la PR 234, fusionnée) : `cargo xtask fetch-game` (`xtask/src/game.rs`) épingle le moteur Mark V

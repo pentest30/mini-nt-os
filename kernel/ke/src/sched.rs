@@ -82,7 +82,8 @@ pub const NORMAL_PRIORITY: u8 = 8;
 /// boosts la relèvent, sans jamais l'atteindre.
 pub const LOW_REALTIME_PRIORITY: u8 = 16;
 
-/// Durée d'un quantum, en ticks d'horloge.
+/// Durée d'un quantum, en ticks de 10 ms (`hal::timer::TICK_INTERVAL_MS`), pas
+/// en interruptions d'horloge (une par milliseconde, ADR-028).
 const QUANTUM_TICKS: u32 = 2;
 
 /// Base de répertoire (CR3) de l'espace du système, celle du démarrage : celle
@@ -849,13 +850,13 @@ pub(crate) fn take_reschedule() -> bool {
     prcb::current().reschedule.swap(false, Ordering::AcqRel)
 }
 
-/// Partie ordonnancement de l'interruption d'horloge (`ke::clock`) : un tick à
-/// imputer au quantum du thread courant.
+/// Partie ordonnancement de l'interruption d'horloge (`ke::clock`) : `ticks`
+/// ticks de 10 ms à imputer au quantum du thread courant.
 ///
 /// # IRQL
 /// Dans l'ISR d'horloge.
-pub(crate) fn clock_tick() {
-    prcb::current().clock_ticks.fetch_add(1, Ordering::Relaxed);
+pub(crate) fn clock_tick(ticks: u32) {
+    prcb::current().clock_ticks.fetch_add(ticks, Ordering::Relaxed);
     request_reschedule();
 }
 

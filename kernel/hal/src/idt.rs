@@ -593,10 +593,10 @@ extern "x86-interrupt" fn irq_timer(_frame: InterruptStackFrame) {
     // ── 0. CLOCK_LEVEL for the ISR (the APIC already masks up to it) ─────────
     let interrupted = super::irql::enter_interrupt(super::irql::Irql::Clock);
 
-    // ── 1. Interrupt time, then Ke's clock work (quantum end, which requests
-    // the DISPATCH interrupt run in step 4) ─────────────────────────────────
-    super::timer::tick();
-    super::timer::call_clock_hook();
+    // ── 1. Interrupt time, then Ke's clock work (timers due; at each 10 ms
+    // tick, the quantum, which requests the DISPATCH interrupt run in step 4)
+    let ticks = super::timer::tick();
+    super::timer::call_clock_hook(ticks);
 
     // ── 2. Heartbeat log (ISR-safe, no heap) ─────────────────────────────────
     // Log "[alive] tick=N\n" every 1000 ms using the ISR-safe serial writer.
