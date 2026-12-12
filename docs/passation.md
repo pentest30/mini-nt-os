@@ -38,7 +38,11 @@
     - un blocage vu une fois, à diagnostiquer : `minesweeper` figé au démarrage sur Intel, sur un hôte chargé,
       le thread idle courant et trois threads prêts que l'ordonnanceur ne trouve pas
       ([`compat/m8-timers.md`](compat/m8-timers.md#un-blocage-vu-une-fois)). Seize runs ensuite passent, sur
-      les deux noyaux.
+      les deux noyaux ;
+    - un échec de `persistence` vu une fois en CI (STATUS_IO_DEVICE_ERROR au premier démarrage), le seul en 316
+      runs de ce job, trois sur quatre pour la branche ; l'horloge à 1 ms ne raccourcit pas la borne des attentes
+      d'ATA. Io jette l'erreur du disque : la garder dans le journal, puis diagnostiquer
+      ([`compat/m8-timers.md`](compat/m8-timers.md#un-échec-de-persistence-en-ci)).
 
 - **Le jeu de référence du M8 en Direct3D 8 : le blocage suivant** (`claude/m8-quake-dx8`, M8, après la PR 234 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)).

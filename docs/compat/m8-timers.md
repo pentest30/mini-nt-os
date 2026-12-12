@@ -133,6 +133,22 @@ Seize runs de `minesweeper` ensuite (huit par noyau, en alternant `main` et l'ho
 passent tous. On ne sait pas si l'horloge à 1 ms y est pour quelque chose : elle multiplie par dix les
 interruptions, et avec elles les occasions d'une course. Le diagnostic reste à faire (passation).
 
+## Un échec de `persistence` en CI
+
+Le 2026-12-11, dans la CI de la PR 239 (le run `push` de `0a58ac3`), `persistence` a échoué au premier démarrage :
+« [m4] persistence: failed: first boot: 0xc0000185 » (STATUS_IO_DEVICE_ERROR), en écrivant `C:\PERSIST` sur le
+disque ATA ou en le vidant. Le run `pull_request` du même commit est passé, comme les deux runs de `17e9852` : trois
+sur quatre pour la branche. Sur 316 runs de ce job depuis le 2026-11-24, c'est le seul échec à l'exécution (les trois
+du 2026-11-25 sont des erreurs de compilation). Ici, six runs à 1 ms passent, et deux à 10 ms.
+
+Le pilote borne chaque attente du disque à dix millions de lectures de l'état (`hal::ata::SPINS`). Mesuré ici sous
+TCG, par une trace temporaire : un million de lectures prend de 117 à 119 ms à 1 ms, de 90 à 123 ms à 10 ms, et
+l'attente la plus longue de `persistence` (le vidage, sans doute) en fait de 72 000 à 139 000, aux deux périodes.
+L'horloge à 1 ms ne raccourcit donc pas cette borne, qui laisse ici 75 fois la plus longue attente. Mais Io jette
+l'erreur du disque (`io::disk` : `map_err(|_| FatError::Io)`) : le journal ne dit ni la commande ni s'il s'agit
+d'un délai dépassé ou d'une erreur signalée par le disque. Le diagnostic reste à faire (passation) ; garder l'erreur
+d'ATA dans le journal en est le premier pas.
+
 ## Écarts avec XP
 
 - L'horloge est à une milliseconde pour tous les processus, dès le démarrage. Sous XP, elle n'y est que tant
