@@ -797,7 +797,7 @@ NtIsProcessInJob manquent, tolérés.
 Écarts et limites :
 - La sécurité des tubes : le descripteur de leur création est ignoré, le contrôle d'accès d'un client est celui du
   type `File` (ADR-011) ; FSCTL_PIPE_IMPERSONATE (ImpersonateNamedPipeClient, que le serveur de `rpcrt4` appellera pour
-  chaque appel) manque, comme FSCTL_PIPE_TRANSCEIVE (TransactNamedPipe), les événements de tube
+  chaque appel) manque, comme FSCTL_PIPE_TRANSCEIVE (TransactNamedPipe ; fait au M8), les événements de tube
   (FSCTL_PIPE_ASSIGN_EVENT, FSCTL_PIPE_QUERY_EVENT) et le processus client : `STATUS_NOT_IMPLEMENTED`, journalisé une
   fois.
 - FSCTL_PIPE_WAIT attend dans l'appel, même sur un fichier asynchrone ; une attente synchrone ne s'interrompt pas pour
@@ -933,7 +933,8 @@ maintenant jusqu'à `userinit.exe`, qui cherche le shell.
 
 Vu en chemin : `msgina` montre aussi sa fenêtre de logon, dont le contrôle d'édition de `user32` lève des exceptions
 (curseur d'insertion : NtUserCreateCaret, pas encore ; les barres de défilement sont venues depuis, M6, étape 17) ;
-`services.exe` parle aux services qu'il lance par FSCTL_PIPE_TRANSCEIVE (TransactNamedPipe, pas encore) ; deux lignes
+`services.exe` parle aux services qu'il lance par FSCTL_PIPE_TRANSCEIVE (TransactNamedPipe, fait au M8 :
+[`m8-son.md`](m8-son.md#le-service-plugplay-sous-mino-le-premier-pas)) ; deux lignes
 du journal série pouvaient se couper (corrigé depuis : 4bac731, une ligne en une seule prise du verrou). Le disque de
 démarrage a grossi (`secur32.dll` et ses imports) : l'ESP du plan de l'installateur ne le tenait plus, elle
 passe à 56 Mio, la cible de test à 128 Mio ([`io-install.md`](io-install.md), « Le plan agrandi »).

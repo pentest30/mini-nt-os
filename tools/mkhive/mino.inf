@@ -79,6 +79,17 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","DefaultUserName",0
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","DefaultDomainName",0x00000000,"MINO"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","DefaultPassword",0x00000000,""
 
+; La racine des périphériques, que hivesys.inf crée sans classe. Le
+; gestionnaire PnP de l'espace utilisateur (umpnpmgr, service PlugPlay)
+; installe à son démarrage chaque instance d'Enum qui n'a ni Class ni
+; CONFIGFLAG_FAILEDINSTALL, par « rundll32 newdev.dll,ClientSideInstall ».
+; La racine n'a pas de pilote : setupapi met ce drapeau à un périphérique
+; dont il installe le pilote nul (SetupDiInstallDevice,
+; DI_FLAGSEX_SETFAILEDINSTALL), ce que minoinit ne fait pas ; sans lui,
+; rundll32 restait à chaque démarrage sur sa boîte « LoadLibrary failed to
+; load 'newdev.dll' », et le thread d'installation de umpnpmgr avec lui.
+HKLM,"SYSTEM\CurrentControlSet\Enum\HTREE\ROOT\0","ConfigFlags",0x00010001,0x00000040
+
 ; L'ICD OpenGL du pilote d'affichage (ADR-025) : win32k le nomme « Mesa »
 ; à ExtEscape(OPENGL_GETINFO) ; opengl32 lit ici sa DLL (cargo xtask
 ; icd-build) et refuse l'ICD si Version ou DriverVersion diffèrent de ce que
