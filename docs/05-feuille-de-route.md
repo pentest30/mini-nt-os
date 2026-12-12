@@ -10,7 +10,7 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
                                                                        │
                                      M8 Multimédia & jeux ◄────────────┤
                                      M9 Matériel réel & réseau ◄───────┤
-                                     M10 Maturité (SMP, sécurité, swap)┘
+                                     M10 Maturité (sécurité, swap)┘
 ```
 
 ---
@@ -151,6 +151,11 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
 - DirectInput (les crochets de bas niveau dont le `dinput` de Wine tire ses données :
   [`compat/m8-directinput.md`](compat/m8-directinput.md)), timers haute résolution (`timeBeginPeriod(1)` réel ; fait : l'horloge interrompt toutes les millisecondes
   dès le démarrage, ADR-028, [`compat/m8-timers.md`](compat/m8-timers.md)).
+- SMP, avancé du M10 par le mainteneur le 2026-12-12 (ADR-029) : llvmpipe compte ses threads de rastérisation
+  par le nombre de processeurs, et Quake n'en a aucun sur un Mino monoprocesseur. Démarrage des processeurs
+  secondaires (MADT, INIT-SIPI-SIPI), une GDT, un TSS et un thread idle par CPU, files prêtes communes sous le
+  verrou dispatcher global, IPI, *TLB shootdown*, l'horloge de chaque CPU, le nombre de processeurs et les
+  affinités annoncés aux programmes ; `smp = N` dans les scénarios.
 
 **Critères de sortie**
 - [ ] *Ghost Recon* (GOG) atteint le menu principal, puis une mission jouable (`docs/compat/ghost-recon.md`).
@@ -208,7 +213,8 @@ Linux n'a pas. Ce spike ne conditionne pas la sortie du M9.
 
 ## M10 — Maturité
 
-- SMP : démarrage des processeurs secondaires, IPI, *TLB shootdown*, verrous par objet si les mesures l'exigent.
+- Verrous par objet ou par processeur, si les mesures l'exigent (le SMP lui-même est passé au M8 le 2026-12-12,
+  ADR-029).
 - Sécurité appliquée (ADR-011), plusieurs comptes utilisateur.
 - Fichier d'échange (ADR-010), NTFS en écriture.
 - Installeur graphique.

@@ -20,6 +20,18 @@
     donne à QEMU le périphérique et un fichier WAV, et les scénarios `waveOut` et DirectSound vérifiés dans ce WAV.
   - **Pas encore** : rien n'a tourné sous Mino. Que PlugPlay (`umpnpmgr` sous `svchost -k DcomLaunch`) réponde
     n'est pas vérifié ; que le *wave mapper* convertisse un format qu'un pin refuse non plus.
+- **Le SMP avancé au M8 : l'ADR-029** (`claude/m8-smp-adr`, M8, Ke, Mm, HAL ; ADR-029 proposée, qui remplace
+  l'ADR-015).
+  - **Avant.** Mino n'a qu'un processeur actif ; llvmpipe n'a alors pas de threads de rastérisation, et Quake fait
+    1 à 1,85 image par seconde (l'entrée du dessous). Le 2026-12-12, le mainteneur a avancé le SMP du M10 au M8.
+  - **Ce qui change** : la conception seule, dans l'ADR-029 (les processeurs de la MADT, INIT-SIPI-SIPI, une GDT,
+    un TSS et un thread idle par CPU, files prêtes communes sous le verrou dispatcher global, un thread marqué occupé
+    tant que sa commutation n'a pas sauvé son contexte, IPI, TLB shootdown, l'horloge de chaque CPU, le nombre de
+    processeurs annoncé) ;
+    la feuille de route (le SMP au M8, les verrous par objet restent au M10), `02-architecture.md`.
+  - **La suite**, une PR par étape : `smp = N` dans `xtask` ; le démarrage des AP (`smp-boot`) ; les IPI et le TLB
+    shootdown (`tlb-shootdown`), avant que deux CPU exécutent les threads d'un même processus ; l'ordonnanceur sur N
+    CPU (`smp-threads`) ; puis `quake-timedemo` et `d3d9-fps` mesurés à 4 CPU avec WHPX.
 
 - **Quake sous Mesa 21.3.9 : une image par seconde, le blocage suivant** (`claude/m8-quake-2139`, M8, au-dessus de
   la PR 238 ;
@@ -42,9 +54,10 @@
     - `quake-timedemo` passe avec WHPX, sur secteur, seul sur l'hôte, en 407 s (la démo à +71 s, BELOW à +371 s).
       Pas essayé sous TCG, pas plus que son plancher d'avant.
     - `cargo xtask lint` ; `cargo test --release --workspace`.
-  - **À trancher par le mainteneur** : le critère demande 20 images par seconde, llvmpipe en fait une sur un seul
-    processeur. Les suites possibles, aucune choisie : le multiprocesseur (M10) avant le second critère ; les fautes
-    de pages à zéro et les commutations (un quart d'images en plus au mieux) ; un autre jeu ou d'autres réglages.
+  - **Tranché par le mainteneur le 2026-12-12** : le critère demande 20 images par seconde, llvmpipe en fait une
+    sur un seul processeur. Des suites possibles (le multiprocesseur avant le second critère ; les fautes de pages à
+    zéro et les commutations, un quart d'images en plus au mieux ; un autre jeu ou d'autres réglages), il a pris le
+    multiprocesseur, avancé du M10 au M8 (ADR-029, l'entrée du dessus).
   - **Pas encore.**
     - Le `timedemo` entier n'est pas mesuré (75 minutes à ce débit).
     - Qui fait les fautes de pages à zéro du thread de wined3d (14 % du processeur) : à diagnostiquer à part.

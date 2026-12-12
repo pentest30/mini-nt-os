@@ -742,8 +742,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   l'anisotropie et joue la démo, mais à une image par seconde environ : llvmpipe dessine dans le thread de wined3d,
   sans threads à lui sur le seul processeur de Mino, et ce thread passe 14 % du processeur en fautes de pages à zéro
   (400 relevés des registres par le moniteur de QEMU). `quake-timedemo` est un plancher à ce blocage : la sonde dit
-  BELOW 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. La suite
-  (multiprocesseur, fautes de pages, autre jeu) est au mainteneur.
+  BELOW 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. Le
+  mainteneur a avancé le multiprocesseur du M10 au M8 le 2026-12-12 (ADR-029 proposée, qui remplace l'ADR-015 :
+  les processeurs de la MADT, files prêtes communes sous le verrou dispatcher global, IPI, TLB shootdown).
   Les timers d'une milliseconde ([`docs/compat/m8-timers.md`](docs/compat/m8-timers.md), ADR-028 proposée) : le
   `winmm` de Wine n'appelle pas le noyau (son timeBeginPeriod fait seulement lire le compteur de performance à
   timeGetTime), et Sleep(1) durait 10 ms. L'horloge interrompt donc toutes les millisecondes dès le démarrage
