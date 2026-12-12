@@ -26,7 +26,8 @@ d'une attente ne dépend donc que de l'horloge du noyau.
 `tests/native/timeres1.c` (MinGW, vrais `kernel32` et `winmm`, liés par `tests/native/winmm.def`) remplace
 `winlogon.exe` (scénario `timer-resolution`, AMD et Intel). Il mesure par le compteur de performance :
 1. NtQueryTimerResolution, qui doit rendre une résolution courante d'une milliseconde au plus, puis
-   NtSetTimerResolution d'une milliseconde, qui doit la rendre ;
+   NtSetTimerResolution d'une milliseconde, qui doit la rendre ; le retrait de la demande du processus réussit une
+   fois, puis rend `STATUS_TIMER_RESOLUTION_NOT_SET` ;
 2. timeBeginPeriod(1), qui doit réussir ;
 3. Sleep(1), 200 fois : la moyenne doit rester sous 3 ms ;
 4. une attente d'une milliseconde sur un événement jamais signalé, 200 fois : de même ;
@@ -72,6 +73,9 @@ Chacune est faite à la main, puis retirée ; aucune n'est commitée.
 - **Le quantum compté par interruption** (`ke::clock::ki_clock_interrupt` impute un tick à chaque interruption) :
   `smoke` échoue, avec 62 commutations en 200 ms entre deux threads de calcul de même priorité
   (`quantum_self_test`). Le quantum durait 2 ms. Sans la mutation, il y en a 10, sur AMD et Intel.
+- **Le retrait de NtSetTimerResolution qui laisse la demande posée**, puis **la pose qui n'est pas retenue**
+  (`sys::time`) : les deux retraits rendent 0 et 0, puis `c0000245` et `c0000245`, et la sonde échoue sur
+  « NtSetTimerResolution does not withdraw the process's request once », sur AMD et Intel.
 
 ## Les auto-tests qui attendent des périodes
 
