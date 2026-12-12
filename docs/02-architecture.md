@@ -55,7 +55,7 @@ Ce document décrit l'architecture **cible** de Mino. L'état actuel du code et 
 | Noyau | x86-64 en long mode, lié dans les 2 Gio supérieurs (`0xFFFFFFFF80000000`, `code-model=kernel`), format ELF64 |
 | Mode utilisateur | **i386 natif en mode compatibilité** : segments 32 bits (L=0, D=1), pas de couche WoW64 |
 | ABI vue par les processus | Celle de Windows XP x86 : PEB32, TEB32, `KUSER_SHARED_DATA`, trames d'exception x86, SEH chaîné via `FS:[0]` |
-| Multiprocesseur | Conçu pour le SMP dès le départ (structures par CPU, verrous avec IRQL), mais un seul CPU actif jusqu'au jalon M10 |
+| Multiprocesseur | SMP : les processeurs que donne la MADT (32 au plus), une GDT, un TSS et un thread idle par CPU, files prêtes communes sous le verrou dispatcher global, IPI et TLB shootdown (ADR-029, au M8) |
 | FPU, SSE | Sauvegarde complète (`FXSAVE`, puis `XSAVE` si disponible) à chaque changement de contexte de thread utilisateur, sans commutation paresseuse (ADR-009) |
 
 Ce modèle diffère de Windows : un XP x86 tourne sur un noyau 32 bits, et un XP x64 exécute le 32 bits via WoW64. Mino expose une ABI 32 bits **native**, servie directement par un noyau 64 bits. Le noyau traduit donc lui-même les trames, les contextes et les structures entre leur forme 32 bits utilisateur et leur forme 64 bits interne. Ça ne pose problème qu'aux pilotes binaires d'XP, déjà hors périmètre.
