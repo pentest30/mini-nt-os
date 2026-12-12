@@ -619,10 +619,11 @@ fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
 - Le temps système (temps du démarrage plus temps d'interruption), le compte de ticks et les échéances de Ke
   suivent. La roue des timers parcourt déjà tous les emplacements atteints depuis le dernier tick (`ke::timer`) :
   les timers échus pendant un intervalle sauté expirent au tick suivant.
-- Le quantum reste compté par interruption (KeUpdateRunTime). L'intervalle reste la période de l'APIC, que
-  NtSetTimerResolution change et que NtQueryTimerResolution rend. Précisé par l'[ADR-027](#adr-027--horloge--une-interruption-par-milliseconde-dès-le-démarrage-le-quantum-compté-en-ticks-de-10-ms) :
-  l'horloge interrompt toutes les millisecondes, le quantum est compté en ticks de 10 ms tirés du temps, et
-  NtSetTimerResolution ne change plus la période.
+- Le quantum et la période de l'horloge ne changent pas ici. Depuis l'[ADR-027](#adr-027--horloge--une-interruption-par-milliseconde-dès-le-démarrage-le-quantum-compté-en-ticks-de-10-ms),
+  l'horloge interrompt toutes les millisecondes, le quantum est compté en ticks de 10 ms tirés du temps
+  d'interruption, NtQueryTimerResolution rend 1 ms et NtSetTimerResolution ne change plus la période. Avant elle,
+  le quantum était compté par interruption (KeUpdateRunTime), et l'intervalle était la période de l'APIC, que
+  NtSetTimerResolution changeait.
 - `KUSER_SHARED_DATA` garde ses champs, ses unités et son protocole d'écriture (High1Time, LowPart, High2Time) ;
   ses champs de version ne changent pas (ADR-003). Seuls les pas changent : le temps avance de ce qui s'est écoulé,
   plus forcément d'un multiple de l'intervalle.
@@ -718,8 +719,9 @@ Le quantum était compté par interruption : deux interruptions, 20 ms.
   Sous TCG, elle allait même plus vite à 1 ms (11 %, inexpliqué ; chaque tour mesurait 1 ms d'abord). Le GIMP du
   banc (`app-gimp`, six runs sous TCG, en alternant les noyaux) fait les mêmes temps à 1 ms et à 10 ms. Ce que
   coûte au processeur de l'hôte une machine virtuelle au repos n'a pas été mesuré.
-- ⚠️ GetTickCount avance par pas d'une milliseconde. Sous XP, ses pas restent ceux de KeMaximumIncrement (10 à
-  15,6 ms) même à 1 ms. Un programme qui le lit plus souvent qu'avant ne s'en plaint pas ; aucun ne dépend de
+- ⚠️ GetTickCount avance à chaque interruption : par pas d'une milliseconde quand elles arrivent à l'heure (avec
+  WHPX), jusqu'à 14 ms sous TCG, où elles arrivent en retard ou fusionnées. Sous XP, ses pas restent ceux de
+  KeMaximumIncrement (10 à 15,6 ms) même à 1 ms. Un programme qui le lit plus souvent qu'avant ne s'en plaint pas ; aucun ne dépend de
   pas grossiers à notre connaissance.
 - ⚠️ La période dépend de l'hôte. Un QEMU que Windows 11 bride (sans `xtask`, qui l'en dispense :
   `xtask/src/timer_resolution.rs`) n'interrompt que toutes les 15,6 ms. L'heure reste juste (ADR-026), mais

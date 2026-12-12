@@ -137,8 +137,10 @@ interruptions, et avec elles les occasions d'une course. Le diagnostic reste à 
 
 - L'horloge est à une milliseconde pour tous les processus, dès le démarrage. Sous XP, elle n'y est que tant
   qu'un processus l'a demandé, et l'ordonnanceur garde son quantum.
-- GetTickCount avance par pas d'une milliseconde. Sous XP, ses pas restent ceux de KeMaximumIncrement (10 à
-  15,6 ms), même à 1 ms.
+- GetTickCount avance à chaque interruption d'horloge, au temps d'interruption (ADR-026) : par pas d'une
+  milliseconde quand les interruptions arrivent à l'heure (avec WHPX). Sous TCG, elles arrivent en retard ou
+  fusionnées, et les pas mesurés vont jusqu'à 14 ms sur AMD, 2 ms sur Intel (la table plus haut). Sous XP, ses pas
+  restent ceux de KeMaximumIncrement (10 à 15,6 ms), même à 1 ms.
 - NtSetTimerResolution ne change pas la période : il rend la résolution courante et tient l'état du processus
   (`STATUS_TIMER_RESOLUTION_NOT_SET`, que vérifie l'apitest `TimerResolution` de ReactOS).
 
