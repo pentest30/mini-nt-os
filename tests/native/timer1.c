@@ -199,8 +199,10 @@ static void window_timer(void)
     }
     /* A timer starts again from its expiry, not from when its WM_TIMER is
        taken: a WM_TIMER taken late brings the next one nearer. The third comes
-       300 ms after SetTimer at the soonest, whatever the delays; 290 leaves
-       room for GetTickCount, which may lag the interrupt time by a step. */
+       300 ms after SetTimer at the soonest, whatever the delays, and
+       GetTickCount, read before SetTimer, sees it so whatever its step: win32k
+       counts the due times from the interrupt time, whose milliseconds
+       GetTickCount gives (hal::timer::write_times). 290 only keeps a margin. */
     DbgPrint("[timer] window timer: WM_TIMER at %u, %u and %u ms\n", times[0] - set, times[1] - set,
              times[2] - set);
     DbgPrint("[timer] window timer: 3 ticks, plain %d, the third 290 ms at least after SetTimer %d\n", plain,
