@@ -1,5 +1,66 @@
 # Notes de passation
 
+- **Quake sous Mesa 21.3.9 : une image par seconde, le blocage suivant** (`claude/m8-quake-2139`, M8, au-dessus de
+  la PR 238 ;
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#quake-sous-mesa-2139--une-image-par-seconde-le-blocage-suivant)).
+  - **Avant** (la PR 238) : avec Mesa 21.3.9, Mark V passe la boucle de l'anisotropie et commence la démo, mais son
+    `timedemo` ne finit pas en 30 minutes, et le plancher de `quake-timedemo` (le débordement de pile) ne tient plus.
+  - **Ce qui change.**
+    - La sonde (`tests/native/quake1.c`) compte 300 s depuis « Playing demo » : sans résultat, elle dit BELOW (le
+      débit est sous le critère : les 4 533 images de `demo1.dem` en prennent 227 à 20 images par seconde) et termine
+      le moteur.
+    - `quake-timedemo` : un plancher à ce blocage (la démo jouée, puis BELOW). Il interdit le blocage d'avant
+      (« anisotropic filtering locked by driver »), BLOCKED et FAIL.
+  - **Mesuré** (2026-12-11, WHPX, sur secteur, un autre QEMU sur l'hôte ; des traces temporaires, `r_speeds` et
+    `host_speeds`, et 400 relevés des registres par le moniteur de QEMU).
+    - Le moteur joue la démo à 0,98 image par seconde pendant ses deux premières minutes, avec l'anisotropie à 2 (le
+      `default.cfg` de LibreQuake), et à 1,85 avec l'anisotropie à 1. Un run de chaque.
+    - Le thread de wined3d prend 83 % du processeur : le code de llvmpipe 43 %, le noyau 26 % (dont 14 % de fautes de
+      pages à zéro), `ntdll` 9,5 %. Mino n'a qu'un processeur actif, et llvmpipe n'a alors pas de threads.
+  - **Vérifié** (2026-12-12).
+    - `quake-timedemo` passe avec WHPX, sur secteur, seul sur l'hôte, en 407 s (la démo à +71 s, BELOW à +371 s).
+      Pas essayé sous TCG, pas plus que son plancher d'avant.
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+  - **À trancher par le mainteneur** : le critère demande 20 images par seconde, llvmpipe en fait une sur un seul
+    processeur. Les suites possibles, aucune choisie : le multiprocesseur (M10) avant le second critère ; les fautes
+    de pages à zéro et les commutations (un quart d'images en plus au mieux) ; un autre jeu ou d'autres réglages.
+  - **Pas encore.**
+    - Le `timedemo` entier n'est pas mesuré (75 minutes à ce débit).
+    - Qui fait les fautes de pages à zéro du thread de wined3d (14 % du processeur) : à diagnostiquer à part.
+    - Le relevé des threads (`nmi`) ne vient pas avec WHPX : pas diagnostiqué.
+- **Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope** (`claude/m8-mesa-21.3`, M8, ADR-027 proposée ;
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#mesa-2139--le-filtrage-anisotrope-de-llvmpipe-adr-027)).
+  - **Avant.** L'ICD était construit de Mesa 20.3.5 (ADR-025). Son llvmpipe n'a pas de filtrage anisotrope, et la
+    version Direct3D 8 de Mark V mourait d'un débordement de pile (plus bas). Le mainteneur a pris « Mesa plus
+    récent » le 2026-12-10.
+  - **Ce qui change.**
+    - `icd::MESA` : Mesa 21.3.9 (taille, SHA-256 ; la signature de l'archive vérifiée à l'épinglage, clé de Dylan
+      Baker). La série 21.3 est la première dont llvmpipe annonce GL_ARB_texture_filter_anisotropic (notes de 21.3.0).
+    - `icd::PATCHES` : les variables de condition d'XP de Mesa 20.3.5 remises dans `include/c11/threads_win32.h`
+      (Mesa 21 prend celles de Vista) ; `qsort_s` plus cherché par `meson.build` (le `msvcrt.dll` d'XP ne l'a pas).
+    - L'ICD est le pilote WGL de Mesa 21, `libgallium_wgl.dll` (les `Drv` y sont passées).
+    - Un répertoire de construction par version ; `-Dosmesa=false`.
+    - Le tampon de `mesaicd.dll` nomme aussi les sources (`icd::stamp_text`) : l'ICD de 20.3.5 d'un checkout ne va
+      plus sur le disque, et les scénarios `requires = icd` sont sautés jusqu'au prochain `cargo xtask icd-build`.
+    - `icd-build` résout le chemin de `third_party/mesa-icd` (`icd::real_path`) : par la jonction d'un autre
+      worktree, CMake régénérait LLVM et Ninja le refaisait en entier.
+  - **Vérifié** (2026-12-11).
+    - `cargo xtask icd-build` : l'ICD (52 Mio) passe `icd::check`, sous-système 5.1, 284 imports trouvés, un modèle de
+      TLS de 4 octets.
+    - `d3d9-triangle` passe (AMD, Intel) ; `d3d9-fps` passe avec WHPX.
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+  - **Mesuré, pas tranché** : le débit de `d3d9-fps` comparé à 20.3.5 avec WHPX, trois paires alternées sur secteur,
+    l'hôte chargé par deux QEMU d'une autre session. Le bruit domine (le témoin StretchDIBits va de 3,3 à 10,5 ms) :
+    trois paires ne disent ni une régression ni son absence.
+  - **Après la fusion** : `cargo xtask icd-build` dans le checkout principal (LLVM refait une fois s'il avait été
+    construit par une jonction, puis Mesa : une heure ou deux) ; sans lui, `requires = icd` est sauté.
+  - **Pas encore.**
+    - `quake-timedemo` ne passe pas avec cet ICD. Mark V passe la boucle de l'anisotropie et commence la démo, mais son
+      `timedemo` n'a pas fini en 30 minutes sur l'hôte chargé, et le plancher du scénario (le débordement de pile) ne
+      tient plus : la mesure suivante, à part (l'entrée du dessus).
+    - Ce que Present ajoute à une trame varie plus avec 21.3.9 (7 à 76 ms) qu'avec 20.3.5 (2 à 10 ms) : à mesurer sur
+      un hôte au repos.
+
 - **Io met au journal les erreurs d'ATA** (`claude/ata-error-log`, Io ; l'échec de `persistence` vu en CI sur la PR
   239, [`compat/m8-timers.md`](compat/m8-timers.md#un-échec-de-persistence-en-ci)).
   - **Avant.** `io::disk::AtaDisk` jetait l'erreur de `hal::ata` (`map_err(|_| FatError::Io)`) : un échec du disque
@@ -111,9 +172,7 @@
       du maximum).
     - `cargo xtask fetch-game` déballe la version Direct3D 8 de l'archive vérifiée ; `cargo xtask lint` ;
       `cargo test --release --workspace`.
-  - **À trancher (le mainteneur)** : un llvmpipe qui ait le filtrage anisotrope (un Mesa plus récent, lequel : pas
-    vérifié ; la recette de l'ADR-025 épingle Mesa 20.3.5), ou un moteur qui borne ce maximum à 1 (une autre version
-    de Mark V, un autre moteur : pas cherché).
+  - **Tranché par le mainteneur** (2026-12-10) : un Mesa plus récent, Mesa 21.3.9 (plus haut).
   - **Pas encore** : où vont les 80 à 108 s entre le tas et la fenêtre de la version Direct3D 9, et les 70 à 126 s
     entre la fenêtre et le device de la version Direct3D 8.
   - **Vu en chemin** : `clock_self_test` (ADR-026) a arrêté un démarrage avec WHPX sur l'hôte chargé, avant tout
