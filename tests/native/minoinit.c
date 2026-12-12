@@ -6,6 +6,9 @@
  * the logon needs, then reboots; on the next boot, winlogon goes to the
  * logon of Administrator:
  *
+ * 0. the user-mode PnP manager (syssetup's CommonInstall): the service
+ *    PlugPlay set to start automatically, then started, which setupapi
+ *    calls by RPC (CM_Locate_DevNode);
  * 1. samsrv made the accounts in setup mode (SampInitializeSAM): wait for
  *    the value Administrator of SAM\Domains\Account\Users\Names; then the
  *    rights of the accounts (syssetup's InstallSecurity, InstallPrivileges):
@@ -163,6 +166,41 @@ typedef NTSTATUS(__stdcall *LsaFreeMemoryFn)(void *memory);
 typedef NTSTATUS(__stdcall *LsaCloseFn)(HANDLE handle);
 typedef BOOL(__stdcall *ConvertStringSidToSidWFn)(const WCHAR *text, void **sid);
 
+/* SERVICE_STATUS_PROCESS (QueryServiceStatusEx, SC_STATUS_PROCESS_INFO). */
+typedef struct {
+    DWORD ServiceType;
+    DWORD CurrentState;
+    DWORD ControlsAccepted;
+    DWORD Win32ExitCode;
+    DWORD ServiceSpecificExitCode;
+    DWORD CheckPoint;
+    DWORD WaitHint;
+    DWORD ProcessId;
+    DWORD ServiceFlags;
+} SERVICE_STATUS_PROCESS;
+
+typedef HANDLE(__stdcall *OpenSCManagerWFn)(const WCHAR *machine, const WCHAR *database, DWORD access);
+typedef HANDLE(__stdcall *OpenServiceWFn)(HANDLE manager, const WCHAR *name, DWORD access);
+typedef BOOL(__stdcall *ChangeServiceConfigWFn)(HANDLE service, DWORD type, DWORD start, DWORD error_control,
+                                                const WCHAR *path, const WCHAR *group, DWORD *tag,
+                                                const WCHAR *dependencies, const WCHAR *start_name,
+                                                const WCHAR *password, const WCHAR *display_name);
+typedef BOOL(__stdcall *StartServiceWFn)(HANDLE service, DWORD argc, const WCHAR **argv);
+typedef BOOL(__stdcall *QueryServiceStatusExFn)(HANDLE service, DWORD level, void *buffer, DWORD size,
+                                                DWORD *needed);
+typedef BOOL(__stdcall *CloseServiceHandleFn)(HANDLE handle);
+
+#define SC_MANAGER_ENUMERATE_SERVICE 0x4
+#define SERVICE_CHANGE_CONFIG 0x2
+#define SERVICE_QUERY_STATUS 0x4
+#define SERVICE_START 0x10
+#define SERVICE_NO_CHANGE 0xFFFFFFFF
+#define SERVICE_AUTO_START 2
+#define SERVICE_START_PENDING 2
+#define SERVICE_RUNNING 4
+#define SC_STATUS_PROCESS_INFO 0
+#define ERROR_SERVICE_ALREADY_RUNNING 1056
+
 /* HKEY_LOCAL_MACHINE, as shlwapi takes it (a predefined handle, not a key of
  * the kernel's registry: shlwapi resolves it itself). */
 #define HKEY_LOCAL_MACHINE_PREDEFINED ((void *)0x80000002)
@@ -242,6 +280,69 @@ static void stop(const char *why)
 {
     DbgPrint("[minoinit] stopped: %s\n", why);
     ExitProcess(1);
+}
+
+/* 0. The user-mode PnP manager, as syssetup's CommonInstall starts it
+ * (EnableUserModePnpManager): the service PlugPlay (umpnpmgr, in svchost -k
+ * DcomLaunch), started on demand in the pinned hives, set to start
+ * automatically, then started; while it starts, wait its wait hint divided
+ * by ten, from 1 to 10 s. setupapi's CM_* functions call it by RPC
+ * (\pipe\plugplay): SetupDiGetClassDevs asks it for each device
+ * (CM_Locate_DevNode), as wdmaud.drv does to find the audio filters
+ * (ADR-030). A failure stops the setup, as syssetup's FatalError. */
+static void enable_the_pnp_manager(void)
+{
+    HMODULE advapi32 = LoadLibraryW(L"advapi32.dll");
+    OpenSCManagerWFn open_manager = (OpenSCManagerWFn)GetProcAddress(advapi32, "OpenSCManagerW");
+    OpenServiceWFn open_service = (OpenServiceWFn)GetProcAddress(advapi32, "OpenServiceW");
+    ChangeServiceConfigWFn change_config = (ChangeServiceConfigWFn)GetProcAddress(advapi32, "ChangeServiceConfigW");
+    StartServiceWFn start_service = (StartServiceWFn)GetProcAddress(advapi32, "StartServiceW");
+    QueryServiceStatusExFn query_status = (QueryServiceStatusExFn)GetProcAddress(advapi32, "QueryServiceStatusEx");
+    CloseServiceHandleFn close_handle = (CloseServiceHandleFn)GetProcAddress(advapi32, "CloseServiceHandle");
+    HANDLE manager, service;
+    SERVICE_STATUS_PROCESS status;
+    DWORD needed, waited = 0;
+
+    if (!open_manager || !open_service || !change_config || !start_service || !query_status || !close_handle)
+        stop("advapi32 has no service functions");
+    manager = open_manager(0, 0, SC_MANAGER_ENUMERATE_SERVICE);
+    if (!manager) {
+        DbgPrint("[minoinit] OpenSCManagerW: error %lu\n", GetLastError());
+        stop("no service control manager");
+    }
+    service = open_service(manager, L"PlugPlay", SERVICE_CHANGE_CONFIG | SERVICE_START | SERVICE_QUERY_STATUS);
+    if (!service) {
+        DbgPrint("[minoinit] OpenServiceW PlugPlay: error %lu\n", GetLastError());
+        stop("no service PlugPlay");
+    }
+    if (!change_config(service, SERVICE_NO_CHANGE, SERVICE_AUTO_START, SERVICE_NO_CHANGE, 0, 0, 0, 0, 0, 0, 0)) {
+        DbgPrint("[minoinit] ChangeServiceConfigW PlugPlay: error %lu\n", GetLastError());
+        stop("PlugPlay not set to start automatically");
+    }
+    if (!start_service(service, 0, 0) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING) {
+        DbgPrint("[minoinit] StartServiceW PlugPlay: error %lu\n", GetLastError());
+        stop("PlugPlay not started");
+    }
+    for (;;) {
+        DWORD wait;
+        if (!query_status(service, SC_STATUS_PROCESS_INFO, &status, sizeof status, &needed)) {
+            DbgPrint("[minoinit] QueryServiceStatusEx PlugPlay: error %lu\n", GetLastError());
+            stop("no status of PlugPlay");
+        }
+        if (status.CurrentState != SERVICE_START_PENDING)
+            break;
+        wait = status.WaitHint / 10;
+        wait = wait < 1000 ? 1000 : wait > 10000 ? 10000 : wait;
+        Sleep(wait);
+        waited += wait;
+    }
+    close_handle(service);
+    close_handle(manager);
+    if (status.CurrentState != SERVICE_RUNNING) {
+        DbgPrint("[minoinit] PlugPlay: state %lu, exit code %lu\n", status.CurrentState, status.Win32ExitCode);
+        stop("PlugPlay does not run");
+    }
+    DbgPrint("[minoinit] PlugPlay runs (process %lu, after %lu ms)\n", status.ProcessId, waited);
 }
 
 /* How far samsrv went: which keys of its database exist. */
@@ -733,6 +834,7 @@ DWORD __stdcall GuiStartup(void)
                                   260))
         DbgPrint("[minoinit] environment: %s\n", ascii(environment));
     WCHAR profile[260];
+    enable_the_pnp_manager();
     wait_for_the_accounts();
     give_the_rights();
     make_the_program_directories();

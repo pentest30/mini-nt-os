@@ -41,6 +41,7 @@ use hal::sync::KSpinLock;
 
 pub mod completion;
 pub mod device;
+pub mod device_file;
 pub mod directory;
 pub mod disk;
 pub mod driver;
@@ -65,6 +66,7 @@ pub use completion::{
     IO_COMPLETION_TYPE,
 };
 pub use device::{Device, DEVICE_TYPE};
+pub use device_file::DeviceFile;
 pub use driver::{DeviceObject, DriverObject};
 pub use fat::{nt_time, BlockDevice, DirEntry, DirEntryInfo, Fat32Bpb, FatError, FatFile, FatVolume};
 pub use file::{

@@ -334,6 +334,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
             data_dir: None,
             system_disk: None,
             boot_disk: Some(image),
+            sound: None,
         };
         return run_machine(&machine, &options, headless, gdb);
     }
@@ -358,6 +359,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
         data_dir,
         system_disk: None,
         boot_disk: None,
+        sound: None,
     };
     run_machine(&machine, &options, headless, gdb)
 }
@@ -590,6 +592,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     data_dir: None,
                     boot_disk: attached_disk.clone(),
                     system_disk: None,
+                    sound: sc.audio.then(|| run_dir.join("sound.wav")),
                 })
             } else {
                 None
@@ -609,6 +612,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     None => None,
                 },
                 system_disk: if sc.installed_disk && boot_image.is_none() { None } else { attached_disk.clone() },
+                sound: sc.audio.then(|| run_dir.join("sound.wav")),
             };
             let ntfs_hash =
                 if sc.ntfs_disk { Some(ntfs_disk::digest(attached_disk.as_ref().expect("NTFS disk"))?) } else { None };

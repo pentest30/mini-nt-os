@@ -100,5 +100,6 @@ vboxmouse        = { path = "../../drivers/input/vboxmouse" }
 regf             = { path = "../../libs/regf", features = ["builder"] }
 ps               = { path = "../ps" }
 io-manager       = { path = "../io" }
+hda              = { path = "../../drivers/audio/hda" }
 x86_64           = { workspace = true }
 log              = { workspace = true }

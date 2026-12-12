@@ -725,18 +725,26 @@ fn parse_file(object: &ObjectRef, remaining: &str) -> Result<Parsed, NtStatus> {
     if let Some(pipe) = downcast::<crate::npfs::PipeFile>(object) {
         return pipe.parse_relative(remaining);
     }
+    if downcast::<crate::DeviceFile>(object).is_some() {
+        // A pin is opened by a name relative to its filter (KsCreatePin):
+        // not yet.
+        return Err(STATUS_OBJECT_NAME_INVALID);
+    }
     let file = downcast::<File>(object).ok_or(STATUS_OBJECT_TYPE_MISMATCH)?;
     let name = remaining.strip_prefix('\\').ok_or(STATUS_OBJECT_NAME_INVALID)?;
     Ok(Parsed::Object(file.open_relative(name)?))
 }
 
 /// La procédure de fermeture du type `File` : au dernier handle d'un objet
-/// fichier, sa fermeture (IRP_MJ_CLEANUP), de NPFS ou d'un volume.
+/// fichier, sa fermeture (IRP_MJ_CLEANUP), de NPFS, d'un volume ou d'un
+/// pilote.
 fn close_file(object: &ObjectRef, handles_left: u32) {
     if handles_left == 0 {
         if let Some(pipe) = downcast::<crate::npfs::PipeFile>(object) {
             pipe.cleanup();
         } else if let Some(file) = downcast::<File>(object) {
+            file.cleanup();
+        } else if let Some(file) = downcast::<crate::DeviceFile>(object) {
             file.cleanup();
         }
     }

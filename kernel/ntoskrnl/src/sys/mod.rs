@@ -40,6 +40,7 @@ mod completion;
 mod console;
 mod cursor;
 mod desktop;
+mod device;
 pub(crate) mod display;
 mod event;
 pub mod exceptions;
