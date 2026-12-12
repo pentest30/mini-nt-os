@@ -1,6 +1,6 @@
 # Notes de passation
 
-- **Le son : l'ADR-030, à décider** (`claude/adr-030-son`, M8 ;
+- **Le son : l'ADR-030, acceptée** (`claude/adr-030-son`, M8 ;
   [`compat/m8-son.md`](compat/m8-son.md)).
   - **Avant.** La feuille de route demandait une ADR sur l'interface de `winmm` et `dsound` (*kernel streaming* ou
     interface simplifiée). Aucun pilote de son ne se charge : la ruche SOFTWARE épinglée n'a pas de valeur `wave`
@@ -12,12 +12,12 @@
       douzaine de propriétés, crée un pin par KsCreatePin et écrit par IOCTL_KS_WRITE_STREAM asynchrone. Le `dsound`
       de Wine mélange lui-même et joue par `waveOut`. `sndblst.dll` (NT4) n'a ni pause, ni position, ni mixer.
       QEMU 11.1 : `intel-hda`, `hda-output`, `-audiodev wav`.
-    - ADR-030 : trois options (un sous-ensemble de KS servi à `mmixer`, l'interface de NT4 servie à `sndblst.dll`,
-      un pilote de `winmm` propre à Mino), conséquences et recommandation (A, le sous-ensemble de KS, avec un premier
-      pas qui vérifie le service PlugPlay ; C en repli).
-  - **À trancher par le mainteneur** : l'option. La suite en dépend : le pilote `drivers/audio/hda`, l'interface
-    choisie, une option de scénario qui donne à QEMU le périphérique et un fichier WAV, puis les scénarios
-    `waveOut` et DirectSound vérifiés dans ce WAV.
+    - ADR-030 : préparée avec trois options (un sous-ensemble de KS servi à `mmixer`, l'interface de NT4 servie à
+      `sndblst.dll`, un pilote de `winmm` propre à Mino). Le mainteneur a pris la première le 2026-12-12 (« A,
+      kernel streaming ») ; le pilote propre à Mino reste le repli si le service PlugPlay coûte trop.
+  - **Suite** : le premier pas (une interface `KSCATEGORY_AUDIO` enregistrée par le noyau, rendue par
+    SetupDiGetClassDevs, et waveOutGetNumDevs à 1), puis le pilote `drivers/audio/hda`, une option de scénario qui
+    donne à QEMU le périphérique et un fichier WAV, et les scénarios `waveOut` et DirectSound vérifiés dans ce WAV.
   - **Pas encore** : rien n'a tourné sous Mino. Que PlugPlay (`umpnpmgr` sous `svchost -k DcomLaunch`) réponde
     n'est pas vérifié ; que le *wave mapper* convertisse un format qu'un pin refuse non plus.
 

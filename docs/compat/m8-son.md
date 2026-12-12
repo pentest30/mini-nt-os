@@ -1,9 +1,9 @@
 # Le son (M8) — `winmm`, `dsound` et le noyau
 
 Le jalon M8 ([05 — Feuille de route](../05-feuille-de-route.md#m8--multimédia-et-jeux)) demande le son : un pilote
-HDA, et une interface entre l'espace utilisateur épinglé et le noyau. Le choix de cette interface est
-l'[ADR-030](../03-decisions.md#adr-030--son--linterface-que-le-noyau-offre-à-winmm-et-dsound-à-décider), à
-décider par le mainteneur.
+HDA, et une interface entre l'espace utilisateur épinglé et le noyau. Le mainteneur l'a choisie le 2026-12-12 :
+le noyau sert à `mmixer` un sous-ensemble de *kernel streaming*
+([ADR-030](../03-decisions.md#adr-030--son--le-noyau-sert-à-mmixer-un-sous-ensemble-de-kernel-streaming)).
 
 Cette page rassemble les faits sur lesquels l'ADR s'appuie. Ils viennent des sources de ReactOS 0.4.16 (commit
 `51bfc703`), lues le 2026-12-12 comme spécification :

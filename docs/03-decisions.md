@@ -39,7 +39,7 @@ Pour changer une décision acceptée, on écrit une nouvelle ADR qui la remplace
 | 026 | Horloge : le temps d'interruption suit le TSC, pas le compte des interruptions | **Proposée** (scénarios `smoke` et `d3d9-fps`) |
 | 027 | Direct3D : l'ICD Mesa de l'ADR-025 en Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope | **Proposée** (scénarios `d3d9-triangle`, `d3d9-fps` et `quake-timedemo`) |
 | 028 | Horloge : une interruption par milliseconde dès le démarrage, le quantum compté en ticks de 10 ms | **Proposée** (scénarios `timer-resolution` et `smoke`) |
-| 030 | Son : l'interface que le noyau offre à `winmm` et `dsound` | **À décider** |
+| 030 | Son : le noyau sert à `mmixer` un sous-ensemble de *kernel streaming* | Acceptée |
 
 ---
 
@@ -850,9 +850,11 @@ de ces contrôles échoue. `smoke` : deux threads qui calculent à la même prio
 
 ---
 
-## ADR-030 — Son : l'interface que le noyau offre à `winmm` et `dsound` (À DÉCIDER)
+## ADR-030 — Son : le noyau sert à `mmixer` un sous-ensemble de *kernel streaming*
 
-**Statut.** À décider, préparée le 2026-12-12.
+**Statut.** Acceptée par le mainteneur le 2026-12-12 (« A, kernel streaming »), parmi les trois options préparées le
+même jour : un sous-ensemble de *kernel streaming* (A), l'interface des pilotes de son de NT4 (B), un pilote de
+`winmm` propre à Mino (C). C reste le repli si le service PlugPlay coûte trop (plus bas).
 
 **Contexte.** Le M8 demande le son : un pilote HDA, et l'interface par laquelle l'espace utilisateur épinglé le
 joint (ADR-002). Les jeux de l'époque jouent par DirectSound ou par `waveOut`. Les faits qui suivent viennent des
@@ -884,57 +886,56 @@ sources de ReactOS 0.4.16, lues comme spécification le 2026-12-12 ; leur détai
 - QEMU (11.1 sur l'hôte) émule un contrôleur HDA (`intel-hda`) et ses codecs (`hda-output`…), et écrit le son
   produit dans un fichier WAV (`-audiodev wav`). Un scénario peut donc vérifier ce qui sort.
 
-**Options.**
+**Décision.** Le noyau sert les requêtes de *kernel streaming* que `mmixer` fait, et l'espace utilisateur épinglé
+(`winmm`, `wdmaud.drv`, `mmixer`, `dsound`, `sndvol32`) reste tel quel.
+- `drivers/audio/hda` (PCI, CORB et RIRB, le codec, un flux de sortie) présente un filtre KS : un pin de rendu (PCM,
+  les formats du codec), un pin de pont, et les nœuds DAC, volume et sourdine, topologie comprise sur le même
+  filtre.
+- Io répartit NtDeviceIoControlFile vers le périphérique du fichier, et achève une demande comme NPFS (bloc d'état,
+  événement, APC, port de complétion).
+- Le noyau enregistre les interfaces de ses périphériques comme IoRegisterDeviceInterface et
+  IoSetDeviceInterfaceState : les clés `Enum` et `DeviceClasses`, `Linked`, le lien dans `\GLOBAL??`.
+- `mino.inf` pose `wave` et `mixer` = `wdmaud.drv` dans `Drivers32`.
+- Le premier pas, avant le pilote HDA, vérifie le service PlugPlay : une interface `KSCATEGORY_AUDIO` enregistrée
+  par le noyau, rendue par SetupDiGetClassDevs, et `mmixer` qui compte une sortie (waveOutGetNumDevs rend 1). Si
+  PlugPlay ne peut pas répondre à un coût raisonnable, le mainteneur reprend la question avec C.
 
-| Option | Ce qu'elle permet | Ce qu'elle impose |
-|---|---|---|
-| **A. Un sous-ensemble de *kernel streaming*** : le pilote HDA présente un filtre KS, que `mmixer` trouve et pilote | `winmm`, `wdmaud.drv`, `mmixer`, `dsound` et `sndvol32` tels quels. `waveOut` complet (position, pause, reset), l'API du mixer et le volume. La frontière reste l'interface de ReactOS. Io gagne la répartition des IOCTL vers un périphérique, asynchrone, et les interfaces de périphériques, dont le M9 aura besoin (HID, réseau) | Dans le noyau : les interfaces de périphériques (clés `Enum` et `DeviceClasses`, lien symbolique), les objets KS (un filtre, des pins créés par un nom binaire), les propriétés que `mmixer` demande, le flux achevé par APC. Dans l'espace utilisateur : le service PlugPlay, qui doit répondre à `setupapi`. Le plus de noyau des trois options |
-| **B. L'interface de NT4**, servie à `sndblst.dll` | Le noyau le plus court : un périphérique nommé, trois IOCTL, des écritures asynchrones. Ni PnP ni KS | waveOutPause, waveOutRestart et waveOutGetPosition échouent ; ni mixer ni volume ; le registre imite le service `sndblst` ; le son se présente comme « ROS Sound Blaster ». Une impasse dès qu'un programme lit sa position ou fait une pause |
-| **C. Un pilote de `winmm` propre à Mino** (`minoaud.drv`, en C sous MinGW comme `minoinit`), sur une interface privée du noyau | Un noyau presque aussi court que celui de B, et un `waveOut` complet, écrit par nous. Il pourrait même offrir à `dsound` une interface matérielle (DRV_QUERYDSOUNDIFACE) | Un composant de l'espace utilisateur à écrire et à tenir hors de ReactOS : un écart à l'ADR-002 plus grand que `minoinit`. L'API du mixer, à refaire, ou absente. Une interface que seul ce pilote connaît |
-
-Écartées d'emblée :
-- *Le chemin d'XP* (`wdmaud.sys`, `sysaudio`, `kmixer` écrits en Rust) : le `wdmaud.drv` épinglé ne l'emprunte pas.
-- *Les pilotes de ReactOS* (`portcls.sys`, `ks.sys`, `hdaudbus.sys`) : l'ADR-008 exclut le chargement de pilotes
-  binaires, et le code noyau de ReactOS ne se porte pas tant que l'ADR-007 n'est pas tranchée.
-- *`mmdrv.dll`* : il ne fixe jamais le format, et la pause, le reset et la position y sont à faire.
-
-**Recommandation : A.**
-- C'est la frontière de l'ADR-002 : le noyau sert les requêtes que l'espace utilisateur épinglé fait déjà. Rien n'y
+**Conséquences.**
+- ✅ C'est la frontière de l'ADR-002 : le noyau sert les requêtes que l'espace utilisateur épinglé fait déjà. Rien n'y
   change, hors des valeurs `wave` et `mixer` de `Drivers32`, que la couche Mino des ruches pose (ADR-023).
-- Le sous-ensemble est borné : `mmixer` est le seul client des filtres, et toutes ses requêtes sont connues
+- ✅ `waveOut` complet (position, pause, reset), l'API du mixer et le volume ; DirectSound par `waveOut`.
+- ✅ Le sous-ensemble est borné : `mmixer` est le seul client des filtres, et toutes ses requêtes sont connues
   ([`compat/m8-son.md`](compat/m8-son.md#ce-que-mmixer-demande-à-un-filtre)). Il n'y a ni `sysaudio`, ni `kmixer`, ni
   graphe de filtres.
-- B s'arrête où les jeux commencent : `dsound` met son tampon primaire en pause par waveOutPause, et des programmes
-  se règlent sur waveOutGetPosition.
-- C déplace le travail dans un composant que Mino devrait tenir seul, sans retirer au noyau l'achèvement asynchrone
-  des IOCTL. L'API du mixer (mixerGetLineInfo…, `sndvol32`) serait à refaire.
-- Ce que A ajoute à Io (IOCTL répartis et asynchrones, interfaces de périphériques) servira encore : `setupapi`
-  énumère de même les périphériques HID et réseau.
-
-Le risque de A est le service PlugPlay. Avant le pilote HDA, un premier pas le vérifie : une interface
-`KSCATEGORY_AUDIO` enregistrée par le noyau, rendue par SetupDiGetClassDevs, et `mmixer` qui compte une sortie
-(waveOutGetNumDevs rend 1). Si PlugPlay ne peut pas répondre à un coût raisonnable, C est le repli, pas B.
-
-**Si A est retenue**, la décision dira :
-- `drivers/audio/hda` (PCI, CORB et RIRB, le codec, un flux de sortie) présente un filtre KS : un pin de rendu
-  (PCM, les formats du codec), un pin de pont, et les nœuds DAC, volume et sourdine, topologie comprise sur le même
-  filtre ;
-- Io répartit NtDeviceIoControlFile vers le périphérique du fichier, et achève une demande comme NPFS (bloc d'état,
-  événement, APC, port de complétion) ;
-- le noyau enregistre les interfaces de ses périphériques comme IoRegisterDeviceInterface et
-  IoSetDeviceInterfaceState : les clés `Enum` et `DeviceClasses`, `Linked`, le lien dans `\GLOBAL??` ;
-- `mino.inf` pose `wave` et `mixer` = `wdmaud.drv` dans `Drivers32`.
-
-**Conséquences, quelle que soit l'option.**
-- ⚠️ Plusieurs programmes qui jouent ensemble : un pin n'a qu'un flux. Avec A, le filtre offre plusieurs instances
-  de son pin et les mélange (le rôle de `kmixer` sous XP), ou n'en offre qu'une ; un jeu seul n'en demande qu'une,
-  `dsound` mélangeant ses propres tampons.
+- ✅ Ce que Io y gagne (IOCTL répartis et asynchrones, interfaces de périphériques) servira encore : `setupapi`
+  énumère de même les périphériques HID et réseau (M9).
+- ❌ Le plus de noyau des trois options : les objets KS (un filtre, des pins créés par un nom binaire), les
+  propriétés que `mmixer` demande, le flux achevé par APC, les interfaces de périphériques.
+- ❌ Le service PlugPlay (`umpnpmgr`, dans `svchost -k DcomLaunch`) doit tourner et répondre à `setupapi` ; ce
+  n'était pas vérifié le 2026-12-12.
+- ⚠️ Plusieurs programmes qui jouent ensemble : un pin n'a qu'un flux. Le filtre offre plusieurs instances de son pin
+  et les mélange (le rôle de `kmixer` sous XP), ou n'en offre qu'une ; un jeu seul n'en demande qu'une, `dsound`
+  mélangeant ses propres tampons. À décider avec le pilote.
 - ⚠️ Les formats : le pilote annonce ce que le codec prend. Un programme qui ouvre le *wave mapper* (`WAVE_MAPPER`,
   ou `WAVE_MAPPED` comme `dsound`) peut passer par une conversion d'ACM ; qu'elle se fasse quand la création du pin
   échoue reste à vérifier. Un `waveOut` direct dans un format que le codec ne prend pas échoue, sauf si le pilote
   convertit lui-même (8 bits, mono).
 
-**À valider.** Pour l'option retenue, deux scénarios dont QEMU écrit le son dans un fichier WAV : une sinusoïde
-jouée par `waveOut`, puis par un tampon secondaire de DirectSound. Le banc vérifie la fréquence et la durée dans le
-WAV, et une mutation (un flux muet, ou à une autre fréquence) le fait échouer. Pour A, avant eux : l'interface
-rendue par SetupDiGetClassDevs, et waveOutGetNumDevs à 1.
+**Alternatives écartées.**
+- *B, l'interface des pilotes de son de NT4* (`\Device\WaveOut0`, IOCTL_WAVE_*), servie à `sndblst.dll` : le noyau le
+  plus court, mais waveOutPause, waveOutRestart et waveOutGetPosition y échouent, sans mixer ni volume, et le son se
+  présente comme « ROS Sound Blaster ». `dsound` met son tampon primaire en pause par waveOutPause, et des
+  programmes se règlent sur waveOutGetPosition.
+- *C, un pilote de `winmm` propre à Mino* (`minoaud.drv`, en C sous MinGW comme `minoinit`), sur une interface
+  privée du noyau : un noyau court et un `waveOut` complet, mais un composant de l'espace utilisateur à tenir hors de
+  ReactOS (un écart à l'ADR-002 plus grand que `minoinit`), sans retirer au noyau l'achèvement asynchrone des IOCTL,
+  et l'API du mixer (mixerGetLineInfo…, `sndvol32`) à refaire. C'est le repli.
+- *Le chemin d'XP* (`wdmaud.sys`, `sysaudio`, `kmixer` écrits en Rust) : le `wdmaud.drv` épinglé ne l'emprunte pas.
+- *Les pilotes de ReactOS* (`portcls.sys`, `ks.sys`, `hdaudbus.sys`) : l'ADR-008 exclut le chargement de pilotes
+  binaires, et le code noyau de ReactOS ne se porte pas tant que l'ADR-007 n'est pas tranchée.
+- *`mmdrv.dll`* : il ne fixe jamais le format, et la pause, le reset et la position y sont à faire.
+
+**À valider.** Le premier pas : l'interface rendue par SetupDiGetClassDevs, et waveOutGetNumDevs à 1. Puis deux
+scénarios dont QEMU écrit le son dans un fichier WAV : une sinusoïde jouée par `waveOut`, puis par un tampon
+secondaire de DirectSound. Le banc vérifie la fréquence et la durée dans le WAV, et une mutation (un flux muet, ou à
+une autre fréquence) le fait échouer.
