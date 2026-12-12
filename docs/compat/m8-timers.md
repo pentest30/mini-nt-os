@@ -51,8 +51,14 @@ plus long, sur 200 tours.
 | Pas de GetTickCount | 8 à 13 ms | 1 à 14 ms | 1 à 2 ms | 1 ms |
 
 La colonne « 10 ms » réunit deux runs : la minuterie vient du run où le noyau prétendait être à une milliseconde
-(la troisième mutation ci-dessous). Un Sleep(1) ou une attente d'une milliseconde dure entre une et deux périodes
-de l'horloge : l'échéance tombe entre deux interruptions, et le timer expire à la suivante.
+(la troisième mutation ci-dessous). En moyenne, un Sleep(1) ou une attente d'une milliseconde dure d'une à deux
+périodes de l'horloge (1,5 à 1,9 ms à 1 ms, 10,1 et 10,3 ms à 10 ms) : le timer n'expire qu'à une interruption. Les
+extrêmes en sortent, dans les deux sens :
+- l'échéance se compte depuis le temps de la dernière interruption (`ke::timer::ki_insert_timer`), en retard sur
+  l'heure de moins d'une période, et la sonde mesure au compteur de performance : une attente peut finir avant
+  une période (420 µs à 1 ms, 3,2 ms à 10 ms) ;
+- des interruptions en retard la prolongent : jusqu'à 3,2 périodes à 10 ms (31,7 ms), et 16 à 1 ms (15,8 ms sur
+  Intel, sous TCG).
 
 ## Les mutations
 
