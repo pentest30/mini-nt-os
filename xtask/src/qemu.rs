@@ -195,6 +195,9 @@ pub struct Machine {
     pub system_disk: Option<PathBuf>,
     /// Real boot disk; replaces the virtual FAT ESP.
     pub boot_disk: Option<PathBuf>,
+    /// A sound card, QEMU's Intel HDA (ICH6) and its output codec, whose
+    /// sound QEMU writes to this WAV file; none without it.
+    pub sound: Option<PathBuf>,
 }
 
 impl Machine {
@@ -242,6 +245,10 @@ impl Machine {
                 cmd.args(["-device", "ide-hd,drive=system,bus=ide.1"]);
             }
             (None, None) => {}
+        }
+        if let Some(wav) = &self.sound {
+            cmd.arg("-audiodev").arg(format!("wav,id=sound,path={}", wav.display().to_string().replace(',', ",,")));
+            cmd.args(["-device", "intel-hda", "-device", "hda-output,audiodev=sound"]);
         }
         cmd.args(["-m", &format!("{}M", self.memory_mb), "-no-reboot"]);
         Ok(cmd)
@@ -587,6 +594,7 @@ mod tests {
             data_dir: None,
             system_disk: None,
             boot_disk: None,
+            sound: None,
         };
         let command = machine.command(&options).expect("a command");
         command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()

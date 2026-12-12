@@ -79,6 +79,14 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","DefaultUserName",0
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","DefaultDomainName",0x00000000,"MINO"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","DefaultPassword",0x00000000,""
 
+; Le pilote de winmm (ADR-030) : wdmaud.drv, dont mmixer parle aux filtres KS
+; du noyau. Une seule valeur : winmm charge chaque valeur « wave », « mixer »,
+; « midi » ou « aux » comme un pilote à part, et wdmaud.drv sert à lui seul
+; les sorties et les mixers ; sous deux noms, chaque périphérique compterait
+; deux fois. Les ruches épinglées n'ont que les mappeurs (« wavemapper »,
+; « midimapper ») : minoinit n'installe pas de pilote de son.
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Drivers32","wave",0x00000000,"wdmaud.drv"
+
 ; La racine des périphériques, que hivesys.inf crée sans classe. Le
 ; gestionnaire PnP de l'espace utilisateur (umpnpmgr, service PlugPlay)
 ; installe à son démarrage chaque instance d'Enum qui n'a ni Class ni

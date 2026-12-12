@@ -155,6 +155,9 @@ pub struct Scenario {
     /// Processors of the guest (`smp`, QEMU's `-smp`, ADR-029); without it,
     /// those of `cargo xtask test --smp`, else one.
     pub smp: Option<u32>,
+    /// The guest has a sound card (`audio = hda`: QEMU's Intel HDA and its
+    /// codec), whose output QEMU writes to `sound.wav` of the run directory.
+    pub audio: bool,
     /// Pixels the screen must show once the markers are found.
     pub screen: Vec<crate::screen::Pixel>,
     /// How long the screen may take to show them once the markers are found
@@ -340,6 +343,7 @@ impl Scenario {
             boots: 1,
             memory_mb: None,
             smp: None,
+            audio: false,
             screen: Vec::new(),
             screen_wait: Duration::ZERO,
             screen_size: None,
@@ -455,6 +459,10 @@ impl Scenario {
                         .ok_or_else(|| format!("{}: memory `{value}` is not a number of MiB from 64", at()))?;
                     sc.memory_mb = Some(mib);
                 }
+                "audio" => match value {
+                    "hda" => sc.audio = true,
+                    _ => return Err(format!("{}: unknown audio `{value}`", at())),
+                },
                 "smp" => {
                     let processors = crate::qemu::parse_smp(value).map_err(|e| format!("{}: {e}", at()))?;
                     sc.smp = Some(processors);
