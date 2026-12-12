@@ -50,8 +50,8 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [231](https://github.com/pentest30/mini-nt-os/pull/231) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [232](https://github.com/pentest30/mini-nt-os/pull/232) | 8 | 4 | 2 | 0 | 2 | 0 | 0 |
-| [239](https://github.com/pentest30/mini-nt-os/pull/239) | 2 | 2 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | **130** | **73** | **15** | **8** | **6** | **28** | **6** |
+| [239](https://github.com/pentest30/mini-nt-os/pull/239) | 4 | 4 | 0 | 0 | 0 | 0 | 0 |
+| **Total** | **132** | **75** | **15** | **8** | **6** | **28** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
 220, 221, 224, 227, 231, 232 et 239 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex
@@ -62,10 +62,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (73 sur 130). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (75 sur 132). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 130. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 132. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -574,12 +574,19 @@ Aucun défaut manqué vérifié.
 
 ## PR 239 : l'horloge à une milliseconde (ADR-027)
 
-Commit relu par Vortex : `0a58ac3` (la PR entière). Évalué le 2026-12-12. Deux remarques, toutes deux sur la
-documentation ; Codex n'en a posté aucune.
+Commits relus par Vortex : `0a58ac3` (la PR entière), puis `17e9852` (seconde passe). Évalué le 2026-12-12. Quatre
+remarques, toutes sur la documentation, deux à chaque passe ; Codex n'en a posté aucune.
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `docs/03-decisions.md:622` | L'ADR-026 dit encore que l'intervalle est la période de l'APIC, que NtSetTimerResolution change ; le renvoi à l'ADR-027 ne corrige pas la phrase. | Fondé | La phrase, et celle d'avant (« le quantum reste compté par interruption »), disaient l'état d'avant l'ADR-027 : `hal::timer::CLOCK_INTERVAL_MS` vaut 1, `ke::clock::ki_clock_interrupt` n'impute que les ticks de 10 ms que rend `hal::timer::tick`, et NtSetTimerResolution ne change plus la période. L'ADR-026 est proposée : elle se précise librement. | `e237897` : le point dit l'état depuis l'ADR-027, et ce qu'il était avant elle. |
 | `docs/compat/m8-timers.md:139` | « GetTickCount avance par pas d'une milliseconde » contredit la table de la page : 1 à 14 ms sur AMD, 1 à 2 ms sur Intel. | Fondé | GetTickCount (`kernel32`, `time.c`) lit le TickCount de `KUSER_SHARED_DATA`, que chaque interruption d'horloge met au temps d'interruption (`hal::timer::write_times`) : un pas dure ce qui sépare deux interruptions. Sous TCG, elles arrivent en retard ou fusionnées ; seul WHPX a donné des pas d'une milliseconde. La même phrase était dans les conséquences de l'ADR-027, que le bot n'a pas relevée. | `e237897` : la page et l'ADR-027 disent les pas mesurés, et pourquoi. |
+
+Deux remarques sur `17e9852`, la seconde passe (Vortex y marque les deux premières corrigées) :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/03-decisions.md:635` | Dans l'ADR-026, la période de l'APIC « ne fait plus l'horloge, seulement le quantum et le moment où les minuteries échues expirent » : depuis l'ADR-027, le quantum vient des ticks de 10 ms du temps d'interruption ; l'écart de 1 à 4,5 % est celui d'une période de 10 ms. | Fondé | `ke::clock::ki_clock_interrupt` n'impute que les ticks que rend `hal::timer::tick`, tirés du temps d'interruption : la période de l'APIC ne décide plus que du moment où les minuteries échues expirent. L'écart a été mesuré à 10 ms ; l'étalonnage est le même à 1 ms, l'écart n'y a pas été remesuré. | `f9c3d45` : la conséquence dit que le quantum ne dépend plus de la période, et que l'écart a été mesuré à 10 ms. |
+| `docs/03-decisions.md:664` | « dix périodes de l'APIC masquées à HIGH_LEVEL » : `clock_self_test` garde sa fenêtre de 100 ms, cent périodes d'une milliseconde, et `smoke` attend « 100 periods masked ». | Fondé | `clock_self_test` attend `clock_periods(100)` périodes (`kernel/ntoskrnl/src/main.rs`), et `tests/boot/smoke/scenario.txt` attend « 100 periods masked at HIGH_LEVEL cost no time ». | `f9c3d45` : « 100 ms de périodes de l'horloge », dix à 10 ms, cent depuis l'ADR-027. |
 
 Aucun défaut manqué vérifié.
