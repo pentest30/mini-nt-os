@@ -761,7 +761,18 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   un service (aucun ne démarrait) ; `minoinit` met PlugPlay en démarrage automatique et le démarre, comme
   CommonInstall de `syssetup` ; `svchost`, `dcomlaunch` et `umpnpmgr` sur le disque ; `mino.inf` marque la racine
   des périphériques (`CONFIGFLAG_FAILEDINSTALL`, sans quoi `umpnpmgr` lançait `newdev.dll`, absent) ; scénario
-  `session-services` (`tests/native/pnp1.c` : CM_Locate_DevNodeW de la racine par RPC).
+  `session-services` (`tests/native/pnp1.c` : CM_Locate_DevNodeW de la racine par RPC). Le deuxième pas : le
+  filtre de rendu servi par le noyau et ses interfaces. `kernel/ks` (`ks::Filter` : pins, nœuds, connexions ; les
+  réponses à IOCTL_KS_PROPERTY, tailles comprises ; `ks::audio::render_filter`, la forme que `mmixer` lit sur un
+  seul filtre : flux → DAC → pont « Wave » → volume → somme → volume → sourdine → « Speakers ») ;
+  `drivers/audio/hda` (le contrôleur sur le PCI, `\Device\HdAudio0`, la référence `\Wave` ouvre le filtre) ; Io
+  sert les fichiers d'un pilote (`io::device_file` : `Driver`, `DeviceControl`, `DeviceFile` ;
+  `Device::with_driver`) et `sys::device` leurs NtCreateFile et NtDeviceIoControlFile (événement, bloc d'état,
+  APC) ; `ntoskrnl::pnp` écrit l'instance sous `Enum`, les interfaces sous `DeviceClasses` et leurs liens dans
+  `\GLOBAL??`, volatils (`ntoskrnl::sound`) ; `Drivers32` `wave` = `wdmaud.drv` dans `mino.inf` ; `audio = hda`
+  dans un scénario donne la carte à QEMU (`sound.wav` du run) ; scénario `sound-devices`
+  (`tests/native/sound1.c` : l'interface par SetupDiGetClassDevs, le filtre ouvert, une sortie et un mixer de
+  `winmm`).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
@@ -835,6 +846,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   disque, et `smss` le lance comme commande initiale (avec `requires = userland, native`).
 - `smp = N` : N processeurs (`-smp` de QEMU, 1 à 32, ADR-029) ; sans elle, ceux de `cargo xtask test --smp N`,
   sinon un. La clé `cpus` nomme les modèles de CPU (`default`, `intel`), pas un nombre.
+- `audio = hda` : la carte son HD Audio de QEMU (`intel-hda`, l'ICH6, et le codec `hda-output`), dont QEMU écrit
+  le son dans `sound.wav` du répertoire du run (ADR-030, scénario `sound-devices`).
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
   charge le chargeur au-dessus de 4 Gio.
 - `session = PROGRAMME.EXE` : le vrai `winlogon` installe le système (`minoinit`, premier démarrage), ouvre la

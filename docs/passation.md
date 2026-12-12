@@ -1,5 +1,37 @@
 # Notes de passation
 
+- **Le son, deuxième pas : le filtre du noyau et ses interfaces** (`claude/ks-audio-devices`, M8, ADR-030, au-dessus
+  de la PR 247 ; [`compat/m8-son.md`](compat/m8-son.md#le-filtre-du-noyau-et-ses-interfaces-le-deuxième-pas)).
+  - **Avant.** PlugPlay répondait, mais aucun périphérique de son n'existait : ni pilote, ni clés, ni interface, et
+    NtDeviceIoControlFile ne servait que l'installateur.
+  - **Ce qui change.**
+    - `kernel/ks` : un filtre (`ks::Filter`) et ses réponses à IOCTL_KS_PROPERTY (pins, topologie, nœuds, volume
+      par canal et sourdine, support de base ; tailles par `STATUS_BUFFER_OVERFLOW`) ; le filtre de rendu que
+      `mmixer` lit sur un seul filtre (`ks::audio`). Sept tests rejouent les requêtes de `mmixer`.
+    - `drivers/audio/hda` : le contrôleur trouvé sur le PCI (ICH6, ICH9), ses identifiants, son filtre ouvert par
+      la référence `\Wave`.
+    - Io : les fichiers d'un pilote (`io::device_file`, `Device::with_driver`) ; `sys::device` : NtCreateFile,
+      NtDeviceIoControlFile (tampons copiés ; une erreur n'écrit rien ; un succès ou un avertissement écrit les
+      données, le bloc d'état, les événements, l'APC) ; l'attente sur un tel fichier (`sys::wait`).
+    - `ntoskrnl::pnp` et `ntoskrnl::sound` : l'instance sous `Enum` (avec sa `Class`), les interfaces de
+      KSCATEGORY_AUDIO et KSCATEGORY_RENDER sous `DeviceClasses`, leurs liens dans `\GLOBAL??`, volatils.
+    - `mino.inf` : `Drivers32`, `wave` = `wdmaud.drv` ; `wdmaud.drv` sur les disques de l'espace utilisateur, avec
+      `ksuser.dll` : la fermeture des imports de `xtask` suit les `.drv` (test `a_driver_of_winmm_is_followed`).
+    - `xtask` : `audio = hda` (la carte de QEMU, `sound.wav` du run) ; scénario `sound-devices`
+      (`tests/native/sound1.c`).
+  - **Vérifié** (2026-12-12) : `sound-devices` passe sur AMD (138,3 s) et Intel (253,0 s) ; sans `audio = hda`
+    (mutation), il échoue : ni ligne `[boot] sound`, ni interface, ni sortie, ni mixer. Avant que la fermeture des
+    imports suive les `.drv`, l'interface et le filtre répondaient, mais `winmm` ne voyait aucune sortie
+    (`ksuser.dll` absent, `wdmaud.drv` pas chargé). `timer-resolution` (41,7 s : `winmm` charge `wdmaud.drv` sans
+    carte ni PlugPlay, Sleep(1) de 2,0 ms en moyenne comme avant) et `logon` (119,4 s) passent ; `cargo xtask
+    lint` ; `cargo test --release --workspace` (1 420 tests).
+  - **À surveiller** : tout processus qui charge `winmm` charge `wdmaud.drv` (à DLL_PROCESS_ATTACH), qui cherche
+    les interfaces de son (rien sans carte). Les disques grandissent de 1,8 Mo (`wdmaud.drv`, `ksuser.dll`) :
+    l'ESP de `logon` fait 64,5 Mo, et le chargeur lit un disque RAM de 64 Mio au plus (environ 5 Mio de marge).
+  - **Pas encore** : le contrôleur (CORB et RIRB, le codec, le flux de sortie), les pins (KsCreatePin), les données
+    (IOCTL_KS_WRITE_STREAM, asynchrone), les scénarios qui jouent un WAV (waveOut, puis DirectSound), vérifiés
+    dans le `sound.wav` de QEMU.
+
 - **Le son, premier pas : les services démarrent, PlugPlay répond** (`claude/npfs-transceive`, M8, ADR-030 ;
   [`compat/m8-son.md`](compat/m8-son.md#le-service-plugplay-sous-mino-le-premier-pas)).
   - **Avant.** `mmixer` trouve les filtres de son par `setupapi`, qui demande chaque périphérique au service
@@ -9,7 +41,7 @@
     - `io::npfs::PipeFile::transceive` (NpTransceive) et sa branche dans `sys::pipe` (METHOD_NEITHER : le message
       est le tampon d'entrée, la réponse va au tampon de sortie) ; deux tests de NPFS.
     - `minoinit` passe PlugPlay en démarrage automatique et le démarre, en premier (CommonInstall de `syssetup`) ;
-      `svchost.exe`, `dcomlaunch.dll` et `umpnpmgr.dll` vont sur le disque des scénarios `session`.
+      `svchost.exe`, `dcomlaunch.dll` et `umpnpmgr.dll` vont sur les disques de l'espace utilisateur.
     - `mino.inf` : `ConfigFlags` = `CONFIGFLAG_FAILEDINSTALL` sur `Enum\HTREE\ROOT\0`. Sans lui, `umpnpmgr`
       installait la racine à chaque démarrage par `rundll32 newdev.dll`, absent, qui restait sur une boîte d'erreur.
     - Scénario `session-services` (`tests/native/pnp1.c`) : DcomLaunch et PlugPlay tournent, CM_Locate_DevNodeW
