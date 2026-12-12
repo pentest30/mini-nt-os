@@ -35,6 +35,7 @@ pub mod file;
 pub mod fpu;
 pub mod gdi;
 pub mod kbd;
+pub mod ks;
 pub mod loader_block;
 pub mod lpc;
 pub mod memory;

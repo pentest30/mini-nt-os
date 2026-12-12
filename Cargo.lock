@@ -117,6 +117,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hda"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "hal",
+ "io-manager",
+ "ks",
+]
+
+[[package]]
 name = "i8042"
 version = "0.1.0"
 dependencies = [
@@ -147,6 +157,13 @@ dependencies = [
  "hal",
  "log",
  "x86_64",
+]
+
+[[package]]
+name = "ks"
+version = "0.1.0"
+dependencies = [
+ "abi",
 ]
 
 [[package]]
@@ -229,6 +246,7 @@ dependencies = [
  "ex",
  "gopfb",
  "hal",
+ "hda",
  "i8042",
  "io-manager",
  "ke",

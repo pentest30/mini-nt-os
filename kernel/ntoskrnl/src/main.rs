@@ -16,7 +16,9 @@ mod hardware;
 mod input;
 mod launcher;
 mod lazy_writer;
+mod pnp;
 mod shared_data;
+mod sound;
 mod srm;
 mod sys;
 mod syscall;
@@ -492,6 +494,9 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     userland::mount_machine_hives();
     // The display mode the registry keeps, before win32k draws.
     sys::display::apply_registry_mode();
+    // The sound card, its filter and its interfaces (ADR-030), once the
+    // SYSTEM hive is there.
+    sound::start();
     userland::install_fonts();
     if cfg!(feature = "test-persistence") {
         persistence_test();
