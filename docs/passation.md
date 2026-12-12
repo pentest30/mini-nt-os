@@ -14,9 +14,12 @@
       installait la racine à chaque démarrage par `rundll32 newdev.dll`, absent, qui restait sur une boîte d'erreur.
     - Scénario `session-services` (`tests/native/pnp1.c`) : DcomLaunch et PlugPlay tournent, CM_Locate_DevNodeW
       trouve la racine, CM_Get_Device_IDW rend `HTREE\ROOT\0`.
-  - **Vérifié** : voir la PR.
+  - **Vérifié** (2026-12-12, sur `main` fusionné) : `session-services` passe sur AMD (325,7 s) et Intel (236,5 s),
+    sans « Installing: » de `umpnpmgr` ni boîte de `rundll32` ; `logon` passe (161,4 s : la barre des tâches et le
+    menu Démarrer, `svchost` et PlugPlay lancés) ; `cargo xtask lint`, tests de NPFS. Avant le marquage de la
+    racine, `session-services` passait déjà, mais `rundll32` restait sur sa boîte.
   - **Conséquence à surveiller** : les services en démarrage automatique des ruches démarrent désormais sur les
-    disques qui les ont (tout l'arbre de ReactOS : les scénarios `app-*`).
+    disques qui les ont (tout l'arbre de ReactOS : les scénarios `app-*`, pas relancés ici).
   - **Pas encore** : NtGetPlugPlayEvent (le thread d'événements de `umpnpmgr` s'arrête à son premier appel) ; la
     suite du son, l'interface `KSCATEGORY_AUDIO` d'un filtre servi par le noyau.
 
