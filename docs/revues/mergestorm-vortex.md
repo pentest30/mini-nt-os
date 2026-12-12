@@ -54,10 +54,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [238](https://github.com/pentest30/mini-nt-os/pull/238) | 4 | 3 | 1 | 0 | 0 | 0 | 2 |
 | [239](https://github.com/pentest30/mini-nt-os/pull/239) | 12 | 8 | 4 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
-| **Total** | **146** | **83** | **20** | **8** | **7** | **28** | **8** |
+| [253](https://github.com/pentest30/mini-nt-os/pull/253) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| **Total** | **147** | **83** | **21** | **8** | **7** | **28** | **8** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 241 et 242 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
+220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242 et 253 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
 à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
@@ -70,10 +71,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (83 sur 146). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (83 sur 147). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 146. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 147. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -686,3 +687,13 @@ Commits relus par Vortex : `5e8bc38` et `7aa4412` (rien à corriger), puis `e370
 | `docs/revues/mergestorm-vortex.md:581` | Chaque PR porte sur sa branche la section de ses évaluations : les passes de `22771f0` et `eaaa3b4` devraient aller dans une section de la PR 241, pas sous la PR 239. | Faux | « Ajouter une évaluation » veut la section de la PR relue, avec les commits que le bot a relus, et ne dit rien de la branche qui l'écrit. Ces deux passes ont relu des commits de la PR 239 : leurs remarques sont les siennes et comptent dans sa ligne du bilan. Les remarques de la PR 211 sont de même dans sa section, et leur correctif (`bc73357`) est venu par la PR 214. La section de la PR 239 dit que ses suites sont dans la PR 241. | Rien ; réponse dans le fil. |
 
 Aucun défaut manqué vérifié.
+
+## PR 253 : les docs qu'une fusion abîme, vérifiées par le lint
+
+Commit relu par Vortex : `0f88ce1`. Évalué le 2026-12-12. Une remarque ; Codex n'a pas relu la PR (sa limite d'usage).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `xtask/src/docs.rs:66` | Une ligne du bilan d'une autre forme (le numéro de la PR sans son lien, une cellule de moins ou de trop) est sautée sans rien dire : ni sa somme ni son ordre ne sont vérifiés, et seul le total la révélerait, sauf s'il a été mis à jour aussi. | Partiellement fondé | `review_tally` passait (`continue`) toute ligne de tableau qui n'avait pas 8 cellules, ou dont la première n'était ni un lien `[N](…)` ni `**Total**` : à `0f88ce1`, le test `a_malformed_tally_row_is_caught` ne trouve aucun problème. Mais l'effet sur le total est inversé : un total mis à jour avec la ligne sautée diffère de la somme des lignes lues, ce que le lint signale ; c'est un total laissé tel quel qui la cache. | `2a92f0a` : le bilan est le tableau sous son en-tête (PR, Remarques…), jusqu'à la première ligne qui n'en est pas ; toute ligne qui n'y est ni une PR ni le total est signalée, et les tableaux hors du bilan sont ignorés (`rows_outside_the_tally_are_ignored`). Les deux tests échouent sans le correctif. |
+
+Aucun défaut manqué vérifié. La relecture du diff a regardé les autres lignes que les contrôles sautent : une ligne d'index ou un titre d'ADR mal écrits ne sont pas comptés, mais le contrôle croisé les signale (le numéro qui a sa section sans sa ligne d'index, ou l'inverse), sauf si les deux le sont pour la même ADR.

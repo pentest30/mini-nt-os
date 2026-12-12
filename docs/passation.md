@@ -11,9 +11,10 @@
     remarques sont la somme des cinq verdicts, une seule ligne **Total**, la somme de chaque colonne. Les ADR de
     [`03-decisions.md`](03-decisions.md) : l'index et les sections donnent les mêmes numéros, une fois chacun,
     dans l'ordre. CLAUDE.md : aucune suite de 8 mots n'y paraît deux fois (la fin de phrase copiée en avait 9).
+    Toute ligne du bilan qui n'est ni une PR ni le total est signalée (la remarque de Vortex sur la PR 253).
     L'ADR-029 remise avant l'ADR-030 (index et sections, texte inchangé) ; une phrase de CLAUDE.md, qui annonçait
     dans les mêmes mots ce qu'en dit l'étape 25, reformulée.
-  - **Vérifié** : 12 tests de `xtask` (`docs::tests`), dont un par dégât vu dans `main` ; le contrôle signale les
+  - **Vérifié** : 14 tests de `xtask` (`docs::tests`), dont un par dégât vu dans `main` ; le contrôle signale les
     deux défauts de `main` du 2026-12-12, le bilan doublé de `f1ca52b7` et la fin de phrase copiée de `3987c3ab` ;
     `cargo xtask lint`, `cargo test --release --workspace`.
 - **Les fautes de pages à zéro du thread de wined3d, diagnostiquées** (`claude/m8-wined3d-faults`, M8, des docs
