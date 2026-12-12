@@ -50,10 +50,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [231](https://github.com/pentest30/mini-nt-os/pull/231) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [232](https://github.com/pentest30/mini-nt-os/pull/232) | 8 | 4 | 2 | 0 | 2 | 0 | 0 |
-| **Total** | **128** | **71** | **15** | **8** | **6** | **28** | **6** |
+| [239](https://github.com/pentest30/mini-nt-os/pull/239) | 2 | 2 | 0 | 0 | 0 | 0 | 0 |
+| **Total** | **130** | **73** | **15** | **8** | **6** | **28** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231 et 232 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex
+220, 221, 224, 227, 231, 232 et 239 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex
 aucune remarque. Sur la PR 220 (`cf954bf`, le 2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué.
 Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
 recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 :
@@ -61,10 +62,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (71 sur 128). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (73 sur 130). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 128. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 130. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -568,5 +569,17 @@ comptée une fois) :
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `docs/revues/mergestorm-vortex.md:538` | « Ce qui ne dépend pas de la charge » : les 1,14 s viennent du run de la branche (1,6 µs), les 5,4 s de calcul du run des secteurs en mémoire seuls (2,4 µs) ; la comparaison dépend de la charge. Retirer cette formule, et « la charge n'explique pas 5,4 s » de la page. | Partiellement fondé | La formule allait trop loin : les 5,4 s viennent de l'autre run. Mais la phrase de la page tient, et la retirer serait faux : le calcul de `FatMount::write` (son temps moins ses écritures ATA, au temps moyen d'un secteur dans chaque run) passe de 5,4 s à 0,2 s environ, 27 fois moins, quand l'hôte n'était que 1,5 fois plus lent (2,4 µs contre 1,6) et un secteur écrit 1,6 fois plus long (0,28 ms contre 0,17). | La ligne de la seconde passe dit « Ce que la charge n'explique pas » ; `a25f37c` : la page donne ces chiffres. |
+
+Aucun défaut manqué vérifié.
+
+## PR 239 : l'horloge à une milliseconde (ADR-027)
+
+Commit relu par Vortex : `0a58ac3` (la PR entière). Évalué le 2026-12-12. Deux remarques, toutes deux sur la
+documentation ; Codex n'en a posté aucune.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/03-decisions.md:622` | L'ADR-026 dit encore que l'intervalle est la période de l'APIC, que NtSetTimerResolution change ; le renvoi à l'ADR-027 ne corrige pas la phrase. | Fondé | La phrase, et celle d'avant (« le quantum reste compté par interruption »), disaient l'état d'avant l'ADR-027 : `hal::timer::CLOCK_INTERVAL_MS` vaut 1, `ke::clock::ki_clock_interrupt` n'impute que les ticks de 10 ms que rend `hal::timer::tick`, et NtSetTimerResolution ne change plus la période. L'ADR-026 est proposée : elle se précise librement. | `e237897` : le point dit l'état depuis l'ADR-027, et ce qu'il était avant elle. |
+| `docs/compat/m8-timers.md:139` | « GetTickCount avance par pas d'une milliseconde » contredit la table de la page : 1 à 14 ms sur AMD, 1 à 2 ms sur Intel. | Fondé | GetTickCount (`kernel32`, `time.c`) lit le TickCount de `KUSER_SHARED_DATA`, que chaque interruption d'horloge met au temps d'interruption (`hal::timer::write_times`) : un pas dure ce qui sépare deux interruptions. Sous TCG, elles arrivent en retard ou fusionnées ; seul WHPX a donné des pas d'une milliseconde. La même phrase était dans les conséquences de l'ADR-027, que le bot n'a pas relevée. | `e237897` : la page et l'ADR-027 disent les pas mesurés, et pourquoi. |
 
 Aucun défaut manqué vérifié.
