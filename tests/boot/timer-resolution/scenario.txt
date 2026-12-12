@@ -5,7 +5,8 @@
 # millisecond. The pinned ReactOS's winmm (Wine's) never asks the kernel, and
 # the clock interrupted every 10 ms: Sleep(1) took 10 ms. The clock now
 # interrupts every millisecond from the start.
-# 1. NtQueryTimerResolution gives a current resolution of 1 ms;
+# 1. NtQueryTimerResolution gives a current resolution of 1 ms; the process's
+#    NtSetTimerResolution request is withdrawn once, then there is none;
 # 2. Sleep(1) and a wait of 1 ms take 3 ms at most on average;
 # 3. a periodic timer of 1 ms (timeSetEvent) calls back 500 times a second
 #    at least, with 25 gaps of more than 5 ms at most between two callbacks
@@ -20,6 +21,7 @@ timeout  = 180
 
 expect = [timer-res] resolution: coarsest
 expect = [timer-res] NtSetTimerResolution(1 ms): status 0
+expect = [timer-res] NtSetTimerResolution withdrawn: status 0, then c0000245
 expect = [timer-res] Sleep(1): mean
 expect = [timer-res] wait of 1 ms: mean
 expect = [timer-res] periodic timer of 1 ms:

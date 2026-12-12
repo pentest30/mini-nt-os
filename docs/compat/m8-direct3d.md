@@ -649,9 +649,9 @@ images par seconde.
 seul processeur, avec les réglages du jeu. Les suites possibles, aucune choisie :
 
 1. Le multiprocesseur (M10) avant le second critère : llvmpipe rastérise dans un thread par processeur. Son gain
-   n'est pas mesuré sous Mino.
-2. Les fautes de pages à zéro (14 % à l'anisotropie 1 ; leur diagnostic plus bas) et les commutations (7 %) : un
-   gain borné, un quart d'images en plus au mieux.
+   n'est pas mesuré sous Mino. **Choisi le 2026-12-12** : le mainteneur a avancé le SMP au M8 (ADR-029).
+2. Les fautes de pages à zéro (14 %) et les commutations (7 %) : un gain borné, un quart d'images en plus au
+   mieux.
 3. Un autre jeu, ou d'autres réglages : ce que le critère mesure change.
 
 ### Les fautes de pages à zéro du thread de wined3d

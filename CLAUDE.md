@@ -741,11 +741,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   débit comparé à 20.3.5 n'est pas tranché (le bruit d'un hôte chargé domine). Mark V passe la boucle de
   l'anisotropie et joue la démo, mais à une image par seconde environ : llvmpipe dessine dans le thread de wined3d,
   sans threads à lui sur le seul processeur de Mino, et ce thread passe 14 % du processeur en fautes de pages à zéro
-  (400 relevés des registres par le moniteur de QEMU). Le tas de `ntdll` décommite tout bloc libre d'une page ou plus,
-  et llvmpipe rend et reprend les blocs de ses scènes et les sommets de chaque dessin : 15 000 fautes à zéro par
-  seconde, dont Mm (fautes, commits, décommits) prend 7,5 % du temps à l'anisotropie 2. `quake-timedemo` est un
-  plancher à ce blocage : la sonde dit BELOW 300 s après le début de la démo, dont les 4 533 images prennent 227 s à
-  20 images par seconde. La suite (multiprocesseur, fautes de pages, autre jeu) est au mainteneur.
+  (400 relevés des registres par le moniteur de QEMU). `quake-timedemo` est un plancher à ce blocage : la sonde dit
+  BELOW 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. Le
+  mainteneur a avancé le multiprocesseur du M10 au M8 le 2026-12-12 (ADR-029 proposée, qui remplace l'ADR-015 :
+  les processeurs de la MADT, files prêtes communes sous le verrou dispatcher global, IPI, TLB shootdown).
   Les timers d'une milliseconde ([`docs/compat/m8-timers.md`](docs/compat/m8-timers.md), ADR-028 proposée) : le
   `winmm` de Wine n'appelle pas le noyau (son timeBeginPeriod fait seulement lire le compteur de performance à
   timeGetTime), et Sleep(1) durait 10 ms. L'horloge interrompt donc toutes les millisecondes dès le démarrage
@@ -755,6 +754,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   NtSetTimerResolution ne change plus la période. Scénario `timer-resolution` (`tests/native/timeres1.c` : Sleep(1)
   et une attente d'une milliseconde en 1,8 ms en moyenne sous TCG, une minuterie multimédia d'une milliseconde) ;
   `smoke` vérifie que le quantum reste de 20 ms (`quantum_self_test`).
+  Le son ([`docs/compat/m8-son.md`](docs/compat/m8-son.md), ADR-030 acceptée) : le `wdmaud.drv` épinglé parle
+  directement aux filtres de *kernel streaming* par sa bibliothèque `mmixer` (ni `wdmaud.sys`, ni `sysaudio`, ni
+  `kmixer`), et le `dsound` de Wine joue par `waveOut`. Le noyau sert à `mmixer` un sous-ensemble de KS ; le premier
+  pas vérifie que le service PlugPlay répond à `setupapi`.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
