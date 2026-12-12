@@ -641,9 +641,11 @@ Deux faits du noyau, à diagnostiquer à part :
   processeur ; les commutations prennent 7 % du processeur.
 
 **Le plancher.** Le scénario `quake-timedemo` attend la démo, puis 300 s (les 227 s de la démo au critère, plus le
-chargement de son niveau) : sans résultat, la sonde dit BELOW et termine le moteur. Il interdit le blocage d'avant
-(« anisotropic filtering locked by driver »). Quand le débit montera, le `timedemo` finira à temps : PASS, avec les
-images par seconde.
+chargement de son niveau) : sans résultat, la sonde dit BELOW et termine le moteur. Elle ne le dit que si la démo
+avance encore : toutes les 2 s, elle lit 16 × 16 pixels de la fenêtre du moteur (GetPixel sur son DC, l'écran où
+chaque image est présentée), et une image qui ne change plus depuis 120 s est une démo arrêtée, FAIL, pas lente. Il
+interdit le blocage d'avant (« anisotropic filtering locked by driver »). Quand le débit montera, le `timedemo`
+finira à temps : PASS, avec les images par seconde.
 
 **Ce qui reste au mainteneur.** Le critère demande 20 images par seconde en 800×600 ; llvmpipe en fait une sur un
 seul processeur, avec les réglages du jeu. Les suites possibles, aucune choisie :
@@ -662,11 +664,12 @@ mode utilisateur (adresse, EIP, thread, coût au TSC) et chaque NtAllocateVirtua
 (adresse, taille, appelant, pile utilisateur), en un relevé toutes les 20 s de la démo. Les adresses sont attribuées
 par la base de chaque DLL, les exports de `ntdll` et les symboles de l'ICD.
 
-**Qui.** Toutes ces fautes sont dans le thread de wined3d : environ 15 000 par seconde (190 000 à 307 000 par
-relevé). Ce ne sont pas des pages qu'un programme découvre, mais la même mémoire rendue puis reprise, sans cesse. En
-20 s, le tas de `ntdll` commite 1,2 Go (17 166 appels) et en décommite autant (17 992 appels, depuis RtlFreeHeap) ; la
-même plage de 88 Kio, en `0x1AB78000`, est recommitée 849 fois. Les 51 MEM_RELEASE de blocs de 2 Mio (les tampons
-d'envoi de llvmpipe, `u_upload_alloc`, assez grands pour que le tas les alloue à part) pèsent peu.
+**Qui.** Toutes ces fautes sont dans le thread de wined3d : environ 13 300 par seconde en moyenne sur les douze
+relevés de la démo, de 9 300 à 15 200 selon le relevé (189 000 à 307 000 fautes en 20 s). Ce ne sont pas des pages
+qu'un programme découvre, mais la même mémoire rendue puis reprise, sans cesse. Dans le relevé le plus chargé, le tas
+de `ntdll` commite 1,2 Go en 20 s (17 166 appels) et en décommite autant (17 992 appels, depuis RtlFreeHeap) ; la
+même plage d'environ 86 Kio, en `0x1AB78000`, est recommitée 849 fois. Les 51 MEM_RELEASE de blocs de 2 Mio (les
+tampons d'envoi de llvmpipe, `u_upload_alloc`, assez grands pour que le tas les alloue à part) pèsent peu.
 
 **Pourquoi.** Deux comportements se rencontrent.
 
@@ -675,16 +678,18 @@ d'envoi de llvmpipe, `u_upload_alloc`, assez grands pour que le tas les alloue �
   mémoire libre du tas atteint `DeCommitTotalFreeThreshold`. RtlCreateHeap ramène `DeCommitFreeBlockThreshold` à une
   page, quoi que donne le PEB (« Ignoring DeCommitFreeBlockThreshold »). Le malloc suivant recommite, et chaque page
   recommitée fait une faute à zéro à sa première écriture.
-- llvmpipe rend et reprend sa mémoire : `lp_scene_end_rasterization` rend tous les blocs de données de la scène
-  (64 Kio, `DATA_BLOCK_SIZE`) sauf le premier, et le module `draw` alloue puis rend les sommets transformés de chaque
-  dessin (`llvm_pipeline_generic`, `draw_pt_fetch_shade_pipeline_llvm.c`). Le `main` de Mesa rend encore les blocs
-  de la scène de la même façon.
+- llvmpipe rend et reprend sa mémoire, d'après les sources de Mesa : `lp_scene_end_rasterization` rend tous les
+  blocs de données de la scène (64 Kio, `DATA_BLOCK_SIZE`) sauf le premier, et le module `draw` alloue puis rend les
+  sommets transformés de chaque dessin (`llvm_pipeline_generic`, `draw_pt_fetch_shade_pipeline_llvm.c`). Le `main`
+  de Mesa rend encore les blocs de la scène de la même façon.
 
-Les fautes viennent de là où llvmpipe écrit dans ces pages : le `memmove` de `ntdll` appelé par
-`try_update_scene_state` (la moitié), le code compilé à la volée (les sommets transformés, la rastérisation),
-l'en-tête des blocs du tas, `lp_scene_new_cmd_block`, `do_triangle_ccw`. La même plage tourne 40 fois par seconde, à
-une ou deux images par seconde : la mémoire est rendue bien plus souvent qu'une fois par image. Si ce sont les sommets
-de chaque dessin ou des scènes vidées en cours d'image n'est pas cherché.
+Les fautes viennent de là où llvmpipe écrit dans ces pages (le relevé le plus chargé). La moitié écrit dans la
+scène : le `memmove` de `ntdll` appelé par `try_update_scene_state`, `lp_scene_new_cmd_block`, `do_triangle_ccw`. Un
+quart vient du code compilé à la volée, un dixième de l'en-tête des blocs du tas. Le code compilé à la volée n'a pas
+de symboles : qu'il écrive les sommets transformés de `draw` plutôt que la scène n'est pas mesuré, seulement supposé
+d'après le code de `draw`. La même plage tourne 40 fois par seconde, à une ou deux images par seconde : la mémoire
+est rendue bien plus souvent qu'une fois par image. Si ce sont les sommets de chaque dessin ou des scènes vidées en
+cours d'image n'est pas cherché.
 
 **Ce que coûte Mm.** Le temps du noyau, au TSC, dans un relevé de 20 s typique :
 
@@ -701,23 +706,25 @@ page (`VadNode::run_at` parcourt les suites de son nœud, plus de mille dans le 
 L'entrée et la sortie de la trappe ne sont pas mesurées.
 
 **La TLB.** `MmPageTables::try_map_page` (`mm::paging`) finit chaque projection par `tlb::flush_all()`. Chaque faute à
-zéro vide donc toute la TLB, 15 000 fois par seconde, et le thread recharge ensuite les traductions de son code et de
-ses données : un coût que les chiffres du dessus ne montrent pas. Une entrée qui passe de non présente à présente n'a
-pas à être invalidée sur x86. Sans ce vidage pour une page qui n'était pas présente (un essai temporaire : `invlpg` si
-elle l'était), le temps d'une image ne change pas de façon mesurable. Dans deux runs où les deux noyaux alternent
-toutes les 10 s d'un même démarrage, une image prend 0,98 fois son temps d'avant (323 et 79 images ; pour le premier,
-de 0,76 à 1,28 à 95 %, la scène changeant d'une tranche à l'autre). Un premier essai, un run de chaque noyau à la
-suite, donnait 1,41 et 2,38 images par seconde : le bruit de l'hôte, que l'alternance écarte. Le vidage n'est pas un
-coût dominant ; un gain de quelques pour cent n'est pas exclu.
+zéro vide donc toute la TLB, 13 000 fois par seconde en moyenne, et le thread recharge ensuite les traductions de son
+code et de ses données : un coût que les chiffres du dessus ne montrent pas. Une entrée qui passe de non présente à
+présente n'a pas à être invalidée sur x86. Sans ce vidage pour une page qui n'était pas présente (un essai temporaire :
+`invlpg` si elle l'était), l'essai ne voit pas d'effet sur le temps d'une image. Dans deux runs où les deux noyaux
+alternent toutes les 10 s d'un même démarrage, une image prend 0,98 fois son temps d'avant dans l'un comme dans
+l'autre : sur 323 images, de 0,76 à 1,28 à 95 % ; sur 79, de 0,80 à 1,20 (un bootstrap sur les tranches de 10 s, la
+scène changeant d'une tranche à l'autre). Un premier essai, un run de chaque noyau à la suite, donnait 1,41 et 2,38
+images par seconde : le bruit de l'hôte, que l'alternance écarte. L'essai exclut qu'ôter le vidage fasse gagner plus
+d'un quart environ ; un gain moindre lui échappe.
 
 **Les pistes**, au mainteneur, aucune faite :
 
 1. Mm : trouver l'état d'une page sans parcourir les suites du nœud (1,4 µs d'une faute de 3,2), un décommit moins
-   cher (21 µs), pas de vidage de la TLB pour une page qui n'était pas présente. Le gain est borné par les 7,5 %.
+   cher (21 µs), pas de vidage de la TLB pour une page qui n'était pas présente. Les deux premiers gagnent au plus
+   les 7,5 % ; le troisième, ce que l'essai de la TLB n'exclut pas (moins d'un quart).
 2. Le tas : c'est celui de ReactOS épinglé, on ne le change pas.
 3. L'ICD : garder d'une scène à l'autre les blocs de données de llvmpipe (un correctif de plus dans `icd::PATCHES`)
-   ôterait une part des fautes, pas celles des sommets de chaque dessin. Ce serait un contournement d'un comportement
-   du tas, à documenter comme tel.
+   ôterait une part des fautes, au plus la moitié qui écrit dans la scène ; pas celles des sommets de chaque dessin,
+   s'ils en font. Ce serait un contournement d'un comportement du tas, à documenter comme tel.
 
 ## Vu en chemin
 
@@ -739,8 +746,10 @@ coût dominant ; un gain de quelques pour cent n'est pas exclu.
   (`info registers` : RIP, CR3, et la base de FS pour le thread) en tiennent lieu.
 - **Une mesure ne survit pas au sommeil de l'hôte.** Un hôte portable débranché s'endort (Modern Standby) même
   quand un run tourne ; au réveil, le temps du système invité saute de la durée du sommeil (il suit le TSC,
-  ADR-026), et les limites de la sonde de Quake, comptées par GetTickCount, tombent toutes. Deux runs de la mesure
-  ci-dessus l'ont subi.
+  ADR-026), et les limites de la sonde de Quake, comptées par GetTickCount, tombent toutes. Deux runs l'ont subi
+  le 2026-12-11, dont celui de l'anisotropie à 1 du tableau du débit : son temps a sauté à +330 s, 49 s après la
+  dernière image comptée (+282 s). Le run de l'anisotropie à 2 n'a pas de saut (5,6 s au plus entre deux images, au
+  chargement du niveau). Les débits du tableau n'en sont donc pas faussés.
 - **Le compte de ticks retardait** quand le système calcule, selon l'hôte. Pendant les mesures de `d3d9-fps`, dans
   la plupart des runs sous TCG, GetTickCount avançait de 64 à 65 % de ce qu'avance le compteur de performance (2 730 ms
   contre 4 191, 5 280 contre 8 173) ; dans un autre, les deux étaient d'accord à 1 % près (4 030 contre 4 073). Avec
@@ -821,17 +830,18 @@ absente, versions différentes, échappement promis sans réponse). Retirer Wind
 llvmpipe comme renderer, chaque appel de la sonde à 0 jusqu'à la trame présentée, et interdit « Could not load
 the ICD DLL », un refus de version et un STOP ; puis quatre pixels de la capture (`screen`).
 
-`quake-timedemo` (`requires = icd, game`) est un plancher au blocage de la version Direct3D 8 du jeu de référence
-qui suit Mesa 21.3.9 (le débit) : il attend APPDATA donné, la console de Mark V (sa version, son tas), la fenêtre de
+`quake-timedemo` (`requires = icd, game`) est un plancher au blocage de la version Direct3D 8 du jeu de référence qui
+suit Mesa 21.3.9 (le débit) : il attend APPDATA donné, la console de Mark V (sa version, son tas), la fenêtre de
 800×600, wined3d sur llvmpipe, la carte que wined3d en tire (« NVIDIA GeForce GTX 470 »), « Input initialized »,
-« Playing demo from demo1.dem. », puis, 300 s plus tard, sans résultat, « [quake] BELOW » ; il interdit
-l'anisotropie « locked by driver » (le blocage de Mesa 20.3.5), « [quake] BLOCKED » (le moteur mort d'une exception
-ou arrêté par une erreur), « [quake] FAIL » (le lanceur qui échoue, le moteur qui finit sans `timedemo`, la limite
-de 1 500 s) et un STOP. Les 300 s viennent du critère : les 4 533 images de la démo en prennent 227 à 20 images par
-seconde, le chargement de son niveau le reste. Quand le débit montera, le `timedemo` finira avant : on le montera
-alors à « [quake] PASS » et au débit, puis au plancher de 20 images par seconde. Jusqu'au 2026-12-11, il finissait
-sur le débordement de pile de Mesa 20.3.5 (c00000fd, « [quake] BLOCKED ») ; jusqu'à la décision du 2026-12-10, il
-lançait la version Direct3D 9, au plancher de son blocage au compilateur HLSL.
+« Playing demo from demo1.dem. », puis, 300 s plus tard, sans résultat, « [quake] BELOW » et l'image de la démo qui
+change encore (« [quake] the demo moves ») ; il interdit l'anisotropie « locked by driver » (le blocage de Mesa 20.3.5),
+« [quake] BLOCKED » (le moteur mort d'une exception ou arrêté par une erreur), « [quake] FAIL » (le lanceur qui échoue,
+le moteur qui finit sans `timedemo`, une image qui ne change plus pendant 120 s, la limite de 1 500 s) et un STOP. Les
+300 s viennent du critère : les 4 533 images de la démo en prennent 227 à 20 images par seconde, le chargement de son
+niveau le reste. Quand le débit montera, le `timedemo` finira avant : on le montera alors à « [quake] PASS » et au
+débit, puis au plancher de 20 images par seconde. Jusqu'au 2026-12-11, il finissait sur le débordement de pile de Mesa
+20.3.5 (c00000fd, « [quake] BLOCKED ») ; jusqu'à la décision du 2026-12-10, il lançait la version Direct3D 9, au
+plancher de son blocage au compilateur HLSL.
 
 `d3d9-fps` (`requires = icd`) lance `D3D2.EXE` : il attend la zone cliente de 800×600 en (4, 24), la fin de chacune
 des quatre mesures et la réussite, interdit « [fps] FAIL » et un STOP, puis vérifie quatre cases du damier de la

@@ -1,5 +1,41 @@
 # Notes de passation
 
+- **La revue de la PR 245 : ce que montrent les relevés des fautes à zéro** (`claude/m8-quake-review-240`, M8, des
+  docs seules ;
+  [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-245--les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).
+  - **Avant.** La PR 245 a été fusionnée avant l'évaluation des trois remarques de Vortex. Les docs donnaient
+    environ 15 000 fautes à zéro par seconde, le haut des relevés ; elles prêtaient aux sommets de `draw` des fautes du
+    code compilé à la volée, qui n'a pas de symboles ; elles disaient que l'essai de la TLB ne voyait rien, sans dire
+    ce qu'il pouvait voir.
+  - **Ce qui change.** `compat/m8-direct3d.md` et l'entrée de la PR 245, plus bas.
+    - 13 300 fautes par seconde en moyenne sur les douze relevés de la démo, de 9 300 à 15 200 selon le relevé.
+    - La part des sommets est supposée, pas mesurée ; la moitié des fautes écrit dans la scène.
+    - Chaque run de l'essai de la TLB a son intervalle (de 0,76 à 1,28, et de 0,80 à 1,20) : l'essai exclut un
+      gain de plus d'un quart environ, pas un gain moindre. La plage recommitée fait 86 Kio, pas 88.
+    - Les remarques évaluées dans `revues/mergestorm-vortex.md`.
+  - **Vérifié** : les chiffres recalculés à partir des journaux série des runs du diagnostic (des fichiers de la
+    session, jamais commités) ; `cargo xtask lint`.
+
+- **La revue de la PR 240 : le plancher de Quake demande une démo qui avance** (`claude/m8-quake-review-240`, M8,
+  après la fusion de la PR 240 ;
+  [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-240--quake-sous-mesa-2139-une-image-par-seconde)).
+  - **Avant.** La sonde de `quake-timedemo` disait BELOW 300 s après « Playing demo », sans preuve que la démo
+    avançait : un moteur figé faisait passer le scénario (Codex, P2). La phrase sur le sommeil de l'hôte laissait
+    croire faussés les débits du tableau (Vortex).
+  - **Ce qui change.**
+    - La sonde (`tests/native/quake1.c`) lit 16 × 16 pixels de la fenêtre du moteur toutes les 2 s une fois la démo
+      commencée (GetPixel sur le DC de la fenêtre). Une image qui ne change pas pendant 120 s donne FAIL (« the demo
+      stopped moving ») ; BELOW dit combien de fois elle a changé (« the demo moves: … »), ce que le scénario attend.
+    - `compat/m8-direct3d.md` : le plancher le dit ; la phrase sur le sommeil dit quel run l'a subi, et que les
+      débits du tableau n'en sont pas faussés (le saut vient 49 s après la dernière image comptée).
+    - Les trois remarques évaluées dans `revues/mergestorm-vortex.md` (une seule table de bilan, un seul total).
+  - **Vérifié** (WHPX, un hôte chargé par d'autres QEMU).
+    - `quake-timedemo` passe en 920 s : l'image change 105 fois pendant les 300 s de la démo.
+    - Un run où la sonde suspend le fil principal du moteur une fois la démo en mouvement (un essai temporaire,
+      jamais commité) finit en FAIL, l'image figée depuis 120 s. Avec 60 s, un run a échoué pendant le chargement
+      du niveau, plus d'une minute sur cet hôte : d'où 120 s.
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+
 - **Les fautes de pages à zéro du thread de wined3d, diagnostiquées** (`claude/m8-wined3d-faults`, M8, des docs
   seules, au-dessus de la PR 238 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).
@@ -9,13 +45,16 @@
     - Le tas de `ntdll` (ReactOS 0.4.16) décommite tout bloc libre d'une page ou plus : RtlFreeHeap décommite si le
       bloc atteint `DeCommitFreeBlockThreshold` **ou** si le total libre atteint `DeCommitTotalFreeThreshold`, et
       RtlCreateHeap ramène le premier seuil à une page. llvmpipe rend et reprend les blocs de données de ses scènes
-      (64 Kio) et les sommets transformés de chaque dessin. D'où environ 15 000 fautes à zéro par seconde, 1,2 Go
-      commités et autant décommités en 20 s, la même plage recommitée 849 fois.
+      (64 Kio), où écrit la moitié des fautes, et sans doute les sommets transformés de chaque dessin (supposé : le
+      code compilé à la volée, un quart des fautes, n'a pas de symboles). D'où environ 13 300 fautes à zéro par
+      seconde en moyenne (9 300 à 15 200 selon le relevé), 1,2 Go commités et autant décommités en 20 s, la même
+      plage recommitée 849 fois.
     - Ce que coûte Mm : une faute 3,2 à 4,7 µs (dont 1,4 µs à parcourir les suites du nœud de la VAD), un commit
       11 µs, un décommit 21 µs ; environ 7,5 % du temps, à l'anisotropie 2.
     - `try_map_page` vide toute la TLB à chaque projection. Sans ce vidage pour une page non présente (un essai
-      temporaire), le temps d'une image ne change pas de façon mesurable : 0,98 dans deux runs où les deux noyaux
-      alternent toutes les 10 s d'un même démarrage (pour le premier, de 0,76 à 1,28 à 95 %).
+      temporaire), l'essai ne voit pas d'effet : 0,98 dans chacun de deux runs où les deux noyaux alternent toutes les
+      10 s d'un même démarrage (de 0,76 à 1,28 à 95 % sur 323 images, de 0,80 à 1,20 sur 79). Il exclut un gain de
+      plus d'un quart environ, pas un gain moindre.
     - Avec l'horloge d'une milliseconde (la PR 239), Quake fait de 0,5 à 2,4 images par seconde selon la charge de
       l'hôte (six runs) : la mesure d'une image par seconde tient.
   - **Vérifié** : des docs seules ; `cargo xtask lint` et `cargo test --release --workspace` sur la fusion de `main`

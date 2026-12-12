@@ -7,6 +7,9 @@
 # demo, or what stops the engine before it (its error dialog, or the
 # exception it dies of), or BELOW when the result has not come 300 s after
 # the demo started: its 4533 frames take 227 s at the criterion's 20 fps.
+# BELOW only while the demo moves: the launcher samples the engine's image
+# every 2 s, and one that has not changed for 120 s is a demo that stopped
+# (FAIL), not a slow one.
 #
 # A floor, the blocker that follows the anisotropic filtering of llvmpipe
 # (Mesa 21.3.9, ADR-027): the engine starts, makes its 800x600 window and a
@@ -38,6 +41,7 @@ expect = log: GL_VENDOR: NVIDIA GeForce GTX 470
 expect = log: Input initialized
 expect = log: Playing demo from demo1.dem.
 expect = s after the demo started (its 4533 frames take 227 s at 20 fps)
+expect = [quake] the demo moves: its image changed
 expect = [quake] BELOW
 expect = [quake] the launcher ends
 forbid = anisotropic filtering locked by driver
