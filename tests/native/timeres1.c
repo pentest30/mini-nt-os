@@ -11,7 +11,8 @@
  * It measures, by the performance counter:
  * 1. NtQueryTimerResolution: the coarsest, the finest and the current
  *    resolution; the current must be 1 ms at most, NtSetTimerResolution of
- *    1 ms must give it back;
+ *    1 ms must give it back, and withdrawing the request must succeed once,
+ *    then give STATUS_TIMER_RESOLUTION_NOT_SET;
  * 2. timeBeginPeriod(1), which must succeed;
  * 3. Sleep(1), ROUNDS times: the mean must stay under MEAN_LIMIT_US;
  * 4. a wait of 1 ms on an event never set, ROUNDS times: the same;
@@ -63,6 +64,7 @@ typedef union {
 #define TIMERR_NOERROR 0
 #define WAIT_TIMEOUT 0x102
 #define STATUS_SUCCESS 0
+#define STATUS_TIMER_RESOLUTION_NOT_SET ((NTSTATUS)0xC0000245)
 
 __declspec(dllimport) unsigned long __cdecl DbgPrint(const char *format, ...);
 __declspec(dllimport) NTSTATUS __stdcall NtQueryTimerResolution(ULONG *coarsest, ULONG *finest, ULONG *current);
@@ -200,7 +202,7 @@ DWORD __stdcall GuiStartup(void)
 {
     LARGE_INTEGER counter_frequency;
     ULONG coarsest = 0, finest = 0, current = 0, actual = 0;
-    NTSTATUS status;
+    NTSTATUS status, unset_again;
     UINT timer;
 
     QueryPerformanceFrequency(&counter_frequency);
@@ -216,10 +218,15 @@ DWORD __stdcall GuiStartup(void)
     if (status != STATUS_SUCCESS || coarsest < finest || current > 10000)
         finish("FAIL NtQueryTimerResolution does not give a current resolution of 1 ms");
     status = NtSetTimerResolution(10000, 1, &actual);
-    NtSetTimerResolution(0, 0, &current);
     DbgPrint(TAG "NtSetTimerResolution(1 ms): status %lx, actual %lu\n", (ULONG)status, actual);
     if (status != STATUS_SUCCESS || actual > 10000)
         finish("FAIL NtSetTimerResolution(1 ms) does not give 1 ms");
+    /* The process's request withdrawn: once, then there is none. */
+    status = NtSetTimerResolution(0, 0, &actual);
+    unset_again = NtSetTimerResolution(0, 0, &actual);
+    DbgPrint(TAG "NtSetTimerResolution withdrawn: status %lx, then %lx\n", (ULONG)status, (ULONG)unset_again);
+    if (status != STATUS_SUCCESS || unset_again != STATUS_TIMER_RESOLUTION_NOT_SET)
+        finish("FAIL NtSetTimerResolution does not withdraw the process's request once");
 
     /* 2. What a game does first. */
     if (timeBeginPeriod(1) != TIMERR_NOERROR)

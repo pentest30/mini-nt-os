@@ -26,7 +26,8 @@ d'une attente ne dépend donc que de l'horloge du noyau.
 `tests/native/timeres1.c` (MinGW, vrais `kernel32` et `winmm`, liés par `tests/native/winmm.def`) remplace
 `winlogon.exe` (scénario `timer-resolution`, AMD et Intel). Il mesure par le compteur de performance :
 1. NtQueryTimerResolution, qui doit rendre une résolution courante d'une milliseconde au plus, puis
-   NtSetTimerResolution d'une milliseconde, qui doit la rendre ;
+   NtSetTimerResolution d'une milliseconde, qui doit la rendre ; le retrait de la demande du processus réussit une
+   fois, puis rend `STATUS_TIMER_RESOLUTION_NOT_SET` ;
 2. timeBeginPeriod(1), qui doit réussir ;
 3. Sleep(1), 200 fois : la moyenne doit rester sous 3 ms ;
 4. une attente d'une milliseconde sur un événement jamais signalé, 200 fois : de même ;
@@ -70,8 +71,13 @@ Chacune est faite à la main, puis retirée ; aucune n'est commitée.
 - **La même, avec Sleep(1) et l'attente non fatals** : 1 000 rappels et 95 écarts de plus de 5 ms, « FAIL the
   multimedia timer of 1 ms does not run every millisecond ».
 - **Le quantum compté par interruption** (`ke::clock::ki_clock_interrupt` impute un tick à chaque interruption) :
-  `smoke` échoue, avec 62 commutations en 200 ms entre deux threads de calcul de même priorité
-  (`quantum_self_test`). Le quantum durait 2 ms. Sans la mutation, il y en a 10, sur AMD et Intel.
+  `smoke` échoue, avec 62 commutations en 200 ms entre deux threads de calcul de même priorité (`quantum_self_test`),
+  une toutes les 3,2 ms. Le quantum valait deux interruptions, 2 ms si elles arrivaient à l'heure ; sous TCG, elles
+  arrivent en retard ou fusionnées (les pas de GetTickCount plus haut), ce qui l'allonge sans doute. Sans la mutation,
+  il y en a 10, sur AMD et Intel.
+- **Le retrait de NtSetTimerResolution qui laisse la demande posée**, puis **la pose qui n'est pas retenue**
+  (`sys::time`) : les deux retraits rendent 0 et 0, puis `c0000245` et `c0000245`, et la sonde échoue sur
+  « NtSetTimerResolution does not withdraw the process's request once », sur AMD et Intel.
 
 ## Les auto-tests qui attendent des périodes
 
@@ -90,10 +96,13 @@ GetTickCount avançait par pas de 10 ms et il fallait un retard de 10 à 20 ms p
 peu plus de 10 suffit. Le scénario a échoué une fois sur Intel, sur un hôte chargé par trois sessions
 (2026-12-11) ; huit runs ensuite passent, quatre sur `main` et quatre avec l'horloge à 1 ms.
 
-Le test veut donc le troisième WM_TIMER 290 ms au moins après SetTimer : 300 ms au plus tôt quels que soient
-les retards, moins un pas de GetTickCount. Il écrit aussi les trois instants. Au premier run qui suit, sur Intel,
-ils sont de 118, 205 et 305 ms : les deux premiers à 87 ms, ce que l'ancien contrôle refusait. Une minuterie qui
-repart avec la moitié de son délai (mutation dans `Timers::expire`) le fait échouer : 113, 155 et 205 ms.
+Le test veut donc le troisième WM_TIMER 290 ms au moins après SetTimer. Il vient 300 ms au plus tôt quels que soient
+les retards, et GetTickCount le voit ainsi, quel que soit son pas : la sonde la lit avant SetTimer, et win32k compte
+ses échéances du temps d'interruption (`win32k::timer`), dont GetTickCount est la part en millisecondes, écrite à la
+même interruption (`hal::timer::write_times`). Les 290 ms ne gardent qu'une marge. Il écrit aussi les trois instants.
+Au premier run qui suit, sur Intel, ils sont de 118, 205 et 305 ms : les deux premiers à 87 ms, ce que l'ancien
+contrôle refusait. Une minuterie qui repart avec la moitié de son délai (mutation dans `Timers::expire`) le fait
+échouer : 113, 155 et 205 ms.
 
 ## Ce que coûte une interruption par milliseconde
 

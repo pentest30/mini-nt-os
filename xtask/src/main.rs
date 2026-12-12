@@ -4,15 +4,16 @@
 //! ```text
 //! cargo xtask build [--features F]
 //! cargo xtask lint
-//! cargo xtask run   [--cpu CPU] [--features F] [--memory MB] [--gdb] [--headless]
+//! cargo xtask run   [--cpu CPU] [--smp N] [--features F] [--memory MB] [--gdb] [--headless]
 //!                   [--add HOST_PATH:FAT_NAME]... [--data-dir DIR]
-//! cargo xtask test  [--host] [--boot] [--scenario NAME]... [--cpu CPU] [--timeout S]
+//! cargo xtask test  [--host] [--boot] [--scenario NAME]... [--cpu CPU] [--smp N] [--timeout S]
 //! cargo xtask syscall-gen
 //! cargo xtask fetch-userland [--archive FILE] [--force]
 //! ```
 //!
 //! CPU is `default` (QEMU's CPU, AMD vendor: `int 2Eh`), `intel` (SYSENTER,
-//! ADR-004) or any QEMU `-cpu` model. Boot scenarios live in
+//! ADR-004) or any QEMU `-cpu` model; N is the number of processors
+//! (QEMU's `-smp`, ADR-029), one by default. Boot scenarios live in
 //! `tests/boot/<scenario>/scenario.txt`.
 //!
 //! The firmware and the emulator are found automatically, or given with
@@ -81,6 +82,7 @@ commands:
   run     build, then boot in QEMU with the serial port on stdio
           --image FILE        boot an existing image without rebuilding
           --cpu CPU           default | intel | QEMU -cpu model
+          --smp N             processors (QEMU -smp, 1 to 32; default 1)
           --features F        ntoskrnl features
           --memory MB         guest memory (default 256)
           --gdb               wait for gdb on :1234 (QEMU -s -S)
@@ -94,6 +96,8 @@ commands:
           --boot              boot scenarios (alone, unless --host)
           --scenario NAME     only this scenario (repeatable)
           --cpu CPU           only this CPU
+          --smp N             processors of the scenarios without `smp =`
+                              (QEMU -smp, 1 to 32; default 1)
           --timeout S         override the scenarios' timeout
   syscall-gen
           regenerate abi/src/services.rs from the pinned ReactOS service
@@ -302,6 +306,7 @@ fn image_apps(apps: &[(&apps::App, PathBuf)]) -> Vec<(PathBuf, String)> {
 fn run(ws: &Workspace, mut args: Args) -> Result<()> {
     let image = args.value("--image")?.map(PathBuf::from);
     let cpu = args.value("--cpu")?.map(|c| Cpu::parse(&c)).unwrap_or(Cpu::Default);
+    let processors = args.value("--smp")?.map(|n| qemu::parse_smp(&n)).transpose()?.unwrap_or(1);
     let features = args.value("--features")?;
     let memory_mb = args.value("--memory")?.map(|m| parse_number(&m, "--memory")).transpose()?;
     let gdb = args.flag("--gdb");
@@ -325,6 +330,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
             esp: PathBuf::new(),
             cpu,
             memory_mb: memory_mb.unwrap_or(qemu::DEFAULT_MEMORY_MB),
+            processors,
             data_dir: None,
             system_disk: None,
             boot_disk: Some(image),
@@ -348,6 +354,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
         esp,
         cpu,
         memory_mb: memory_mb.unwrap_or(qemu::DEFAULT_MEMORY_MB),
+        processors,
         data_dir,
         system_disk: None,
         boot_disk: None,
@@ -387,6 +394,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
     };
     let names = args.values("--scenario")?;
     let cpu = args.value("--cpu")?.map(|c| Cpu::parse(&c));
+    let smp = args.value("--smp")?.map(|n| qemu::parse_smp(&n)).transpose()?;
     let timeout = args
         .value("--timeout")?
         .map(|t| parse_number(&t, "--timeout").map(|s| Duration::from_secs(s.into())))
@@ -507,9 +515,14 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
             None => sc.cpus.clone(),
         };
         let artifacts = build(ws, Some(&sc.features.join(",")))?;
+        // The scenario's `smp` first, else `--smp`, else one processor.
+        let processors = sc.smp.or(smp).unwrap_or(1);
         for cpu in cpus {
             runs += 1;
-            let label = format!("{} ({})", sc.name, cpu.name());
+            let label = match processors {
+                1 => format!("{} ({})", sc.name, cpu.name()),
+                n => format!("{} ({}, {n} CPUs)", sc.name, cpu.name()),
+            };
             println!("xtask: boot {label}");
             let run_dir = ws.target.join("xtask").join("boot").join(format!("{}-{}", sc.name, cpu.name()));
             let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &extra_files)?;
@@ -573,6 +586,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     esp: esp.clone(),
                     cpu: cpu.clone(),
                     memory_mb: sc.memory_mb.unwrap_or(qemu::DEFAULT_MEMORY_MB),
+                    processors,
                     data_dir: None,
                     boot_disk: attached_disk.clone(),
                     system_disk: None,
@@ -587,6 +601,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 // La clé `memory` du scénario d'abord, sinon ce que demande
                 // son application du banc, sinon celle de QEMU.
                 memory_mb: sc.memory_mb.or(app.map(|app| app.memory_mb)).unwrap_or(qemu::DEFAULT_MEMORY_MB),
+                processors,
                 data_dir: None,
                 boot_disk: match &boot_image {
                     Some(image) => Some(image.clone()),
