@@ -155,8 +155,8 @@ du 2026-11-25 sont des erreurs de compilation). Ici, six runs à 1 ms passent, e
 Le pilote borne chaque attente du disque à dix millions de lectures de l'état (`hal::ata::SPINS`). Mesuré ici sous
 TCG, par une trace temporaire : un million de lectures prend de 117 à 119 ms à 1 ms, de 90 à 123 ms à 10 ms, et
 l'attente la plus longue de `persistence` (le vidage, sans doute) en fait de 72 000 à 139 000, aux deux périodes.
-L'horloge à 1 ms ne raccourcit donc pas cette borne, qui laisse ici 75 fois la plus longue attente. Mais Io jette
-l'erreur du disque (`io::disk` : `map_err(|_| FatError::Io)`) : le journal ne dit ni la commande ni s'il s'agit
+L'horloge à 1 ms ne raccourcit donc pas cette borne, qui laisse ici au moins 72 fois la plus longue attente. Mais Io
+jette l'erreur du disque (`io::disk` : `map_err(|_| FatError::Io)`) : le journal ne dit ni la commande ni s'il s'agit
 d'un délai dépassé ou d'une erreur signalée par le disque. Le diagnostic reste à faire (passation) ; garder l'erreur
 d'ATA dans le journal en est le premier pas.
 
