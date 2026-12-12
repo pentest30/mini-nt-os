@@ -188,6 +188,16 @@ pub(crate) fn service() {
     PENDING.fetch_and(!(1 << pcr::current().number()), Ordering::Release);
 }
 
+/// Invalidates the entry of `page` in this processor's TLB alone: a page
+/// fault on a translation that the page tables already allow (one this TLB
+/// kept from before a change that needed no shootdown).
+///
+/// # IRQL
+/// Any level.
+pub fn flush_local_page(page: u64) {
+    flush_local(Scope::Page(page));
+}
+
 /// Invalidates `scope` in this processor's TLB.
 fn flush_local(scope: Scope) {
     #[cfg(target_os = "none")]

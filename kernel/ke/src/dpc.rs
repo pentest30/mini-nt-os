@@ -7,11 +7,15 @@
 //! DISPATCH ([`ki_dispatch_interrupt`]) dès que l'IRQL passe sous DISPATCH_LEVEL :
 //! chaque routine s'exécute à DISPATCH_LEVEL, interruptions actives.
 //!
-//! Chaque processeur a la sienne, dans son KPRCB (`ke::prcb`, ADR-015).
+//! Chaque processeur a la sienne, dans son KPRCB (`ke::prcb`, ADR-015). Un
+//! DPC va dans la file du processeur qui l'insère, et retient laquelle
+//! (`DpcData` de ReactOS) : un autre processeur qui le retire prend le verrou
+//! de cette file.
 
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::ptr;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use hal::sync::IrqLock;
 
@@ -24,6 +28,9 @@ pub struct KDpc {
     context: *mut c_void,
     /// Chaînage et arguments, touchés seulement sous le verrou de la file.
     link: UnsafeCell<DpcLink>,
+    /// Le numéro plus un du processeur dont la file le tient, 0 hors file ;
+    /// changé sous le verrou de cette file.
+    queue: AtomicU32,
 }
 
 struct DpcLink {
@@ -54,6 +61,7 @@ impl KDpc {
                 arg1: ptr::null_mut(),
                 arg2: ptr::null_mut(),
             }),
+            queue: AtomicU32::new(0),
         }
     }
 }
@@ -154,10 +162,10 @@ fn dpc_queue() -> &'static IrqLock<DpcQueue> {
     &crate::prcb::current().dpc_queue
 }
 
-/// KeInsertQueueDpc : la routine s'exécutera à DISPATCH_LEVEL, dès que l'IRQL
-/// passera sous DISPATCH_LEVEL (aussitôt si l'appelant y est déjà). `false` si
-/// le DPC est déjà dans la file : il ne s'exécutera qu'une fois, avec ses
-/// premiers arguments.
+/// KeInsertQueueDpc : la routine s'exécutera à DISPATCH_LEVEL sur le processeur
+/// qui l'insère, dès que son IRQL passera sous DISPATCH_LEVEL (aussitôt si
+/// l'appelant y est déjà). `false` si le DPC est déjà dans une file : il ne
+/// s'exécutera qu'une fois, avec ses premiers arguments.
 ///
 /// # Safety
 /// `dpc` est valide et garde son adresse jusqu'à l'exécution de sa routine ou
@@ -166,15 +174,32 @@ fn dpc_queue() -> &'static IrqLock<DpcQueue> {
 /// # IRQL
 /// Tout niveau, ISR comprise.
 pub unsafe fn ke_insert_queue_dpc(dpc: *const KDpc, arg1: *mut c_void, arg2: *mut c_void) -> bool {
-    // SAFETY: garanti par l'appelant ; une seule file existe.
-    let inserted = dpc_queue().with(|q| unsafe { q.insert(dpc, arg1, arg2) });
-    if inserted {
-        hal::irql::request_dispatch();
+    // Interrupts masked: the queue is this processor's, the thread stays on it.
+    let inserted = without_interrupts(|| {
+        let number = hal::pcr::current_number();
+        dpc_queue().with(|q| {
+            // SAFETY: `dpc` est valide (appelant) ; son numéro de file ne
+            // change que sous le verrou de la file qu'il désigne.
+            unsafe {
+                if (*dpc).queue.compare_exchange(0, number + 1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                    return None;
+                }
+                let inserted = q.insert(dpc, arg1, arg2);
+                debug_assert!(inserted, "a DPC out of every queue is in this one");
+            }
+            Some(number)
+        })
+    });
+    match inserted {
+        Some(number) => {
+            hal::ipi::request_dispatch_on(number);
+            true
+        }
+        None => false,
     }
-    inserted
 }
 
-/// KeRemoveQueueDpc : `true` si le DPC était dans la file, et sa routine ne
+/// KeRemoveQueueDpc : `true` si le DPC était dans une file, et sa routine ne
 /// s'exécutera pas.
 ///
 /// # Safety
@@ -183,8 +208,46 @@ pub unsafe fn ke_insert_queue_dpc(dpc: *const KDpc, arg1: *mut c_void, arg2: *mu
 /// # IRQL
 /// Tout niveau, ISR comprise.
 pub unsafe fn ke_remove_queue_dpc(dpc: *const KDpc) -> bool {
-    // SAFETY: garanti par l'appelant ; une seule file existe.
-    dpc_queue().with(|q| unsafe { q.remove(dpc) })
+    // SAFETY: garanti par l'appelant.
+    let queue = unsafe { (*dpc).queue.load(Ordering::Acquire) };
+    if queue == 0 {
+        return false;
+    }
+    crate::prcb::of(queue as usize - 1).dpc_queue.with(|q| {
+        // SAFETY: garanti par l'appelant ; sous le verrou de la file qu'il
+        // désignait, le DPC y est s'il la désigne encore.
+        unsafe {
+            if (*dpc).queue.load(Ordering::Acquire) != queue {
+                return false;
+            }
+            (*dpc).queue.store(0, Ordering::Release);
+            q.remove(dpc)
+        }
+    })
+}
+
+/// Sort le premier DPC de la file du processeur courant, qui n'est plus dans
+/// aucune.
+fn next_dpc() -> Option<(*const KDpc, *mut c_void, *mut c_void)> {
+    dpc_queue().with(|q| {
+        let next = q.pop();
+        if let Some((dpc, _, _)) = next {
+            // SAFETY: un DPC de la file est valide (contrat de
+            // `ke_insert_queue_dpc`) ; il la quitte sous son verrou.
+            unsafe { (*dpc).queue.store(0, Ordering::Release) };
+        }
+        next
+    })
+}
+
+/// `f`, interruptions masquées, puis rétablies comme elles étaient. Sur
+/// l'hôte (tests), `f` tel quel.
+fn without_interrupts<R>(f: impl FnOnce() -> R) -> R {
+    if cfg!(target_os = "none") {
+        x86_64::instructions::interrupts::without_interrupts(f)
+    } else {
+        f()
+    }
 }
 
 /// L'interruption DISPATCH, crochet de `hal::irql` : vide la file de DPC, puis
@@ -202,7 +265,7 @@ pub fn ki_dispatch_interrupt() {
 /// Exécute les DPC de la file jusqu'à la vider, y compris ceux insérés pendant
 /// ce temps.
 pub(crate) fn ki_retire_dpc_list() {
-    while let Some((dpc, arg1, arg2)) = dpc_queue().with(DpcQueue::pop) {
+    while let Some((dpc, arg1, arg2)) = next_dpc() {
         // SAFETY: un DPC reste valide jusqu'à l'exécution de sa routine (contrat
         // de `ke_insert_queue_dpc`).
         let (routine, context) = unsafe { ((*dpc).routine, (*dpc).context) };

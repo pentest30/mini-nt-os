@@ -13,7 +13,7 @@
 //! dans les tables de pages, pour que l'écran ne fasse pas lui-même de faute.
 
 use core::fmt::{self, Write};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 pub use abi::bugcheck::BugCheckCode;
 
@@ -36,8 +36,10 @@ const MAX_LINES: usize = 16;
 /// toute adresse de retour noyau est au-dessus.
 const KERNEL_TEXT_MIN: u64 = 0xFFFF_FFFF_8000_0000;
 
-/// L'écran est en cours : une faute pendant son affichage ne le relance pas.
-static STOPPING: AtomicBool = AtomicBool::new(false);
+/// L'écran est en cours, affiché par le processeur dont c'est le numéro plus
+/// un (0 : aucun) : une faute pendant son affichage ne le relance pas, et un
+/// autre processeur qui s'arrête en même temps se tait.
+static STOPPING: AtomicU32 = AtomicU32::new(0);
 
 /// Affiche l'écran STOP et arrête ce processeur pour de bon.
 ///
@@ -54,10 +56,20 @@ pub fn stop(
     start: StackStart,
 ) -> ! {
     x86_64::instructions::interrupts::disable();
-    if STOPPING.swap(true, Ordering::AcqRel) {
-        out("\n*** STOP while printing the STOP screen\nSystem halted.\n");
-        halt();
+    // Before the KPCR, GS reaches nothing: the boot processor alone runs.
+    let me = if crate::pcr::active_count() > 1 { crate::pcr::current_number() + 1 } else { 1 };
+    match STOPPING.compare_exchange(0, me, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => {}
+        Err(owner) if owner == me => {
+            out("\n*** STOP while printing the STOP screen\nSystem halted.\n");
+            halt();
+        }
+        // Another processor prints its screen, and freezes this one.
+        Err(_) => halt(),
     }
+    // The others stop: nothing changes under the screen, and the serial
+    // port is this processor's.
+    crate::ipi::freeze_others();
     let here = frame_pointer();
 
     out("\n*** STOP: 0x");

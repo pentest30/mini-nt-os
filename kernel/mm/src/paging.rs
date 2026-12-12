@@ -28,6 +28,16 @@ use abi::ntstatus::{NtStatus, STATUS_NO_MEMORY};
 use crate::buddy::Pfn;
 use crate::pfn::PageUsage;
 
+/// The first address of the kernel half, shared by every address space.
+const KERNEL_HALF_START: u64 = 0xFFFF_8000_0000_0000;
+
+/// Held while [`MmPageTables::try_map_page`] maps a page of the kernel half:
+/// two processors mapping pages under one missing page table (two kernel
+/// stacks of neighbouring slots, `kstack`) would each create it, and the
+/// second would drop the first's mapping (ADR-029). Interrupts masked; the
+/// PFN database's lock is taken inside it, never the other way round.
+static KERNEL_TABLES: hal::sync::IrqLock<()> = hal::sync::IrqLock::new(());
+
 // ── Frame allocator ───────────────────────────────────────────────────────────
 
 /// Frame allocator for the page tables that `map_page` creates: one page of
@@ -285,6 +295,26 @@ impl MmPageTables {
     /// # IRQL
     /// <= DISPATCH_LEVEL, never with the PFN database's lock held.
     pub unsafe fn try_map_page(
+        &mut self,
+        virt: VirtAddr,
+        phys: PhysAddr,
+        flags: PageTableFlags,
+    ) -> Result<(), NtStatus> {
+        if virt.as_u64() >= KERNEL_HALF_START {
+            // SAFETY: forwarded; under the lock of the kernel half's tables.
+            KERNEL_TABLES.with(|_| unsafe { self.map_page_unlocked(virt, phys, flags) })
+        } else {
+            // SAFETY: forwarded; the lower half's tables are their address
+            // space's, under its lock.
+            unsafe { self.map_page_unlocked(virt, phys, flags) }
+        }
+    }
+
+    /// [`try_map_page`](Self::try_map_page), its lock held if it needs one.
+    ///
+    /// # Safety
+    /// As [`map_page`](Self::map_page).
+    unsafe fn map_page_unlocked(
         &mut self,
         virt: VirtAddr,
         phys: PhysAddr,

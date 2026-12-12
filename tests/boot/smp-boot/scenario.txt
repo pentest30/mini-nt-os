@@ -1,9 +1,12 @@
-# The other processors start (M8, ADR-029): with four, the kernel reads the
-# MADT, then starts the three others one at a time (INIT, then startup IPIs
-# at a trampoline below 1 MiB that goes from real mode to long mode at once).
-# Each gets its own KPCR, GDT, TSS, IDT load, SYSENTER MSRs and local APIC,
-# says so, then idles; the boot processor checks that each one's clock
-# interrupts. Ke does not schedule on them yet.
+# The other processors start, then schedule (M8, ADR-029): with four, the
+# kernel reads the MADT, then starts the three others one at a time (INIT,
+# then startup IPIs at a trampoline below 1 MiB that goes from real mode to
+# long mode at once). Each gets its own KPCR, GDT, TSS, IDT load, SYSENTER
+# MSRs and local APIC, and says so; the boot processor checks that each one's
+# clock interrupts. Then each enters Ke's scheduling with an idle thread of
+# its own, and the boot processor creates one kernel thread per other
+# processor, which its affinity takes there: each waits on its processor,
+# without giving it up, until all have arrived.
 smp     = 4
 cpus    = default, intel
 timeout = 120
@@ -13,8 +16,11 @@ expect = [smp] processor 1 (APIC 1) running
 expect = [smp] processor 2 (APIC 2) running
 expect = [smp] processor 3 (APIC 3) running
 expect = [smp] 4 processors running, their clocks interrupting
+expect = [smp] 4 processors schedule
+expect = [smp] 3 threads ran at once, each on its processor
 expect = kernel: phase 1 done
 
 forbid = *** STOP:
 forbid = did not start
 forbid = a clock stopped
+forbid = scheduling failed

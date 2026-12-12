@@ -212,6 +212,8 @@ static SHARED_DATA_ALIAS: AtomicU64 = AtomicU64::new(0);
 
 /// Ke's clock interrupt handler: `fn()` stored as `usize`, 0 until registered.
 static CLOCK_HOOK: AtomicUsize = AtomicUsize::new(0);
+/// [`set_processor_clock_hook`].
+static PROCESSOR_CLOCK_HOOK: AtomicUsize = AtomicUsize::new(0);
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
@@ -406,6 +408,8 @@ pub unsafe fn init() {
 /// # IRQL
 /// HIGH_LEVEL (the processor's startup).
 pub unsafe fn init_processor() {
+    // Its first ticks count from now (`processor_ticks`).
+    crate::pcr::current().last_interrupt_time.store(INTERRUPT_TIME.load(Ordering::Relaxed), Ordering::Relaxed);
     // SAFETY: IA32_APIC_BASE exists on every x86-64 CPU; going from xAPIC to
     // x2APIC mode with the APIC enabled is the architectural way (Intel SDM
     // vol. 3A, 11.12.5), and the boot processor proved the mode supported.
@@ -718,6 +722,43 @@ fn set_clock_interval_ms(ms: u64) {
 /// Any level.
 pub fn set_clock_hook(hook: Option<fn(u32)>) {
     CLOCK_HOOK.store(hook.map_or(0, |f| f as usize), Ordering::Release);
+}
+
+/// The scheduler ticks ([`TICK_INTERVAL_MS`]) that a clock interrupt of a
+/// processor other than the boot one completes: those of the interrupt time,
+/// which the boot processor's clock keeps (ADR-026), since its previous one.
+/// Counting its own interrupts would be wrong: QEMU without an accelerator
+/// merges those of a vCPU that waits for the host.
+///
+/// # IRQL
+/// CLOCK_LEVEL, in the timer ISR of that processor.
+pub(crate) fn processor_ticks(pcr: &crate::pcr::Kpcr) -> u32 {
+    let now = INTERRUPT_TIME.load(Ordering::Relaxed);
+    let previous = pcr.last_interrupt_time.swap(now, Ordering::Relaxed);
+    ticks_completed(previous.min(now), now)
+}
+
+/// Registers Ke's handler of the clock interrupts of the processors other
+/// than the boot one: the scheduler ticks each one completes
+/// ([`processor_ticks`]), for the quantum of the thread that runs there.
+///
+/// # IRQL
+/// Any level.
+pub fn set_processor_clock_hook(hook: Option<fn(u32)>) {
+    PROCESSOR_CLOCK_HOOK.store(hook.map_or(0, |f| f as usize), Ordering::Release);
+}
+
+/// Runs the hook of [`set_processor_clock_hook`], if registered.
+///
+/// # IRQL
+/// In the timer ISR of a processor other than the boot one.
+pub(crate) fn call_processor_clock_hook(ticks: u32) {
+    let hook = PROCESSOR_CLOCK_HOOK.load(Ordering::Acquire);
+    if hook != 0 {
+        // SAFETY: stored by `set_processor_clock_hook` from a valid `fn(u32)`.
+        let clock: fn(u32) = unsafe { core::mem::transmute(hook) };
+        clock(ticks);
+    }
 }
 
 /// Runs Ke's clock interrupt handler, if registered, with the scheduler ticks

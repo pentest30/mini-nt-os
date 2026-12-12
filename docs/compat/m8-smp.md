@@ -13,8 +13,9 @@ par seconde sur un seul ([`m8-direct3d.md`](m8-direct3d.md)). L'ADR-029 fixe la 
 | 2. Le banc | `smp = N` dans un scénario, `--smp N` pour `cargo xtask run` et `test` : le `-smp` de QEMU | — |
 | 3. Les AP démarrent | Cette page, plus bas : les AP restent inactifs, leur horloge comptée | `smp-boot` |
 | 4. IPI et TLB shootdown | Plus bas : les entrées présentes qui changent invalidées sur les autres processeurs | `tlb-shootdown` |
-| 5. Ke sur N processeurs | Threads sur tous les processeurs, affinités, nombre de processeurs annoncé | `smp-threads` (à venir) |
-| 6. Mesures | `quake-timedemo` et `d3d9-fps` à 4 processeurs avec WHPX | — |
+| 5. Ke sur N processeurs | Plus bas : les threads sur tous les processeurs, IPI de réordonnancement, affinités | `smp-boot`, `smp-threads` |
+| 6. Le nombre annoncé | Le nombre de processeurs et les affinités annoncés aux programmes | — |
+| 7. Mesures | `quake-timedemo` et `d3d9-fps` à 4 processeurs avec WHPX | — |
 
 ## Étape 3 : les AP démarrent
 
@@ -46,7 +47,8 @@ démarre les autres processeurs un à un.
 - **Un AP qui ne répond pas** en une seconde arrête les démarrages : il pourrait encore lire les paramètres du
   trampoline. Ses piles restent prises.
 
-Ke n'ordonnance encore que sur le BSP : un AP ne touche qu'à ses piles, son KPCR, sa GDT, son TSS et son APIC.
+Jusqu'à l'étape 5, Ke n'ordonnançait que sur le BSP : un AP ne touchait qu'à ses piles, son KPCR, sa GDT, son TSS et
+son APIC.
 
 ## Étape 4 : IPI et TLB shootdown
 
@@ -73,3 +75,47 @@ Ke n'ordonnance encore que sur le BSP : un AP ne touche qu'à ses piles, son KPC
   page, le BSP en projette une autre à la même adresse, l'AP doit lire la nouvelle ; dans la moitié basse (un espace
   neuf, où l'AP passe), puis dans la moitié haute (la page du haut d'une pile de `mm::kstack`). Un AP inactif fait le
   travail qu'on lui donne au réveil de son horloge (`run_on`). Scénario `tlb-shootdown` (`smp = 3`).
+
+## Étape 5 : Ke sur N processeurs
+
+Les vérifications des étapes 3 et 4 faites, chaque AP entre dans l'ordonnancement de Ke et prend les threads prêts
+que leur affinité lui permet.
+
+- **L'ordonnanceur** (`ke::sched`, ADR-029) : les files prêtes restent communes, sous le verrou dispatcher global ;
+  chaque processeur a son thread courant et son thread idle (`Scheduler::current`, `idle`). Un thread rendu prêt va
+  à un processeur inactif de son affinité, le dernier où il s'est exécuté d'abord, sinon à celui dont le thread
+  courant est le moins prioritaire sous lui (`Scheduler::target`) ; le processeur désigné reçoit une IPI de
+  réordonnancement (`hal::ipi::request_dispatch_on`, `REQUEST_DISPATCH`) et examine la commutation à son
+  interruption DISPATCH. Un processeur ne prend que les threads de son affinité (`highest_for`, `pop_highest`) ;
+  un thread courant que son affinité exclut le quitte à l'examen suivant. Seule l'horloge du BSP avance l'horloge
+  de l'ordonnanceur (famine, balance set manager).
+- **Le thread courant** est dans le KPCR (`hal::pcr::current_thread`, lu en une instruction relative à GS : un
+  thread qui change de processeur se lit toujours lui-même), avec son TEB (`hal::pcr::current_teb`) et le numéro du
+  processeur (`current_number`). Le KPRCB de chaque processeur (`ke::prcb`) tient sa file DPC, ses ticks et sa
+  demande de réordonnancement.
+- **SwapBusy** (`KContext::swap_busy`) : le thread quitté est marqué sous le verrou, avant que le verrou tombe ;
+  `context_switch_raw` le remet à 0 une fois sa pile quittée. Un processeur qui reprend un thread attend ce 0 avant
+  de restaurer son état FPU ; `delete_thread` et le reaper de Ps (`ke::sched::wait_until_switched_out`) l'attendent
+  avant de rendre sa mémoire et sa pile. Pas d'interblocage : chaque processeur remet l'ancien thread en file et
+  prend le nouveau d'un seul tenant, sous le verrou.
+- **L'horloge d'un AP** impute ses ticks au quantum de son thread courant (`hal::timer::processor_ticks` : l'écart du
+  temps d'interruption global depuis sa dernière interruption, que QEMU sans accélérateur fond parfois).
+- **Les DPC** vont dans la file du processeur qui les insère ; un DPC retient sa file (`KDpc::queue`), et son retrait
+  prend le verrou de celle-ci. **Les APC noyau** d'un thread qui s'exécute ailleurs y demandent l'interruption APC
+  par une IPI (`Platform::request_remote_apc_interrupt`, `REQUEST_APC`).
+- **L'écran STOP et l'extinction** arrêtent les autres processeurs (`hal::ipi::freeze_others`, `REQUEST_FREEZE`) ;
+  un seul processeur affiche l'écran.
+- **Ce qui reste au processeur de démarrage** : les threads noyau (leur code a été écrit pour un seul processeur),
+  l'ancien chargeur, et les threads GUI : `win32k` n'a pas de verrou global de USER, un thread converti y va
+  (`ke::sched::set_current_affinity`, au premier appel à win32k), et la fin d'un processus GUI y appelle le rappel de
+  win32k. Les autres threads des processus vont partout. Un verrou global de USER (UserEnterExclusive) libérerait
+  les threads GUI : une tâche à part.
+- **Mm** : une faute sur une page qu'un autre processeur vient de résoudre reprend (`fault::Resolution::Retry`,
+  l'entrée du TLB de ce processeur invalidée) au lieu d'une violation d'accès ; les tables de la moitié haute,
+  communes, se changent sous un verrou (`paging::KERNEL_TABLES`) ; le verrou du pool sert les IPI qu'on lui demande
+  pendant qu'il attend.
+- **Les vérifications** : au démarrage, un thread noyau par AP, créé sur le BSP, que son affinité mène à son
+  processeur ; chacun y attend, sans le céder, que tous soient arrivés (`ntoskrnl::smp::check_scheduling`, scénario
+  `smp-boot`). Dans l'espace utilisateur, `tests/native/smpthr1.c` (scénario `smp-threads`, `smp = 4`) fait tourner
+  une boucle sur un thread, puis sur quatre lâchés ensemble : quatre prennent à peu près le même temps qu'un
+  (l'accélération doit atteindre 1,5).

@@ -105,6 +105,9 @@ pub enum Resolution {
     Remap(PageProtect),
     /// Lever la garde de la page : `STATUS_GUARD_PAGE_VIOLATION`.
     Guard,
+    /// La table des pages permet déjà l'accès : l'accès reprend, l'entrée du
+    /// TLB de ce processeur invalidée (voir [`resolve`]).
+    Retry,
     /// `STATUS_ACCESS_VIOLATION`.
     AccessViolation,
 }
@@ -147,15 +150,13 @@ pub fn resolve(page: Option<(PageState, PageProtect)>, backing: Backing, pte: Pt
         {
             Resolution::Remap(protect)
         }
-        // The page tables already allow this access: nothing explains the
-        // fault, and retrying it would loop. Nothing maps the page between
-        // the fault and the VAD lock: a fault runs with interrupts masked on
-        // the one processor, and a copy (`AddressSpace::copy`) looks at the
-        // page under the lock it resolves it with. A fault that released the
-        // lock to read a file (`AddressSpace::access_fault`) looks at the
-        // page first when it restarts ([`pte_allows`]). With several
-        // processors, two faults on one page would collide here.
-        (_, PteState::Present { .. }) => Resolution::AccessViolation,
+        // The page tables already allow this access (the VAD allows it, and
+        // the rights match): another processor resolved a fault on the same
+        // page between this fault and the VAD lock, two threads of the
+        // process touching it at once (ADR-029), or this processor's TLB kept
+        // an older translation. The access resumes, as in ReactOS
+        // (MmArmAccessFault: a valid PTE, « another thread » resolved it).
+        (_, PteState::Present { .. }) => Resolution::Retry,
     }
 }
 
@@ -216,7 +217,9 @@ pub fn page_fault_hook(addr: u64, error: PageFaultErrorCode) -> Option<NtStatus>
     }
     let space = AddressSpace::current()?;
     let status = space.access_fault(addr, Access::from_error_code(error));
-    let teb = hal::pcr::current().teb();
+    // In one read: the resolution may have moved the thread to another
+    // processor, whose KPCR has its TEB too.
+    let teb = hal::pcr::current_teb();
     if teb != 0 && status == STATUS_GUARD_PAGE_VIOLATION {
         return Some(space.extend_user_stack(addr, teb));
     }
@@ -257,11 +260,12 @@ mod tests {
         assert!(pte_allows(code, Access::Execute));
         assert!(!pte_allows(PteState::Absent, Access::Read));
         assert!(!pte_allows(PteState::Retained, Access::Read), "PAGE_NOACCESS");
-        // The first pass still takes such a page for a fault without cause.
+        // The first pass resumes on such a page too: another processor
+        // mapped it between the fault and the VAD lock (ADR-029).
         let rw = PageProtect::READWRITE;
         assert_eq!(
             resolve(Some((PageState::Committed, rw)), Backing::Section, writable, Access::Write),
-            Resolution::AccessViolation
+            Resolution::Retry
         );
     }
 
@@ -286,7 +290,7 @@ mod tests {
     }
     use Access::{Execute, Read, Write};
     use PteState::{Absent, Present, Retained};
-    use Resolution::{AccessViolation, CopyOnWrite, DemandZero, Guard, MapShared, Remap};
+    use Resolution::{AccessViolation, CopyOnWrite, DemandZero, Guard, MapShared, Remap, Retry};
 
     const C: PageState = PageState::Committed;
     const RW: PageProtect = PageProtect::READWRITE;
@@ -352,7 +356,7 @@ mod tests {
     #[test]
     fn a_present_page_is_remapped_only_when_its_rights_lag_behind_the_vad() {
         assert_eq!(resolve(Some((C, RW)), P, present(false, false), Write), Remap(RW), "made writable");
-        assert_eq!(resolve(Some((C, RW)), P, present(true, false), Write), AccessViolation, "nothing to fix");
+        assert_eq!(resolve(Some((C, RW)), P, present(true, false), Write), Retry, "resolved meanwhile");
         assert_eq!(resolve(Some((C, RO)), P, present(false, false), Write), AccessViolation);
     }
 
@@ -363,7 +367,7 @@ mod tests {
         assert_eq!(resolve(Some((C, WC)), S, Absent, Read), MapShared(WC));
         assert_eq!(resolve(Some((C, WC)), S, Absent, Write), CopyOnWrite(WC), "written before ever read");
         assert_eq!(resolve(Some((C, WC)), S, shared(false, false), Write), CopyOnWrite(WC));
-        assert_eq!(resolve(Some((C, WC)), S, shared(false, false), Read), AccessViolation, "nothing to fix");
+        assert_eq!(resolve(Some((C, WC)), S, shared(false, false), Read), Retry, "resolved meanwhile");
         assert_eq!(resolve(Some((C, RO)), S, shared(false, false), Write), AccessViolation);
         assert_eq!(resolve(Some((C, WC)), S, Retained, Write), Remap(WC), "rights first, then the copy");
     }
@@ -373,7 +377,7 @@ mod tests {
         // Its VAD protection became READWRITE; protected back to WRITECOPY,
         // it is still the view's own page.
         assert_eq!(resolve(Some((C, WC)), S, present(false, false), Write), Remap(WC));
-        assert_eq!(resolve(Some((C, WC)), S, present(true, false), Write), AccessViolation);
+        assert_eq!(resolve(Some((C, WC)), S, present(true, false), Write), Retry, "copied meanwhile");
     }
 
     #[test]

@@ -51,9 +51,28 @@ pub struct Kpcr {
     /// Ce que les autres processeurs lui demandent (`ipi`), un bit par
     /// demande.
     pub(crate) ipi_requests: AtomicU32,
+    /// Le thread courant de Ke (son `Thread`), opaque pour la HAL : lu en une
+    /// instruction par [`current_thread`], qu'un thread change de processeur
+    /// ou non.
+    current_thread: AtomicPtr<c_void>,
+    /// Ce processeur traite une faute de page (`idt`) : une autre, pendant
+    /// celle-ci, est une faute emboîtée.
+    pub(crate) in_page_fault: AtomicBool,
+    /// Le temps d'interruption à la dernière interruption d'horloge de ce
+    /// processeur, s'il n'est pas le BSP (`timer::processor_ticks`).
+    pub(crate) last_interrupt_time: AtomicU64,
 }
 
 const _: () = assert!(core::mem::offset_of!(Kpcr, self_ptr) == 0, "gs:[0] is the KPCR's own address");
+
+/// Les champs lus par GS en une instruction ([`current_thread`],
+/// [`current_teb`], [`current_number`]).
+#[cfg(target_os = "none")]
+const CURRENT_THREAD: usize = core::mem::offset_of!(Kpcr, current_thread);
+#[cfg(target_os = "none")]
+const TEB: usize = core::mem::offset_of!(Kpcr, teb);
+#[cfg(target_os = "none")]
+const NUMBER: usize = core::mem::offset_of!(Kpcr, number);
 
 /// Les KPCR, par numéro de processeur.
 static PCRS: [Kpcr; MAX_PROCESSORS] = [const { Kpcr::new() }; MAX_PROCESSORS];
@@ -75,6 +94,9 @@ impl Kpcr {
             clock_interrupts: AtomicU64::new(0),
             directory: AtomicU64::new(0),
             ipi_requests: AtomicU32::new(0),
+            current_thread: AtomicPtr::new(ptr::null_mut()),
+            in_page_fault: AtomicBool::new(false),
+            last_interrupt_time: AtomicU64::new(0),
         }
     }
 
@@ -151,6 +173,101 @@ impl Kpcr {
     /// DISPATCH_LEVEL (la commutation).
     pub fn set_teb(&self, teb: u32) {
         self.teb.store(teb, Ordering::Relaxed);
+    }
+
+    /// Le thread de Ke qui s'exécute sur ce processeur, ou nul.
+    ///
+    /// # IRQL
+    /// Tout niveau.
+    pub fn thread(&self) -> *mut c_void {
+        self.current_thread.load(Ordering::Relaxed)
+    }
+
+    /// Enregistre le thread de Ke qui va s'exécuter sur ce processeur.
+    ///
+    /// # IRQL
+    /// DISPATCH_LEVEL (la commutation), ou l'initialisation du processeur.
+    pub fn set_thread(&self, thread: *mut c_void) {
+        self.current_thread.store(thread, Ordering::Relaxed);
+    }
+}
+
+/// Le thread de Ke qui s'exécute sur ce processeur ([`Kpcr::set_thread`]),
+/// lu en une instruction : un thread qui change de processeur ne lit jamais
+/// celui d'un autre, ce que `current().thread()`, deux lectures, ne garantit
+/// pas sous DISPATCH_LEVEL. Sur l'hôte (tests), celui du KPCR 0.
+///
+/// # IRQL
+/// Tout niveau.
+#[inline]
+pub fn current_thread() -> *mut c_void {
+    #[cfg(target_os = "none")]
+    {
+        let thread: *mut c_void;
+        // SAFETY: en mode noyau, la base de GS est le KPCR de ce processeur ;
+        // le champ est un pointeur aligné, lu d'un coup.
+        unsafe {
+            core::arch::asm!(
+                "mov {}, gs:[{off}]", out(reg) thread, off = const CURRENT_THREAD,
+                options(nostack, preserves_flags, readonly)
+            );
+        }
+        thread
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        PCRS[0].thread()
+    }
+}
+
+/// Le TEB du thread courant ([`Kpcr::teb`]), lu en une instruction, comme
+/// [`current_thread`].
+///
+/// # IRQL
+/// Tout niveau.
+#[inline]
+pub fn current_teb() -> u32 {
+    #[cfg(target_os = "none")]
+    {
+        let teb: u32;
+        // SAFETY: comme dans `current_thread`.
+        unsafe {
+            core::arch::asm!(
+                "mov {:e}, gs:[{off}]", out(reg) teb, off = const TEB,
+                options(nostack, preserves_flags, readonly)
+            );
+        }
+        teb
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        PCRS[0].teb()
+    }
+}
+
+/// Le numéro du processeur courant, lu en une instruction : celui où
+/// s'exécutait le thread à cet instant, qui peut en changer ensuite sous
+/// DISPATCH_LEVEL.
+///
+/// # IRQL
+/// Tout niveau.
+#[inline]
+pub fn current_number() -> u32 {
+    #[cfg(target_os = "none")]
+    {
+        let number: u32;
+        // SAFETY: comme dans `current_thread`.
+        unsafe {
+            core::arch::asm!(
+                "mov {:e}, gs:[{off}]", out(reg) number, off = const NUMBER,
+                options(nostack, preserves_flags, readonly)
+            );
+        }
+        number
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        0
     }
 }
 

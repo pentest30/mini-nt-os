@@ -771,6 +771,19 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   la page soit rendue ; chaque KPCR tient son répertoire, `hal::tlb::load_directory` ; `MmPageTables::invalidate`) ;
   une entrée qui devient présente n'invalide plus rien. Scénario `tlb-shootdown` (`smp = 3` : un AP lit une page,
   le BSP en projette une autre à sa place, l'AP lit la nouvelle, dans les deux moitiés).
+  Ke ordonnance ensuite sur tous (`ke::sched::run_processor` : un thread idle par AP) : files prêtes communes sous
+  le verrou dispatcher, un thread courant par processeur ; un thread prêt désigne un processeur inactif de son
+  affinité, sinon celui du thread courant le moins prioritaire sous lui (`Scheduler::target`), qui reçoit une IPI
+  de réordonnancement ; le thread courant, son TEB et le numéro du processeur dans le KPCR, lus en une instruction
+  (`hal::pcr::current_thread`, `current_teb`, `current_number`) ; un KPRCB par processeur ; SwapBusy
+  (`KContext::swap_busy` : la pile d'un thread quittée avant qu'un autre processeur le reprenne, ou que le reaper la
+  rende) ; DPC dans la file du processeur qui les insère, APC noyau d'un thread qui s'exécute ailleurs par une IPI ;
+  STOP et extinction arrêtent les autres (`hal::ipi::freeze_others`). Les threads noyau restent sur le processeur de
+  démarrage, et un thread GUI y va à sa conversion (`ke::sched::set_current_affinity` : `win32k` n'a pas de verrou
+  global de USER) ; les autres threads des processus vont partout. Une faute sur une page qu'un autre processeur
+  vient de résoudre reprend (`mm::fault::Resolution::Retry`). Scénarios `smp-boot` (un thread noyau par AP, tous à
+  la fois : `ntoskrnl::smp::check_scheduling`) et `smp-threads` (`tests/native/smpthr1.c` : quatre threads calculent
+  à la fois). Pas encore : le nombre de processeurs annoncé aux programmes.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
