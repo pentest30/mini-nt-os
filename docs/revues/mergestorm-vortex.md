@@ -50,8 +50,8 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [231](https://github.com/pentest30/mini-nt-os/pull/231) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [232](https://github.com/pentest30/mini-nt-os/pull/232) | 8 | 4 | 2 | 0 | 2 | 0 | 0 |
-| [239](https://github.com/pentest30/mini-nt-os/pull/239) | 7 | 5 | 2 | 0 | 0 | 0 | 0 |
-| **Total** | **135** | **76** | **17** | **8** | **6** | **28** | **6** |
+| [239](https://github.com/pentest30/mini-nt-os/pull/239) | 8 | 5 | 3 | 0 | 0 | 0 | 0 |
+| **Total** | **136** | **76** | **18** | **8** | **6** | **28** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
 220, 221, 224, 227, 231, 232 et 239 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex
@@ -62,10 +62,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (76 sur 135). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (76 sur 136). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 135. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 136. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -574,9 +574,9 @@ Aucun défaut manqué vérifié.
 
 ## PR 239 : l'horloge à une milliseconde (ADR-027)
 
-Commits relus par Vortex : `0a58ac3` (la PR entière), puis `17e9852` et `d86c46d` (trois passes). Évalué le
-2026-12-12. Sept remarques, toutes sur la documentation : deux, deux, puis trois ; Codex n'a pas relu la PR (limite
-d'usage de son compte).
+Commits relus par Vortex : `0a58ac3` (la PR entière), puis `17e9852`, `d86c46d` et `64729fb` (quatre passes). Évalué
+le 2026-12-12. Huit remarques, toutes sur la documentation : deux, deux, trois, puis une ; Codex n'a pas relu la PR
+(limite d'usage de son compte).
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
@@ -597,5 +597,11 @@ Trois remarques sur `d86c46d`, la troisième passe (Vortex y marque les deux de 
 | `docs/03-decisions.md:711` | Le timeBeginPeriod de l'ancien chargeur reprogramme l'APIC et `CLOCK_INTERVAL_100NS`, que lit NtQueryTimerResolution (`sys/time.rs`) : l'ADR, qui dit 1 ms pour tous et une période que NtSetTimerResolution ne change pas, doit dire cette exception dans sa décision et ses « 1 ms ». | Partiellement fondé | Le code fait bien cela (`win32_time_begin_period` appelle `hal::timer::set_resolution`, qui écrit la période). Mais l'exception était déjà dans la décision ; ce qui manquait, c'est son effet. Et aucun programme ne l'atteint : les deux programmes de test de l'ancien chargeur (`TEST.EXE`, `CMD.EXE` de `tools/mkfat`) n'importent pas `winmm`. | `63b5b99` : l'ADR-027 dit l'effet, qu'aucun programme ne l'appelle, et que ses « 1 ms » s'entendent hors de cette exception ; les écarts avec XP de `m8-timers.md` aussi. |
 | `docs/03-decisions.md:716` | « 2 à 9 écarts de plus de 5 ms » sous TCG : la table donne 2 (AMD) et 8 (Intel) sous TCG, 9 avec WHPX ; la passation dit 2 à 8. | Fondé | Ligne « Écarts de plus de 5 ms » de la table de `m8-timers.md` : 2, 8 sous TCG, 9 avec WHPX. | `63b5b99` : 2 à 8 sous TCG, 9 avec WHPX. |
 | `docs/compat/m8-timers.md:117` | « L'horloge à 1 ms ne ralentit pas le GIMP de façon mesurable » : hors du premier run, le parcours prend 129, 132 et 221 s à 1 ms contre 141 et 122 s à 10 ms, 20 % de plus en moyenne. | Partiellement fondé | La phrase allait trop loin pour deux ou trois runs par horloge, qui ne mesurent pas un écart de 20 %. Mais l'écart moyen tient à un seul run (221 s) : les médianes du parcours sont de 132 et 131,5 s, la boîte à outils se recouvre (526 à 590 s, 535 à 587 s), et l'installeur va plus vite à 1 ms (316 à 363 s, 367 et 368 s). | `63b5b99` : la page donne les trois plages et les médianes, et dit ce que six runs ne mesurent pas ; l'ADR-027 et la passation aussi. |
+
+Une remarque sur `64729fb`, la quatrième passe :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-timers.md:54` | « Un Sleep(1) ou une attente d'une milliseconde dure entre une et deux périodes » : à 10 ms, la table donne jusqu'à 17,5 et 31,7 ms ; dire une à deux périodes d'habitude, et jusqu'à trois. | Partiellement fondé | La phrase ne valait que pour les moyennes (1,5 à 1,9 ms à 1 ms, 10,1 et 10,3 ms à 10 ms). Mais la correction proposée est fausse aussi : les extrêmes sortent des deux côtés. L'échéance part du temps de la dernière interruption (`ke::timer::ki_insert_timer`), en retard sur l'heure de moins d'une période, et la sonde mesure au compteur de performance : 420 µs à 1 ms, 3,2 ms à 10 ms. Les interruptions en retard sous TCG font aller jusqu'à 16 périodes à 1 ms (15,8 ms sur Intel), pas trois. | `bd8c751` : la page dit la moyenne, puis les deux extrêmes et leurs causes. |
 
 Aucun défaut manqué vérifié.
