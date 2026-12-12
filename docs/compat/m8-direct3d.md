@@ -639,9 +639,11 @@ Deux faits du noyau, à diagnostiquer à part :
   processeur ; les commutations prennent 7 % du processeur.
 
 **Le plancher.** Le scénario `quake-timedemo` attend la démo, puis 300 s (les 227 s de la démo au critère, plus le
-chargement de son niveau) : sans résultat, la sonde dit BELOW et termine le moteur. Il interdit le blocage d'avant
-(« anisotropic filtering locked by driver »). Quand le débit montera, le `timedemo` finira à temps : PASS, avec les
-images par seconde.
+chargement de son niveau) : sans résultat, la sonde dit BELOW et termine le moteur. Elle ne le dit que si la démo
+avance encore : toutes les 2 s, elle lit 16 × 16 pixels de la fenêtre du moteur (GetPixel sur son DC, l'écran où
+chaque image est présentée), et une image qui ne change plus depuis 120 s est une démo arrêtée, FAIL, pas lente. Il
+interdit le blocage d'avant (« anisotropic filtering locked by driver »). Quand le débit montera, le `timedemo`
+finira à temps : PASS, avec les images par seconde.
 
 **Ce qui reste au mainteneur.** Le critère demande 20 images par seconde en 800×600 ; llvmpipe en fait une sur un
 seul processeur, avec les réglages du jeu. Les suites possibles, aucune choisie :
@@ -754,17 +756,18 @@ absente, versions différentes, échappement promis sans réponse). Retirer Wind
 llvmpipe comme renderer, chaque appel de la sonde à 0 jusqu'à la trame présentée, et interdit « Could not load
 the ICD DLL », un refus de version et un STOP ; puis quatre pixels de la capture (`screen`).
 
-`quake-timedemo` (`requires = icd, game`) est un plancher au blocage de la version Direct3D 8 du jeu de référence
-qui suit Mesa 21.3.9 (le débit) : il attend APPDATA donné, la console de Mark V (sa version, son tas), la fenêtre de
+`quake-timedemo` (`requires = icd, game`) est un plancher au blocage de la version Direct3D 8 du jeu de référence qui
+suit Mesa 21.3.9 (le débit) : il attend APPDATA donné, la console de Mark V (sa version, son tas), la fenêtre de
 800×600, wined3d sur llvmpipe, la carte que wined3d en tire (« NVIDIA GeForce GTX 470 »), « Input initialized »,
-« Playing demo from demo1.dem. », puis, 300 s plus tard, sans résultat, « [quake] BELOW » ; il interdit
-l'anisotropie « locked by driver » (le blocage de Mesa 20.3.5), « [quake] BLOCKED » (le moteur mort d'une exception
-ou arrêté par une erreur), « [quake] FAIL » (le lanceur qui échoue, le moteur qui finit sans `timedemo`, la limite
-de 1 500 s) et un STOP. Les 300 s viennent du critère : les 4 533 images de la démo en prennent 227 à 20 images par
-seconde, le chargement de son niveau le reste. Quand le débit montera, le `timedemo` finira avant : on le montera
-alors à « [quake] PASS » et au débit, puis au plancher de 20 images par seconde. Jusqu'au 2026-12-11, il finissait
-sur le débordement de pile de Mesa 20.3.5 (c00000fd, « [quake] BLOCKED ») ; jusqu'à la décision du 2026-12-10, il
-lançait la version Direct3D 9, au plancher de son blocage au compilateur HLSL.
+« Playing demo from demo1.dem. », puis, 300 s plus tard, sans résultat, « [quake] BELOW » et l'image de la démo qui
+change encore (« [quake] the demo moves ») ; il interdit l'anisotropie « locked by driver » (le blocage de Mesa 20.3.5),
+« [quake] BLOCKED » (le moteur mort d'une exception ou arrêté par une erreur), « [quake] FAIL » (le lanceur qui échoue,
+le moteur qui finit sans `timedemo`, une image qui ne change plus pendant 120 s, la limite de 1 500 s) et un STOP. Les
+300 s viennent du critère : les 4 533 images de la démo en prennent 227 à 20 images par seconde, le chargement de son
+niveau le reste. Quand le débit montera, le `timedemo` finira avant : on le montera alors à « [quake] PASS » et au
+débit, puis au plancher de 20 images par seconde. Jusqu'au 2026-12-11, il finissait sur le débordement de pile de Mesa
+20.3.5 (c00000fd, « [quake] BLOCKED ») ; jusqu'à la décision du 2026-12-10, il lançait la version Direct3D 9, au
+plancher de son blocage au compilateur HLSL.
 
 `d3d9-fps` (`requires = icd`) lance `D3D2.EXE` : il attend la zone cliente de 800×600 en (4, 24), la fin de chacune
 des quatre mesures et la réussite, interdit « [fps] FAIL » et un STOP, puis vérifie quatre cases du damier de la
