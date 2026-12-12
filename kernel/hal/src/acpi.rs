@@ -148,16 +148,13 @@ pub fn local_apics(memory: &impl Physical, rsdp: u64) -> Option<LocalApics> {
         let length = usize::from(length);
         let Some(entry) = entries.get(..length).filter(|_| length >= 2) else { break };
         match kind {
-            MADT_LOCAL_APIC if length >= 8 => {
-                if word(entry, 4).is_some_and(|flags| flags & MADT_ENABLED != 0) {
-                    apics.push(u32::from(entry[3]));
-                }
+            MADT_LOCAL_APIC if length >= 8 && word(entry, 4).is_some_and(|flags| flags & MADT_ENABLED != 0) => {
+                apics.push(u32::from(entry[3]));
             }
             MADT_LOCAL_X2APIC if length >= 16 => {
-                if let (Some(id), Some(flags)) = (word(entry, 4), word(entry, 8)) {
-                    if flags & MADT_ENABLED != 0 {
-                        apics.push(id);
-                    }
+                let enabled = word(entry, 8).is_some_and(|flags| flags & MADT_ENABLED != 0);
+                if let Some(id) = word(entry, 4).filter(|_| enabled) {
+                    apics.push(id);
                 }
             }
             _ => {}
