@@ -1,0 +1,156 @@
+//! Les fichiers d'un pilote de périphérique (`io_manager::DeviceFile`) :
+//! leur ouverture par NtCreateFile et NtOpenFile, leurs contrôles par
+//! NtDeviceIoControlFile (le filtre KS du son : ADR-030).
+//!
+//! Un contrôle copie les tampons de l'appelant, les donne au pilote, puis
+//! écrit chez l'appelant ce que le pilote rend, comme IopCompleteRequest :
+//! une erreur n'écrit rien (ni bloc d'état, ni événement, ni APC) ; un succès
+//! ou un avertissement (`STATUS_BUFFER_OVERFLOW` : une taille demandée)
+//! écrit les données, le bloc d'état, signale l'événement de l'appelant et
+//! celui du fichier, et met l'APC de fin en file.
+//!
+//! Pas encore : un contrôle qui attend (`STATUS_PENDING`), les lectures et
+//! les écritures.
+
+use alloc::sync::Arc;
+use alloc::vec;
+use core::mem::size_of;
+
+use abi::file::{IoStatusBlock32, FILE_OPENED, FILE_READ_DATA, FILE_WRITE_DATA};
+use abi::ntstatus::{NtStatus, STATUS_ACCESS_DENIED, STATUS_INVALID_PARAMETER, STATUS_SUCCESS};
+use abi::object::OBJ_INHERIT;
+use ex::{Event, EVENT_MODIFY_STATE, EVENT_TYPE};
+use io_manager::device_file::{output_bytes, Control};
+use io_manager::DeviceFile;
+use ke::usermem::UserPtr;
+use ob::{AccessMask, Handle, HandleAttributes, Object};
+
+use super::object::give_handle;
+
+/// La plus grande copie d'un tampon de contrôle : les requêtes et valeurs
+/// des propriétés KS tiennent en quelques centaines d'octets.
+const LARGEST_BUFFER: usize = 64 * 1024;
+
+/// Les droits qu'un code de contrôle demande au handle (CTL_CODE : bits 14
+/// et 15, FILE_READ_ACCESS et FILE_WRITE_ACCESS).
+fn required_access(code: u32) -> AccessMask {
+    let mut access = 0;
+    if code & (1 << 14) != 0 {
+        access |= FILE_READ_DATA;
+    }
+    if code & (1 << 15) != 0 {
+        access |= FILE_WRITE_DATA;
+    }
+    AccessMask(access)
+}
+
+/// Le fichier de pilote que désigne `handle`, s'il en désigne un : `None`
+/// pour un autre objet ou un handle sans entrée (le service suit alors son
+/// chemin d'avant), `STATUS_ACCESS_DENIED` sans les droits `access`.
+fn device_file(handle: u32, access: AccessMask) -> Option<Result<Arc<Object<DeviceFile>>, NtStatus>> {
+    let (object, granted, _) = super::current_process().handle_table.query_entry(Handle(handle)).ok()?;
+    let file = ob::downcast::<DeviceFile>(&object)?;
+    Some(if granted.contains(access) { Ok(file) } else { Err(STATUS_ACCESS_DENIED) })
+}
+
+/// NtCreateFile et NtOpenFile d'un nom sous un périphérique de pilote : le
+/// handle du fichier que le pilote a ouvert, et `FILE_OPENED`.
+pub(super) fn open(
+    file: Arc<Object<DeviceFile>>,
+    out: &UserPtr<u32>,
+    iosb: u32,
+    desired: u32,
+    options: u32,
+    attributes: u32,
+) -> Result<(), NtStatus> {
+    file.set_mode(options);
+    let process = super::current_process();
+    let handle_attributes = HandleAttributes { inherit: attributes & OBJ_INHERIT != 0, protect_from_close: false };
+    let handle = process.handle_table.insert(file, AccessMask(desired), handle_attributes)?;
+    give_handle(out, handle)?;
+    let block = IoStatusBlock32 { status: STATUS_SUCCESS.0, information: FILE_OPENED };
+    if let Err(fault) = ke::usermem::copy_to_user(u64::from(iosb), &block.to_bytes()) {
+        let _ = process.handle_table.close(handle);
+        return Err(fault);
+    }
+    Ok(())
+}
+
+/// NtDeviceIoControlFile(FileHandle, Event, ApcRoutine, ApcContext,
+/// IoStatusBlock, IoControlCode, InputBuffer, InputBufferLength,
+/// OutputBuffer, OutputBufferLength) sur un fichier de pilote ; `None` pour
+/// un autre handle.
+pub(super) fn device_io_control(arguments: &[u32]) -> Option<NtStatus> {
+    let [handle, event, apc_routine, apc_context, iosb, code, input, input_length, output, output_length] =
+        arguments[..10]
+    else {
+        unreachable!("10 arguments")
+    };
+    let file = match device_file(handle, required_access(code))? {
+        Ok(file) => file,
+        Err(status) => return Some(status),
+    };
+    Some(
+        control(&file, event, (apc_routine, apc_context), iosb, code, (input, input_length), (output, output_length))
+            .unwrap_or_else(|status| status),
+    )
+}
+
+/// Copie `length` octets de l'appelant en `address`.
+fn capture(address: u32, length: u32) -> Result<alloc::vec::Vec<u8>, NtStatus> {
+    let length = length as usize;
+    if length > LARGEST_BUFFER {
+        return Err(STATUS_INVALID_PARAMETER);
+    }
+    let mut bytes = vec![0; length];
+    if length != 0 {
+        ke::usermem::probe_for_read(u64::from(address), length, 1)?;
+        ke::usermem::copy_from_user(&mut bytes, u64::from(address))?;
+    }
+    Ok(bytes)
+}
+
+fn control(
+    file: &DeviceFile,
+    event: u32,
+    (apc_routine, apc_context): (u32, u32),
+    iosb: u32,
+    code: u32,
+    (input, input_length): (u32, u32),
+    (output, output_length): (u32, u32),
+) -> Result<NtStatus, NtStatus> {
+    let event = match event {
+        0 => None,
+        handle => Some(super::current_process().handle_table.reference_as::<Event>(
+            Handle(handle),
+            &EVENT_TYPE,
+            EVENT_MODIFY_STATE,
+        )?),
+    };
+    ke::usermem::probe_for_write(u64::from(iosb), size_of::<IoStatusBlock32>(), 4)?;
+    let input = capture(input, input_length)?;
+    let output_bytes_given = capture(output, output_length)?;
+    if output_length != 0 {
+        ke::usermem::probe_for_write(u64::from(output), output_length as usize, 1)?;
+    }
+    if let Some(event) = &event {
+        event.reset();
+    }
+    file.event().clear();
+    let completed = file.control().control(&Control { code, input: &input, output: &output_bytes_given })?;
+    let data = output_bytes(&completed, output_length as usize);
+    if !data.is_empty() {
+        ke::usermem::copy_to_user(u64::from(output), data)?;
+    }
+    let block = IoStatusBlock32 { status: completed.status.0, information: completed.information };
+    ke::usermem::copy_to_user(u64::from(iosb), &block.to_bytes())?;
+    if let Some(event) = &event {
+        event.set();
+    }
+    file.event().set();
+    if apc_routine != 0 {
+        let thread = ps::ethread::current_thread().expect("a system service outside a Ps thread");
+        let _ = thread.queue_user_apc(apc_routine, apc_context, iosb, 0);
+    }
+    Ok(completed.status)
+}

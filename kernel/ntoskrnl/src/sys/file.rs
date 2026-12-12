@@ -139,6 +139,9 @@ fn create_file(out: u32, attributes: u32, iosb: u32, open: Open) -> Result<(), N
             if let Some(pipe) = ob::downcast::<io_manager::PipeFile>(&object) {
                 return super::pipe::open(pipe, &out, iosb, open.desired, open.options, attributes);
             }
+            if let Some(device_file) = ob::downcast::<io_manager::DeviceFile>(&object) {
+                return super::device::open(device_file, &out, iosb, open.desired, open.options, attributes);
+            }
             let file = ob::downcast::<File>(&object).ok_or(STATUS_OBJECT_TYPE_MISMATCH)?;
             // A trailing `\` names a directory only (vfatfs's VfatCreateFile).
             if name.ends_with('\\') && !file.is_directory() {
@@ -575,6 +578,10 @@ pub(super) fn nt_flush_buffers_file(arguments: &[u32]) -> NtStatus {
 /// `FILE_READ_ATTRIBUTES`, la préparation `FILE_WRITE_ATTRIBUTES`, en plus
 /// du jeton.
 pub(super) fn nt_device_io_control_file(arguments: &[u32]) -> NtStatus {
+    // A driver's file (the sound card's KS filter, ADR-030): `sys::device`.
+    if let Some(status) = super::device::device_io_control(arguments) {
+        return status;
+    }
     status(device_io_control_file(arguments))
 }
 

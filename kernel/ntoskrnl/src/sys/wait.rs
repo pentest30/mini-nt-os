@@ -79,6 +79,9 @@ fn dispatcher_object(object: &ObjectRef) -> Result<*mut DispatcherHeader, NtStat
         // FILE_OBJECT.Event: cleared as each I/O starts, set as it ends.
         return Ok(pipe.event().header());
     }
+    if let Some(file) = ob::downcast::<io_manager::DeviceFile>(object) {
+        return Ok(file.event().header());
+    }
     Err(STATUS_OBJECT_TYPE_MISMATCH)
 }
 
