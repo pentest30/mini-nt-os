@@ -50,8 +50,8 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [231](https://github.com/pentest30/mini-nt-os/pull/231) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [232](https://github.com/pentest30/mini-nt-os/pull/232) | 8 | 4 | 2 | 0 | 2 | 0 | 0 |
-| [239](https://github.com/pentest30/mini-nt-os/pull/239) | 9 | 6 | 3 | 0 | 0 | 0 | 0 |
-| **Total** | **137** | **77** | **18** | **8** | **6** | **28** | **6** |
+| [239](https://github.com/pentest30/mini-nt-os/pull/239) | 10 | 7 | 3 | 0 | 0 | 0 | 0 |
+| **Total** | **138** | **78** | **18** | **8** | **6** | **28** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
 220, 221, 224, 227, 231, 232 et 239 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex
@@ -62,10 +62,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (77 sur 137). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (78 sur 138). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 137. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 138. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -574,10 +574,11 @@ Aucun défaut manqué vérifié.
 
 ## PR 239 : l'horloge à une milliseconde (ADR-028)
 
-Commits relus par Vortex : `0a58ac3` (la PR entière), puis `17e9852`, `d86c46d`, `64729fb` et `5784982` (cinq passes).
-Évalué le 2026-12-12. Neuf remarques, toutes sur la documentation : deux, deux, trois, une et une ; Codex n'a pas relu
-la PR (limite d'usage de son compte). L'ADR s'appelait alors ADR-027 ; le mainteneur l'a renumérotée ADR-028 le
-2026-12-12, la PR 238 ayant pris le 027. La colonne « Remarque » garde le numéro que Vortex citait.
+Commits relus par Vortex : `0a58ac3` (la PR entière), puis `17e9852`, `d86c46d`, `64729fb`, `5784982` et `22771f0`
+(six passes). Évalué le 2026-12-12. Dix remarques : neuf sur la documentation (deux, deux, trois, une et une), puis
+une sur la sonde ; Codex n'a pas relu la PR (limite d'usage de son compte). L'ADR s'appelait alors ADR-027 ; le
+mainteneur l'a renumérotée ADR-028 le 2026-12-12, la PR 238 ayant pris le 027. La colonne « Remarque » garde le numéro
+que Vortex citait.
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
@@ -610,5 +611,12 @@ Une remarque sur `5784982`, la cinquième passe :
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `docs/compat/m8-timers.md:158` | « soit 75 fois la plus longue attente » : la page donne de 72 000 à 139 000 lectures pour la plus longue attente ; dix millions en font 72 au pire, pas 75. | Fondé | 10 000 000 / 139 000 ≈ 71,9 : le 75 ne vaut que pour une attente de 133 000 lectures, que la page ne donne pas. | `3452a18` : « au moins 72 fois » ; le corps de la PR aussi. |
+
+Une remarque nouvelle sur `22771f0`, la sixième passe, qui redonne aussi celle des « 75 fois », déjà corrigée dans
+`3452a18` (après `22771f0`) :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `tests/native/timeres1.c:1` | `NtSetTimerResolution(0, 0, &current)` jette son statut et écrase `current` : si le retrait échoue, la sonde réussit quand même, et l'état du processus que vérifient les apitests reste posé sans signe. | Fondé | Le second appel de l'étape 1 ne vérifiait rien. `sys::time` rend `STATUS_SUCCESS` au premier retrait après une pose, puis `STATUS_TIMER_RESOLUTION_NOT_SET` : la sonde n'aurait vu ni un retrait qui laisse la demande posée, ni une pose non retenue. | `b2b2ddb` : la sonde vérifie les deux retraits (0, puis `c0000245`) et le scénario attend leur marqueur. Chacune des deux mutations la fait échouer, sur AMD et Intel. |
 
 Aucun défaut manqué vérifié.
