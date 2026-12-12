@@ -1,0 +1,163 @@
+# Le son (M8) — `winmm`, `dsound` et le noyau
+
+Le jalon M8 ([05 — Feuille de route](../05-feuille-de-route.md#m8--multimédia-et-jeux)) demande le son : un pilote
+HDA, et une interface entre l'espace utilisateur épinglé et le noyau. Le mainteneur l'a choisie le 2026-12-12 :
+le noyau sert à `mmixer` un sous-ensemble de *kernel streaming*
+([ADR-030](../03-decisions.md#adr-030--son--le-noyau-sert-à-mmixer-un-sous-ensemble-de-kernel-streaming)).
+
+Cette page rassemble les faits sur lesquels l'ADR s'appuie. Ils viennent des sources de ReactOS 0.4.16 (commit
+`51bfc703`), lues le 2026-12-12 comme spécification :
+- `dll/win32/winmm` et `dll/win32/wdmaud.drv` ;
+- `sdk/lib/drivers/sound/mmixer`, `mmebuddy` et `mment4` ;
+- `dll/directx/ksuser`, `dll/directx/wine/dsound` ;
+- `dll/win32/setupapi`, `base/services/umpnpmgr` ;
+- `dll/win32/sndblst`, `dll/win32/mmdrv`.
+
+Le code noyau de ReactOS (`ks`, `portcls`, `sysaudio`, `kmixer`, `wdmaud.sys`) n'a pas été lu. Rien de ce qui suit
+n'a encore tourné sous Mino.
+
+## Comment `winmm` trouve un pilote
+
+Le `winmm` de ReactOS est celui de Wine, avec un chargeur propre à ReactOS (`registry.c`). Il charge les pilotes
+nommés dans `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Drivers32` :
+- les valeurs `wave*`, `midi*`, `aux*` et `mixer*` ;
+- `wavemapper` et `midimapper`.
+
+La ruche SOFTWARE épinglée a `wavemapper` (`msacm32.drv`), `midimapper` (`midimap.dll`) et `midi` (`beepmidi.dll`).
+Elle n'a pas de valeur `wave` : la ligne de `sndblst.dll` est en commentaire dans `boot/bootdata/hivesft.inf`, et
+la chaîne « wdmaud » n'est dans aucune des cinq ruches de `system32\config` (vérifié le 2026-12-12). L'espace
+utilisateur épinglé ne charge donc aucun pilote de son. Un pilote se déclare par les valeurs `wave` et `mixer` de
+`Drivers32`.
+
+## `wdmaud.drv` : `mmixer` parle directement aux filtres KS
+
+Le `wdmaud.drv` épinglé est compilé avec `USE_MMIXER_LIB` (`wdmaud.c`). Tout passe par les fonctions
+`…ByMMixer` de `mmixer.c`, et la bibliothèque `mmixer`, en mode utilisateur, parle directement aux filtres de
+*kernel streaming* (KS) :
+- `\\.\wdmaud` (`wdmaud.sys`) n'est pas ouvert. Le chemin d'XP (`wdmaud.sys`, puis `sysaudio`, puis `kmixer`)
+  n'est pas emprunté.
+- Un seul client ouvre les filtres : `mmixer`. Ses requêtes sont celles des tables ci-dessous.
+
+### Trouver les filtres
+
+`WdmAudInitUserModeMixer` appelle SetupDiGetClassDevs(`KSCATEGORY_AUDIO`,
+`DIGCF_DEVICEINTERFACE | DIGCF_PRESENT`). Pour chaque interface, `mmixer` :
+- ouvre le chemin de l'interface par CreateFileW, en `FILE_FLAG_OVERLAPPED`, sans partage (`0`) ;
+- ouvre la clé de l'interface (SetupDiOpenDeviceInterfaceRegKey), où il lit `FriendlyName`, le nom des
+  périphériques montré aux programmes.
+
+`setupapi` (`SETUP_CreateInterfaceList`, `interface.c`) lit le registre :
+- `SYSTEM\CurrentControlSet\Control\DeviceClasses\{6994AD04-93EF-11D0-A3CC-00A0C9223196}` : une sous-clé par
+  périphérique, avec sa valeur `DeviceInstance` ;
+- sous elle, une sous-clé `#<référence>` par interface, avec sa valeur `SymbolicLink` ;
+- `#<référence>\Control`, valeur `Linked` : à 1, l'interface est active (`SPINT_ACTIVE`). Une interface sans elle
+  est rendue quand même : dans 0.4.16, le tri de `DIGCF_PRESENT` est en `#if 0` ;
+- `SYSTEM\CurrentControlSet\Enum\<instance>`, valeur `ClassGUID`.
+
+Pour chaque instance, `CreateDeviceInfo` appelle `CM_Locate_DevNode_ExW`. Un échec fait échouer toute
+l'énumération, puis le chargement de `wdmaud.drv` (`DRV_LOAD` rend 0). CM_Locate_DevNode passe par RPC (`\pipe\plugplay`) au service PlugPlay. Ce service est `umpnpmgr`,
+dans `svchost.exe -k DcomLaunch`, au démarrage à la demande. Sa réponse, PNP_ValidateDeviceInstance, vérifie
+seulement que la clé `Enum\<instance>` existe. Au démarrage, le service lance aussi un thread qui attend les
+événements du noyau par NtGetPlugPlayEvent.
+
+### Ce que `mmixer` demande à un filtre
+
+Toutes les requêtes passent par DeviceIoControl avec un `OVERLAPPED` et son événement, puis GetOverlappedResult.
+Une taille se demande par un tampon nul : `ERROR_MORE_DATA` ou `ERROR_INSUFFICIENT_BUFFER`, avec la taille dans le
+nombre d'octets rendus.
+
+| Requête | Ce que `mmixer` en fait |
+|---|---|
+| `KSPROPERTY_PIN_CTYPES` | le nombre de pins du filtre |
+| `KSPROPERTY_TOPOLOGY_NODES`, `KSPROPERTY_TOPOLOGY_CONNECTIONS` | le graphe du filtre. Un nœud `KSNODETYPE_DAC` fait une sortie, `KSNODETYPE_ADC` une entrée |
+| `KSPROPERTY_PIN_DATARANGES` | les formats du pin de rendu : canaux, bits et fréquences, d'où les `dwFormats` des capacités de waveOut |
+| `KSPROPERTY_PIN_PHYSICALCONNECTION` | le pin de pont relié à un autre filtre (le filtre de topologie de portcls). Un échec veut dire que la topologie est sur le même filtre |
+| `KSPROPERTY_PIN_NAME`, `KSPROPERTY_PIN_CATEGORY` | le nom et le type des lignes du mixer (haut-parleurs…) |
+| `KSPROPERTY_PIN_CINSTANCES` | les instances possibles et ouvertes d'un pin |
+| `KSPROPERTY_TOPOLOGY_NAME` | le nom d'un nœud, donc d'un contrôle |
+| `KSPROPERTY_AUDIO_VOLUMELEVEL`, `KSPROPERTY_AUDIO_MUTE`, `KSPROPERTY_AUDIO_MUX_SOURCE` | les contrôles du mixer, par nœud et par canal (`KSPROPERTY_TYPE_TOPOLOGY`). Le support de base donne les bornes et le pas du volume |
+| `KSPROPERTY_GENERAL_COMPONENTID` | le nom, quand la clé de l'interface n'a pas `FriendlyName` |
+| `IOCTL_KS_ENABLE_EVENT`, `KSEVENT_CONTROL_CHANGE` | la notification d'un contrôle changé ; MMixerOpen tolère son échec |
+
+`KSPROPERTY_PIN_DATAFLOW` et `KSPROPERTY_PIN_COMMUNICATION` ne servent qu'au MIDI, désactivé dans `mmixer`
+(`MMixerInitializeMidiForFilter` est en commentaire).
+
+Une sortie (`MMixerInitializeFilter`) :
+- les pins en amont du DAC sont ceux du flux ; ils doivent annoncer des formats audio PCM
+  (`KSDATAFORMAT_SPECIFIER_WAVEFORMATEX`) ;
+- en aval, il doit y avoir exactement un pin de pont ;
+- les contrôles du mixer sont les nœuds entre les deux (volume, sourdine…).
+
+### Un flux de sortie
+
+| Requête | Objet | Pour |
+|---|---|---|
+| NtCreateFile relatif au handle du filtre, nom `{146F1A80-4791-11D0-A5D6-28DB04C10000}\` suivi de `KSPIN_CONNECT` et `KSDATAFORMAT_WAVEFORMATEX` en binaire (KsCreatePin de `ksuser`) | filtre | waveOutOpen. Le format est vérifié là, et seulement là : la requête de format de `wdmaud.drv` (WAVE_FORMAT_QUERY) répond toujours oui |
+| `KSPROPERTY_CONNECTION_STATE` (SET) | pin | STOP, ACQUIRE, PAUSE puis RUN à l'ouverture et à waveOutRestart ; l'inverse à waveOutPause et à la fermeture |
+| `IOCTL_KS_WRITE_STREAM` : NtDeviceIoControlFile avec un `KSSTREAM_HEADER` (`Data` : l'adresse des données dans le processus, `DataUsed`, `FrameExtent`) | pin | waveOutWrite. Asynchrone : la fin rappelle `CommitWaveBufferApc` par un APC, avec le `IO_STATUS_BLOCK` |
+| `KSPROPERTY_AUDIO_POSITION` (GET) | pin | waveOutGetPosition, en octets (`TIME_BYTES`) |
+| `IOCTL_KS_RESET_STATE` (`KSRESET_BEGIN`, puis `KSRESET_END`) | pin | waveOutReset : les tampons en cours sont rendus |
+
+Un pin n'a qu'un flux. Deux programmes qui jouent en même temps ouvrent deux instances du pin : sous XP, `kmixer`
+les mélange. Ici, ce serait au filtre de le faire.
+
+## `dsound` : une émulation sur `waveOut`
+
+Le `dsound` épinglé est celui de Wine d'avant `mmdevapi` (`dll/directx/wine/dsound`) :
+- il demande au pilote de `winmm` une interface matérielle par `DRV_QUERYDSOUNDIFACE`, une extension de Wine.
+  `wdmaud.drv` ne la connaît pas ;
+- sans elle, il émule : il mélange lui-même ses tampons dans un tampon primaire, par défaut 44 100 Hz, 16 bits,
+  stéréo (`ds_default_sample_rate`, `ds_default_bits_per_sample`) ;
+- il joue ce tampon par waveOutOpen(`WAVE_MAPPED`, `CALLBACK_FUNCTION`) : le *wave mapper* (`msacm32.drv`)
+  s'intercale, et peut convertir le format par ACM ;
+- les fragments font 512 trames à 44,1 kHz (2 048 octets, 11,6 ms : `DSOUND_fraglen`), 32 dans le tampon de
+  65 536 octets (`ds_hel_buflen`), 10 en file au plus (`ds_snd_queue_max`), écrits par waveOutWrite ;
+- une minuterie multimédia de 10 ms (timeSetEvent, après timeBeginPeriod(2)) mélange la suite ;
+- il appelle aussi waveOutPause (le tampon primaire démarre en pause), waveOutRestart, waveOutReset et le volume.
+
+DirectSound ne demande donc au noyau rien de plus que `waveOut`. Il n'appelle pas waveOutGetPosition : sa position
+vient des fragments rendus.
+
+## Les autres pilotes de l'espace utilisateur épinglé
+
+Deux pilotes de `winmm` des binaires épinglés parlent l'interface des pilotes de son de NT4 : des périphériques
+`\Device\WaveOut0`, `\Device\WaveIn0`…, et les IOCTL de `ntddwave.h` (`IOCTL_WAVE_GET_CAPABILITIES`,
+`IOCTL_WAVE_QUERY_FORMAT`, `IOCTL_WAVE_SET_FORMAT`…).
+
+- **`sndblst.dll`** (avec `mmebuddy` et `mment4`) :
+  - il trouve ses périphériques sous `SYSTEM\CurrentControlSet\Services\sndblst\Parameters\Device*\Devices`
+    (`EnumerateNt4ServiceSoundDevices`) ;
+  - il écrit les données par WriteFileEx ;
+  - ses périphériques s'appellent « ROS Sound Blaster Wave Out », etc. (en dur) ;
+  - sa table de fonctions n'a ni `SetState`, ni `GetPos`, ni `ResetStream` : waveOutPause, waveOutRestart et
+    waveOutGetPosition rendent `MMSYSERR_NOTSUPPORTED`, et waveOutReset attend la fin de chaque tampon ;
+  - il n'a pas de mixer.
+- **`mmdrv.dll`** (2007) n'envoie jamais `IOCTL_WAVE_SET_FORMAT` (`SetDeviceData` est vide), et pause, reset et
+  position y sont à faire (`TODO`).
+
+## Ce que Mino a aujourd'hui (2026-12-12)
+
+- NtDeviceIoControlFile ne connaît que les contrôles privés de l'installateur (`IOCTL_MINO_SETUP_*`,
+  `sys::file`), synchrones : un événement ou un APC rendent `STATUS_NOT_IMPLEMENTED`. Il ne transmet rien à un
+  périphérique.
+- Il n'y a pas de gestionnaire PnP : ni clés `Enum` pour les périphériques, ni interfaces de périphériques.
+  NtPlugPlayControl et NtGetPlugPlayEvent n'ont pas de handler.
+- NPFS achève déjà des demandes asynchrones (`io::request` : `STATUS_PENDING`, puis le bloc d'état, l'événement et
+  l'APC de fin dans le processus du demandeur).
+- `svchost.exe` tourne sur le disque des scénarios `app-*` (tout l'arbre de ReactOS). Le journal série d'`app-7zip`
+  montre que `services.exe` ne parle pas au groupe `DcomLaunch` (« TransactNamedPipe(DcomLaunch, 80) failed
+  (Error 1) »). Que le service PlugPlay réponde n'est pas vérifié.
+- Le PCI se lit (`hal::pci` : configuration, barres). Il n'y a pas de pilote de son.
+
+## QEMU
+
+QEMU 11.1.0 (celui de l'hôte, le 2026-12-12) offre :
+- les contrôleurs HDA `intel-hda` (ICH6) et `ich9-intel-hda` ;
+- les codecs `hda-output` (sortie ligne), `hda-duplex` (sortie et entrée ligne) et `hda-micro` (haut-parleur et
+  micro), dont l'option `mixer` (par défaut `on`) émule les amplificateurs du codec ;
+- `AC97` et `sb16`, plus anciens.
+
+`-audiodev wav,id=snd0,path=FICHIER` écrit le son produit dans un fichier WAV : 44 100 Hz, 16 bits, stéréo par
+défaut (vérifié : l'en-tête écrit par `-device intel-hda -device hda-duplex,audiodev=snd0`). Avec `hda-duplex`,
+QEMU prévient qu'il ne peut ouvrir l'entrée (« Can not open `adc' (no host audio driver) ») : un scénario prendra
+`hda-output`.

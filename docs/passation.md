@@ -1,5 +1,25 @@
 # Notes de passation
 
+- **Le son : l'ADR-030, acceptée** (`claude/adr-030-son`, M8 ;
+  [`compat/m8-son.md`](compat/m8-son.md)).
+  - **Avant.** La feuille de route demandait une ADR sur l'interface de `winmm` et `dsound` (*kernel streaming* ou
+    interface simplifiée). Aucun pilote de son ne se charge : la ruche SOFTWARE épinglée n'a pas de valeur `wave`
+    dans `Drivers32`.
+  - **Ce qui change** (docs seulement).
+    - [`compat/m8-son.md`](compat/m8-son.md) : ce que l'espace utilisateur épinglé demande, lu dans les sources de
+      ReactOS 0.4.16 comme spécification. `wdmaud.drv` est compilé avec `USE_MMIXER_LIB` : `mmixer`, en mode
+      utilisateur, trouve les filtres KS par `setupapi` (registre et service PlugPlay), les interroge par une
+      douzaine de propriétés, crée un pin par KsCreatePin et écrit par IOCTL_KS_WRITE_STREAM asynchrone. Le `dsound`
+      de Wine mélange lui-même et joue par `waveOut`. `sndblst.dll` (NT4) n'a ni pause, ni position, ni mixer.
+      QEMU 11.1 : `intel-hda`, `hda-output`, `-audiodev wav`.
+    - ADR-030 : préparée avec trois options (un sous-ensemble de KS servi à `mmixer`, l'interface de NT4 servie à
+      `sndblst.dll`, un pilote de `winmm` propre à Mino). Le mainteneur a pris la première le 2026-12-12 (« A,
+      kernel streaming ») ; le pilote propre à Mino reste le repli si le service PlugPlay coûte trop.
+  - **Suite** : le premier pas (une interface `KSCATEGORY_AUDIO` enregistrée par le noyau, rendue par
+    SetupDiGetClassDevs, et waveOutGetNumDevs à 1), puis le pilote `drivers/audio/hda`, une option de scénario qui
+    donne à QEMU le périphérique et un fichier WAV, et les scénarios `waveOut` et DirectSound vérifiés dans ce WAV.
+  - **Pas encore** : rien n'a tourné sous Mino. Que PlugPlay (`umpnpmgr` sous `svchost -k DcomLaunch`) réponde
+    n'est pas vérifié ; que le *wave mapper* convertisse un format qu'un pin refuse non plus.
 - **Le SMP avancé au M8 : l'ADR-029** (`claude/m8-smp-adr`, M8, Ke, Mm, HAL ; ADR-029 proposée, qui remplace
   l'ADR-015).
   - **Avant.** Mino n'a qu'un processeur actif ; llvmpipe n'a alors pas de threads de rastérisation, et Quake fait
