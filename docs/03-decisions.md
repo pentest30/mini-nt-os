@@ -642,8 +642,10 @@ fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
 - ⚠️ L'erreur d'étalonnage du TSC devient la dérive de l'horloge : de 0,2 à 0,6 % sous TCG et avec WHPX (le
   dépassement du sondage du port 0x61 sur 10 ms), une fois 2 % avec WHPX, de 0,4 à 3,3 % sous VirtualBox. C'était
   déjà celle de l'APIC, étalonné sur la même fenêtre. Une fenêtre plus longue la réduirait.
-- ⚠️ La période de l'APIC reste celle de l'étalonnage, de 1 à 4,5 % plus longue que l'intervalle sous TCG. Elle ne
-  fait plus l'horloge, seulement le quantum et le moment où les minuteries échues expirent. Dater ensemble les
+- ⚠️ La période de l'APIC reste celle de l'étalonnage, de 1 à 4,5 % plus longue que l'intervalle sous TCG (mesuré
+  à 10 ms ; à 1 ms, l'étalonnage est le même, l'écart n'a pas été remesuré). Elle ne fait plus l'horloge, seulement
+  le moment où les minuteries échues expirent ; depuis l'ADR-027, le quantum est compté en ticks de 10 ms tirés du
+  temps d'interruption, plus par interruption. Dater ensemble les
   lectures de l'APIC et du TSC la corrigerait sous TCG, pas avec WHPX, où chaque lecture de l'APIC sort vers l'hôte
   (1,2 % d'écart mesuré) : c'est une tâche à part, avec l'étalonnage du TSC.
 - ⚠️ Les pas de GetTickCount ne sont plus des multiples de 10 ms. Aucune application connue n'en dépend.
@@ -658,9 +660,9 @@ fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
 - *Recaler l'heure sur le RTC de temps en temps* (comme les outils des hyperviseurs) : des sauts, et les échéances
   restent fausses entre deux recalages.
 
-**À valider.** `smoke` : dix périodes de l'APIC masquées à HIGH_LEVEL ne coûtent pas de temps
-(`clock_self_test`). `d3d9-fps` : la sonde échoue si le compte de ticks s'écarte du compteur de performance de plus
-de 5 % et 100 ms sur une mesure, sous TCG (QEMU bridé ou non) et avec WHPX. VirtualBox (vu le 2026-12-07, une image
+**À valider.** `smoke` : 100 ms de périodes de l'horloge masquées à HIGH_LEVEL ne coûtent pas de temps
+(`clock_self_test` : dix périodes à 10 ms, cent depuis l'ADR-027). `d3d9-fps` : la sonde échoue si le compte de
+ticks s'écarte du compteur de performance de plus de 5 % et 100 ms sur une mesure, sous TCG (QEMU bridé ou non) et avec WHPX. VirtualBox (vu le 2026-12-07, une image
 de `cargo xtask image` avec `heartbeat`) : le bureau d'`explorer` ; le temps de l'invité avance de 98,4 puis 96,8 %
 du temps de l'hôte, ce que prédit à 0,1 % près l'erreur d'étalonnage du TSC de chaque démarrage (+1,7 et +3,3 %).
 Compté par interruptions, il en perdait peu sous VirtualBox. Reste à valider : l'étalonnage du TSC.
