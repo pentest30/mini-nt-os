@@ -26,8 +26,16 @@
 //! keeping a page boundary out of the part of the TSS the processor reads
 //! (SDM vol. 3A, "Task-State Segment").
 //!
+//! # One GDT and one TSS per processor
+//! Each processor loads its own GDT (ADR-029): its TSS descriptor, which
+//! LTR marks busy, and its TEB descriptor ([`set_teb_base`]) are its own.
+//! The entries come in the same order everywhere, so the selectors are the
+//! same on every processor. The boot processor's stacks are static; an
+//! other processor's come from `mm::kstack` ([`init_processor`]).
+//!
 //! WI7e Ch.3 "Trap Dispatching"
 
+use crate::pcr::MAX_PROCESSORS;
 use crate::sync::Once;
 use core::mem::{align_of, size_of};
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -35,9 +43,9 @@ use x86_64::structures::gdt::{Descriptor, Entry, GlobalDescriptorTable, SegmentS
 use x86_64::structures::tss::TaskStateSegment;
 use x86_64::VirtAddr;
 
-// Virtual address of TSS.privilege_stack_table[0] in static memory.
-// Written once inside init(); used by set_kernel_stack_top() at runtime.
-static TSS_RSP0_VA: AtomicU64 = AtomicU64::new(0);
+// Virtual address of TSS.privilege_stack_table[0] of each processor, by
+// number. Written once by its init; used by set_kernel_stack_top() at runtime.
+static TSS_RSP0_VA: [AtomicU64; MAX_PROCESSORS] = [const { AtomicU64::new(0) }; MAX_PROCESSORS];
 
 // ── Static stacks ────────────────────────────────────────────────────────────
 
@@ -66,8 +74,9 @@ pub const DOUBLE_FAULT_IST_INDEX: u16 = 0;
 
 // ── Static storage ────────────────────────────────────────────────────────────
 
-static GDT: Once<(GlobalDescriptorTable, Selectors)> = Once::new();
-static TSS: Once<TssBlock> = Once::new();
+/// The GDT and the TSS of each processor, by number.
+static GDT: [Once<(GlobalDescriptorTable, Selectors)>; MAX_PROCESSORS] = [const { Once::new() }; MAX_PROCESSORS];
+static TSS: [Once<TssBlock>; MAX_PROCESSORS] = [const { Once::new() }; MAX_PROCESSORS];
 
 /// The TSS, aligned on its size rounded up to a power of two: it never
 /// crosses a page (see the module).
@@ -101,7 +110,7 @@ struct Selectors {
 
 // ── Public init ──────────────────────────────────────────────────────────────
 
-/// Initialise and load the GDT.
+/// Initialise and load the boot processor's GDT.
 ///
 /// Builds a TSS with:
 /// - `privilege_stack_table[0]` (RSP0) — kernel stack for ring-3→ring-0 entry.
@@ -110,21 +119,36 @@ struct Selectors {
 /// # Safety
 /// Must be called exactly once, in ring 0, with interrupts disabled.
 pub unsafe fn init() {
-    let block = TSS.call_once(|| {
+    // SAFETY: the two static stacks belong to the boot processor's TSS alone.
+    let (rsp0, double_fault) = unsafe {
+        (
+            (core::ptr::addr_of_mut!(KERNEL_STACK) as *mut u8).add(16 * 1024) as u64,
+            (core::ptr::addr_of_mut!(DOUBLE_FAULT_STACK) as *mut u8).add(DOUBLE_FAULT_STACK_SIZE) as u64,
+        )
+    };
+    // SAFETY: once, on the boot processor, number 0 (contract).
+    unsafe { init_processor(0, rsp0, double_fault) };
+}
+
+/// Builds and loads the GDT and the TSS of processor `number`, the one that
+/// runs: RSP0 at `rsp0`, the double-fault stack (IST[0]) at
+/// `double_fault_top`. Then CS, SS, DS and ES are reloaded from it, and TR.
+///
+/// # Safety
+/// Once per processor, on it, in ring 0, with interrupts disabled; `number`
+/// is its KPCR's. Both stacks are mapped, writable and 16-byte aligned, and
+/// stay its own for good.
+///
+/// # IRQL
+/// HIGH_LEVEL (the processor's startup).
+pub unsafe fn init_processor(number: u32, rsp0: u64, double_fault_top: u64) {
+    let number = number as usize;
+    let block = TSS[number].call_once(|| {
         let mut tss = TaskStateSegment::new();
-
         // RSP0: kernel stack for privilege-level transitions.
-        tss.privilege_stack_table[0] = {
-            let top = unsafe { (core::ptr::addr_of_mut!(KERNEL_STACK) as *mut u8).add(16 * 1024) };
-            VirtAddr::new(top as u64)
-        };
-
+        tss.privilege_stack_table[0] = VirtAddr::new(rsp0);
         // IST[0]: double-fault stack — survives kernel stack overflow.
-        tss.interrupt_stack_table[DOUBLE_FAULT_IST_INDEX as usize] = {
-            let top = unsafe { (core::ptr::addr_of_mut!(DOUBLE_FAULT_STACK) as *mut u8).add(DOUBLE_FAULT_STACK_SIZE) };
-            VirtAddr::new(top as u64)
-        };
-
+        tss.interrupt_stack_table[DOUBLE_FAULT_IST_INDEX as usize] = VirtAddr::new(double_fault_top);
         TssBlock(tss)
     });
     let tss = &block.0;
@@ -136,9 +160,9 @@ pub unsafe fn init() {
     // (4-byte aligned) and creating a reference to a VirtAddr field inside it
     // would be undefined behaviour (misaligned reference).
     // SAFETY: tss is in 'static Once storage — the address is stable forever.
-    TSS_RSP0_VA.store(core::ptr::addr_of!(tss.privilege_stack_table[0]) as u64, Ordering::Relaxed);
+    TSS_RSP0_VA[number].store(core::ptr::addr_of!(tss.privilege_stack_table[0]) as u64, Ordering::Relaxed);
 
-    let (gdt, sel) = GDT.call_once(|| {
+    let (gdt, sel) = GDT[number].call_once(|| {
         let mut gdt = GlobalDescriptorTable::new();
         let kernel_code = gdt.append(Descriptor::kernel_code_segment());
         let kernel_data = gdt.append(Descriptor::kernel_data_segment());
@@ -164,7 +188,13 @@ pub unsafe fn init() {
         load_tss(sel.tss);
     }
 
-    log::trace!("HAL GDT: loaded (kernel CS/DS + TSS [RSP0=16K, IST0=16K] + user32 segments)");
+    log::trace!("HAL GDT: loaded on processor {number} (kernel CS/DS + TSS [RSP0, IST0] + user32 segments)");
+}
+
+/// The boot processor's GDT and selectors: every processor's GDT has the
+/// same entries in the same order.
+fn selectors() -> &'static Selectors {
+    &GDT[0].get().expect("gdt::init not called").1
 }
 
 // ── Selector accessors ────────────────────────────────────────────────────────
@@ -174,33 +204,36 @@ pub unsafe fn init() {
 /// # Panics
 /// Panics if called before `gdt::init()`.
 pub fn user_code32_selector() -> u16 {
-    GDT.get().expect("gdt::init not called").1.user_code32.0
+    selectors().user_code32.0
 }
 
 /// Raw selector value for the 32-bit ring-3 data segment.
 pub fn user_data32_selector() -> u16 {
-    GDT.get().expect("gdt::init not called").1.user_data32.0
+    selectors().user_data32.0
 }
 
 /// Raw selector value for the 32-bit TEB/FS segment (base: the running
 /// thread's TEB, [`set_teb_base`]).
 pub fn user_teb_fs_selector() -> u16 {
-    GDT.get().expect("gdt::init not called").1.user_teb_fs.0
+    selectors().user_teb_fs.0
 }
 
 pub fn kernel_code_selector() -> u16 {
-    GDT.get().expect("gdt::init not called").1.kernel_code.0
+    selectors().kernel_code.0
 }
 
 pub fn kernel_data_selector() -> u16 {
-    GDT.get().expect("gdt::init not called").1.kernel_data.0
+    selectors().kernel_data.0
 }
 
+/// RSP0 of the current processor's TSS.
 pub fn kernel_stack_top() -> u64 {
-    TSS.get().expect("gdt::init not called").0.privilege_stack_table[0].as_u64()
+    let number = crate::pcr::current().number() as usize;
+    TSS[number].get().expect("gdt::init not called").0.privilege_stack_table[0].as_u64()
 }
 
-/// Update TSS.RSP0 — the kernel stack pointer loaded on ring-3 → ring-0 transitions.
+/// Update the current processor's TSS.RSP0 — the kernel stack pointer loaded
+/// on ring-3 → ring-0 transitions.
 ///
 /// Must be called before switching to a new user-mode thread so that interrupts
 /// fired while that thread executes in ring-3 push their saved frame onto its
@@ -210,15 +243,16 @@ pub fn kernel_stack_top() -> u64 {
 /// - `init()` must have been called before this function.
 /// - Caller is responsible for ensuring `rsp0` points to valid, mapped memory
 ///   with at least 512 bytes below it for the CPU interrupt frame.
-/// - On single-CPU Phase 2.5 this is called at DISPATCH_LEVEL (timer ISR)
-///   with IF=0, so no concurrent access to the TSS is possible.
+/// - Called at DISPATCH_LEVEL (the context switch) with IF=0: nothing else
+///   on this processor touches its TSS meanwhile, and no other processor
+///   writes it.
 ///
 /// # IRQL: DISPATCH_LEVEL
 pub unsafe fn set_kernel_stack_top(rsp0: u64) {
-    let ptr = TSS_RSP0_VA.load(Ordering::Relaxed);
+    let ptr = TSS_RSP0_VA[crate::pcr::current().number() as usize].load(Ordering::Relaxed);
     if ptr != 0 {
-        // SAFETY: ptr was stored by init() and points to TSS.privilege_stack_table[0]
-        // which lives in 'static Once<TaskStateSegment> storage.
+        // SAFETY: ptr was stored by init_processor() and points to this
+        // processor's TSS.privilege_stack_table[0], in 'static Once storage.
         // VirtAddr is repr(transparent) over u64 in x86_64 0.15 — writing u64 is safe.
         unsafe { (ptr as *mut u64).write_volatile(rsp0) };
     }
@@ -231,11 +265,12 @@ pub const fn teb_descriptor(base: u32) -> u64 {
     0x0040_F200_0000_0FFF | (base & 0x00FF_FFFF) << 16 | (base >> 24) << 56
 }
 
-/// Points the TEB descriptor at `base`, then reloads FS from it: the CPU
-/// keeps the base of a segment register until it is loaded again. Called at
-/// each switch to a user thread, as XP does with its `KGDT_R3_TEB` entry; user
-/// code that reloads FS with the TEB selector finds its own TEB. The kernel
-/// does not use FS. Without a GDT (host tests), does nothing.
+/// Points the current processor's TEB descriptor at `base`, then reloads FS
+/// from it: the CPU keeps the base of a segment register until it is loaded
+/// again. Called at each switch to a user thread, as XP does with its
+/// `KGDT_R3_TEB` entry; user code that reloads FS with the TEB selector finds
+/// its own TEB. The kernel does not use FS. Without a GDT (host tests), does
+/// nothing.
 ///
 /// # Safety
 /// FS is not in use by the kernel code that runs until the next return to user
@@ -243,7 +278,7 @@ pub const fn teb_descriptor(base: u32) -> u64 {
 ///
 /// # IRQL: DISPATCH_LEVEL (the context switch).
 pub unsafe fn set_teb_base(base: u32) {
-    let Some((gdt, sel)) = GDT.get() else { return };
+    let Some((gdt, sel)) = GDT[crate::pcr::current().number() as usize].get() else { return };
     let entry = &gdt.entries()[sel.user_teb_fs.index() as usize];
     const _: () = assert!(core::mem::size_of::<Entry>() == 8);
     // SAFETY: with the `instructions` feature on x86_64, an `Entry` is a

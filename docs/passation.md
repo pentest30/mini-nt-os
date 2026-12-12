@@ -1,5 +1,29 @@
 # Notes de passation
 
+- **Les autres processeurs démarrent** (`claude/m8-smp-boot`, M8, HAL, Mm ; ADR-029 proposée, PR 243 ;
+  après la PR 246, `smp = N` ; [`compat/m8-smp.md`](compat/m8-smp.md)).
+  - **Avant.** Mino ne démarrait que le processeur du firmware ; les autres attendaient INIT.
+  - **Ce qui change.**
+    - `hal::acpi::processors` lit la MADT (Local APIC et Local x2APIC actifs, sans doublon, 32 au plus).
+    - `mm::init` réserve quatre pages sous 1 Mio, hors de la page 0 (`mm::trampoline_pages`,
+      `PageUsage::Trampoline`).
+    - `hal::smp` : le trampoline (mode réel → mode long d'un coup, saut lointain écrit en octets), INIT-SIPI-SIPI,
+      `ap_entry`. Par processeur : KPCR (`hal::pcr`, tableau statique), GDT et TSS (`hal::gdt::init_processor`),
+      MSR de SYSENTER, APIC à 1 ms (`hal::timer::init_processor` : LINT0 masqué, LINT1 en NMI).
+    - Seule l'horloge du BSP fait le temps et appelle Ke (`hal::idt::boot_processor_clock`) ; celle d'un AP
+      compte ses interruptions.
+    - `ntoskrnl::smp::start`, au bout de la phase 1 : les AP un à un (deux piles de `mm::kstack` chacun), puis la
+      vérification de leurs horloges (dix interruptions au moins chacune, attendues deux secondes au plus : QEMU
+      sans accélérateur, sur un hôte chargé, en fondait jusqu'à n'en compter que 4 en 100 ms). Les AP restent inactifs.
+    - Scénario `smp-boot` (`smp = 4`).
+  - **Vérifié** (2026-12-12, TCG, sur secteur, d'autres sessions compilant et faisant tourner QEMU sur l'hôte).
+    - `smp-boot` passe sur AMD et Intel (10 à 24 interruptions par processeur, en 20 à 200 ms selon la charge).
+    - Mutation : sans `hal::timer::init_processor` sur les AP, `smp-boot` échoue (« a clock stopped »).
+    - `smoke` à un processeur passe. Un premier `smp-boot` sur AMD s'était arrêté dans `boost_self_test` (test de
+      temps de la phase 1, d'avant les AP, hôte chargé) : relancé seul, il passe.
+  - **Pas encore** : IPI et TLB shootdown (la PR suivante, `claude/m8-smp-tlb`), puis Ke sur N processeurs, les
+    affinités, le nombre de processeurs annoncé, et les mesures de Quake.
+
 - **Les fautes de pages à zéro du thread de wined3d, diagnostiquées** (`claude/m8-wined3d-faults`, M8, des docs
   seules, au-dessus de la PR 238 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).
