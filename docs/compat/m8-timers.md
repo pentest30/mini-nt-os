@@ -3,7 +3,7 @@
 Le jalon M8 ([05 — Feuille de route](../05-feuille-de-route.md#m8--multimédia-et-jeux)) demande des timers de haute
 résolution : un jeu qui appelle timeBeginPeriod(1) attend ensuite qu'un Sleep(1), une attente d'une milliseconde et
 une minuterie multimédia d'une milliseconde durent à peu près une milliseconde
-([`ghost-recon.md`](ghost-recon.md#ce-que-le-jeu-attend-du-système)). La décision est l'[ADR-027](../03-decisions.md#adr-027--horloge--une-interruption-par-milliseconde-dès-le-démarrage-le-quantum-compté-en-ticks-de-10-ms).
+([`ghost-recon.md`](ghost-recon.md#ce-que-le-jeu-attend-du-système)). La décision est l'[ADR-028](../03-decisions.md#adr-028--horloge--une-interruption-par-milliseconde-dès-le-démarrage-le-quantum-compté-en-ticks-de-10-ms).
 
 ## Le `winmm` de ReactOS n'appelle pas le noyau (2026-12-09)
 
@@ -163,7 +163,7 @@ d'ATA dans le journal en est le premier pas.
 ## Écarts avec XP
 
 - L'horloge est à une milliseconde pour tous les processus, dès le démarrage (hors du timeBeginPeriod de l'ancien
-  chargeur, qu'aucun programme n'appelle : ADR-027). Sous XP, elle n'y est que tant qu'un processus l'a demandé, et
+  chargeur, qu'aucun programme n'appelle : ADR-028). Sous XP, elle n'y est que tant qu'un processus l'a demandé, et
   l'ordonnanceur garde son quantum.
 - GetTickCount avance à chaque interruption d'horloge, au temps d'interruption (ADR-026) : par pas d'une
   milliseconde quand les interruptions arrivent à l'heure (avec WHPX). Sous TCG, elles arrivent en retard ou

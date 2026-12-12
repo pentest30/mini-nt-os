@@ -83,7 +83,7 @@ pub const NORMAL_PRIORITY: u8 = 8;
 pub const LOW_REALTIME_PRIORITY: u8 = 16;
 
 /// Durée d'un quantum, en ticks de 10 ms (`hal::timer::TICK_INTERVAL_MS`), pas
-/// en interruptions d'horloge (une par milliseconde, ADR-027).
+/// en interruptions d'horloge (une par milliseconde, ADR-028).
 const QUANTUM_TICKS: u32 = 2;
 
 /// Base de répertoire (CR3) de l'espace du système, celle du démarrage : celle

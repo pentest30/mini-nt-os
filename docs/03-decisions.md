@@ -37,7 +37,7 @@ Pour changer une décision acceptée, on écrit une nouvelle ADR qui la remplace
 | 024 | Sections de fichiers : les pages lues à la faute, partagées par le segment du fichier ; le fichier d'une image tenu | **Proposée** (scénarios `section-cache` et `folder-apps`) |
 | 025 | Direct3D : un ICD OpenGL Mesa llvmpipe construit pour XP depuis des sources épinglées, annoncé par le pilote d'affichage | Acceptée |
 | 026 | Horloge : le temps d'interruption suit le TSC, pas le compte des interruptions | **Proposée** (scénarios `smoke` et `d3d9-fps`) |
-| 027 | Horloge : une interruption par milliseconde dès le démarrage, le quantum compté en ticks de 10 ms | **Proposée** (scénarios `timer-resolution` et `smoke`) |
+| 028 | Horloge : une interruption par milliseconde dès le démarrage, le quantum compté en ticks de 10 ms | **Proposée** (scénarios `timer-resolution` et `smoke`) |
 
 ---
 
@@ -619,7 +619,7 @@ fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
 - Le temps système (temps du démarrage plus temps d'interruption), le compte de ticks et les échéances de Ke
   suivent. La roue des timers parcourt déjà tous les emplacements atteints depuis le dernier tick (`ke::timer`) :
   les timers échus pendant un intervalle sauté expirent au tick suivant.
-- Le quantum et la période de l'horloge ne changent pas ici. Depuis l'[ADR-027](#adr-027--horloge--une-interruption-par-milliseconde-dès-le-démarrage-le-quantum-compté-en-ticks-de-10-ms),
+- Le quantum et la période de l'horloge ne changent pas ici. Depuis l'[ADR-028](#adr-028--horloge--une-interruption-par-milliseconde-dès-le-démarrage-le-quantum-compté-en-ticks-de-10-ms),
   l'horloge interrompt toutes les millisecondes, le quantum est compté en ticks de 10 ms tirés du temps
   d'interruption, NtQueryTimerResolution rend 1 ms et NtSetTimerResolution ne change plus la période. Avant elle,
   le quantum était compté par interruption (KeUpdateRunTime), et l'intervalle était la période de l'APIC, que
@@ -629,7 +629,7 @@ fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
   plus forcément d'un multiple de l'intervalle.
 - Côté hôte, `xtask` laisse à chaque QEMU la résolution qu'il demande (`xtask/src/timer_resolution.rs`) :
   l'APIC émulé interrompt toutes les 10 ms, comme le matériel qu'il imite (toutes les millisecondes depuis
-  l'ADR-027).
+  l'ADR-028).
 
 **Conséquences.**
 - ✅ GetTickCount, timeGetTime, le temps système et les attentes suivent l'heure de l'hôte quoi qu'il arrive aux
@@ -644,7 +644,7 @@ fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
   déjà celle de l'APIC, étalonné sur la même fenêtre. Une fenêtre plus longue la réduirait.
 - ⚠️ La période de l'APIC reste celle de l'étalonnage, de 1 à 4,5 % plus longue que l'intervalle sous TCG (mesuré
   à 10 ms ; à 1 ms, l'étalonnage est le même, l'écart n'a pas été remesuré). Elle ne fait plus l'horloge, seulement
-  le moment où les minuteries échues expirent ; depuis l'ADR-027, le quantum est compté en ticks de 10 ms tirés du
+  le moment où les minuteries échues expirent ; depuis l'ADR-028, le quantum est compté en ticks de 10 ms tirés du
   temps d'interruption, plus par interruption. Dater ensemble les
   lectures de l'APIC et du TSC la corrigerait sous TCG, pas avec WHPX, où chaque lecture de l'APIC sort vers l'hôte
   (1,2 % d'écart mesuré) : c'est une tâche à part, avec l'étalonnage du TSC.
@@ -661,7 +661,7 @@ fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
   restent fausses entre deux recalages.
 
 **À valider.** `smoke` : 100 ms de périodes de l'horloge masquées à HIGH_LEVEL ne coûtent pas de temps
-(`clock_self_test` : dix périodes à 10 ms, cent depuis l'ADR-027). `d3d9-fps` : la sonde échoue si le compte de
+(`clock_self_test` : dix périodes à 10 ms, cent depuis l'ADR-028). `d3d9-fps` : la sonde échoue si le compte de
 ticks s'écarte du compteur de performance de plus de 5 % et 100 ms sur une mesure, sous TCG (QEMU bridé ou non) et avec WHPX. VirtualBox (vu le 2026-12-07, une image
 de `cargo xtask image` avec `heartbeat`) : le bureau d'`explorer` ; le temps de l'invité avance de 98,4 puis 96,8 %
 du temps de l'hôte, ce que prédit à 0,1 % près l'erreur d'étalonnage du TSC de chaque démarrage (+1,7 et +3,3 %).
@@ -669,7 +669,7 @@ Compté par interruptions, il en perdait peu sous VirtualBox. Reste à valider :
 
 ---
 
-## ADR-027 — Horloge : une interruption par milliseconde dès le démarrage, le quantum compté en ticks de 10 ms
+## ADR-028 — Horloge : une interruption par milliseconde dès le démarrage, le quantum compté en ticks de 10 ms
 
 **Statut.** Proposée le 2026-12-09.
 

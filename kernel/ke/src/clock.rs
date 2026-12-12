@@ -2,7 +2,7 @@
 //! avancée par `hal::timer` (02 §Ke, « Horloges »).
 
 /// Crochet d'horloge (`hal::timer::set_clock_hook`), à chaque interruption
-/// (toutes les millisecondes, ADR-027) : DPC d'expiration si l'heure atteint un
+/// (toutes les millisecondes, ADR-028) : DPC d'expiration si l'heure atteint un
 /// timer armé ; et, quand l'interruption finit `ticks` ticks de 10 ms
 /// (`hal::timer::TICK_INTERVAL_MS`), ces ticks imputés au quantum du thread
 /// courant. Comme NT, qui compte le quantum en périodes de KeMaximumIncrement

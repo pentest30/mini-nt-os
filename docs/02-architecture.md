@@ -160,7 +160,7 @@ Chaque composant est une crate dont l'API publique est minimale. Les dépendance
 - **IRQL** : `PASSIVE`, `APC`, `DISPATCH`, `DIRQL`, `HIGH`, implémentés via le TPR de l'APIC.
 - **APC** : noyau spéciaux, noyau normaux et utilisateur. Les APC utilisateur sont livrées au retour vers le mode utilisateur via `ntdll!KiUserApcDispatcher`.
 - **DPC** : une file par CPU, vidée à la descente sous `DISPATCH_LEVEL`. Elle n'alloue jamais.
-- **Timers** : roue de timers, `KTIMER` périodiques, résolution d'une milliseconde dès le démarrage et quantum compté en ticks de 10 ms (ADR-027 : le `winmm` de Wine n'appelle pas `NtSetTimerResolution`).
+- **Timers** : roue de timers, `KTIMER` périodiques, résolution d'une milliseconde dès le démarrage et quantum compté en ticks de 10 ms (ADR-028 : le `winmm` de Wine n'appelle pas `NtSetTimerResolution`).
 - **Exceptions** : trames de trap, `KiDispatchException` vers les gestionnaires noyau ou vers `ntdll!KiUserExceptionDispatcher`, et écran d'erreur fatale (`KeBugCheckEx`).
 - **Callbacks vers le mode utilisateur** : `KeUserModeCallback`, avec une pile noyau chaînée par callback et un retour via `int 2Bh` (`NtCallbackReturn`). Ils sont indispensables à win32k pour appeler les procédures de fenêtre (WndProc).
 

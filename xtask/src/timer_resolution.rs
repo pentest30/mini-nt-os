@@ -6,7 +6,7 @@
 //! request (power throttling, `PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION`)
 //! for a process the user does not see, as QEMU started with `-display none`:
 //! its waits then end on the system's default period of 15.6 ms, and the APIC
-//! timer, then programmed for 10 ms (1 ms since ADR-027), interrupted the
+//! timer, then programmed for 10 ms (1 ms since ADR-028), interrupted the
 //! guest every 15.6 ms. Measured on a laptop on battery (2026-12-07,
 //! docs/compat/m8-direct3d.md): a wait of 10 ms lasted 17.7 ms with
 //! timeBeginPeriod(1), 10.7 ms once the process was opted out; the guest got

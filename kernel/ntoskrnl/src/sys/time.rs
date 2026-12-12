@@ -48,7 +48,7 @@ fn give_ulongs(at: [u32; 3], values: [u32; 3]) -> Result<(), NtStatus> {
 /// résolution « minimale » de NT est l'intervalle le plus long
 /// (KeMaximumIncrement, 15 ms), la « maximale » le plus court
 /// (KeMinimumIncrement, 1 ms) ; la courante est l'intervalle de l'horloge,
-/// 1 ms dès le démarrage (ADR-027).
+/// 1 ms dès le démarrage (ADR-028).
 pub(super) fn nt_query_timer_resolution(arguments: &[u32]) -> NtStatus {
     let current = hal::timer::CLOCK_INTERVAL_100NS.load(Ordering::Relaxed) as u32;
     let values = [hal::timer::MAXIMUM_INCREMENT, hal::timer::MINIMUM_INCREMENT, current];
@@ -57,7 +57,7 @@ pub(super) fn nt_query_timer_resolution(arguments: &[u32]) -> NtStatus {
 
 /// NtSetTimerResolution(RequestedResolution, Set, *ActualResolution) : la
 /// résolution demandée ne change rien — l'horloge de Mino est à la plus fine
-/// dès le démarrage (1 ms, ADR-027), ce que NT rendrait à un processus qui
+/// dès le démarrage (1 ms, ADR-028), ce que NT rendrait à un processus qui
 /// demande 1 ms ou plus (la résolution du système est la plus fine des
 /// demandes). `Set` pose la résolution du processus ; sans en avoir posé, la
 /// demande rend `STATUS_TIMER_RESOLUTION_NOT_SET`, et la première après en

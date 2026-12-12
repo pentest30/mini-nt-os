@@ -1,5 +1,5 @@
 /*
- * The clock's resolution (M8, ADR-027): a Win32 program (subsystem WINDOWS),
+ * The clock's resolution (M8, ADR-028): a Win32 program (subsystem WINDOWS),
  * compiled with MinGW and linked to ReactOS's kernel32 and winmm, which the
  * scenario `timer-resolution` puts on the boot disk in the place of
  * winlogon.exe. Games call timeBeginPeriod(1), then expect Sleep(1), a wait

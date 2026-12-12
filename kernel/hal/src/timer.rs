@@ -10,7 +10,7 @@
 //!   6. Enable interrupts — ISR at vector [`CLOCK_VECTOR`] calls `tick()` + EOI.
 //!
 //! The clock interrupts every millisecond, the finest resolution, from the
-//! start (ADR-027): an XP clock once a program has called `timeBeginPeriod(1)`.
+//! start (ADR-028): an XP clock once a program has called `timeBeginPeriod(1)`.
 //! The pinned ReactOS's winmm (Wine's) never asks the kernel: its
 //! timeBeginPeriod returns without a system call, and no DLL of the pinned
 //! userland calls NtSetTimerResolution. Ke still charges the quantum by
@@ -54,7 +54,7 @@ use x86_64::instructions::port::Port;
 pub const TICK_INTERVAL_MS: u64 = 10;
 
 /// The period of the clock interrupt from the start, in milliseconds: the
-/// resolution of timers and waits (ADR-027). `Sleep(1)` lasts one or two
+/// resolution of timers and waits (ADR-028). `Sleep(1)` lasts one or two
 /// periods.
 pub const CLOCK_INTERVAL_MS: u64 = 1;
 
@@ -507,7 +507,7 @@ pub fn performance_counter() -> (u64, u64) {
 /// Reprogram the APIC timer to the requested resolution.
 ///
 /// NtSetTimerResolution does not call it: the clock stays at the finest
-/// resolution ([`CLOCK_INTERVAL_MS`], ADR-027). The old loader's
+/// resolution ([`CLOCK_INTERVAL_MS`], ADR-028). The old loader's
 /// `timeBeginPeriod` (`syscall.rs`) and the self-tests do.
 /// `hundred_ns = 10_000` → 1 ms; clamped to [1, 15] ms.
 ///
@@ -666,7 +666,7 @@ mod tests {
     }
 
     /// Without the time-stamp counter (on the host), a tick adds the interval:
-    /// 1 ms from the start (ADR-027); after `set_resolution`, the new one
+    /// 1 ms from the start (ADR-028); after `set_resolution`, the new one
     /// (GetTickCount ran up to 10 times too fast after `timeBeginPeriod(1)`).
     /// Ten interrupts of 1 ms make one scheduler tick.
     #[test]
@@ -687,7 +687,7 @@ mod tests {
     /// The scheduler ticks an interrupt completes: none between two
     /// multiples of 10 ms, one when it passes one, several when the host
     /// delivered the interrupt late. Counted by interrupts, the quantum would
-    /// be ten times shorter at 1 ms (ADR-027).
+    /// be ten times shorter at 1 ms (ADR-028).
     #[test]
     fn an_interrupt_completes_the_ticks_it_passes() {
         let tick = TICK_INTERVAL_MS * 10_000;

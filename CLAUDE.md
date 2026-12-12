@@ -734,7 +734,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `gl_texture_anisotropy` de Mark V borne la variable entre 1 et 0 sans fin. Un plancher à ce blocage (le moteur
   qui meurt d'une exception : « [quake] BLOCKED »), dont la suite est au mainteneur (un Mesa plus récent, ou un
   moteur qui borne ce maximum).
-  Les timers d'une milliseconde ([`docs/compat/m8-timers.md`](docs/compat/m8-timers.md), ADR-027 proposée) : le
+  Les timers d'une milliseconde ([`docs/compat/m8-timers.md`](docs/compat/m8-timers.md), ADR-028 proposée) : le
   `winmm` de Wine n'appelle pas le noyau (son timeBeginPeriod fait seulement lire le compteur de performance à
   timeGetTime), et Sleep(1) durait 10 ms. L'horloge interrompt donc toutes les millisecondes dès le démarrage
   (`hal::timer::CLOCK_INTERVAL_MS`) ; le quantum, les boosts et la famine restent comptés en ticks de 10 ms

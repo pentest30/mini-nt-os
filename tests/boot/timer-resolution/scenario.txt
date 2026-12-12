@@ -1,4 +1,4 @@
-# The clock's resolution (M8, ADR-027; tests/native/timeres1.c, MinGW,
+# The clock's resolution (M8, ADR-028; tests/native/timeres1.c, MinGW,
 # linked to ReactOS's kernel32 and winmm): TIMERES1.EXE takes the place of
 # winlogon.exe. Games call timeBeginPeriod(1), then expect Sleep(1), a wait
 # of 1 ms and a periodic multimedia timer of 1 ms to take about a

@@ -1,7 +1,7 @@
 # Notes de passation
 
-- **Les timers d'une milliseconde : timeBeginPeriod(1)** (`claude/timer-1ms`, M8, ADR-027 proposée,
-  [`compat/m8-timers.md`](compat/m8-timers.md)).
+- **Les timers d'une milliseconde : timeBeginPeriod(1)** (`claude/timer-1ms`, M8, ADR-028 proposée,
+  [`compat/m8-timers.md`](compat/m8-timers.md) ; l'ADR-027 est celle de la PR 238, l'ICD Mesa en 21.3.9).
   - **Le défaut.** Le `winmm` de ReactOS épinglé (celui de Wine) n'appelle pas le noyau : son timeBeginPeriod de
     5 ms ou moins fait seulement lire le compteur de performance à timeGetTime. Personne dans l'espace utilisateur
     épinglé n'appelle NtSetTimerResolution. L'horloge de Mino interrompait toutes les 10 ms : Sleep(1) durait

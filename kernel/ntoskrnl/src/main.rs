@@ -909,7 +909,7 @@ fn symbols_self_test() {
 }
 
 /// The clock periods in `ms` milliseconds. The self-tests that check what the
-/// IRQL masks wait in periods, which last 1 ms since ADR-027; their windows
+/// IRQL masks wait in periods, which last 1 ms since ADR-028; their windows
 /// keep the length they had with the 10 ms clock. Three periods of 1 ms were
 /// too short on a loaded host: `tpr_self_test` got no clock interrupt in them
 /// (`minmax` on Intel, 2026-12-10).
@@ -1038,7 +1038,7 @@ fn deferred_preemption_self_test() {
     log::info!("[smoke] dispatch deferred: {} ticks under a KSpinLock without preemption, run on release", TICKS);
 }
 
-/// Checks the quantum's length (ADR-027, `ke::clock`): two ticks of 10 ms,
+/// Checks the quantum's length (ADR-028, `ke::clock`): two ticks of 10 ms,
 /// whatever the clock's interval. The boot thread and a kernel thread of its
 /// priority both spin for 200 ms and take turns at each quantum end: about ten
 /// switches. Charged at each clock interrupt (every millisecond), the quantum
