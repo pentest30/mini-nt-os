@@ -753,6 +753,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   NtSetTimerResolution ne change plus la période. Scénario `timer-resolution` (`tests/native/timeres1.c` : Sleep(1)
   et une attente d'une milliseconde en 1,8 ms en moyenne sous TCG, une minuterie multimédia d'une milliseconde) ;
   `smoke` vérifie que le quantum reste de 20 ms (`quantum_self_test`).
+  Le son ([`docs/compat/m8-son.md`](docs/compat/m8-son.md), ADR-030 à décider) : le `wdmaud.drv` épinglé parle
+  directement aux filtres de *kernel streaming* par sa bibliothèque `mmixer` (ni `wdmaud.sys`, ni `sysaudio`, ni
+  `kmixer`), et le `dsound` de Wine joue par `waveOut`. L'ADR compare un sous-ensemble de KS (recommandé), l'interface
+  de NT4 de `sndblst.dll` et un pilote de `winmm` propre à Mino ; le mainteneur tranche.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

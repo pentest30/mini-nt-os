@@ -145,7 +145,8 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   Optimisation du moteur DIB et de
   `StretchDIBits` (fait : la copie par lignes d'une DIB de 32 bits peinte 1:1,
   [le chemin direct](compat/m8-direct3d.md#le-chemin-direct-de-stretchdibits)).
-- Son : pilote HDA, et ADR à rédiger sur l'interface `winmm` et `dsound` (*kernel streaming* ou interface simplifiée).
+- Son : pilote HDA, et l'interface entre le noyau et `winmm`, `dsound` (*kernel streaming* ou interface simplifiée :
+  ADR-030, à décider ; ce que l'espace utilisateur épinglé demande : [`compat/m8-son.md`](compat/m8-son.md)).
 - DirectInput (les crochets de bas niveau dont le `dinput` de Wine tire ses données :
   [`compat/m8-directinput.md`](compat/m8-directinput.md)), timers haute résolution (`timeBeginPeriod(1)` réel ; fait : l'horloge interrompt toutes les millisecondes
   dès le démarrage, ADR-028, [`compat/m8-timers.md`](compat/m8-timers.md)).

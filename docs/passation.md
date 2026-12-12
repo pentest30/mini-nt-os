@@ -1,5 +1,26 @@
 # Notes de passation
 
+- **Le son : l'ADR-030, à décider** (`claude/adr-030-son`, M8 ;
+  [`compat/m8-son.md`](compat/m8-son.md)).
+  - **Avant.** La feuille de route demandait une ADR sur l'interface de `winmm` et `dsound` (*kernel streaming* ou
+    interface simplifiée). Aucun pilote de son ne se charge : la ruche SOFTWARE épinglée n'a pas de valeur `wave`
+    dans `Drivers32`.
+  - **Ce qui change** (docs seulement).
+    - [`compat/m8-son.md`](compat/m8-son.md) : ce que l'espace utilisateur épinglé demande, lu dans les sources de
+      ReactOS 0.4.16 comme spécification. `wdmaud.drv` est compilé avec `USE_MMIXER_LIB` : `mmixer`, en mode
+      utilisateur, trouve les filtres KS par `setupapi` (registre et service PlugPlay), les interroge par une
+      douzaine de propriétés, crée un pin par KsCreatePin et écrit par IOCTL_KS_WRITE_STREAM asynchrone. Le `dsound`
+      de Wine mélange lui-même et joue par `waveOut`. `sndblst.dll` (NT4) n'a ni pause, ni position, ni mixer.
+      QEMU 11.1 : `intel-hda`, `hda-output`, `-audiodev wav`.
+    - ADR-030 : trois options (un sous-ensemble de KS servi à `mmixer`, l'interface de NT4 servie à `sndblst.dll`,
+      un pilote de `winmm` propre à Mino), conséquences et recommandation (A, le sous-ensemble de KS, avec un premier
+      pas qui vérifie le service PlugPlay ; C en repli).
+  - **À trancher par le mainteneur** : l'option. La suite en dépend : le pilote `drivers/audio/hda`, l'interface
+    choisie, une option de scénario qui donne à QEMU le périphérique et un fichier WAV, puis les scénarios
+    `waveOut` et DirectSound vérifiés dans ce WAV.
+  - **Pas encore** : rien n'a tourné sous Mino. Que PlugPlay (`umpnpmgr` sous `svchost -k DcomLaunch`) réponde
+    n'est pas vérifié ; que le *wave mapper* convertisse un format qu'un pin refuse non plus.
+
 - **Quake sous Mesa 21.3.9 : une image par seconde, le blocage suivant** (`claude/m8-quake-2139`, M8, au-dessus de
   la PR 238 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#quake-sous-mesa-2139--une-image-par-seconde-le-blocage-suivant)).
