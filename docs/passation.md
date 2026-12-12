@@ -1,5 +1,25 @@
 # Notes de passation
 
+- **La revue de la PR 240 : le plancher de Quake demande une démo qui avance** (`claude/m8-quake-review-240`, M8,
+  après la fusion de la PR 240 ;
+  [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-240--quake-sous-mesa-2139-une-image-par-seconde)).
+  - **Avant.** La sonde de `quake-timedemo` disait BELOW 300 s après « Playing demo », sans preuve que la démo
+    avançait : un moteur figé faisait passer le scénario (Codex, P2). La phrase sur le sommeil de l'hôte laissait
+    croire faussés les débits du tableau (Vortex).
+  - **Ce qui change.**
+    - La sonde (`tests/native/quake1.c`) lit 16 × 16 pixels de la fenêtre du moteur toutes les 2 s une fois la démo
+      commencée (GetPixel sur le DC de la fenêtre). Une image qui ne change pas pendant 120 s donne FAIL (« the demo
+      stopped moving ») ; BELOW dit combien de fois elle a changé (« the demo moves: … »), ce que le scénario attend.
+    - `compat/m8-direct3d.md` : le plancher le dit ; la phrase sur le sommeil dit quel run l'a subi, et que les
+      débits du tableau n'en sont pas faussés (le saut vient 49 s après la dernière image comptée).
+    - Les trois remarques évaluées dans `revues/mergestorm-vortex.md` (une seule table de bilan, un seul total).
+  - **Vérifié** (WHPX, un hôte chargé par d'autres QEMU).
+    - `quake-timedemo` passe en 920 s : l'image change 105 fois pendant les 300 s de la démo.
+    - Un run où la sonde suspend le fil principal du moteur une fois la démo en mouvement (un essai temporaire,
+      jamais commité) finit en FAIL, l'image figée depuis 120 s. Avec 60 s, un run a échoué pendant le chargement
+      du niveau, plus d'une minute sur cet hôte : d'où 120 s.
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+
 - **Quake sous Mesa 21.3.9 : une image par seconde, le blocage suivant** (`claude/m8-quake-2139`, M8, au-dessus de
   la PR 238 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#quake-sous-mesa-2139--une-image-par-seconde-le-blocage-suivant)).

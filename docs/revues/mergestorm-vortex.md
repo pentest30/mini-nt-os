@@ -53,10 +53,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [235](https://github.com/pentest30/mini-nt-os/pull/235) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [238](https://github.com/pentest30/mini-nt-os/pull/238) | 4 | 3 | 1 | 0 | 0 | 0 | 2 |
 | [239](https://github.com/pentest30/mini-nt-os/pull/239) | 9 | 6 | 3 | 0 | 0 | 0 | 0 |
-| **Total** | **142** | **81** | **19** | **8** | **6** | **28** | **8** |
+| [240](https://github.com/pentest30/mini-nt-os/pull/240) | 3 | 1 | 2 | 0 | 0 | 0 | 0 |
+| **Total** | **145** | **82** | **21** | **8** | **6** | **28** | **8** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239 et 242 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240 et 242 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
 à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`,
 le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette
@@ -69,10 +70,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (81 sur 142). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (82 sur 145). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 142. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 145. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -656,3 +657,17 @@ Une remarque sur `5784982`, la cinquième passe :
 | `docs/compat/m8-timers.md:158` | « soit 75 fois la plus longue attente » : la page donne de 72 000 à 139 000 lectures pour la plus longue attente ; dix millions en font 72 au pire, pas 75. | Fondé | 10 000 000 / 139 000 ≈ 71,9 : le 75 ne vaut que pour une attente de 133 000 lectures, que la page ne donne pas. | `3452a18` : « au moins 72 fois » ; le corps de la PR aussi. |
 
 Aucun défaut manqué vérifié.
+
+## PR 240 : Quake sous Mesa 21.3.9, une image par seconde
+
+Commits relus : `d0ec04d` par Vortex et par Codex, puis `0659ddb` par Vortex (la fusion de la PR 238 dans sa
+branche). Évalué le 2026-12-12, après la fusion de la PR 240 dans la PR 238, puis de celle-ci dans `main` : les
+corrections vont dans une PR à part. Vortex a posté une remarque, reprise à sa seconde passe ; Codex en a posté une.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-direct3d.md:676` | « Deux runs de la mesure ci-dessus l'ont subi » (le sommeil de l'hôte, qui fait tomber les limites de la sonde) : les débits du tableau (0,98 et 1,85 images par seconde) et la conclusion qu'on en tire ne disent pas qu'ils pourraient être faux. | Partiellement fondé | La phrase laisse croire que les runs mesurés en sont faussés, sans le dire ni le démentir. Ils ne le sont pas : dans le run de l'anisotropie à 1, le temps saute à +330 s, 49 s après la dernière image comptée (+282 s) ; le run de l'anisotropie à 2 n'a pas de saut (5,6 s au plus entre deux lignes relayées, au chargement du niveau). Les journaux série des deux runs le montrent. | La phrase dit quel run l'a subi, où, et que les débits n'en sont pas faussés : `57d772a`. |
+| idem (hors des lignes changées, sur `0659ddb`) | La même, reprise. | Partiellement fondé | Voir la ligne précédente. | Le même commit. |
+| `tests/native/quake1.c:284` (Codex, P2) | Un moteur figé après « Playing demo » finit en BELOW, que le scénario accepte : rien ne prouve que la démo avance encore. | Fondé | `demo_playing` ne retient qu'une ligne du journal, et la branche de `DEMO_LIMIT_MS` ne regarde que le temps : un interblocage du rendu, qui faisait échouer le scénario sur sa limite avant la PR, le fait passer. Le moteur n'écrit rien pendant la démo sans `r_speeds` : son journal ne peut pas servir de preuve. | La sonde lit 16 × 16 pixels de la fenêtre du moteur toutes les 2 s ; une image qui ne change pas pendant 120 s donne FAIL, et BELOW dit combien de fois elle a changé, ce que le scénario attend : `6fc5c92`. Vérifié avec WHPX : `quake-timedemo` passe (l'image change 105 fois en 300 s), et un run où la sonde suspend le fil principal du moteur, une fois la démo en mouvement, finit en FAIL (un essai temporaire, jamais commité). |
+
+Défauts manqués : aucun trouvé à la relecture du diff de la sonde et du scénario.
