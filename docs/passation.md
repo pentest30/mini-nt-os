@@ -1,5 +1,21 @@
 # Notes de passation
 
+- **Les docs qu'une fusion abîme sans conflit, vérifiées par `cargo xtask lint`** (`claude/lint-docs` ;
+  `xtask/src/docs.rs`).
+  - **Avant** : des PR parallèles qui ajoutaient au même tableau ou au même paragraphe fusionnaient sans conflit,
+    et `main` gardait les deux copies : deux lignes **Total** au bilan de Vortex (les PR 232 et 233), deux ADR-027
+    proposées en même temps (les PR 238 et 239), l'ADR-030 avant l'ADR-029 (les PR 243 et 244), une fin de phrase
+    copiée devant deux autres dans CLAUDE.md. Rien ne le vérifiait.
+  - **Fait** : `cargo xtask lint` commence par trois contrôles. Le bilan de
+    [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md) : une ligne par PR, dans l'ordre, dont les
+    remarques sont la somme des cinq verdicts, une seule ligne **Total**, la somme de chaque colonne. Les ADR de
+    [`03-decisions.md`](03-decisions.md) : l'index et les sections donnent les mêmes numéros, une fois chacun,
+    dans l'ordre. CLAUDE.md : aucune suite de 8 mots n'y paraît deux fois (la fin de phrase copiée en avait 9).
+    L'ADR-029 remise avant l'ADR-030 (index et sections, texte inchangé) ; une phrase de CLAUDE.md, qui annonçait
+    dans les mêmes mots ce qu'en dit l'étape 25, reformulée.
+  - **Vérifié** : 12 tests de `xtask` (`docs::tests`), dont un par dégât vu dans `main` ; le contrôle signale les
+    deux défauts de `main` du 2026-12-12, le bilan doublé de `f1ca52b7` et la fin de phrase copiée de `3987c3ab` ;
+    `cargo xtask lint`, `cargo test --release --workspace`.
 - **Les fautes de pages à zéro du thread de wined3d, diagnostiquées** (`claude/m8-wined3d-faults`, M8, des docs
   seules, au-dessus de la PR 238 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).

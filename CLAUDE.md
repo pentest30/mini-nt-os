@@ -239,8 +239,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   le tas et remplit le `CLIENTINFO`) ; dispositions de clavier (`win32k::keyboard` : le fichier lu par le noyau
   d'après le registre, ses tables trouvées sans exécuter `KbdLayerDescriptor`) : `winlogon` crée `WinSta0` et ses
   bureaux, s'y place, charge `00000409`, démarre son serveur RPC (le tube nommé `\pipe\winreg`, voir NPFS plus
-  bas), lance `services.exe` et `lsass.exe`, charge `msgina`, crée sa fenêtre SAS et reste dans sa boucle (voir
-  plus bas).
+  bas) ; la suite, `services.exe` et `lsass.exe`, `msgina`, la fenêtre SAS et sa boucle, est plus bas.
   Premier affichage : pilote d'affichage (`win32k::display`, trait `DisplayDriver`, `drivers/video/gopfb` sur le
   framebuffer UEFI), moteur DIB (`win32k::gdi::dib`) ; la fenêtre du bureau (`win32k::window` : `WND` et `CLS` dans
   le tas du bureau, handle dans la table USER de la section partagée, `win32k::handles` ; DesktopWindowProc côté
@@ -768,7 +767,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
 `cargo xtask` (02 §9.2, `xtask/`) :
 
 ```bash
-cargo xtask lint                                     # cargo fmt --check, clippy -D warnings (hôte et bare-metal)
+cargo xtask lint                                     # docs abîmées par une fusion, cargo fmt --check, clippy -D warnings
 cargo xtask test                                     # tests hôte, puis scénarios de démarrage QEMU (tests/boot/)
 cargo xtask test --boot --scenario smoke --cpu intel # un scénario, un CPU
 cargo xtask test --boot --scenario smoke --smp 4     # avec 4 processeurs (QEMU -smp, ADR-029)

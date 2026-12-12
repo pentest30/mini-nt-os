@@ -100,7 +100,9 @@ Ce qui ressort :
    - la suite donnée (le commit qui corrige, ou rien et pourquoi).
 3. Lister ensuite les défauts manqués, avec qui les a trouvés. Un défaut signalé par une autre revue et pas encore
    vérifié va dans « Manqués possibles », hors du bilan.
-4. Mettre à jour le bilan : la ligne de la PR, le total, et ce qui reste à évaluer.
+4. Mettre à jour le bilan : la ligne de la PR, le total, et ce qui reste à évaluer. `cargo xtask lint`
+   (`xtask/src/docs.rs`) vérifie le bilan : une ligne par PR, dans l'ordre, dont les remarques sont la somme des
+   cinq verdicts, et une seule ligne **Total**, la somme de chaque colonne.
 
 ## PR 122 : le défilement, le caret et les menus
 
