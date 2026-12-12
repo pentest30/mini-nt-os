@@ -1,5 +1,34 @@
 # Notes de passation
 
+- **Io met au journal les erreurs d'ATA** (`claude/ata-error-log`, Io ; l'échec de `persistence` vu en CI sur la PR
+  239, [`compat/m8-timers.md`](compat/m8-timers.md#un-échec-de-persistence-en-ci)).
+  - **Avant.** `io::disk::AtaDisk` jetait l'erreur de `hal::ata` (`map_err(|_| FatError::Io)`) : un échec du disque
+    devenait STATUS_IO_DEVICE_ERROR sans rien de plus. Le 2026-12-11, `persistence` a échoué ainsi une fois en CI
+    (le run `push` de `0a58ac3`, job 150062321982 : « [m4] persistence: failed: first boot: 0xc0000185 »), et le
+    journal ne disait ni la commande, ni le LBA, ni s'il s'agissait d'un délai dépassé (`AtaError::Timeout`, plus de
+    `hal::ata::SPINS` lectures de l'état) ou d'une erreur signalée par le disque (`AtaError::Device`).
+  - **Ce qui change.**
+    - Une commande qui échoue est mise au journal, sur le chemin d'erreur seul :
+      « [WARN] io: ATA secondary master: WRITE SECTORS at LBA 123, 1 sector: timeout (status 0xD0) »,
+      « … device error (status 0x51, error 0x04) », « … FLUSH CACHE: … ». Une lecture de plusieurs commandes donne
+      le LBA et le nombre de secteurs de celle qui échoue ; une demande hors du disque est mise au journal aussi
+      (« out of range (disk of N sectors) »).
+    - Les 16 premières erreurs du démarrage (`io::disk::REPORTED_ERRORS`), puis une ligne dit que les suivantes sont
+      tues : un disque qui ne répond plus ferait échouer chaque passage de l'écrivain paresseux.
+    - `hal::ata::AtaDrive` se nomme par sa place (« secondary master ») ; `AtaDisk` prend son disque par le trait
+      `io::disk::Drive` (`AtaDrive`, ou dans les tests un disque qui échoue).
+  - **Vérifié.** Le test hôte `disk::tests::a_failed_command_is_logged_with_its_lba_and_error` (un disque factice, le
+    journal capturé) ; six mutations le font échouer : pas de journal, l'ancien `map_err` sur l'écriture ou sur le
+    vidage, le premier LBA d'une lecture au lieu de celui de la commande, pas de borne, l'état en décimal.
+    Un run de `persistence` dont la première écriture d'ATA rendait un délai dépassé (une injection temporaire,
+    jamais commitée) refait le symptôme de la CI, la ligne juste avant : « [WARN] io: ATA secondary master: WRITE
+    SECTORS at LBA 1108, 1 sector: timeout (status 0xD0) », puis « [m4] persistence: failed: first boot: 0xc0000185 ».
+    Sur `main` après la fusion de la PR 239 : `cargo xtask lint`, `cargo test --release --workspace` (1 404 tests) ;
+    `persistence` (AMD), `section-cache` et `sequential-file` (AMD et Intel) passent, sans ligne d'erreur d'ATA.
+  - **Pas changé** : la borne `hal::ata::SPINS`, sans mesure qui le demande (la PR 239 l'a mesurée : au moins 72 fois
+    la plus longue attente de `persistence` sous TCG). La cause de l'échec reste inconnue ; au prochain, le journal
+    dira la commande, le LBA et la variante.
+
 - **Les timers d'une milliseconde : timeBeginPeriod(1)** (`claude/timer-1ms`, M8, ADR-028 proposée,
   [`compat/m8-timers.md`](compat/m8-timers.md) ; l'ADR-027 est celle de la PR 238, l'ICD Mesa en 21.3.9).
   - **Le défaut.** Le `winmm` de ReactOS épinglé (celui de Wine) n'appelle pas le noyau : son timeBeginPeriod de
@@ -42,8 +71,8 @@
       les deux noyaux ;
     - un échec de `persistence` vu une fois en CI (STATUS_IO_DEVICE_ERROR au premier démarrage), le seul en 316
       runs de ce job, trois sur quatre pour la branche ; l'horloge à 1 ms ne raccourcit pas la borne des attentes
-      d'ATA. Io jette l'erreur du disque : la garder dans le journal, puis diagnostiquer
-      ([`compat/m8-timers.md`](compat/m8-timers.md#un-échec-de-persistence-en-ci)).
+      d'ATA. Io met maintenant l'erreur du disque au journal (l'entrée précédente) : diagnostiquer au prochain
+      échec ([`compat/m8-timers.md`](compat/m8-timers.md#un-échec-de-persistence-en-ci)).
 
 - **Le jeu de référence du M8 en Direct3D 8 : le blocage suivant** (`claude/m8-quake-dx8`, M8, après la PR 234 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)).
