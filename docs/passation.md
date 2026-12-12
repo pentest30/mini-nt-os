@@ -1,5 +1,43 @@
 # Notes de passation
 
+- **Une course de Lpc : une seconde réponse au même message réussissait** (`claude/lpc-reply-race`, M5, étape 7,
+  [`compat/m5-csrss.md`](compat/m5-csrss.md#étape-13--la-connexion-lpc--csrss-et-smss-se-connectent)).
+  - **Vu deux fois**, sur Intel : le 2026-11-25 dans `installed-persistence` (noté plus bas, « à corriger à part »),
+    puis le 2026-12-11 dans `session-shutdown`, sur un hôte chargé, sur `claude/timer-1ms` (le code de
+    `lpc::conversation` est le même sur `main`). STOP 0x1E dans `lpc_connection_self_test`, « replied once » : la
+    seconde NtReplyPort du serveur au même message (`statuses[9]`) rendait STATUS_SUCCESS au lieu de
+    STATUS_REPLY_MESSAGE_MISMATCH.
+  - **La cause.** `reply` cherche le thread qui attend (sous le verrou `WAITERS`), puis prend le verrou de son état.
+    Réveillé, le client se désinscrivait et remettait son état à `Waiting::Reply(None)`, celui d'une requête qui
+    attend encore. Un serveur préempté entre les deux verrous à sa seconde réponse trouvait donc un état « en
+    attente » : il réussissait, et posait sa réponse dans un `Waiter` que plus personne n'attendait. Une réponse au
+    message d'une connexion déjà reprise (`connect` faisait de même) réussissait aussi.
+  - **Ce qui change.**
+    - Le client laisse `Waiting::Done` quand il reprend sa réponse ou sa connexion (`finish`, `take_reply`,
+      `take_connection`), et aussi quand son message n'a pu partir ou que son attente finit autrement. `reply` et
+      `accept` y rendent STATUS_REPLY_MESSAGE_MISMATCH.
+    - `reply` et `accept` sont séparés en une recherche (`waiter`) et une réponse (`answer_request`,
+      `answer_connection`) : un test hôte peut ainsi rejouer l'entrelacement sans fil d'exécution.
+  - **Vérifié.**
+    - Deux tests hôte (`a_reply_after_the_client_took_its_reply_is_refused`,
+      `a_connection_taken_takes_no_other_answer`) : le serveur trouve le client, le client reprend sa réponse ou sa
+      connexion, puis le serveur répond, ou accepte : refusé. Vérifiés par mutation : avec `Reply(None)` remis dans
+      `finish`, les deux échouent (« replied once », « a reply to a connection »).
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+    - `cargo xtask test --boot` (l'autotest LPC tourne à chaque démarrage) : 238 runs sur 244 passent, dont
+      `session-shutdown` sur AMD et Intel ; `ntfs-readonly` sauté (pas de `mkntfs`). L'hôte était chargé par les
+      QEMU et les compilations d'autres sessions, et le portable s'est mis deux fois en veille pendant la suite.
+      Relancés seuls : `smoke` (Intel, un STOP de `tpr_self_test`), `cmd` (coupé par la veille) et `app-gimp` (son
+      installeur à 900 s) passent. `app-notepadpp` échoue aussi sur `main`, deux runs sur deux : la boîte Remplacer
+      perd ses touches. `app-openoffice` dépasse ses 4 800 s : Writer s'ouvre en 1 248 s (259 à 473 d'habitude) et
+      le parcours s'arrête à « save as ».
+    - `session-work` sur Intel a échoué trois fois. La première, les pools ont grandi de 269 536 octets au tour 3 ;
+      la deuxième, l'autotest de pile s'est arrêté (`overflow.exe` pas fini en 3 s) ; la troisième, les pools ont
+      grandi de 480 octets au tour 4.
+      Quatre runs alternés passent ensuite, deux de `main` et deux de la branche, avec seul `conversation.rs`
+      permuté. Des deux côtés, le total bouge de 192 octets d'une lecture à l'autre. Pas une fuite de la branche.
+  - **Pas encore** : la croissance de 269 536 octets au tour 3 de `session-work`, vue une fois sur un hôte chargé, et
+    pas cherchée plus avant. À diagnostiquer si elle revient.
 - **Le jeu de référence du M8 en Direct3D 8 : le blocage suivant** (`claude/m8-quake-dx8`, M8, après la PR 234 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)).
   - **Avant** (la PR 234, fusionnée) : `cargo xtask fetch-game` (`xtask/src/game.rs`) épingle le moteur Mark V
@@ -668,7 +706,8 @@
   l'autotest LPC sur Intel (« replied once ») dans `installed-persistence`, une course préexistante de
   `lpc::conversation::reply` : le serveur trouve le waiter, relâche `WAITERS`, le client réveillé par la première
   réponse le préempte, remet son état à `Reply(None)` et part ; la seconde réponse « réussit ». À corriger à part
-  (un état « répondu » que `request_wait_reply` laisse au lieu de `Reply(None)`, et un test hôte).
+  (un état « répondu » que `request_wait_reply` laisse au lieu de `Reply(None)`, et un test hôte). Corrigé depuis
+  (`Waiting::Done`, `claude/lpc-reply-race` : « Une course de Lpc », en tête de ces notes).
 - **Le relevé des threads, pour le blocage d'Intel** (`claude/intel-hang`, sur la PR 193 ; demandé le 2026-11-24 :
   diagnostiquer le blocage vu une fois sous Intel dans `display-desktop`, après la commande de la boîte Exécuter).
   Le blocage ne s'est pas reproduit : 18 runs Intel de plus, dont 10 avec 8 cœurs de l'hôte occupés, tous réussis

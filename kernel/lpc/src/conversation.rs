@@ -8,6 +8,9 @@
 //! avec l'identifiant du message qui attend : c'est par le CLIENT_ID et
 //! l'identifiant que le serveur le désigne. Il attend son propre événement,
 //! comme le sémaphore de réponse d'un thread d'XP (LpcReplySemaphore).
+//! Réveillé, il reprend sa réponse ou sa connexion et laisse une attente
+//! finie : une autre réponse au même message est refusée, même si le serveur
+//! l'avait trouvé avant.
 //!
 //! Un client peut partager une section avec le serveur ([`ClientView`]) : il
 //! la voit déjà, le serveur la voit à son tour quand il accepte, et chacun
@@ -65,6 +68,10 @@ enum Waiting {
     Connection { client_port: Arc<Object<Port>>, info: Vec<u8>, view: Option<ClientView>, answer: Answer },
     /// La réponse à sa requête.
     Reply(Option<Message>),
+    /// Plus rien : il a repris sa réponse ou sa connexion, ou cessé
+    /// d'attendre. Une réponse ou une acceptation qui l'avait trouvé avant
+    /// est refusée (`STATUS_REPLY_MESSAGE_MISMATCH`).
+    Done,
 }
 
 /// Où en est une demande de connexion.
@@ -148,6 +155,34 @@ fn waiter(client: ClientId32, message_id: u32) -> Result<Arc<Waiter>, NtStatus> 
     Ok(waiter.clone())
 }
 
+/// Le client de `waiter` a fini d'attendre : il se désinscrit et prend son
+/// état, en y laissant [`Waiting::Done`]. Un serveur qui l'a trouvé avant
+/// qu'il se désinscrive n'a pas encore son état (la recherche et l'état sont
+/// sous deux verrous) : il le trouvera fini.
+fn finish(waiter: &Arc<Waiter>) -> Waiting {
+    unregister(waiter);
+    core::mem::replace(&mut *waiter.state.lock(), Waiting::Done)
+}
+
+/// Ce que le client de `waiter`, réveillé, reprend de sa connexion.
+fn take_connection(waiter: &Arc<Waiter>) -> Result<Connected, NtStatus> {
+    match finish(waiter) {
+        Waiting::Connection { client_port, info, view, answer: Answer::Accepted } => {
+            Ok(Connected { max_message_length: client_port.max_message_length(), port: client_port, info, view })
+        }
+        _ => Err(STATUS_PORT_CONNECTION_REFUSED),
+    }
+}
+
+/// La réponse que le client de `waiter`, réveillé, reprend ;
+/// `STATUS_LPC_REPLY_LOST` sans réponse.
+fn take_reply(waiter: &Arc<Waiter>) -> Result<Message, NtStatus> {
+    match finish(waiter) {
+        Waiting::Reply(Some(reply)) => Ok(reply),
+        _ => Err(STATUS_LPC_REPLY_LOST),
+    }
+}
+
 /// Ce que rend une connexion acceptée.
 pub struct Connected {
     /// Le port client, à donner au client.
@@ -211,21 +246,15 @@ pub fn connect(
         client_view_size,
     };
     if let Err(status) = port.queue(Message { header, data: info.to_vec(), context: 0 }) {
-        unregister(&waiter);
+        finish(&waiter);
         return Err(status);
     }
     let waited = waiter.wait(mode);
-    unregister(&waiter);
+    let connected = take_connection(&waiter);
     if waited != STATUS_WAIT_0 {
         return Err(waited);
     }
-    let state = core::mem::replace(&mut *waiter.state.lock(), Waiting::Reply(None));
-    match state {
-        Waiting::Connection { client_port, info, view, answer: Answer::Accepted } => {
-            Ok(Connected { max_message_length: client_port.max_message_length(), port: client_port, info, view })
-        }
-        _ => Err(STATUS_PORT_CONNECTION_REFUSED),
-    }
+    connected
 }
 
 /// NtAcceptConnectPort : le serveur du processus `server_pid` répond à la
@@ -253,7 +282,20 @@ pub fn accept(
     context: u32,
     map: impl FnOnce(&ClientView) -> Result<u32, NtStatus>,
 ) -> Result<Option<Accepted>, NtStatus> {
-    let waiter = waiter(client, message_id)?;
+    answer_connection(&waiter(client, message_id)?, server_pid, info, accept, context, map)
+}
+
+/// [`accept`], une fois trouvé le thread qui attend : sa recherche et sa
+/// réponse sont sous deux verrous, entre lesquels il a pu reprendre sa
+/// connexion ([`Waiting::Done`]), ce qui la refuse.
+fn answer_connection(
+    waiter: &Arc<Waiter>,
+    server_pid: u32,
+    info: &[u8],
+    accept: bool,
+    context: u32,
+    map: impl FnOnce(&ClientView) -> Result<u32, NtStatus>,
+) -> Result<Option<Accepted>, NtStatus> {
     let mut state = waiter.state.lock();
     let Waiting::Connection { client_port, info: client_info, view, answer } = &mut *state else {
         return Err(STATUS_REPLY_MESSAGE_MISMATCH);
@@ -291,7 +333,7 @@ pub fn accept(
             *answer = Answer::Accepted;
         }
     }
-    PENDING_COMPLETIONS.lock().insert(Arc::as_ptr(&server_port) as usize, waiter);
+    PENDING_COMPLETIONS.lock().insert(Arc::as_ptr(&server_port) as usize, waiter.clone());
     let client_view = view.zip(remote_base).map(|(view, base)| (base, view.size));
     Ok(Some(Accepted { port: server_port, client_view }))
 }
@@ -374,19 +416,15 @@ pub fn request_wait_reply(
     let waiter = Waiter::new(client, message.header.message_id, Waiting::Reply(None));
     register(&waiter);
     if let Err(status) = to.queue(message) {
-        unregister(&waiter);
+        finish(&waiter);
         return Err(status);
     }
     let waited = waiter.wait(mode);
-    unregister(&waiter);
+    let reply = take_reply(&waiter);
     if waited != STATUS_WAIT_0 {
         return Err(waited);
     }
-    let state = core::mem::replace(&mut *waiter.state.lock(), Waiting::Reply(None));
-    match state {
-        Waiting::Reply(Some(reply)) => Ok(reply),
-        _ => Err(STATUS_LPC_REPLY_LOST),
-    }
+    reply
 }
 
 /// NtRequestPort, le port référencé : le thread `client` envoie par `port`
@@ -440,7 +478,7 @@ pub fn request_port(port: &Arc<Object<Port>>, client: ClientId32, kind: u16, dat
 /// # Errors
 /// Celles de [`check_message`] ; `STATUS_INVALID_PARAMETER` pour un
 /// identifiant nul ; `STATUS_REPLY_MESSAGE_MISMATCH` si le thread n'attend
-/// pas de réponse à ce message.
+/// pas de réponse à ce message, ou l'a déjà.
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.
@@ -449,7 +487,14 @@ pub fn reply(port: &Port, header: &PortMessage32, data: Vec<u8>) -> Result<(), N
     if header.message_id == 0 {
         return Err(STATUS_INVALID_PARAMETER);
     }
-    let waiter = waiter(header.client_id, header.message_id)?;
+    answer_request(&waiter(header.client_id, header.message_id)?, header, data)
+}
+
+/// [`reply`], une fois trouvé le thread qui attend : sa recherche et sa
+/// réponse sont sous deux verrous, entre lesquels il a pu reprendre une
+/// première réponse, ou sa connexion ([`Waiting::Done`]), ce qui refuse
+/// celle-ci.
+fn answer_request(waiter: &Arc<Waiter>, header: &PortMessage32, data: Vec<u8>) -> Result<(), NtStatus> {
     let mut state = waiter.state.lock();
     let Waiting::Reply(answer @ None) = &mut *state else {
         return Err(STATUS_REPLY_MESSAGE_MISMATCH);
@@ -624,5 +669,66 @@ mod tests {
             assert_eq!(&message.data[..], &[1, 2, 3, 4]);
         }
         unregister(&waiter);
+    }
+
+    /// The race of `lpc_connection_self_test`, replayed step by step: the
+    /// server replies twice to one request, and between finding the client
+    /// and answering it the second time, the client takes the first reply.
+    #[test]
+    fn a_reply_after_the_client_took_its_reply_is_refused() {
+        let port = Port::create(0, 0x100, 16).expect("a port");
+        let client = ClientId32 { unique_process: 20, unique_thread: 52 };
+        let waiter = Waiter::new(client, 13, Waiting::Reply(None));
+        register(&waiter);
+        let answer = PortMessage32 { client_id: client, message_id: 13, ..header(4, 0x1C) };
+        assert_eq!(reply(&port, &answer, alloc::vec![1, 2, 3, 4]), Ok(()), "the first reply");
+        // The second reply finds the client, as `reply` does, and is preempted.
+        let found = super::waiter(client, 13).expect("still registered");
+        assert_eq!(waiter.wait(ProcessorMode::Kernel), STATUS_WAIT_0, "woken by the first reply");
+        let taken = take_reply(&waiter).expect("the first reply");
+        assert_eq!(&taken.data[..], &[1, 2, 3, 4]);
+        assert_eq!(
+            answer_request(&found, &answer, alloc::vec![0; 4]),
+            Err(STATUS_REPLY_MESSAGE_MISMATCH),
+            "replied once"
+        );
+        assert_eq!(super::waiter(client, 13).err(), Some(STATUS_REPLY_MESSAGE_MISMATCH), "no longer registered");
+    }
+
+    /// A reply or an accept that found a client waiting for its connection,
+    /// once the client has taken it, answers nothing.
+    #[test]
+    fn a_connection_taken_takes_no_other_answer() {
+        let connection = Port::create(0x10, 0x100, 16).expect("a port");
+        let client = ClientId32 { unique_process: 20, unique_thread: 56 };
+        let waiter = Waiter::new(
+            client,
+            15,
+            Waiting::Connection {
+                client_port: Port::communication(PortKind::Client, &connection),
+                info: alloc::vec![],
+                view: None,
+                answer: Answer::Pending,
+            },
+        );
+        register(&waiter);
+        let server = accept(client, 15, 16, &[], true, 0x40, |_| Ok(0)).expect("accepted").expect("a server port").port;
+        assert_eq!(complete(&server), Ok(()));
+        // A reply and a second accept find the client, and are preempted.
+        let found = super::waiter(client, 15).expect("still registered");
+        assert_eq!(waiter.wait(ProcessorMode::Kernel), STATUS_WAIT_0, "woken by the completion");
+        let connected = take_connection(&waiter).expect("connected");
+        assert!(Arc::ptr_eq(&connected.port.connected().expect("connected"), &server));
+        let answer = PortMessage32 { client_id: client, message_id: 15, ..header(4, 0x1C) };
+        assert_eq!(
+            answer_request(&found, &answer, alloc::vec![0; 4]),
+            Err(STATUS_REPLY_MESSAGE_MISMATCH),
+            "a reply to a connection"
+        );
+        assert_eq!(
+            answer_connection(&found, 16, &[], true, 0, |_| Ok(0)).err(),
+            Some(STATUS_REPLY_MESSAGE_MISMATCH),
+            "answered once"
+        );
     }
 }
