@@ -1,0 +1,179 @@
+# Les timers d'une milliseconde (M8) — timeBeginPeriod(1)
+
+Le jalon M8 ([05 — Feuille de route](../05-feuille-de-route.md#m8--multimédia-et-jeux)) demande des timers de haute
+résolution : un jeu qui appelle timeBeginPeriod(1) attend ensuite qu'un Sleep(1), une attente d'une milliseconde et
+une minuterie multimédia d'une milliseconde durent à peu près une milliseconde
+([`ghost-recon.md`](ghost-recon.md#ce-que-le-jeu-attend-du-système)). La décision est l'[ADR-028](../03-decisions.md#adr-028--horloge--une-interruption-par-milliseconde-dès-le-démarrage-le-quantum-compté-en-ticks-de-10-ms).
+
+## Le `winmm` de ReactOS n'appelle pas le noyau (2026-12-09)
+
+Le `winmm.dll` de ReactOS 0.4.16 est celui de Wine (base `7BA70000`). Ce qui suit vient de son désassemblage
+(`objdump`) :
+- **timeBeginPeriod** (RVA `0x10863`) : pour une période de 5 ms ou moins, il pose une variable globale (la
+  fréquence du compteur de performance par milliseconde). Au-delà d'une milliseconde, il journalise aussi un
+  avertissement de Wine. Il rend 0, ou `TIMERR_NOCANDO` (`0x61`) hors des bornes. Il ne fait aucun appel système.
+- **timeEndPeriod** (`0x1092E`) remet la variable à zéro.
+- **timeGetTime** (`0x109BF`) rend GetTickCount tant que la variable est nulle, et le compteur de performance
+  converti en millisecondes sinon.
+- **timeSetEvent** (`0x105BB`) confie la minuterie à un thread de `winmm`, qui attend la suivante par
+  WaitForSingleObject, puis rappelle aussi celles qu'il a manquées.
+
+Dans tout l'espace utilisateur épinglé, seuls `ntdll` et le noyau contiennent « SetTimerResolution ». La résolution
+d'une attente ne dépend donc que de l'horloge du noyau.
+
+## La sonde : `timer-resolution`
+
+`tests/native/timeres1.c` (MinGW, vrais `kernel32` et `winmm`, liés par `tests/native/winmm.def`) remplace
+`winlogon.exe` (scénario `timer-resolution`, AMD et Intel). Il mesure par le compteur de performance :
+1. NtQueryTimerResolution, qui doit rendre une résolution courante d'une milliseconde au plus, puis
+   NtSetTimerResolution d'une milliseconde, qui doit la rendre ;
+2. timeBeginPeriod(1), qui doit réussir ;
+3. Sleep(1), 200 fois : la moyenne doit rester sous 3 ms ;
+4. une attente d'une milliseconde sur un événement jamais signalé, 200 fois : de même ;
+5. une minuterie multimédia périodique d'une milliseconde pendant une seconde : au moins 500 rappels, et au plus 25
+   écarts de plus de 5 ms entre deux rappels. Le nombre de rappels seul ne suffit pas : à 10 ms, le thread de
+   `winmm` rattrape ses rappels manqués par salves, et il en vient quand même un millier ;
+6. les pas de GetTickCount, seulement imprimés.
+
+## Mesures
+
+Sous TCG, sauf la dernière colonne (WHPX, CPU par défaut). Les durées sont des moyennes, avec le plus court et le
+plus long, sur 200 tours.
+
+| | horloge à 10 ms (`main`) | 1 ms, AMD | 1 ms, Intel | 1 ms, WHPX |
+|---|---|---|---|---|
+| Résolution courante | 100 000 (10 ms) | 10 000 (1 ms) | 10 000 | 10 000 |
+| Sleep(1) | 10 148 µs (3 165 à 17 508) | 1 834 µs (420 à 6 888) | 1 856 µs (869 à 15 753) | 1 456 µs (994 à 11 041) |
+| Attente d'une milliseconde | 10 252 µs (6 906 à 31 704) | 1 768 µs (858 à 9 022) | 1 833 µs (825 à 6 750) | 1 663 µs (999 à 10 205) |
+| Minuterie d'une ms : rappels en 1 s | 1 000 | 1 005 | 1 001 | 1 001 |
+| Écarts de plus de 5 ms | 95 | 2 | 8 | 9 |
+| Plus long écart | 27 568 µs | 5 949 µs | 39 930 µs | 33 244 µs |
+| Pas de GetTickCount | 8 à 13 ms | 1 à 14 ms | 1 à 2 ms | 1 ms |
+
+La colonne « 10 ms » réunit deux runs : la minuterie vient du run où le noyau prétendait être à une milliseconde
+(la troisième mutation ci-dessous). En moyenne, un Sleep(1) ou une attente d'une milliseconde dure d'une à deux
+périodes de l'horloge (1,5 à 1,9 ms à 1 ms, 10,1 et 10,3 ms à 10 ms) : le timer n'expire qu'à une interruption. Les
+extrêmes en sortent, dans les deux sens :
+- l'échéance se compte depuis le temps de la dernière interruption (`ke::timer::ki_insert_timer`), en retard sur
+  l'heure de moins d'une période, et la sonde mesure au compteur de performance : une attente peut finir avant
+  une période (420 µs à 1 ms, 3,2 ms à 10 ms) ;
+- des interruptions en retard la prolongent : jusqu'à 3,2 périodes à 10 ms (31,7 ms), et 16 à 1 ms (15,8 ms sur
+  Intel, sous TCG).
+
+## Les mutations
+
+Chacune est faite à la main, puis retirée ; aucune n'est commitée.
+- **L'horloge à 10 ms** (`CLOCK_INTERVAL_MS = 10`) : la sonde échoue sur « NtQueryTimerResolution does not give a
+  current resolution of 1 ms », sur AMD et Intel.
+- **L'horloge à 10 ms, alors que NtQueryTimerResolution et NtSetTimerResolution disent 1 ms** : « Sleep(1) takes
+  10387 us on average », « FAIL the clock is not at 1 ms ».
+- **La même, avec Sleep(1) et l'attente non fatals** : 1 000 rappels et 95 écarts de plus de 5 ms, « FAIL the
+  multimedia timer of 1 ms does not run every millisecond ».
+- **Le quantum compté par interruption** (`ke::clock::ki_clock_interrupt` impute un tick à chaque interruption) :
+  `smoke` échoue, avec 62 commutations en 200 ms entre deux threads de calcul de même priorité
+  (`quantum_self_test`). Le quantum durait 2 ms. Sans la mutation, il y en a 10, sur AMD et Intel.
+
+## Les auto-tests qui attendent des périodes
+
+`tpr_self_test` attend que l'horloge interrompe à DISPATCH_LEVEL, et `clock_self_test` que l'interruption gardée
+à HIGH_LEVEL arrive à la baisse de l'IRQL ; tous deux comptent leur attente en périodes de l'horloge
+(`hal::timer::spin_periods`). À 1 ms, trois périodes ne duraient plus que 3 ms : sur un hôte chargé, `minmax`
+s'est arrêté sur Intel (« no clock interrupt at DISPATCH_LEVEL », 2026-12-10). Leurs fenêtres gardent donc la
+durée qu'elles avaient à 10 ms, 30 et 100 ms (`clock_periods` de `kernel/ntoskrnl/src/main.rs`).
+
+## Le scénario `timers` mesure depuis SetTimer
+
+`tests/native/timer1.c` voulait trois WM_TIMER d'une minuterie de 100 ms à 90 ms au moins l'un de l'autre, lus
+par GetTickCount quand chacun sort de la file. Or une minuterie de USER repart de son expiration
+(`win32k::timer`), pas de la sortie de son message : un WM_TIMER pris en retard rapproche le suivant. À 10 ms,
+GetTickCount avançait par pas de 10 ms et il fallait un retard de 10 à 20 ms pour tomber sous 90 ; à 1 ms, un
+peu plus de 10 suffit. Le scénario a échoué une fois sur Intel, sur un hôte chargé par trois sessions
+(2026-12-11) ; huit runs ensuite passent, quatre sur `main` et quatre avec l'horloge à 1 ms.
+
+Le test veut donc le troisième WM_TIMER 290 ms au moins après SetTimer : 300 ms au plus tôt quels que soient
+les retards, moins un pas de GetTickCount. Il écrit aussi les trois instants. Au premier run qui suit, sur Intel,
+ils sont de 118, 205 et 305 ms : les deux premiers à 87 ms, ce que l'ancien contrôle refusait. Une minuterie qui
+repart avec la moitié de son délai (mutation dans `Timers::expire`) le fait échouer : 113, 155 et 205 ms.
+
+## Ce que coûte une interruption par milliseconde
+
+C'est une mesure temporaire, jamais commitée. Dans un même run, NtSetTimerResolution reprogrammait la période (1 ms,
+puis 10 ms) et la sonde chronométrait une boucle de calcul (un générateur congruentiel), en alternant les deux,
+toujours 1 ms d'abord.
+- Avec WHPX (huit tours, 400 millions d'itérations) : 516 ms en moyenne à 1 ms, 508 ms à 10 ms. L'écart est
+  dans le bruit (462 à 561 ms d'un tour à l'autre).
+- Sous TCG, la boucle allait plus vite à 1 ms : de 1,62 à 1,74 s contre 1,82 à 1,95 s sur trois tours, et à 1 ms
+  plus vite dans cinq tours courts sur six. Ce n'est pas expliqué ; l'ordre des mesures, jamais inversé, peut y
+  être pour quelque chose.
+
+Sur une application, sous TCG : `app-gimp` six fois le 2026-12-10, sur secteur, en alternant le noyau de `main`
+(horloge à 10 ms) et celui de l'horloge à 1 ms. Temps de l'installeur, de la boîte à outils et du parcours
+Script-Fu, en secondes :
+
+| Run | Horloge | Installeur | Boîte à outils | Parcours |
+|---|---|---|---|---|
+| 1 | 10 ms | 234 | 428 | 75 |
+| 2 | 1 ms | 333 | 526 | 129 |
+| 3 | 1 ms | 316 | 575 | 132 |
+| 4 | 10 ms | 367 | 587 | 141 |
+| 5 | 1 ms | 363 | 590 | 221 |
+| 6 | 10 ms | 368 | 535 | 122 |
+
+Le premier run, sur un hôte resté au repos, va plus vite que tous les autres. Ensuite, avec deux ou trois runs
+par horloge, aucun écart ne sort de la variation d'un run à l'autre, mais ces runs ne mesurent pas non plus un
+écart de 20 % :
+- la boîte à outils prend de 526 à 590 s à 1 ms, de 535 à 587 s à 10 ms ;
+- le parcours prend de 129 à 221 s à 1 ms, de 122 à 141 s à 10 ms. Sa moyenne est 22 % plus haute à 1 ms, à cause
+  d'un seul run (221 s) ; les médianes sont de 132 et 131,5 s ;
+- l'installeur va plus vite à 1 ms : de 316 à 363 s, contre 367 et 368 s.
+
+La veille, un run à 1 ms passé sur batterie en cours de route n'avait pas eu sa boîte à outils en 900 s.
+
+Ce que coûte au processeur de l'hôte une machine virtuelle au repos n'a pas été mesuré.
+
+## Un blocage vu une fois
+
+Le 2026-12-10, pendant la suite des scénarios, `minesweeper` s'est figé au démarrage sur Intel, sur un hôte chargé
+à plus de 80 % par d'autres travaux. Le relevé des threads (NMI) montre le thread idle courant, dans
+l'interruption DISPATCH au retour de l'interruption d'horloge, alors que trois threads sont prêts : deux de
+`csrss` (priorité 13) et le programme de test (8). Les cinq échantillons de `hang.txt` sont dans l'interruption
+d'horloge ou l'ordonnanceur, jamais à `hlt`, et l'un est dans `schedule` : l'ordonnanceur semble ne trouver aucun
+thread dans ses files. Il y a 3 316 commutations en tout.
+
+Seize runs de `minesweeper` ensuite (huit par noyau, en alternant `main` et l'horloge à 1 ms, sur AMD et Intel)
+passent tous. On ne sait pas si l'horloge à 1 ms y est pour quelque chose : elle multiplie par dix les
+interruptions, et avec elles les occasions d'une course. Le diagnostic reste à faire (passation).
+
+## Un échec de `persistence` en CI
+
+Le 2026-12-11, dans la CI de la PR 239 (le run `push` de `0a58ac3`), `persistence` a échoué au premier démarrage :
+« [m4] persistence: failed: first boot: 0xc0000185 » (STATUS_IO_DEVICE_ERROR), en écrivant `C:\PERSIST` sur le
+disque ATA ou en le vidant. Le run `pull_request` du même commit est passé, comme les deux runs de `17e9852` : trois
+sur quatre pour la branche. Sur 316 runs de ce job depuis le 2026-11-24, c'est le seul échec à l'exécution (les trois
+du 2026-11-25 sont des erreurs de compilation). Ici, six runs à 1 ms passent, et deux à 10 ms.
+
+Le pilote borne chaque attente du disque à dix millions de lectures de l'état (`hal::ata::SPINS`). Mesuré ici sous
+TCG, par une trace temporaire : un million de lectures prend de 117 à 119 ms à 1 ms, de 90 à 123 ms à 10 ms, et
+l'attente la plus longue de `persistence` (le vidage, sans doute) en fait de 72 000 à 139 000, aux deux périodes.
+L'horloge à 1 ms ne raccourcit donc pas cette borne, qui laisse ici au moins 72 fois la plus longue attente. Mais Io
+jette l'erreur du disque (`io::disk` : `map_err(|_| FatError::Io)`) : le journal ne dit ni la commande ni s'il s'agit
+d'un délai dépassé ou d'une erreur signalée par le disque. Le diagnostic reste à faire (passation) ; garder l'erreur
+d'ATA dans le journal en est le premier pas.
+
+## Écarts avec XP
+
+- L'horloge est à une milliseconde pour tous les processus, dès le démarrage (hors du timeBeginPeriod de l'ancien
+  chargeur, qu'aucun programme n'appelle : ADR-028). Sous XP, elle n'y est que tant qu'un processus l'a demandé, et
+  l'ordonnanceur garde son quantum.
+- GetTickCount avance à chaque interruption d'horloge, au temps d'interruption (ADR-026) : par pas d'une
+  milliseconde quand les interruptions arrivent à l'heure (avec WHPX). Sous TCG, elles arrivent en retard ou
+  fusionnées, et les pas mesurés vont jusqu'à 14 ms sur AMD, 2 ms sur Intel (la table plus haut). Sous XP, ses pas
+  restent ceux de KeMaximumIncrement (10 à 15,6 ms), même à 1 ms.
+- NtSetTimerResolution ne change pas la période : il rend la résolution courante et tient l'état du processus
+  (`STATUS_TIMER_RESOLUTION_NOT_SET`, que vérifie l'apitest `TimerResolution` de ReactOS).
+
+## Pas encore
+
+- Mesurer ce que coûte au processeur de l'hôte une machine virtuelle au repos, à 1 ms et à 10 ms.
+- Un jeu réel (*Ghost Recon*) : ce qu'il demande, et ce qu'il voit.
+- Une horloge sans tick (l'APIC en un coup, programmé à la prochaine échéance), si le repos coûte trop.

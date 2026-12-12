@@ -404,6 +404,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     tpr_self_test();
     clock_self_test();
     deferred_preemption_self_test();
+    quantum_self_test();
     dpc_self_test();
     ke_self_test();
     boost_self_test();
@@ -907,10 +908,19 @@ fn symbols_self_test() {
     log::info!("[smoke] symbols: kernel functions found by address");
 }
 
+/// The clock periods in `ms` milliseconds. The self-tests that check what the
+/// IRQL masks wait in periods, which last 1 ms since ADR-028; their windows
+/// keep the length they had with the 10 ms clock. Three periods of 1 ms were
+/// too short on a loaded host: `tpr_self_test` got no clock interrupt in them
+/// (`minmax` on Intel, 2026-12-10).
+const fn clock_periods(ms: u64) -> u32 {
+    (ms / hal::timer::CLOCK_INTERVAL_MS) as u32
+}
+
 fn tpr_self_test() {
     use hal::irql::{Irql, IrqlGuard};
 
-    const PERIODS: u32 = 3;
+    const PERIODS: u32 = clock_periods(30);
     assert!(x86_64::instructions::interrupts::are_enabled());
     {
         let _dispatch = IrqlGuard::raise(Irql::Dispatch);
@@ -938,17 +948,17 @@ fn clock_self_test() {
     use core::sync::atomic::Ordering;
     use hal::irql::{Irql, IrqlGuard};
 
-    const PERIODS: u32 = 10;
-    let interval = hal::timer::TICK_INTERVAL_100NS.load(Ordering::Relaxed);
+    const PERIODS: u32 = clock_periods(100);
+    let interval = hal::timer::CLOCK_INTERVAL_100NS.load(Ordering::Relaxed);
     let before;
     {
         let _high = IrqlGuard::raise(Irql::High);
         before = hal::timer::interrupt_time();
         hal::timer::spin_periods(1 + PERIODS);
     }
-    // The last tick before the masking, then more than 11 periods: more than
-    // 10 intervals, the period being the interval to the calibration's error
-    // (it lasts up to 4.5 % more under TCG).
+    // The last tick before the masking, then more than PERIODS + 1 periods:
+    // more than PERIODS intervals, the period being the interval to the
+    // calibration's error (it lasts up to 4.5 % more under TCG).
     let advance = hal::timer::interrupt_time() - before;
     assert!(
         advance >= u64::from(PERIODS) * interval,
@@ -1026,6 +1036,51 @@ fn deferred_preemption_self_test() {
     // The dispatch requested by those ticks ran when the guard lowered the IRQL.
     assert!(ke::sched::context_switches() > switches, "pending dispatch not run on IRQL drop");
     log::info!("[smoke] dispatch deferred: {} ticks under a KSpinLock without preemption, run on release", TICKS);
+}
+
+/// Checks the quantum's length (ADR-028, `ke::clock`): two ticks of 10 ms,
+/// whatever the clock's interval. The boot thread and a kernel thread of its
+/// priority both spin for 200 ms and take turns at each quantum end: about ten
+/// switches. Charged at each clock interrupt (every millisecond), the quantum
+/// would last 2 ms: about a hundred.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, interrupts enabled, scheduler and dispatch hook ready.
+fn quantum_self_test() {
+    use abi::ntstatus::STATUS_WAIT_0;
+    use core::sync::atomic::{AtomicBool, Ordering};
+    use ke::dispatcher::{ke_wait_for_single_object, ProcessorMode};
+    use ke::sched::KePlatform;
+
+    const RUN_MS: u64 = 200;
+    const MS: i64 = 10_000;
+    static STOP: AtomicBool = AtomicBool::new(false);
+    fn peer(_: *mut core::ffi::c_void) {
+        while !STOP.load(Ordering::Acquire) {
+            core::hint::spin_loop();
+        }
+    }
+    let tid = spawn_kernel_thread(ke::sched::NORMAL_PRIORITY, peer, core::ptr::null_mut());
+
+    let switches = ke::sched::context_switches();
+    let start = hal::timer::interrupt_time();
+    while hal::timer::interrupt_time() - start < RUN_MS * MS as u64 {
+        core::hint::spin_loop();
+    }
+    let switches = ke::sched::context_switches() - switches;
+    STOP.store(true, Ordering::Release);
+    let thread = ke::sched::thread_object(tid).expect("thread object");
+    // SAFETY: on the boot thread; the thread object is never freed.
+    let end =
+        unsafe { ke_wait_for_single_object::<KePlatform>(thread, ProcessorMode::Kernel, false, Some(-1000 * MS)) };
+    assert_eq!(end, STATUS_WAIT_0, "the spinning peer did not end");
+    // A quantum of 20 ms: 10 switches in 200 ms, a few more for the system's
+    // threads that wake meanwhile.
+    assert!(
+        (4..=40).contains(&switches),
+        "{switches} switches in {RUN_MS} ms between two spinning threads of one priority: the quantum is not 20 ms"
+    );
+    log::info!("[smoke] Ke: quantum of 20 ms with a clock at 1 ms: {switches} switches in {RUN_MS} ms");
 }
 
 /// Checks the scheduler and the dispatcher on real threads (M1, `ke::sched`): a
@@ -1576,10 +1631,11 @@ fn demand_paging_self_test() {
 /// A copy from outside a space (`AddressSpace::read_bytes`, MmCopyVirtualMemory)
 /// against another thread that resolves the same page: the boot thread reads
 /// committed pages never touched, one after the other, while a thread above it,
-/// woken at each tick (1 ms for the test), writes the page being read. A tick
-/// that lands as the copy finds its page absent switches to that thread, which
-/// maps the page; the copy must then read it, not take the page now present
-/// for an access violation (the STOP 0x1E once seen in `process_round`).
+/// woken at each clock interrupt (every millisecond), writes the page being
+/// read. An interrupt that lands as the copy finds its page absent switches to
+/// that thread, which maps the page; the copy must then read it, not take the
+/// page now present for an access violation (the STOP 0x1E once seen in
+/// `process_round`).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, interrupts enabled.
@@ -1626,7 +1682,6 @@ fn copy_race_self_test() {
     let rw = PageProtect::READWRITE;
     let size = PAGES * PAGE_SIZE;
     let base = space.allocate(0, size, AllocType::MEM_RESERVE, rw).expect("reserve");
-    hal::timer::set_resolution(MS as u32);
     // Above the boot thread, boost included.
     let tid = spawn_kernel_thread(
         ke::sched::current_priority() + 1,
@@ -1654,7 +1709,6 @@ fn copy_race_self_test() {
     let ended =
         unsafe { ke_wait_for_single_object::<KePlatform>(thread, ProcessorMode::Kernel, false, Some(-1000 * MS)) };
     assert_eq!(ended, STATUS_WAIT_0, "the other thread did not end");
-    hal::timer::set_resolution((hal::timer::TICK_INTERVAL_MS * MS as u64) as u32);
     assert_eq!(space.free(base, 0, FreeType::MEM_RELEASE), Ok((base, size)), "release");
     space.destroy();
     assert_eq!(counts(), before, "the pages read did not all go back");

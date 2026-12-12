@@ -3,8 +3,10 @@
 # takes WinSta0\Default and opens a window. The raw input thread makes the
 # timers expire (QS_TIMER, the thread's queue woken) and PeekMessage makes
 # WM_TIMER for a due timer once nothing else comes out:
-# - a window timer of 100 ms ticks three times, at least 90 ms apart, with
-#   its id in wParam and no procedure; KillTimer stops it;
+# - a window timer of 100 ms ticks three times, the third 290 ms at least
+#   after SetTimer (a WM_TIMER taken late brings the next one nearer: only
+#   the sum is sure), with its id in wParam and no procedure; KillTimer
+#   stops it;
 # - a thread timer gets the first free id (32768), its WM_TIMER has no
 #   window, SetTimer with that id replaces it, and a window timer of id 0
 #   gives 1;
@@ -22,7 +24,7 @@ timeout  = 120
 
 expect = [timer] ready
 expect = [timer] SetTimer(window, 1, 100): 1
-expect = [timer] window timer: 3 ticks, plain 1, at least 90 ms apart 1
+expect = [timer] window timer: 3 ticks, plain 1, the third 290 ms at least after SetTimer 1
 expect = [timer] KillTimer(window, 1): 1, again: 0
 expect = [timer] WM_TIMER after KillTimer: 0
 expect = [timer] SetTimer(NULL, 0, 50): 32768

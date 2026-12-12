@@ -50,10 +50,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [231](https://github.com/pentest30/mini-nt-os/pull/231) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [232](https://github.com/pentest30/mini-nt-os/pull/232) | 8 | 4 | 2 | 0 | 2 | 0 | 0 |
-| **Total** | **128** | **71** | **15** | **8** | **6** | **28** | **6** |
+| [239](https://github.com/pentest30/mini-nt-os/pull/239) | 9 | 6 | 3 | 0 | 0 | 0 | 0 |
+| **Total** | **137** | **77** | **18** | **8** | **6** | **28** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231 et 232 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex
+220, 221, 224, 227, 231, 232 et 239 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex
 aucune remarque. Sur la PR 220 (`cf954bf`, le 2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué.
 Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
 recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 :
@@ -61,10 +62,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (71 sur 128). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (77 sur 137). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 128. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 137. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -568,5 +569,46 @@ comptée une fois) :
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `docs/revues/mergestorm-vortex.md:538` | « Ce qui ne dépend pas de la charge » : les 1,14 s viennent du run de la branche (1,6 µs), les 5,4 s de calcul du run des secteurs en mémoire seuls (2,4 µs) ; la comparaison dépend de la charge. Retirer cette formule, et « la charge n'explique pas 5,4 s » de la page. | Partiellement fondé | La formule allait trop loin : les 5,4 s viennent de l'autre run. Mais la phrase de la page tient, et la retirer serait faux : le calcul de `FatMount::write` (son temps moins ses écritures ATA, au temps moyen d'un secteur dans chaque run) passe de 5,4 s à 0,2 s environ, 27 fois moins, quand l'hôte n'était que 1,5 fois plus lent (2,4 µs contre 1,6) et un secteur écrit 1,6 fois plus long (0,28 ms contre 0,17). | La ligne de la seconde passe dit « Ce que la charge n'explique pas » ; `a25f37c` : la page donne ces chiffres. |
+
+Aucun défaut manqué vérifié.
+
+## PR 239 : l'horloge à une milliseconde (ADR-028)
+
+Commits relus par Vortex : `0a58ac3` (la PR entière), puis `17e9852`, `d86c46d`, `64729fb` et `5784982` (cinq passes).
+Évalué le 2026-12-12. Neuf remarques, toutes sur la documentation : deux, deux, trois, une et une ; Codex n'a pas relu
+la PR (limite d'usage de son compte). L'ADR s'appelait alors ADR-027 ; le mainteneur l'a renumérotée ADR-028 le
+2026-12-12, la PR 238 ayant pris le 027. La colonne « Remarque » garde le numéro que Vortex citait.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/03-decisions.md:622` | L'ADR-026 dit encore que l'intervalle est la période de l'APIC, que NtSetTimerResolution change ; le renvoi à l'ADR-027 ne corrige pas la phrase. | Fondé | La phrase, et celle d'avant (« le quantum reste compté par interruption »), disaient l'état d'avant l'ADR-028 : `hal::timer::CLOCK_INTERVAL_MS` vaut 1, `ke::clock::ki_clock_interrupt` n'impute que les ticks de 10 ms que rend `hal::timer::tick`, et NtSetTimerResolution ne change plus la période. L'ADR-026 est proposée : elle se précise librement. | `e237897` : le point dit l'état depuis l'ADR-028, et ce qu'il était avant elle. |
+| `docs/compat/m8-timers.md:139` | « GetTickCount avance par pas d'une milliseconde » contredit la table de la page : 1 à 14 ms sur AMD, 1 à 2 ms sur Intel. | Fondé | GetTickCount (`kernel32`, `time.c`) lit le TickCount de `KUSER_SHARED_DATA`, que chaque interruption d'horloge met au temps d'interruption (`hal::timer::write_times`) : un pas dure ce qui sépare deux interruptions. Sous TCG, elles arrivent en retard ou fusionnées ; seul WHPX a donné des pas d'une milliseconde. La même phrase était dans les conséquences de l'ADR-028, que le bot n'a pas relevée. | `e237897` : la page et l'ADR-028 disent les pas mesurés, et pourquoi. |
+
+Deux remarques sur `17e9852`, la seconde passe (Vortex y marque les deux premières corrigées) :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/03-decisions.md:635` | Dans l'ADR-026, la période de l'APIC « ne fait plus l'horloge, seulement le quantum et le moment où les minuteries échues expirent » : depuis l'ADR-027, le quantum vient des ticks de 10 ms du temps d'interruption ; l'écart de 1 à 4,5 % est celui d'une période de 10 ms. | Fondé | `ke::clock::ki_clock_interrupt` n'impute que les ticks que rend `hal::timer::tick`, tirés du temps d'interruption : la période de l'APIC ne décide plus que du moment où les minuteries échues expirent. L'écart a été mesuré à 10 ms ; l'étalonnage est le même à 1 ms, l'écart n'y a pas été remesuré. | `f9c3d45` : la conséquence dit que le quantum ne dépend plus de la période, et que l'écart a été mesuré à 10 ms. |
+| `docs/03-decisions.md:664` | « dix périodes de l'APIC masquées à HIGH_LEVEL » : `clock_self_test` garde sa fenêtre de 100 ms, cent périodes d'une milliseconde, et `smoke` attend « 100 periods masked ». | Fondé | `clock_self_test` attend `clock_periods(100)` périodes (`kernel/ntoskrnl/src/main.rs`), et `tests/boot/smoke/scenario.txt` attend « 100 periods masked at HIGH_LEVEL cost no time ». | `f9c3d45` : « 100 ms de périodes de l'horloge », dix à 10 ms, cent depuis l'ADR-028. |
+
+Trois remarques sur `d86c46d`, la troisième passe (Vortex y marque les deux de la seconde corrigées) :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/03-decisions.md:711` | Le timeBeginPeriod de l'ancien chargeur reprogramme l'APIC et `CLOCK_INTERVAL_100NS`, que lit NtQueryTimerResolution (`sys/time.rs`) : l'ADR, qui dit 1 ms pour tous et une période que NtSetTimerResolution ne change pas, doit dire cette exception dans sa décision et ses « 1 ms ». | Partiellement fondé | Le code fait bien cela (`win32_time_begin_period` appelle `hal::timer::set_resolution`, qui écrit la période). Mais l'exception était déjà dans la décision ; ce qui manquait, c'est son effet. Et aucun programme ne l'atteint : les deux programmes de test de l'ancien chargeur (`TEST.EXE`, `CMD.EXE` de `tools/mkfat`) n'importent pas `winmm`. | `63b5b99` : l'ADR-028 dit l'effet, qu'aucun programme ne l'appelle, et que ses « 1 ms » s'entendent hors de cette exception ; les écarts avec XP de `m8-timers.md` aussi. |
+| `docs/03-decisions.md:716` | « 2 à 9 écarts de plus de 5 ms » sous TCG : la table donne 2 (AMD) et 8 (Intel) sous TCG, 9 avec WHPX ; la passation dit 2 à 8. | Fondé | Ligne « Écarts de plus de 5 ms » de la table de `m8-timers.md` : 2, 8 sous TCG, 9 avec WHPX. | `63b5b99` : 2 à 8 sous TCG, 9 avec WHPX. |
+| `docs/compat/m8-timers.md:117` | « L'horloge à 1 ms ne ralentit pas le GIMP de façon mesurable » : hors du premier run, le parcours prend 129, 132 et 221 s à 1 ms contre 141 et 122 s à 10 ms, 20 % de plus en moyenne. | Partiellement fondé | La phrase allait trop loin pour deux ou trois runs par horloge, qui ne mesurent pas un écart de 20 %. Mais l'écart moyen tient à un seul run (221 s) : les médianes du parcours sont de 132 et 131,5 s, la boîte à outils se recouvre (526 à 590 s, 535 à 587 s), et l'installeur va plus vite à 1 ms (316 à 363 s, 367 et 368 s). | `63b5b99` : la page donne les trois plages et les médianes, et dit ce que six runs ne mesurent pas ; l'ADR-028 et la passation aussi. |
+
+Une remarque sur `64729fb`, la quatrième passe :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-timers.md:54` | « Un Sleep(1) ou une attente d'une milliseconde dure entre une et deux périodes » : à 10 ms, la table donne jusqu'à 17,5 et 31,7 ms ; dire une à deux périodes d'habitude, et jusqu'à trois. | Partiellement fondé | La phrase ne valait que pour les moyennes (1,5 à 1,9 ms à 1 ms, 10,1 et 10,3 ms à 10 ms). Mais la correction proposée est fausse aussi : les extrêmes sortent des deux côtés. L'échéance part du temps de la dernière interruption (`ke::timer::ki_insert_timer`), en retard sur l'heure de moins d'une période, et la sonde mesure au compteur de performance : 420 µs à 1 ms, 3,2 ms à 10 ms. Les interruptions en retard sous TCG font aller jusqu'à 16 périodes à 1 ms (15,8 ms sur Intel), pas trois. | `bd8c751` : la page dit la moyenne, puis les deux extrêmes et leurs causes. |
+
+Une remarque sur `5784982`, la cinquième passe :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-timers.md:158` | « soit 75 fois la plus longue attente » : la page donne de 72 000 à 139 000 lectures pour la plus longue attente ; dix millions en font 72 au pire, pas 75. | Fondé | 10 000 000 / 139 000 ≈ 71,9 : le 75 ne vaut que pour une attente de 133 000 lectures, que la page ne donne pas. | `3452a18` : « au moins 72 fois » ; le corps de la PR aussi. |
 
 Aucun défaut manqué vérifié.
