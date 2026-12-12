@@ -497,6 +497,30 @@ pub fn delay_microseconds(microseconds: u64) {
     }
 }
 
+/// The time-stamp counter `milliseconds` from now, for [`passed`]; `None`
+/// before the calibration, or on the host.
+///
+/// # IRQL
+/// Any level.
+pub fn deadline_ms(milliseconds: u64) -> Option<u64> {
+    let frequency = TSC_FREQUENCY.load(Ordering::Relaxed);
+    if frequency == 0 || cfg!(not(target_os = "none")) {
+        return None;
+    }
+    // SAFETY: RDTSC has no effect beyond reading the counter.
+    let now = unsafe { core::arch::x86_64::_rdtsc() };
+    Some(now.saturating_add(frequency.saturating_mul(milliseconds) / 1000))
+}
+
+/// The time-stamp counter has reached `deadline` ([`deadline_ms`]).
+///
+/// # IRQL
+/// Any level.
+pub fn passed(deadline: u64) -> bool {
+    // SAFETY: RDTSC has no effect beyond reading the counter.
+    unsafe { core::arch::x86_64::_rdtsc() >= deadline }
+}
+
 /// Called by the boot processor's timer ISR on every APIC interrupt.
 /// Async-signal-safe.
 ///

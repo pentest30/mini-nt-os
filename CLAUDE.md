@@ -765,7 +765,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   a son KPCR (`hal::pcr`, un tableau statique), sa GDT et son TSS (`hal::gdt::init_processor`), ses MSR de SYSENTER
   et son APIC à 1 ms (`hal::timer::init_processor` : LINT0 masqué, les ExtINT du 8259 ne vont qu'au BSP) ; seule
   l'horloge du BSP fait avancer le temps. Les AP restent inactifs, leur horloge comptée : scénario `smp-boot`
-  (`smp = 4`).
+  (`smp = 4`). Les IPI (`hal::ipi` : le vecteur 0xE1 à IPI_LEVEL, des demandes en bits dans le KPCR, faites aussi
+  par qui attend un verrou interruptions masquées, `hal::ipi::poll`) et le TLB shootdown (`hal::tlb::invalidate` :
+  une entrée présente qui change quitte le TLB des processeurs de son répertoire, tous pour la moitié haute, avant que
+  la page soit rendue ; chaque KPCR tient son répertoire, `hal::tlb::load_directory` ; `MmPageTables::invalidate`) ;
+  une entrée qui devient présente n'invalide plus rien. Scénario `tlb-shootdown` (`smp = 3` : un AP lit une page,
+  le BSP en projette une autre à sa place, l'AP lit la nouvelle, dans les deux moitiés).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

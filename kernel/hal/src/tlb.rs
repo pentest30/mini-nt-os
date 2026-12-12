@@ -1,0 +1,215 @@
+//! The TLBs of every processor (ADR-029).
+//!
+//! A processor caches the translations it used. Once a present entry of the
+//! page tables changes (unmapped, another page, fewer rights), its old
+//! translation must leave every TLB that may hold it before the page goes
+//! back to the PFN database or the change is relied on: [`invalidate`] does
+//! it here, then sends [`REQUEST_TLB`](crate::ipi) to the other processors
+//! that may hold it and waits for their answers (a TLB shootdown). An entry
+//! that becomes present needs nothing: a processor caches no entry that is
+//! not present.
+//!
+//! Each KPCR keeps the page directory its processor runs in
+//! ([`load_directory`]). An entry of the user half is invalidated on the
+//! processors in its directory; one of the kernel half, which every
+//! directory shares, on all of them. The recording comes before CR3 is
+//! loaded, and the change before the recordings are read, each with a full
+//! fence: a processor the shootdown leaves out loads the directory after the
+//! change, and walks the new tables.
+//!
+//! One shootdown at a time ([`BUSY`]), at DISPATCH_LEVEL or above: its sender
+//! is never switched out. While a processor waits for the shootdown lock or
+//! for the answers, it does what the others ask of it
+//! ([`ipi::poll`](crate::ipi::poll)). The startup of a processor holds the
+//! lock ([`exclusive`]): from its first instruction in the system's
+//! directory to its announcement, no shootdown leaves it out.
+
+use core::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+use crate::irql::{self, Irql};
+use crate::pcr;
+
+/// What a shootdown invalidates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// The translation of the page at this address.
+    Page(u64),
+    /// Every translation but global ones (Mino has none).
+    All,
+}
+
+/// [`Scope`] in [`PAGE`].
+const ALL: u64 = u64::MAX;
+
+/// A shootdown is in progress.
+static BUSY: AtomicBool = AtomicBool::new(false);
+/// The page of the shootdown in progress, or [`ALL`].
+static PAGE: AtomicU64 = AtomicU64::new(0);
+/// The processors that have not answered the shootdown in progress, one bit
+/// each.
+static PENDING: AtomicU32 = AtomicU32::new(0);
+
+/// How long a shootdown waits for an answer before it stops the system: a
+/// processor that runs with interrupts masked for that long is stuck.
+const ANSWER_TIMEOUT_MS: u64 = 2_000;
+
+/// Records the boot processor's directory, the one it runs in.
+///
+/// # IRQL
+/// Once, at HAL initialisation.
+pub(crate) fn init() {
+    #[cfg(target_os = "none")]
+    pcr::current().set_directory(x86_64::registers::control::Cr3::read_raw().0.start_address().as_u64());
+}
+
+/// Loads the page directory at `directory` (CR3) on this processor, if it is
+/// not already there, and records it first in its KPCR.
+///
+/// # Safety
+/// `directory` is a live PML4 whose kernel half is the system's.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL, or interrupts masked.
+pub unsafe fn load_directory(directory: u64) {
+    // SeqCst: the full fence of the protocol above.
+    pcr::current().set_directory(directory);
+    #[cfg(target_os = "none")]
+    {
+        use x86_64::registers::control::Cr3;
+        let (frame, flags) = Cr3::read_raw();
+        if frame.start_address().as_u64() != directory {
+            let frame = x86_64::structures::paging::PhysFrame::containing_address(x86_64::PhysAddr::new(directory));
+            // SAFETY: contract of the function; the kernel's code, data and
+            // stacks stay mapped.
+            unsafe { Cr3::write_raw(frame, flags) };
+        }
+    }
+}
+
+/// A started processor that runs in `directory`, if there is one.
+///
+/// # IRQL
+/// Any level.
+pub fn processor_in(directory: u64) -> Option<u32> {
+    (0..pcr::active_count()).find(|&n| pcr::processor(n).is_some_and(|p| p.directory() == directory))
+}
+
+/// Invalidates `scope` on this processor, then on the others that run in
+/// `directory` (all of them for `None`: an entry of the kernel half), and
+/// returns once they have. The page tables have changed already.
+///
+/// # IRQL
+/// Any level. With other processors started, it runs at DISPATCH_LEVEL at
+/// least, where the caller stays on this processor from the local
+/// invalidation to the answers; alone, it touches neither the IRQL nor the
+/// KPCR (phase 0 calls it).
+pub fn invalidate(directory: Option<u64>, scope: Scope) {
+    if pcr::active_count() <= 1 {
+        flush_local(scope);
+        return;
+    }
+    let old = raise_to_dispatch();
+    flush_local(scope);
+    shoot_down(pcr::active_count(), directory, scope);
+    lower(old);
+}
+
+/// The other processors' part of [`invalidate`], at DISPATCH_LEVEL at least.
+fn shoot_down(count: u32, directory: Option<u64>, scope: Scope) {
+    // The change is visible before the recordings are read.
+    fence(Ordering::SeqCst);
+    let me = pcr::current().number();
+    let targets = (0..count)
+        .filter(|&n| n != me)
+        .filter_map(|n| pcr::processor(n).map(|p| (n, p)))
+        .filter(|(_, p)| directory.is_none_or(|d| p.directory() == d))
+        .fold(0u32, |mask, (n, _)| mask | 1 << n);
+    if targets == 0 {
+        return;
+    }
+    acquire();
+    PAGE.store(
+        match scope {
+            Scope::Page(page) => page,
+            Scope::All => ALL,
+        },
+        Ordering::Relaxed,
+    );
+    PENDING.store(targets, Ordering::SeqCst);
+    for n in 0..count {
+        if targets & 1 << n != 0 {
+            crate::ipi::request(n, crate::ipi::REQUEST_TLB);
+        }
+    }
+    let deadline = crate::timer::deadline_ms(ANSWER_TIMEOUT_MS);
+    loop {
+        let pending = PENDING.load(Ordering::Acquire);
+        if pending == 0 {
+            break;
+        }
+        assert!(
+            !deadline.is_some_and(crate::timer::passed),
+            "TLB shootdown: processors {pending:#x} did not answer in {ANSWER_TIMEOUT_MS} ms"
+        );
+        crate::ipi::poll();
+        core::hint::spin_loop();
+    }
+    BUSY.store(false, Ordering::Release);
+}
+
+/// Runs `f` with the shootdown lock held, at DISPATCH_LEVEL at least: no
+/// shootdown starts meanwhile (the startup of a processor).
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+#[cfg_attr(not(target_os = "none"), expect(dead_code, reason = "processors start on the target only"))]
+pub(crate) fn exclusive<R>(f: impl FnOnce() -> R) -> R {
+    let old = raise_to_dispatch();
+    acquire();
+    let result = f();
+    BUSY.store(false, Ordering::Release);
+    lower(old);
+    result
+}
+
+/// Takes the shootdown lock, doing what the others ask meanwhile.
+fn acquire() {
+    while BUSY.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        crate::ipi::poll();
+        core::hint::spin_loop();
+    }
+}
+
+/// This processor's part of the shootdown in progress: [`REQUEST_TLB`]
+/// (`ipi::service`).
+pub(crate) fn service() {
+    let page = PAGE.load(Ordering::Relaxed);
+    flush_local(if page == ALL { Scope::All } else { Scope::Page(page) });
+    PENDING.fetch_and(!(1 << pcr::current().number()), Ordering::Release);
+}
+
+/// Invalidates `scope` in this processor's TLB.
+fn flush_local(scope: Scope) {
+    #[cfg(target_os = "none")]
+    match scope {
+        Scope::Page(page) => x86_64::instructions::tlb::flush(x86_64::VirtAddr::new(page)),
+        Scope::All => x86_64::instructions::tlb::flush_all(),
+    }
+    #[cfg(not(target_os = "none"))]
+    let _ = scope;
+}
+
+/// The IRQL raised to DISPATCH_LEVEL if it is below; the previous one.
+fn raise_to_dispatch() -> Irql {
+    let old = irql::current();
+    if old < Irql::Dispatch && cfg!(target_os = "none") {
+        let _ = irql::raise(Irql::Dispatch);
+    }
+    old
+}
+
+fn lower(old: Irql) {
+    if old < Irql::Dispatch && cfg!(target_os = "none") {
+        irql::lower(old);
+    }
+}

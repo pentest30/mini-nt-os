@@ -432,6 +432,9 @@ impl DispatcherLock {
     pub unsafe fn acquire<P: Platform>(&self) -> Irql {
         let old = P::raise_irql(Irql::Dispatch);
         while self.locked.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            // What the other processors ask meanwhile: the DISPATCH
+            // interrupt waits here with interrupts masked (`hal::ipi`).
+            hal::ipi::poll();
             core::hint::spin_loop();
         }
         old
