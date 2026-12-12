@@ -904,8 +904,9 @@ Mm garde déjà la mémoire sous 1 Mio hors de la base PFN pour le trampoline de
   - Un thread idle par CPU : le code de démarrage de l'AP le devient.
 - **L'ordonnancement.**
   - Le verrou dispatcher reste global (ADR-005) ; des verrous par objet, seulement si une mesure l'exige.
-  - Le verrou passe d'un thread à l'autre à travers la commutation : le thread repris le relâche. Un autre CPU ne
-    peut donc pas reprendre un thread dont le contexte n'est pas encore sauvé.
+  - Un thread qui quitte un CPU est marqué occupé (le SwapBusy de NT) jusqu'à ce que son contexte soit sauvé.
+    Un CPU qui va le reprendre attend que la marque tombe, et Ke ne le libère pas avant. Le verrou dispatcher se
+    relâche toujours avant la commutation.
   - Les files de threads prêts sont communes à tous les processeurs, comme celles d'XP (*Windows Internals* : les
     files par processeur sont venues avec Server 2003). Les threads prêts les plus prioritaires s'exécutent, dans
     la limite de leurs affinités.
@@ -942,9 +943,10 @@ Mm garde déjà la mémoire sous 1 Mio hors de la base PFN pour le trampoline de
     préférence.
   - La `KUSER_SHARED_DATA` d'XP n'a pas de compte de processeurs (ActiveProcessorCount est de Vista) : elle ne
     change pas (ADR-003).
-- **Les tests.** `cpus = N` dans un scénario donne `-smp N` à QEMU, sous TCG comme avec WHPX ; `--cpus N` fait de
-  même pour `cargo xtask run` et `cargo xtask test`. Sans eux, un seul CPU. Les scénarios existants passent avec 1,
-  puis 2 et 4 CPU au fur et à mesure.
+- **Les tests.** `smp = N` dans un scénario donne `-smp N` à QEMU, sous TCG comme avec WHPX ; `--smp N` fait de
+  même pour `cargo xtask run`, et pour les scénarios de `cargo xtask test` qui n'en demandent pas. Sans eux, un seul
+  CPU. La clé `cpus` d'un scénario nomme déjà des modèles de CPU (`default`, `intel`). Les scénarios existants
+  passent avec 1, puis 2 et 4 CPU au fur et à mesure.
 
 **Conséquences.**
 - ✅ llvmpipe a des threads de rastérisation, un par CPU annoncé. Le second critère du M8 redevient à portée.
@@ -967,6 +969,9 @@ Mm garde déjà la mémoire sous 1 Mio hors de la base PFN pour le trampoline de
   demandent de voler des threads et d'équilibrer les files pour que les plus prioritaires s'exécutent. À reprendre
   avec des verrous par processeur.
 - *Un verrou par objet ou par processeur dès maintenant* : l'ADR-005 l'attend d'une mesure.
+- *Garder le verrou dispatcher pendant la commutation, relâché par le thread repris* : il faudrait le relâcher à
+  chaque point d'entrée d'un thread neuf (idle, threads noyau et utilisateur), et la sauvegarde de la FPU et le
+  chargement de CR3 se feraient sous le verrou global.
 - *L'horloge du seul BSP, le quantum des autres CPU par IPI* : une IPI par milliseconde et par CPU, et la latence du
   BSP devient celle de tous.
 - *Démarrer les AP par le protocole MP Services de l'UEFI* : ils tourneraient dans le contexte du firmware, que le

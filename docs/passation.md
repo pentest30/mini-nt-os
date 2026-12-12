@@ -5,12 +5,13 @@
   - **Avant.** Mino n'a qu'un processeur actif ; llvmpipe n'a alors pas de threads de rastérisation, et Quake fait
     1 à 1,85 image par seconde (l'entrée du dessous). Le 2026-12-12, le mainteneur a avancé le SMP du M10 au M8.
   - **Ce qui change** : la conception seule, dans l'ADR-029 (les processeurs de la MADT, INIT-SIPI-SIPI, une GDT,
-    un TSS et un thread idle par CPU, files prêtes communes sous le verrou dispatcher global qui passe d'un thread à
-    l'autre à travers la commutation, IPI, TLB shootdown, l'horloge de chaque CPU, le nombre de processeurs annoncé) ;
+    un TSS et un thread idle par CPU, files prêtes communes sous le verrou dispatcher global, un thread marqué occupé
+    tant que sa commutation n'a pas sauvé son contexte, IPI, TLB shootdown, l'horloge de chaque CPU, le nombre de
+    processeurs annoncé) ;
     la feuille de route (le SMP au M8, les verrous par objet restent au M10), `02-architecture.md`.
-  - **La suite**, une PR par étape : `cpus = N` dans `xtask` ; le démarrage des AP (`smp-boot`) ; l'ordonnanceur sur
-    N CPU (`smp-threads`) ; le TLB shootdown (`tlb-shootdown`) ; puis `quake-timedemo` et `d3d9-fps` mesurés à 4 CPU
-    avec WHPX.
+  - **La suite**, une PR par étape : `smp = N` dans `xtask` ; le démarrage des AP (`smp-boot`) ; les IPI et le TLB
+    shootdown (`tlb-shootdown`), avant que deux CPU exécutent les threads d'un même processus ; l'ordonnanceur sur N
+    CPU (`smp-threads`) ; puis `quake-timedemo` et `d3d9-fps` mesurés à 4 CPU avec WHPX.
 
 - **Quake sous Mesa 21.3.9 : une image par seconde, le blocage suivant** (`claude/m8-quake-2139`, M8, au-dessus de
   la PR 238 ;

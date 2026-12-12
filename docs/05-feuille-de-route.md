@@ -153,7 +153,7 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   par le nombre de processeurs, et Quake n'en a aucun sur un Mino monoprocesseur. Démarrage des processeurs
   secondaires (MADT, INIT-SIPI-SIPI), une GDT, un TSS et un thread idle par CPU, files prêtes communes sous le
   verrou dispatcher global, IPI, *TLB shootdown*, l'horloge de chaque CPU, le nombre de processeurs et les
-  affinités annoncés aux programmes ; `cpus = N` dans les scénarios.
+  affinités annoncés aux programmes ; `smp = N` dans les scénarios.
 
 **Critères de sortie**
 - [ ] *Ghost Recon* (GOG) atteint le menu principal, puis une mission jouable (`docs/compat/ghost-recon.md`).
