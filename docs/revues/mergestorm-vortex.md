@@ -51,8 +51,8 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [231](https://github.com/pentest30/mini-nt-os/pull/231) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [232](https://github.com/pentest30/mini-nt-os/pull/232) | 8 | 4 | 2 | 0 | 2 | 0 | 0 |
 | [235](https://github.com/pentest30/mini-nt-os/pull/235) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
-| [238](https://github.com/pentest30/mini-nt-os/pull/238) | 2 | 2 | 0 | 0 | 0 | 0 | 2 |
-| **Total** | **131** | **74** | **15** | **8** | **6** | **28** | **8** |
+| [238](https://github.com/pentest30/mini-nt-os/pull/238) | 4 | 3 | 1 | 0 | 0 | 0 | 2 |
+| **Total** | **133** | **75** | **16** | **8** | **6** | **28** | **8** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
 220, 221, 224, 227, 231, 232, 235 et 238 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger
@@ -63,10 +63,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (74 sur 131). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (75 sur 133). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 131. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 133. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -598,3 +598,13 @@ Défauts manqués, trouvés à la relecture :
 - La liste d'extensions du wrapper prise pour une preuve que llvmpipe filtre de façon anisotrope
   (`docs/03-decisions.md:720`, `docs/compat/m8-direct3d.md:571`) : elle est la même avec Mesa 20.3.5. Trouvé en
   évaluant la remarque de la PR 235.
+
+Seconde passe : `7f30f35` (les corrections de la première). Évaluée le 2026-12-12. Deux remarques, sur la
+documentation.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/03-decisions.md:686` | « La construction pour XP ne bute que sur les threads C11 » tait les autres correctifs de `icd::PATCHES` (`_WIN32_WINNT` et `WINVER` à 0x0501, `dlopen` et `dladdr`, Mako sans `distutils`, `dumpbin`) : qui refait l'ICD ne sait pas qu'ils portent la construction, et « une correction de plus » sous-estime l'entretien. | Partiellement | La phrase parle de ce qui change entre 20.3.5 et 21.3 : ces correctifs viennent de la recette de 20.3.5 et s'appliquent tels quels (le diff de la PR n'y touche pas). Mais l'ADR ne les nomme pas, ni l'ADR-025, et la même phrase en trouve ensuite deux autres. | Le contexte dit « la lecture des sources ne trouve qu'un obstacle » et nomme les correctifs repris ; la conséquence ❌ compte les 17 remplacements que chaque montée revoit (un texte qui ne se trouve plus arrête `icd-build`, `icd.rs:655`). |
+| `docs/compat/m8-direct3d.md:581` | La description de `quake-timedemo` attend encore « locked by driver », c00000fd et « [quake] BLOCKED », et dit qu'il échouera une fois le filtrage anisotrope là, quand le paragraphe de Mark V dit la boucle passée ; `scenario.txt` affirme encore les anciens marqueurs. | Fondé | Le scénario échoue avec cet ICD : c'est dit sous « Pas encore » de la passation, pas dans sa description. | Une phrase dans la description (le cas est là, le plancher suivant vient avec la PR 240) ; la description et `scenario.txt` réécrits dans la PR 240, une PR par sujet. |
+
+Défauts manqués : aucun trouvé à la relecture des corrections.

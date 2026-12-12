@@ -677,8 +677,9 @@ puis le moteur mort sur c00000fd et « [quake] BLOCKED » ; il interdit « [quak
 moteur qui finit sans `timedemo` ni exception, la limite de temps) et un STOP. Il ne fixe pas l'adresse de la faute :
 le point de la récursion où la pile s'épuise dépend de sa profondeur au départ. Avec un llvmpipe qui a le filtrage
 anisotrope, il échouera sur l'anisotropie « locked by driver » : on le montera alors jusqu'au `timedemo`
-(« [quake] PASS », le débit), puis au plancher de 20 images par seconde. Jusqu'à la décision du 2026-12-10, il
-lançait la version Direct3D 9, au plancher de son blocage au compilateur HLSL.
+(« [quake] PASS », le débit), puis au plancher de 20 images par seconde. C'est le cas avec Mesa 21.3.9 (ADR-027) :
+le scénario échoue ici, et son plancher suivant vient avec la mesure de Quake, dans la PR 240. Jusqu'à la décision
+du 2026-12-10, il lançait la version Direct3D 9, au plancher de son blocage au compilateur HLSL.
 
 `d3d9-fps` (`requires = icd`) lance `D3D2.EXE` : il attend la zone cliente de 800×600 en (4, 24), la fin de chacune
 des quatre mesures et la réussite, interdit « [fps] FAIL » et un STOP, puis vérifie quatre cases du damier de la
