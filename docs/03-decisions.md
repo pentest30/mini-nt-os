@@ -25,7 +25,7 @@ Pour changer une décision acceptée, on écrit une nouvelle ADR qui la remplace
 | 012 | Registre au format `regf`, ruches générées par `mkhive` | Acceptée |
 | 013 | Polices : rastériseur TrueType en Rust dans win32k | Acceptée |
 | 014 | Noyau en ELF lié dans les 2 Gio supérieurs, sans mapping identité | Acceptée |
-| 015 | Un seul CPU d'abord, mais conçu pour le SMP | Acceptée |
+| 015 | Un seul CPU d'abord, mais conçu pour le SMP | Remplacée par l'ADR-029 |
 | 016 | Chaîne Rust : nightly épinglé, dépendances `no_std` auditées | Acceptée |
 | 017 | Volume système en FAT32 tant que NTFS n'est pas en écriture | Acceptée |
 | 018 | Conformance : `rostests` et scénarios QEMU | Acceptée |
@@ -35,8 +35,12 @@ Pour changer une décision acceptée, on écrit une nouvelle ADR qui la remplace
 | 022 | FAT32 : crate partagée `fatfs` ; formatage et partitions servis par le noyau | **Proposée** (chantier d'installation) |
 | 023 | Premier démarrage en mode installation : couche Mino des ruches (`mino.inf`) et fin d'installation par un programme Mino | **Proposée** (scénario `logon`) |
 | 024 | Sections de fichiers : les pages lues à la faute, partagées par le segment du fichier ; le fichier d'une image tenu | **Proposée** (scénarios `section-cache` et `folder-apps`) |
-| 025 | Direct3D : un ICD OpenGL Mesa llvmpipe construit pour XP depuis des sources épinglées, annoncé par le pilote d'affichage | Acceptée |
+| 025 | Direct3D : un ICD OpenGL Mesa llvmpipe construit pour XP depuis des sources épinglées, annoncé par le pilote d'affichage | Remplacée par l'ADR-027 |
 | 026 | Horloge : le temps d'interruption suit le TSC, pas le compte des interruptions | **Proposée** (scénarios `smoke` et `d3d9-fps`) |
+| 027 | Direct3D : l'ICD Mesa de l'ADR-025 en Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope | **Proposée** (scénarios `d3d9-triangle`, `d3d9-fps` et `quake-timedemo`) |
+| 028 | Horloge : une interruption par milliseconde dès le démarrage, le quantum compté en ticks de 10 ms | **Proposée** (scénarios `timer-resolution` et `smoke`) |
+| 030 | Son : le noyau sert à `mmixer` un sous-ensemble de *kernel streaming* | Acceptée |
+| 029 | SMP au M8 : les processeurs de la MADT démarrés par INIT-SIPI-SIPI, files prêtes communes sous le verrou dispatcher global | **Proposée** (scénarios `smp-boot`, `smp-threads`, `tlb-shootdown`, `quake-timedemo` à 4 CPU) |
 
 ---
 
@@ -253,6 +257,8 @@ boîtes de dialogue en dépendent).
 ---
 
 ## ADR-015 — Un seul CPU d'abord, mais conçu pour le SMP
+
+**Statut.** Remplacée par l'[ADR-029](#adr-029--smp-au-m8--les-processeurs-de-la-madt-démarrés-par-init-sipi-sipi-files-prêtes-communes-sous-le-verrou-dispatcher-global) le 2026-12-12.
 
 **Décision.**
 - Dès maintenant : un `KPRCB` par CPU via `GS`, des files DPC et des files de threads prêts par CPU, et des verrous qui élèvent l'IRQL.
@@ -515,7 +521,8 @@ scénarios qui chargent des images (`smss`, `logon`, `notepad`, `app-*`) ne rég
 
 ## ADR-025 — Direct3D : un ICD OpenGL Mesa llvmpipe construit pour XP depuis des sources épinglées, annoncé par le pilote d'affichage
 
-**Statut.** Acceptée par le mainteneur le 2026-11-24. Elle complète l'ADR-006 sans la remplacer.
+**Statut.** Remplacée par l'ADR-027 le 2026-12-10. Acceptée par le mainteneur le 2026-11-24 ; elle complète
+l'ADR-006 sans la remplacer.
 
 **Contexte.** L'ADR-006 fait passer Direct3D par la pile de ReactOS épinglé : `d3d8`, `d3d9` et `ddraw` de Wine,
 wined3d (`d3dwine.dll`), puis `opengl32`, dont le Mesa intégré rend en logiciel. Le spike du M8
@@ -618,13 +625,17 @@ fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
 - Le temps système (temps du démarrage plus temps d'interruption), le compte de ticks et les échéances de Ke
   suivent. La roue des timers parcourt déjà tous les emplacements atteints depuis le dernier tick (`ke::timer`) :
   les timers échus pendant un intervalle sauté expirent au tick suivant.
-- Le quantum reste compté par interruption (KeUpdateRunTime). L'intervalle reste la période de l'APIC, que
-  NtSetTimerResolution change et que NtQueryTimerResolution rend.
+- Le quantum et la période de l'horloge ne changent pas ici. Depuis l'[ADR-028](#adr-028--horloge--une-interruption-par-milliseconde-dès-le-démarrage-le-quantum-compté-en-ticks-de-10-ms),
+  l'horloge interrompt toutes les millisecondes, le quantum est compté en ticks de 10 ms tirés du temps
+  d'interruption, NtQueryTimerResolution rend 1 ms et NtSetTimerResolution ne change plus la période. Avant elle,
+  le quantum était compté par interruption (KeUpdateRunTime), et l'intervalle était la période de l'APIC, que
+  NtSetTimerResolution changeait.
 - `KUSER_SHARED_DATA` garde ses champs, ses unités et son protocole d'écriture (High1Time, LowPart, High2Time) ;
   ses champs de version ne changent pas (ADR-003). Seuls les pas changent : le temps avance de ce qui s'est écoulé,
   plus forcément d'un multiple de l'intervalle.
 - Côté hôte, `xtask` laisse à chaque QEMU la résolution qu'il demande (`xtask/src/timer_resolution.rs`) :
-  l'APIC émulé interrompt toutes les 10 ms, comme le matériel qu'il imite.
+  l'APIC émulé interrompt toutes les 10 ms, comme le matériel qu'il imite (toutes les millisecondes depuis
+  l'ADR-028).
 
 **Conséquences.**
 - ✅ GetTickCount, timeGetTime, le temps système et les attentes suivent l'heure de l'hôte quoi qu'il arrive aux
@@ -637,8 +648,10 @@ fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
 - ⚠️ L'erreur d'étalonnage du TSC devient la dérive de l'horloge : de 0,2 à 0,6 % sous TCG et avec WHPX (le
   dépassement du sondage du port 0x61 sur 10 ms), une fois 2 % avec WHPX, de 0,4 à 3,3 % sous VirtualBox. C'était
   déjà celle de l'APIC, étalonné sur la même fenêtre. Une fenêtre plus longue la réduirait.
-- ⚠️ La période de l'APIC reste celle de l'étalonnage, de 1 à 4,5 % plus longue que l'intervalle sous TCG. Elle ne
-  fait plus l'horloge, seulement le quantum et le moment où les minuteries échues expirent. Dater ensemble les
+- ⚠️ La période de l'APIC reste celle de l'étalonnage, de 1 à 4,5 % plus longue que l'intervalle sous TCG (mesuré
+  à 10 ms ; à 1 ms, l'étalonnage est le même, l'écart n'a pas été remesuré). Elle ne fait plus l'horloge, seulement
+  le moment où les minuteries échues expirent ; depuis l'ADR-028, le quantum est compté en ticks de 10 ms tirés du
+  temps d'interruption, plus par interruption. Dater ensemble les
   lectures de l'APIC et du TSC la corrigerait sous TCG, pas avec WHPX, où chaque lecture de l'APIC sort vers l'hôte
   (1,2 % d'écart mesuré) : c'est une tâche à part, avec l'étalonnage du TSC.
 - ⚠️ Les pas de GetTickCount ne sont plus des multiples de 10 ms. Aucune application connue n'en dépend.
@@ -653,9 +666,414 @@ fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
 - *Recaler l'heure sur le RTC de temps en temps* (comme les outils des hyperviseurs) : des sauts, et les échéances
   restent fausses entre deux recalages.
 
-**À valider.** `smoke` : dix périodes de l'APIC masquées à HIGH_LEVEL ne coûtent pas de temps
-(`clock_self_test`). `d3d9-fps` : la sonde échoue si le compte de ticks s'écarte du compteur de performance de plus
-de 5 % et 100 ms sur une mesure, sous TCG (QEMU bridé ou non) et avec WHPX. VirtualBox (vu le 2026-12-07, une image
+**À valider.** `smoke` : 100 ms de périodes de l'horloge masquées à HIGH_LEVEL ne coûtent pas de temps
+(`clock_self_test` : dix périodes à 10 ms, cent depuis l'ADR-028). `d3d9-fps` : la sonde échoue si le compte de
+ticks s'écarte du compteur de performance de plus de 5 % et 100 ms sur une mesure, sous TCG (QEMU bridé ou non) et avec WHPX. VirtualBox (vu le 2026-12-07, une image
 de `cargo xtask image` avec `heartbeat`) : le bureau d'`explorer` ; le temps de l'invité avance de 98,4 puis 96,8 %
 du temps de l'hôte, ce que prédit à 0,1 % près l'erreur d'étalonnage du TSC de chaque démarrage (+1,7 et +3,3 %).
 Compté par interruptions, il en perdait peu sous VirtualBox. Reste à valider : l'étalonnage du TSC.
+
+---
+
+## ADR-027 — Direct3D : l'ICD Mesa de l'ADR-025 en Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope
+
+**Statut.** Proposée le 2026-12-11, sur la décision du mainteneur du 2026-12-10 (« Mesa plus récent ») ; à confirmer
+par les scénarios `d3d9-triangle`, `d3d9-fps` et `quake-timedemo`. Elle remplace l'ADR-025.
+
+**Contexte.** L'ADR-025 (acceptée le 2026-11-24) fait passer Direct3D par un ICD OpenGL Mesa llvmpipe construit pour
+XP depuis des sources épinglées. Sa construction a épinglé Mesa 20.3.5, la dernière version qui avait les variables
+de condition d'XP, et l'ADR liait la mise à jour de Mesa à celle de ReactOS épinglé. Le 2026-12-10, le jeu de
+référence du second critère du M8 (Quake : LibreQuake sous Mark V en Direct3D 8) s'arrête sur cet ICD
+([`compat/m8-direct3d.md`](compat/m8-direct3d.md#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)) :
+- le llvmpipe de Mesa 20.3.5 ne filtre pas de façon anisotrope (PIPE_CAP_ANISOTROPIC_FILTER à 0), Mesa n'annonce
+  aucune extension de filtrage anisotrope ;
+- wined3d donne alors MaxAnisotropy = 0 à Direct3D ;
+- Mark V borne sa variable `gl_texture_anisotropy` entre 1 et ce maximum : il la remet de 1 à 0 et de 0 à 1 sans
+  fin, jusqu'au débordement de sa pile.
+
+Rien de Mino ne manque sur ce chemin. Le mainteneur a choisi un Mesa plus récent plutôt qu'un moteur corrigé. Le
+filtrage anisotrope de llvmpipe vient avec Mesa 21.3.0 : ses notes de version annoncent
+« GL_ARB_texture_filter_anisotropic in llvmpipe », et l'échantillonnage anisotrope de gallivm. Entre 20.3.5 et 21.3,
+la lecture des sources ne trouve qu'un obstacle pour XP, les threads C11 de Mesa : depuis la 21.0, `cnd_t` est la
+CONDITION_VARIABLE de Vista (InitializeConditionVariable, SleepConditionVariableCS, WakeConditionVariable,
+WakeAllConditionVariable), et l'émulation pour XP a été retirée. Les verrous SRW et `cnd_monotonic.h` de Mesa ne
+servent à aucun fichier de l'ICD. La construction (2026-12-11) en a trouvé deux autres, sans rapport avec le noyau :
+depuis Mesa 21, le pilote WGL (les fonctions `Drv` d'un ICD) est une DLL à part, `libgallium_wgl.dll`, que
+l'`opengl32.dll` de Mesa importe ; et Meson trouve `qsort_s` dans la bibliothèque d'import de `msvcrt` de MinGW, que
+le `msvcrt.dll` d'XP et celui de ReactOS n'exportent pas. Les correctifs de la recette de 20.3.5 (`icd::PATCHES`)
+s'appliquent tels quels à 21.3.9 : `_WIN32_WINNT` et `WINVER` à 0x0501 dans `meson.build` et les gardes de `gldrv.h`,
+`dlopen` et `dladdr` pas cherchés, la version de Mako vérifiée sans `distutils`, `dumpbin` pas demandé.
+
+**Décision.**
+- **Ce que décidait l'ADR-025 reste.** Un ICD Mesa Gallium llvmpipe i386, `WINDOWS\SYSTEM32\mesaicd.dll`, en plus de
+  la pile épinglée (ADR-006) ; construit pour XP par `cargo xtask icd-build` depuis des sources épinglées (taille et
+  SHA-256), avec la chaîne MinGW-w64 i686 à TLS émulée ; vérifié avant d'aller sur le disque (`icd::check` :
+  sous-système 5.1, imports trouvés chez ReactOS épinglé, pas de TLS implicite) ; annoncé par le pilote d'affichage
+  (NtGdiExtEscape, `OpenGLDrivers\Mesa`) ; ses avis de licence sur le disque avec lui.
+- **Mesa 21.3.9.** La série 21.3 est la première dont llvmpipe filtre de façon anisotrope ; la 21.3.9 (2022-06-08) est
+  sa dernière publication de corrections. L'archive est épinglée par sa taille et son SHA-256, que la signature d'un
+  responsable des publications de Mesa (la clé de Dylan Baker, dans `docs/release-maintainers-keys.asc`) a
+  confirmé à l'épinglage. LLVM 11.1.0, zlib 1.2.11 et la chaîne (GCC 14 de winlibs) ne changent pas.
+- **Le pilote WGL est l'ICD.** `icd-build` prend `libgallium_wgl.dll` (et non plus l'`opengl32.dll` de Mesa, son
+  remplaçant du `opengl32` du système) et l'installe sous le même nom, `mesaicd.dll`.
+- **Les variables de condition d'XP remises.** `icd::PATCHES` remet dans `include/c11/threads_win32.h` l'émulation que
+  Mesa 20.3.5 compilait pour XP (l'algorithme de Boost.Interprocess, sous la licence Boost du fichier), son attente
+  en millisecondes. Une attente bornée sans `timespec_get` (le cas du CRT `msvcrt` de MinGW) échoue tout de suite,
+  comme dans Mesa 21.3 sous MinGW. `qsort_s` n'est plus cherché : Mesa trie par son repli (`util_tls_qsort_r`, un
+  `thread_local` que GCC 14 émule).
+- **L'ICD tamponné par ses sources.** Le tampon d'un ICD vérifié nomme ses octets et les sources épinglées dont il est
+  construit (`icd::stamp_text`) : un ICD d'une autre version ne va plus sur le disque, et les scénarios
+  `requires = icd` sont sautés jusqu'au prochain `icd-build`.
+- **La version suit les besoins.** Mesa change quand une application de référence a besoin de ce qu'une version plus
+  récente apporte (une fonction de llvmpipe, une correction), par le plus petit pas qui passe les vérifications
+  d'`icd-build` et les scénarios `requires = icd` ; pas avec la mise à jour de ReactOS épinglé.
+
+**Conséquences.**
+- ✅ llvmpipe filtre de façon anisotrope, et Mark V ne lit plus un maximum de 0 : ni « anisotropic filtering locked
+  by driver », ni le débordement de pile de son rappel, et `quake-timedemo` va jusqu'à « Playing demo from
+  demo1.dem ».
+- ⚠️ Le débit de `d3d9-fps` comparé à 20.3.5 n'est pas tranché : trois paires alternées avec WHPX, sur un hôte
+  chargé (2026-12-11), où le bruit domine ; ce que Present ajoute à une trame varie davantage (7 à 76 ms contre 2
+  à 10). À mesurer sur un hôte au repos.
+- ⚠️ Le `timedemo` de Mark V n'a pas fini en 30 minutes sur un hôte chargé : le plancher de `quake-timedemo` (le
+  débordement de pile) ne tient plus. Mesuré ensuite (2026-12-11) : le moteur joue la démo à une image par seconde
+  environ, llvmpipe dessinant dans le thread de wined3d sur le seul processeur de Mino ; le scénario a un plancher à
+  ce blocage (`compat/m8-direct3d.md`, « Quake sous Mesa 21.3.9 »).
+- ❌ Une correction de plus sur l'arbre de Mesa, du code de Mesa 20.3.5 qu'on maintient : la version suivante qui
+  changera ses threads C11 demandera de la refaire. Elle s'ajoute aux correctifs de la recette (17 remplacements dans
+  `icd::PATCHES`), que chaque montée de Mesa revoit : un remplacement qui ne trouve plus son texte arrête
+  `icd-build`, mais un sens qui a changé ne se voit qu'à l'essai.
+- ❌ Les attentes bornées de Mesa (`lp_fence_timedwait`, `util_queue_fence_wait_timeout`) rendent tout de suite sans
+  `timespec_get`, comme Mesa 21.3 sous MinGW ; l'émulation de 20.3.5 attendait, elle, l'heure absolue prise pour
+  une durée.
+- ⚠️ Un checkout dont l'ICD est construit de Mesa 20.3.5 saute les scénarios `requires = icd` jusqu'à son
+  `cargo xtask icd-build` (Mesa en 51 minutes sur un hôte chargé, LLVM une fois de plus s'il avait été construit par
+  une jonction).
+
+**Alternatives écartées.**
+- *Mark V corrigé pour borner le maximum à 1* : le mainteneur ne l'a pas choisi ; il corrige un jeu, pas la pile, et
+  un autre jeu qui lit MaxAnisotropy = 0 bute pareil.
+- *Une version plus récente que 21.3* : un plus grand pas sans besoin de plus ; ses threads C11 sont réécrits
+  (non essayé).
+- *21.3.0* : les mêmes fonctions, sans les corrections de la série.
+- *Les variables de condition de Vista écrites dans `xtask/icd-src/xpcompat.c`* : les en-têtes de MinGW cachent le
+  type sous `_WIN32_WINNT` 0x0501, et ce serait du code à nous ; l'émulation de Mesa 20.3.5 tournait déjà dans l'ICD.
+- *Les exports de `kernel32_vista.dll` de ReactOS* : une DLL qu'XP n'a pas, alors que l'ICD est construit pour son
+  chargeur.
+- *wined3d corrigé pour donner au moins 1* : un binaire épinglé modifié (frontière de l'ADR-002).
+
+**À valider.** Vu le 2026-12-11 : `cargo xtask icd-build` construit Mesa 21.3.9 et `icd::check` passe
+(sous-système 5.1, 284 imports trouvés, un modèle de TLS de 4 octets) ; `d3d9-triangle` passe (AMD et Intel),
+`d3d9-fps` aussi, avec WHPX ; Mark V passe la boucle de l'anisotropie et joue la démo, à une image par seconde
+environ. Reste : le débit de `d3d9-fps` sur un hôte au repos.
+
+---
+
+## ADR-028 — Horloge : une interruption par milliseconde dès le démarrage, le quantum compté en ticks de 10 ms
+
+**Statut.** Proposée le 2026-12-09.
+
+**Contexte.** Les jeux de l'époque appellent timeBeginPeriod(1). Ils attendent ensuite qu'un Sleep(1), une attente
+d'une milliseconde et une minuterie multimédia périodique d'une milliseconde durent à peu près une milliseconde
+(*Ghost Recon*, le jeu du M8 : [`compat/ghost-recon.md`](compat/ghost-recon.md)). Sous XP, timeBeginPeriod passe
+par NtSetTimerResolution, qui raccourcit la période de l'horloge tant qu'un processus la demande. Le `winmm` de
+ReactOS épinglé est celui de Wine, et il n'appelle pas le noyau (vu le 2026-12-09 en le désassemblant :
+[`compat/m8-timers.md`](compat/m8-timers.md)) :
+- son timeBeginPeriod de 5 ms ou moins fait seulement lire le compteur de performance à timeGetTime ;
+- ses minuteries multimédias sont un thread qui attend la suivante par WaitForSingleObject.
+
+Dans l'espace utilisateur épinglé, seuls `ntdll` et le noyau nomment NtSetTimerResolution.
+
+Mino interrompait toutes les 10 ms. Mesuré sous TCG par `tests/native/timeres1.c` :
+- Sleep(1) durait 10,1 à 10,2 ms en moyenne, une attente d'une milliseconde 10,3 ms ;
+- la minuterie d'une milliseconde rattrapait ses rappels par salves : un millier par seconde, mais 95 écarts de
+  plus de 5 ms entre deux rappels.
+
+Le quantum était compté par interruption : deux interruptions, 20 ms.
+
+**Décision.**
+- L'horloge (le minuteur de l'APIC) interrompt toutes les millisecondes dès le démarrage
+  (`hal::timer::CLOCK_INTERVAL_MS`), pour tous les processus, qu'ils l'aient demandé ou non : l'horloge d'un XP où
+  un programme a appelé timeBeginPeriod(1).
+- À chaque interruption, Ke expire les timers échus (`ke::timer::ki_check_timers` : la roue a des emplacements
+  d'une milliseconde). Une attente ou une minuterie expire à la première interruption qui suit son échéance.
+- Le quantum, la décroissance des boosts par quantum et la famine restent comptés en ticks de 10 ms
+  (`hal::timer::TICK_INTERVAL_MS`). NT compte de même le quantum en périodes de KeMaximumIncrement, quelle que soit
+  la résolution.
+  - Ces ticks se tirent du temps d'interruption (ADR-026) : `hal::timer::tick` rend le nombre de frontières de
+    10 ms que l'interruption a passées, et `ke::clock::ki_clock_interrupt` les impute au quantum
+    (`ke::sched::clock_tick`), qui demande la commutation.
+  - Une interruption qui ne finit pas de tick ne la demande pas : un thread réveillé la demande lui-même.
+  - L'écran de démarrage bat au même rythme.
+- NtQueryTimerResolution rend la plus grossière (15 ms), la plus fine (1 ms) et la courante, 1 ms.
+  NtSetTimerResolution rend la courante et garde l'état du processus (`STATUS_TIMER_RESOLUTION_NOT_SET`, ce que
+  vérifient les apitests), sans changer la période.
+- L'ancien chargeur garde son timeBeginPeriod (`syscall.rs`), qui reprogramme la période
+  (`hal::timer::set_resolution`) : c'est l'ancienne architecture, qui ne s'étend pas. Un programme de l'ancien
+  chargeur qui l'appellerait changerait la période de tous, et NtQueryTimerResolution rendrait la sienne. Aucun
+  ne le fait : ses deux programmes de test (`TEST.EXE`, `CMD.EXE` de `tools/mkfat`) n'importent pas `winmm`.
+  Ailleurs dans cette ADR, « 1 ms » s'entend hors de cette exception.
+
+**Conséquences.**
+- ✅ Sous TCG, Sleep(1) dure 1,8 ms en moyenne et une attente d'une milliseconde de même. La minuterie d'une
+  milliseconde rappelle mille fois par seconde, avec 2 à 8 écarts de plus de 5 ms. Avec WHPX, Sleep(1) dure 1,5 ms,
+  et la minuterie fait 9 écarts.
+  Le binaire de Wine reste tel quel (ADR-002), et rien ne dépend de ce qu'un programme demande.
+- ✅ Le quantum ne change pas : 20 ms, dix commutations en 200 ms entre deux threads de même priorité.
+- ❌ Dix fois plus d'interruptions, même au repos. Le coût du travail n'a pas été mesurable : avec WHPX, une boucle de
+  calcul s'est faite en 516 ms à 1 ms contre 508 ms à 10 ms (huit tours alternés, un écart de l'ordre du bruit).
+  Sous TCG, elle allait même plus vite à 1 ms (11 %, inexpliqué ; chaque tour mesurait 1 ms d'abord). Le GIMP du
+  banc (`app-gimp`, six runs sous TCG, en alternant les noyaux) ne montre pas d'écart que sa variation d'un run à
+  l'autre ne couvre : deux ou trois runs par horloge ne mesurent pas un écart de 20 %. Ce que
+  coûte au processeur de l'hôte une machine virtuelle au repos n'a pas été mesuré.
+- ⚠️ GetTickCount avance à chaque interruption : par pas d'une milliseconde quand elles arrivent à l'heure (avec
+  WHPX), jusqu'à 14 ms sous TCG, où elles arrivent en retard ou fusionnées. Sous XP, ses pas restent ceux de
+  KeMaximumIncrement (10 à 15,6 ms) même à 1 ms. Un programme qui le lit plus souvent qu'avant ne s'en plaint pas ; aucun ne dépend de
+  pas grossiers à notre connaissance.
+- ⚠️ La période dépend de l'hôte. Un QEMU que Windows 11 bride (sans `xtask`, qui l'en dispense :
+  `xtask/src/timer_resolution.rs`) n'interrompt que toutes les 15,6 ms. L'heure reste juste (ADR-026), mais
+  Sleep(1) dure alors 15,6 ms.
+
+**Alternatives écartées.**
+- *NtSetTimerResolution réel, appelé par `winmm`* : c'est le comportement d'XP, mais il faudrait changer le
+  binaire de Wine épinglé ou en livrer un autre. Les jeux qui ne demandent rien resteraient à 10 ms.
+- *Monter la résolution au chargement de `winmm`* : une heuristique, que rien dans l'interface de ReactOS ne
+  justifie.
+- *Compter le quantum par interruption à 1 ms* : un quantum de 2 ms, dix fois plus de commutations entre threads
+  de calcul (62 en 200 ms mesurées au lieu de 10) ; il faudrait recaler les constantes de l'ordonnanceur.
+- *Une horloge sans tick* (l'APIC en un coup, programmé à la prochaine échéance) : juste à la microseconde et
+  sobre au repos, mais elle change la HAL, la roue des timers et le compte du quantum. C'est une piste pour plus
+  tard, pas pour la résolution des jeux.
+
+**À valider.** `timer-resolution` (AMD et Intel) : NtQueryTimerResolution rend 1 ms ; Sleep(1) et une attente
+d'une milliseconde durent moins de 3 ms en moyenne sur 200 tours ; une minuterie multimédia d'une milliseconde
+rappelle au moins 500 fois en une seconde, avec au plus 25 écarts de plus de 5 ms. Avec une horloge à 10 ms, chacun
+de ces contrôles échoue. `smoke` : deux threads qui calculent à la même priorité commutent de 4 à 40 fois en
+200 ms (`quantum_self_test`). Reste à mesurer : la charge de l'hôte au repos, et un jeu réel (*Ghost Recon*).
+
+---
+
+## ADR-030 — Son : le noyau sert à `mmixer` un sous-ensemble de *kernel streaming*
+
+**Statut.** Acceptée par le mainteneur le 2026-12-12 (« A, kernel streaming »), parmi les trois options préparées le
+même jour : un sous-ensemble de *kernel streaming* (A), l'interface des pilotes de son de NT4 (B), un pilote de
+`winmm` propre à Mino (C). C reste le repli si le service PlugPlay coûte trop (plus bas).
+
+**Contexte.** Le M8 demande le son : un pilote HDA, et l'interface par laquelle l'espace utilisateur épinglé le
+joint (ADR-002). Les jeux de l'époque jouent par DirectSound ou par `waveOut`. Les faits qui suivent viennent des
+sources de ReactOS 0.4.16, lues comme spécification le 2026-12-12 ; leur détail, avec chaque requête, est dans
+[`compat/m8-son.md`](compat/m8-son.md). Le code noyau de ReactOS (`ks`, `portcls`, `sysaudio`, `kmixer`,
+`wdmaud.sys`) n'a pas été lu.
+- `winmm` charge les pilotes nommés par les valeurs `wave`, `mixer`… de `Drivers32`. La ruche SOFTWARE épinglée n'a
+  pas de valeur `wave` : aujourd'hui, aucun pilote de son ne se charge.
+- `wdmaud.drv` est compilé avec `USE_MMIXER_LIB`. Il n'ouvre pas `\\.\wdmaud` : sa bibliothèque `mmixer`, en mode
+  utilisateur, parle directement aux filtres de *kernel streaming* (KS). Le chemin d'XP (`wdmaud.sys`, `sysaudio`,
+  `kmixer`) n'est pas emprunté.
+  - Elle trouve les filtres par SetupDiGetClassDevs(`KSCATEGORY_AUDIO`) : les clés `DeviceClasses` et `Enum` du
+    registre, et le service PlugPlay (`umpnpmgr`, dans `svchost -k DcomLaunch`), que `setupapi` interroge par RPC
+    pour chaque instance. Un refus fait échouer le chargement de `wdmaud.drv`.
+  - Elle interroge chaque filtre par une douzaine de propriétés (pins, topologie, nœuds de volume et de sourdine).
+  - Elle ouvre un flux par KsCreatePin : un NtCreateFile relatif au filtre, dont le nom porte `KSPIN_CONNECT` et le
+    format en binaire.
+  - Elle écrit les données par IOCTL_KS_WRITE_STREAM, asynchrone, achevé par un APC. L'état, la position et le
+    reset sont trois autres requêtes au pin.
+- `dsound` est celui de Wine d'avant `mmdevapi`. Sans interface matérielle (DRV_QUERYDSOUNDIFACE, une extension
+  de Wine que `wdmaud.drv` ignore), il mélange lui-même et joue par `waveOut` (fragments de 11,6 ms, minuterie de
+  10 ms). DirectSound ne demande donc au noyau rien de plus que `waveOut`.
+- Les binaires épinglés ont aussi `sndblst.dll`, qui parle l'interface des pilotes de son de NT4
+  (`\Device\WaveOut0`, IOCTL_WAVE_*). Il n'a ni pause, ni reprise, ni position, ni mixer, et ses périphériques
+  s'appellent « ROS Sound Blaster ». `mmdrv.dll`, l'autre pilote NT4, ne fixe jamais le format.
+- Mino n'a ni répartition de NtDeviceIoControlFile vers un périphérique, ni IOCTL asynchrone, ni PnP (clés `Enum`,
+  interfaces de périphériques). NPFS sait déjà achever une demande asynchrone. Que le service PlugPlay tourne sous
+  Mino n'est pas vérifié.
+- QEMU (11.1 sur l'hôte) émule un contrôleur HDA (`intel-hda`) et ses codecs (`hda-output`…), et écrit le son
+  produit dans un fichier WAV (`-audiodev wav`). Un scénario peut donc vérifier ce qui sort.
+
+**Décision.** Le noyau sert les requêtes de *kernel streaming* que `mmixer` fait, et l'espace utilisateur épinglé
+(`winmm`, `wdmaud.drv`, `mmixer`, `dsound`, `sndvol32`) reste tel quel.
+- `drivers/audio/hda` (PCI, CORB et RIRB, le codec, un flux de sortie) présente un filtre KS : un pin de rendu (PCM,
+  les formats du codec), un pin de pont, et les nœuds DAC, volume et sourdine, topologie comprise sur le même
+  filtre.
+- Io répartit NtDeviceIoControlFile vers le périphérique du fichier, et achève une demande comme NPFS (bloc d'état,
+  événement, APC, port de complétion).
+- Le noyau enregistre les interfaces de ses périphériques comme IoRegisterDeviceInterface et
+  IoSetDeviceInterfaceState : les clés `Enum` et `DeviceClasses`, `Linked`, le lien dans `\GLOBAL??`.
+- `mino.inf` pose `wave` et `mixer` = `wdmaud.drv` dans `Drivers32`.
+- Le premier pas, avant le pilote HDA, vérifie le service PlugPlay : une interface `KSCATEGORY_AUDIO` enregistrée
+  par le noyau, rendue par SetupDiGetClassDevs, et `mmixer` qui compte une sortie (waveOutGetNumDevs rend 1). Si
+  PlugPlay ne peut pas répondre à un coût raisonnable, le mainteneur reprend la question avec C.
+
+**Conséquences.**
+- ✅ C'est la frontière de l'ADR-002 : le noyau sert les requêtes que l'espace utilisateur épinglé fait déjà. Rien n'y
+  change, hors des valeurs `wave` et `mixer` de `Drivers32`, que la couche Mino des ruches pose (ADR-023).
+- ✅ `waveOut` complet (position, pause, reset), l'API du mixer et le volume ; DirectSound par `waveOut`.
+- ✅ Le sous-ensemble est borné : `mmixer` est le seul client des filtres, et toutes ses requêtes sont connues
+  ([`compat/m8-son.md`](compat/m8-son.md#ce-que-mmixer-demande-à-un-filtre)). Il n'y a ni `sysaudio`, ni `kmixer`, ni
+  graphe de filtres.
+- ✅ Ce que Io y gagne (IOCTL répartis et asynchrones, interfaces de périphériques) servira encore : `setupapi`
+  énumère de même les périphériques HID et réseau (M9).
+- ❌ Le plus de noyau des trois options : les objets KS (un filtre, des pins créés par un nom binaire), les
+  propriétés que `mmixer` demande, le flux achevé par APC, les interfaces de périphériques.
+- ❌ Le service PlugPlay (`umpnpmgr`, dans `svchost -k DcomLaunch`) doit tourner et répondre à `setupapi` ; ce
+  n'était pas vérifié le 2026-12-12.
+- ⚠️ Plusieurs programmes qui jouent ensemble : un pin n'a qu'un flux. Le filtre offre plusieurs instances de son pin
+  et les mélange (le rôle de `kmixer` sous XP), ou n'en offre qu'une ; un jeu seul n'en demande qu'une, `dsound`
+  mélangeant ses propres tampons. À décider avec le pilote.
+- ⚠️ Les formats : le pilote annonce ce que le codec prend. Un programme qui ouvre le *wave mapper* (`WAVE_MAPPER`,
+  ou `WAVE_MAPPED` comme `dsound`) peut passer par une conversion d'ACM ; qu'elle se fasse quand la création du pin
+  échoue reste à vérifier. Un `waveOut` direct dans un format que le codec ne prend pas échoue, sauf si le pilote
+  convertit lui-même (8 bits, mono).
+
+**Alternatives écartées.**
+- *B, l'interface des pilotes de son de NT4* (`\Device\WaveOut0`, IOCTL_WAVE_*), servie à `sndblst.dll` : le noyau le
+  plus court, mais waveOutPause, waveOutRestart et waveOutGetPosition y échouent, sans mixer ni volume, et le son se
+  présente comme « ROS Sound Blaster ». `dsound` met son tampon primaire en pause par waveOutPause, et des
+  programmes se règlent sur waveOutGetPosition.
+- *C, un pilote de `winmm` propre à Mino* (`minoaud.drv`, en C sous MinGW comme `minoinit`), sur une interface
+  privée du noyau : un noyau court et un `waveOut` complet, mais un composant de l'espace utilisateur à tenir hors de
+  ReactOS (un écart à l'ADR-002 plus grand que `minoinit`), sans retirer au noyau l'achèvement asynchrone des IOCTL,
+  et l'API du mixer (mixerGetLineInfo…, `sndvol32`) à refaire. C'est le repli.
+- *Le chemin d'XP* (`wdmaud.sys`, `sysaudio`, `kmixer` écrits en Rust) : le `wdmaud.drv` épinglé ne l'emprunte pas.
+- *Les pilotes de ReactOS* (`portcls.sys`, `ks.sys`, `hdaudbus.sys`) : l'ADR-008 exclut le chargement de pilotes
+  binaires, et le code noyau de ReactOS ne se porte pas tant que l'ADR-007 n'est pas tranchée.
+- *`mmdrv.dll`* : il ne fixe jamais le format, et la pause, le reset et la position y sont à faire.
+
+**À valider.** Le premier pas : l'interface rendue par SetupDiGetClassDevs, et waveOutGetNumDevs à 1. Puis deux
+scénarios dont QEMU écrit le son dans un fichier WAV : une sinusoïde jouée par `waveOut`, puis par un tampon
+secondaire de DirectSound. Le banc vérifie la fréquence et la durée dans le WAV, et une mutation (un flux muet, ou à
+une autre fréquence) le fait échouer.
+## ADR-029 — SMP au M8 : les processeurs de la MADT démarrés par INIT-SIPI-SIPI, files prêtes communes sous le verrou dispatcher global
+
+**Statut.** Proposée le 2026-12-12. Avancer le SMP du M10 au M8 est la décision du mainteneur du 2026-12-12 ; la
+conception ci-dessous est proposée, à confirmer par les scénarios `smp-boot`, `smp-threads`, `tlb-shootdown` et la
+mesure de `quake-timedemo` à 4 CPU. Elle remplace l'[ADR-015](#adr-015--un-seul-cpu-dabord-mais-conçu-pour-le-smp).
+
+**Contexte.** L'ADR-015 (acceptée) a fait un noyau monoprocesseur conçu pour le SMP : un KPCR et un KPRCB par CPU
+atteints par GS (`hal::pcr`, `ke::prcb`), une file de DPC et un ordonnancement par CPU, l'IRQL dans CR8 de chaque
+CPU, des verrous tournants vrais entre CPU (`KSpinLock`, `IrqLock`, le verrou dispatcher). Elle renvoyait au M10 le
+démarrage des processeurs secondaires (AP), les IPI et le *TLB shootdown*.
+
+Le second critère du M8 demande 20 images par seconde à un jeu Direct3D en 800×600, avec WHPX, sur 4 cœurs de
+l'hôte. Le jeu de référence (Quake : LibreQuake sous Mark V en Direct3D 8, par wined3d et l'ICD Mesa 21.3.9 de
+l'ADR-027) en fait de 1 à 1,85 (2026-12-11/12, [`compat/m8-direct3d.md`](compat/m8-direct3d.md)). Le thread de
+wined3d y prend 83 % du processeur, dont 28 % dans le code que llvmpipe génère. llvmpipe compte ses threads de
+rastérisation par GetSystemInfo (`dwNumberOfProcessors`, `util_cpu_detect` de Mesa) : aucun sur un seul processeur,
+un par processeur sinon (16 au plus). Mino n'annonçant qu'un processeur, toute la rastérisation se fait dans le thread
+de wined3d. Les autres pistes (les fautes de pages à zéro, le tas de `ntdll`) promettent au mieux 25 %. Le
+2026-12-12, le mainteneur a avancé le SMP au M8.
+
+Ce qui manque à l'état de l'ADR-015 :
+- une seule GDT et un seul TSS (`hal::gdt`), dont le descripteur du TEB ;
+- une commutation qui relâche le verrou dispatcher avant de changer de pile (`ke::sched::switch_to`), ce qui n'est
+  juste que sur un CPU ;
+- une horloge qui fait tout sur un CPU (`hal::timer`, `ke::clock`) ;
+- un processeur annoncé partout (SystemBasicInformation, le PEB, les affinités de ProcessBasicInformation et de
+  ThreadBasicInformation, `HARDWARE\DESCRIPTION\System\CentralProcessor`) ;
+- des états globaux que seul l'IRQL protège peut-être encore : un audit les trouvera.
+
+Mm garde déjà la mémoire sous 1 Mio hors de la base PFN pour le trampoline des AP (`mm::init`).
+
+**Décision.**
+- **Les processeurs.** Ceux que la MADT d'ACPI (table `APIC`) donne actifs : entrées Local APIC et Local x2APIC
+  avec le drapeau Enabled. 32 au plus : l'affinité d'un processus i386 tient sur 32 bits, la limite d'XP en x86. Le
+  BSP est le processeur 0, les AP suivent l'ordre de la MADT. Sans MADT, un seul processeur. Le nombre est fixé au
+  démarrage : pas d'ajout à chaud.
+- **Le démarrage des AP** (`hal::smp`), à la fin de la phase 1, avant le premier processus :
+  - une page sous 1 Mio reçoit le trampoline ; trois autres, ses tables de pages temporaires (l'identité des 2
+    premiers Mio, la moitié haute copiée de la PML4 du système). Mm les retire de ses listes libres pour toujours ;
+  - INIT, puis deux SIPI, selon la procédure du manuel d'Intel (vol. 3, initialisation multiprocesseur) ;
+  - l'AP passe du mode réel au mode long, saute dans la moitié haute du noyau, charge la PML4 du système, puis CR0,
+    CR4 et EFER copiés du BSP ;
+  - les AP démarrent un à un. Un AP qui ne répond pas dans le délai est journalisé et ignoré.
+- **Par CPU.**
+  - KPCR et KPRCB : statiques pour le BSP, pris dans le pool non paginé pour les AP, jamais rendus.
+  - Une GDT et un TSS par CPU, au même plan de sélecteurs : RSP0, pile de double faute, descripteur du TEB du thread
+    courant. La même IDT pour tous.
+  - Les MSR de SYSENTER, de GS et le PAT de chaque CPU.
+  - L'APIC local de chaque CPU, en x2APIC si le BSP y est.
+  - Un thread idle par CPU : le code de démarrage de l'AP le devient.
+- **L'ordonnancement.**
+  - Le verrou dispatcher reste global (ADR-005) ; des verrous par objet, seulement si une mesure l'exige.
+  - Un thread qui quitte un CPU est marqué occupé (le SwapBusy de NT) jusqu'à ce que son contexte soit sauvé.
+    Un CPU qui va le reprendre attend que la marque tombe, et Ke ne le libère pas avant. Le verrou dispatcher se
+    relâche toujours avant la commutation.
+  - Les files de threads prêts sont communes à tous les processeurs, comme celles d'XP (*Windows Internals* : les
+    files par processeur sont venues avec Server 2003). Les threads prêts les plus prioritaires s'exécutent, dans
+    la limite de leurs affinités.
+  - Un thread qui devient prêt réveille un CPU idle de son affinité, de préférence son dernier processeur. Sinon, il
+    préempte le CPU de son affinité dont le thread est le moins prioritaire, s'il l'est moins que lui.
+  - Chaque CPU a son thread courant, son thread idle et le décompte du quantum de son thread.
+  - Chaque thread a un masque d'affinité, celui de son processus par défaut. Un CPU ne prend que les threads dont le
+    masque le contient.
+- **Les IPI** (`hal::ipi`). Un vecteur au niveau IPI (14) porte des demandes par CPU, des bits dans le KPCR comme le
+  RequestSummary de NT :
+  - DISPATCH : examiner une commutation, vider les DPC ;
+  - APC : livrer les APC noyau du thread courant ;
+  - TLB : appliquer un paquet de shootdown.
+
+  Avant l'écran STOP, un NMI arrête les autres CPU.
+- **Le TLB shootdown** (Mm).
+  - Changer une entrée présente (démapper, changer une protection, décommiter, copier sur écriture, rendre une
+    table de pages) invalide l'entrée sur ce CPU, puis sur les autres CPU où l'espace d'adresses est actif. Mm
+    attend leur accusé avant de rendre les pages.
+  - Le masque des CPU actifs de chaque espace est tenu à la commutation. Pour la moitié haute du noyau, ce sont
+    tous les CPU.
+  - Une entrée qui passe de non présente à présente ne demande rien.
+  - Un shootdown se fait à DISPATCH_LEVEL au plus, interruptions actives, jamais sous un `IrqLock`. En attendant ses
+    accusés, un CPU traite les IPI qu'il reçoit. Un `KSpinLock` sérialise les shootdowns.
+- **L'horloge.** Chaque CPU programme son minuteur de l'APIC à 1 ms, avec l'étalonnage du BSP. Seul le BSP avance
+  le temps d'interruption (ADR-026), écrit `KUSER_SHARED_DATA` et expire les timers. Chaque CPU tire ses ticks de
+  10 ms du temps d'interruption commun et les impute au quantum de son thread (ADR-028).
+- **Ce que voient les programmes.**
+  - Le nombre de processeurs : SystemBasicInformation (NumberOfProcessors, ActiveProcessorsAffinityMask), le PEB,
+    la variable NUMBER_OF_PROCESSORS, une clé `CentralProcessor\n` par CPU.
+  - SystemProcessorPerformanceInformation : une entrée par CPU.
+  - Les affinités de ProcessBasicInformation et de ThreadBasicInformation. NtSetInformationThread(ThreadAffinityMask)
+    et NtSetInformationProcess(ProcessAffinityMask) s'appliquent. ThreadIdealProcessor est accepté, comme une
+    préférence.
+  - La `KUSER_SHARED_DATA` d'XP n'a pas de compte de processeurs (ActiveProcessorCount est de Vista) : elle ne
+    change pas (ADR-003).
+- **Les tests.** `smp = N` dans un scénario donne `-smp N` à QEMU, sous TCG comme avec WHPX ; `--smp N` fait de
+  même pour `cargo xtask run`, et pour les scénarios de `cargo xtask test` qui n'en demandent pas. Sans eux, un seul
+  CPU. La clé `cpus` d'un scénario nomme déjà des modèles de CPU (`default`, `intel`). Les scénarios existants
+  passent avec 1, puis 2 et 4 CPU au fur et à mesure.
+
+**Conséquences.**
+- ✅ llvmpipe a des threads de rastérisation, un par CPU annoncé. Le second critère du M8 redevient à portée.
+- ✅ Le KPCR, le KPRCB, les DPC par CPU et les verrous de l'ADR-015 servent tels quels.
+- ✅ Des files communes gardent la règle d'XP : un thread prêt plus prioritaire qu'un thread qui s'exécute ne reste
+  pas en file. Pas de vol de threads ni d'équilibrage entre files.
+- ❌ Tout état global que seul l'IRQL ou le masquage des interruptions protégeait doit recevoir un verrou. Un bogue de
+  concurrence que le monoprocesseur cachait peut apparaître n'importe où.
+- ❌ Un shootdown coûte des IPI, et une sortie vers l'hôte par IPI avec WHPX. Dans Quake, le tas de `ntdll`
+  décommite environ 800 fois par seconde : la mesure dira ce qu'ils coûtent.
+- ❌ Le verrou dispatcher global se dispute entre 4 CPU.
+- ⚠️ Un thread d'affinité restreinte oblige à parcourir une file pour le trouver : rare, à surveiller.
+- ⚠️ Le passage direct du mode réel au mode long est permis par les processeurs d'Intel et d'AMD. Un hyperviseur qui
+  le refuserait demanderait une étape en mode protégé dans le trampoline.
+- ⚠️ Le relevé des threads par NMI (`nmi`) arrive à tous les CPU : un seul l'écrit.
+- ⚠️ Les scénarios restent à 1 CPU par défaut, à rebours d'un PC : à rouvrir une fois la suite passée avec 4 CPU.
+
+**Alternatives écartées.**
+- *Des files prêtes par CPU (ADR-015, comme Server 2003)* : sous un verrou global, elles n'apportent rien, et
+  demandent de voler des threads et d'équilibrer les files pour que les plus prioritaires s'exécutent. À reprendre
+  avec des verrous par processeur.
+- *Un verrou par objet ou par processeur dès maintenant* : l'ADR-005 l'attend d'une mesure.
+- *Garder le verrou dispatcher pendant la commutation, relâché par le thread repris* : il faudrait le relâcher à
+  chaque point d'entrée d'un thread neuf (idle, threads noyau et utilisateur), et la sauvegarde de la FPU et le
+  chargement de CR3 se feraient sous le verrou global.
+- *L'horloge du seul BSP, le quantum des autres CPU par IPI* : une IPI par milliseconde et par CPU, et la latence du
+  BSP devient celle de tous.
+- *Démarrer les AP par le protocole MP Services de l'UEFI* : ils tourneraient dans le contexte du firmware, que le
+  chargeur devrait garder vivant après ExitBootServices. INIT-SIPI-SIPI marche partout.
+- *Vider toute la TLB à chaque commutation au lieu des shootdowns* : faux dès que deux threads d'un même processus
+  tournent sur deux CPU.
+- *Rester monoprocesseur et optimiser les fautes de pages* : 25 % au mieux, loin de 20 images par seconde.
+
+**À valider.**
+- `smp-boot` : les N CPU démarrent, chacun avec son KPCR, sa GDT et son TSS, et leur horloge bat.
+- `smp-threads` : N threads de calcul tournent en même temps ; leurs intervalles de TSC se recouvrent.
+- `tlb-shootdown` : une page démappée par un CPU fait fauter l'autre.
+- Les scénarios existants avec 1 CPU, puis 2 et 4.
+- `quake-timedemo` et `d3d9-fps` à 4 CPU avec WHPX : le débit, écrit dans
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md).

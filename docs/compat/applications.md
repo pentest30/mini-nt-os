@@ -1383,6 +1383,12 @@ mémoire](#les-secteurs-en-mémoire-et-le-cluster-libre--dev-c-sur-un-hôte-char
 - La réécriture complète de l'INI pour chaque clé vient du `kernel32` de ReactOS.
 - 15 s reste peu sur un hôte très bridé : sur celui-ci, la fin de Dev-C++ passe encore 9 à 10 s dans les
   services, presque tous de fichiers.
+- Après la fusion de `main` (le soir du 2026-12-06), `app-devcpp` échouait de nouveau sur AMD : trois runs sur
+  trois, le premier avec le QEMU d'une autre session sur l'hôte, les deux autres l'hôte seul et sur secteur. Profilée,
+  la fin du parcours faisait le même travail qu'avant la fusion (2 276 écritures, 600 créations) ; l'hôte était plus
+  lent (NtQueryDebugFilterState à 2,16 µs au lieu de 1,24 µs, une écriture à 3,9 ms au lieu de 3,0). Intel passait
+  (10 s). Pour tenir 15 s sur un hôte lent, Io devait écrire l'entrée moins souvent ou garder ses secteurs de
+  répertoire : ce sont les deux corrections qui ont suivi (liens plus haut).
 
 ### L'entrée gardée en mémoire : la fin de Dev-C++ sur un hôte lent, le 2026-12-06
 
@@ -1589,12 +1595,13 @@ ligne AMD de la correction complète vient d'un run qui mesurait aussi chaque op
 
 Sur Intel, `main` échoue sur un hôte moins chargé (1,6 µs) que celui où la branche finit en 9,6 s (2,0 µs, 1,8 fois
 l'hôte au repos). Sur AMD, la branche finit en 6,3 s sur un hôte 1,4 fois plus lent que l'hôte au repos.
-`FatMount::write` y prend 1,14 s, presque tout en écritures ATA (1,09 s pour tout le run) : les 5,4 s de calcul du run
-des secteurs en mémoire seuls, sur un hôte plus chargé (2,4 µs), ont disparu. La charge n'explique pas 5,4 s devenues
-presque rien, mais le rapport des 7,2 s aux 1,14 s mêle la correction et la charge. À charge défavorable, NtWriteFile
-coûtait 1,90 ms avec les secteurs en mémoire seuls sur un hôte moins chargé (1,1 µs), et 0,53 ms ici : la correction
-le divise par 3,6 au moins. Les écritures de la FAT passent aussi de 3 916 à 2 178 secteurs : les clusters d'un INI
-réécrit se suivent, et tiennent dans moins de secteurs de la FAT.
+`FatMount::write` y prend 1,14 s, dont 0,94 s environ d'écritures ATA (ses 5 562 secteurs écrits, à 0,17 ms, la
+moyenne du run) : il reste 0,2 s de calcul, contre 5,4 s dans le run des secteurs en mémoire seuls. Ce run-là était
+sur un hôte plus chargé : 2,4 µs contre 1,6, 1,5 fois, et un secteur écrit y prenait 0,28 ms, 1,6 fois plus. Cette
+charge n'explique pas un calcul 27 fois plus court, mais le rapport des 7,2 s aux 1,14 s mêle la correction et la
+charge. À charge défavorable, NtWriteFile coûtait 1,90 ms avec les secteurs en mémoire seuls sur un hôte moins chargé
+(1,1 µs), et 0,53 ms ici : la correction le divise par 3,6 au moins. Les écritures de la FAT passent aussi de 3 916 à
+2 178 secteurs : les clusters d'un INI réécrit se suivent, et tiennent dans moins de secteurs de la FAT.
 
 Sans trace, par paires (la branche puis `main`, l'hôte partagé avec les QEMU d'autres sessions), `app-devcpp` passe à
 chaque run de la branche. Les durées sont la fin de Dev-C++ (de « ran » à la fin du parcours), puis la compilation (de

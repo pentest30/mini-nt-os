@@ -5,8 +5,8 @@
  * takes a desktop like winlogon, opens a window, and checks, one after the
  * other:
  * - a window timer (SetTimer(window, 1, 100 ms)): three WM_TIMER for the
- *   window, wParam 1, lParam 0, at least 90 ms apart; KillTimer stops it
- *   (TRUE, then FALSE), and no WM_TIMER comes after;
+ *   window, wParam 1, lParam 0, the third 290 ms at least after SetTimer;
+ *   KillTimer stops it (TRUE, then FALSE), and no WM_TIMER comes after;
  * - a thread timer (SetTimer(NULL, 0, ...)): win32k gives it a free id,
  *   WM_TIMER comes without a window with that id in wParam; SetTimer with
  *   that id replaces it; a window timer of id 0 gives 1;
@@ -185,10 +185,11 @@ static BOOL wait_timer(HWND hwnd, UINT_PTR id, MSG *message)
 static void window_timer(void)
 {
     MSG message;
-    DWORD times[3];
-    int spaced = 1, plain = 1, i;
+    DWORD set, times[3];
+    int plain = 1, i;
     BOOL killed, again;
 
+    set = GetTickCount();
     DbgPrint("[timer] SetTimer(window, 1, 100): %u\n", SetTimer(window, 1, 100, 0));
     for (i = 0; i < 3; i++) {
         if (!wait_timer(window, 1, &message))
@@ -196,9 +197,16 @@ static void window_timer(void)
         times[i] = GetTickCount();
         plain = plain && message.lParam == 0 && message.time != 0;
     }
-    for (i = 1; i < 3; i++)
-        spaced = spaced && times[i] - times[i - 1] >= 90;
-    DbgPrint("[timer] window timer: 3 ticks, plain %d, at least 90 ms apart %d\n", plain, spaced);
+    /* A timer starts again from its expiry, not from when its WM_TIMER is
+       taken: a WM_TIMER taken late brings the next one nearer. The third comes
+       300 ms after SetTimer at the soonest, whatever the delays, and
+       GetTickCount, read before SetTimer, sees it so whatever its step: win32k
+       counts the due times from the interrupt time, whose milliseconds
+       GetTickCount gives (hal::timer::write_times). 290 only keeps a margin. */
+    DbgPrint("[timer] window timer: WM_TIMER at %u, %u and %u ms\n", times[0] - set, times[1] - set,
+             times[2] - set);
+    DbgPrint("[timer] window timer: 3 ticks, plain %d, the third 290 ms at least after SetTimer %d\n", plain,
+             times[2] - set >= 290);
     /* One call after the other: the order of a call's arguments is not. */
     killed = KillTimer(window, 1);
     again = KillTimer(window, 1);

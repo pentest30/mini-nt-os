@@ -38,6 +38,201 @@
       permuté. Des deux côtés, le total bouge de 192 octets d'une lecture à l'autre. Pas une fuite de la branche.
   - **Pas encore** : la croissance de 269 536 octets au tour 3 de `session-work`, vue une fois sur un hôte chargé, et
     pas cherchée plus avant. À diagnostiquer si elle revient.
+- **Les fautes de pages à zéro du thread de wined3d, diagnostiquées** (`claude/m8-wined3d-faults`, M8, des docs
+  seules, au-dessus de la PR 238 ;
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).
+  - **Avant** : le thread de wined3d passait 14 % du processeur en fautes de pages à zéro (relevés à l'anisotropie
+    1), et on ne savait pas qui allouait et rendait cette mémoire.
+  - **Trouvé** (2026-12-12, WHPX ; une trace du noyau temporaire, jamais commitée).
+    - Le tas de `ntdll` (ReactOS 0.4.16) décommite tout bloc libre d'une page ou plus : RtlFreeHeap décommite si le
+      bloc atteint `DeCommitFreeBlockThreshold` **ou** si le total libre atteint `DeCommitTotalFreeThreshold`, et
+      RtlCreateHeap ramène le premier seuil à une page. llvmpipe rend et reprend les blocs de données de ses scènes
+      (64 Kio) et les sommets transformés de chaque dessin. D'où environ 15 000 fautes à zéro par seconde, 1,2 Go
+      commités et autant décommités en 20 s, la même plage recommitée 849 fois.
+    - Ce que coûte Mm : une faute 3,2 à 4,7 µs (dont 1,4 µs à parcourir les suites du nœud de la VAD), un commit
+      11 µs, un décommit 21 µs ; environ 7,5 % du temps, à l'anisotropie 2.
+    - `try_map_page` vide toute la TLB à chaque projection. Sans ce vidage pour une page non présente (un essai
+      temporaire), le temps d'une image ne change pas de façon mesurable : 0,98 dans deux runs où les deux noyaux
+      alternent toutes les 10 s d'un même démarrage (pour le premier, de 0,76 à 1,28 à 95 %).
+    - Avec l'horloge d'une milliseconde (la PR 239), Quake fait de 0,5 à 2,4 images par seconde selon la charge de
+      l'hôte (six runs) : la mesure d'une image par seconde tient.
+  - **Vérifié** : des docs seules ; `cargo xtask lint` et `cargo test --release --workspace` sur la fusion de `main`
+    dans la PR 238, au-dessous.
+  - **À trancher par le mainteneur** : les pistes de la section (Mm : l'état d'une page sans parcourir les suites,
+    un décommit moins cher ; l'ICD : garder les blocs de scène de llvmpipe, un contournement à documenter). Le gain
+    est borné par les 7,5 %.
+  - **Pas encore** : pourquoi la même plage tourne 40 fois par seconde, bien plus vite que les images (les sommets
+    de chaque dessin, ou des scènes vidées en cours d'image).
+- **Le son : l'ADR-030, acceptée** (`claude/adr-030-son`, M8 ;
+  [`compat/m8-son.md`](compat/m8-son.md)).
+  - **Avant.** La feuille de route demandait une ADR sur l'interface de `winmm` et `dsound` (*kernel streaming* ou
+    interface simplifiée). Aucun pilote de son ne se charge : la ruche SOFTWARE épinglée n'a pas de valeur `wave`
+    dans `Drivers32`.
+  - **Ce qui change** (docs seulement).
+    - [`compat/m8-son.md`](compat/m8-son.md) : ce que l'espace utilisateur épinglé demande, lu dans les sources de
+      ReactOS 0.4.16 comme spécification. `wdmaud.drv` est compilé avec `USE_MMIXER_LIB` : `mmixer`, en mode
+      utilisateur, trouve les filtres KS par `setupapi` (registre et service PlugPlay), les interroge par une
+      douzaine de propriétés, crée un pin par KsCreatePin et écrit par IOCTL_KS_WRITE_STREAM asynchrone. Le `dsound`
+      de Wine mélange lui-même et joue par `waveOut`. `sndblst.dll` (NT4) n'a ni pause, ni position, ni mixer.
+      QEMU 11.1 : `intel-hda`, `hda-output`, `-audiodev wav`.
+    - ADR-030 : préparée avec trois options (un sous-ensemble de KS servi à `mmixer`, l'interface de NT4 servie à
+      `sndblst.dll`, un pilote de `winmm` propre à Mino). Le mainteneur a pris la première le 2026-12-12 (« A,
+      kernel streaming ») ; le pilote propre à Mino reste le repli si le service PlugPlay coûte trop.
+  - **Suite** : le premier pas (une interface `KSCATEGORY_AUDIO` enregistrée par le noyau, rendue par
+    SetupDiGetClassDevs, et waveOutGetNumDevs à 1), puis le pilote `drivers/audio/hda`, une option de scénario qui
+    donne à QEMU le périphérique et un fichier WAV, et les scénarios `waveOut` et DirectSound vérifiés dans ce WAV.
+  - **Pas encore** : rien n'a tourné sous Mino. Que PlugPlay (`umpnpmgr` sous `svchost -k DcomLaunch`) réponde
+    n'est pas vérifié ; que le *wave mapper* convertisse un format qu'un pin refuse non plus.
+- **Le SMP avancé au M8 : l'ADR-029** (`claude/m8-smp-adr`, M8, Ke, Mm, HAL ; ADR-029 proposée, qui remplace
+  l'ADR-015).
+  - **Avant.** Mino n'a qu'un processeur actif ; llvmpipe n'a alors pas de threads de rastérisation, et Quake fait
+    1 à 1,85 image par seconde (l'entrée du dessous). Le 2026-12-12, le mainteneur a avancé le SMP du M10 au M8.
+  - **Ce qui change** : la conception seule, dans l'ADR-029 (les processeurs de la MADT, INIT-SIPI-SIPI, une GDT,
+    un TSS et un thread idle par CPU, files prêtes communes sous le verrou dispatcher global, un thread marqué occupé
+    tant que sa commutation n'a pas sauvé son contexte, IPI, TLB shootdown, l'horloge de chaque CPU, le nombre de
+    processeurs annoncé) ;
+    la feuille de route (le SMP au M8, les verrous par objet restent au M10), `02-architecture.md`.
+  - **La suite**, une PR par étape : `smp = N` dans `xtask` ; le démarrage des AP (`smp-boot`) ; les IPI et le TLB
+    shootdown (`tlb-shootdown`), avant que deux CPU exécutent les threads d'un même processus ; l'ordonnanceur sur N
+    CPU (`smp-threads`) ; puis `quake-timedemo` et `d3d9-fps` mesurés à 4 CPU avec WHPX.
+
+- **Quake sous Mesa 21.3.9 : une image par seconde, le blocage suivant** (`claude/m8-quake-2139`, M8, au-dessus de
+  la PR 238 ;
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#quake-sous-mesa-2139--une-image-par-seconde-le-blocage-suivant)).
+  - **Avant** (la PR 238) : avec Mesa 21.3.9, Mark V passe la boucle de l'anisotropie et commence la démo, mais son
+    `timedemo` ne finit pas en 30 minutes, et le plancher de `quake-timedemo` (le débordement de pile) ne tient plus.
+  - **Ce qui change.**
+    - La sonde (`tests/native/quake1.c`) compte 300 s depuis « Playing demo » : sans résultat, elle dit BELOW (le
+      débit est sous le critère : les 4 533 images de `demo1.dem` en prennent 227 à 20 images par seconde) et termine
+      le moteur.
+    - `quake-timedemo` : un plancher à ce blocage (la démo jouée, puis BELOW). Il interdit le blocage d'avant
+      (« anisotropic filtering locked by driver »), BLOCKED et FAIL.
+  - **Mesuré** (2026-12-11, WHPX, sur secteur, un autre QEMU sur l'hôte ; des traces temporaires, `r_speeds` et
+    `host_speeds`, et 400 relevés des registres par le moniteur de QEMU).
+    - Le moteur joue la démo à 0,98 image par seconde pendant ses deux premières minutes, avec l'anisotropie à 2 (le
+      `default.cfg` de LibreQuake), et à 1,85 avec l'anisotropie à 1. Un run de chaque.
+    - Le thread de wined3d prend 83 % du processeur : le code de llvmpipe 43 %, le noyau 26 % (dont 14 % de fautes de
+      pages à zéro), `ntdll` 9,5 %. Mino n'a qu'un processeur actif, et llvmpipe n'a alors pas de threads.
+  - **Vérifié** (2026-12-12).
+    - `quake-timedemo` passe avec WHPX, sur secteur, seul sur l'hôte, en 407 s (la démo à +71 s, BELOW à +371 s).
+      Pas essayé sous TCG, pas plus que son plancher d'avant.
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+  - **Tranché par le mainteneur le 2026-12-12** : le critère demande 20 images par seconde, llvmpipe en fait une
+    sur un seul processeur. Des suites possibles (le multiprocesseur avant le second critère ; les fautes de pages à
+    zéro et les commutations, un quart d'images en plus au mieux ; un autre jeu ou d'autres réglages), il a pris le
+    multiprocesseur, avancé du M10 au M8 (ADR-029, l'entrée du dessus).
+  - **Pas encore.**
+    - Le `timedemo` entier n'est pas mesuré (75 minutes à ce débit).
+    - Qui fait les fautes de pages à zéro du thread de wined3d (14 % du processeur) : diagnostiqué depuis (l'entrée
+      du dessus).
+    - Le relevé des threads (`nmi`) ne vient pas avec WHPX : pas diagnostiqué.
+- **Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope** (`claude/m8-mesa-21.3`, M8, ADR-027 proposée ;
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#mesa-2139--le-filtrage-anisotrope-de-llvmpipe-adr-027)).
+  - **Avant.** L'ICD était construit de Mesa 20.3.5 (ADR-025). Son llvmpipe n'a pas de filtrage anisotrope, et la
+    version Direct3D 8 de Mark V mourait d'un débordement de pile (plus bas). Le mainteneur a pris « Mesa plus
+    récent » le 2026-12-10.
+  - **Ce qui change.**
+    - `icd::MESA` : Mesa 21.3.9 (taille, SHA-256 ; la signature de l'archive vérifiée à l'épinglage, clé de Dylan
+      Baker). La série 21.3 est la première dont llvmpipe annonce GL_ARB_texture_filter_anisotropic (notes de 21.3.0).
+    - `icd::PATCHES` : les variables de condition d'XP de Mesa 20.3.5 remises dans `include/c11/threads_win32.h`
+      (Mesa 21 prend celles de Vista) ; `qsort_s` plus cherché par `meson.build` (le `msvcrt.dll` d'XP ne l'a pas).
+    - L'ICD est le pilote WGL de Mesa 21, `libgallium_wgl.dll` (les `Drv` y sont passées).
+    - Un répertoire de construction par version ; `-Dosmesa=false`.
+    - Le tampon de `mesaicd.dll` nomme aussi les sources (`icd::stamp_text`) : l'ICD de 20.3.5 d'un checkout ne va
+      plus sur le disque, et les scénarios `requires = icd` sont sautés jusqu'au prochain `cargo xtask icd-build`.
+    - `icd-build` résout le chemin de `third_party/mesa-icd` (`icd::real_path`) : par la jonction d'un autre
+      worktree, CMake régénérait LLVM et Ninja le refaisait en entier.
+  - **Vérifié** (2026-12-11).
+    - `cargo xtask icd-build` : l'ICD (52 Mio) passe `icd::check`, sous-système 5.1, 284 imports trouvés, un modèle de
+      TLS de 4 octets.
+    - `d3d9-triangle` passe (AMD, Intel) ; `d3d9-fps` passe avec WHPX.
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+  - **Mesuré, pas tranché** : le débit de `d3d9-fps` comparé à 20.3.5 avec WHPX, trois paires alternées sur secteur,
+    l'hôte chargé par deux QEMU d'une autre session. Le bruit domine (le témoin StretchDIBits va de 3,3 à 10,5 ms) :
+    trois paires ne disent ni une régression ni son absence.
+  - **Après la fusion** : `cargo xtask icd-build` dans le checkout principal (LLVM refait une fois s'il avait été
+    construit par une jonction, puis Mesa : une heure ou deux) ; sans lui, `requires = icd` est sauté.
+  - **Pas encore.**
+    - `quake-timedemo` ne passe pas avec cet ICD. Mark V passe la boucle de l'anisotropie et commence la démo, mais son
+      `timedemo` n'a pas fini en 30 minutes sur l'hôte chargé, et le plancher du scénario (le débordement de pile) ne
+      tient plus : la mesure suivante, à part (l'entrée du dessus).
+    - Ce que Present ajoute à une trame varie plus avec 21.3.9 (7 à 76 ms) qu'avec 20.3.5 (2 à 10 ms) : à mesurer sur
+      un hôte au repos.
+
+- **Io met au journal les erreurs d'ATA** (`claude/ata-error-log`, Io ; l'échec de `persistence` vu en CI sur la PR
+  239, [`compat/m8-timers.md`](compat/m8-timers.md#un-échec-de-persistence-en-ci)).
+  - **Avant.** `io::disk::AtaDisk` jetait l'erreur de `hal::ata` (`map_err(|_| FatError::Io)`) : un échec du disque
+    devenait STATUS_IO_DEVICE_ERROR sans rien de plus. Le 2026-12-11, `persistence` a échoué ainsi une fois en CI
+    (le run `push` de `0a58ac3`, job 150062321982 : « [m4] persistence: failed: first boot: 0xc0000185 »), et le
+    journal ne disait ni la commande, ni le LBA, ni s'il s'agissait d'un délai dépassé (`AtaError::Timeout`, plus de
+    `hal::ata::SPINS` lectures de l'état) ou d'une erreur signalée par le disque (`AtaError::Device`).
+  - **Ce qui change.**
+    - Une commande qui échoue est mise au journal, sur le chemin d'erreur seul :
+      « [WARN] io: ATA secondary master: WRITE SECTORS at LBA 123, 1 sector: timeout (status 0xD0) »,
+      « … device error (status 0x51, error 0x04) », « … FLUSH CACHE: … ». Une lecture de plusieurs commandes donne
+      le LBA et le nombre de secteurs de celle qui échoue ; une demande hors du disque est mise au journal aussi
+      (« out of range (disk of N sectors) »).
+    - Les 16 premières erreurs du démarrage (`io::disk::REPORTED_ERRORS`), puis une ligne dit que les suivantes sont
+      tues : un disque qui ne répond plus ferait échouer chaque passage de l'écrivain paresseux.
+    - `hal::ata::AtaDrive` se nomme par sa place (« secondary master ») ; `AtaDisk` prend son disque par le trait
+      `io::disk::Drive` (`AtaDrive`, ou dans les tests un disque qui échoue).
+  - **Vérifié.** Le test hôte `disk::tests::a_failed_command_is_logged_with_its_lba_and_error` (un disque factice, le
+    journal capturé) ; six mutations le font échouer : pas de journal, l'ancien `map_err` sur l'écriture ou sur le
+    vidage, le premier LBA d'une lecture au lieu de celui de la commande, pas de borne, l'état en décimal.
+    Un run de `persistence` dont la première écriture d'ATA rendait un délai dépassé (une injection temporaire,
+    jamais commitée) refait le symptôme de la CI, la ligne juste avant : « [WARN] io: ATA secondary master: WRITE
+    SECTORS at LBA 1108, 1 sector: timeout (status 0xD0) », puis « [m4] persistence: failed: first boot: 0xc0000185 ».
+    Sur `main` après la fusion de la PR 239 : `cargo xtask lint`, `cargo test --release --workspace` (1 404 tests) ;
+    `persistence` (AMD), `section-cache` et `sequential-file` (AMD et Intel) passent, sans ligne d'erreur d'ATA.
+  - **Pas changé** : la borne `hal::ata::SPINS`, sans mesure qui le demande (la PR 239 l'a mesurée : au moins 72 fois
+    la plus longue attente de `persistence` sous TCG). La cause de l'échec reste inconnue ; au prochain, le journal
+    dira la commande, le LBA et la variante.
+
+- **Les timers d'une milliseconde : timeBeginPeriod(1)** (`claude/timer-1ms`, M8, ADR-028 proposée,
+  [`compat/m8-timers.md`](compat/m8-timers.md) ; l'ADR-027 est celle de la PR 238, l'ICD Mesa en 21.3.9).
+  - **Le défaut.** Le `winmm` de ReactOS épinglé (celui de Wine) n'appelle pas le noyau : son timeBeginPeriod de
+    5 ms ou moins fait seulement lire le compteur de performance à timeGetTime. Personne dans l'espace utilisateur
+    épinglé n'appelle NtSetTimerResolution. L'horloge de Mino interrompait toutes les 10 ms : Sleep(1) durait
+    10,1 ms en moyenne sous TCG, et une minuterie multimédia d'une milliseconde rappelait par salves.
+  - **Ce qui change.**
+    - L'horloge interrompt toutes les millisecondes dès le démarrage (`hal::timer::CLOCK_INTERVAL_MS`). La roue
+      des timers a déjà des emplacements d'une milliseconde.
+    - Le quantum, les boosts et la famine restent comptés en ticks de 10 ms (`hal::timer::TICK_INTERVAL_MS`).
+      `hal::timer::tick` rend les frontières de 10 ms qu'une interruption passe, tirées du temps d'interruption
+      (ADR-026, `ticks_completed`), et `ke::clock::ki_clock_interrupt` les impute (`ke::sched::clock_tick`).
+      L'écran de démarrage bat au même rythme.
+    - NtQueryTimerResolution rend 15 ms, 1 ms et 1 ms. NtSetTimerResolution rend la résolution courante, sans
+      reprogrammer l'APIC. `TICK_INTERVAL_100NS` s'appelle `CLOCK_INTERVAL_100NS`.
+    - Scénario `timer-resolution` (`tests/native/timeres1.c`, `tests/native/winmm.def`) ; `quantum_self_test`
+      dans `smoke`.
+    - `tpr_self_test` et `clock_self_test` comptent leurs attentes en périodes : elles gardent la durée qu'elles
+      avaient à 10 ms, 30 et 100 ms (`clock_periods`). Trois périodes de 1 ms ne suffisaient pas sur un hôte
+      chargé (STOP dans `minmax`, Intel).
+    - Le scénario `timers` veut le troisième WM_TIMER d'une minuterie de 100 ms 290 ms au moins après SetTimer,
+      et non plus 90 ms entre deux : une minuterie repart de son expiration, et un message pris en retard
+      rapproche le suivant ; sans les pas de 10 ms de GetTickCount, le test a échoué une fois sur un hôte
+      chargé.
+  - **Vérifié.**
+    - `timer-resolution` passe sur AMD et Intel : Sleep(1) et une attente d'une milliseconde en 1,8 ms en moyenne,
+      et la minuterie d'une milliseconde rappelle 1 001 à 1 005 fois par seconde, avec 2 à 8 écarts de plus de
+      5 ms. Avec WHPX, Sleep(1) prend 1,5 ms.
+    - Mutations : l'horloge à 10 ms fait échouer la sonde, et chacun de ses trois contrôles échoue seul. Le quantum
+      compté par interruption fait échouer `smoke` (62 commutations en 200 ms au lieu de 10).
+    - `cargo xtask lint` ; `cargo test --release --workspace` ; la suite des scénarios de démarrage (voir la PR).
+  - **Pas encore** :
+    - ce que coûte au processeur de l'hôte une machine virtuelle au repos (le calcul avec WHPX n'a pas ralenti de
+      façon mesurable ; le GIMP du banc sous TCG, deux ou trois runs par horloge, ne montre pas d'écart hors de sa
+      variation, sans pouvoir en exclure un de 20 %) ;
+    - *Ghost Recon* lui-même ;
+    - un blocage vu une fois, à diagnostiquer : `minesweeper` figé au démarrage sur Intel, sur un hôte chargé,
+      le thread idle courant et trois threads prêts que l'ordonnanceur ne trouve pas
+      ([`compat/m8-timers.md`](compat/m8-timers.md#un-blocage-vu-une-fois)). Seize runs ensuite passent, sur
+      les deux noyaux ;
+    - un échec de `persistence` vu une fois en CI (STATUS_IO_DEVICE_ERROR au premier démarrage), le seul en 316
+      runs de ce job, trois sur quatre pour la branche ; l'horloge à 1 ms ne raccourcit pas la borne des attentes
+      d'ATA. Io met maintenant l'erreur du disque au journal (l'entrée précédente) : diagnostiquer au prochain
+      échec ([`compat/m8-timers.md`](compat/m8-timers.md#un-échec-de-persistence-en-ci)).
+
 - **Le jeu de référence du M8 en Direct3D 8 : le blocage suivant** (`claude/m8-quake-dx8`, M8, après la PR 234 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)).
   - **Avant** (la PR 234, fusionnée) : `cargo xtask fetch-game` (`xtask/src/game.rs`) épingle le moteur Mark V
@@ -75,9 +270,7 @@
       du maximum).
     - `cargo xtask fetch-game` déballe la version Direct3D 8 de l'archive vérifiée ; `cargo xtask lint` ;
       `cargo test --release --workspace`.
-  - **À trancher (le mainteneur)** : un llvmpipe qui ait le filtrage anisotrope (un Mesa plus récent, lequel : pas
-    vérifié ; la recette de l'ADR-025 épingle Mesa 20.3.5), ou un moteur qui borne ce maximum à 1 (une autre version
-    de Mark V, un autre moteur : pas cherché).
+  - **Tranché par le mainteneur** (2026-12-10) : un Mesa plus récent, Mesa 21.3.9 (plus haut).
   - **Pas encore** : où vont les 80 à 108 s entre le tas et la fenêtre de la version Direct3D 9, et les 70 à 126 s
     entre la fenêtre et le device de la version Direct3D 8.
   - **Vu en chemin** : `clock_self_test` (ADR-026) a arrêté un démarrage avec WHPX sur l'hôte chargé, avant tout
@@ -364,8 +557,12 @@
     - l'entrée est écrite à chaque écriture (vfatfs : au changement d'allocation, au cleanup, au flush) ;
     - pas de cache des secteurs de répertoire ;
     - la réécriture de l'INI par clé est celle de ReactOS.
-  - **Suite** : un cache des secteurs de répertoire, si une autre fin d'application dépasse encore 15 s ; sinon
-    la suite du M7.
+  - **Après la fusion de `main`** (le soir du 2026-12-06) : `app-devcpp` échouait de nouveau sur AMD, trois runs
+    sur trois, dont deux l'hôte seul et sur secteur ; Intel passait. Profilée, la fin du parcours faisait le même
+    travail (2 276 écritures, 600 créations), mais l'hôte était plus lent : NtQueryDebugFilterState à 2,16 µs au
+    lieu de 1,24 µs, une écriture à 3,9 ms au lieu de 3,0. Rien de la fusion n'y ajoutait.
+  - **Suite** : faite. L'entrée gardée en mémoire (`claude/held-entries`), puis les secteurs en mémoire et le
+    cluster libre (`claude/devcpp-transfers`, PR 232) : leurs entrées plus haut.
 
 - **Le triangle de Direct3D 9 par l'ICD Mesa (étape 3 du spike « ICD XP »)** (`claude/d3d9-triangle`, M8,
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#le-triangle-étape-3-du-spike--icd-xp-) ; ADR-025).

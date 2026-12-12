@@ -43,3 +43,5 @@ NtQueryDefaultUILanguage@4
 NtQueryInstallUILanguage@4
 RtlOpenCurrentUser@8
 NtCreateSection@28
+NtQueryTimerResolution@12
+NtSetTimerResolution@12

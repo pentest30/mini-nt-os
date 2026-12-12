@@ -49,29 +49,31 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [224](https://github.com/pentest30/mini-nt-os/pull/224) | 7 | 6 | 1 | 0 | 0 | 0 | 0 |
 | [227](https://github.com/pentest30/mini-nt-os/pull/227) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [231](https://github.com/pentest30/mini-nt-os/pull/231) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | **120** | **67** | **13** | **8** | **4** | **28** | **6** |
+| [232](https://github.com/pentest30/mini-nt-os/pull/232) | 8 | 4 | 2 | 0 | 2 | 0 | 0 |
+| [235](https://github.com/pentest30/mini-nt-os/pull/235) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| [238](https://github.com/pentest30/mini-nt-os/pull/238) | 4 | 3 | 1 | 0 | 0 | 0 | 2 |
+| [239](https://github.com/pentest30/mini-nt-os/pull/239) | 12 | 8 | 4 | 0 | 0 | 0 | 0 |
+| [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
+| **Total** | **146** | **83** | **20** | **8** | **7** | **28** | **8** |
 
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216,
-218, 220, 221, 224, 227 et 231 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
-| [232](https://github.com/pentest30/mini-nt-os/pull/232) | 7 | 4 | 1 | 0 | 2 | 0 | 0 |
-| **Total** | **126** | **70** | **14** | **8** | **6** | **28** | **6** |
-
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216,
-218, 220, 221, 224, 227 et 232 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune
-remarque. Sur la PR 220 (`cf954bf`, le 2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué. Les
-remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
-recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux.
+Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
+220, 221, 224, 227, 231, 232, 235, 238, 239, 241 et 242 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
+à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
+2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
+2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
+a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console prennent des verrous qui masquent les
+interruptions) et les lectures hors du disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant
+ne lit au-delà de la fin à dessein).
+Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
+recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 :
+les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (67 sur 120). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (83 sur 146). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 120. Le bot juge d'après la documentation de Win32 ou Wine, alors que
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (70 sur 126). Le bot est bon sur les
-  bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
-  sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 126. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 146. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -539,9 +541,10 @@ correction va dans la PR suivante, avec le choix du jeu D3D9 de référence.
 | `docs/05-feuille-de-route.md:154` | Le critère accepte KVM, mais la mesure liée ne donne que TCG et WHPX, et la passation dit qu'`icd-build` n'a pas encore d'hôte Linux : `d3d9-fps` (`requires = icd`) n'y tourne pas. Dire que KVM n'est pas mesuré, ou le retirer du critère. | Fondé | `icd-build` refuse tout hôte autre que Windows (`xtask/src/icd.rs:308`) ; sans l'ICD, les scénarios `requires = icd` sont sautés. Aucun run sous KVM. KVM reste dans le critère : c'est la décision du mainteneur. | `8e9cca5` : le critère et `compat/m8-direct3d.md` disent que KVM n'est pas encore mesuré, et pourquoi. |
 ## PR 232 : les secteurs en mémoire et le cluster libre (`app-devcpp` sur un hôte chargé)
 
-Commits relus par Vortex : `4f01f0d` (la PR entière), puis `a429aee`, `a773cea` et `5a52e8a` (quatre passes).
-Évalué le 2026-12-10. Sept remarques, toutes sur la documentation : deux à la première passe, une à la deuxième, trois
-à la troisième, une à la quatrième ; Codex n'a pas relu la PR (limite d'usage de son compte).
+Commits relus par Vortex : `4f01f0d` (la PR entière), puis `a429aee`, `a773cea`, `5a52e8a` et `ba9a995` (cinq
+passes). Évalué le 2026-12-10. Huit remarques, toutes sur la documentation : deux à la première passe, une à la
+deuxième, trois à la troisième, une à la quatrième et une à la cinquième ; Codex n'a pas relu la PR (limite d'usage de
+son compte).
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
@@ -552,7 +555,7 @@ Une remarque de plus sur `a429aee`, la seconde passe :
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
-| `docs/compat/applications.md:1592` | « `FatMount::write` y prend 1,1 s, contre 7,2 s » compare deux runs à des charges de l'hôte différentes (2,4 µs et 1,6 µs) ; le run des secteurs en mémoire seuls à 1,1 µs n'a que 5,1 s de services. Le rapport mêle la correction et la charge. | Fondé | La phrase disait le second hôte moins chargé, mais donnait le rapport comme l'effet de la correction. Ce qui ne dépend pas de la charge : dans le run de la branche, `FatMount::write` (1,14 s) n'est presque plus que les écritures ATA (1,09 s pour tout le run), quand le calcul faisait 5,4 s ; et NtWriteFile passe de 1,90 ms (secteurs en mémoire seuls, hôte à 1,1 µs) à 0,53 ms (hôte à 1,6 µs), la charge jouant contre la correction. | `85bdb08` : la page donne ces deux comparaisons, et dit que le rapport des 7,2 s aux 1,14 s mêle la correction et la charge. |
+| `docs/compat/applications.md:1592` | « `FatMount::write` y prend 1,1 s, contre 7,2 s » compare deux runs à des charges de l'hôte différentes (2,4 µs et 1,6 µs) ; le run des secteurs en mémoire seuls à 1,1 µs n'a que 5,1 s de services. Le rapport mêle la correction et la charge. | Fondé | La phrase disait le second hôte moins chargé, mais donnait le rapport comme l'effet de la correction. Ce que la charge n'explique pas : dans le run de la branche, `FatMount::write` (1,14 s) n'est presque plus que les écritures ATA (1,09 s pour tout le run), quand le calcul faisait 5,4 s ; et NtWriteFile passe de 1,90 ms (secteurs en mémoire seuls, hôte à 1,1 µs) à 0,53 ms (hôte à 1,6 µs), la charge jouant contre la correction. | `85bdb08` : la page donne ces deux comparaisons, et dit que le rapport des 7,2 s aux 1,14 s mêle la correction et la charge. |
 
 Trois remarques sur `a773cea`, la troisième passe :
 
@@ -567,5 +570,117 @@ Une remarque sur `5a52e8a`, la quatrième passe :
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `docs/compat/applications.md:1622` | « 1 run sur 4 avec les deux corrections » contredit la description de la PR, qui dit 3 runs sur 7 pour la branche ; donner la taille de l'échantillon si 1 sur 4 en est une partie. | Faux | La description a été corrigée avec la page (`73bbf66`), juste après la poussée de `5a52e8a` : le bot a lu l'ancienne. Elle dit depuis 1 sur 4 avec les deux corrections, 2 sur 3 avec les secteurs en mémoire seuls, 5 sur 7 sur `main`, comme la page, qui donne les deux tailles d'échantillon (4 et 3, les sept runs). | Aucune. |
+
+Une remarque sur `ba9a995`, la cinquième passe (elle redit aussi, hors des lignes changées, celle de la quatrième,
+comptée une fois) :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/revues/mergestorm-vortex.md:538` | « Ce qui ne dépend pas de la charge » : les 1,14 s viennent du run de la branche (1,6 µs), les 5,4 s de calcul du run des secteurs en mémoire seuls (2,4 µs) ; la comparaison dépend de la charge. Retirer cette formule, et « la charge n'explique pas 5,4 s » de la page. | Partiellement fondé | La formule allait trop loin : les 5,4 s viennent de l'autre run. Mais la phrase de la page tient, et la retirer serait faux : le calcul de `FatMount::write` (son temps moins ses écritures ATA, au temps moyen d'un secteur dans chaque run) passe de 5,4 s à 0,2 s environ, 27 fois moins, quand l'hôte n'était que 1,5 fois plus lent (2,4 µs contre 1,6) et un secteur écrit 1,6 fois plus long (0,28 ms contre 0,17). | La ligne de la seconde passe dit « Ce que la charge n'explique pas » ; `a25f37c` : la page donne ces chiffres. |
+
+Aucun défaut manqué vérifié.
+
+## PR 235 : Quake en Direct3D 8, le filtrage anisotrope de llvmpipe
+
+Commit relu par Vortex : `a0b57e0` (la PR entière). Évalué le 2026-12-11, après la fusion. Une remarque. La
+correction va dans la PR 238, qui reprend ce passage.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-direct3d.md:451` | Le wrapper imprime `GL_EXT_texture_filter_anisotropic` parmi ses extensions, quand la cause donnée plus bas est que Mesa n'annonce pas cette extension : dire d'où vient sa liste. | Fondé | La liste est celle du wrapper (OpenGL 1.1 émulé sur Direct3D 8) : les mêmes trois extensions avec Mesa 20.3.5 (run 6 de la PR 235) et 21.3.9 (`quake-timedemo` du 2026-12-11), quand seul 21.3.9 annonce le filtrage anisotrope. | Une phrase dans la PR 238 ; la même erreur, la liste prise pour une preuve, y était aussi (manqué plus bas). |
+
+## PR 238 : l'ICD Mesa en 21.3.9 (ADR-027)
+
+Commit relu par Vortex : `9e22b35` (la PR entière). Évalué le 2026-12-11. Deux remarques, sur la documentation ;
+Codex n'a pas relu la PR (limite d'usage de son compte).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/passation.md:24` (et `CLAUDE.md:740`) | « Pas de régression au-delà du bruit » : trois paires bruitées ne le prouvent pas, un run tombe de 33,1 à 9,4 images par seconde, et ce que Present ajoute à une trame passe de 2-10 à 7-76 ms. | Fondé | Le témoin StretchDIBits va de 3,3 à 10,5 ms : trois paires ne disent ni une régression ni son absence. La remarque donne les médianes en ms (ce sont des images par seconde), et le coût de Present était déjà sous « Pas encore ». | Reformulé en « mesuré, pas tranché » dans la passation et CLAUDE.md, et dans l'ADR-027 et `compat/m8-direct3d.md` (manqué plus bas). |
+| `docs/passation.md:25` | `quake-timedemo` est sous « Vérifié » (la boucle passée, la démo commencée), quand la même entrée dit que son `timedemo` ne finit pas et que son plancher ne tient plus. | Fondé | Le scénario échoue avec cet ICD (expiré à 1 800 s, les marqueurs du plancher absents). | Sous « Pas encore » : le scénario ne passe pas, la boucle passée en est le progrès. |
+
+Défauts manqués, trouvés à la relecture :
+- Le même « pas de régression » dans une conséquence de l'ADR-027 (`docs/03-decisions.md:722`) et dans la conclusion
+  du débit comparé (`docs/compat/m8-direct3d.md:563`).
+- La liste d'extensions du wrapper prise pour une preuve que llvmpipe filtre de façon anisotrope
+  (`docs/03-decisions.md:720`, `docs/compat/m8-direct3d.md:571`) : elle est la même avec Mesa 20.3.5. Trouvé en
+  évaluant la remarque de la PR 235.
+
+Seconde passe : `7f30f35` (les corrections de la première). Évaluée le 2026-12-12. Deux remarques, sur la
+documentation.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/03-decisions.md:686` | « La construction pour XP ne bute que sur les threads C11 » tait les autres correctifs de `icd::PATCHES` (`_WIN32_WINNT` et `WINVER` à 0x0501, `dlopen` et `dladdr`, Mako sans `distutils`, `dumpbin`) : qui refait l'ICD ne sait pas qu'ils portent la construction, et « une correction de plus » sous-estime l'entretien. | Partiellement | La phrase parle de ce qui change entre 20.3.5 et 21.3 : ces correctifs viennent de la recette de 20.3.5 et s'appliquent tels quels (le diff de la PR n'y touche pas). Mais l'ADR ne les nomme pas, ni l'ADR-025, et la même phrase en trouve ensuite deux autres. | Le contexte dit « la lecture des sources ne trouve qu'un obstacle » et nomme les correctifs repris ; la conséquence ❌ compte les 17 remplacements que chaque montée revoit (un texte qui ne se trouve plus arrête `icd-build`, `icd.rs:655`). |
+| `docs/compat/m8-direct3d.md:581` | La description de `quake-timedemo` attend encore « locked by driver », c00000fd et « [quake] BLOCKED », et dit qu'il échouera une fois le filtrage anisotrope là, quand le paragraphe de Mark V dit la boucle passée ; `scenario.txt` affirme encore les anciens marqueurs. | Fondé | Le scénario échoue avec cet ICD : c'est dit sous « Pas encore » de la passation, pas dans sa description. | Une phrase dans la description (le cas est là, le plancher suivant vient avec la PR 240) ; la description et `scenario.txt` réécrits dans la PR 240, une PR par sujet. |
+
+Défauts manqués : aucun trouvé à la relecture des corrections.
+
+
+## PR 239 : l'horloge à une milliseconde (ADR-028)
+
+Commits relus par Vortex : `0a58ac3` (la PR entière), puis `17e9852`, `d86c46d`, `64729fb`, `5784982`, `22771f0` et
+`eaaa3b4` (sept passes). Évalué le 2026-12-12. Douze remarques : neuf sur la documentation (deux, deux, trois, une et
+une), une sur la sonde, puis deux sur la page de compatibilité ; Codex n'a pas relu la PR (limite d'usage de son
+compte). La PR a été fusionnée à `eaaa3b4` ; les suites des deux dernières passes sont dans la [PR
+241](https://github.com/pentest30/mini-nt-os/pull/241). L'ADR s'appelait alors ADR-027 ; le mainteneur l'a renumérotée
+ADR-028 le 2026-12-12, la PR 238 ayant pris le 027. La colonne « Remarque » garde le numéro que Vortex citait.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/03-decisions.md:622` | L'ADR-026 dit encore que l'intervalle est la période de l'APIC, que NtSetTimerResolution change ; le renvoi à l'ADR-027 ne corrige pas la phrase. | Fondé | La phrase, et celle d'avant (« le quantum reste compté par interruption »), disaient l'état d'avant l'ADR-028 : `hal::timer::CLOCK_INTERVAL_MS` vaut 1, `ke::clock::ki_clock_interrupt` n'impute que les ticks de 10 ms que rend `hal::timer::tick`, et NtSetTimerResolution ne change plus la période. L'ADR-026 est proposée : elle se précise librement. | `e237897` : le point dit l'état depuis l'ADR-028, et ce qu'il était avant elle. |
+| `docs/compat/m8-timers.md:139` | « GetTickCount avance par pas d'une milliseconde » contredit la table de la page : 1 à 14 ms sur AMD, 1 à 2 ms sur Intel. | Fondé | GetTickCount (`kernel32`, `time.c`) lit le TickCount de `KUSER_SHARED_DATA`, que chaque interruption d'horloge met au temps d'interruption (`hal::timer::write_times`) : un pas dure ce qui sépare deux interruptions. Sous TCG, elles arrivent en retard ou fusionnées ; seul WHPX a donné des pas d'une milliseconde. La même phrase était dans les conséquences de l'ADR-028, que le bot n'a pas relevée. | `e237897` : la page et l'ADR-028 disent les pas mesurés, et pourquoi. |
+
+Deux remarques sur `17e9852`, la seconde passe (Vortex y marque les deux premières corrigées) :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/03-decisions.md:635` | Dans l'ADR-026, la période de l'APIC « ne fait plus l'horloge, seulement le quantum et le moment où les minuteries échues expirent » : depuis l'ADR-027, le quantum vient des ticks de 10 ms du temps d'interruption ; l'écart de 1 à 4,5 % est celui d'une période de 10 ms. | Fondé | `ke::clock::ki_clock_interrupt` n'impute que les ticks que rend `hal::timer::tick`, tirés du temps d'interruption : la période de l'APIC ne décide plus que du moment où les minuteries échues expirent. L'écart a été mesuré à 10 ms ; l'étalonnage est le même à 1 ms, l'écart n'y a pas été remesuré. | `f9c3d45` : la conséquence dit que le quantum ne dépend plus de la période, et que l'écart a été mesuré à 10 ms. |
+| `docs/03-decisions.md:664` | « dix périodes de l'APIC masquées à HIGH_LEVEL » : `clock_self_test` garde sa fenêtre de 100 ms, cent périodes d'une milliseconde, et `smoke` attend « 100 periods masked ». | Fondé | `clock_self_test` attend `clock_periods(100)` périodes (`kernel/ntoskrnl/src/main.rs`), et `tests/boot/smoke/scenario.txt` attend « 100 periods masked at HIGH_LEVEL cost no time ». | `f9c3d45` : « 100 ms de périodes de l'horloge », dix à 10 ms, cent depuis l'ADR-028. |
+
+Trois remarques sur `d86c46d`, la troisième passe (Vortex y marque les deux de la seconde corrigées) :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/03-decisions.md:711` | Le timeBeginPeriod de l'ancien chargeur reprogramme l'APIC et `CLOCK_INTERVAL_100NS`, que lit NtQueryTimerResolution (`sys/time.rs`) : l'ADR, qui dit 1 ms pour tous et une période que NtSetTimerResolution ne change pas, doit dire cette exception dans sa décision et ses « 1 ms ». | Partiellement fondé | Le code fait bien cela (`win32_time_begin_period` appelle `hal::timer::set_resolution`, qui écrit la période). Mais l'exception était déjà dans la décision ; ce qui manquait, c'est son effet. Et aucun programme ne l'atteint : les deux programmes de test de l'ancien chargeur (`TEST.EXE`, `CMD.EXE` de `tools/mkfat`) n'importent pas `winmm`. | `63b5b99` : l'ADR-028 dit l'effet, qu'aucun programme ne l'appelle, et que ses « 1 ms » s'entendent hors de cette exception ; les écarts avec XP de `m8-timers.md` aussi. |
+| `docs/03-decisions.md:716` | « 2 à 9 écarts de plus de 5 ms » sous TCG : la table donne 2 (AMD) et 8 (Intel) sous TCG, 9 avec WHPX ; la passation dit 2 à 8. | Fondé | Ligne « Écarts de plus de 5 ms » de la table de `m8-timers.md` : 2, 8 sous TCG, 9 avec WHPX. | `63b5b99` : 2 à 8 sous TCG, 9 avec WHPX. |
+| `docs/compat/m8-timers.md:117` | « L'horloge à 1 ms ne ralentit pas le GIMP de façon mesurable » : hors du premier run, le parcours prend 129, 132 et 221 s à 1 ms contre 141 et 122 s à 10 ms, 20 % de plus en moyenne. | Partiellement fondé | La phrase allait trop loin pour deux ou trois runs par horloge, qui ne mesurent pas un écart de 20 %. Mais l'écart moyen tient à un seul run (221 s) : les médianes du parcours sont de 132 et 131,5 s, la boîte à outils se recouvre (526 à 590 s, 535 à 587 s), et l'installeur va plus vite à 1 ms (316 à 363 s, 367 et 368 s). | `63b5b99` : la page donne les trois plages et les médianes, et dit ce que six runs ne mesurent pas ; l'ADR-028 et la passation aussi. |
+
+Une remarque sur `64729fb`, la quatrième passe :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-timers.md:54` | « Un Sleep(1) ou une attente d'une milliseconde dure entre une et deux périodes » : à 10 ms, la table donne jusqu'à 17,5 et 31,7 ms ; dire une à deux périodes d'habitude, et jusqu'à trois. | Partiellement fondé | La phrase ne valait que pour les moyennes (1,5 à 1,9 ms à 1 ms, 10,1 et 10,3 ms à 10 ms). Mais la correction proposée est fausse aussi : les extrêmes sortent des deux côtés. L'échéance part du temps de la dernière interruption (`ke::timer::ki_insert_timer`), en retard sur l'heure de moins d'une période, et la sonde mesure au compteur de performance : 420 µs à 1 ms, 3,2 ms à 10 ms. Les interruptions en retard sous TCG font aller jusqu'à 16 périodes à 1 ms (15,8 ms sur Intel), pas trois. | `bd8c751` : la page dit la moyenne, puis les deux extrêmes et leurs causes. |
+
+Une remarque sur `5784982`, la cinquième passe :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-timers.md:158` | « soit 75 fois la plus longue attente » : la page donne de 72 000 à 139 000 lectures pour la plus longue attente ; dix millions en font 72 au pire, pas 75. | Fondé | 10 000 000 / 139 000 ≈ 71,9 : le 75 ne vaut que pour une attente de 133 000 lectures, que la page ne donne pas. | `3452a18` : « au moins 72 fois » ; le corps de la PR aussi. |
+
+Une remarque nouvelle sur `22771f0`, la sixième passe, qui redonne aussi celle des « 75 fois », déjà corrigée dans
+`3452a18` (après `22771f0`) :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `tests/native/timeres1.c:1` | `NtSetTimerResolution(0, 0, &current)` jette son statut et écrase `current` : si le retrait échoue, la sonde réussit quand même, et l'état du processus que vérifient les apitests reste posé sans signe. | Fondé | Le second appel de l'étape 1 ne vérifiait rien. `sys::time` rend `STATUS_SUCCESS` au premier retrait après une pose, puis `STATUS_TIMER_RESOLUTION_NOT_SET` : la sonde n'aurait vu ni un retrait qui laisse la demande posée, ni une pose non retenue. | `71ea1ed` (PR 241) : la sonde vérifie les deux retraits (0, puis `c0000245`) et le scénario attend leur marqueur. Chacune des deux mutations la fait échouer, sur AMD et Intel. |
+
+Deux remarques sur `eaaa3b4`, la septième passe, venue après la fusion :
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-timers.md:74` | « Le quantum durait 2 ms » : 62 commutations en 200 ms en font une toutes les 3,2 ms ; un quantum de 2 ms en donnerait une centaine. | Fondé | Sous la mutation, le quantum vaut deux interruptions : 2 ms à l'heure seulement. Sous TCG, elles arrivent en retard ou fusionnées (les pas de GetTickCount de la page) ; la durée mesurée est de 3,2 ms. | `98d9749` (PR 241) : la page donne la commutation toutes les 3,2 ms et ce que vaut le quantum. |
+| `docs/compat/m8-timers.md:92` | Le seuil de 290 ms du scénario `timers` laisse 10 ms pour « un pas de GetTickCount », mais les pas vont jusqu'à 14 ms sous TCG : l'écart lu pourrait tomber à 286 ms. | Partiellement fondé | La raison donnée était fausse, mais l'échec annoncé n'arrive pas : `timer1.c` lit GetTickCount avant SetTimer, et `win32k::timer` compte ses échéances de `hal::timer::interrupt_time`, dont GetTickCount est la part en millisecondes, écrite à la même interruption (`hal::timer::write_times`). Le troisième WM_TIMER vient à une interruption où ce temps a passé SetTimer de 300 ms : l'écart lu fait 300 ms au moins, quel que soit le pas. | `98d9749` (PR 241) : la page et le commentaire de `timer1.c` donnent cette raison ; le seuil ne change pas. |
+
+Aucun défaut manqué vérifié.
+
+## PR 241 : les suites de la revue de la PR 239
+
+Commits relus par Vortex : `5e8bc38` et `7aa4412` (rien à corriger), puis `e37008c` (la fusion de `main`, PR 242).
+Évalué le 2026-12-12. Une remarque ; Codex n'en a posté aucune sur `98d9749`.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/revues/mergestorm-vortex.md:581` | Chaque PR porte sur sa branche la section de ses évaluations : les passes de `22771f0` et `eaaa3b4` devraient aller dans une section de la PR 241, pas sous la PR 239. | Faux | « Ajouter une évaluation » veut la section de la PR relue, avec les commits que le bot a relus, et ne dit rien de la branche qui l'écrit. Ces deux passes ont relu des commits de la PR 239 : leurs remarques sont les siennes et comptent dans sa ligne du bilan. Les remarques de la PR 211 sont de même dans sa section, et leur correctif (`bc73357`) est venu par la PR 214. La section de la PR 239 dit que ses suites sont dans la PR 241. | Rien ; réponse dans le fil. |
 
 Aucun défaut manqué vérifié.

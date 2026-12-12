@@ -71,6 +71,9 @@
 //!   must end with QEMU (the kernel resets the machine, and `-no-reboot`
 //!   makes QEMU exit); the `expect` markers are looked for in all the serial
 //!   logs, the last boot's included.
+//! - `smp = N`: the guest has N processors (QEMU's `-smp`, 1 to 32,
+//!   ADR-029); without it, those of `cargo xtask test --smp`, else one. The
+//!   key `cpus` names CPU models (`default`, `intel`), not a number.
 //! - `power-cut = BOOT => MARKER => …` (BOOT before the last): that boot ends
 //!   with a power cut instead of a reset: once the markers are in its serial
 //!   log, in this order, QEMU is killed, and what the guest had not written
@@ -149,6 +152,9 @@ pub struct Scenario {
     pub boots: u32,
     /// Guest memory in MiB (`memory`); the QEMU default without it.
     pub memory_mb: Option<u32>,
+    /// Processors of the guest (`smp`, QEMU's `-smp`, ADR-029); without it,
+    /// those of `cargo xtask test --smp`, else one.
+    pub smp: Option<u32>,
     /// Pixels the screen must show once the markers are found.
     pub screen: Vec<crate::screen::Pixel>,
     /// How long the screen may take to show them once the markers are found
@@ -333,6 +339,7 @@ impl Scenario {
             reboot_target: false,
             boots: 1,
             memory_mb: None,
+            smp: None,
             screen: Vec::new(),
             screen_wait: Duration::ZERO,
             screen_size: None,
@@ -447,6 +454,10 @@ impl Scenario {
                         .filter(|&mib| mib >= 64)
                         .ok_or_else(|| format!("{}: memory `{value}` is not a number of MiB from 64", at()))?;
                     sc.memory_mb = Some(mib);
+                }
+                "smp" => {
+                    let processors = crate::qemu::parse_smp(value).map_err(|e| format!("{}: {e}", at()))?;
+                    sc.smp = Some(processors);
                 }
                 "requires" => {
                     for requirement in list() {
@@ -650,6 +661,11 @@ requires = userland
         assert_eq!(Scenario::parse("x", "expect = a\nmemory = 8192").unwrap().memory_mb, Some(8192));
         assert!(Scenario::parse("x", "expect = a\nmemory = 8G").is_err());
         assert!(Scenario::parse("x", "expect = a\nmemory = 16").is_err(), "too little to boot");
+        assert_eq!(sc.smp, None, "the processors of --smp, else one");
+        assert_eq!(Scenario::parse("x", "expect = a\nsmp = 4").unwrap().smp, Some(4));
+        assert!(Scenario::parse("x", "expect = a\nsmp = 0").is_err(), "no processor");
+        assert!(Scenario::parse("x", "expect = a\nsmp = 33").is_err(), "beyond the 32 of ADR-029");
+        assert!(Scenario::parse("x", "expect = a\nsmp = four").is_err());
         let gpt = Scenario::parse("x", "expect = a\ndisk = system-gpt").unwrap();
         assert!(gpt.system_disk && gpt.gpt_disk);
         let installed = Scenario::parse("x", "expect = a\ndisk = installed").unwrap();

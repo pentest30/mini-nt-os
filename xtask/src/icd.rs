@@ -36,17 +36,22 @@ struct Source {
     tree: Option<&'static str>,
 }
 
-/// Mesa 20.3.5: the last version with XP's condition variables (21.0 needs
-/// the ones of later systems).
+/// Mesa 21.3.9: 21.3 is the first series whose llvmpipe filters textures
+/// anisotropically (GL_ARB_texture_filter_anisotropic, from 21.3.0; 20.3.5
+/// gave Direct3D a MaxAnisotropy of 0), and 21.3.9 its last bug-fix release.
+/// Its tarball is signed by a release maintainer of Mesa (Dylan Baker's key,
+/// in `docs/release-maintainers-keys.asc`). Its C11 threads call Vista's
+/// condition variables, which [`PATCHES`] replace with the emulation Mesa
+/// 20.3.5 compiled for XP (ADR-027).
 const MESA: Source = Source {
-    file: "mesa-20.3.5.tar.xz",
-    url: "https://archive.mesa3d.org/older-versions/20.x/mesa-20.3.5.tar.xz",
-    size: 14_367_412,
-    sha256: "909a72df63dfa3c0844ccf44a26ac028d148297ed333ab51560893923d7691ce",
-    tree: Some("mesa-20.3.5"),
+    file: "mesa-21.3.9.tar.xz",
+    url: "https://archive.mesa3d.org/older-versions/21.x/mesa-21.3.9.tar.xz",
+    size: 16_607_716,
+    sha256: "91fe6f20339884e37a7c47bfba42fb1cd397512c9ed5ad423de369f047cd8b5c",
+    tree: Some("mesa-21.3.9"),
 };
 
-/// LLVM 11.1.0, which Mesa 20.3 supports (3.9 and later), libraries only.
+/// LLVM 11.1.0, which llvmpipe accepts (3.9 and later), libraries only.
 const LLVM: Source = Source {
     file: "llvm-11.1.0.src.tar.xz",
     url: "https://github.com/llvm/llvm-project/releases/download/llvmorg-11.1.0/llvm-11.1.0.src.tar.xz",
@@ -55,7 +60,7 @@ const LLVM: Source = Source {
     tree: Some("llvm-11.1.0.src"),
 };
 
-/// zlib, which Mesa links: its wrap (`subprojects/zlib.wrap` of Mesa 20.3.5,
+/// zlib, which Mesa links: its wrap (`subprojects/zlib.wrap` of Mesa 21.3.9,
 /// whose sums these are) built statically, from Meson's package cache.
 const ZLIB: Source = Source {
     file: "zlib-1.2.11.tar.gz",
@@ -120,6 +125,11 @@ pub const PATCHES: &[Patch] = &[
         to: "import mako\nassert tuple(int(part) for part in mako.__version__.split(\".\")[:2]) > (0, 8)",
         count: 1,
     },
+    // Meson finds `qsort_s` in MinGW's import library of `msvcrt`, which
+    // follows later systems: the `msvcrt.dll` of XP (and ReactOS's) does not
+    // export it. Mesa then sorts by its fallback (`util_tls_qsort_r`, a
+    // `thread_local`, which GCC 14 emulates).
+    Patch { file: "meson.build", from: "'getrandom', 'qsort_r', 'qsort_s']", to: "'getrandom', 'qsort_r']", count: 1 },
     // Meson stops on the path of a `dumpbin` it did not find (MSVC's).
     Patch {
         file: "meson.build",
@@ -130,7 +140,160 @@ pub const PATCHES: &[Patch] = &[
     Patch { file: "src/gallium/frontends/wgl/gldrv.h", from: "#if WINVER >= 0x500", to: GLDRV_TYPES, count: 3 },
     Patch { file: "src/gallium/frontends/wgl/gldrv.h", from: "#if WINVER >= 0x600", to: GLDRV_TYPES, count: 3 },
     Patch { file: "src/gallium/frontends/wgl/gldrv.h", from: "#if WINVER >= 0xA00", to: GLDRV_TYPES, count: 2 },
+    // Mesa 21 dropped the condition variables of XP from its C11 threads:
+    // `cnd_t` is Vista's CONDITION_VARIABLE. The emulation of Mesa 20.3.5,
+    // put back (its wait in milliseconds). A timed wait without
+    // `timespec_get`, MinGW's case, still fails at once, as in Mesa 21.
+    Patch { file: THREADS, from: "typedef CONDITION_VARIABLE cnd_t;", to: CND_T, count: 1 },
+    Patch { file: THREADS, from: "static struct impl_tss_dtor_entry {", to: CND_EMULATION, count: 1 },
+    Patch {
+        file: THREADS,
+        from: "    WakeAllConditionVariable(cond);",
+        to: "    impl_cond_do_signal(cond, 1);",
+        count: 1,
+    },
+    Patch {
+        file: THREADS,
+        from: "    assert(cond != NULL);\n    // do nothing\n",
+        to: "    assert(cond != NULL);\n    CloseHandle(cond->sem_queue);\n    CloseHandle(cond->sem_gate);\n    \
+             DeleteCriticalSection(&cond->monitor);\n",
+        count: 1,
+    },
+    Patch {
+        file: THREADS,
+        from: "    InitializeConditionVariable(cond);",
+        to: "    cond->blocked = 0;\n    cond->gone = 0;\n    cond->to_unblock = 0;\n    \
+             cond->sem_queue = CreateSemaphore(NULL, 0, LONG_MAX, NULL);\n    \
+             cond->sem_gate = CreateSemaphore(NULL, 1, 1, NULL);\n    InitializeCriticalSection(&cond->monitor);",
+        count: 1,
+    },
+    Patch {
+        file: THREADS,
+        from: "    WakeConditionVariable(cond);",
+        to: "    impl_cond_do_signal(cond, 0);",
+        count: 1,
+    },
+    Patch {
+        file: THREADS,
+        from: "    if (SleepConditionVariableCS(cond, mtx, timeout))\n        return thrd_success;\n    \
+               return (GetLastError() == ERROR_TIMEOUT) ? thrd_busy : thrd_error;",
+        to: "    return impl_cond_do_wait(cond, mtx, timeout);",
+        count: 1,
+    },
+    Patch {
+        file: THREADS,
+        from: "    SleepConditionVariableCS(cond, mtx, INFINITE);",
+        to: "    impl_cond_do_wait(cond, mtx, INFINITE);",
+        count: 1,
+    },
 ];
+
+/// Mesa's C11 threads for Windows.
+const THREADS: &str = "include/c11/threads_win32.h";
+
+/// The condition variable of XP: Mesa 20.3.5's `cnd_t`
+/// (`include/c11/threads_win32.h`, under its Boost Software License 1.0).
+const CND_T: &str = "typedef struct cnd_t {\n    int blocked;\n    int gone;\n    int to_unblock;\n    \
+                     HANDLE sem_queue;\n    HANDLE sem_gate;\n    CRITICAL_SECTION monitor;\n} cnd_t;";
+
+/// Its signal and its wait: Mesa 20.3.5's `impl_cond_do_signal` and
+/// `impl_cond_do_wait` (ported by Mesa from Boost.Interprocess, under the
+/// same licence), the wait given in milliseconds; put before the TSS table.
+const CND_EMULATION: &str = r#"/* Mino: the condition variables of XP, from Mesa 20.3.5
+   (include/c11/threads_win32.h): ported from Boost.Interprocess
+   (boost/interprocess/sync/windows/condition.hpp), Boost Software
+   License 1.0 (the licence of this file). The wait is in milliseconds. */
+static void impl_cond_do_signal(cnd_t *cond, int broadcast)
+{
+    int nsignal = 0;
+
+    EnterCriticalSection(&cond->monitor);
+    if (cond->to_unblock != 0) {
+        if (cond->blocked == 0) {
+            LeaveCriticalSection(&cond->monitor);
+            return;
+        }
+        if (broadcast) {
+            cond->to_unblock += nsignal = cond->blocked;
+            cond->blocked = 0;
+        } else {
+            nsignal = 1;
+            cond->to_unblock++;
+            cond->blocked--;
+        }
+    } else if (cond->blocked > cond->gone) {
+        WaitForSingleObject(cond->sem_gate, INFINITE);
+        if (cond->gone != 0) {
+            cond->blocked -= cond->gone;
+            cond->gone = 0;
+        }
+        if (broadcast) {
+            nsignal = cond->to_unblock = cond->blocked;
+            cond->blocked = 0;
+        } else {
+            nsignal = cond->to_unblock = 1;
+            cond->blocked--;
+        }
+    }
+    LeaveCriticalSection(&cond->monitor);
+
+    if (0 < nsignal)
+        ReleaseSemaphore(cond->sem_queue, nsignal, NULL);
+}
+
+static int impl_cond_do_wait(cnd_t *cond, mtx_t *mtx, DWORD wait_ms)
+{
+    int nleft = 0;
+    int ngone = 0;
+    int timeout = 0;
+    DWORD w;
+
+    WaitForSingleObject(cond->sem_gate, INFINITE);
+    cond->blocked++;
+    ReleaseSemaphore(cond->sem_gate, 1, NULL);
+
+    mtx_unlock(mtx);
+
+    w = WaitForSingleObject(cond->sem_queue, wait_ms);
+    timeout = (w == WAIT_TIMEOUT);
+
+    EnterCriticalSection(&cond->monitor);
+    if ((nleft = cond->to_unblock) != 0) {
+        if (timeout) {
+            if (cond->blocked != 0) {
+                cond->blocked--;
+            } else {
+                cond->gone++;
+            }
+        }
+        if (--cond->to_unblock == 0) {
+            if (cond->blocked != 0) {
+                ReleaseSemaphore(cond->sem_gate, 1, NULL);
+                nleft = 0;
+            }
+            else if ((ngone = cond->gone) != 0) {
+                cond->gone = 0;
+            }
+        }
+    } else if (++cond->gone == INT_MAX/2) {
+        WaitForSingleObject(cond->sem_gate, INFINITE);
+        cond->blocked -= cond->gone;
+        ReleaseSemaphore(cond->sem_gate, 1, NULL);
+        cond->gone = 0;
+    }
+    LeaveCriticalSection(&cond->monitor);
+
+    if (nleft == 1) {
+        while (ngone--)
+            WaitForSingleObject(cond->sem_queue, INFINITE);
+        ReleaseSemaphore(cond->sem_gate, 1, NULL);
+    }
+
+    mtx_lock(mtx);
+    return timeout ? thrd_busy : thrd_success;
+}
+
+static struct impl_tss_dtor_entry {"#;
 
 /// The compiler definitions of every C and C++ file: XP's API.
 const XP_DEFINES: [&str; 2] = ["-D_WIN32_WINNT=0x0501", "-DWINVER=0x0501"];
@@ -183,13 +346,22 @@ fn disk_files_in(dir: &Path) -> Option<Vec<(PathBuf, String)>> {
     Some(files)
 }
 
-/// The ICD of `dir`, once `icd-build` checked it: its bytes still have the
-/// SHA-256 it stamped after the checks; `None` before, or if it changed.
+/// The ICD of `dir`, once `icd-build` checked it: its stamp names its
+/// bytes and the sources pinned here; `None` before, if it changed, or if
+/// it was built from other sources (another version of Mesa: the scenarios
+/// wait for `icd-build` instead of testing the old one).
 fn checked_dll(dir: &Path) -> Option<PathBuf> {
     let path = dir.join("mesaicd.dll");
     let stamped = fs::read_to_string(stamp(&path)).ok()?;
     let bytes = fs::read(&path).ok()?;
-    (crate::userland::digest(&bytes) == stamped.trim()).then_some(path)
+    (stamped == stamp_text(&bytes)).then_some(path)
+}
+
+/// The stamp of a checked ICD: its SHA-256, then a digest of the pinned
+/// sources and of the patches it was built from.
+fn stamp_text(dll: &[u8]) -> String {
+    let sources = format!("{} {} {} {}", MESA.sha256, LLVM.sha256, ZLIB.sha256, patches_digest(PATCHES));
+    format!("{} {}\n", crate::userland::digest(dll), crate::userland::digest(sources.as_bytes()))
 }
 
 fn stamp(path: &Path) -> PathBuf {
@@ -309,6 +481,8 @@ pub fn build(ws: &Workspace, mut args: Args) -> Result<()> {
     }
     let started = Instant::now();
     let root = dir(ws);
+    fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let root = real_path(&root)?;
     let (downloads, sources, build) = (root.join("downloads"), root.join("src"), root.join("build"));
     for dir in [&downloads, &sources, &build] {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -358,22 +532,26 @@ pub fn build(ws: &Workspace, mut args: Args) -> Result<()> {
         .arg(ws.root.join("xtask").join("icd-src").join("xpcompat.c"))
         .arg("-o")
         .arg(&xpcompat))?;
-    let mesa_build = build.join("mesa");
+    // A build directory per version: Meson does not reconfigure one for
+    // another tree.
+    let mesa_build = build.join(MESA.tree.expect("an unpacked source"));
     let native_file = build.join("native.ini");
     fs::write(&native_file, native_file_text(&toolchain, &python, &xpcompat))
         .map_err(|e| format!("{}: {e}", native_file.display()))?;
     build_mesa(&toolchain, &mesa, &mesa_build, &native_file)?;
 
     // 5. Stripped, checked, stamped, with its licences.
-    let built = mesa_build.join("src").join("gallium").join("targets").join("libgl-gdi").join("opengl32.dll");
+    // The ICD is Mesa's WGL driver, with the `Drv` functions: since Mesa 21
+    // it is a DLL of its own, which `libgl-gdi/opengl32.dll` (Mesa's
+    // replacement for the system's `opengl32`, not used here) imports.
+    let built = mesa_build.join("src").join("gallium").join("targets").join("wgl").join("libgallium_wgl.dll");
     let dll = root.join("mesaicd.dll");
     let _ = fs::remove_file(stamp(&dll));
     run(toolchain.command(&toolchain.strip).arg("-o").arg(&dll).arg(&built))?;
     let bytes = fs::read(&dll).map_err(|e| format!("{}: {e}", dll.display()))?;
     let report = check(&bytes, |name| crate::userland::system32_file(ws, name).and_then(|path| fs::read(path).ok()))?;
     copy_licences(&mesa, &llvm, &root)?;
-    fs::write(stamp(&dll), format!("{}\n", crate::userland::digest(&bytes)))
-        .map_err(|e| format!("{}: {e}", dll.display()))?;
+    fs::write(stamp(&dll), stamp_text(&bytes)).map_err(|e| format!("{}: {e}", dll.display()))?;
     println!(
         "xtask: {} ({} MiB) checked: {report}; in {:.0} min",
         dll.display(),
@@ -381,6 +559,25 @@ pub fn build(ws: &Workspace, mut args: Args) -> Result<()> {
         started.elapsed().as_secs_f64() / 60.0
     );
     Ok(())
+}
+
+/// `path` with its links resolved: a worktree's `third_party/mesa-icd` is
+/// often a junction to the main checkout's. CMake records the path of LLVM's
+/// build, and the same build reached by another path was generated again and
+/// rebuilt (1 545 steps); once the worktree it was reached by is gone, CMake
+/// refuses it. A drive path loses the `\\?\` prefix that `canonicalize` gives
+/// it on Windows, which CMake and Meson do not take.
+fn real_path(path: &Path) -> Result<PathBuf> {
+    let real = fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(without_verbatim_prefix(&real))
+}
+
+fn without_verbatim_prefix(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
 }
 
 /// Downloads `source` unless a checked copy is there.
@@ -623,7 +820,7 @@ fn native_file_text(toolchain: &Toolchain, python: &str, xpcompat: &Path) -> Str
 }
 
 /// The options of Mesa's build: the Gallium swrast driver (llvmpipe), its
-/// WGL front end (`libgl-gdi`), nothing else.
+/// WGL driver (`targets/wgl`, with `libgl-gdi`), nothing else.
 const MESA_OPTIONS: &[&str] = &[
     "--buildtype=release",
     "-Db_ndebug=true",
@@ -641,7 +838,7 @@ const MESA_OPTIONS: &[&str] = &[
     "-Degl=disabled",
     "-Dglx=disabled",
     "-Dgbm=disabled",
-    "-Dosmesa=none",
+    "-Dosmesa=false",
     "-Dshared-glapi=disabled",
     "-Dzstd=disabled",
     "-Dvalgrind=disabled",
@@ -861,6 +1058,10 @@ mod tests {
         fs::write(&dll, b"MZ the ICD").unwrap();
         assert!(disk_files_in(&root).is_none(), "built, not checked: no stamp");
         fs::write(stamp(&dll), format!("{}\n", crate::userland::digest(b"MZ the ICD"))).unwrap();
+        assert!(disk_files_in(&root).is_none(), "stamped by an older xtask: its sources unknown");
+        fs::write(stamp(&dll), format!("{} {}\n", crate::userland::digest(b"MZ the ICD"), "0".repeat(64))).unwrap();
+        assert!(disk_files_in(&root).is_none(), "built from other sources");
+        fs::write(stamp(&dll), stamp_text(b"MZ the ICD")).unwrap();
         for name in LICENCES {
             fs::write(root.join("licences").join(name), name).unwrap();
         }
@@ -892,6 +1093,15 @@ mod tests {
         assert_eq!(apply("#if A\nx\n#if A\n", &patch).unwrap(), "#if 1\nx\n#if 1\n");
         assert!(apply("#if A\n", &patch).unwrap_err().contains("found 1 times, expected 2"));
         assert!(apply("", &patch).is_err(), "a source that moved stops the build");
+    }
+
+    #[test]
+    fn a_drive_path_loses_its_verbatim_prefix() {
+        assert_eq!(without_verbatim_prefix(Path::new(r"\\?\D:\XP clone\x")), PathBuf::from(r"D:\XP clone\x"));
+        assert_eq!(without_verbatim_prefix(Path::new(r"\\?\UNC\host\share")), PathBuf::from(r"\\?\UNC\host\share"));
+        assert_eq!(without_verbatim_prefix(Path::new("/tmp/x")), PathBuf::from("/tmp/x"));
+        let real = real_path(&std::env::temp_dir()).unwrap();
+        assert!(real.is_dir() && !real.to_string_lossy().starts_with(r"\\?\"), "{}", real.display());
     }
 
     #[test]
