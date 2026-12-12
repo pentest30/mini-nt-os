@@ -54,8 +54,12 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | **Total** | **140** | **79** | **19** | **8** | **6** | **28** | **6** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232 et 239 ; sur les PR 173, 175, 178, 212, 215, 220 et 241, Vortex n'avait rien à corriger et
-Codex aucune remarque. Sur la PR 220 (`cf954bf`, le 2026-12-06), la relecture du diff d'Io n'a pas trouvé de défaut manqué.
+220, 221, 224, 227, 231, 232, 239 et 242 ; sur les PR 173, 175, 178, 212, 215, 220 et 241, Vortex n'avait rien à
+corriger et Codex aucune remarque. Sur la PR 242 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne
+l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io
+n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le
+port série et la console prennent des verrous qui masquent les interruptions) et les lectures hors du disque (la vue
+d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein).
 Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
 recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 :
 les fusions des PR 232 et 233 y en avaient laissé deux.

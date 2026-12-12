@@ -165,9 +165,21 @@ Le pilote borne chaque attente du disque à dix millions de lectures de l'état 
 TCG, par une trace temporaire : un million de lectures prend de 117 à 119 ms à 1 ms, de 90 à 123 ms à 10 ms, et
 l'attente la plus longue de `persistence` (le vidage, sans doute) en fait de 72 000 à 139 000, aux deux périodes.
 L'horloge à 1 ms ne raccourcit donc pas cette borne, qui laisse ici au moins 72 fois la plus longue attente. Mais Io
-jette l'erreur du disque (`io::disk` : `map_err(|_| FatError::Io)`) : le journal ne dit ni la commande ni s'il s'agit
-d'un délai dépassé ou d'une erreur signalée par le disque. Le diagnostic reste à faire (passation) ; garder l'erreur
-d'ATA dans le journal en est le premier pas.
+jetait l'erreur du disque (`io::disk` : `map_err(|_| FatError::Io)`) : le journal ne disait ni la commande ni s'il
+s'agissait d'un délai dépassé ou d'une erreur signalée par le disque.
+
+Io met maintenant chaque commande qui échoue au journal, sur le chemin d'erreur seul (`io::disk::AtaDisk`) : la
+commande, le LBA, le nombre de secteurs et la variante d'`AtaError` avec l'état et le registre d'erreur, pour les
+16 premières erreurs du démarrage (`io::disk::REPORTED_ERRORS`). Un run de `persistence` dont la première écriture
+rendait un délai dépassé (une injection temporaire, jamais commitée) donne :
+
+```
+[WARN] io: ATA secondary master: WRITE SECTORS at LBA 1108, 1 sector: timeout (status 0xD0)
+[ERROR] [m4] persistence: failed: first boot: 0xc0000185
+```
+
+Une erreur signalée par le disque se lit « device error (status 0x51, error 0x04) », un vidage « FLUSH CACHE: … ».
+La borne `SPINS` ne change pas. Le diagnostic reste à faire, au prochain échec (passation).
 
 ## Écarts avec XP
 

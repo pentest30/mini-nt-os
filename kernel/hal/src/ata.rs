@@ -59,6 +59,14 @@ pub struct AtaDrive {
     slave: bool,
 }
 
+/// Sa place, pour le journal : « secondary master ».
+impl core::fmt::Display for AtaDrive {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let channel = if self.channel == PRIMARY { "primary" } else { "secondary" };
+        write!(f, "{channel} {}", if self.slave { "slave" } else { "master" })
+    }
+}
+
 /// Pourquoi une commande échoue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AtaError {
@@ -371,6 +379,12 @@ mod tests {
         };
         assert_eq!(fail(), Err(AtaError::Timeout(STATUS_BSY)));
         assert!(copy.channel.command_lock().try_lock().is_some());
+    }
+
+    #[test]
+    fn a_drive_is_named_by_its_place() {
+        assert_eq!(std::format!("{}", AtaDrive::new(PRIMARY, false)), "primary master");
+        assert_eq!(std::format!("{}", AtaDrive::new(SECONDARY, true)), "secondary slave");
     }
 
     #[test]
