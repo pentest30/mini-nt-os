@@ -4,3 +4,5 @@
 LIBRARY oleaut32.dll
 EXPORTS
 OleLoadPicture@20
+LoadRegTypeLib@20
+QueryPathOfRegTypeLib@20

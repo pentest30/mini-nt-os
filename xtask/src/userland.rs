@@ -154,6 +154,17 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         // RegInstall of its INF), which calls RegInstall without checking
         // that advpack loaded: without it, minoinit dies at address 0.
         "advpack.dll",
+        // COM servers in other processes (CLSCTX_LOCAL_SERVER): RpcSs, which
+        // services.exe starts at boot (the class objects that processes
+        // serve); actxprxy, which minoinit registers (the proxy and stub of
+        // IServiceProvider, through which combase hands a class object to
+        // RpcSs); OLE Automation's type libraries, which minoinit registers
+        // (HKCR\TypeLib, where oleaut32 finds stdole32 when another type
+        // library imports it). InstallShield's engine needs all of them.
+        "rpcss.exe",
+        "actxprxy.dll",
+        "stdole2.tlb",
+        "stdole32.tlb",
         // The Display panel (M6): `rundll32 shell32.dll,Control_RunDLL
         // desk.cpl`, which `control desk.cpl` starts; shell32 loads the
         // applet by name.

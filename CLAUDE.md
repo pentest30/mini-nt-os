@@ -763,6 +763,13 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   CommonInstall de `syssetup` ; `svchost`, `dcomlaunch` et `umpnpmgr` sur le disque ; `mino.inf` marque la racine
   des périphériques (`CONFIGFLAG_FAILEDINSTALL`, sans quoi `umpnpmgr` lançait `newdev.dll`, absent) ; scénario
   `session-services` (`tests/native/pnp1.c` : CM_Locate_DevNodeW de la racine par RPC).
+  Les serveurs COM d'un autre processus ([`docs/compat/m5-csrss.md`](docs/compat/m5-csrss.md), le moteur
+  d'InstallShield de *Ghost Recon*) : RpcSs démarre sous NetworkService (les privilèges lus dans le jeton qu'emprunte
+  le thread) ; `minoinit` enregistre
+  `actxprxy` (le proxy d'IServiceProvider) et les bibliothèques de types d'OLE Automation (`stdole2.tlb`,
+  `stdole32.tlb` : RegisterTypeLibraries de `syssetup`, par le *registrar* d'`atl100`), que `xtask` met sur le disque
+  avec `rpcss.exe` ; scénario `com-local-server` (`tests/native/comsrv1.c` : CoGetClassObject(CLSCTX_LOCAL_SERVER)
+  lance le serveur, un objet créé par le proxy rend sa classe).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

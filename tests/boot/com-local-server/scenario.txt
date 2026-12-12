@@ -1,0 +1,48 @@
+# A COM server in another process (tests/native/comsrv1.c as the shell of
+# Administrator, and again as its own server with -Embedding), as Ghost
+# Recon's InstallShield 6 starts its engine, IKernel.exe
+# (docs/compat/ghost-recon.md). The client asks combase for a class whose
+# LocalServer32 is the program itself (CLSCTX_LOCAL_SERVER): combase asks
+# RpcSs, starts the server, and asks again; the server registers its class
+# factory (CoRegisterClassObject), whose IServiceProvider combase marshals and
+# gives to RpcSs. Two things were missing:
+# - RpcSs: services.exe starts it by TransactNamedPipe (FSCTL_PIPE_TRANSCEIVE),
+#   which Mino did not have; rpcss.exe was not on the boot disk either;
+# - the proxy and stub of IServiceProvider, which actxprxy registers
+#   (syssetup.inf's OleControlDlls) and minoinit did not: the marshalling
+#   failed with E_NOINTERFACE, and so did CoRegisterClassObject.
+# Then OLE Automation's type libraries (syssetup.inf's TypeLibraries), which
+# minoinit did not register either: oleaut32 resolves stdole32 by
+# HKCR\TypeLib when a type library imports it, as the engine's does.
+# 1. the class registered (LocalServer32);
+# 2. CoGetClassObject(CLSCTX_LOCAL_SERVER): the server started, a proxy of its
+#    factory;
+# 3. CreateInstance and GetClassID, calls into the server;
+# the server told to end, after one object and one class id;
+# 4. QueryPathOfRegTypeLib and LoadRegTypeLib of stdole32 and stdole2.
+features = test-smss, interactive
+requires = userland, native
+session = COMSRV1.EXE
+disk = system
+boots = 2
+cpus = default
+timeout = 900
+
+expect = [minoinit] DllRegisterServer actxprxy.dll: 0
+expect = [minoinit] type library stdole2.tlb: 0
+expect = [minoinit] type library stdole32.tlb: 0
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [comsrv] the client starts in the user's session; CoInitialize 0
+expect = [comsrv] step 1: LocalServer32 written: 0 0
+expect = [comsrv-server] started with -Embedding; CoInitializeEx 0; CoRegisterClassObject 0
+expect = [comsrv] step 2: CoGetClassObject(CLSCTX_LOCAL_SERVER) 0 (a proxy: 1)
+expect = [comsrv] step 3: CreateInstance 0; GetClassID 0: the class comes back
+expect = [comsrv] step 4: OLE Automation 1.0: QueryPathOfRegTypeLib 0 (stdole32.tlb), LoadRegTypeLib 0
+expect = [comsrv] step 4: OLE Automation 2.0: QueryPathOfRegTypeLib 0 (stdole2.tlb), LoadRegTypeLib 0
+expect = [comsrv] done
+expect = [comsrv-server] told to end: wait 0; 1 object(s) created, 1 class id(s) given; CoRevokeClassObject 0
+forbid = [minoinit] stopped:
+forbid = [comsrv] FAIL
+forbid = [comsrv-server] FAIL
+forbid = *** STOP:

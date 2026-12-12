@@ -964,3 +964,39 @@ Test hôte (`se::access`, a_thread_that_impersonates_has_the_privileges_of_its_t
 le jeton primaire et actif dans la copie empruntée, refusé au niveau Identification, et le jeton du client qui
 décide même quand le primaire l'a), vérifié par mutation (le jeton primaire seul, puis sans le niveau : il échoue).
 
+## Un serveur COM d'un autre processus : `actxprxy` et les bibliothèques de types (M8, le 2026-12-12)
+
+Le moteur d'InstallShield 6 (`IKernel.exe`) est un serveur COM local : `Setup.exe` l'enregistre (`/REGSERVER`), puis
+l'active par CoCreateInstance(CLSCTX_LOCAL_SERVER). Avec RpcSs démarré (FSCTL_PIPE_TRANSCEIVE,
+[`m8-son.md`](m8-son.md#le-service-plugplay-sous-mino-le-premier-pas), et les privilèges, l'entrée du dessus), deux
+choses manquaient encore, toutes deux dans l'espace utilisateur épinglé, faute d'avoir été enregistrées à l'installation :
+
+- **Les proxys et stubs d'ActiveX** (`actxprxy.dll`). CoRegisterClassObject(CLSCTX_LOCAL_SERVER), que `ole32` renvoie
+  à `combase`, marshale IServiceProvider (`apartment.c`, le serveur local de l'appartement) pour inscrire la fabrique
+  de classe auprès de RpcSs ; sans le proxy et le stub de cette interface,
+  il rendait `E_NOINTERFACE`, et le serveur ne s'inscrivait pas. `minoinit` l'enregistre après `ole32`, comme
+  RegistrationPhase2 de `syssetup.inf`.
+- **Les bibliothèques de types d'OLE Automation** (`stdole2.tlb`, `stdole32.tlb`). Les interfaces d'IKernel passent
+  par le marshaleur de bibliothèques de types d'`oleaut32`, et leur bibliothèque importe `stdole32`
+  ({00020430-0000-0000-C000-000000000046} 1.0). `oleaut32` la cherche sous `HKCR\TypeLib`, puis, faute de mieux, au
+  chemin qu'elle garde (`C:\WINNT\System32\StdOle32.tlb`) : `TYPE_E_CANTLOADLIBRARY` (0x80029C4A), « The InstallShield
+  Engine (iKernel.exe) could not be launched ». `minoinit` fait comme RegisterTypeLibraries de `syssetup` (la section
+  `[TypeLibraries]` de `syssetup.inf`) : il charge chaque fichier de `system32` et passe ses ressources
+  `WINE_REGISTRY` au *registrar* d'`atl100` (AtlCreateRegistrar, StringRegister), avec les remplacements `MODULE` et
+  `SystemRoot`. `riched20.dll` et `mshtml.tlb`, absents du disque système, sont sautés.
+
+`xtask` met `rpcss.exe`, `actxprxy.dll`, `stdole2.tlb` et `stdole32.tlb` sur le disque système (`userland.rs`).
+
+Scénario `com-local-server` (`tests/native/comsrv1.c`, `session =`, deux démarrages). Le même programme a deux rôles.
+Client dans la session d'Administrator, il inscrit son CLSID (`LocalServer32` : son propre chemin) et demande sa
+fabrique par CoGetClassObject(CLSCTX_LOCAL_SERVER). RpcSs le lance alors avec `-Embedding`, et le serveur inscrit sa
+fabrique (CoRegisterClassObject, REGCLS_MULTIPLEUSE). Le client reçoit un proxy, crée un objet par lui et lui demande
+sa classe (IPersist::GetClassID, aller et retour d'un processus à l'autre), et dit au serveur de finir. Puis il lit
+les deux bibliothèques d'OLE Automation (QueryPathOfRegTypeLib, LoadRegTypeLib). Il passe en 186 s. Vérifié par
+mutation :
+- sans `actxprxy` dans `minoinit`, le serveur reçoit `E_NOINTERFACE` de CoRegisterClassObject, et le client de
+  CoGetClassObject ;
+- sans les bibliothèques de types, QueryPathOfRegTypeLib et LoadRegTypeLib rendent `TYPE_E_LIBNOTREGISTERED`
+  (0x8002801D) ;
+- sans l'entrée du dessus (les privilèges du jeton emprunté), « Starting 'Rpcss' failed with error 1314 » au second
+  démarrage, et CoGetClassObject rend `E_NOINTERFACE` après 54 s.
