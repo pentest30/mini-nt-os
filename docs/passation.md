@@ -36,6 +36,8 @@
       grandi de 480 octets au tour 4.
       Quatre runs alternés passent ensuite, deux de `main` et deux de la branche, avec seul `conversation.rs`
       permuté. Des deux côtés, le total bouge de 192 octets d'une lecture à l'autre. Pas une fuite de la branche.
+    - Après la fusion de `main` (l'horloge à 1 ms, `--smp`) : `cargo xtask lint`, les tests hôte, et `smoke`,
+      `session-shutdown`, `console` (AMD et Intel) et `logon` passent.
   - **Pas encore** : la croissance de 269 536 octets au tour 3 de `session-work`, vue une fois sur un hôte chargé, et
     pas cherchée plus avant. À diagnostiquer si elle revient.
 - **Les fautes de pages à zéro du thread de wined3d, diagnostiquées** (`claude/m8-wined3d-faults`, M8, des docs
