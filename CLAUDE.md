@@ -756,8 +756,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `smoke` vérifie que le quantum reste de 20 ms (`quantum_self_test`).
   Le son ([`docs/compat/m8-son.md`](docs/compat/m8-son.md), ADR-030 acceptée) : le `wdmaud.drv` épinglé parle
   directement aux filtres de *kernel streaming* par sa bibliothèque `mmixer` (ni `wdmaud.sys`, ni `sysaudio`, ni
-  `kmixer`), et le `dsound` de Wine joue par `waveOut`. Le noyau sert à `mmixer` un sous-ensemble de KS ; le premier
-  pas vérifie que le service PlugPlay répond à `setupapi`.
+  `kmixer`), et le `dsound` de Wine joue par `waveOut`. Le noyau sert à `mmixer` un sous-ensemble de KS. Le premier
+  pas : FSCTL_PIPE_TRANSCEIVE (`io::npfs::PipeFile::transceive`, NpTransceive), par lequel `services.exe` démarre
+  un service (aucun ne démarrait) ; `minoinit` met PlugPlay en démarrage automatique et le démarre, comme
+  CommonInstall de `syssetup` ; `svchost`, `dcomlaunch` et `umpnpmgr` sur le disque ; `mino.inf` marque la racine
+  des périphériques (`CONFIGFLAG_FAILEDINSTALL`, sans quoi `umpnpmgr` lançait `newdev.dll`, absent) ; scénario
+  `session-services` (`tests/native/pnp1.c` : CM_Locate_DevNodeW de la racine par RPC).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
