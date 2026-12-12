@@ -1,5 +1,30 @@
 # Notes de passation
 
+- **Les fautes de pages à zéro du thread de wined3d, diagnostiquées** (`claude/m8-wined3d-faults`, M8, des docs
+  seules, au-dessus de la PR 238 ;
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).
+  - **Avant** : le thread de wined3d passait 14 % du processeur en fautes de pages à zéro (relevés à l'anisotropie
+    1), et on ne savait pas qui allouait et rendait cette mémoire.
+  - **Trouvé** (2026-12-12, WHPX ; une trace du noyau temporaire, jamais commitée).
+    - Le tas de `ntdll` (ReactOS 0.4.16) décommite tout bloc libre d'une page ou plus : RtlFreeHeap décommite si le
+      bloc atteint `DeCommitFreeBlockThreshold` **ou** si le total libre atteint `DeCommitTotalFreeThreshold`, et
+      RtlCreateHeap ramène le premier seuil à une page. llvmpipe rend et reprend les blocs de données de ses scènes
+      (64 Kio) et les sommets transformés de chaque dessin. D'où environ 15 000 fautes à zéro par seconde, 1,2 Go
+      commités et autant décommités en 20 s, la même plage recommitée 849 fois.
+    - Ce que coûte Mm : une faute 3,2 à 4,7 µs (dont 1,4 µs à parcourir les suites du nœud de la VAD), un commit
+      11 µs, un décommit 21 µs ; environ 7,5 % du temps, à l'anisotropie 2.
+    - `try_map_page` vide toute la TLB à chaque projection. Sans ce vidage pour une page non présente (un essai
+      temporaire), le temps d'une image ne change pas de façon mesurable : 0,98 dans deux runs où les deux noyaux
+      alternent toutes les 10 s d'un même démarrage (pour le premier, de 0,76 à 1,28 à 95 %).
+    - Avec l'horloge d'une milliseconde (la PR 239), Quake fait de 0,5 à 2,4 images par seconde selon la charge de
+      l'hôte (six runs) : la mesure d'une image par seconde tient.
+  - **Vérifié** : des docs seules ; `cargo xtask lint` et `cargo test --release --workspace` sur la fusion de `main`
+    dans la PR 238, au-dessous.
+  - **À trancher par le mainteneur** : les pistes de la section (Mm : l'état d'une page sans parcourir les suites,
+    un décommit moins cher ; l'ICD : garder les blocs de scène de llvmpipe, un contournement à documenter). Le gain
+    est borné par les 7,5 %.
+  - **Pas encore** : pourquoi la même plage tourne 40 fois par seconde, bien plus vite que les images (les sommets
+    de chaque dessin, ou des scènes vidées en cours d'image).
 - **Le son : l'ADR-030, acceptée** (`claude/adr-030-son`, M8 ;
   [`compat/m8-son.md`](compat/m8-son.md)).
   - **Avant.** La feuille de route demandait une ADR sur l'interface de `winmm` et `dsound` (*kernel streaming* ou
@@ -60,7 +85,8 @@
     multiprocesseur, avancé du M10 au M8 (ADR-029, l'entrée du dessus).
   - **Pas encore.**
     - Le `timedemo` entier n'est pas mesuré (75 minutes à ce débit).
-    - Qui fait les fautes de pages à zéro du thread de wined3d (14 % du processeur) : à diagnostiquer à part.
+    - Qui fait les fautes de pages à zéro du thread de wined3d (14 % du processeur) : diagnostiqué depuis (l'entrée
+      du dessus).
     - Le relevé des threads (`nmi`) ne vient pas avec WHPX : pas diagnostiqué.
 - **Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope** (`claude/m8-mesa-21.3`, M8, ADR-027 proposée ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#mesa-2139--le-filtrage-anisotrope-de-llvmpipe-adr-027)).
