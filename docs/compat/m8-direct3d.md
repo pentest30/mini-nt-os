@@ -674,8 +674,10 @@ seul processeur, avec les réglages du jeu. Les suites possibles, aucune choisie
   (`info registers` : RIP, CR3, et la base de FS pour le thread) en tiennent lieu.
 - **Une mesure ne survit pas au sommeil de l'hôte.** Un hôte portable débranché s'endort (Modern Standby) même
   quand un run tourne ; au réveil, le temps du système invité saute de la durée du sommeil (il suit le TSC,
-  ADR-026), et les limites de la sonde de Quake, comptées par GetTickCount, tombent toutes. Deux runs de la mesure
-  ci-dessus l'ont subi.
+  ADR-026), et les limites de la sonde de Quake, comptées par GetTickCount, tombent toutes. Deux runs l'ont subi
+  le 2026-12-11, dont celui de l'anisotropie à 1 du tableau du débit : son temps a sauté à +330 s, 49 s après la
+  dernière image comptée (+282 s). Le run de l'anisotropie à 2 n'a pas de saut (5,6 s au plus entre deux images, au
+  chargement du niveau). Les débits du tableau n'en sont donc pas faussés.
 - **Le compte de ticks retardait** quand le système calcule, selon l'hôte. Pendant les mesures de `d3d9-fps`, dans
   la plupart des runs sous TCG, GetTickCount avançait de 64 à 65 % de ce qu'avance le compteur de performance (2 730 ms
   contre 4 191, 5 280 contre 8 173) ; dans un autre, les deux étaient d'accord à 1 % près (4 030 contre 4 073). Avec
