@@ -683,13 +683,15 @@ référence du second critère du M8 (Quake : LibreQuake sous Mark V en Direct3D
 Rien de Mino ne manque sur ce chemin. Le mainteneur a choisi un Mesa plus récent plutôt qu'un moteur corrigé. Le
 filtrage anisotrope de llvmpipe vient avec Mesa 21.3.0 : ses notes de version annoncent
 « GL_ARB_texture_filter_anisotropic in llvmpipe », et l'échantillonnage anisotrope de gallivm. Entre 20.3.5 et 21.3,
-la construction pour XP ne bute que sur les threads C11 de Mesa : depuis la 21.0, `cnd_t` est la CONDITION_VARIABLE
-de Vista (InitializeConditionVariable, SleepConditionVariableCS, WakeConditionVariable, WakeAllConditionVariable), et
-l'émulation pour XP a été retirée. Les verrous SRW et `cnd_monotonic.h` de Mesa ne servent à aucun fichier de l'ICD.
-La construction (2026-12-11) en a trouvé deux autres, sans rapport avec le noyau : depuis Mesa 21, le pilote WGL
-(les fonctions `Drv` d'un ICD) est une DLL à part, `libgallium_wgl.dll`, que l'`opengl32.dll` de Mesa importe ; et
-Meson trouve `qsort_s` dans la bibliothèque d'import de `msvcrt` de MinGW, que le `msvcrt.dll` d'XP et celui de
-ReactOS n'exportent pas.
+la lecture des sources ne trouve qu'un obstacle pour XP, les threads C11 de Mesa : depuis la 21.0, `cnd_t` est la
+CONDITION_VARIABLE de Vista (InitializeConditionVariable, SleepConditionVariableCS, WakeConditionVariable,
+WakeAllConditionVariable), et l'émulation pour XP a été retirée. Les verrous SRW et `cnd_monotonic.h` de Mesa ne
+servent à aucun fichier de l'ICD. La construction (2026-12-11) en a trouvé deux autres, sans rapport avec le noyau :
+depuis Mesa 21, le pilote WGL (les fonctions `Drv` d'un ICD) est une DLL à part, `libgallium_wgl.dll`, que
+l'`opengl32.dll` de Mesa importe ; et Meson trouve `qsort_s` dans la bibliothèque d'import de `msvcrt` de MinGW, que
+le `msvcrt.dll` d'XP et celui de ReactOS n'exportent pas. Les correctifs de la recette de 20.3.5 (`icd::PATCHES`)
+s'appliquent tels quels à 21.3.9 : `_WIN32_WINNT` et `WINVER` à 0x0501 dans `meson.build` et les gardes de `gldrv.h`,
+`dlopen` et `dladdr` pas cherchés, la version de Mako vérifiée sans `distutils`, `dumpbin` pas demandé.
 
 **Décision.**
 - **Ce que décidait l'ADR-025 reste.** Un ICD Mesa Gallium llvmpipe i386, `WINDOWS\SYSTEM32\mesaicd.dll`, en plus de
@@ -727,7 +729,9 @@ ReactOS n'exportent pas.
   environ, llvmpipe dessinant dans le thread de wined3d sur le seul processeur de Mino ; le scénario a un plancher à
   ce blocage (`compat/m8-direct3d.md`, « Quake sous Mesa 21.3.9 »).
 - ❌ Une correction de plus sur l'arbre de Mesa, du code de Mesa 20.3.5 qu'on maintient : la version suivante qui
-  changera ses threads C11 demandera de la refaire.
+  changera ses threads C11 demandera de la refaire. Elle s'ajoute aux correctifs de la recette (17 remplacements dans
+  `icd::PATCHES`), que chaque montée de Mesa revoit : un remplacement qui ne trouve plus son texte arrête
+  `icd-build`, mais un sens qui a changé ne se voit qu'à l'essai.
 - ❌ Les attentes bornées de Mesa (`lp_fence_timedwait`, `util_queue_fence_wait_timeout`) rendent tout de suite sans
   `timespec_get`, comme Mesa 21.3 sous MinGW ; l'émulation de 20.3.5 attendait, elle, l'heure absolue prise pour
   une durée.
