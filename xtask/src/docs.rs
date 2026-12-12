@@ -54,22 +54,36 @@ fn leading_number(text: &str) -> Option<u32> {
     text.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
-/// The tally of the review log: one row per PR, by increasing PR, whose
-/// remarks are the sum of their five verdicts, and one `**Total**` row, the
-/// sum of each column.
+/// The tally of the review log: in the table under its header (`| PR |
+/// Remarques | … |`), one row per PR, by increasing PR, whose remarks are the
+/// sum of their five verdicts, and one `**Total**` row, the sum of each
+/// column; no other row.
 fn review_tally(text: &str) -> Vec<String> {
     let mut problems = Vec::new();
     let mut rows: Vec<(usize, u32, [u32; 7])> = Vec::new();
     let mut totals: Vec<(usize, [u32; 7])> = Vec::new();
+    // From the tally's header to the first line that is not a table row.
+    let mut in_tally = false;
     for (index, line) in text.lines().enumerate() {
         let line_number = index + 1;
-        let Some(cells) = table_cells(line) else { continue };
-        if cells.len() != 1 + TALLY_COLUMNS.len() {
+        let Some(cells) = table_cells(line) else {
+            in_tally = false;
+            continue;
+        };
+        if cells[0] == "PR" && cells[1..] == TALLY_COLUMNS[..] {
+            in_tally = true;
+            continue;
+        }
+        let separator = cells.iter().all(|cell| !cell.is_empty() && cell.bytes().all(|b| b == b'-' || b == b':'));
+        if !in_tally || separator {
             continue;
         }
         // `[122](https://github.com/…/pull/122)` for a PR, `**Total**` for the sum.
         let pr = cells[0].strip_prefix('[').and_then(|cell| cell.split_once("](")).and_then(|(n, _)| n.parse().ok());
-        if pr.is_none() && cells[0] != "**Total**" {
+        if cells.len() != 1 + TALLY_COLUMNS.len() || (pr.is_none() && cells[0] != "**Total**") {
+            problems.push(format!(
+                "line {line_number}: a tally row that is neither `| [PR](link) | 7 numbers |` nor `| **Total** | 7 numbers |`"
+            ));
             continue;
         }
         let parsed: Option<Vec<u32>> = cells[1..].iter().map(|cell| cell.trim_matches('*').parse().ok()).collect();
@@ -83,7 +97,9 @@ fn review_tally(text: &str) -> Vec<String> {
         }
     }
     if rows.is_empty() {
-        problems.push("no tally rows found (`| [PR](link) | 7 numbers |`)".into());
+        problems.push(
+            "no tally rows found (`| [PR](link) | 7 numbers |` under the `| PR | Remarques | … |` header)".into(),
+        );
     }
     for &(line, pr, numbers) in &rows {
         let verdicts: u32 = numbers[1..6].iter().sum();
@@ -258,6 +274,28 @@ mod tests {
         let rows = [ROWS[0], ROWS[0]];
         let problems = review_tally(&tally(&rows, &[[2, 2, 0, 0, 0, 0, 0]]));
         assert_eq!(problems, ["line 6: PR 231 after PR 231; the rows go by increasing PR, each once"]);
+    }
+
+    #[test]
+    fn a_malformed_tally_row_is_caught() {
+        // Neither row was checked, and the total, left as it was, still matched (Vortex, PR 253).
+        let text = tally(&ROWS, &[[9, 5, 2, 0, 2, 0, 0]]).replace(
+            "| **Total**",
+            "| 233 | 2 | 1 | 0 | 0 | 0 | 0 | 0 |\n| [234](https://github.com/pentest30/mini-nt-os/pull/234) | 1 | 1 | 0 | 0 | 0 | 0 |\n| **Total**",
+        );
+        let problems = review_tally(&text);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].starts_with("line 7: a tally row that is neither"), "{problems:?}");
+        assert!(problems[1].starts_with("line 8: a tally row that is neither"), "{problems:?}");
+    }
+
+    #[test]
+    fn rows_outside_the_tally_are_ignored() {
+        // Another table of the log, after the tally, with a row of the tally's shape.
+        let text = tally(&ROWS, &[[9, 5, 2, 0, 2, 0, 0]])
+            + "\n| PR | Où | Remarque | Verdict | Pourquoi | Suite | Commit |\n|---|---|---|---|---|---|---|\n\
+               | [233](https://github.com/pentest30/mini-nt-os/pull/233) | 9 | 1 | 0 | 0 | 0 | 0 | 0 |\n";
+        assert_eq!(review_tally(&text), Vec::<String>::new());
     }
 
     #[test]
