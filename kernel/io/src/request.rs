@@ -90,6 +90,15 @@ impl Drop for IoEvent {
     }
 }
 
+/// Ce que devient une opération d'un pilote (NPFS, un fichier de pilote).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Io {
+    /// Finie tout de suite (un succès ou un avertissement).
+    Done(Completed),
+    /// Sa demande attend ; elle finira par [`Request::finish`].
+    Pending,
+}
+
 /// La fin d'une demande : le bloc d'état (Status, Information) et, pour
 /// une lecture, les octets lus, à copier dans le tampon du demandeur.
 #[derive(Clone, Debug, PartialEq, Eq)]

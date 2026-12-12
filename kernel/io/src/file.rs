@@ -726,8 +726,9 @@ fn parse_file(object: &ObjectRef, remaining: &str) -> Result<Parsed, NtStatus> {
         return pipe.parse_relative(remaining);
     }
     if downcast::<crate::DeviceFile>(object).is_some() {
-        // A pin is opened by a name relative to its filter (KsCreatePin):
-        // not yet.
+        // A pin is opened by a name relative to its filter (KsCreatePin),
+        // binary after its first `\`: the system services give its bytes
+        // to the filter (`DeviceControl::create`) without a text name.
         return Err(STATUS_OBJECT_NAME_INVALID);
     }
     let file = downcast::<File>(object).ok_or(STATUS_OBJECT_TYPE_MISMATCH)?;
