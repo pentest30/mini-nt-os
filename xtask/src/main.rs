@@ -458,7 +458,10 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
             match icd::disk_files(ws) {
                 Some(files) => files,
                 None => {
-                    println!("xtask: SKIP {}: needs the Mesa ICD (cargo xtask icd-build)", sc.name);
+                    println!(
+                        "xtask: SKIP {}: needs the Mesa ICD of the pinned sources (cargo xtask icd-build)",
+                        sc.name
+                    );
                     skipped.push(sc.name.clone());
                     continue;
                 }

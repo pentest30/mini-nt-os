@@ -11,8 +11,10 @@
    printed, then "blocked by the engine's error: TEXT", the engine
    terminated: BLOCKED, how the game stops before its timedemo), when the
    engine ends (on an exception, its code an NTSTATUS error: BLOCKED too;
-   otherwise FAIL), or after LIMIT_MS (FAIL). Each window of the engine is
-   printed when it first shows.
+   otherwise FAIL), DEMO_LIMIT_MS after the demo starts without its result
+   (BELOW: the frame rate is under the criterion's, the engine terminated),
+   or after LIMIT_MS (FAIL). Each window of the engine is printed when it
+   first shows.
    The engine gets APPDATA, as winlogon gives it to the programs of a session
    (CreateUserEnvironment, base/system/winlogon/environment.c): Mark V copies
    getenv("APPDATA") without checking it (dx8_mark_v.exe at 0x494960,
@@ -23,6 +25,14 @@
 #define TAG "[quake] "
 #define LIMIT_MS 1500000
 #define POLL_MS 500
+
+/* The frames of the timedemo: the message blocks of demo1.dem in the pinned
+   pak0.pak of LibreQuake (a timedemo reads one per frame, CL_GetMessage).
+   At the criterion's 20 fps they take 227 s; DEMO_LIMIT_MS adds the load of
+   the demo's level. */
+#define DEMO_FRAMES 4533u
+#define CRITERION_FPS 20u
+#define DEMO_LIMIT_MS 300000u
 
 static const WCHAR appdata[] = L"C:\\QUAKE\\Application Data";
 
@@ -40,6 +50,8 @@ static unsigned int pending_length;
 static DWORD log_offset;
 static int log_found = -1;
 static char result[256];
+static BOOL demo_playing;
+static DWORD demo_started;
 
 static void finish(const char *verdict)
 {
@@ -91,6 +103,10 @@ static void line_done(void)
     pending[pending_length] = 0;
     if (pending_length && pending[pending_length - 1] == '\r') pending[--pending_length] = 0;
     DbgPrint(TAG "+%lu.%lu s log: %s\n", t / 10, t % 10, pending);
+    if (!demo_playing && prefix_at(pending, "Playing demo from ")) {
+        demo_playing = TRUE;
+        demo_started = GetTickCount();
+    }
     if (!result[0] && is_result(pending)) {
         unsigned int i;
         for (i = 0; i + 1 < sizeof(result) && pending[i]; ++i) result[i] = pending[i];
@@ -260,6 +276,14 @@ DWORD WINAPI GuiStartup(void)
             DbgPrint(TAG "+%lu s blocked by the engine's error: %s\n", elapsed_tenths() / 10, dialog_text);
             TerminateProcess(process.hProcess, 1);
             finish("BLOCKED");
+        }
+        if (demo_playing && GetTickCount() - demo_started > DEMO_LIMIT_MS) {
+            if (pending_length) line_done();
+            DbgPrint(TAG "+%lu s no timedemo %lu s after the demo started (its %u frames take %u s at %u fps)\n",
+                     elapsed_tenths() / 10, (DWORD)(DEMO_LIMIT_MS / 1000), DEMO_FRAMES,
+                     (DEMO_FRAMES + CRITERION_FPS - 1) / CRITERION_FPS, CRITERION_FPS);
+            TerminateProcess(process.hProcess, 1);
+            finish("BELOW");
         }
         if (GetTickCount() - started > LIMIT_MS) {
             if (pending_length) line_done();

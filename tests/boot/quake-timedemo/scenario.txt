@@ -5,19 +5,21 @@
 # (tests/native/quake1.c) starts the engine windowed at 800x600 on the
 # timedemo of demo1, relays its console log, and prints the result of the
 # demo, or what stops the engine before it (its error dialog, or the
-# exception it dies of).
+# exception it dies of), or BELOW when the result has not come 300 s after
+# the demo started: its 4533 frames take 227 s at the criterion's 20 fps.
 #
-# A floor, the first blocker of the Direct3D 8 build: the engine starts,
-# writes its console log, makes its 800x600 window and a Direct3D 8 device on
-# wined3d and llvmpipe (its wrapper prints its GL strings), then stops on a
-# stack overflow. The pinned llvmpipe (Mesa 20.3.5) has no anisotropic
-# filtering, wined3d gives a MaxAnisotropy of 0, and Mark V's callback of
-# gl_texture_anisotropy clamps the cvar between 1 and that 0 by
-# Cvar_SetValue, which calls the callback again: 1, 0, 1... until the stack
-# of the main thread (1 MiB) is gone. When the blocker goes, the floor goes
-# up to the timedemo: expect "[quake] PASS" and the frame rate, then a floor
-# of 20 fps (the criterion), measured with an accelerator (`cargo xtask test
-# --accel whpx`, `kvm` on Linux): under TCG, it is out of reach.
+# A floor, the blocker that follows the anisotropic filtering of llvmpipe
+# (Mesa 21.3.9, ADR-027): the engine starts, makes its 800x600 window and a
+# Direct3D 8 device on wined3d and llvmpipe, and plays demo1, but at about
+# one frame per second (0.5 to 1 s each, measured with an accelerator): the
+# timedemo would take more than an hour. The frames are rendered by llvmpipe
+# in the thread of wined3d, on Mino's single processor, where llvmpipe has no
+# threads of its own. The blocker of Mesa 20.3.5 (no anisotropic filtering:
+# Mark V's callback recursed until its stack overflowed) must not come back.
+# When the frame rate rises, the timedemo ends in time: expect "[quake] PASS"
+# and the frame rate, then a floor of 20 fps (the criterion), measured with
+# an accelerator (`cargo xtask test --accel whpx`, `kvm` on Linux): under
+# TCG, it is out of reach.
 features = test-smss, interactive
 requires = userland, native, icd, game
 initial-command = QUAKE1.EXE
@@ -32,12 +34,13 @@ expect = log: 256.0 megabyte heap
 expect = class DirectX 8 Mark V, "DirectX 8 Mark V"
 expect = client area 800x600
 expect = GL_RENDERER "llvmpipe
-expect = log: GL_VENDOR: NVIDIA GeForce 8800 GTX
-expect = log: ?Warning: anisotropic filtering locked by driver. Current driver setting is 1.000000
+expect = log: GL_VENDOR: NVIDIA GeForce GTX 470
 expect = log: Input initialized
-expect = the engine ended, code c00000fd, without a timedemo
-expect = blocked by the engine's exception: c00000fd
-expect = [quake] BLOCKED
+expect = log: Playing demo from demo1.dem.
+expect = s after the demo started (its 4533 frames take 227 s at 20 fps)
+expect = [quake] BELOW
 expect = [quake] the launcher ends
+forbid = anisotropic filtering locked by driver
+forbid = [quake] BLOCKED
 forbid = [quake] FAIL
 forbid = *** STOP:

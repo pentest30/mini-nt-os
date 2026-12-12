@@ -732,8 +732,18 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   le critère accepte Direct3D 8. Elle crée son device sur wined3d et llvmpipe, puis meurt d'un débordement de pile :
   le llvmpipe de Mesa 20.3.5 n'a pas de filtrage anisotrope, wined3d donne MaxAnisotropy = 0, et le rappel de
   `gl_texture_anisotropy` de Mark V borne la variable entre 1 et 0 sans fin. Un plancher à ce blocage (le moteur
-  qui meurt d'une exception : « [quake] BLOCKED »), dont la suite est au mainteneur (un Mesa plus récent, ou un
-  moteur qui borne ce maximum).
+  qui meurt d'une exception : « [quake] BLOCKED »). Le mainteneur a pris un Mesa plus récent : l'ICD est construit de
+  Mesa 21.3.9 (ADR-027 proposée, qui remplace l'ADR-025), la première série dont llvmpipe filtre de façon
+  anisotrope ; `icd::PATCHES` remet dans ses threads C11 les variables de condition d'XP de Mesa 20.3.5, ne cherche
+  plus `qsort_s` (absent du `msvcrt.dll` d'XP), et l'ICD est son pilote WGL (`libgallium_wgl.dll`). Le tampon de
+  l'ICD nomme ses sources : un ICD d'une autre version attend le prochain `icd-build`, qui résout le chemin de
+  `third_party/mesa-icd` (CMake refaisait LLVM par chaque jonction). `d3d9-triangle` et `d3d9-fps` passent ; leur
+  débit comparé à 20.3.5 n'est pas tranché (le bruit d'un hôte chargé domine). Mark V passe la boucle de
+  l'anisotropie et joue la démo, mais à une image par seconde environ : llvmpipe dessine dans le thread de wined3d,
+  sans threads à lui sur le seul processeur de Mino, et ce thread passe 14 % du processeur en fautes de pages à zéro
+  (400 relevés des registres par le moniteur de QEMU). `quake-timedemo` est un plancher à ce blocage : la sonde dit
+  BELOW 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. La suite
+  (multiprocesseur, fautes de pages, autre jeu) est au mainteneur.
   Les timers d'une milliseconde ([`docs/compat/m8-timers.md`](docs/compat/m8-timers.md), ADR-028 proposée) : le
   `winmm` de Wine n'appelle pas le noyau (son timeBeginPeriod fait seulement lire le compteur de performance à
   timeGetTime), et Sleep(1) durait 10 ms. L'horloge interrompt donc toutes les millisecondes dès le démarrage
@@ -763,7 +773,7 @@ cargo xtask image [--output F] [--initial-command P] # image GPT (ESP + système
 cargo xtask image --apps [--app ID]                  # avec les installeurs du banc du M7 dans C:\APPS, logon, explorer
 cargo xtask syscall-gen                              # régénère abi/src/services.rs (listes de ReactOS épinglé)
 cargo xtask fetch-userland [--archive FICHIER]       # ReactOS épinglé : archive vérifiée, arborescence dans third_party/
-cargo xtask icd-build [--toolchain DIR]              # ICD Mesa pour XP (ADR-025), construit et vérifié dans third_party/
+cargo xtask icd-build [--toolchain DIR]              # ICD Mesa pour XP (ADR-027), construit et vérifié dans third_party/
 cargo xtask fetch-apps [--app ID]                    # installeurs du banc du M7, vérifiés, dans third_party/apps/
 cargo xtask fetch-game                               # jeu de référence du M8 (Mark V, LibreQuake), vérifié, dans third_party/game/
 cargo xtask help
@@ -789,7 +799,7 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - Les scénarios `requires = userland` demandent `cargo xtask fetch-userland` ; `requires = native` demande MinGW
   (`i686-w64-mingw32-gcc`, paquet `gcc-mingw-w64-i686`), clang, `lld-link` et `llvm-dlltool` (paquets `clang`, `lld`,
   `llvm`). Sans eux, ils sont sautés.
-- `requires = icd` (avec `requires = userland`) : l'ICD Mesa (ADR-025) que `cargo xtask icd-build` a construit et
+- `requires = icd` (avec `requires = userland`) : l'ICD Mesa (ADR-027) que `cargo xtask icd-build` a construit et
   vérifié, `WINDOWS\SYSTEM32\MESAICD.DLL`, et ses avis de licence (`WINDOWS\LICENCES`) vont sur un disque système
   `C:` à part, plus grand que le disque RAM (50 Mio : le chargeur en prend 64 au plus) ; sans l'ICD, le scénario est
   sauté (scénario `d3d9-triangle`).
