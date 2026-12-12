@@ -370,8 +370,11 @@ port client d'un client connecté ; le port de communication du serveur. Ce qu'u
 de connexion, avec le contexte du port du serveur (PortContext) ; ce que le serveur envoie, dans la file du port
 client. Les deux extrémités se désignent sans se garder en vie : l'une partie, l'autre est déconnectée. Un thread qui
 attend sa connexion ou une réponse est inscrit par son TID, avec l'identifiant du message, et attend son propre
-événement (`lpc::conversation`). Un client peut partager une section : projetée chez lui à la connexion, chez le
-serveur quand il accepte, chacun apprend où l'autre la voit.
+événement (`lpc::conversation`). Réveillé, il reprend sa réponse ou sa connexion et laisse une attente finie
+(`Waiting::Done`) : une seconde réponse au même message, ou une réponse au message d'une connexion, est refusée
+(`STATUS_REPLY_MESSAGE_MISMATCH`). Le serveur cherche le thread, puis prend le verrou de son état : il a pu le trouver
+juste avant que le client reprenne sa réponse, et c'est cet état final qui le refuse alors. Un client peut partager
+une section : projetée chez lui à la connexion, chez le serveur quand il accepte, chacun apprend où l'autre la voit.
 
 | Service | Ce qu'il fait | Demandé par |
 |---|---|---|
@@ -397,6 +400,12 @@ Tests : hôte (`lpc` : routage, acceptation et refus, réponses, longueurs ; `ha
 partagée vue des deux côtés, données de connexion récrites et tronquées, contexte, requête et réponse, datagramme,
 refus ; NtOpenProcess, NtOpenThread, `SystemFlagsInformation`, le port des erreurs graves sans privilège) ; vérifiés
 par mutation.
+
+Une course, vue une fois le 2026-12-11 (`session-shutdown` sur Intel, un hôte chargé : STOP 0x1E dans
+`lpc_connection_self_test`, « replied once ») : le client réveillé remettait son état à celui d'une requête sans
+réponse (`Waiting::Reply(None)`), et une seconde NtReplyPort qui l'avait trouvé avant réussissait. Le client laisse
+maintenant `Waiting::Done` ; deux tests hôte rejouent l'entrelacement pas à pas (la recherche du thread, le client qui
+reprend sa réponse ou sa connexion, puis la réponse, refusée), vérifiés par mutation.
 
 `csrss` se connecte à `smss` (`SmConnectToSm`) : `smss` ouvre son processus, accepte et complète la connexion, puis se
 connecte au port SB de `csrss`, qui l'accepte ; `smss` signale l'événement de `csrss`. `csrss` donne son port des
