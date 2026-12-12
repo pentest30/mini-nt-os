@@ -166,12 +166,28 @@ fn qemu_binary(opts: &Options) -> Result<PathBuf> {
         .ok_or_else(|| "qemu-system-x86_64 not found: install QEMU, or pass --qemu".into())
 }
 
+/// The most processors Mino starts (ADR-029): the affinity of an i386
+/// process holds 32 bits.
+pub const MAX_PROCESSORS: u32 = 32;
+
+/// A number of processors for QEMU's `-smp` (`smp =` of a scenario,
+/// `--smp`): 1 to [`MAX_PROCESSORS`].
+pub fn parse_smp(value: &str) -> Result<u32> {
+    value
+        .parse()
+        .ok()
+        .filter(|n| (1..=MAX_PROCESSORS).contains(n))
+        .ok_or_else(|| format!("smp `{value}` is not a number of processors from 1 to {MAX_PROCESSORS}"))
+}
+
 /// A virtual machine booting the ESP.
 pub struct Machine {
     pub firmware: Firmware,
     pub esp: PathBuf,
     pub cpu: Cpu,
     pub memory_mb: u32,
+    /// Processors of the guest (`-smp`), from 1.
+    pub processors: u32,
     /// Host directory exposed as a FAT disk on the secondary IDE channel.
     pub data_dir: Option<PathBuf>,
     /// The image of the system disk `C:`, master of the secondary IDE
@@ -190,6 +206,9 @@ impl Machine {
         }
         if let Some(accel) = &opts.accel {
             cmd.args(["-accel", accel]);
+        }
+        if self.processors > 1 {
+            cmd.args(["-smp", &self.processors.to_string()]);
         }
         match &self.firmware {
             Firmware::Bios(image) => {
@@ -544,12 +563,17 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 
 #[cfg(test)]
 mod tests {
-    use super::{accelerator, outside_end, Cpu, Firmware, Machine, Options};
+    use super::{accelerator, outside_end, parse_smp, Cpu, Firmware, Machine, Options};
     use std::path::PathBuf;
 
     /// QEMU's arguments for a machine booting the `esp` directory, with
     /// `accel`.
     fn arguments(accel: Option<&str>) -> Vec<String> {
+        arguments_with(accel, 1)
+    }
+
+    /// The same, with `processors` processors.
+    fn arguments_with(accel: Option<&str>, processors: u32) -> Vec<String> {
         // Any existing file stands for QEMU: the command is not run.
         let qemu = std::env::current_exe().expect("the test's executable");
         let options =
@@ -559,12 +583,24 @@ mod tests {
             esp: PathBuf::from("esp"),
             cpu: Cpu::Default,
             memory_mb: 256,
+            processors,
             data_dir: None,
             system_disk: None,
             boot_disk: None,
         };
         let command = machine.command(&options).expect("a command");
         command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn several_processors_go_to_qemu_and_one_is_its_default() {
+        let four = arguments_with(None, 4);
+        assert!(four.windows(2).any(|pair| pair == ["-smp", "4"]), "{four:?}");
+        let one = arguments_with(None, 1);
+        assert!(!one.iter().any(|arg| arg == "-smp"), "QEMU's default is one: {one:?}");
+        assert_eq!(parse_smp("1"), Ok(1));
+        assert_eq!(parse_smp("32"), Ok(32));
+        assert!(parse_smp("0").is_err() && parse_smp("33").is_err() && parse_smp("").is_err());
     }
 
     #[test]

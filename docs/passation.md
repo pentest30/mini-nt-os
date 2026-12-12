@@ -1,5 +1,63 @@
 # Notes de passation
 
+- **Les fautes de pages à zéro du thread de wined3d, diagnostiquées** (`claude/m8-wined3d-faults`, M8, des docs
+  seules, au-dessus de la PR 238 ;
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).
+  - **Avant** : le thread de wined3d passait 14 % du processeur en fautes de pages à zéro (relevés à l'anisotropie
+    1), et on ne savait pas qui allouait et rendait cette mémoire.
+  - **Trouvé** (2026-12-12, WHPX ; une trace du noyau temporaire, jamais commitée).
+    - Le tas de `ntdll` (ReactOS 0.4.16) décommite tout bloc libre d'une page ou plus : RtlFreeHeap décommite si le
+      bloc atteint `DeCommitFreeBlockThreshold` **ou** si le total libre atteint `DeCommitTotalFreeThreshold`, et
+      RtlCreateHeap ramène le premier seuil à une page. llvmpipe rend et reprend les blocs de données de ses scènes
+      (64 Kio) et les sommets transformés de chaque dessin. D'où environ 15 000 fautes à zéro par seconde, 1,2 Go
+      commités et autant décommités en 20 s, la même plage recommitée 849 fois.
+    - Ce que coûte Mm : une faute 3,2 à 4,7 µs (dont 1,4 µs à parcourir les suites du nœud de la VAD), un commit
+      11 µs, un décommit 21 µs ; environ 7,5 % du temps, à l'anisotropie 2.
+    - `try_map_page` vide toute la TLB à chaque projection. Sans ce vidage pour une page non présente (un essai
+      temporaire), le temps d'une image ne change pas de façon mesurable : 0,98 dans deux runs où les deux noyaux
+      alternent toutes les 10 s d'un même démarrage (pour le premier, de 0,76 à 1,28 à 95 %).
+    - Avec l'horloge d'une milliseconde (la PR 239), Quake fait de 0,5 à 2,4 images par seconde selon la charge de
+      l'hôte (six runs) : la mesure d'une image par seconde tient.
+  - **Vérifié** : des docs seules ; `cargo xtask lint` et `cargo test --release --workspace` sur la fusion de `main`
+    dans la PR 238, au-dessous.
+  - **À trancher par le mainteneur** : les pistes de la section (Mm : l'état d'une page sans parcourir les suites,
+    un décommit moins cher ; l'ICD : garder les blocs de scène de llvmpipe, un contournement à documenter). Le gain
+    est borné par les 7,5 %.
+  - **Pas encore** : pourquoi la même plage tourne 40 fois par seconde, bien plus vite que les images (les sommets
+    de chaque dessin, ou des scènes vidées en cours d'image).
+- **Le son : l'ADR-030, acceptée** (`claude/adr-030-son`, M8 ;
+  [`compat/m8-son.md`](compat/m8-son.md)).
+  - **Avant.** La feuille de route demandait une ADR sur l'interface de `winmm` et `dsound` (*kernel streaming* ou
+    interface simplifiée). Aucun pilote de son ne se charge : la ruche SOFTWARE épinglée n'a pas de valeur `wave`
+    dans `Drivers32`.
+  - **Ce qui change** (docs seulement).
+    - [`compat/m8-son.md`](compat/m8-son.md) : ce que l'espace utilisateur épinglé demande, lu dans les sources de
+      ReactOS 0.4.16 comme spécification. `wdmaud.drv` est compilé avec `USE_MMIXER_LIB` : `mmixer`, en mode
+      utilisateur, trouve les filtres KS par `setupapi` (registre et service PlugPlay), les interroge par une
+      douzaine de propriétés, crée un pin par KsCreatePin et écrit par IOCTL_KS_WRITE_STREAM asynchrone. Le `dsound`
+      de Wine mélange lui-même et joue par `waveOut`. `sndblst.dll` (NT4) n'a ni pause, ni position, ni mixer.
+      QEMU 11.1 : `intel-hda`, `hda-output`, `-audiodev wav`.
+    - ADR-030 : préparée avec trois options (un sous-ensemble de KS servi à `mmixer`, l'interface de NT4 servie à
+      `sndblst.dll`, un pilote de `winmm` propre à Mino). Le mainteneur a pris la première le 2026-12-12 (« A,
+      kernel streaming ») ; le pilote propre à Mino reste le repli si le service PlugPlay coûte trop.
+  - **Suite** : le premier pas (une interface `KSCATEGORY_AUDIO` enregistrée par le noyau, rendue par
+    SetupDiGetClassDevs, et waveOutGetNumDevs à 1), puis le pilote `drivers/audio/hda`, une option de scénario qui
+    donne à QEMU le périphérique et un fichier WAV, et les scénarios `waveOut` et DirectSound vérifiés dans ce WAV.
+  - **Pas encore** : rien n'a tourné sous Mino. Que PlugPlay (`umpnpmgr` sous `svchost -k DcomLaunch`) réponde
+    n'est pas vérifié ; que le *wave mapper* convertisse un format qu'un pin refuse non plus.
+- **Le SMP avancé au M8 : l'ADR-029** (`claude/m8-smp-adr`, M8, Ke, Mm, HAL ; ADR-029 proposée, qui remplace
+  l'ADR-015).
+  - **Avant.** Mino n'a qu'un processeur actif ; llvmpipe n'a alors pas de threads de rastérisation, et Quake fait
+    1 à 1,85 image par seconde (l'entrée du dessous). Le 2026-12-12, le mainteneur a avancé le SMP du M10 au M8.
+  - **Ce qui change** : la conception seule, dans l'ADR-029 (les processeurs de la MADT, INIT-SIPI-SIPI, une GDT,
+    un TSS et un thread idle par CPU, files prêtes communes sous le verrou dispatcher global, un thread marqué occupé
+    tant que sa commutation n'a pas sauvé son contexte, IPI, TLB shootdown, l'horloge de chaque CPU, le nombre de
+    processeurs annoncé) ;
+    la feuille de route (le SMP au M8, les verrous par objet restent au M10), `02-architecture.md`.
+  - **La suite**, une PR par étape : `smp = N` dans `xtask` ; le démarrage des AP (`smp-boot`) ; les IPI et le TLB
+    shootdown (`tlb-shootdown`), avant que deux CPU exécutent les threads d'un même processus ; l'ordonnanceur sur N
+    CPU (`smp-threads`) ; puis `quake-timedemo` et `d3d9-fps` mesurés à 4 CPU avec WHPX.
+
 - **Quake sous Mesa 21.3.9 : une image par seconde, le blocage suivant** (`claude/m8-quake-2139`, M8, au-dessus de
   la PR 238 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#quake-sous-mesa-2139--une-image-par-seconde-le-blocage-suivant)).
@@ -21,12 +79,14 @@
     - `quake-timedemo` passe avec WHPX, sur secteur, seul sur l'hôte, en 407 s (la démo à +71 s, BELOW à +371 s).
       Pas essayé sous TCG, pas plus que son plancher d'avant.
     - `cargo xtask lint` ; `cargo test --release --workspace`.
-  - **À trancher par le mainteneur** : le critère demande 20 images par seconde, llvmpipe en fait une sur un seul
-    processeur. Les suites possibles, aucune choisie : le multiprocesseur (M10) avant le second critère ; les fautes
-    de pages à zéro et les commutations (un quart d'images en plus au mieux) ; un autre jeu ou d'autres réglages.
+  - **Tranché par le mainteneur le 2026-12-12** : le critère demande 20 images par seconde, llvmpipe en fait une
+    sur un seul processeur. Des suites possibles (le multiprocesseur avant le second critère ; les fautes de pages à
+    zéro et les commutations, un quart d'images en plus au mieux ; un autre jeu ou d'autres réglages), il a pris le
+    multiprocesseur, avancé du M10 au M8 (ADR-029, l'entrée du dessus).
   - **Pas encore.**
     - Le `timedemo` entier n'est pas mesuré (75 minutes à ce débit).
-    - Qui fait les fautes de pages à zéro du thread de wined3d (14 % du processeur) : à diagnostiquer à part.
+    - Qui fait les fautes de pages à zéro du thread de wined3d (14 % du processeur) : diagnostiqué depuis (l'entrée
+      du dessus).
     - Le relevé des threads (`nmi`) ne vient pas avec WHPX : pas diagnostiqué.
 - **Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope** (`claude/m8-mesa-21.3`, M8, ADR-027 proposée ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#mesa-2139--le-filtrage-anisotrope-de-llvmpipe-adr-027)).

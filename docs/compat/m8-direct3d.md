@@ -600,6 +600,9 @@ Un run de chaque, sans répétition. Le filtrage anisotrope de llvmpipe prendrai
 image ; sans lui, le critère reste dix fois plus loin. Le temps d'une image est presque tout dans son dessin
 (`host_speeds`, en médiane : 572 ms de « gfx », 5 ms de serveur).
 
+Avec l'horloge d'une milliseconde (la PR 239, ADR-028), six runs à l'anisotropie 2, le 2026-12-12, font de 0,5 à 2,4
+images par seconde au début de la démo, selon la charge de l'hôte : l'ordre de grandeur tient.
+
 **Où va le processeur.** 400 relevés des registres du processeur virtuel par le moniteur de QEMU (`info registers`,
 environ toutes les 50 ms, pendant 23 s de la démo, l'anisotropie à 1 ; un outil temporaire, jamais commité).
 Chaque relevé est attribué par son adresse : les symboles du noyau, la base de chaque DLL, et les symboles du
@@ -629,9 +632,8 @@ Deux faits du noyau, à diagnostiquer à part :
 
 - **Les fautes de pages à zéro.** Le thread de wined3d passe 14 % du processeur à faire des pages neuves. Dans
   `hang.txt` d'un run de 30 minutes, CR2 montait de 37 Mio en 0,4 s : des pages touchées pour la première fois, sans
-  cesse. Qui alloue et rend cette mémoire à chaque image n'est pas trouvé. Deux pistes, pas vérifiées : des blocs du
-  tas rendus puis repris (décommit et commit), ou le tampon de sommets que wined3d remplace quand le
-  `DrawPrimitiveUP` de `d3d8` le reprend du début (`WINED3D_MAP_DISCARD`, une fois plein).
+  cesse. C'est le tas de `ntdll`, qui décommite les blocs que llvmpipe rend, puis les recommite : le diagnostic est
+  plus bas ([les fautes de pages à zéro du thread de wined3d](#les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).
 - **Les attentes de wined3d.** Chaque Map passe par le thread de wined3d et l'attend (`wined3d_cs_map`), et le
   `DrawPrimitiveUP` de `d3d8`, par lequel le wrapper de Mark V dessine, en fait un à chaque appel. Dans ReactOS,
   ces attentes appellent Sleep(0) (`wined3d_pause`), et le thread de wined3d attend son événement dès que sa file
@@ -647,10 +649,75 @@ images par seconde.
 seul processeur, avec les réglages du jeu. Les suites possibles, aucune choisie :
 
 1. Le multiprocesseur (M10) avant le second critère : llvmpipe rastérise dans un thread par processeur. Son gain
-   n'est pas mesuré sous Mino.
+   n'est pas mesuré sous Mino. **Choisi le 2026-12-12** : le mainteneur a avancé le SMP au M8 (ADR-029).
 2. Les fautes de pages à zéro (14 %) et les commutations (7 %) : un gain borné, un quart d'images en plus au
    mieux.
 3. Un autre jeu, ou d'autres réglages : ce que le critère mesure change.
+
+### Les fautes de pages à zéro du thread de wined3d
+
+Diagnostiquées le 2026-12-12, avec WHPX, sur secteur, un autre QEMU sur l'hôte, l'anisotropie à 2 (le `default.cfg`),
+avant l'horloge d'une milliseconde. Une trace temporaire du noyau, jamais commitée, comptait chaque faute à zéro du
+mode utilisateur (adresse, EIP, thread, coût au TSC) et chaque NtAllocateVirtualMemory et NtFreeVirtualMemory
+(adresse, taille, appelant, pile utilisateur), en un relevé toutes les 20 s de la démo. Les adresses sont attribuées
+par la base de chaque DLL, les exports de `ntdll` et les symboles de l'ICD.
+
+**Qui.** Toutes ces fautes sont dans le thread de wined3d : environ 15 000 par seconde (190 000 à 307 000 par
+relevé). Ce ne sont pas des pages qu'un programme découvre, mais la même mémoire rendue puis reprise, sans cesse. En
+20 s, le tas de `ntdll` commite 1,2 Go (17 166 appels) et en décommite autant (17 992 appels, depuis RtlFreeHeap) ; la
+même plage de 88 Kio, en `0x1AB78000`, est recommitée 849 fois. Les 51 MEM_RELEASE de blocs de 2 Mio (les tampons
+d'envoi de llvmpipe, `u_upload_alloc`, assez grands pour que le tas les alloue à part) pèsent peu.
+
+**Pourquoi.** Deux comportements se rencontrent.
+
+- Le tas de ReactOS 0.4.16 décommite tout bloc libre d'au moins une page. RtlFreeHeap (`sdk/lib/rtl/heap.c`)
+  décommite le bloc libéré, fusionné avec ses voisins, si sa taille atteint `DeCommitFreeBlockThreshold` **ou** si la
+  mémoire libre du tas atteint `DeCommitTotalFreeThreshold`. RtlCreateHeap ramène `DeCommitFreeBlockThreshold` à une
+  page, quoi que donne le PEB (« Ignoring DeCommitFreeBlockThreshold »). Le malloc suivant recommite, et chaque page
+  recommitée fait une faute à zéro à sa première écriture.
+- llvmpipe rend et reprend sa mémoire : `lp_scene_end_rasterization` rend tous les blocs de données de la scène
+  (64 Kio, `DATA_BLOCK_SIZE`) sauf le premier, et le module `draw` alloue puis rend les sommets transformés de chaque
+  dessin (`llvm_pipeline_generic`, `draw_pt_fetch_shade_pipeline_llvm.c`). Le `main` de Mesa rend encore les blocs
+  de la scène de la même façon.
+
+Les fautes viennent de là où llvmpipe écrit dans ces pages : le `memmove` de `ntdll` appelé par
+`try_update_scene_state` (la moitié), le code compilé à la volée (les sommets transformés, la rastérisation),
+l'en-tête des blocs du tas, `lp_scene_new_cmd_block`, `do_triangle_ccw`. La même plage tourne 40 fois par seconde, à
+une ou deux images par seconde : la mémoire est rendue bien plus souvent qu'une fois par image. Si ce sont les sommets
+de chaque dessin ou des scènes vidées en cours d'image n'est pas cherché.
+
+**Ce que coûte Mm.** Le temps du noyau, au TSC, dans un relevé de 20 s typique :
+
+| Opération | Nombre | Temps | Chacune |
+|---|---|---|---|
+| Faute à zéro | ~280 000 | ~1,0 s | 3,2 à 4,7 µs |
+| Commit (NtAllocateVirtualMemory) | ~16 000 | ~0,18 s | 11 µs |
+| Décommit (NtFreeVirtualMemory) | ~16 500 | ~0,35 s | 21 µs, dont la moitié à rendre ses pages |
+
+Environ 7,5 % du temps. Les relevés du processeur (14 %) étaient pris à l'anisotropie 1, où une image dure moitié
+moins. Aucune faute n'est préemptée : la VAD est sous un `KSpinLock`. Dans une faute : 1,4 µs à trouver l'état de la
+page (`VadNode::run_at` parcourt les suites de son nœud, plus de mille dans le segment du tas), 0,8 µs à la projeter,
+0,3 µs à prendre une page, 0,14 µs à la mettre à zéro, et 0,7 µs autour, hors du verrou (`AddressSpace::current`).
+L'entrée et la sortie de la trappe ne sont pas mesurées.
+
+**La TLB.** `MmPageTables::try_map_page` (`mm::paging`) finit chaque projection par `tlb::flush_all()`. Chaque faute à
+zéro vide donc toute la TLB, 15 000 fois par seconde, et le thread recharge ensuite les traductions de son code et de
+ses données : un coût que les chiffres du dessus ne montrent pas. Une entrée qui passe de non présente à présente n'a
+pas à être invalidée sur x86. Sans ce vidage pour une page qui n'était pas présente (un essai temporaire : `invlpg` si
+elle l'était), le temps d'une image ne change pas de façon mesurable. Dans deux runs où les deux noyaux alternent
+toutes les 10 s d'un même démarrage, une image prend 0,98 fois son temps d'avant (323 et 79 images ; pour le premier,
+de 0,76 à 1,28 à 95 %, la scène changeant d'une tranche à l'autre). Un premier essai, un run de chaque noyau à la
+suite, donnait 1,41 et 2,38 images par seconde : le bruit de l'hôte, que l'alternance écarte. Le vidage n'est pas un
+coût dominant ; un gain de quelques pour cent n'est pas exclu.
+
+**Les pistes**, au mainteneur, aucune faite :
+
+1. Mm : trouver l'état d'une page sans parcourir les suites du nœud (1,4 µs d'une faute de 3,2), un décommit moins
+   cher (21 µs), pas de vidage de la TLB pour une page qui n'était pas présente. Le gain est borné par les 7,5 %.
+2. Le tas : c'est celui de ReactOS épinglé, on ne le change pas.
+3. L'ICD : garder d'une scène à l'autre les blocs de données de llvmpipe (un correctif de plus dans `icd::PATCHES`)
+   ôterait une part des fautes, pas celles des sommets de chaque dessin. Ce serait un contournement d'un comportement
+   du tas, à documenter comme tel.
 
 ## Vu en chemin
 

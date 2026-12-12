@@ -742,8 +742,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   l'anisotropie et joue la démo, mais à une image par seconde environ : llvmpipe dessine dans le thread de wined3d,
   sans threads à lui sur le seul processeur de Mino, et ce thread passe 14 % du processeur en fautes de pages à zéro
   (400 relevés des registres par le moniteur de QEMU). `quake-timedemo` est un plancher à ce blocage : la sonde dit
-  BELOW 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. La suite
-  (multiprocesseur, fautes de pages, autre jeu) est au mainteneur.
+  BELOW 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. Le
+  mainteneur a avancé le multiprocesseur du M10 au M8 le 2026-12-12 (ADR-029 proposée, qui remplace l'ADR-015 :
+  les processeurs de la MADT, files prêtes communes sous le verrou dispatcher global, IPI, TLB shootdown).
   Les timers d'une milliseconde ([`docs/compat/m8-timers.md`](docs/compat/m8-timers.md), ADR-028 proposée) : le
   `winmm` de Wine n'appelle pas le noyau (son timeBeginPeriod fait seulement lire le compteur de performance à
   timeGetTime), et Sleep(1) durait 10 ms. L'horloge interrompt donc toutes les millisecondes dès le démarrage
@@ -753,6 +754,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   NtSetTimerResolution ne change plus la période. Scénario `timer-resolution` (`tests/native/timeres1.c` : Sleep(1)
   et une attente d'une milliseconde en 1,8 ms en moyenne sous TCG, une minuterie multimédia d'une milliseconde) ;
   `smoke` vérifie que le quantum reste de 20 ms (`quantum_self_test`).
+  Le son ([`docs/compat/m8-son.md`](docs/compat/m8-son.md), ADR-030 acceptée) : le `wdmaud.drv` épinglé parle
+  directement aux filtres de *kernel streaming* par sa bibliothèque `mmixer` (ni `wdmaud.sys`, ni `sysaudio`, ni
+  `kmixer`), et le `dsound` de Wine joue par `waveOut`. Le noyau sert à `mmixer` un sous-ensemble de KS ; le premier
+  pas vérifie que le service PlugPlay répond à `setupapi`.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
@@ -766,7 +771,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
 cargo xtask lint                                     # cargo fmt --check, clippy -D warnings (hôte et bare-metal)
 cargo xtask test                                     # tests hôte, puis scénarios de démarrage QEMU (tests/boot/)
 cargo xtask test --boot --scenario smoke --cpu intel # un scénario, un CPU
-cargo xtask run [--cpu intel] [--gdb] [--headless]   # démarre dans QEMU, port série sur stdio
+cargo xtask test --boot --scenario smoke --smp 4     # avec 4 processeurs (QEMU -smp, ADR-029)
+cargo xtask run [--cpu intel] [--smp N] [--gdb] [--headless] # démarre dans QEMU, port série sur stdio
 cargo xtask test --boot --scenario d3d9-fps --accel whpx  # avec un accélérateur de QEMU (whpx, kvm ; QEMU_ACCEL)
 cargo xtask build [--features trace-syscalls]        # mino-loader et ntoskrnl
 cargo xtask image [--output F] [--initial-command P] # image GPT (ESP + système) à démarrer, VirtualBox compris
@@ -823,6 +829,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   fin du journal série. C'est l'outil pour un système figé.
 - `initial-command = PROGRAMME.EXE` : ce programme Win32 de `tests/native/` prend la place de `winlogon.exe` sur le
   disque, et `smss` le lance comme commande initiale (avec `requires = userland, native`).
+- `smp = N` : N processeurs (`-smp` de QEMU, 1 à 32, ADR-029) ; sans elle, ceux de `cargo xtask test --smp N`,
+  sinon un. La clé `cpus` nomme les modèles de CPU (`default`, `intel`), pas un nombre.
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
   charge le chargeur au-dessus de 4 Gio.
 - `session = PROGRAMME.EXE` : le vrai `winlogon` installe le système (`minoinit`, premier démarrage), ouvre la
