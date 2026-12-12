@@ -29,16 +29,33 @@ static mut HAL_SYSENTER_USER_SS: u64 = 0;
 /// Any level; interrupts disabled during HAL initialisation.
 #[cfg(target_os = "none")]
 pub unsafe fn init() {
-    let cs = gdt::kernel_code_selector() as u64;
-    let sp = gdt::kernel_stack_top();
-    let ep = hal_sysenter_entry as *const () as usize as u64;
     unsafe {
         HAL_SYSENTER_USER_CS = (gdt::user_code32_selector() | 3) as u64;
         HAL_SYSENTER_USER_SS = (gdt::user_data32_selector() | 3) as u64;
     }
+    // SAFETY: the caller's contract, on the boot processor.
+    unsafe { init_processor(gdt::kernel_stack_top()) };
+}
+
+/// Programs the SYSENTER MSRs of the processor that runs, which are its own:
+/// kernel CS, the entry stack `stack_top`, and `hal_sysenter_entry`.
+///
+/// # Safety
+/// The GDT of this processor is loaded ([`gdt::init_processor`]) and
+/// [`init`] has run on the boot processor; `stack_top` is the 16-byte
+/// aligned top of a mapped kernel stack that stays valid while installed.
+///
+/// # IRQL
+/// Any level; interrupts disabled during the processor's startup.
+#[cfg(target_os = "none")]
+pub unsafe fn init_processor(stack_top: u64) {
+    let cs = gdt::kernel_code_selector() as u64;
+    let ep = hal_sysenter_entry as *const () as usize as u64;
+    // SAFETY: the SYSENTER MSRs exist on every x86-64 processor; they only
+    // say where the next SYSENTER lands (caller's contract).
     unsafe {
         msr::wrmsr(IA32_SYSENTER_CS, cs);
-        msr::wrmsr(IA32_SYSENTER_ESP, sp);
+        msr::wrmsr(IA32_SYSENTER_ESP, stack_top);
         msr::wrmsr(IA32_SYSENTER_EIP, ep);
     }
 }
@@ -49,6 +66,13 @@ pub unsafe fn init() {
 /// None: does nothing.
 #[cfg(not(target_os = "none"))]
 pub unsafe fn init() {}
+
+/// Host build (tests, `cargo check`): no SYSENTER to set up.
+///
+/// # Safety
+/// None: does nothing.
+#[cfg(not(target_os = "none"))]
+pub unsafe fn init_processor(_stack_top: u64) {}
 
 /// Point SYSENTER_ESP at `top`: the kernel stack SYSENTER switches to.
 ///

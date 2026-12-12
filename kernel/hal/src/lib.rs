@@ -30,6 +30,7 @@ pub mod ps2;
 pub mod ring3;
 pub mod rtc;
 pub mod serial;
+pub mod smp;
 pub mod splash;
 pub mod symbols;
 pub mod sync;
@@ -75,6 +76,7 @@ pub unsafe fn init() {
             log::warn!("HAL: the real-time clock gives no valid date: the system time starts in 1601");
         }
         timer::init(); // APIC timer calibration + periodic tick (needs IDT)
+        pcr::set_current_apic_id(timer::local_apic_id());
         ps2::init(); // flush PS/2 output buffer left by UEFI firmware
     }
     log::info!("HAL initialised");

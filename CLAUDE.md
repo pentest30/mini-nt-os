@@ -758,6 +758,14 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   directement aux filtres de *kernel streaming* par sa bibliothèque `mmixer` (ni `wdmaud.sys`, ni `sysaudio`, ni
   `kmixer`), et le `dsound` de Wine joue par `waveOut`. Le noyau sert à `mmixer` un sous-ensemble de KS ; le premier
   pas vérifie que le service PlugPlay répond à `setupapi`.
+  Le multiprocesseur, avancé du M10 au M8 ([`docs/compat/m8-smp.md`](docs/compat/m8-smp.md), ADR-029 proposée) :
+  les AP démarrent. Au bout de la phase 1, `ntoskrnl::smp::start` démarre ceux de la MADT (`hal::acpi::processors`)
+  par INIT-SIPI-SIPI, un à la fois, sur un trampoline qui passe du mode réel au mode long d'un coup (`hal::smp`,
+  dans quatre pages sous 1 Mio que Mm réserve : `mm::trampoline_pages`, `PageUsage::Trampoline`). Chaque processeur
+  a son KPCR (`hal::pcr`, un tableau statique), sa GDT et son TSS (`hal::gdt::init_processor`), ses MSR de SYSENTER
+  et son APIC à 1 ms (`hal::timer::init_processor` : LINT0 masqué, les ExtINT du 8259 ne vont qu'au BSP) ; seule
+  l'horloge du BSP fait avancer le temps. Les AP restent inactifs, leur horloge comptée : scénario `smp-boot`
+  (`smp = 4`).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

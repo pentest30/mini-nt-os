@@ -34,6 +34,11 @@
 //! `kernel32!GetTickCount` and `winmm!timeGetTime` (before a
 //! `timeBeginPeriod`, after which Wine's winmm reads the performance counter).
 //!
+//! Every processor's APIC timer interrupts at the clock interval
+//! ([`init_processor`] for the others, ADR-029). Only the boot processor's
+//! interrupt advances the interrupt time and runs Ke's clock work; the
+//! others count their interrupts (`pcr`).
+//!
 //! Real machines differ from QEMU in two ways handled here. Recent chipsets
 //! may clock-gate the PIT, which then never counts: the rates then come from
 //! the core crystal clock that CPUID leaf 0x15 gives ([`crystal_rates`]).
@@ -84,6 +89,8 @@ pub(crate) fn apic_reg(offset: u64) -> u64 {
 const IA32_APIC_BASE: u32 = 0x1B;
 /// IA32_APIC_BASE bit 10 (EXTD): the local APIC is in x2APIC mode.
 const APIC_BASE_X2APIC: u64 = 1 << 10;
+/// IA32_APIC_BASE bit 11 (EN): the local APIC is enabled.
+const APIC_BASE_ENABLE: u64 = 1 << 11;
 
 /// Whether the firmware left the local APIC in x2APIC mode: its registers are
 /// then MSRs. Set once by [`init`], before the first access.
@@ -95,7 +102,18 @@ const fn x2apic_msr(offset: u64) -> u32 {
     0x800 + (offset >> 4) as u32
 }
 
+const APIC_ID: u64 = 0x020; // Local APIC ID
 pub(crate) const APIC_EOI: u64 = 0x0B0; // End Of Interrupt
+#[cfg_attr(
+    all(not(target_os = "none"), not(test)),
+    expect(dead_code, reason = "the IPIs are sent on the target alone; the host tests its MSR")
+)]
+const APIC_ICR_LOW: u64 = 0x300; // Interrupt Command Register, bits 0-31
+#[cfg(target_os = "none")]
+const APIC_ICR_HIGH: u64 = 0x310; // Interrupt Command Register, bits 32-63 (xAPIC)
+/// ICR bit 12 (xAPIC): the last IPI is still being sent.
+#[cfg(target_os = "none")]
+const ICR_SEND_PENDING: u32 = 1 << 12;
 const APIC_SVR: u64 = 0x0F0; // Spurious Interrupt Vector Register
 const APIC_LVT_LINT0: u64 = 0x350; // LINT0 Local Vector Table entry
 const APIC_LVT_LINT1: u64 = 0x360; // LINT1 Local Vector Table entry
@@ -374,7 +392,113 @@ pub unsafe fn init() {
     log::info!("HAL timer: interrupts enabled — APIC timer running");
 }
 
-/// Called by the timer ISR on every APIC interrupt. Async-signal-safe.
+/// Sets up the local APIC of a processor other than the boot one, which
+/// runs this (ADR-029): the x2APIC mode if the boot processor's APIC is in
+/// it, the APIC enabled, LINT0 masked (the 8259's ExtINT interrupts go to the
+/// boot processor alone: QEMU would hand them to every APIC that accepts
+/// them), LINT1 for NMIs, and its timer at the clock interval, from the boot
+/// processor's calibration. Leaves interrupts disabled.
+///
+/// # Safety
+/// After [`init`] on the boot processor, on the processor being started,
+/// with interrupts disabled; its IDT is loaded.
+///
+/// # IRQL
+/// HIGH_LEVEL (the processor's startup).
+pub unsafe fn init_processor() {
+    // SAFETY: IA32_APIC_BASE exists on every x86-64 CPU; going from xAPIC to
+    // x2APIC mode with the APIC enabled is the architectural way (Intel SDM
+    // vol. 3A, 11.12.5), and the boot processor proved the mode supported.
+    unsafe {
+        let base = crate::msr::rdmsr(IA32_APIC_BASE);
+        if X2APIC.load(Ordering::Relaxed) && base & APIC_BASE_X2APIC == 0 {
+            crate::msr::wrmsr(IA32_APIC_BASE, base | APIC_BASE_ENABLE | APIC_BASE_X2APIC);
+        }
+    }
+    let ticks_per_ms = APIC_TICKS_PER_MS.load(Ordering::Relaxed);
+    let interval_ms = (CLOCK_INTERVAL_100NS.load(Ordering::Relaxed) / 10_000).max(1);
+    // SAFETY: the APIC registers are reachable in the mode chosen above
+    // (MMIO through the HHDM, set before any processor starts).
+    unsafe {
+        let svr = apic_read(APIC_SVR);
+        apic_write(APIC_SVR, svr | 0x100 | 0xFF);
+        apic_write(APIC_LVT_LINT0, LVT_MASKED);
+        apic_write(APIC_LVT_LINT1, LVT_NMI);
+        apic_write(APIC_TIMER_DIVIDE, 0x3);
+        apic_write(APIC_TIMER_INIT, 0);
+        apic_write(APIC_TIMER_LVT, LVT_TIMER_PERIODIC | TIMER_VECTOR);
+        apic_write(APIC_TIMER_INIT, (ticks_per_ms * interval_ms) as u32);
+    }
+}
+
+/// The identifier of the local APIC of the processor that runs this: the
+/// destination of its IPIs.
+///
+/// # IRQL
+/// Any level, once [`init`] has run.
+pub fn local_apic_id() -> u32 {
+    // SAFETY: the ID register is readable in both modes.
+    let id = unsafe { apic_read(APIC_ID) };
+    if X2APIC.load(Ordering::Relaxed) {
+        id
+    } else {
+        id >> 24
+    }
+}
+
+/// Sends an interprocessor interrupt: `command` is the low half of the ICR
+/// (vector, delivery mode, level, trigger), to the APIC `apic_id`. Returns
+/// once the APIC has sent it.
+///
+/// # Safety
+/// The command is one the destination expects (an INIT or a startup IPI of
+/// `hal::smp`, a vector with its handler).
+///
+/// # IRQL
+/// Any level; interrupts disabled around the two writes of the xAPIC.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn send_ipi(apic_id: u32, command: u32) {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        if X2APIC.load(Ordering::Relaxed) {
+            // SAFETY: x2APIC mode: the ICR is one 64-bit MSR, the
+            // destination in its high half.
+            unsafe { crate::msr::wrmsr(x2apic_msr(APIC_ICR_LOW), u64::from(apic_id) << 32 | u64::from(command)) };
+            return;
+        }
+        // SAFETY: xAPIC mode: the high half first, the write of the low half
+        // sends; then wait for the APIC to have sent it.
+        unsafe {
+            apic_write(APIC_ICR_HIGH, apic_id << 24);
+            apic_write(APIC_ICR_LOW, command);
+            while apic_read(APIC_ICR_LOW) & ICR_SEND_PENDING != 0 {
+                core::hint::spin_loop();
+            }
+        }
+    });
+}
+
+/// Waits `microseconds` by the time-stamp counter, without interrupts:
+/// the delays of the startup IPIs. Before the calibration (or on the host),
+/// returns at once.
+///
+/// # IRQL
+/// Any level.
+pub fn delay_microseconds(microseconds: u64) {
+    let frequency = TSC_FREQUENCY.load(Ordering::Relaxed);
+    if frequency == 0 || cfg!(not(target_os = "none")) {
+        return;
+    }
+    let cycles = frequency.saturating_mul(microseconds) / 1_000_000;
+    // SAFETY: RDTSC has no effect beyond reading the counter.
+    let start = unsafe { core::arch::x86_64::_rdtsc() };
+    // SAFETY: as above.
+    while unsafe { core::arch::x86_64::_rdtsc() }.wrapping_sub(start) < cycles {
+        core::hint::spin_loop();
+    }
+}
+
+/// Called by the boot processor's timer ISR on every APIC interrupt.
+/// Async-signal-safe.
 ///
 /// The interrupt time becomes the time-stamp counter's time
 /// ([`next_interrupt_time`]), which KUSER_SHARED_DATA then gives. Returns the
@@ -645,6 +769,8 @@ mod tests {
     /// mode, where the MMIO page answers nothing.
     #[test]
     fn each_apic_register_has_its_x2apic_msr() {
+        assert_eq!(x2apic_msr(APIC_ID), 0x802);
+        assert_eq!(x2apic_msr(APIC_ICR_LOW), 0x830, "the whole ICR in x2APIC mode");
         assert_eq!(x2apic_msr(APIC_EOI), 0x80B);
         assert_eq!(x2apic_msr(APIC_SVR), 0x80F);
         assert_eq!(x2apic_msr(APIC_TIMER_LVT), 0x832);

@@ -11,11 +11,16 @@
 //! VirtualBox ; sinon la machine s'arrête sans s'éteindre. Toutes les tables
 //! lues sont vérifiées (signature, longueur, somme de contrôle).
 //!
-//! Pas encore : le reste de l'ACPI (SCI, GPE, MADT, les autres états de
-//! veille).
+//! La MADT (signature `APIC`) donne les processeurs (ADR-029) : l'identifiant
+//! de l'APIC local de chacun, que [`processors`] rend pour `hal::smp`
+//! (spécification ACPI, 5.2.12).
+//!
+//! Pas encore : le reste de l'ACPI (SCI, GPE, les I/O APIC de la MADT, les
+//! autres états de veille).
 
 use core::sync::atomic::Ordering;
 
+use crate::pcr::MAX_PROCESSORS;
 use crate::sync::Once;
 
 /// Ce qu'il faut pour éteindre la machine.
@@ -76,8 +81,91 @@ pub fn soft_off() -> Option<SoftOff> {
     SOFT_OFF.get().copied().flatten()
 }
 
+/// Les APIC locaux actifs des processeurs de la machine, d'après la MADT des
+/// tables de la RSDP `rsdp` (une adresse physique, 0 sans elle) ; `None` sans
+/// MADT.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, le HHDM en place.
+pub fn processors(rsdp: u64) -> Option<LocalApics> {
+    local_apics(&Hhdm, rsdp)
+}
+
 /// La taille de l'en-tête d'une table (System Description Table Header).
 const HEADER: usize = 36;
+
+/// Les APIC locaux actifs que donne la MADT, dans son ordre.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalApics {
+    ids: [u32; MAX_PROCESSORS],
+    count: usize,
+    /// Entrées actives au-delà de [`MAX_PROCESSORS`], ignorées.
+    pub ignored: usize,
+}
+
+impl LocalApics {
+    const fn new() -> Self {
+        Self { ids: [0; MAX_PROCESSORS], count: 0, ignored: 0 }
+    }
+
+    /// Les identifiants d'APIC, dans l'ordre de la MADT.
+    pub fn ids(&self) -> &[u32] {
+        &self.ids[..self.count]
+    }
+
+    fn push(&mut self, id: u32) {
+        if self.ids().contains(&id) {
+            return;
+        }
+        match self.ids.get_mut(self.count) {
+            Some(slot) => {
+                *slot = id;
+                self.count += 1;
+            }
+            None => self.ignored += 1,
+        }
+    }
+}
+
+/// Entrées Processor Local APIC et Processor Local x2APIC de la MADT.
+const MADT_LOCAL_APIC: u8 = 0;
+const MADT_LOCAL_X2APIC: u8 = 9;
+/// Drapeau Enabled d'une entrée de processeur.
+const MADT_ENABLED: u32 = 1;
+
+/// Les APIC locaux actifs de la MADT (table `APIC`) des tables de la RSDP à
+/// `rsdp` : les entrées Local APIC (l'identifiant sur un octet) et Local
+/// x2APIC (sur quatre) dont le drapeau Enabled est mis, sans doublon,
+/// [`MAX_PROCESSORS`] au plus. `None` sans MADT.
+pub fn local_apics(memory: &impl Physical, rsdp: u64) -> Option<LocalApics> {
+    let madt = find_table(memory, rsdp, b"APIC")?;
+    // After the header: the local APIC's address (4 bytes) and the flags
+    // (4), then the entries: type, length, contents.
+    let mut entries = madt.get(HEADER + 8..)?;
+    let mut apics = LocalApics::new();
+    let word = |bytes: &[u8], at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    while let [kind, length, ..] = *entries {
+        let length = usize::from(length);
+        let Some(entry) = entries.get(..length).filter(|_| length >= 2) else { break };
+        match kind {
+            MADT_LOCAL_APIC if length >= 8 => {
+                if word(entry, 4).is_some_and(|flags| flags & MADT_ENABLED != 0) {
+                    apics.push(u32::from(entry[3]));
+                }
+            }
+            MADT_LOCAL_X2APIC if length >= 16 => {
+                if let (Some(id), Some(flags)) = (word(entry, 4), word(entry, 8)) {
+                    if flags & MADT_ENABLED != 0 {
+                        apics.push(id);
+                    }
+                }
+            }
+            _ => {}
+        }
+        entries = &entries[length..];
+    }
+    Some(apics)
+}
 
 /// Ce qu'il faut pour éteindre la machine d'après les tables de la RSDP à
 /// `rsdp` ; `None` s'il manque une table, si l'une est abîmée, ou sans
@@ -281,6 +369,68 @@ mod tests {
         // A PkgLength of two bytes.
         let long = [NAME_OP, b'_', b'S', b'5', b'_', PACKAGE_OP, 0x47, 0x01, 0x02, ONE_OP, ZERO_OP];
         assert_eq!(s5(&long), Some((1, 0)));
+    }
+
+    /// The MADT body: the local APIC's address, the flags, then `entries`.
+    fn madt(entries: &[&[u8]]) -> Vec<u8> {
+        sdt(b"APIC", &[&0xFEE0_0000u32.to_le_bytes()[..], &1u32.to_le_bytes(), &entries.concat()].concat())
+    }
+
+    /// A Processor Local APIC entry.
+    fn local_apic(uid: u8, id: u8, flags: u32) -> Vec<u8> {
+        [&[MADT_LOCAL_APIC, 8, uid, id][..], &flags.to_le_bytes()].concat()
+    }
+
+    /// A Processor Local x2APIC entry.
+    fn local_x2apic(id: u32, flags: u32, uid: u32) -> Vec<u8> {
+        [&[MADT_LOCAL_X2APIC, 16, 0, 0][..], &id.to_le_bytes(), &flags.to_le_bytes(), &uid.to_le_bytes()].concat()
+    }
+
+    /// `machine` with its fifth table, the one at 0x7FF0_4000 that both roots
+    /// list, replaced by `table`.
+    fn with_table(table: Vec<u8>) -> Tables {
+        let mut tables = machine(2, QEMU_S5, false);
+        tables.0[5].1 = table;
+        tables
+    }
+
+    #[test]
+    fn the_madt_gives_the_enabled_processors_in_its_order() {
+        // QEMU with `-smp 4`: four enabled local APICs, an I/O APIC (type 1)
+        // and interrupt overrides (type 2) between them.
+        let io_apic = [1u8, 12, 0, 0, 0, 0, 0xC0, 0xFE, 0, 0, 0, 0];
+        let entries = [
+            local_apic(0, 0, 1),
+            local_apic(1, 1, 1),
+            io_apic.to_vec(),
+            local_apic(2, 2, 1),
+            [2u8, 10, 0, 0, 2, 0, 0, 0, 0, 0].to_vec(),
+            local_apic(3, 3, 1),
+        ];
+        let refs: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();
+        let apics = local_apics(&with_table(madt(&refs)), 0xE0000).expect("a MADT");
+        assert_eq!(apics.ids(), &[0, 1, 2, 3]);
+        assert_eq!(apics.ignored, 0);
+        // A disabled processor (a hot-plug slot), an x2APIC entry, a
+        // duplicate of the same APIC: one each.
+        let entries = [local_apic(0, 0, 1), local_apic(1, 5, 0), local_x2apic(0x100, 1, 2), local_x2apic(0, 1, 0)];
+        let refs: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();
+        assert_eq!(local_apics(&with_table(madt(&refs)), 0xE0000).unwrap().ids(), &[0, 0x100]);
+    }
+
+    #[test]
+    fn the_madt_keeps_at_most_32_processors_and_stops_at_a_broken_entry() {
+        let entries: Vec<Vec<u8>> = (0..40).map(|id| local_apic(id, id, 1)).collect();
+        let refs: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();
+        let apics = local_apics(&with_table(madt(&refs)), 0xE0000).unwrap();
+        assert_eq!(apics.ids().len(), MAX_PROCESSORS);
+        assert_eq!(apics.ignored, 8);
+        // An entry of length 0 would loop for ever: the walk stops there.
+        let entries = [local_apic(0, 0, 1), [0u8, 0, 0, 0].to_vec(), local_apic(1, 1, 1)];
+        let refs: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();
+        assert_eq!(local_apics(&with_table(madt(&refs)), 0xE0000).unwrap().ids(), &[0]);
+        // No MADT: no processors to start.
+        assert_eq!(local_apics(&with_table(sdt(b"HPET", &[0; 8])), 0xE0000), None);
     }
 
     #[test]
