@@ -7,24 +7,33 @@
 //! une erreur n'écrit rien (ni bloc d'état, ni événement, ni APC) ; un succès
 //! ou un avertissement (`STATUS_BUFFER_OVERFLOW` : une taille demandée)
 //! écrit les données, le bloc d'état, signale l'événement de l'appelant et
-//! celui du fichier, et met l'APC de fin en file.
+//! celui du fichier, et met l'APC de fin en file. Un contrôle que le pilote
+//! garde (l'écriture d'un flux KS, finie quand le son est joué) finit plus
+//! tard de la même façon (`super::io_call`). Pendant le contrôle, le pilote
+//! lit la mémoire de l'appelant aux adresses que portent ses tampons
+//! (METHOD_NEITHER : les données d'un flux).
 //!
-//! Pas encore : un contrôle qui attend (`STATUS_PENDING`), les lectures et
-//! les écritures.
+//! Un nom ouvert relativement à un fichier de pilote (un pin sous son
+//! filtre, KsCreatePin) va au fichier, ses octets tels quels
+//! ([`open_relative`]).
+//!
+//! Pas encore : les lectures et les écritures.
 
 use alloc::sync::Arc;
 use alloc::vec;
-use core::mem::size_of;
+use alloc::vec::Vec;
 
 use abi::file::{IoStatusBlock32, FILE_OPENED, FILE_READ_DATA, FILE_WRITE_DATA};
-use abi::ntstatus::{NtStatus, STATUS_ACCESS_DENIED, STATUS_INVALID_PARAMETER, STATUS_SUCCESS};
+use abi::ntstatus::{
+    NtStatus, STATUS_ACCESS_DENIED, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_PARAMETER, STATUS_SUCCESS,
+};
 use abi::object::OBJ_INHERIT;
-use ex::{Event, EVENT_MODIFY_STATE, EVENT_TYPE};
-use io_manager::device_file::{output_bytes, Control};
+use io_manager::device_file::{Control, UserMemory};
 use io_manager::DeviceFile;
 use ke::usermem::UserPtr;
 use ob::{AccessMask, Handle, HandleAttributes, Object};
 
+use super::io_call::Call;
 use super::object::give_handle;
 
 /// La plus grande copie d'un tampon de contrôle : les requêtes et valeurs
@@ -76,6 +85,39 @@ pub(super) fn open(
     Ok(())
 }
 
+/// NtCreateFile et NtOpenFile d'un nom relatif au fichier de pilote
+/// `parent` (`units`, l'ObjectName tel quel : un pin KS sous son filtre) :
+/// le fichier que le pilote ouvre sous lui, puis comme [`open`].
+pub(super) fn open_relative(
+    parent: &DeviceFile,
+    units: &[u16],
+    out: &UserPtr<u32>,
+    iosb: u32,
+    desired: u32,
+    options: u32,
+    attributes: u32,
+) -> Result<(), NtStatus> {
+    let name: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    let control = parent.control().create(&name)?;
+    open(DeviceFile::create(control), out, iosb, desired, options, attributes)
+}
+
+/// La mémoire du processus courant, pour un contrôle.
+struct Caller;
+
+impl UserMemory for Caller {
+    fn read(&self, address: u32, length: usize) -> Result<Vec<u8>, NtStatus> {
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(length).map_err(|_| STATUS_INSUFFICIENT_RESOURCES)?;
+        bytes.resize(length, 0);
+        if length != 0 {
+            ke::usermem::probe_for_read(u64::from(address), length, 1)?;
+            ke::usermem::copy_from_user(&mut bytes, u64::from(address))?;
+        }
+        Ok(bytes)
+    }
+}
+
 /// NtDeviceIoControlFile(FileHandle, Event, ApcRoutine, ApcContext,
 /// IoStatusBlock, IoControlCode, InputBuffer, InputBufferLength,
 /// OutputBuffer, OutputBufferLength) sur un fichier de pilote ; `None` pour
@@ -91,9 +133,17 @@ pub(super) fn device_io_control(arguments: &[u32]) -> Option<NtStatus> {
         Err(status) => return Some(status),
     };
     Some(
-        control(&file, event, (apc_routine, apc_context), iosb, code, (input, input_length), (output, output_length))
+        control(file, event, (apc_routine, apc_context), iosb, code, (input, input_length), (output, output_length))
             .unwrap_or_else(|status| status),
     )
+}
+
+/// NtCancelIoFile sur un fichier de pilote : ses demandes du thread courant
+/// finissent ; `false` pour un autre objet.
+pub(super) fn cancel(object: &ob::ObjectRef) -> bool {
+    let Some(file) = ob::downcast::<DeviceFile>(object) else { return false };
+    file.control().cancel(super::io_call::current_thread().tid());
+    true
 }
 
 /// Copie `length` octets de l'appelant en `address`.
@@ -111,46 +161,22 @@ fn capture(address: u32, length: u32) -> Result<alloc::vec::Vec<u8>, NtStatus> {
 }
 
 fn control(
-    file: &DeviceFile,
+    file: Arc<Object<DeviceFile>>,
     event: u32,
-    (apc_routine, apc_context): (u32, u32),
+    apc: (u32, u32),
     iosb: u32,
     code: u32,
     (input, input_length): (u32, u32),
     (output, output_length): (u32, u32),
 ) -> Result<NtStatus, NtStatus> {
-    let event = match event {
-        0 => None,
-        handle => Some(super::current_process().handle_table.reference_as::<Event>(
-            Handle(handle),
-            &EVENT_TYPE,
-            EVENT_MODIFY_STATE,
-        )?),
-    };
-    ke::usermem::probe_for_write(u64::from(iosb), size_of::<IoStatusBlock32>(), 4)?;
     let input = capture(input, input_length)?;
     let output_bytes_given = capture(output, output_length)?;
     if output_length != 0 {
         ke::usermem::probe_for_write(u64::from(output), output_length as usize, 1)?;
     }
-    if let Some(event) = &event {
-        event.reset();
-    }
-    file.event().clear();
-    let completed = file.control().control(&Control { code, input: &input, output: &output_bytes_given })?;
-    let data = output_bytes(&completed, output_length as usize);
-    if !data.is_empty() {
-        ke::usermem::copy_to_user(u64::from(output), data)?;
-    }
-    let block = IoStatusBlock32 { status: completed.status.0, information: completed.information };
-    ke::usermem::copy_to_user(u64::from(iosb), &block.to_bytes())?;
-    if let Some(event) = &event {
-        event.set();
-    }
-    file.event().set();
-    if apc_routine != 0 {
-        let thread = ps::ethread::current_thread().expect("a system service outside a Ps thread");
-        let _ = thread.queue_user_apc(apc_routine, apc_context, iosb, 0);
-    }
-    Ok(completed.status)
+    let call = Call::start(file, event, apc, iosb, (output, output_length as usize))?;
+    let request = call.request();
+    let control = Control { code, input: &input, output: &output_bytes_given, user: &Caller };
+    let result = call.file.control().control(&control, &request);
+    Ok(call.finish(result, &request))
 }
