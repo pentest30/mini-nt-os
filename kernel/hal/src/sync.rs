@@ -45,6 +45,9 @@ impl<T> KSpinLock<T> {
     pub fn lock(&self) -> KSpinLockGuard<'_, T> {
         let old_irql = raise_to_dispatch();
         while self.locked.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            // What the other processors ask meanwhile (a TLB shootdown that
+            // may wait for this one): interrupts may be masked.
+            crate::ipi::poll();
             core::hint::spin_loop();
         }
         KSpinLockGuard { lock: self, old_irql }
@@ -131,6 +134,8 @@ impl<T> IrqLock<T> {
     pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         without_interrupts(|| {
             while self.locked.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+                // What the other processors ask meanwhile, interrupts masked.
+                crate::ipi::poll();
                 core::hint::spin_loop();
             }
             // SAFETY: the lock is held, so this is the only reference.

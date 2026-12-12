@@ -6,9 +6,17 @@
 //! Pour l'instant, un AP démarré reste inactif (`sti; hlt`) : son horloge
 //! compte ses interruptions (KPCR), sans le travail de Ke, qui n'ordonnance
 //! encore que sur le processeur de démarrage. Il ne touche qu'à ses piles,
-//! son KPCR, sa GDT, son TSS et son APIC : ni pool, ni espace d'adresses.
+//! son KPCR, sa GDT, son TSS et son APIC, et fait le travail qu'on lui
+//! demande ([`run_on`]) : le test du TLB shootdown ([`check_shootdown`]).
+
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use hal::smp::Start;
+use mm::address_space::AddressSpace;
+use mm::pfn::{self, PageUsage};
+use mm::{MmPageTables, Pfn};
+use x86_64::structures::paging::PageTableFlags;
+use x86_64::{PhysAddr, VirtAddr};
 
 /// Les interruptions d'horloge que [`start`] attend de chaque processeur.
 const CLOCK_CHECK_MINIMUM: u64 = 10;
@@ -68,6 +76,7 @@ pub fn start(rsdp: u64) {
         }
     }
     check_clocks();
+    check_shootdown();
 }
 
 /// Vérifie que l'horloge de chaque processeur démarré interrompt : chacun en
@@ -114,7 +123,207 @@ fn check_clocks() {
 fn processor_main(number: u32) -> ! {
     log::info!("[smp] processor {number} (APIC {}) running", hal::pcr::current().apic_id());
     loop {
-        // `sti; hlt`: an interrupt between them still wakes the `hlt`.
+        // `sti; hlt`: an interrupt between them still wakes the `hlt`; the
+        // clock does every millisecond.
         x86_64::instructions::interrupts::enable_and_hlt();
+        do_work(number);
     }
+}
+
+/// Le travail demandé à un processeur inactif ([`run_on`]) : une routine,
+/// son argument, puis son résultat.
+struct Work {
+    routine: AtomicUsize,
+    argument: AtomicU64,
+    result: AtomicU64,
+    done: AtomicBool,
+}
+
+static WORK: [Work; hal::pcr::MAX_PROCESSORS] = [const {
+    Work {
+        routine: AtomicUsize::new(0),
+        argument: AtomicU64::new(0),
+        result: AtomicU64::new(0),
+        done: AtomicBool::new(false),
+    }
+}; hal::pcr::MAX_PROCESSORS];
+
+/// Le temps qu'a un processeur inactif pour faire un travail ([`run_on`]),
+/// en millisecondes : il le prend au réveil de son horloge.
+const WORK_TIMEOUT_MS: u64 = 1_000;
+
+/// Fait exécuter `routine(argument)` par le processeur `number`, inactif,
+/// et rend son résultat ; `None` s'il ne l'a pas fait en
+/// [`WORK_TIMEOUT_MS`].
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage.
+fn run_on(number: u32, routine: fn(u64) -> u64, argument: u64) -> Option<u64> {
+    let work = &WORK[number as usize];
+    work.done.store(false, Ordering::Relaxed);
+    work.argument.store(argument, Ordering::Relaxed);
+    work.routine.store(routine as usize, Ordering::Release);
+    for _ in 0..WORK_TIMEOUT_MS {
+        if work.done.load(Ordering::Acquire) {
+            return Some(work.result.load(Ordering::Relaxed));
+        }
+        hal::timer::delay_microseconds(1_000);
+    }
+    work.routine.store(0, Ordering::Relaxed);
+    None
+}
+
+/// Le travail demandé au processeur `number`, s'il y en a un, fait.
+fn do_work(number: u32) {
+    let work = &WORK[number as usize];
+    let routine = work.routine.swap(0, Ordering::Acquire);
+    if routine != 0 {
+        // SAFETY: `run_on` n'y range que des `fn(u64) -> u64`.
+        let routine = unsafe { core::mem::transmute::<usize, fn(u64) -> u64>(routine) };
+        work.result.store(routine(work.argument.load(Ordering::Relaxed)), Ordering::Relaxed);
+        work.done.store(true, Ordering::Release);
+    }
+}
+
+/// L'adresse de la page du test du TLB shootdown dans la moitié basse d'un
+/// espace neuf.
+const SHOOTDOWN_PAGE: u64 = 0x10_0000;
+/// Ce que le test écrit dans la première page, puis dans la seconde.
+const SHOOTDOWN_MARKS: [u64; 2] = [0x544C_4231_0000_0001, 0x544C_4232_0000_0002];
+
+/// Vérifie le TLB shootdown (`hal::tlb`), dans les deux moitiés de l'espace
+/// d'adresses. Le dernier processeur démarré lit une page, dont la
+/// traduction entre dans son TLB ; le processeur de démarrage projette une
+/// autre page physique à la même adresse ; le premier doit lire la nouvelle.
+/// Sans shootdown, son TLB garde l'ancienne traduction.
+///
+/// - Moitié basse : une page d'un espace neuf, où le processeur de test
+///   passe ; le shootdown ne vise que les processeurs de ce répertoire.
+/// - Moitié haute : la dernière page d'une pile de `mm::kstack`, partagée par
+///   tous les répertoires ; le shootdown les vise tous.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage.
+fn check_shootdown() {
+    let count = hal::pcr::active_count();
+    if count < 2 {
+        return;
+    }
+    let target = count - 1;
+    let (Some(first), Some(second)) =
+        (pfn::allocate_page(PageUsage::UserPrivate), pfn::allocate_page(PageUsage::UserPrivate))
+    else {
+        log::error!("[smp] TLB shootdown not checked: no free page");
+        return;
+    };
+    let hhdm = hal::HHDM_OFFSET.load(Ordering::Acquire);
+    for (page, mark) in [(first, SHOOTDOWN_MARKS[0]), (second, SHOOTDOWN_MARKS[1])] {
+        // SAFETY: two pages just allocated, reached through the HHDM.
+        unsafe { core::ptr::write_volatile((hhdm + page.to_phys()) as *mut u64, mark) };
+    }
+    let user = check_user_half(target, first, second);
+    let kernel = check_kernel_half(target, first, second);
+    for (half, seen) in [("user", user), ("kernel", kernel)] {
+        match seen {
+            Some([before, after]) if [before, after] == SHOOTDOWN_MARKS => log::info!(
+                "[smp] TLB shootdown, {half} half: processor {target} reads the page mapped in place of the one it read"
+            ),
+            _ => log::error!(
+                "[smp] TLB shootdown failed, {half} half: processor {target} read {seen:x?}, expected {SHOOTDOWN_MARKS:x?}"
+            ),
+        }
+    }
+    // A processor that did not answer may still be in the test's space,
+    // where one of the pages stays mapped.
+    if user.is_some() {
+        pfn::free_page(first);
+        pfn::free_page(second);
+    }
+}
+
+/// Moitié basse de [`check_shootdown`] : ce que le processeur `target` lit
+/// avant et après le changement, `None` s'il n'a pas répondu (l'espace du
+/// test reste alors, sans être détruit).
+fn check_user_half(target: u32, first: Pfn, second: Pfn) -> Option<[u64; 2]> {
+    let space = AddressSpace::new()?;
+    let directory = space.directory_table_base();
+    let hhdm = hal::HHDM_OFFSET.load(Ordering::Acquire);
+    let flags = PageTableFlags::PRESENT | PageTableFlags::USER_ACCESSIBLE | PageTableFlags::NO_EXECUTE;
+    // SAFETY: the space's PML4 lives as long as `space`, held here.
+    let mut tables = unsafe { MmPageTables::for_directory(hhdm, directory) };
+    let virt = VirtAddr::new(SHOOTDOWN_PAGE);
+    // SAFETY: the test page of a new space, not mapped yet; `first` is the
+    // test's.
+    unsafe { tables.map_page(virt, PhysAddr::new(first.to_phys()), flags) };
+    let before = run_on(target, attach_and_read, directory)?;
+    // SAFETY: mapped just above; `second` is the test's. The test's pages
+    // stay its own: neither goes back to the PFN database here.
+    unsafe {
+        tables.unmap_page(virt);
+        tables.map_page(virt, PhysAddr::new(second.to_phys()), flags);
+    }
+    let after = run_on(target, read_and_detach, mm::address_space::system_directory_table_base())?;
+    // SAFETY: mapped just above; the test's processor has left the space.
+    unsafe { tables.unmap_page(virt) };
+    space.destroy();
+    Some([before, after])
+}
+
+/// Moitié haute de [`check_shootdown`] : la dernière page d'une pile neuve
+/// remplacée par une page du test, puis l'autre, puis rendue.
+fn check_kernel_half(target: u32, first: Pfn, second: Pfn) -> Option<[u64; 2]> {
+    let stack = mm::kstack::allocate()?;
+    let hhdm = hal::HHDM_OFFSET.load(Ordering::Acquire);
+    let virt = VirtAddr::new(stack.top - 4096);
+    let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE;
+    // SAFETY: the system's PML4 lives for good; its kernel half, filled at
+    // boot, is every directory's.
+    let mut tables = unsafe { MmPageTables::for_directory(hhdm, mm::address_space::system_directory_table_base()) };
+    // SAFETY: the top page of a stack just allocated, which nothing uses:
+    // the test's pages take its place, then its own page goes back before
+    // the stack is freed.
+    let own = unsafe { tables.unmap_page(virt) };
+    // SAFETY: as above.
+    unsafe { tables.map_page(virt, PhysAddr::new(first.to_phys()), flags) };
+    let before = run_on(target, read_kernel_page, virt.as_u64());
+    // SAFETY: as above.
+    unsafe {
+        tables.unmap_page(virt);
+        tables.map_page(virt, PhysAddr::new(second.to_phys()), flags);
+    }
+    let after = run_on(target, read_kernel_page, virt.as_u64());
+    // SAFETY: as above; the stack's own page is back, and the stack is this
+    // test's, freed once.
+    unsafe {
+        tables.unmap_page(virt);
+        tables.map_page(virt, own.start_address(), flags);
+        mm::kstack::free(stack);
+    }
+    Some([before?, after?])
+}
+
+/// Sur le processeur de test : passe dans le répertoire `directory`, puis
+/// lit la page du test.
+fn attach_and_read(directory: u64) -> u64 {
+    // SAFETY: the test's space lives until this processor leaves it
+    // (`read_and_detach`); its kernel half is the system's.
+    unsafe { hal::tlb::load_directory(directory) };
+    // SAFETY: the test page is mapped in the space this processor is in.
+    unsafe { core::ptr::read_volatile(SHOOTDOWN_PAGE as *const u64) }
+}
+
+/// Sur le processeur de test : relit la page du test, puis revient dans le
+/// répertoire du système, `system`.
+fn read_and_detach(system: u64) -> u64 {
+    // SAFETY: as in `attach_and_read`.
+    let value = unsafe { core::ptr::read_volatile(SHOOTDOWN_PAGE as *const u64) };
+    // SAFETY: the system's directory lives for good.
+    unsafe { hal::tlb::load_directory(system) };
+    value
+}
+
+/// Sur le processeur de test : la valeur à l'adresse noyau `address`.
+fn read_kernel_page(address: u64) -> u64 {
+    // SAFETY: a page of the test's stack, mapped in the kernel half.
+    unsafe { core::ptr::read_volatile(address as *const u64) }
 }

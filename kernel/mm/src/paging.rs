@@ -138,6 +138,31 @@ impl MmPageTables {
         unsafe { &mut *((self.phys_offset + self.pml4) as *mut PageTable) }
     }
 
+    /// The processors whose TLBs may hold a translation of `virt`: those in
+    /// this directory for the user half, all of them for the kernel half,
+    /// which every directory shares (`hal::tlb`).
+    fn directory_of(&self, virt: VirtAddr) -> Option<u64> {
+        (usize::from(virt.p4_index()) < 256).then_some(self.pml4)
+    }
+
+    /// The present entry of `virt` has changed: its translation leaves every
+    /// TLB that may hold it before this returns (`hal::tlb::invalidate`).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn invalidate(&self, virt: VirtAddr) {
+        hal::tlb::invalidate(self.directory_of(virt), hal::tlb::Scope::Page(virt.as_u64()));
+    }
+
+    /// An entry above the leaves around `virt` has changed: every
+    /// translation leaves the TLBs that may hold one of the half of `virt`.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    fn invalidate_all(&self, virt: VirtAddr) {
+        hal::tlb::invalidate(self.directory_of(virt), hal::tlb::Scope::All);
+    }
+
     /// Removes the bootloader's identity map of [0, 4 GiB) by clearing PML4[0]
     /// (ADR-014): the user half then starts empty, and a bad user pointer
     /// faults instead of reading physical memory. The tables under PML4[0]
@@ -149,13 +174,13 @@ impl MmPageTables {
     /// - No user mapping exists yet: PML4[0] holds the identity map only.
     ///
     /// # IRQL
-    /// Any level. Edits the active PML4 and flushes the TLB.
+    /// <= DISPATCH_LEVEL. Edits the active PML4 and flushes the TLB.
     pub unsafe fn remove_identity_map(&mut self) {
         let l4 = self.l4();
         l4[0].set_unused();
         // PML4[0] spans whole TLB entries: drop them all, global ones aside
         // (the identity map never sets GLOBAL).
-        x86_64::instructions::tlb::flush_all();
+        self.invalidate_all(VirtAddr::new(0));
     }
 
     /// Patch `USER_ACCESSIBLE` into the PML4 → PDPT → PD intermediate entries
@@ -229,8 +254,10 @@ impl MmPageTables {
     ///
     /// Intermediate page-table frames are allocated from the PFN database;
     /// never a PML4 entry of the kernel half, which `mm::address_space` fills
-    /// at boot for every address space to share. The TLB entry for `virt` is
-    /// flushed after the mapping is installed.
+    /// at boot for every address space to share. An entry that becomes
+    /// present needs no invalidation (a processor caches none that is not);
+    /// one above the leaves that gains rights, or a large page split, is
+    /// invalidated on every processor of the directory.
     ///
     /// # Panics
     /// When a page table cannot be allocated ([`try_map_page`](Self::try_map_page)
@@ -269,6 +296,17 @@ impl MmPageTables {
         if user {
             parent |= PageTableFlags::USER_ACCESSIBLE;
         }
+        // A present entry above the leaves that changed: the translations
+        // through it leave the TLBs.
+        let mut changed = false;
+        // Gives `entry` the rights of `parent`; `true` if it lacked some.
+        let widen = |entry: &mut x86_64::structures::paging::page_table::PageTableEntry| {
+            let narrower = !entry.flags().contains(parent);
+            if narrower {
+                entry.set_addr(entry.addr(), entry.flags() | parent);
+            }
+            narrower
+        };
         let l4 = self.l4();
         let l4e = &mut l4[virt.p4_index()];
         if !l4e.flags().contains(PageTableFlags::PRESENT) {
@@ -280,7 +318,7 @@ impl MmPageTables {
             let p = alloc_zeroed_pt_phys().ok_or(STATUS_NO_MEMORY)?;
             l4e.set_addr(PhysAddr::new(p), parent);
         } else {
-            l4e.set_addr(l4e.addr(), l4e.flags() | parent);
+            changed |= widen(l4e);
         }
         let l3 = unsafe { &mut *((h + l4e.addr().as_u64()) as *mut PageTable) };
         let l3e = &mut l3[virt.p3_index()];
@@ -291,7 +329,7 @@ impl MmPageTables {
             if l3e.flags().contains(PageTableFlags::HUGE_PAGE) {
                 panic!("map_page: unexpected 1GiB huge page parent");
             }
-            l3e.set_addr(l3e.addr(), l3e.flags() | parent);
+            changed |= widen(l3e);
         }
         let l2 = unsafe { &mut *((h + l3e.addr().as_u64()) as *mut PageTable) };
         let l2e = &mut l2[virt.p2_index()];
@@ -314,18 +352,20 @@ impl MmPageTables {
                 pt[i].set_addr(PhysAddr::new(base + (i as u64) * 4096), f);
             }
             l2e.set_addr(PhysAddr::new(pt_phys), parent);
-            x86_64::instructions::tlb::flush_all();
+            changed = true;
         }
         if !l2e.flags().contains(PageTableFlags::PRESENT) {
             let p = alloc_zeroed_pt_phys().ok_or(STATUS_NO_MEMORY)?;
             l2e.set_addr(PhysAddr::new(p), parent);
         } else {
-            l2e.set_addr(l2e.addr(), l2e.flags() | parent);
+            changed |= widen(l2e);
         }
         let l1 = unsafe { &mut *((h + l2e.addr().as_u64()) as *mut PageTable) };
         let pte = &mut l1[virt.p1_index()];
         pte.set_addr(phys, flags | PageTableFlags::PRESENT);
-        x86_64::instructions::tlb::flush_all();
+        if changed {
+            self.invalidate_all(virt);
+        }
         Ok(())
     }
 
@@ -340,7 +380,8 @@ impl MmPageTables {
         let page = Page::<Size4KiB>::containing_address(virt);
         // SAFETY: caller guarantees the page is mapped.
         let (frame, flush) = self.inner.unmap(page).expect("MmPageTables::unmap_page: page not mapped");
-        flush.flush();
+        flush.ignore();
+        self.invalidate(virt);
         frame
     }
 
@@ -358,7 +399,8 @@ impl MmPageTables {
         // SAFETY: caller guarantees the page is mapped and its rights may change.
         let flush = unsafe { self.inner.update_flags(page, flags | PageTableFlags::PRESENT) }
             .expect("MmPageTables::update_flags: page not mapped");
-        flush.flush();
+        flush.ignore();
+        self.invalidate(virt);
     }
 
     /// The level-1 entry of `virt`, if the tables down to it exist and no

@@ -285,26 +285,30 @@ pub unsafe fn start_processor(base: u64, start: &Start, main: ProcessorMain) -> 
     PENDING.main.store(main as usize, Ordering::Release);
 
     let started = || PENDING.started.load(Ordering::Acquire) == start.number;
-    // SAFETY: INIT, then startup IPIs at the trampoline's page, to a
-    // processor that waits for them (contract).
-    unsafe {
-        crate::timer::send_ipi(start.apic_id, ICR_INIT);
-        crate::timer::delay_microseconds(10_000);
-        for _ in 0..2 {
-            crate::timer::send_ipi(start.apic_id, ICR_STARTUP | (base >> 12) as u32);
-            crate::timer::delay_microseconds(200);
-            if started() {
-                break;
+    // No TLB shootdown from its first instruction in the system's tables to
+    // its announcement, which makes it one of their targets (`tlb`).
+    crate::tlb::exclusive(|| {
+        // SAFETY: INIT, then startup IPIs at the trampoline's page, to a
+        // processor that waits for them (contract).
+        unsafe {
+            crate::timer::send_ipi(start.apic_id, ICR_INIT);
+            crate::timer::delay_microseconds(10_000);
+            for _ in 0..2 {
+                crate::timer::send_ipi(start.apic_id, ICR_STARTUP | (base >> 12) as u32);
+                crate::timer::delay_microseconds(200);
+                if started() {
+                    break;
+                }
             }
         }
-    }
-    for _ in 0..1000 {
-        if started() {
-            return true;
+        for _ in 0..1000 {
+            if started() {
+                return true;
+            }
+            crate::timer::delay_microseconds(1000);
         }
-        crate::timer::delay_microseconds(1000);
-    }
-    started()
+        started()
+    })
 }
 
 /// Host build (tests, `cargo check`): no other processor to start.
@@ -334,7 +338,7 @@ extern "C" fn ap_entry() -> ! {
         crate::pcr::init_processor(number);
         crate::gdt::init_processor(number, stack_top, double_fault_top);
         crate::idt::load_processor();
-        core::arch::asm!("mov cr3, {}", in(reg) cr3, options(nostack, preserves_flags));
+        crate::tlb::load_directory(cr3);
         core::arch::asm!("mov cr0, {}", in(reg) cr0, options(nostack, preserves_flags));
         core::arch::asm!("mov cr4, {}", in(reg) cr4, options(nostack, preserves_flags));
         crate::fpu::init();

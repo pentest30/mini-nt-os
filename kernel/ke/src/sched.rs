@@ -898,22 +898,13 @@ unsafe fn switch_to(old: *mut Thread, new: *mut Thread) {
 }
 
 /// Charge `directory` dans CR3 s'il n'y est pas déjà (changer CR3 vide le TLB
-/// des pages non globales).
+/// des pages non globales), enregistré d'abord dans le KPCR : les TLB
+/// shootdowns de ses pages visent ce processeur (`hal::tlb`).
 fn load_directory_table_base(directory: u64) {
-    #[cfg(target_os = "none")]
-    {
-        use x86_64::registers::control::Cr3;
-        let (frame, flags) = Cr3::read_raw();
-        if frame.start_address().as_u64() != directory {
-            let frame = x86_64::structures::paging::PhysFrame::containing_address(x86_64::PhysAddr::new(directory));
-            // SAFETY: `directory` est la PML4 d'un espace vivant, dont la
-            // moitié haute est celle du système : le code, les données et les
-            // piles du noyau y restent projetés.
-            unsafe { Cr3::write_raw(frame, flags) };
-        }
-    }
-    #[cfg(not(target_os = "none"))]
-    let _ = directory;
+    // SAFETY: `directory` est la PML4 d'un espace vivant, dont la moitié
+    // haute est celle du système : le code, les données et les piles du noyau
+    // y restent projetés.
+    unsafe { hal::tlb::load_directory(directory) };
 }
 
 /// `thread` va s'exécuter sur ce processeur, qu'il reprenne ou démarre, avec
