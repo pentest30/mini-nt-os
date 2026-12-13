@@ -105,6 +105,20 @@ jobs:
             args: --scenario critical-process
           - name: a critical thread ends, CRITICAL_OBJECT_TERMINATION (M5)
             args: --scenario critical-thread
+          - name: four processors start, smp = 4 (M8, ADR-029)
+            args: --scenario smp-boot
+          - name: TLB shootdown, both halves of the address space, smp = 3 (M8, ADR-029)
+            args: --scenario tlb-shootdown
+          - name: four threads computing at once on four processors (M8, ADR-029)
+            args: --scenario smp-threads
+            userland: true
+            native: true
+          - name: smoke with four processors, AMD and Intel (M8, ADR-029)
+            args: --scenario smoke --smp 4
+          - name: processors and affinities seen by a program, smp = 4 (M8, ADR-029)
+            args: --scenario smp-count
+            userland: true
+            native: true
           - name: ReactOS userland, NTDLL.DLL installed as the system DLL (M3)
             args: --scenario userland
             userland: true

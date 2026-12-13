@@ -582,6 +582,10 @@ impl EThread {
     /// # IRQL
     /// < DISPATCH_LEVEL.
     pub fn set_affinity(&self, affinity: u32) -> Result<(), NtStatus> {
+        // Checked against its process's and given under the same lock: a
+        // process change between the two left the thread outside the new
+        // mask (Vortex on PR 257).
+        let _serialized = self.process.lock_affinity();
         if affinity == 0 || affinity & !self.process.affinity() != 0 {
             return Err(STATUS_INVALID_PARAMETER);
         }
@@ -1039,8 +1043,12 @@ fn start_thread(
     if base != ke::sched::NORMAL_PRIORITY {
         ke::sched::set_base_priority(ke_tid, base);
     }
-    // Its process's processors, the same way.
-    thread.apply_affinity(process.affinity());
+    // Its process's processors, the same way, under the lock of affinity
+    // changes: a change that missed the thread is read here.
+    {
+        let _serialized = process.lock_affinity();
+        thread.apply_affinity(process.affinity());
+    }
     // Une fin du processus demandée avant que le thread Ke existe n'a pas pu
     // lui envoyer son APC.
     let terminating = process.threads.lock().terminating;

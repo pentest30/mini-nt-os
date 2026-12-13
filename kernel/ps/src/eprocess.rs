@@ -37,6 +37,7 @@ use abi::process::{
 };
 use hal::sync::{KSpinLock, Once};
 use ke::dispatcher::{DispatcherHeader, ObjectType as KObjectType};
+use ke::{KGuardedMutex, KGuardedMutexGuard};
 use mm::address_space::AddressSpace;
 use mm::section::Section;
 use mm::vad::PageProtect;
@@ -220,6 +221,9 @@ pub struct EProcess {
     /// System, ceux qui démarrent après lui compris. Lue parmi ceux qui ont
     /// démarré ([`Self::affinity`]).
     affinity: AtomicU32,
+    /// Sérialise les changements d'affinité du processus et de ses threads,
+    /// et celle que prend un thread créé ([`Self::lock_affinity`]).
+    affinity_lock: KGuardedMutex<()>,
     /// ThreadSeed : le processeur préféré du prochain de ses threads, au
     /// tour de chacun.
     thread_seed: AtomicU32,
@@ -285,6 +289,7 @@ impl EProcess {
                 timer_resolution_set: AtomicBool::new(false),
                 base_priority: AtomicU8::new(ke::sched::NORMAL_PRIORITY),
                 affinity: AtomicU32::new(affinity),
+                affinity_lock: KGuardedMutex::new(()),
                 thread_seed: AtomicU32::new(0),
                 hard_error_mode: AtomicU32::new(hard_error_mode),
                 win32_process: KSpinLock::new(None),
@@ -586,13 +591,27 @@ impl EProcess {
         if affinity == 0 || affinity & !hal::pcr::active_mask() != 0 {
             return Err(STATUS_INVALID_PARAMETER);
         }
-        // Stored first: a thread created meanwhile reads it once started.
+        // One change at a time, given to every thread before the next: two
+        // calls whose stores and propagations crossed left threads outside
+        // the mask the process kept (Codex on PR 257).
+        let _serialized = self.lock_affinity();
         self.affinity.store(affinity, Ordering::Release);
         let threads = self.threads.lock().list.clone();
         for thread in threads {
             thread.apply_affinity(affinity);
         }
         Ok(())
+    }
+
+    /// Le verrou des changements d'affinité : ceux du processus
+    /// ([`Self::set_affinity`]), ceux d'un de ses threads
+    /// (`EThread::set_affinity`, vérifiée contre celle du processus puis
+    /// donnée sous lui), et celle que prend un thread créé.
+    ///
+    /// # IRQL
+    /// <= APC_LEVEL. Peut attendre.
+    pub(crate) fn lock_affinity(&self) -> KGuardedMutexGuard<'_, ()> {
+        self.affinity_lock.lock()
     }
 
     /// Le processeur préféré de son prochain thread : chacun à son tour
