@@ -19,6 +19,12 @@
  *    outside the processors fails.
  * 4. SetThreadIdealProcessor gives back the previous ideal processor;
  *    MAXIMUM_PROCESSORS only asks for it, more fails.
+ * 5. Affinity changes at the same moment, ROUNDS times: two threads change
+ *    the process's mask (to the first two processors, to the last two), a
+ *    third gives a sleeping thread the first processor. Once all three have
+ *    returned, every thread has the process's mask, and the sleeping one a
+ *    part of it (Vortex and Codex on PR 257: unserialized, a thread could
+ *    keep a mask outside its process's).
  * Each result goes to the debug port (DbgPrint), where the scenario looks
  * for it: "[ncpu] ok" lines, "[ncpu] FAIL" for any difference.
  *
@@ -76,6 +82,9 @@ typedef struct {
 __declspec(dllimport) unsigned long __cdecl DbgPrint(const char *format, ...);
 __declspec(dllimport) NTSTATUS __stdcall NtClose(HANDLE handle);
 __declspec(dllimport) NTSTATUS __stdcall NtOpenKey(HANDLE *key, DWORD access, OBJECT_ATTRIBUTES *attributes);
+__declspec(dllimport) NTSTATUS __stdcall NtQueryInformationThread(HANDLE thread, DWORD information_class,
+                                                                  void *information, DWORD length,
+                                                                  DWORD *result_length);
 __declspec(dllimport) NTSTATUS __stdcall NtQueryValueKey(HANDLE key, UNICODE_STRING *name, DWORD information_class,
                                                          void *information, DWORD length, DWORD *result_length);
 
@@ -277,12 +286,124 @@ static void check_ideal_processor(void)
     DbgPrint("[ncpu] ok: SetThreadIdealProcessor gave back %lu, then 3\n", first);
 }
 
+/* 5. Affinity changes at the same moment. */
+#define SLEEPERS 8
+#define ROUNDS 300
+#define CHANGERS 3
+
+static volatile long round_number, finished;
+static volatile int sleepers_stop;
+static HANDLE sleeping_thread;
+
+/* THREAD_BASIC_INFORMATION's AffinityMask (offset 16 of 28 bytes). */
+static DWORD thread_mask(HANDLE thread)
+{
+    DWORD information[7] = {0}, length = 0;
+    NTSTATUS status = NtQueryInformationThread(thread, 0, information, sizeof information, &length);
+    if (status < 0)
+        FAIL("ThreadBasicInformation fails (%lx)", (DWORD)status);
+    return information[4];
+}
+
+static DWORD __stdcall sleeper(void *unused)
+{
+    (void)unused;
+    while (!sleepers_stop)
+        Sleep(5);
+    return 0;
+}
+
+/* Waits for round `round`, given by the main thread, then makes its change. */
+static void wait_round(long round)
+{
+    while (round_number < round)
+        Sleep(0);
+}
+
+static DWORD __stdcall process_changer(void *mask)
+{
+    long round;
+    for (round = 1; round <= ROUNDS; round++) {
+        wait_round(round);
+        SetProcessAffinityMask(GetCurrentProcess(), (DWORD)mask);
+        __sync_fetch_and_add(&finished, 1);
+    }
+    return 0;
+}
+
+static DWORD __stdcall thread_changer(void *unused)
+{
+    long round;
+    (void)unused;
+    for (round = 1; round <= ROUNDS; round++) {
+        wait_round(round);
+        /* Refused when the process no longer has the first processor. */
+        SetThreadAffinityMask(sleeping_thread, 1);
+        __sync_fetch_and_add(&finished, 1);
+    }
+    return 0;
+}
+
+static void check_concurrent_changes(void)
+{
+    HANDLE process = GetCurrentProcess();
+    HANDLE threads[SLEEPERS + CHANGERS + 1];
+    DWORD process_mask, system_mask, mask;
+    long round;
+    int i, count = 0, low = 0, bad = 0;
+
+    for (i = 0; i < SLEEPERS; i++)
+        threads[count++] = CreateThread(0, 0, sleeper, 0, 0, 0);
+    sleeping_thread = threads[0];
+    threads[count++] = CreateThread(0, 0, process_changer, (void *)0x3, 0, 0);
+    threads[count++] = CreateThread(0, 0, process_changer, (void *)0xC, 0, 0);
+    threads[count++] = CreateThread(0, 0, thread_changer, 0, 0, 0);
+    for (i = 0; i < count; i++)
+        if (!threads[i]) {
+            FAIL("a thread not created (error %lu)", GetLastError());
+            return;
+        }
+    threads[count++] = GetCurrentThread();
+    for (round = 1; round <= ROUNDS && bad < 5; round++) {
+        if (!SetProcessAffinityMask(process, ALL))
+            FAIL("SetProcessAffinityMask(%lx) fails (error %lu)", ALL, GetLastError());
+        finished = 0;
+        __sync_synchronize();
+        round_number = round;
+        while (finished < CHANGERS)
+            Sleep(0);
+        GetProcessAffinityMask(process, &process_mask, &system_mask);
+        if (process_mask == 0x3)
+            low++;
+        for (i = 0; i < count; i++) {
+            mask = thread_mask(threads[i]);
+            if (i == 0 ? (mask & ~process_mask) != 0 : mask != process_mask) {
+                FAIL("round %ld: thread %d has the mask %lx, its process %lx", round, i, mask, process_mask);
+                bad++;
+            }
+        }
+    }
+    /* Released, then ended. */
+    round_number = ROUNDS;
+    sleepers_stop = 1;
+    for (i = 0; i < count - 1; i++) {
+        WaitForSingleObject(threads[i], INFINITE);
+        CloseHandle(threads[i]);
+    }
+    SetProcessAffinityMask(process, ALL);
+    if (!bad)
+        DbgPrint("[ncpu] ok: concurrent affinity changes, %d rounds: every thread within its process's mask "
+                 "(the first two processors kept %d times)\n",
+                 ROUNDS, low);
+}
+
 DWORD __stdcall GuiStartup(void)
 {
     check_counts();
     run(mover, 0);
     check_process_mask();
     check_ideal_processor();
+    check_concurrent_changes();
     DbgPrint("[ncpu] %d failures\n", failures);
     DbgPrint("[ncpu] done\n");
     ExitProcess(failures != 0);

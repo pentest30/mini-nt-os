@@ -20,6 +20,7 @@ expect = [ncpu] ok: HARDWARE has CentralProcessor\3
 expect = [ncpu] ok: SetThreadAffinityMask moved a thread to each processor
 expect = [ncpu] ok: SetProcessAffinityMask moved the process's threads
 expect = [ncpu] ok: SetThreadIdealProcessor gave back
+expect = [ncpu] ok: concurrent affinity changes, 300 rounds: every thread within its process's mask
 expect = [ncpu] 0 failures
 expect = [ncpu] done
 
