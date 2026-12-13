@@ -11,6 +11,10 @@
 //! Le RTC est lu comme UTC (QEMU le règle ainsi par défaut) : le biais du
 //! fuseau horaire, qu'XP tire du registre, est encore nul.
 //!
+//! Le scénario `clock-rtc` compare le compteur de performance au RTC entre
+//! deux débuts de seconde ([`next_second`], [`drift_ppm`]) : le RTC de QEMU
+//! suit l'horloge de l'hôte, sans rien devoir à la calibration du timer.
+//!
 //! Pas encore : NtSetSystemTime (écrire le RTC), le fuseau horaire.
 
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -113,18 +117,20 @@ unsafe fn cmos(register: u8) -> u8 {
     }
 }
 
-/// Lit le RTC et retient l'heure du démarrage ; `None` si sa date est
-/// impossible (le temps système part alors de 1601).
+/// Registre d'état A : une mise à jour de l'horloge est en cours, ou commence
+/// dans 244 µs au plus ; les registres de la date ne se lisent pas pendant.
+const STATUS_A_UPDATE_IN_PROGRESS: u8 = 0x80;
+
+/// Lit la date du RTC, relue tant qu'une mise à jour la traverse.
 ///
 /// # Safety
-/// Une fois, au démarrage, interruptions masquées, avant que le timer ne
-/// compte le temps d'interruption.
-pub unsafe fn init() -> Option<DateTime> {
+/// Rien d'autre n'accède au CMOS en même temps.
+unsafe fn read_date() -> Option<DateTime> {
     // SAFETY: the caller's contract: nothing else touches the CMOS.
     let read = || unsafe {
         // Wait for no update in progress (status A, bit 7), boundedly.
         for _ in 0..100_000 {
-            if cmos(0x0A) & 0x80 == 0 {
+            if cmos(0x0A) & STATUS_A_UPDATE_IN_PROGRESS == 0 {
                 break;
             }
         }
@@ -141,9 +147,89 @@ pub unsafe fn init() -> Option<DateTime> {
     }
     // SAFETY: as above.
     let status_b = unsafe { cmos(0x0B) };
-    let date = decode(registers, status_b)?;
+    decode(registers, status_b)
+}
+
+/// Lit le RTC et retient l'heure du démarrage ; `None` si sa date est
+/// impossible (le temps système part alors de 1601).
+///
+/// # Safety
+/// Une fois, au démarrage, interruptions masquées, avant que le timer ne
+/// compte le temps d'interruption.
+pub unsafe fn init() -> Option<DateTime> {
+    // SAFETY: the caller's contract: nothing else touches the CMOS.
+    let date = unsafe { read_date() }?;
     BOOT_TIME.store(nt_time(date)?, Ordering::Release);
     Some(date)
+}
+
+/// Le début d'une seconde du RTC, vu entre deux lectures du compteur de
+/// performance ([`crate::timer::performance_counter`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SecondEdge {
+    /// Le temps système de la seconde qui commence, en 100 ns depuis 1601.
+    pub time: u64,
+    /// Le compteur au milieu de l'intervalle où la seconde a changé.
+    pub counter: u64,
+    /// Cet intervalle, en ticks du compteur : de la dernière lecture de la
+    /// seconde précédente à la première de la nouvelle. Une mise à jour du
+    /// RTC y tient (244 µs sous QEMU, 2 ms au plus sur un vrai RTC), et
+    /// l'arrêt du processeur par l'hôte, s'il tombe là.
+    pub width: u64,
+}
+
+/// L'écart du compteur au RTC entre deux débuts de seconde, en millionièmes
+/// du temps du RTC : positif quand le compteur compte trop de temps (sa
+/// fréquence est sous-estimée), négatif quand il en compte trop peu ; et
+/// l'incertitude des deux débuts, la moitié de leurs intervalles, dans la
+/// même unité. `None` si `last` ne suit pas `first`.
+pub fn drift_ppm(first: &SecondEdge, last: &SecondEdge, frequency: u64) -> Option<(i64, u64)> {
+    let rtc = last.time.checked_sub(first.time).filter(|&rtc| rtc > 0)?;
+    let ticks = last.counter.checked_sub(first.counter)?;
+    let to_100ns = |ticks: u64| u128::from(ticks) * 10_000_000 / u128::from(frequency);
+    let counter = to_100ns(ticks);
+    let drift = (counter as i128 - i128::from(rtc)) * 1_000_000 / i128::from(rtc);
+    let uncertainty = to_100ns((first.width + last.width) / 2) * 1_000_000 / u128::from(rtc);
+    Some((drift as i64, uncertainty as u64))
+}
+
+/// Attend le prochain début de seconde du RTC vu en `max_width` ticks du
+/// compteur au plus ; une seconde vue plus largement (l'hôte a arrêté le
+/// processeur pendant) laisse attendre la suivante. `None` après `limit`
+/// ticks du compteur.
+///
+/// # Safety
+/// Rien d'autre n'accède au CMOS en même temps (hors du démarrage, il n'est
+/// lu que par les scénarios).
+///
+/// # IRQL
+/// Tout niveau ; tourne jusqu'à `limit`.
+pub unsafe fn next_second(max_width: u64, limit: u64) -> Option<SecondEdge> {
+    let counter = || crate::timer::performance_counter().0;
+    let start = counter();
+    // The second last read, and the counter just before that read.
+    let mut previous: Option<(u8, u64)> = None;
+    loop {
+        let before = counter();
+        // SAFETY: the caller's contract. The seconds are read only when no
+        // update is near (status A), when they hold for 244 µs at least.
+        let second = unsafe { (cmos(0x0A) & STATUS_A_UPDATE_IN_PROGRESS == 0).then(|| cmos(0x00)) };
+        let after = counter();
+        if after.wrapping_sub(start) > limit {
+            return None;
+        }
+        let Some(second) = second else { continue };
+        if let Some((_, old_before)) = previous.filter(|&(old, _)| old != second) {
+            let width = after - old_before;
+            if width <= max_width {
+                // SAFETY: as above; the second just began: no update before
+                // the next one.
+                let time = nt_time(unsafe { read_date() }?)?;
+                return Some(SecondEdge { time, counter: old_before + width / 2, width });
+            }
+        }
+        previous = Some((second, before));
+    }
 }
 
 /// KeBootTime : le temps système au démarrage du timer, en 100 ns depuis
@@ -184,6 +270,27 @@ mod tests {
         assert_eq!(nt_time(date(2026, 13, 1, 0, 0, 0)), None);
         assert_eq!(nt_time(date(2026, 4, 31, 0, 0, 0)), None);
         assert_eq!(nt_time(date(1600, 12, 31, 0, 0, 0)), None);
+    }
+
+    /// Un compteur à 2,6 GHz entre deux secondes vues à 0,25 ms près.
+    fn edge(seconds: u64, counter: u64) -> SecondEdge {
+        SecondEdge { time: 134_380_964_960_000_000 + seconds * 10_000_000, counter, width: 650_000 }
+    }
+
+    /// Le compteur au pas du RTC ne dérive pas ; à la fréquence que la
+    /// calibration donnait sous un hôte chargé (2,684 GHz pour un TSC de
+    /// 2,611 GHz), il compte 2,7 % de temps en moins.
+    #[test]
+    fn the_counter_drifts_from_the_rtc_by_its_rate_error() {
+        const HZ: u64 = 2_611_200_000;
+        let (first, last) = (edge(0, 1_000), edge(5, 1_000 + 5 * HZ));
+        assert_eq!(drift_ppm(&first, &last, HZ), Some((0, 49)), "uncertainty: 0.25 ms in 5 s");
+        let (drift, _) = drift_ppm(&first, &last, 2_684_000_000).unwrap();
+        assert_eq!(drift, -27_123);
+        let (drift, _) = drift_ppm(&first, &last, HZ * 999 / 1000).unwrap();
+        assert_eq!(drift, 1_001, "a rate 0.1 % low counts 0.1 % too much");
+        assert_eq!(drift_ppm(&last, &first, HZ), None, "the edges out of order");
+        assert_eq!(drift_ppm(&first, &first, HZ), None, "the same second");
     }
 
     #[test]

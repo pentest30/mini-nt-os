@@ -197,7 +197,7 @@ fn dispatch(mut args: Args) -> Result<()> {
 
 /// Every ntoskrnl feature, checked together by `lint`.
 const ALL_KERNEL_FEATURES: &str =
-    "trace-syscalls,test-stack-overflow,test-ke-events,test-fpu,test-bugcheck,test-ke-starvation,\
+    "trace-syscalls,test-stack-overflow,test-ke-events,test-fpu,test-clock-rtc,test-bugcheck,test-ke-starvation,\
      test-page-fault-irql,test-page-fault-access-violation,test-critical-process,\
      test-critical-thread,heartbeat";
 
