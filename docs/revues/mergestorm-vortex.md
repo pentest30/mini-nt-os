@@ -58,7 +58,8 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [248](https://github.com/pentest30/mini-nt-os/pull/248) | 3 | 2 | 1 | 0 | 0 | 0 | 1 |
 | [250](https://github.com/pentest30/mini-nt-os/pull/250) | 6 | 4 | 0 | 2 | 0 | 0 | 0 |
 | [255](https://github.com/pentest30/mini-nt-os/pull/255) | 3 | 1 | 0 | 1 | 0 | 1 | 1 |
-| **Total** | **161** | **92** | **22** | **11** | **7** | **29** | **10** |
+| [257](https://github.com/pentest30/mini-nt-os/pull/257) | 1 | 1 | 0 | 0 | 0 | 0 | 1 |
+| **Total** | **162** | **93** | **22** | **11** | **7** | **29** | **11** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
 220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 243, 248, 250 et 255 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
@@ -764,3 +765,17 @@ Puis `ff9220e`, relu par Vortex le 2026-12-13 : une remarque, évaluée le même
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `kernel/ke/src/sched.rs:2091` | `terminate_user_threads` saute les threads en cours d'exécution : un thread utilisateur qui s'exécute sur un AP survit, alors que `kernel_main` compte sur cet appel pour que le shell du noyau lise seul le clavier et le port série. | Inatteignable | Vrai de la fonction : un thread de Ps peut s'exécuter sur un AP. Mais dans ce chemin, l'ancien lanceur (pris seulement si win32k n'a pas l'écran), ceux qui lisent la console sont les threads de l'ancien chargeur, que `create_user_thread` garde sur le processeur de démarrage (`owner` nul), là où s'exécute aussi cette fonction : aucun n'y est en cours d'exécution. Un thread de Ps ne lit ni le clavier ni le port série ; ses entrées passent par win32k. | Rien. |
+
+## PR 257 : les processeurs et les affinités annoncés aux programmes
+
+Commit relu : `1df4aa2`, par Vortex et Codex. Évalué le 2026-12-13. Une remarque de Vortex, une de Codex.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ps/src/ethread.rs:588` | `EThread::set_affinity` vérifie l'affinité contre celle du processus, puis la donne sans verrou : un `EProcess::set_affinity` qui rétrécit le processus entre les deux et donne son masque au thread est écrasé, et le thread s'exécute hors des processeurs du processus. De même à la création d'un thread (`ethread.rs:1043`). | Fondé | La vérification lit `process.affinity()`, puis `apply_affinity` écrit sans rien tenir ; la création donnait aussi `process.affinity()` sans verrou. | `616ae2b` : un verrou par processus (`EProcess::lock_affinity`, un `KGuardedMutex` : le thread courant peut changer de processeur sous lui), sous lequel le thread vérifie et prend son affinité, et un thread créé celle du processus. `ncpu1.c` (scénario `smp-count`) : 300 tours de trois changements à la fois, puis l'affinité de chaque thread vérifiée. |
+
+Manqué, trouvé par Codex sur le même commit :
+
+| Où | Défaut | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ps/src/eprocess.rs:593` | Deux SetProcessAffinityMask à la fois : l'écriture atomique du masque ne sérialise pas sa propagation aux threads ; A écrit 1, B écrit 2 et le donne à tous, A donne ensuite 1 : le processus dit 2, ses threads s'exécutent sur le processeur 0. | Fondé | `EProcess::set_affinity` écrivait le masque, puis le donnait à une copie de la liste des threads, sans verrou ; l'appelant se déplace lui-même pendant sa propagation, ce qui laisse l'autre la finir avant lui. KeSetAffinityProcess de ReactOS écrit et propage sous le verrou du processus. | `616ae2b` : le même verrou tient l'écriture et la propagation ; le même test. |
