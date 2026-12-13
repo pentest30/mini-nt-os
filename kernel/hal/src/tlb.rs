@@ -110,14 +110,18 @@ pub fn invalidate(directory: Option<u64>, scope: Scope) {
     }
     let old = raise_to_dispatch();
     flush_local(scope);
-    shoot_down(pcr::active_count(), directory, scope);
+    shoot_down(directory, scope);
     lower(old);
 }
 
 /// The other processors' part of [`invalidate`], at DISPATCH_LEVEL at least.
-fn shoot_down(count: u32, directory: Option<u64>, scope: Scope) {
+fn shoot_down(directory: Option<u64>, scope: Scope) {
     // The change is visible before the recordings are read.
     fence(Ordering::SeqCst);
+    // The processors are counted under the lock: one that starts
+    // meanwhile ([`exclusive`]) is announced before the lock is free.
+    acquire();
+    let count = pcr::active_count();
     let me = pcr::current().number();
     let targets = (0..count)
         .filter(|&n| n != me)
@@ -125,9 +129,9 @@ fn shoot_down(count: u32, directory: Option<u64>, scope: Scope) {
         .filter(|(_, p)| directory.is_none_or(|d| p.directory() == d))
         .fold(0u32, |mask, (n, _)| mask | 1 << n);
     if targets == 0 {
+        BUSY.store(false, Ordering::Release);
         return;
     }
-    acquire();
     PAGE.store(
         match scope {
             Scope::Page(page) => page,
