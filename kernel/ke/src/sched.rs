@@ -522,6 +522,12 @@ pub struct Scheduler {
     /// Bit `n` : le processeur `n` doit examiner une commutation, à lui
     /// demander verrou tenu.
     pokes: u32,
+    /// Par processeur : la priorité du plus urgent des threads prêts qui
+    /// l'ont désigné depuis qu'il a examiné une commutation, 0 sans.
+    /// [`target`](Self::target) la compte comme celle de son thread
+    /// courant : des threads rendus prêts sous un même verrou désignent
+    /// des processeurs différents.
+    preempting: [u8; MAX_PROCESSORS],
     /// Ticks d'horloge vus par le processeur de démarrage
     /// ([`dispatch`](Self::dispatch)).
     clock: u64,
@@ -542,6 +548,7 @@ impl Scheduler {
             idle: [ptr::null_mut(); MAX_PROCESSORS],
             idle_set: 0,
             pokes: 0,
+            preempting: [0; MAX_PROCESSORS],
             clock: 0,
         }
     }
@@ -607,20 +614,26 @@ impl Scheduler {
     /// d'affinité `affinity`, qui s'est exécuté en dernier sur `last` : un
     /// processeur inactif (`last` d'abord), qui n'est plus inactif pour les
     /// suivants ; sinon celui dont le thread courant est le moins prioritaire,
-    /// s'il l'est moins que `p`.
+    /// s'il l'est moins que `p`. Un processeur désigné compte pour les
+    /// suivants avec la priorité du thread qui l'a désigné
+    /// ([`preempting`](Self::preempting)), jusqu'à ce qu'il examine sa
+    /// commutation.
     fn target(&mut self, p: u8, affinity: u32, last: u32) -> Option<usize> {
         let idle = self.idle_set & affinity;
-        if idle != 0 {
+        let cpu = if idle != 0 {
             let cpu = if idle & (1 << last) != 0 { last } else { idle.trailing_zeros() };
             self.idle_set &= !(1 << cpu);
-            return Some(cpu as usize);
-        }
-        (0..MAX_PROCESSORS)
-            .filter(|&cpu| affinity & (1 << cpu) != 0 && !self.current[cpu].is_null())
-            .map(|cpu| (cpu, priority(self.current[cpu])))
-            .filter(|&(_, current)| current < p)
-            .min_by_key(|&(_, current)| current)
-            .map(|(cpu, _)| cpu)
+            cpu as usize
+        } else {
+            (0..MAX_PROCESSORS)
+                .filter(|&cpu| affinity & (1 << cpu) != 0 && !self.current[cpu].is_null())
+                .map(|cpu| (cpu, priority(self.current[cpu]).max(self.preempting[cpu])))
+                .filter(|&(_, current)| current < p)
+                .min_by_key(|&(_, current)| current)
+                .map(|(cpu, _)| cpu)?
+        };
+        self.preempting[cpu] = self.preempting[cpu].max(p);
+        Some(cpu)
     }
 
     /// `thread` sort d'une attente, réveillé avec le relèvement `increment`, et
@@ -769,6 +782,7 @@ impl Scheduler {
             (*thread).processor = cpu as u32;
         }
         self.current[cpu] = thread;
+        self.preempting[cpu] = 0;
         if thread == self.idle[cpu] {
             self.idle_set |= 1 << cpu;
         } else {
@@ -819,6 +833,8 @@ impl Scheduler {
         if cpu == 0 {
             self.clock += u64::from(ticks);
         }
+        // It examines its switch: what designated it is in the queues.
+        self.preempting[cpu] = 0;
         let cur = self.current[cpu];
         if cur == self.idle[cpu] {
             let Some(next) = self.pop_highest(cpu) else {
@@ -2739,6 +2755,39 @@ mod tests {
         let peer = thread(6);
         assert!(!ready(&mut s, peer, false), "nobody runs a less urgent thread than it");
         assert_eq!(s.take_pokes(), 0);
+    }
+
+    #[test]
+    fn threads_readied_together_designate_different_processors() {
+        // Vortex on PR 255: under one hold of the lock, the second urgent
+        // thread designated the processor the first had designated.
+        let (mut s, _) = processors(3);
+        let (low, mid) = (thread(4), thread(6));
+        ready(&mut s, low, false);
+        ready(&mut s, mid, false);
+        s.take_pokes();
+        assert_eq!(s.dispatch(1, 0), Some(mid));
+        assert_eq!(s.dispatch(2, 0), Some(low));
+        let (a, b) = (thread(15), thread(15));
+        assert!(ready(&mut s, a, false));
+        assert!(ready(&mut s, b, false));
+        assert_eq!(s.take_pokes(), 0b110, "the two least urgent processors");
+        assert_eq!(s.dispatch(2, 0), Some(a));
+        assert_eq!(s.dispatch(1, 0), Some(b));
+        // Idle processors designated count for the next ones too.
+        let (mut s, _) = processors(3);
+        let urgent = [thread(10), thread(10), thread(10)];
+        for t in urgent {
+            assert!(ready(&mut s, t, false));
+        }
+        assert_eq!(s.take_pokes(), 0b111, "two idle processors, then the busy one");
+        // A processor that examined its switch is designated by its thread
+        // again.
+        assert_eq!(s.dispatch(0, 0), Some(urgent[0]));
+        assert_eq!(s.dispatch(1, 0), Some(urgent[1]));
+        assert_eq!(s.dispatch(2, 0), Some(urgent[2]));
+        assert!(ready(&mut s, thread(11), false));
+        assert_eq!(s.take_pokes().count_ones(), 1);
     }
 
     #[test]

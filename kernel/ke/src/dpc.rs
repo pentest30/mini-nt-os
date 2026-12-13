@@ -220,8 +220,11 @@ pub unsafe fn ke_remove_queue_dpc(dpc: *const KDpc) -> bool {
             if (*dpc).queue.load(Ordering::Acquire) != queue {
                 return false;
             }
+            // Unlinked before it says it is in no queue: an insertion on
+            // another processor may then claim it and rewrite its links.
+            let removed = q.remove(dpc);
             (*dpc).queue.store(0, Ordering::Release);
-            q.remove(dpc)
+            removed
         }
     })
 }
