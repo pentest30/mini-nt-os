@@ -145,6 +145,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["pnp1.c"], "PNP1.EXE", Toolchain::MinGwWin32),
     (&["sound1.c"], "SOUND1.EXE", Toolchain::MinGwWin32),
     (&["wave1.c"], "WAVE1.EXE", Toolchain::MinGwWin32),
+    (&["dsound1.c"], "DSOUND1.EXE", Toolchain::MinGwWin32),
     (&["minoinit.c"], "MINOINIT.EXE", Toolchain::MinGwWin32),
 ];
 
@@ -157,8 +158,9 @@ const SYSTEM_PROGRAMS: &[&str] = &["MINOINIT.EXE"];
 /// every program, kernel32, user32 and gdi32 for the Win32 ones; d3d9 for
 /// the Direct3D probe (M8), whose import closure brings wined3d and Mesa;
 /// dinput8 for the DirectInput test (M8); winmm for the clock's resolution
-/// (M8).
-const LIBRARIES: &[&str] = &["ntdll", "kernel32", "user32", "gdi32", "ole32", "oleaut32", "d3d9", "dinput8", "winmm"];
+/// (M8); dsound for the DirectSound test (M8).
+const LIBRARIES: &[&str] =
+    &["ntdll", "kernel32", "user32", "gdi32", "ole32", "oleaut32", "d3d9", "dinput8", "winmm", "dsound"];
 
 /// MinGW: no C runtime, no stack protector, no unwind tables.
 const GCC_FLAGS: &[&str] = &[
