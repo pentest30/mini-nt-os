@@ -56,8 +56,8 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | [243](https://github.com/pentest30/mini-nt-os/pull/243) | 3 | 2 | 1 | 0 | 0 | 0 | 0 |
 | [248](https://github.com/pentest30/mini-nt-os/pull/248) | 3 | 2 | 1 | 0 | 0 | 0 | 1 |
-| [250](https://github.com/pentest30/mini-nt-os/pull/250) | 4 | 2 | 0 | 2 | 0 | 0 | 0 |
-| **Total** | **156** | **89** | **22** | **10** | **7** | **28** | **9** |
+| [250](https://github.com/pentest30/mini-nt-os/pull/250) | 6 | 4 | 0 | 2 | 0 | 0 | 0 |
+| **Total** | **158** | **91** | **22** | **10** | **7** | **28** | **9** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
 220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 243, 248 et 250 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
@@ -735,3 +735,10 @@ Commit relu par Vortex : `c79207e`. Évalué le 2026-12-13. Quatre remarques ; C
 
 Aucune de ces suites n'a de test qui l'aurait vue : deux chemins qu'aucun appelant n'atteint dans cette PR, et un
 délai expiré dans le code de vérification lui-même. Aucun défaut manqué vérifié.
+
+Puis `f1169e4`, relu par Vortex le 2026-12-13 : deux remarques, évaluées le même jour.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ntoskrnl/src/smp.rs:178` | À l'expiration, `run_on` remet la routine à 0, ce qui n'arrête pas une routine que l'AP a déjà prise : finie plus tard, elle met `done` et son résultat, et la demande suivante à ce processeur, qui efface `done` avant de publier la sienne, peut rendre ce résultat tardif. | Fondé | `do_work` prend la routine par un `swap`, puis écrit le résultat et `done` ; `run_on` efface `done` avant de publier. Après l'expiration de la moitié basse, la moitié haute pouvait lire la réponse de la première : une seconde ligne fausse, après un échec déjà dit. L'exemple de Vortex (la moitié haute qui expire sur sa première lecture) rend `None` de toute façon. | `48477c9`, le champ `abandoned` : une routine prise et pas finie à temps garde la place jusqu'à sa réponse, une qui n'a pas été prise est retirée (`compare_exchange`). `check_abandoned_work` (une routine de 200 ms abandonnée après 20, puis une autre demande) le vérifie à chaque démarrage à plusieurs processeurs ; `tlb-shootdown` l'attend, et échoue sans le champ (la demande suivante rend la réponse tardive). |
+| `kernel/ntoskrnl/src/smp.rs:300` | `mm::kstack::allocate()?` rend `None` sans délai expiré : `check_shootdown` dit « TLB shootdown failed, kernel half: read None » et ne rend pas les deux pages du test. | Fondé | `check_shootdown` ne rend les pages que si les deux moitiés ont répondu, et ne distinguait pas une allocation ratée d'un AP muet. `AddressSpace::new()?` dans la moitié basse avait le même défaut, et la première page restait prise quand la seconde manquait. | `48477c9` : les deux pages, l'espace et la pile alloués d'abord, rendus si l'un manque (« not checked »). Pas de test : il faudrait manquer de mémoire au bout de la phase 1. |
