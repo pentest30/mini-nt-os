@@ -55,10 +55,10 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [239](https://github.com/pentest30/mini-nt-os/pull/239) | 12 | 8 | 4 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | [243](https://github.com/pentest30/mini-nt-os/pull/243) | 3 | 2 | 1 | 0 | 0 | 0 | 0 |
-| [248](https://github.com/pentest30/mini-nt-os/pull/248) | 2 | 1 | 1 | 0 | 0 | 0 | 1 |
-| [250](https://github.com/pentest30/mini-nt-os/pull/250) | 4 | 2 | 0 | 2 | 0 | 0 | 0 |
-| [255](https://github.com/pentest30/mini-nt-os/pull/255) | 2 | 1 | 0 | 0 | 0 | 1 | 1 |
-| **Total** | **157** | **89** | **22** | **10** | **7** | **29** | **10** |
+| [248](https://github.com/pentest30/mini-nt-os/pull/248) | 3 | 2 | 1 | 0 | 0 | 0 | 1 |
+| [250](https://github.com/pentest30/mini-nt-os/pull/250) | 6 | 4 | 0 | 2 | 0 | 0 | 0 |
+| [255](https://github.com/pentest30/mini-nt-os/pull/255) | 3 | 1 | 0 | 1 | 0 | 1 | 1 |
+| **Total** | **161** | **92** | **22** | **11** | **7** | **29** | **10** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
 220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 243, 248, 250 et 255 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
@@ -620,7 +620,6 @@ documentation.
 
 Défauts manqués : aucun trouvé à la relecture des corrections.
 
-
 ## PR 239 : l'horloge à une milliseconde (ADR-028)
 
 Commits relus par Vortex : `0a58ac3` (la PR entière), puis `17e9852`, `d86c46d`, `64729fb`, `5784982`, `22771f0` et
@@ -718,6 +717,12 @@ Manqué, trouvé par Codex sur le même commit :
 |---|---|---|---|---|
 | `kernel/ntoskrnl/src/smp.rs:54` | Plus de 32 processeurs, et le BSP après les 32 premières entrées actives de la MADT : la liste le laisse dehors, la boucle démarre ses 32 AP, et le dernier prend le numéro 32, hors du tableau des KPCR. | Fondé | `hal::acpi::local_apics` garde les `MAX_PROCESSORS` premières entrées actives et compte les autres (`ignored`) ; la boucle ne regardait pas `active_count`, et `pcr::init_processor(32)` indexe hors du tableau. | `f67a957` : les processeurs à démarrer viennent de `hal::acpi::LocalApics::others`, 31 au plus quelle que soit la place du BSP ; un test hôte, qui échoue sans la borne. |
 
+Puis `f818b6f`, relu par Vortex le 2026-12-13 : une remarque, évaluée le même jour.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/hal/src/acpi.rs:165` | Une entrée x2APIC d'identifiant au-dessus de 255 est gardée sans condition ; en mode xAPIC, `send_ipi` écrit `apic_id << 24` dans la destination de 8 bits de l'ICR : 0x100 devient 0, et INIT et SIPI vont à l'APIC 0, le BSP. | Fondé | `hal::timer::send_ipi` écrit `apic_id << 24` dans ICR_HIGH hors du mode x2APIC, et `local_apics` garde tout identifiant d'une entrée x2APIC active. Un firmware qui annonce de tels identifiants démarre d'ordinaire en mode x2APIC, mais rien ne l'imposait ici. | `hal::acpi::LocalApics::others` laisse, hors du mode x2APIC (`hal::timer::x2apic`), les identifiants au-dessus de `MAX_XAPIC_ID`, et `ntoskrnl::smp::start` dit combien ; un test hôte, qui échoue sans le filtre. |
+
 ## PR 250 : IPI et TLB shootdown
 
 Commit relu par Vortex : `c79207e`. Évalué le 2026-12-13. Quatre remarques ; Codex n'en a fait aucune.
@@ -731,6 +736,13 @@ Commit relu par Vortex : `c79207e`. Évalué le 2026-12-13. Quatre remarques ; C
 
 Aucune de ces suites n'a de test qui l'aurait vue : deux chemins qu'aucun appelant n'atteint dans cette PR, et un
 délai expiré dans le code de vérification lui-même. Aucun défaut manqué vérifié.
+
+Puis `f1169e4`, relu par Vortex le 2026-12-13 : deux remarques, évaluées le même jour.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ntoskrnl/src/smp.rs:178` | À l'expiration, `run_on` remet la routine à 0, ce qui n'arrête pas une routine que l'AP a déjà prise : finie plus tard, elle met `done` et son résultat, et la demande suivante à ce processeur, qui efface `done` avant de publier la sienne, peut rendre ce résultat tardif. | Fondé | `do_work` prend la routine par un `swap`, puis écrit le résultat et `done` ; `run_on` efface `done` avant de publier. Après l'expiration de la moitié basse, la moitié haute pouvait lire la réponse de la première : une seconde ligne fausse, après un échec déjà dit. L'exemple de Vortex (la moitié haute qui expire sur sa première lecture) rend `None` de toute façon. | `48477c9`, le champ `abandoned` : une routine prise et pas finie à temps garde la place jusqu'à sa réponse, une qui n'a pas été prise est retirée (`compare_exchange`). `check_abandoned_work` (une routine de 200 ms abandonnée après 20, puis une autre demande) le vérifie à chaque démarrage à plusieurs processeurs ; `tlb-shootdown` l'attend, et échoue sans le champ (la demande suivante rend la réponse tardive). |
+| `kernel/ntoskrnl/src/smp.rs:300` | `mm::kstack::allocate()?` rend `None` sans délai expiré : `check_shootdown` dit « TLB shootdown failed, kernel half: read None » et ne rend pas les deux pages du test. | Fondé | `check_shootdown` ne rend les pages que si les deux moitiés ont répondu, et ne distinguait pas une allocation ratée d'un AP muet. `AddressSpace::new()?` dans la moitié basse avait le même défaut, et la première page restait prise quand la seconde manquait. | `48477c9` : les deux pages, l'espace et la pile alloués d'abord, rendus si l'un manque (« not checked »). Pas de test : il faudrait manquer de mémoire au bout de la phase 1. |
 
 ## PR 255 : Ke sur tous les processeurs
 
@@ -746,3 +758,9 @@ Manqué, trouvé par Codex sur le même commit :
 | Où | Défaut | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `kernel/ke/src/dpc.rs:224` | `ke_remove_queue_dpc` met le numéro de file du DPC à 0 avant de le retirer : une insertion sur un autre processeur peut le prendre entre-temps, sous le verrou de sa propre file, et récrire ses liens pendant que `DpcQueue::remove` les défait, ce qui abîme l'une des deux files. | Inatteignable | Vrai de la fonction : le retrait et l'insertion prennent deux verrous différents, que seul le numéro de file accorde, et il disait le DPC libre avant que ses liens soient défaits. KeRemoveQueueDpc de ReactOS retire l'entrée, puis efface `DpcData`. Mais seul un autotest du démarrage (`ntoskrnl`, sur le processeur de démarrage) appelle `ke_remove_queue_dpc` aujourd'hui. | `39a459e` : le DPC retiré, puis son numéro de file à 0. Pas de test : la fenêtre tient entre deux instructions sous un verrou, qu'aucun test hôte n'atteint. |
+
+Puis `ff9220e`, relu par Vortex le 2026-12-13 : une remarque, évaluée le même jour.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ke/src/sched.rs:2091` | `terminate_user_threads` saute les threads en cours d'exécution : un thread utilisateur qui s'exécute sur un AP survit, alors que `kernel_main` compte sur cet appel pour que le shell du noyau lise seul le clavier et le port série. | Inatteignable | Vrai de la fonction : un thread de Ps peut s'exécuter sur un AP. Mais dans ce chemin, l'ancien lanceur (pris seulement si win32k n'a pas l'écran), ceux qui lisent la console sont les threads de l'ancien chargeur, que `create_user_thread` garde sur le processeur de démarrage (`owner` nul), là où s'exécute aussi cette fonction : aucun n'y est en cours d'exécution. Un thread de Ps ne lit ni le clavier ni le port série ; ses entrées passent par win32k. | Rien. |
