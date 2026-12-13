@@ -1012,7 +1012,9 @@ Mm garde déjà la mémoire sous 1 Mio hors de la base PFN pour le trampoline de
   - APC : livrer les APC noyau du thread courant ;
   - TLB : appliquer un paquet de shootdown.
 
-  Avant l'écran STOP, un NMI arrête les autres CPU.
+  Avant l'écran STOP, une IPI (FREEZE) arrête les autres CPU (`hal::ipi::freeze_others`), qui la servent aussi en
+  attendant un verrou interruptions masquées. Un CPU figé interruptions masquées hors d'une telle attente ne
+  l'entend pas ; un NMI l'arrêterait, mais le NMI sert déjà au relevé des threads (`ke::report`).
 - **Le TLB shootdown** (Mm).
   - Changer une entrée présente (démapper, changer une protection, décommiter, copier sur écriture, rendre une
     table de pages) invalide l'entrée sur ce CPU, puis sur les autres CPU où l'espace d'adresses est actif. Mm
