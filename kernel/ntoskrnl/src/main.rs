@@ -9727,7 +9727,8 @@ fn event_ping_pong_test(pinger_priority: u8, label: &str) {
 
 /// Starvation (M1, boosts): a thread of priority 4 is ready while one of
 /// priority 9 spins. The balance set manager raises the starved thread to 15
-/// once it has been ready for 4 s, at its next pass (one per second); the
+/// once it has been ready for 4 s, give or take a 10 ms tick
+/// (`ke::sched::STARVATION_TICKS`), at its next pass (one per second); the
 /// starved thread then runs, and the spinning thread, which watches for it,
 /// stops. Without that raise, the starved thread runs only once the other
 /// gives up, 10 s later, after the boot thread has seen it had not run.
@@ -9767,9 +9768,28 @@ fn starvation_test() {
     assert_eq!(status, STATUS_WAIT_0, "the spinning thread did not end");
     let ran_at = RAN_AT.load(Ordering::Acquire);
     assert_ne!(ran_at, 0, "the starved thread never ran while the other spun");
-    let after_ms = (ran_at - START.load(Ordering::Relaxed)) / MS;
-    assert!((4000..6000).contains(&after_ms), "the starved thread ran after {after_ms} ms, not after 4 to 5 s");
-    log::info!("[ke-starvation] the starved thread ran after {} ms, raised by the balance set manager", after_ms);
+    let start = START.load(Ordering::Relaxed);
+    let after_ms = (ran_at - start) / MS;
+    // The balance set manager counts 10 ms tick boundaries, as
+    // KiScanReadyQueues counts KeTickCount: the starved thread is dated from
+    // the start of the tick it was readied in (at or after the tick of
+    // START), and raised by the first pass after its 400th boundary, which
+    // the thread then sees passed: at least 400 boundaries from START to
+    // RAN_AT. With START anywhere in its tick (the interrupt time comes
+    // every millisecond, ADR-028), that is more than 3 990 ms, not 4 s: the
+    // scenario failed once in CI at 3 998 ms. The pass comes at most a
+    // second and a tick after the 400th boundary: under 6 s.
+    let ticks = u64::from(hal::timer::ticks_completed(start, ran_at));
+    assert!(
+        ticks >= ke::sched::STARVATION_TICKS && after_ms < 6000,
+        "the starved thread ran after {after_ms} ms ({ticks} ticks of 10 ms), not after {} ticks to 6 s",
+        ke::sched::STARVATION_TICKS,
+    );
+    log::info!(
+        "[ke-starvation] the starved thread ran after {} ms ({} ticks), raised by the balance set manager",
+        after_ms,
+        ticks,
+    );
 }
 
 /// M1 exit criterion (05): four kernel threads compute in floating point at
