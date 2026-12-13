@@ -688,8 +688,9 @@ Aucun défaut manqué vérifié.
 
 ## PR 251 : la course de NtReplyPort (`Waiting::Done`)
 
-Commit relu par Vortex : `dc96578` (la PR entière). Évalué le 2026-12-13. Une remarque ; Codex n'a pas relu la PR
-(limite d'usage de son compte).
+Commits relus par Vortex : `dc96578` (la PR entière), puis `d1ca21f`, dont la passe redonne la même remarque comme
+encore ouverte, 32 s après la réponse dans son fil, sans en ajouter. Évalué le 2026-12-13. Une remarque ; Codex n'a pas
+relu la PR (limite d'usage de son compte).
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
