@@ -797,9 +797,9 @@ NtIsProcessInJob manquent, tolérés.
 Écarts et limites :
 - La sécurité des tubes : le descripteur de leur création est ignoré, le contrôle d'accès d'un client est celui du
   type `File` (ADR-011) ; FSCTL_PIPE_IMPERSONATE (ImpersonateNamedPipeClient, que le serveur de `rpcrt4` appellera pour
-  chaque appel) manque, comme FSCTL_PIPE_TRANSCEIVE (TransactNamedPipe ; fait au M8), les événements de tube
-  (FSCTL_PIPE_ASSIGN_EVENT, FSCTL_PIPE_QUERY_EVENT) et le processus client : `STATUS_NOT_IMPLEMENTED`, journalisé une
-  fois.
+  chaque appel) manque, comme les événements de tube (FSCTL_PIPE_ASSIGN_EVENT, FSCTL_PIPE_QUERY_EVENT) et le
+  processus client : `STATUS_NOT_IMPLEMENTED`, journalisé une fois. FSCTL_PIPE_TRANSCEIVE (TransactNamedPipe), qui
+  manquait aussi, est fait au M8 (`io::npfs::PipeFile::transceive`).
 - FSCTL_PIPE_WAIT attend dans l'appel, même sur un fichier asynchrone ; une attente synchrone ne s'interrompt pas pour
   une APC (`FILE_SYNCHRONOUS_IO_ALERT` vaut `NONALERT`) ; pas de ports de complétion.
 - La fin d'un thread n'annule pas ses demandes (IoCancelThreadIo) : une demande dont le thread se termine est

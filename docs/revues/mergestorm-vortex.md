@@ -54,11 +54,12 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [238](https://github.com/pentest30/mini-nt-os/pull/238) | 4 | 3 | 1 | 0 | 0 | 0 | 2 |
 | [239](https://github.com/pentest30/mini-nt-os/pull/239) | 12 | 8 | 4 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
+| [252](https://github.com/pentest30/mini-nt-os/pull/252) | 5 | 2 | 0 | 0 | 1 | 2 | 0 |
 | [260](https://github.com/pentest30/mini-nt-os/pull/260) | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **146** | **83** | **20** | **8** | **7** | **28** | **9** |
+| **Total** | **151** | **85** | **20** | **8** | **8** | **30** | **9** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242 et 260 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
+220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 252 et 260 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
 à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
@@ -71,10 +72,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (83 sur 146). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (85 sur 151). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 146. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 30 sur 151. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -686,6 +687,24 @@ Commits relus par Vortex : `5e8bc38` et `7aa4412` (rien à corriger), puis `e370
 
 Aucun défaut manqué vérifié.
 
+## PR 252 : le filtre de rendu du son et ses interfaces
+
+Commits relus par Vortex : `02d2a66` (la PR entière, 45 fichiers sur 46), puis `4b9897c` (les entrées de la CI), qui
+redonne les cinq mêmes remarques. Évalué le 2026-12-13. La PR a été ouverte sur `main` avant la fusion de la PR 247
+(le premier pas du son) : la première passe a relu ses commits avec ceux de la 247, et trois remarques portent sur du
+code de la 247, déjà dans `main`. Leurs suites viennent par cette PR. Codex ne l'a pas relue (limite d'usage de son
+compte).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m5-csrss.md:800` | La liste des FSCTL qui manquent dit FSCTL_PIPE_TRANSCEIVE manquant (« manque, comme ») et fait au M8. | Fondé | La phrase met TRANSCEIVE parmi les FSCTL qui rendent `STATUS_NOT_IMPLEMENTED`, puis le dit fait : `io::npfs::PipeFile::transceive` le sert depuis la PR 247. | La liste ne le compte plus ; une phrase dit qu'il manquait et qu'il est fait au M8. |
+| `kernel/io/src/npfs/mod.rs:723` | `transceive` écrit avec `FILE_PIPE_MESSAGE_MODE` au lieu du mode de lecture de l'autre extrémité, comme `write` : un lecteur en attente en mode octets, au tampon plus petit que le message, finirait en `STATUS_BUFFER_OVERFLOW` au lieu de `STATUS_SUCCESS`. | Sans suite | NpTransceive de ReactOS passe `FILE_PIPE_MESSAGE_MODE` à NpWriteDataQueue (`drivers/filesystems/npfs/fsctrl.c:549`), quand NpCommonWrite passe le mode de l'autre extrémité (`write.c:96` et `:101`). Mino suit les deux. | Rien ; réponse dans le fil. |
+| `kernel/ks/src/tests.rs:175` | Le test et `Volume::description` mettent le pas de KSPROPERTY_STEPPING_LONG avant les bornes ; dans KS, les bornes viendraient d'abord, et `mmixer` lirait le pas comme minimum. | Faux | `ks.h` de ReactOS : `SteppingDelta`, `Reserved`, puis `Bounds` (`sdk/include/psdk/ks.h:1641`) ; `mmixer` lit `Range->Bounds.SignedMinimum` et `SignedMaximum` après `Members + 1` (`sdk/lib/drivers/sound/mmixer/controls.c:190` à `:197`). Le test lit le minimum en 64, après la description (40 octets), l'en-tête des membres (16), le pas et le mot réservé. | Rien ; réponse dans le fil. |
+| `kernel/ntoskrnl/src/sys/device.rs:113` | Les événements de l'appelant et du fichier sont remis à zéro avant le pilote et les copies : une erreur les laisse à zéro, et qui les attend bloque, contre le commentaire du module (« une erreur n'écrit rien »). | Sans suite | IopDeviceFsIoControl remet l'événement de l'appelant et celui du fichier à zéro avant l'IRP (`ntoskrnl/io/iomgr/iofunc.c:136`, `:275`), et IopCompleteRequest ne les signale pas pour une erreur d'une requête qui n'a pas rendu `STATUS_PENDING` (`irp.c:331`) : l'appelant ne les attend pas, il a l'erreur. Le commentaire du module ne disait pas la remise à zéro. | Le commentaire du module dit la remise à zéro, et qu'une erreur laisse les deux événements à zéro. |
+| `tests/native/minoinit.c:326` | L'attente de PlugPlay boucle sans borne tant que le service démarre : un `umpnpmgr` figé finirait l'installation au délai du scénario, sans ligne `[minoinit] stopped:`. | Fondé | La boucle suit EnableUserModePnpManager de `syssetup`, sans borne aussi (`dll/win32/syssetup/install.c`), mais `minoinit` est le programme d'installation de Mino : rien ne dépend de son attente, et l'attente de la SAM qui suit est bornée (`SAM_WAIT_MS`). Un service qui reste à démarrer n'aurait laissé que le relevé du run expiré. | `PNP_WAIT_MS` (60 s) : passé ce temps, la ligne dit le temps, le point de contrôle et l'indication d'attente, puis `stop`. Pas de test : aucun scénario ne fige PlugPlay au démarrage. |
+
+Aucun défaut manqué vérifié.
+
 ## PR 260 : DirectSound, un tampon secondaire rempli à chaque notification
 
 Commit relu par Vortex : `78c62ec` (la PR entière, 13 fichiers), rien à corriger. Codex ne l'a pas relue (limite
@@ -703,4 +722,4 @@ Défaut manqué, trouvé à la relecture du diff :
   `sound-gap = 500` joint alors ses deux parties, et seule la durée montre le retard, au-delà de 50 ms. Sans
   `sound-gap`, un silence de plus de 30 ms (`GAP_WINDOWS`) aurait déjà coupé le ton en deux : `sound-gap` laisse
   passer un retard de 30 à 50 ms à cet endroit, l'écart que la tolérance de durée laisse déjà partout ailleurs.
-  Corrigé par un commit de documentation : les deux textes disent ce qu'une moitié en retard rejoue et l'exception.
+  Corrigé dans `f073e537` : les deux textes disent ce qu'une moitié en retard rejoue et l'exception.
