@@ -923,7 +923,7 @@ machine (le noyau des PR 181, 182 et de ce correctif dans la partition EFI de so
 l'assistant du premier démarrage au centre de l'écran, puis son Start Center agrandi dans la zone de travail, la
 barre des tâches visible dessous. Restent : le bouton d'OpenOffice dans la barre des tâches, que rien n'y met ; le
 service RpcSs, que `services.exe` ne peut démarrer (TransactNamedPipe : FSCTL_PIPE_TRANSCEIVE, classe 5 de
-NtFsControlFile des tubes, manque).
+NtFsControlFile des tubes, manque ; fait au M8, [`m8-son.md`](m8-son.md#le-service-plugplay-sous-mino-le-premier-pas)).
 ### Plus de 64 threads : les runtimes de Visual C++ d'OpenOffice, le 2026-11-23
 
 Dans l'image VirtualBox (`cargo xtask image --apps`), l'installeur d'Apache OpenOffice 4.1.17 passe son contrôle de
