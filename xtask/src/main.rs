@@ -24,6 +24,7 @@
 //! `kvm`.
 
 mod apps;
+mod docs;
 mod fat32;
 mod game;
 mod icd;
@@ -44,6 +45,7 @@ mod tar;
 #[cfg(windows)]
 mod timer_resolution;
 mod userland;
+mod wav;
 mod zip;
 
 use std::path::{Path, PathBuf};
@@ -205,8 +207,10 @@ const ALL_KERNEL_FEATURES: &str =
 /// and the kernel and loader on their own targets (cfg(target_os = "none")
 /// code), the kernel with and without its features. `-D warnings` goes to
 /// clippy, not RUSTFLAGS, which would replace the target flags of
-/// .cargo/config.toml.
+/// .cargo/config.toml. First, the docs that a merge can damage without a
+/// conflict (`docs.rs`).
 fn lint(ws: &Workspace) -> Result<()> {
+    docs::check(&ws.root)?;
     cargo(ws, &["fmt", "--all", "--check"])?;
     cargo(ws, &["run", "--quiet", "-p", "syscall-gen", "--", "--check"])?;
     cargo(ws, &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])?;
@@ -334,6 +338,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
             data_dir: None,
             system_disk: None,
             boot_disk: Some(image),
+            sound: None,
         };
         return run_machine(&machine, &options, headless, gdb);
     }
@@ -358,6 +363,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
         data_dir,
         system_disk: None,
         boot_disk: None,
+        sound: None,
     };
     run_machine(&machine, &options, headless, gdb)
 }
@@ -590,6 +596,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     data_dir: None,
                     boot_disk: attached_disk.clone(),
                     system_disk: None,
+                    sound: sc.audio.then(|| run_dir.join("sound.wav")),
                 })
             } else {
                 None
@@ -609,6 +616,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     None => None,
                 },
                 system_disk: if sc.installed_disk && boot_image.is_none() { None } else { attached_disk.clone() },
+                sound: sc.audio.then(|| run_dir.join("sound.wav")),
             };
             let ntfs_hash =
                 if sc.ntfs_disk { Some(ntfs_disk::digest(attached_disk.as_ref().expect("NTFS disk"))?) } else { None };

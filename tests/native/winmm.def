@@ -9,3 +9,11 @@ timeEndPeriod@4
 timeGetTime@0
 timeKillEvent@4
 timeSetEvent@20
+waveOutClose@4
+waveOutGetNumDevs@0
+waveOutGetPosition@12
+waveOutOpen@24
+waveOutPrepareHeader@12
+waveOutReset@4
+waveOutUnprepareHeader@12
+waveOutWrite@12

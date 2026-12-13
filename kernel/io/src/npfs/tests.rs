@@ -6,7 +6,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use abi::file::{FILE_CREATE, FILE_CREATED, FILE_OPEN, FILE_OPENED, FILE_OPEN_IF, FILE_SHARE_READ, FILE_SHARE_WRITE};
 use abi::ntstatus::*;
@@ -16,10 +16,12 @@ use ob::{downcast, Object, Parsed};
 use super::*;
 use crate::request::{Completed, Request, Requester};
 
-/// Un demandeur de test : son thread, abandonné ou non.
+/// Un demandeur de test : son thread, abandonné ou non, et le nombre de fins
+/// qu'il a reçues.
 struct Tester {
     thread: u32,
     abandoned: Arc<AtomicBool>,
+    delivered: Arc<AtomicU32>,
 }
 
 impl Requester for Tester {
@@ -29,11 +31,14 @@ impl Requester for Tester {
     fn abandoned(&self) -> bool {
         self.abandoned.load(Ordering::Relaxed)
     }
-    fn deliver(&self, _completed: &Completed) {}
+    fn deliver(&self, _completed: &Completed) {
+        self.delivered.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 fn request_of(file: &PipeFile, thread: u32) -> Arc<Request> {
-    Request::new(file.id(), Box::new(Tester { thread, abandoned: Arc::new(AtomicBool::new(false)) }))
+    let tester = Tester { thread, abandoned: Arc::new(AtomicBool::new(false)), delivered: Arc::new(AtomicU32::new(0)) };
+    Request::new(file.id(), Box::new(tester))
 }
 
 fn request(file: &PipeFile) -> Arc<Request> {
@@ -220,11 +225,16 @@ fn a_waiting_read_gets_the_next_write() {
 fn a_read_of_an_abandoned_thread_takes_no_data() {
     let (_npfs, server, client) = connected_messages();
     let abandoned = Arc::new(AtomicBool::new(false));
-    let gone = Request::new(server.id(), Box::new(Tester { thread: 7, abandoned: abandoned.clone() }));
+    let delivered = Arc::new(AtomicU32::new(0));
+    let tester = Tester { thread: 7, abandoned: abandoned.clone(), delivered: delivered.clone() };
+    let gone = Request::new(server.id(), Box::new(tester));
     assert_eq!(server.read(16, &gone), Ok(Io::Pending));
     abandoned.store(true, Ordering::Relaxed);
     written(&client, b"kept");
-    assert!(!gone.is_finished());
+    // Cancelled without data, and its end still delivered: the events of
+    // its file and of its caller are signalled.
+    assert_eq!(gone.take().map(|c| (c.status, c.information, c.data.len())), Some((STATUS_CANCELLED, 0, 0)));
+    assert_eq!(delivered.load(Ordering::Relaxed), 1);
     assert_eq!(read(&server, 16), (b"kept".to_vec(), STATUS_SUCCESS));
 }
 

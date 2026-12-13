@@ -14,14 +14,17 @@
 //!
 //! Pas encore : les routines d'annulation (IoSetCancelRoutine) ; un pilote
 //! annule lui-même (NtCancelIoFile, la fin d'une attente bornée), et une
-//! demande dont le thread se termine est abandonnée ([`Requester::abandoned`]).
+//! demande dont le thread se termine est abandonnée ([`Requester::abandoned`]) :
+//! elle n'est plus servie, et sa fin ne livre que ce qui ne touche pas au
+//! processus du demandeur (ses événements, comme IopCompleteRequest pour un
+//! IRP qu'IoCancelThreadIo annule).
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ptr;
 
-use abi::ntstatus::NtStatus;
+use abi::ntstatus::{NtStatus, STATUS_CANCELLED};
 use hal::sync::KSpinLock;
 use ke::dispatcher::{
     ke_initialize_event, ke_reset_event, ke_set_event, ke_wait_for_single_object, DispatcherHeader, KEvent,
@@ -90,6 +93,15 @@ impl Drop for IoEvent {
     }
 }
 
+/// Ce que devient une opération d'un pilote (NPFS, un fichier de pilote).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Io {
+    /// Finie tout de suite (un succès ou un avertissement).
+    Done(Completed),
+    /// Sa demande attend ; elle finira par [`Request::finish`].
+    Pending,
+}
+
 /// La fin d'une demande : le bloc d'état (Status, Information) et, pour
 /// une lecture, les octets lus, à copier dans le tampon du demandeur.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,11 +126,13 @@ pub trait Requester: Send + Sync {
     fn thread_id(&self) -> u32;
 
     /// Le thread demandeur se termine : la demande n'est plus servie (une
-    /// lecture ne prend plus de données), elle se termine sans rien livrer.
+    /// lecture ne prend plus de données) ; à sa fin, [`deliver`](Self::deliver)
+    /// ne livre que ce qui ne touche pas à son processus.
     fn abandoned(&self) -> bool;
 
     /// La demande finit : livre `completed` au demandeur. Appelé une fois,
-    /// hors des verrous du pilote, avant que la demande ne soit signalée.
+    /// hors des verrous du pilote, avant que la demande ne soit signalée,
+    /// le demandeur abandonné compris : ses événements sont signalés.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL.
@@ -169,9 +183,7 @@ impl Request {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn finish(&self, completed: Completed) {
-        if !self.requester.abandoned() {
-            self.requester.deliver(&completed);
-        }
+        self.requester.deliver(&completed);
         *self.result.lock() = Some(completed);
         self.done.set();
     }
@@ -203,7 +215,7 @@ impl Request {
 
 /// Les demandes qu'un pilote a terminées sous son verrou : finies une fois
 /// le verrou rendu (NpCompleteDeferredIrps). Celles qui sont seulement
-/// retirées (abandonnées) partent aussi hors du verrou.
+/// retirées (abandonnées) finissent aussi hors du verrou, annulées.
 #[derive(Default)]
 #[must_use = "the requests finish once the lock is released"]
 pub struct Deferred {
@@ -227,7 +239,8 @@ impl Deferred {
         self.finish(request, Completed::status(status, information));
     }
 
-    /// `request`, retirée sans être servie, part hors du verrou.
+    /// `request`, retirée sans être servie (son demandeur est abandonné),
+    /// finit hors du verrou avec `STATUS_CANCELLED`.
     pub fn drop_later(&mut self, request: Arc<Request>) {
         self.dropped.push(request);
     }
@@ -249,6 +262,8 @@ impl Deferred {
         for (request, completed) in self.finished {
             request.finish(completed);
         }
-        drop(self.dropped);
+        for request in self.dropped {
+            request.finish(Completed::status(STATUS_CANCELLED, 0));
+        }
     }
 }

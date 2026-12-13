@@ -145,14 +145,7 @@ pub struct CreatePipe {
     pub default_timeout: Option<i64>,
 }
 
-/// Ce que devient une opération.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Io {
-    /// Finie tout de suite (un succès ou un avertissement).
-    Done(Completed),
-    /// Sa demande attend ; elle finira par [`Request::finish`].
-    Pending,
-}
+pub use crate::request::Io;
 
 /// Ce que devient FSCTL_PIPE_WAIT.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
