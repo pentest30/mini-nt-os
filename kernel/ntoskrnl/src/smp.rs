@@ -63,9 +63,15 @@ pub fn start(rsdp: u64) {
         log::warn!("[smp] no memory below 1 MiB for the startup trampoline: one processor");
         return;
     };
-    for &apic_id in ids.iter().filter(|&&id| id != own) {
+    for apic_id in apics.others(own) {
         let number = hal::pcr::active_count();
-        let (Some(stack), Some(double_fault)) = (mm::kstack::allocate(), mm::kstack::allocate()) else {
+        let Some(stack) = mm::kstack::allocate() else {
+            log::error!("[smp] no kernel stacks for processor {number}: the others stay stopped");
+            break;
+        };
+        let Some(double_fault) = mm::kstack::allocate() else {
+            // SAFETY: allocated just above; nothing runs on it.
+            unsafe { mm::kstack::free(stack) };
             log::error!("[smp] no kernel stacks for processor {number}: the others stay stopped");
             break;
         };
@@ -363,9 +369,9 @@ fn check_shootdown() {
             ),
         }
     }
-    // A processor that did not answer may still be in the test's space,
-    // where one of the pages stays mapped.
-    if user.is_some() {
+    // A processor that did not answer may still be in the test's space, or
+    // read the test's stack, where one of the pages stays mapped.
+    if user.is_some() && kernel.is_some() {
         pfn::free_page(first);
         pfn::free_page(second);
     }
@@ -422,6 +428,11 @@ fn check_kernel_half(target: u32, first: Pfn, second: Pfn) -> Option<[u64; 2]> {
         tables.map_page(virt, PhysAddr::new(second.to_phys()), flags);
     }
     let after = run_on(target, read_kernel_page, virt.as_u64());
+    // A processor that did not answer may still read the page: the stack
+    // stays as it is, never freed.
+    let (Some(before), Some(after)) = (before, after) else {
+        return None;
+    };
     // SAFETY: as above; the stack's own page is back, and the stack is this
     // test's, freed once.
     unsafe {
@@ -429,7 +440,7 @@ fn check_kernel_half(target: u32, first: Pfn, second: Pfn) -> Option<[u64; 2]> {
         tables.map_page(virt, own.start_address(), flags);
         mm::kstack::free(stack);
     }
-    Some([before?, after?])
+    Some([before, after])
 }
 
 /// Sur le processeur de test : passe dans le répertoire `directory`, puis

@@ -54,10 +54,14 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [238](https://github.com/pentest30/mini-nt-os/pull/238) | 4 | 3 | 1 | 0 | 0 | 0 | 2 |
 | [239](https://github.com/pentest30/mini-nt-os/pull/239) | 12 | 8 | 4 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
-| **Total** | **146** | **83** | **20** | **8** | **7** | **28** | **8** |
+| [243](https://github.com/pentest30/mini-nt-os/pull/243) | 3 | 2 | 1 | 0 | 0 | 0 | 0 |
+| [248](https://github.com/pentest30/mini-nt-os/pull/248) | 2 | 1 | 1 | 0 | 0 | 0 | 1 |
+| [250](https://github.com/pentest30/mini-nt-os/pull/250) | 4 | 2 | 0 | 2 | 0 | 0 | 0 |
+| [255](https://github.com/pentest30/mini-nt-os/pull/255) | 2 | 1 | 0 | 0 | 0 | 1 | 1 |
+| **Total** | **157** | **89** | **22** | **10** | **7** | **29** | **10** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 241 et 242 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
+220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 243, 248, 250 et 255 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
 à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
@@ -70,10 +74,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (83 sur 146). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (89 sur 157). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 146. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 29 sur 157. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -684,3 +688,61 @@ Commits relus par Vortex : `5e8bc38` et `7aa4412` (rien à corriger), puis `e370
 | `docs/revues/mergestorm-vortex.md:581` | Chaque PR porte sur sa branche la section de ses évaluations : les passes de `22771f0` et `eaaa3b4` devraient aller dans une section de la PR 241, pas sous la PR 239. | Faux | « Ajouter une évaluation » veut la section de la PR relue, avec les commits que le bot a relus, et ne dit rien de la branche qui l'écrit. Ces deux passes ont relu des commits de la PR 239 : leurs remarques sont les siennes et comptent dans sa ligne du bilan. Les remarques de la PR 211 sont de même dans sa section, et leur correctif (`bc73357`) est venu par la PR 214. La section de la PR 239 dit que ses suites sont dans la PR 241. | Rien ; réponse dans le fil. |
 
 Aucun défaut manqué vérifié.
+
+## PR 243 : l'ADR-029, le SMP avancé au M8
+
+Commit relu par Vortex : `2d7a30b`. Évalué le 2026-12-13. Trois remarques ; Codex ne l'a pas relue (sa limite
+d'usage). La PR a été fusionnée sans leurs suites, qui viennent par la PR 248.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/03-decisions.md:918` | « Un vecteur au niveau IPI (14) » : le vecteur 14 est l'exception #PF, une IPI sur lui serait prise pour une faute de page sur chaque CPU. | Partiellement fondé | La phrase prête à confusion, mais 14 y est le niveau, pas le vecteur : l'IRQL de Mino est le TPR de l'APIC (CR8), dont la classe 14 couvre les vecteurs 0xE0 à 0xEF ; la PR 250 prend 0xE1 (`hal::ipi`). L'effet décrit n'arrive pas. | `f67a957` : la classe 14 de l'APIC, ses vecteurs, et que ce n'est pas le vecteur 14. |
+| `docs/03-decisions.md:927` | L'attente des accusés d'un shootdown n'a ni délai ni issue : un CPU qui ne répond pas bloque Mm, ou une page encore dans son TLB est rendue. | Fondé | L'ADR ne disait rien de ce cas. La PR 250 attend deux secondes au plus, puis un STOP (`hal::tlb::shoot_down`, `ANSWER_TIMEOUT_MS`). | `f67a957` : l'ADR dit le délai, le STOP, et pourquoi. |
+| `docs/compat/m8-direct3d.md:647` | « Les suites possibles, aucune choisie », au-dessus d'un premier point marqué « Choisi le 2026-12-12 », et encore étiqueté M10. | Fondé | Le point 1 dit le choix du mainteneur ; l'en-tête et l'étiquette dataient d'avant. | `f67a957` : l'en-tête dit le choix, le point 1 le M8. |
+
+Aucun défaut manqué vérifié. L'ADR disait aussi qu'un NMI arrête les autres CPU avant l'écran STOP ; la PR 255 les
+arrête par une IPI, et reporte l'écart dans l'ADR : un choix d'implémentation venu après, pas un défaut de la PR 243.
+
+## PR 248 : les AP démarrent
+
+Commit relu : `2cc7bc3`, par Vortex et Codex. Évalué le 2026-12-13. Deux remarques de Vortex, une de Codex.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/hal/src/smp.rs:328` | Dans `ap_entry`, la lecture Acquire de `main` vient après les lectures Relaxed des autres paramètres : le Release du BSP ne les ordonne pas, et le modèle mémoire de Rust ne garantit pas que l'AP les voie. | Partiellement fondé | Vrai du modèle : seules les lectures qui suivent l'Acquire sont ordonnées. Mais l'effet n'arrive pas : le BSP écrit les paramètres, puis `main`, puis envoie INIT et les SIPI par l'APIC (`start_processor`), et l'AP ne lit rien avant le SIPI ; x86 garde l'ordre des écritures. | `f67a957` : `main` lu d'abord. |
+| `kernel/ntoskrnl/src/smp.rs:55` | Si la première pile s'alloue et pas la seconde, la première est perdue : `KernelStack` est `Copy`, sans `Drop`, ses pages et sa place restent prises. | Fondé | `mm::kstack::allocate` rend un `KernelStack` que seul `free` rend. Le chemin n'est pris qu'à court de mémoire au démarrage. | `f67a957` : la première pile rendue (`mm::kstack::free`) avant de s'arrêter. |
+
+Manqué, trouvé par Codex sur le même commit :
+
+| Où | Défaut | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ntoskrnl/src/smp.rs:54` | Plus de 32 processeurs, et le BSP après les 32 premières entrées actives de la MADT : la liste le laisse dehors, la boucle démarre ses 32 AP, et le dernier prend le numéro 32, hors du tableau des KPCR. | Fondé | `hal::acpi::local_apics` garde les `MAX_PROCESSORS` premières entrées actives et compte les autres (`ignored`) ; la boucle ne regardait pas `active_count`, et `pcr::init_processor(32)` indexe hors du tableau. | `f67a957` : les processeurs à démarrer viennent de `hal::acpi::LocalApics::others`, 31 au plus quelle que soit la place du BSP ; un test hôte, qui échoue sans la borne. |
+
+## PR 250 : IPI et TLB shootdown
+
+Commit relu par Vortex : `c79207e`. Évalué le 2026-12-13. Quatre remarques ; Codex n'en a fait aucune.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `CLAUDE.md:772` | « Une entrée qui devient présente n'invalide plus rien » (la passation aussi) : `try_map_page` invalide encore quand une entrée au-dessus des feuilles gagne des droits ou qu'une grande page est découpée. | Fondé | `MmPageTables::try_map_page` appelle `invalidate_all` dans ces deux cas. `compat/m8-smp.md` le disait ; CLAUDE.md et la passation l'abrégeaient à tort. | `7b0e70b` : « une feuille qui devient présente sous des entrées inchangées », et ce qui invalide encore. |
+| `kernel/hal/src/tlb.rs:113` | `shoot_down` compte les processeurs et calcule ses cibles avant de prendre le verrou : un AP que `exclusive` démarre entre-temps est oublié et garde une traduction périmée. | Inatteignable | Vrai de la fonction prise seule. Mais les AP démarrent à la fin de la phase 1, par le BSP, dans `exclusive` à DISPATCH_LEVEL : aucun autre code ne change alors de projection (les AP déjà démarrés sont inactifs dans cette PR, et n'ont encore rien à exécuter dans la PR 255). | `7b0e70b` : compté sous le verrou quand même, pour ne pas dépendre de ce moment. |
+| `kernel/mm/src/paging.rs:384` | `unmap_page` peut faire un shootdown sous le verrou du pool, interruptions masquées ; un AP qui attend ce verrou sans servir les IPI laisse le BSP aller au STOP. | Inatteignable | Dans cette PR, les AP n'exécutent que leur boucle inactive et les routines de vérification, qui n'allouent rien (le journal du port série formate sans allocation, `hal::serial`) : aucun AP ne prend le verrou du pool. Le défaut devient atteignable avec des threads sur les AP ; la PR 255 fait servir les IPI à cette attente. | `7b0e70b` : la même attente que dans la PR 255 (`hal::ipi::poll`), pour que la PR tienne seule. |
+| `kernel/ntoskrnl/src/smp.rs:300` | `check_kernel_half` rend la pile même si l'AP n'a pas répondu : un AP en retard lirait une page du noyau déprojetée. | Fondé | `run_on` rend `None` à l'expiration, l'AP pouvant encore exécuter la routine ; la pile était rendue quoi qu'il en soit, et les pages du test aussi par `check_shootdown`, qui ne regardait que la moitié basse. | `7b0e70b` : la pile et les pages gardées si une moitié n'a pas répondu, comme pour la moitié basse. |
+
+Aucune de ces suites n'a de test qui l'aurait vue : deux chemins qu'aucun appelant n'atteint dans cette PR, et un
+délai expiré dans le code de vérification lui-même. Aucun défaut manqué vérifié.
+
+## PR 255 : Ke sur tous les processeurs
+
+Commit relu : `9495a42`, par Vortex et Codex. Évalué le 2026-12-13. Deux remarques de Vortex, une de Codex.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ke/src/dpc.rs:229` | `next_dpc` sort le DPC puis met son numéro de file à 0 sous le verrou de sa file, alors qu'une insertion sur un autre processeur le prend par un CAS sous le verrou de la sienne : entre les deux, l'insertion échoue et ses arguments sont perdus, la routine s'exécutant avec les anciens ; mettre 0 avant de le sortir. | Sans suite | Le fait est vrai : pendant cette fenêtre, l'insertion rend `false` (« déjà en file »). Mais la routine s'exécute après elle, avec les premiers arguments, ce que KeInsertQueueDpc promet d'un DPC déjà en file. KiRetireDpcList de ReactOS fait de même : il retire l'entrée, puis efface `DpcData`, sous le verrou de la file. La correction proposée serait le défaut que Codex signale plus bas : une insertion prendrait le DPC et récrirait ses liens pendant que `pop` les défait. | Rien. |
+| `kernel/ke/src/sched.rs:622` | `target` désigne le processeur occupé dont le thread courant est le moins prioritaire, mais `current` ne change qu'à sa commutation : des threads rendus prêts sous un même verrou (`scan_starved`, un événement qui réveille plusieurs attentes) désignent tous ce processeur, et les autres gardent des threads moins prioritaires. | Fondé | Deux threads de priorité 15 rendus prêts l'un après l'autre, des processeurs à 5 et 6 : les deux désignaient celui à 5, et celui à 6 gardait son thread jusqu'à sa prochaine commutation. Un processeur inactif désigné quittait `idle_set`, puis passait pour un processeur occupé de priorité 0 : le thread suivant le désignait encore. | `39a459e` : `Scheduler::preempting`, la priorité du plus urgent des threads qui ont désigné un processeur depuis qu'il a examiné sa commutation, que `target` compte ; test hôte `threads_readied_together_designate_different_processors`, qui échoue sans elle. |
+
+Manqué, trouvé par Codex sur le même commit :
+
+| Où | Défaut | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ke/src/dpc.rs:224` | `ke_remove_queue_dpc` met le numéro de file du DPC à 0 avant de le retirer : une insertion sur un autre processeur peut le prendre entre-temps, sous le verrou de sa propre file, et récrire ses liens pendant que `DpcQueue::remove` les défait, ce qui abîme l'une des deux files. | Inatteignable | Vrai de la fonction : le retrait et l'insertion prennent deux verrous différents, que seul le numéro de file accorde, et il disait le DPC libre avant que ses liens soient défaits. KeRemoveQueueDpc de ReactOS retire l'entrée, puis efface `DpcData`. Mais seul un autotest du démarrage (`ntoskrnl`, sur le processeur de démarrage) appelle `ke_remove_queue_dpc` aujourd'hui. | `39a459e` : le DPC retiré, puis son numéro de file à 0. Pas de test : la fenêtre tient entre deux instructions sous un verrou, qu'aucun test hôte n'atteint. |
