@@ -147,7 +147,10 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   [le chemin direct](compat/m8-direct3d.md#le-chemin-direct-de-stretchdibits)).
 - Son : pilote HDA, et l'interface entre le noyau et `winmm`, `dsound` : un sous-ensemble de *kernel streaming*,
   servi à la bibliothèque `mmixer` de `wdmaud.drv` (ADR-030, acceptée le 2026-12-12 ; ce que l'espace utilisateur
-  épinglé demande : [`compat/m8-son.md`](compat/m8-son.md)).
+  épinglé demande : [`compat/m8-son.md`](compat/m8-son.md)). Fait : les services démarrent et PlugPlay répond
+  (FSCTL_PIPE_TRANSCEIVE) ; le filtre de rendu servi par le noyau, son instance et ses interfaces, que
+  SetupDiGetClassDevs rend et dont `winmm` fait une sortie et un mixer (scénario `sound-devices`). Pas encore : le
+  contrôleur HDA, les pins et les données.
 - DirectInput (les crochets de bas niveau dont le `dinput` de Wine tire ses données :
   [`compat/m8-directinput.md`](compat/m8-directinput.md)), timers haute résolution (`timeBeginPeriod(1)` réel ; fait : l'horloge interrompt toutes les millisecondes
   dès le démarrage, ADR-028, [`compat/m8-timers.md`](compat/m8-timers.md)).
