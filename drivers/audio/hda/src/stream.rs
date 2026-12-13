@@ -257,6 +257,38 @@ impl<R: Ring> Engine<R> {
         self.filled = self.played;
     }
 
+    /// NtCancelIoFile de `thread` : ses écritures en file finissent avec
+    /// STATUS_CANCELLED ; les autres restent, à la suite des données jouées.
+    /// Ce qui était copié sans être joué redevient du silence et revient en
+    /// file, sans les données retirées.
+    fn cancel_thread(&mut self, thread: u32, done: &mut Deferred) {
+        if !self.writes.iter().any(|write| write.request.requester().thread_id() == thread) {
+            return;
+        }
+        if self.running && self.filled > self.played {
+            self.zero(self.played, (self.filled - self.played) as usize);
+        }
+        self.segments.clear();
+        self.filled = self.played;
+        // The first write may be partly played: kept, it keeps its place;
+        // the writes kept after it follow on, with no hole.
+        let mut next = self.data_played;
+        for mut write in core::mem::take(&mut self.writes) {
+            if write.request.requester().thread_id() == thread {
+                done.finish_status(write.request, STATUS_CANCELLED, KSSTREAM_HEADER_SIZE as u32);
+                continue;
+            }
+            if write.start > next {
+                write.start = next;
+            }
+            next = write.end();
+            self.writes.push_back(write);
+        }
+        self.copied = self.data_played;
+        self.accepted = next;
+        self.fill();
+    }
+
     /// Les écritures en file finissent avec `status` ; les positions
     /// repartent de 0 ; l'anneau ne garde rien.
     fn flush(&mut self, status: NtStatus, done: &mut Deferred) {
@@ -404,9 +436,9 @@ impl<R: Ring> Playback<R> {
         done.run();
     }
 
-    /// NtCancelIoFile d'un thread qui a des écritures en file : comme
-    /// KSRESET_BEGIN puis END (les écritures d'un pin viennent toutes du
-    /// thread de son de `mmebuddy`).
+    /// NtCancelIoFile : les écritures en file de `thread`, et elles seules,
+    /// finissent avec STATUS_CANCELLED ; celles des autres threads restent
+    /// et se jouent.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
@@ -414,10 +446,8 @@ impl<R: Ring> Playback<R> {
         let mut done = Deferred::new();
         {
             let mut engine = self.engine.lock();
-            if engine.writes.iter().any(|w| w.request.requester().thread_id() == thread) {
-                engine.account(&mut done);
-                engine.flush(STATUS_CANCELLED, &mut done);
-            }
+            engine.account(&mut done);
+            engine.cancel_thread(thread, &mut done);
         }
         done.run();
     }
@@ -560,9 +590,14 @@ mod tests {
 
     /// A write and what tells its end.
     fn request() -> (Arc<Request>, Arc<AtomicU32>, Arc<KSpinLock<Option<NtStatus>>>) {
+        request_of(8)
+    }
+
+    /// A write of `thread`.
+    fn request_of(thread: u32) -> (Arc<Request>, Arc<AtomicU32>, Arc<KSpinLock<Option<NtStatus>>>) {
         let finished = Arc::new(AtomicU32::new(0));
         let status = Arc::new(KSpinLock::new(None));
-        let caller = Caller { thread: 8, finished: finished.clone(), status: status.clone() };
+        let caller = Caller { thread, finished: finished.clone(), status: status.clone() };
         (Request::new(1, Box::new(caller)), finished, status)
     }
 
@@ -661,6 +696,35 @@ mod tests {
         playback.reset(false);
         play(&playback, RING);
         assert_eq!(sound(&heard).len(), 100, "only what was played before the reset");
+    }
+
+    #[test]
+    fn a_cancel_takes_only_the_threads_writes() {
+        let (playback, heard) = playback();
+        playback.set_state(KSSTATE_RUN).unwrap();
+        let (first, first_end, first_status) = request_of(8);
+        let (second, second_end, second_status) = request_of(12);
+        let (third, third_end, third_status) = request_of(8);
+        playback.write(first, tone(16384, 3));
+        playback.write(second, tone(16384, 4));
+        playback.write(third, tone(16384, 5));
+        // The first is partly played, the others copied ahead of the reader.
+        play(&playback, LEAD as usize + 1000);
+        playback.cancel(12);
+        assert_eq!(second_end.load(Ordering::SeqCst), 1);
+        assert_eq!(*second_status.lock(), Some(STATUS_CANCELLED));
+        assert_eq!(playback.position(), (1000, 2 * 16384));
+        // A thread with nothing in the queue cancels nothing.
+        playback.cancel(16);
+        assert_eq!(playback.position(), (1000, 2 * 16384));
+        for _ in 0..40 {
+            play(&playback, 2000);
+        }
+        assert_eq!((first_end.load(Ordering::SeqCst), third_end.load(Ordering::SeqCst)), (1, 1));
+        assert_eq!((*first_status.lock(), *third_status.lock()), (Some(STATUS_SUCCESS), Some(STATUS_SUCCESS)));
+        let expected: Vec<u8> = tone(16384, 3).into_iter().chain(tone(16384, 5)).collect();
+        assert_eq!(sound(&heard), expected, "the other thread's writes, whole and in order");
+        assert_eq!(playback.position(), (2 * 16384, 2 * 16384));
     }
 
     #[test]
