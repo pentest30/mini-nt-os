@@ -58,8 +58,8 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [245](https://github.com/pentest30/mini-nt-os/pull/245) | 3 | 1 | 2 | 0 | 0 | 0 | 2 |
 | [249](https://github.com/pentest30/mini-nt-os/pull/249) | 8 | 1 | 3 | 2 | 2 | 0 | 0 |
 | [251](https://github.com/pentest30/mini-nt-os/pull/251) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| [259](https://github.com/pentest30/mini-nt-os/pull/259) | 3 | 1 | 0 | 0 | 1 | 1 | 0 |
-| **Total** | **164** | **87** | **27** | **11** | **10** | **29** | **10** |
+| [259](https://github.com/pentest30/mini-nt-os/pull/259) | 5 | 1 | 0 | 0 | 2 | 2 | 0 |
+| **Total** | **166** | **87** | **27** | **11** | **11** | **30** | **10** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
 220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251 et 259 ; sur les PR 173, 175, 178, 212, 215 et
@@ -75,10 +75,10 @@ le 2026-12-13 : celles des PR 249 et 251 en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (87 sur 164). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (87 sur 166). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 29 sur 164. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 30 sur 166. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -766,13 +766,17 @@ Aucun défaut manqué vérifié.
 
 ## PR 259 : le renommage des fichiers (FileRenameInformation)
 
-Commit relu par Vortex : `1cfa2b7` (la PR entière). Évalué le 2026-12-13. Trois remarques ; Codex n'a pas relu la PR
-(limite d'usage de son compte).
+Commits relus par Vortex : `1cfa2b7` (la PR entière), puis `47db886` (hors des lignes changées). Évalué le 2026-12-13.
+Cinq remarques, dont deux redites de la seconde passe ; Codex n'a pas relu la PR (limite d'usage de son compte). Vortex
+n'a pas relu les commits suivants, `5ec62fa`, `608a616` et la fusion de `main` `7b3e4df` (sa limite d'usage, jusqu'au 11
+janvier).
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `kernel/io/src/file.rs:417` | La place de l'objet fichier est changée après que `Volume::rename` a rendu le verrou des FCB, et l'entrée lue avant lui : un autre thread qui passe par le même handle peut partir de l'ancienne entrée, un second renommage par exemple. | Fondé | Deux renommages par le même objet fichier se croisaient : la place donnée par le premier pouvait écraser celle du second, et un renommage parti de l'ancienne entrée, effacée (0xE5) mais qui garde son cluster et sa taille, la déplaçait encore (`FatVolume::rename`, `move_entry` ne regarde pas si l'entrée est vivante) en une seconde entrée sur les mêmes clusters. | `47db8864` : `Volume::rename` lit l'entrée et donne la nouvelle sous le verrou des FCB ; test `two_renames_by_one_file_object_at_once_leave_it_one_entry` (deux threads ; avec l'ancien ordre, il échoue cinq fois sur cinq). |
 | `kernel/io/src/volume.rs:518` | `fat.delete(&target)` vient avant `fat.rename` : si le déplacement échoue ensuite, le fichier remplacé est perdu et la source garde son nom. | Sans suite | `vfatfs` de ReactOS épinglé fait de même : `vfatPrepareTargetForRename` efface la cible (`VfatDelEntry`) avant `vfatRenameEntry`, sans la rendre si celui-ci échoue (`drivers/filesystems/vfatfs/finfo.c`). Après l'effacement, le déplacement n'échoue que sur une erreur du disque, où FAT n'est atomique nulle part (une erreur entre l'écriture de la nouvelle entrée et l'effacement de l'ancienne en laisse deux), ou faute de place, que l'effacement rend presque impossible : il libère les entrées de la cible dans le répertoire même du nouveau nom, et ses clusters. | Rien ; réponse dans le fil. |
+| idem (sur `47db886`, hors des lignes changées) | La même. | Sans suite | Redite ; le code n'a pas changé. | Rien ; réponse dans le fil. |
 | `kernel/ntoskrnl/src/sys/file.rs:829` | Un tube donné en RootDirectory rend STATUS_OBJECT_TYPE_MISMATCH (le handle est référencé avec le type `File`), et non le STATUS_NOT_SAME_DEVICE que disent le commentaire et la PR. | Faux | Les objets fichiers des tubes sont du type `File` : NPFS les crée par `create_object(&FILE_TYPE, …)` (`kernel/io/src/npfs/mod.rs:378`). La référence réussit, puis `ob::downcast::<File>` échoue et rend STATUS_NOT_SAME_DEVICE. Seul le handle d'un objet d'un autre type rend STATUS_OBJECT_TYPE_MISMATCH, comme ObReferenceObjectByHandle avec IoFileObjectType. | Rien ; réponse dans le fil. |
+| idem (sur `47db886`, hors des lignes changées) | La même. | Faux | Redite ; le code n'a pas changé. | Rien ; réponse dans le fil. |
 
 Aucun défaut manqué vérifié.
