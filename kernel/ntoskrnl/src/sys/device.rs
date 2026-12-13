@@ -2,16 +2,18 @@
 //! leur ouverture par NtCreateFile et NtOpenFile, leurs contrôles par
 //! NtDeviceIoControlFile (le filtre KS du son : ADR-030).
 //!
-//! Un contrôle copie les tampons de l'appelant, les donne au pilote, puis
-//! écrit chez l'appelant ce que le pilote rend, comme IopCompleteRequest :
-//! une erreur n'écrit rien (ni bloc d'état, ni événement, ni APC) ; un succès
-//! ou un avertissement (`STATUS_BUFFER_OVERFLOW` : une taille demandée)
-//! écrit les données, le bloc d'état, signale l'événement de l'appelant et
-//! celui du fichier, et met l'APC de fin en file. Un contrôle que le pilote
-//! garde (l'écriture d'un flux KS, finie quand le son est joué) finit plus
-//! tard de la même façon (`super::io_call`). Pendant le contrôle, le pilote
-//! lit la mémoire de l'appelant aux adresses que portent ses tampons
-//! (METHOD_NEITHER : les données d'un flux).
+//! Un contrôle copie les tampons de l'appelant, remet à zéro son événement
+//! et celui du fichier (comme IopDeviceFsIoControl, avant l'IRP), les donne
+//! au pilote, puis écrit chez l'appelant ce que le pilote rend, comme
+//! IopCompleteRequest : une erreur rendue tout de suite n'écrit rien (ni bloc
+//! d'état, ni APC) et laisse les deux événements à zéro ; un succès ou un
+//! avertissement (`STATUS_BUFFER_OVERFLOW` : une taille demandée) écrit les
+//! données, le bloc d'état, signale les deux événements et met l'APC de fin
+//! en file. Un contrôle que le pilote garde (l'écriture d'un flux KS, finie
+//! quand le son est joué) finit plus tard de la même façon
+//! (`super::io_call`). Pendant le contrôle, le pilote lit la mémoire de
+//! l'appelant aux adresses que portent ses tampons (METHOD_NEITHER : les
+//! données d'un flux).
 //!
 //! Un nom ouvert relativement à un fichier de pilote (un pin sous son
 //! filtre, KsCreatePin) va au fichier, ses octets tels quels

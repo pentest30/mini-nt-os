@@ -208,6 +208,8 @@ typedef BOOL(__stdcall *CloseServiceHandleFn)(HANDLE handle);
 /* How long samsrv may take to make the accounts. */
 #define SAM_WAIT_MS 30000
 #define SAM_POLL_MS 250
+/* How long PlugPlay may stay starting (syssetup waits without a bound). */
+#define PNP_WAIT_MS 60000
 
 static DWORD length(const WCHAR *text)
 {
@@ -286,7 +288,10 @@ static void stop(const char *why)
  * (EnableUserModePnpManager): the service PlugPlay (umpnpmgr, in svchost -k
  * DcomLaunch), started on demand in the pinned hives, set to start
  * automatically, then started; while it starts, wait its wait hint divided
- * by ten, from 1 to 10 s. setupapi's CM_* functions call it by RPC
+ * by ten, from 1 to 10 s, and PNP_WAIT_MS in all: syssetup waits without a
+ * bound, and a service that hung while starting would end the setup at the
+ * scenario's timeout, with nothing that says why. setupapi's CM_* functions
+ * call it by RPC
  * (\pipe\plugplay): SetupDiGetClassDevs asks it for each device
  * (CM_Locate_DevNode), as wdmaud.drv does to find the audio filters
  * (ADR-030). A failure stops the setup, as syssetup's FatalError. */
@@ -331,6 +336,11 @@ static void enable_the_pnp_manager(void)
         }
         if (status.CurrentState != SERVICE_START_PENDING)
             break;
+        if (waited >= PNP_WAIT_MS) {
+            DbgPrint("[minoinit] PlugPlay: starting after %lu ms, check point %lu, wait hint %lu ms\n", waited,
+                     status.CheckPoint, status.WaitHint);
+            stop("PlugPlay still starting");
+        }
         wait = status.WaitHint / 10;
         wait = wait < 1000 ? 1000 : wait > 10000 ? 10000 : wait;
         Sleep(wait);
