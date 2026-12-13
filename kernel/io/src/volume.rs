@@ -472,9 +472,9 @@ impl Volume {
         }
     }
 
-    /// NtSetInformationFile(FileRenameInformation) of the file `node` by
-    /// its only file object: its new name is `name`, in the directory
-    /// `directory` of the same volume (its own or another), as
+    /// NtSetInformationFile(FileRenameInformation) of the file that
+    /// `current` gives, by its only file object: its new name is `name`, in
+    /// the directory `directory` of the same volume (its own or another), as
     /// VfatSetRenameInformation. Under the FCB lock, as the opens: an open
     /// looked up before the rename finds the old entry gone
     /// ([`Volume::begin_open`]). A file that already has the name (case
@@ -483,8 +483,11 @@ impl Volume {
     /// object designates it or an image section holds it
     /// (`STATUS_ACCESS_DENIED`); a new case for the same file is a rename.
     /// The opens, the pending deletion, the byte-range locks and the file
-    /// object of the file follow it to its new entry. Returns what the new
-    /// entry says.
+    /// object of the file follow it to its new entry. `current` is read and
+    /// `renamed` given what the new entry says under the FCB lock, so that
+    /// the file object never names the old entry once it is gone: a second
+    /// rename by the same file object, which read the old entry, would move
+    /// it again, deleted, and two entries would hold the same clusters.
     ///
     /// Not yet (`STATUS_NOT_IMPLEMENTED`, so that kernel32's MoveFile copies
     /// then deletes, as before): a directory (its `..`, the paths of what is
@@ -495,12 +498,20 @@ impl Volume {
     ///
     /// # IRQL
     /// PASSIVE_LEVEL; may write the device.
-    pub fn rename(&self, node: &Node, directory: &Node, name: &str, replace: bool) -> Result<Node, NtStatus> {
+    pub fn rename(
+        &self,
+        current: impl FnOnce() -> Node,
+        directory: &Node,
+        name: &str,
+        replace: bool,
+        renamed: impl FnOnce(Node),
+    ) -> Result<(), NtStatus> {
         let Backend::Fat(fat) = &self.backend else { return Err(STATUS_MEDIA_WRITE_PROTECTED) };
-        let Some(identity) = node.identity() else { return Err(STATUS_INVALID_PARAMETER) };
         let image_held = |identity| crate::section_cache::image_held(self.cache_id(), identity);
         let _fcb = self.fcb.lock();
-        let node = fat.current(node)?;
+        let node = current();
+        let Some(identity) = node.identity() else { return Err(STATUS_INVALID_PARAMETER) };
+        let node = fat.current(&node)?;
         if node.directory || self.objects_of(identity) > 1 || image_held(identity) {
             return Err(STATUS_NOT_IMPLEMENTED);
         }
@@ -522,9 +533,9 @@ impl Volume {
             Err(STATUS_OBJECT_NAME_NOT_FOUND) => {}
             Err(status) => return Err(status),
         }
-        let renamed = fat.rename(&node, directory, name)?;
+        let new = fat.rename(&node, directory, name)?;
         self.changed(&node);
-        let moved = renamed.identity().expect("an entry");
+        let moved = new.identity().expect("an entry");
         let mut opened = self.opened.lock();
         if let Some(opens) = opened.remove(&identity) {
             opened.insert(moved, opens);
@@ -539,7 +550,9 @@ impl Volume {
         if let Some(count) = objects.remove(&identity) {
             objects.insert(moved, count);
         }
-        Ok(renamed)
+        drop(objects);
+        renamed(new);
+        Ok(())
     }
 }
 

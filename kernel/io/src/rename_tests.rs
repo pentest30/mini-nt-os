@@ -198,3 +198,42 @@ fn a_rename_carries_the_opens_the_locks_and_an_entry_held_in_memory() {
     assert_eq!(reread, expected);
     check_clean(&volume, &disk);
 }
+
+#[test]
+fn two_renames_by_one_file_object_at_once_leave_it_one_entry() {
+    // Two threads that rename through the same handle: the file object must
+    // name the entry the last rename left, and a rename must start from the
+    // entry the one before it left, both under the FCB lock. Given after the
+    // lock, the place of the first could overwrite the second's; read before
+    // it, the old entry, deleted but still holding its cluster and size,
+    // would be moved again into a second live entry on the same clusters
+    // (revue de Vortex, PR 259). Each trial starts both threads together.
+    let (volume, disk) = mounted(FSCK_CLUSTERS);
+    let root = File::open(&volume, "\\").unwrap();
+    let file = root.create_child("START.TXT", false, 0).unwrap();
+    let data = pattern(5000, 3);
+    file.write(0, &data).unwrap();
+    for trial in 0..200 {
+        let start = Arc::new(std::sync::Barrier::new(2));
+        let threads: Vec<_> = (0..2u8)
+            .map(|thread| {
+                let (file, start) = (file.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    for round in 0..4 {
+                        file.rename(None, &alloc::format!("T{trial}{thread}{round}.TXT"), false).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        let names = root.list().unwrap();
+        assert_eq!(names.len(), 1, "trial {trial}, one entry: {names:?}");
+        assert_eq!(&*file.path(), alloc::format!("\\{}", names[0]), "trial {trial}: the file object names it");
+    }
+    assert_eq!(File::open(&volume, &file.path()).unwrap().read_all().unwrap(), data);
+    drop((root, file));
+    check_clean(&volume, &disk);
+}

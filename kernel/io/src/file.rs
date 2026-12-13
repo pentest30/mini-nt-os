@@ -412,10 +412,17 @@ impl File {
                 (parent_path, parent)
             }
         };
-        let renamed = self.volume.rename(&self.opened(), &parent, name, replace)?;
-        let path = if &*parent_path == "\\" { format!("\\{name}") } else { format!("{parent_path}\\{name}") };
-        *self.place.lock() = Place { path: Arc::from(path), opened: renamed };
-        Ok(())
+        let path: Arc<str> =
+            Arc::from(if &*parent_path == "\\" { format!("\\{name}") } else { format!("{parent_path}\\{name}") });
+        // Its entry read, and its new one given, under the FCB lock: a second
+        // rename by this file object waits, then starts from the new entry.
+        self.volume.rename(
+            || self.opened(),
+            &parent,
+            name,
+            replace,
+            |renamed| *self.place.lock() = Place { path, opened: renamed },
+        )
     }
 
     /// NtSetInformationFile(FileDispositionInformation) : met l'effacement
