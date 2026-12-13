@@ -8,7 +8,8 @@
 # (`cargo xtask fetch-userland`, its archive cached by its pinned SHA-256),
 # with the native test programs of tests/native/ compiled by MinGW and clang;
 # and two boots on an ATA system disk, a file and a registry value kept,
-# checked by fsck.vfat.
+# checked by fsck.vfat; and the sound of a session (M8): the services that
+# start, the kernel's sound filter, on QEMU's HD Audio card.
 name: CI
 
 on:
@@ -136,6 +137,16 @@ jobs:
           - name: a registry value on C after a reboot, the SYSTEM hive flushed; fsck.vfat (M4)
             args: --scenario registry-persistence
             userland: true
+            fsck: true
+          - name: the services of a session, PlugPlay answers by RPC (M8, sound)
+            args: --scenario session-services
+            userland: true
+            native: true
+            fsck: true
+          - name: the kernel's sound filter, a waveOut output and a mixer for winmm (M8, sound)
+            args: --scenario sound-devices
+            userland: true
+            native: true
             fsck: true
     steps:
       - uses: actions/checkout@v4
