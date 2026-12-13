@@ -69,13 +69,15 @@ Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 
 220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248, 249, 250, 251, 255 et 257 ; sur les PR 173,
 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien
 à corriger. Sur la PR 242 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa
-limite d'usage). Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de
-défaut manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la
-console prennent des verrous qui masquent les interruptions) et les lectures hors du disque (la vue d'une partition
-borne ses LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein). Les remarques de Vortex sur la PR
-160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions
-de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en
-avaient laissé deux ; puis le 2026-12-13 : la fusion de la PR 251 en avait laissé deux dans `main`.
+limite d'usage). Sur la PR 265 (`01698ae`, le 2026-12-13), de même. Le quota mensuel de Vortex s'est épuisé le même
+jour : les passes suivantes des PR 255, 257 et 265, et la PR 266, n'ont pas été relues ; Codex non plus (sa limite
+d'usage). Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut
+manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console
+prennent des verrous qui masquent les interruptions) et les lectures hors du disque (la vue d'une partition borne ses
+LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein). Les remarques de Vortex sur la PR 160 à
+`f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions de
+`main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en avaient
+laissé deux ; puis le 2026-12-13 : la fusion de la PR 251 en avait laissé deux dans `main`.
 
 Ce qui ressort :
 
@@ -810,7 +812,7 @@ Puis `f1169e4`, relu par Vortex le 2026-12-13 : deux remarques, évaluées le m�
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
-| `kernel/ntoskrnl/src/smp.rs:178` | À l'expiration, `run_on` remet la routine à 0, ce qui n'arrête pas une routine que l'AP a déjà prise : finie plus tard, elle met `done` et son résultat, et la demande suivante à ce processeur, qui efface `done` avant de publier la sienne, peut rendre ce résultat tardif. | Fondé | `do_work` prend la routine par un `swap`, puis écrit le résultat et `done` ; `run_on` efface `done` avant de publier. Après l'expiration de la moitié basse, la moitié haute pouvait lire la réponse de la première : une seconde ligne fausse, après un échec déjà dit. L'exemple de Vortex (la moitié haute qui expire sur sa première lecture) rend `None` de toute façon. | `48477c9`, le champ `abandoned` : une routine prise et pas finie à temps garde la place jusqu'à sa réponse, une qui n'a pas été prise est retirée (`compare_exchange`). `check_abandoned_work` (une routine de 200 ms abandonnée après 20, puis une autre demande) le vérifie à chaque démarrage à plusieurs processeurs ; `tlb-shootdown` l'attend, et échoue sans le champ (la demande suivante rend la réponse tardive). |
+| `kernel/ntoskrnl/src/smp.rs:178` | À l'expiration, `run_on` remet la routine à 0, ce qui n'arrête pas une routine que l'AP a déjà prise : finie plus tard, elle met `done` et son résultat, et la demande suivante à ce processeur, qui efface `done` avant de publier la sienne, peut rendre ce résultat tardif. | Fondé | `do_work` prend la routine par un `swap`, puis écrit le résultat et `done` ; `run_on` efface `done` avant de publier. Après l'expiration de la moitié basse, la moitié haute pouvait lire la réponse de la première : une seconde ligne fausse, après un échec déjà dit. L'exemple de Vortex (la moitié haute qui expire sur sa première lecture) rend `None` de toute façon. | `48477c9`, le champ `abandoned` : une routine prise et pas finie à temps garde la place jusqu'à sa réponse, une qui n'a pas été prise est retirée (`compare_exchange`). `check_abandoned_work` (une routine de 200 ms abandonnée après 20, puis une autre demande) le vérifie à chaque démarrage à plusieurs processeurs ; `tlb-shootdown` l'attend, et échoue sans le champ (la demande suivante rend la réponse tardive) : vérifié par mutation en CI le 2026-12-13, sur AMD et Intel. |
 | `kernel/ntoskrnl/src/smp.rs:300` | `mm::kstack::allocate()?` rend `None` sans délai expiré : `check_shootdown` dit « TLB shootdown failed, kernel half: read None » et ne rend pas les deux pages du test. | Fondé | `check_shootdown` ne rend les pages que si les deux moitiés ont répondu, et ne distinguait pas une allocation ratée d'un AP muet. `AddressSpace::new()?` dans la moitié basse avait le même défaut, et la première page restait prise quand la seconde manquait. | `48477c9` : les deux pages, l'espace et la pile alloués d'abord, rendus si l'un manque (« not checked »). Pas de test : il faudrait manquer de mémoire au bout de la phase 1. |
 
 Puis `791d90f` et `d92e9df`, deux fusions faites sur GitHub, relues par Vortex le 2026-12-13 : six remarques, évaluées
@@ -861,6 +863,9 @@ Puis `ff9220e`, relu par Vortex le 2026-12-13 : une remarque, évaluée le même
 |---|---|---|---|---|
 | `kernel/ke/src/sched.rs:2091` | `terminate_user_threads` saute les threads en cours d'exécution : un thread utilisateur qui s'exécute sur un AP survit, alors que `kernel_main` compte sur cet appel pour que le shell du noyau lise seul le clavier et le port série. | Inatteignable | Vrai de la fonction : un thread de Ps peut s'exécuter sur un AP. Mais dans ce chemin, l'ancien lanceur (pris seulement si win32k n'a pas l'écran), ceux qui lisent la console sont les threads de l'ancien chargeur, que `create_user_thread` garde sur le processeur de démarrage (`owner` nul), là où s'exécute aussi cette fonction : aucun n'y est en cours d'exécution. Un thread de Ps ne lit ni le clavier ni le port série ; ses entrées passent par win32k. | Rien. |
 
+Cette passe redonne aussi la remarque de `next_dpc` comme encore ouverte, hors des lignes changées, et dit corrigée par
+`ff9220e` celle de `target`. La suivante (`4ac89b5`) n'a pas eu lieu : le quota mensuel de Vortex était épuisé.
+
 ## PR 257 : les processeurs et les affinités annoncés aux programmes
 
 Commit relu : `1df4aa2`, par Vortex et Codex. Évalué le 2026-12-13. Une remarque de Vortex, une de Codex.
@@ -874,3 +879,10 @@ Manqué, trouvé par Codex sur le même commit :
 | Où | Défaut | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `kernel/ps/src/eprocess.rs:593` | Deux SetProcessAffinityMask à la fois : l'écriture atomique du masque ne sérialise pas sa propagation aux threads ; A écrit 1, B écrit 2 et le donne à tous, A donne ensuite 1 : le processus dit 2, ses threads s'exécutent sur le processeur 0. | Fondé | `EProcess::set_affinity` écrivait le masque, puis le donnait à une copie de la liste des threads, sans verrou ; l'appelant se déplace lui-même pendant sa propagation, ce qui laisse l'autre la finir avant lui. KeSetAffinityProcess de ReactOS écrit et propage sous le verrou du processus. | `616ae2b` : le même verrou tient l'écriture et la propagation ; le même test. |
+
+La mutation qui retire le verrou (une branche jetable, en CI le 2026-12-13) fait échouer `smp-count` dès le deuxième
+tour sur AMD, du deuxième au quatrième sur Intel. Puis `722f8b0`, que ni Vortex ni Codex n'ont relu (leurs quotas
+épuisés) : le test échouait lui-même en CI. Au dernier tour, les threads qui changent les affinités finissaient avant la
+vérification, et un thread fini n'est plus du processus et garde son masque (KeSetAffinityProcess de ReactOS ne parcourt
+que les threads encore dans le processus) ; ils attendent maintenant la vérification du dernier tour. Et sur un hôte de
+CI chargé, la sonde de `smss` terminait le programme à ses 10 s, vers le 110e tour : 50 tours au lieu de 300.
