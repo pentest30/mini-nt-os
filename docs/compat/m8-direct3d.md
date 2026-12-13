@@ -664,12 +664,12 @@ mode utilisateur (adresse, EIP, thread, coût au TSC) et chaque NtAllocateVirtua
 (adresse, taille, appelant, pile utilisateur), en un relevé toutes les 20 s de la démo. Les adresses sont attribuées
 par la base de chaque DLL, les exports de `ntdll` et les symboles de l'ICD.
 
-**Qui.** Toutes ces fautes sont dans le thread de wined3d : environ 13 300 par seconde en moyenne sur les douze
-relevés de la démo, de 9 300 à 15 200 selon le relevé (189 000 à 307 000 fautes en 20 s). Ce ne sont pas des pages
-qu'un programme découvre, mais la même mémoire rendue puis reprise, sans cesse. Dans le relevé le plus chargé, le tas
-de `ntdll` commite 1,2 Go en 20 s (17 166 appels) et en décommite autant (17 992 appels, depuis RtlFreeHeap) ; la
-même plage d'environ 86 Kio, en `0x1AB78000`, est recommitée 849 fois. Les 51 MEM_RELEASE de blocs de 2 Mio (les
-tampons d'envoi de llvmpipe, `u_upload_alloc`, assez grands pour que le tas les alloue à part) pèsent peu.
+**Qui.** Toutes ces fautes sont dans le thread de wined3d : environ 13 300 par seconde en moyenne sur les douze relevés
+de la démo, de 9 300 à 15 200 selon le relevé (de 189 000 fautes en 20,4 s à 307 000 en 20,2 s). Ce ne sont pas des
+pages qu'un programme découvre, mais la même mémoire rendue puis reprise, sans cesse. Dans le relevé le plus chargé, le
+tas de `ntdll` commite 1,2 Go en 20,2 s (17 166 appels) et en décommite autant (17 992 appels, depuis RtlFreeHeap) ; la
+même plage d'environ 86 Kio, en `0x1AB78000`, est recommitée 849 fois. Les 51 MEM_RELEASE de blocs de 2 Mio (les tampons
+d'envoi de llvmpipe, `u_upload_alloc`, assez grands pour que le tas les alloue à part) pèsent peu.
 
 **Pourquoi.** Deux comportements se rencontrent.
 
@@ -713,14 +713,14 @@ présente n'a pas à être invalidée sur x86. Sans ce vidage pour une page qui 
 alternent toutes les 10 s d'un même démarrage, une image prend 0,98 fois son temps d'avant dans l'un comme dans
 l'autre : sur 323 images, de 0,76 à 1,28 à 95 % ; sur 79, de 0,80 à 1,20 (un bootstrap sur les tranches de 10 s, la
 scène changeant d'une tranche à l'autre). Un premier essai, un run de chaque noyau à la suite, donnait 1,41 et 2,38
-images par seconde : le bruit de l'hôte, que l'alternance écarte. L'essai exclut qu'ôter le vidage fasse gagner plus
-d'un quart environ ; un gain moindre lui échappe.
+images par seconde : le bruit de l'hôte, que l'alternance écarte. L'essai exclut qu'ôter le vidage raccourcisse une
+image de plus d'un quart environ (0,76 fois son temps au mieux) ; un gain moindre lui échappe.
 
 **Les pistes**, au mainteneur, aucune faite :
 
 1. Mm : trouver l'état d'une page sans parcourir les suites du nœud (1,4 µs d'une faute de 3,2), un décommit moins
    cher (21 µs), pas de vidage de la TLB pour une page qui n'était pas présente. Les deux premiers gagnent au plus
-   les 7,5 % ; le troisième, ce que l'essai de la TLB n'exclut pas (moins d'un quart).
+   les 7,5 % ; le troisième, ce que l'essai de la TLB n'exclut pas (moins d'un quart du temps d'une image).
 2. Le tas : c'est celui de ReactOS épinglé, on ne le change pas.
 3. L'ICD : garder d'une scène à l'autre les blocs de données de llvmpipe (un correctif de plus dans `icd::PATCHES`)
    ôterait une part des fautes, au plus la moitié qui écrit dans la scène ; pas celles des sommets de chaque dessin,
