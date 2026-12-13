@@ -920,7 +920,8 @@ Mm garde déjà la mémoire sous 1 Mio hors de la base PFN pour le trampoline de
   - Chaque CPU a son thread courant, son thread idle et le décompte du quantum de son thread.
   - Chaque thread a un masque d'affinité, celui de son processus par défaut. Un CPU ne prend que les threads dont le
     masque le contient.
-- **Les IPI** (`hal::ipi`). Un vecteur au niveau IPI (14) porte des demandes par CPU, des bits dans le KPCR comme le
+- **Les IPI** (`hal::ipi`). Un vecteur au niveau IPI, la classe de priorité 14 de l'APIC (les vecteurs 0xE0 à
+  0xEF ; pas le vecteur 14, l'exception #PF), porte des demandes par CPU, des bits dans le KPCR comme le
   RequestSummary de NT :
   - DISPATCH : examiner une commutation, vider les DPC ;
   - APC : livrer les APC noyau du thread courant ;
@@ -930,7 +931,9 @@ Mm garde déjà la mémoire sous 1 Mio hors de la base PFN pour le trampoline de
 - **Le TLB shootdown** (Mm).
   - Changer une entrée présente (démapper, changer une protection, décommiter, copier sur écriture, rendre une
     table de pages) invalide l'entrée sur ce CPU, puis sur les autres CPU où l'espace d'adresses est actif. Mm
-    attend leur accusé avant de rendre les pages.
+    attend leur accusé avant de rendre les pages. Un CPU qui ne répond pas dans le délai (deux secondes) arrête
+    le système par un STOP : rendre une page qu'il tiendrait encore dans son TLB corromprait la mémoire sans
+    signe.
   - Le masque des CPU actifs de chaque espace est tenu à la commutation. Pour la moitié haute du noyau, ce sont
     tous les CPU.
   - Une entrée qui passe de non présente à présente ne demande rien.
