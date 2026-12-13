@@ -57,8 +57,8 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [243](https://github.com/pentest30/mini-nt-os/pull/243) | 3 | 2 | 1 | 0 | 0 | 0 | 0 |
 | [248](https://github.com/pentest30/mini-nt-os/pull/248) | 3 | 2 | 1 | 0 | 0 | 0 | 1 |
 | [250](https://github.com/pentest30/mini-nt-os/pull/250) | 6 | 4 | 0 | 2 | 0 | 0 | 0 |
-| [255](https://github.com/pentest30/mini-nt-os/pull/255) | 2 | 1 | 0 | 0 | 0 | 1 | 1 |
-| **Total** | **160** | **92** | **22** | **10** | **7** | **29** | **10** |
+| [255](https://github.com/pentest30/mini-nt-os/pull/255) | 3 | 1 | 0 | 1 | 0 | 1 | 1 |
+| **Total** | **161** | **92** | **22** | **11** | **7** | **29** | **10** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
 220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 243, 248, 250 et 255 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
@@ -758,3 +758,9 @@ Manqué, trouvé par Codex sur le même commit :
 | Où | Défaut | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `kernel/ke/src/dpc.rs:224` | `ke_remove_queue_dpc` met le numéro de file du DPC à 0 avant de le retirer : une insertion sur un autre processeur peut le prendre entre-temps, sous le verrou de sa propre file, et récrire ses liens pendant que `DpcQueue::remove` les défait, ce qui abîme l'une des deux files. | Inatteignable | Vrai de la fonction : le retrait et l'insertion prennent deux verrous différents, que seul le numéro de file accorde, et il disait le DPC libre avant que ses liens soient défaits. KeRemoveQueueDpc de ReactOS retire l'entrée, puis efface `DpcData`. Mais seul un autotest du démarrage (`ntoskrnl`, sur le processeur de démarrage) appelle `ke_remove_queue_dpc` aujourd'hui. | `39a459e` : le DPC retiré, puis son numéro de file à 0. Pas de test : la fenêtre tient entre deux instructions sous un verrou, qu'aucun test hôte n'atteint. |
+
+Puis `ff9220e`, relu par Vortex le 2026-12-13 : une remarque, évaluée le même jour.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ke/src/sched.rs:2091` | `terminate_user_threads` saute les threads en cours d'exécution : un thread utilisateur qui s'exécute sur un AP survit, alors que `kernel_main` compte sur cet appel pour que le shell du noyau lise seul le clavier et le port série. | Inatteignable | Vrai de la fonction : un thread de Ps peut s'exécuter sur un AP. Mais dans ce chemin, l'ancien lanceur (pris seulement si win32k n'a pas l'écran), ceux qui lisent la console sont les threads de l'ancien chargeur, que `create_user_thread` garde sur le processeur de démarrage (`owner` nul), là où s'exécute aussi cette fonction : aucun n'y est en cours d'exécution. Un thread de Ps ne lit ni le clavier ni le port série ; ses entrées passent par win32k. | Rien. |
