@@ -16,7 +16,13 @@
 #
 # Then xtask finds the two tones in sound.wav (`sound`): their frequency
 # within 2 %, their duration within 10 %, in this order. A half refilled too
-# late would play again, and lengthen its tone by 25 %.
+# late plays again what it held: the 440 Hz tone lengthens by 250 ms (25 %),
+# the 660 Hz one by 250 ms (50 %). One half is the exception: the one that
+# held the silence and gets the second 660 Hz part. Refilled late, it plays
+# some silence first: the 660 Hz tone is cut and loses what the delay skipped.
+# `sound-gap` joins its two parts, so only the shorter tone shows the delay,
+# beyond 50 ms (10 % of it). Without `sound-gap`, a silence over 30 ms would
+# already have split the tone.
 #
 # `sound-gap`: dsound keeps 10 fragments of 11.6 ms queued, and mmebuddy 10
 # writes in flight: the kernel never holds more than 116 ms of sound. Under a

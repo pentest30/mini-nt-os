@@ -348,8 +348,12 @@ primaire (44 100 Hz, 16 bits, stéréo), puis un tampon secondaire en boucle de 
 fin de chacune ; chaque notification remplit la moitié qui vient de jouer. Il joue 440 Hz pendant 1 s, 250 ms de
 silence, puis 660 Hz pendant 500 ms. Il vérifie que les huit notifications viennent dans l'ordre et au rythme du
 son (la dernière après les trois quarts de ses 2 s au moins), que le curseur de lecture avance, et que Stop arrête
-le tampon. `xtask` retrouve les deux tons dans `sound.wav`. Une moitié remplie trop tard rejouerait, et allongerait
-son ton de 25 %.
+le tampon. `xtask` retrouve les deux tons dans `sound.wav`. Une moitié remplie trop tard rejoue ce qu'elle tenait :
+le ton de 440 Hz s'allonge de 250 ms (25 %), celui de 660 Hz de 250 ms aussi (50 %). Une moitié fait exception :
+celle qui tenait le silence et reçoit la seconde partie du 660 Hz. Remplie en retard, elle joue d'abord du silence :
+le ton de 660 Hz est coupé et perd ce que le retard a sauté. `sound-gap` joint ses deux parties, et seul le ton plus
+court montre le retard, au-delà de 50 ms (10 % du ton). Sans `sound-gap`, un silence de plus de 30 ms aurait déjà
+coupé le ton en deux.
 
 **Un hôte chargé fait des trous.** Le noyau ne tient jamais plus de 116 ms de son : `dsound` garde dix fragments en
 file (`ds_snd_queue_max`), et `mmebuddy` dix écritures en cours (`SOUND_KERNEL_BUFFER_COUNT`). Sur deux runs sur
