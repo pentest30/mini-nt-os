@@ -43,6 +43,14 @@ pub struct Kpcr {
     apic_id: AtomicU32,
     /// Les interruptions d'horloge que ce processeur a reçues.
     clock_interrupts: AtomicU64,
+    /// La base du répertoire de pages où il s'exécute (CR3), enregistrée
+    /// avant d'être chargée (`tlb::load_directory`) : les TLB shootdowns
+    /// d'une entrée de la moitié basse visent les processeurs de son
+    /// répertoire.
+    directory: AtomicU64,
+    /// Ce que les autres processeurs lui demandent (`ipi`), un bit par
+    /// demande.
+    pub(crate) ipi_requests: AtomicU32,
 }
 
 const _: () = assert!(core::mem::offset_of!(Kpcr, self_ptr) == 0, "gs:[0] is the KPCR's own address");
@@ -65,6 +73,8 @@ impl Kpcr {
             teb: AtomicU32::new(0),
             apic_id: AtomicU32::new(0),
             clock_interrupts: AtomicU64::new(0),
+            directory: AtomicU64::new(0),
+            ipi_requests: AtomicU32::new(0),
         }
     }
 
@@ -95,6 +105,23 @@ impl Kpcr {
     /// CLOCK_LEVEL (l'ISR de l'horloge).
     pub(crate) fn count_clock_interrupt(&self) {
         self.clock_interrupts.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// La base du répertoire de pages où ce processeur s'exécute.
+    ///
+    /// # IRQL
+    /// Tout niveau.
+    pub fn directory(&self) -> u64 {
+        self.directory.load(Ordering::SeqCst)
+    }
+
+    /// Enregistre la base du répertoire que ce processeur va charger, avant
+    /// de le charger (`tlb::load_directory`) : une barrière complète.
+    ///
+    /// # IRQL
+    /// Tout niveau.
+    pub(crate) fn set_directory(&self, directory: u64) {
+        self.directory.swap(directory, Ordering::SeqCst);
     }
 
     /// Le KPRCB que Ke a enregistré, ou nul.

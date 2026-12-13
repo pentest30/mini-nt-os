@@ -1,0 +1,23 @@
+# The TLB shootdown (M8, ADR-029): a processor that changes a present entry
+# of the page tables invalidates it on the others that may hold its old
+# translation (hal::tlb, an IPI at IPI_LEVEL). With three processors, the
+# last one reads a page, whose translation enters its TLB; the boot
+# processor maps another page at the same address; the last one must read
+# the new page. In the user half, the page of a new address space the test
+# processor runs in (the shootdown aims at the processors of its directory);
+# in the kernel half, the top page of a kernel stack (it aims at all of
+# them). Without the shootdown, the test processor reads the old page.
+smp     = 3
+cpus    = default, intel
+timeout = 120
+
+expect = [smp] 3 processors running, their clocks interrupting
+expect = [smp] TLB shootdown, user half: processor 2 reads the page mapped in place of the one it read
+expect = [smp] TLB shootdown, kernel half: processor 2 reads the page mapped in place of the one it read
+expect = kernel: phase 1 done
+
+forbid = *** STOP:
+forbid = TLB shootdown failed
+forbid = TLB shootdown not checked
+forbid = did not start
+forbid = a clock stopped

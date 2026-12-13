@@ -109,6 +109,7 @@ pub unsafe fn init() {
         // ── Interrupts: the vector's class is the ISR's IRQL (hal::irql) ─────
         // APIC timer at CLOCK_LEVEL, above DISPATCH_LEVEL.
         idt[super::timer::CLOCK_VECTOR].set_handler_fn(irq_timer);
+        idt[super::ipi::IPI_VECTOR].set_handler_fn(irq_ipi);
         // PS/2 keyboard (8259 IRQ1) and mouse (IRQ12) at DEVICE_LEVEL.
         idt[super::timer::PIC_VECTOR_BASE + 1].set_handler_fn(irq_keyboard);
         idt[super::timer::PIC_VECTOR_BASE + 12].set_handler_fn(irq_mouse);
@@ -134,6 +135,7 @@ pub unsafe fn init() {
             // interrupt frame the handler's IRETQ comes back from.
             unsafe {
                 idt[super::timer::CLOCK_VECTOR].set_handler_addr(stub(Entry::Clock, handler(irq_timer)));
+                idt[super::ipi::IPI_VECTOR].set_handler_addr(stub(Entry::Ipi, handler(irq_ipi)));
                 idt[super::timer::PIC_VECTOR_BASE + 1].set_handler_addr(stub(Entry::Keyboard, handler(irq_keyboard)));
                 idt[super::timer::PIC_VECTOR_BASE + 12].set_handler_addr(stub(Entry::Mouse, handler(irq_mouse)));
                 let spurious = stub(Entry::Spurious, handler(irq_spurious));
@@ -671,6 +673,16 @@ extern "x86-interrupt" fn irq_timer(_frame: InterruptStackFrame) {
     // next thread's stack. The DISPATCH interrupt (DPCs, thread switch) runs
     // now only if the interrupted code was below DISPATCH_LEVEL; otherwise it
     // waits for the IRQL to drop (a KSpinLock holder is never preempted).
+    super::irql::exit_interrupt(interrupted);
+}
+
+/// An interprocessor interrupt (`ipi`): the requests the other processors
+/// sent, done at IPI_LEVEL.
+extern "x86-interrupt" fn irq_ipi(_frame: InterruptStackFrame) {
+    let interrupted = super::irql::enter_interrupt(super::irql::Irql::Ipi);
+    super::ipi::service();
+    // SAFETY: inside the ISR of a fixed APIC interrupt; EOI is required.
+    unsafe { apic_eoi() };
     super::irql::exit_interrupt(interrupted);
 }
 

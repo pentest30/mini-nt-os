@@ -685,7 +685,7 @@ impl AddressSpace {
                 match tables.leaf_entry(VirtAddr::new(page)) {
                     Some(entry) if entry.flags().contains(PageTableFlags::PRESENT) => {
                         entry.set_addr(PhysAddr::new(copy.to_phys()), flags);
-                        x86_64::instructions::tlb::flush(VirtAddr::new(page));
+                        tables.invalidate(VirtAddr::new(page));
                     }
                     // SAFETY: the page has no physical page in this space; the
                     // copy belongs to the space from now on.
@@ -779,7 +779,9 @@ impl AddressSpace {
     /// enfin sa VAD lâche les sections de ses vues.
     ///
     /// # Panics
-    /// S'il est actif sur ce processeur, ou encore tenu ailleurs.
+    /// S'il est actif sur un processeur, ou encore tenu ailleurs : un
+    /// processeur qui n'y est plus n'en garde aucune traduction (changer CR3
+    /// les a vidées).
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL. Aucun thread ne doit plus l'utiliser.
@@ -787,6 +789,9 @@ impl AddressSpace {
         let (frame, _) = x86_64::registers::control::Cr3::read();
         let directory = self.directory_table_base();
         assert_ne!(frame.start_address().as_u64(), directory, "destroying the active address space");
+        if let Some(number) = hal::tlb::processor_in(directory) {
+            panic!("destroying address space {directory:#x}, active on processor {number}");
+        }
         SPACES.lock().remove(&directory);
         let space = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("address space {directory:#x} still in use"));
         // SAFETY: cette PML4 et ses tables appartiennent à l'espace, que plus
@@ -837,9 +842,10 @@ fn release_page(tables: &mut MmPageTables, virt: u64) {
     if flags.intersects(PageTableFlags::PRESENT | PTE_RETAINED) {
         let phys = entry.addr().as_u64();
         entry.set_unused();
-        // Only meaningful if the space is active: switching CR3 flushes its
-        // user pages, never global.
-        x86_64::instructions::tlb::flush(VirtAddr::new(virt));
+        // On the processors where the space is active, before the page goes
+        // back (`hal::tlb`): switching CR3 flushes its user pages, never
+        // global.
+        tables.invalidate(VirtAddr::new(virt));
         if !flags.contains(PTE_SHARED) {
             pfn::free_page(Pfn(phys / PAGE));
         }
@@ -877,7 +883,7 @@ fn set_rights(tables: &mut MmPageTables, virt: u64, protect: PageProtect) {
         PTE_RETAINED
     };
     entry.set_addr(entry.addr(), flags | shared);
-    x86_64::instructions::tlb::flush(VirtAddr::new(virt));
+    tables.invalidate(VirtAddr::new(virt));
 }
 
 /// Libère les `entries` premières entrées de la table `phys` de niveau
