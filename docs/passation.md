@@ -1,5 +1,34 @@
 # Notes de passation
 
+- **Le son, quatrième pas : DirectSound** (`claude/dsound`, M8, ADR-030, au-dessus de la PR 254 ;
+  [`compat/m8-son.md`](compat/m8-son.md#directsound-le-quatrième-pas)).
+  - **Avant.** `waveOut` jouait, mais aucun programme n'avait essayé DirectSound : `dsound.dll` et le *wave mapper*
+    n'étaient pas sur le disque.
+  - **Ce qui change.**
+    - Aucun changement du noyau : le `dsound` de Wine mélange lui-même et joue par `waveOut`.
+    - `xtask` : `msacm32.drv` sur les disques de l'espace utilisateur (le *wave mapper*, chargé par son nom ;
+      `msacm32.dll` par ses imports) ; `tests/native/dsound.def` ; `sound-gap = MS` (`xtask::wav::join` : un ton
+      coupé par un silence de MS au plus compte pour un, ses durées ajoutées ; deux fréquences ne se joignent
+      jamais).
+    - Scénario `dsound` (`tests/native/dsound1.c` : un tampon secondaire en boucle, deux moitiés de 250 ms
+      remplies à chaque notification, 440 Hz puis 660 Hz).
+  - **Vérifié** (2026-12-13, sur ce PC, avant la consigne de tout passer en CI) : `dsound` passe sur Intel
+    (152,3 s : 440,5 Hz pendant 970 ms, 660,0 Hz pendant 510 ms, les huit notifications de 224 à 2 280 ms) et sur
+    AMD (225,3 s, avec la trace temporaire). Les disques de l'espace utilisateur et des programmes natifs font
+    58,1 Mio (le chargeur en prend 64). Tests de `xtask` (`join`, `sound-gap`). Les mutations passent par la CI.
+  - **À surveiller.**
+    - Deux runs sur AMD ont échoué avant `sound-gap` : un silence d'environ 220 ms dans le ton de 440 Hz. Le
+      processeur virtuel s'arrêtait 232 à 300 ms, sans interruption d'horloge, sous un hôte à 65 % : la cause est
+      la même que l'échec du quantum de `smoke` sous charge, une tâche de diagnostic à part.
+    - Le tout premier run a perdu du son : 440 Hz pendant 680 ms au lieu de 1 000, 660 Hz pendant 340 ms, sans
+      silence, et `sound.wav` plus court que le temps du programme (1,35 s pour 3,2 s). Il n'était pas tracé, et
+      la cause n'est pas connue : peut-être la boucle principale de QEMU arrêtée, qui saute du son quand elle
+      reprend. `sound-gap` ne le couvre pas : s'il revient, le scénario échoue.
+    - Les notifications viennent quand `dsound` mélange, environ 116 ms avant que le son soit joué.
+  - **Pas encore** : un `dsound` matériel (DRV_QUERYDSOUNDIFACE, que `wdmaud.drv` ignore) ; la capture
+    (DirectSoundCapture, `waveIn`) ; le son 3D ; le mélange de plusieurs flux dans le noyau (un pin à la fois :
+    `dsound` en ouvre un seul pour tous ses tampons).
+
 - **Le son, troisième pas : le pilote HD Audio et la lecture** (`claude/hda-playback`, M8, ADR-030, au-dessus de la
   PR 252 ; [`compat/m8-son.md`](compat/m8-son.md#le-pilote-hd-audio-et-la-lecture-le-troisième-pas)).
   - **Avant.** `winmm` voyait une sortie et un mixer, mais waveOutOpen échouait : un nom relatif au handle du filtre
