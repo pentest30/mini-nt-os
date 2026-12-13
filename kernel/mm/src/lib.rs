@@ -42,6 +42,25 @@ use abi::BootInfo;
 /// Bootloader HHDM offset, recorded by [`init`] for code that edits page tables later.
 static HHDM_OFFSET: AtomicU64 = AtomicU64::new(0);
 
+/// How many pages the other processors' startup takes below 1 MiB (ADR-029):
+/// the trampoline, then the PML4, PDPT and PD it runs on.
+pub const TRAMPOLINE_PAGES: u64 = hal::smp::TRAMPOLINE_PAGES;
+
+/// Physical address of the first trampoline page, taken by [`init`]; 0
+/// without one.
+static TRAMPOLINE: AtomicU64 = AtomicU64::new(0);
+
+/// The pages of the other processors' startup: the physical address of the
+/// first of [`TRAMPOLINE_PAGES`] contiguous pages below 1 MiB, the reach of a
+/// startup IPI, that [`init`] took for good (`PageUsage::Trampoline`); `None`
+/// when the memory map has no such run.
+///
+/// # IRQL
+/// Any level.
+pub fn trampoline_pages() -> Option<u64> {
+    Some(TRAMPOLINE.load(Ordering::Acquire)).filter(|&address| address != 0)
+}
+
 /// Initialise the physical memory manager from the bootloader memory map:
 /// the PFN database (`pfn`) covers every page below the HHDM limit, its own
 /// table is carved from the first usable run that holds it, and every usable
@@ -100,6 +119,24 @@ pub fn init(boot_info: &BootInfo, kernel_phys_end: u64) {
     };
     frames.mark_active(Pfn(table), table_pages, pfn::PageUsage::PfnDatabase);
     let mut excluded = [kernel, (table, table + table_pages)];
+    excluded.sort_unstable();
+    // The other processors' startup (ADR-029): contiguous usable pages below
+    // 1 MiB, out of the free lists for good; never page 0.
+    let mut trampoline = None;
+    for r in usable() {
+        let (start, end) = clipped(r);
+        pfn::for_each_outside(start.max(1), end.min(LOW_MEMORY_PAGES), &excluded, |a, b| {
+            if trampoline.is_none() && b - a >= TRAMPOLINE_PAGES {
+                trampoline = Some(a);
+            }
+        });
+    }
+    if let Some(first) = trampoline {
+        frames.mark_active(Pfn(first), TRAMPOLINE_PAGES, pfn::PageUsage::Trampoline);
+        TRAMPOLINE.store(first * page, Ordering::Release);
+    }
+    let trampoline = trampoline.map_or((0, 0), |first| (first, first + TRAMPOLINE_PAGES));
+    let mut excluded = [excluded[0], excluded[1], trampoline];
     excluded.sort_unstable();
     for r in usable() {
         let (start, end) = clipped(r);

@@ -177,6 +177,19 @@ pub unsafe fn init() {
     log::trace!("HAL IDT: loaded (exceptions, clock 0xD0, 8259 0x30, user gates 0x2A-0x2E)");
 }
 
+/// Loads the IDT that [`init`] built on the processor that runs this: every
+/// processor shares it (ADR-029).
+///
+/// # Safety
+/// After [`init`] on the boot processor, on a processor being started, whose
+/// GDT and TSS are loaded (the double-fault entry uses its IST[0]).
+///
+/// # IRQL
+/// HIGH_LEVEL (the processor's startup).
+pub unsafe fn load_processor() {
+    IDT.get().expect("idt::init not called").load();
+}
+
 // ── Exception handlers ───────────────────────────────────────────────────────
 
 // Each handler reads the interrupted code's RBP first, from the frame its
@@ -589,16 +602,19 @@ extern "x86-interrupt" fn exception_segment_not_present(frame: InterruptStackFra
 /// The second of the last heartbeat line (feature `heartbeat`).
 static HEARTBEAT_SECOND: AtomicU64 = AtomicU64::new(0);
 
-extern "x86-interrupt" fn irq_timer(_frame: InterruptStackFrame) {
-    // ── 0. CLOCK_LEVEL for the ISR (the APIC already masks up to it) ─────────
-    let interrupted = super::irql::enter_interrupt(super::irql::Irql::Clock);
-
-    // ── 1. Interrupt time, then Ke's clock work (timers due; at each 10 ms
-    // tick, the quantum, which requests the DISPATCH interrupt run in step 4)
+/// The boot processor's clock work at each of its clock interrupts: the
+/// interrupt time, Ke's clock hook, the heartbeat.
+///
+/// # IRQL
+/// CLOCK_LEVEL, in the timer ISR of the boot processor.
+fn boot_processor_clock() {
+    // ── 1a. Interrupt time, then Ke's clock work (timers due; at each 10 ms
+    // tick, the quantum, which requests the DISPATCH interrupt run in step 3
+    // of the ISR)
     let ticks = super::timer::tick();
     super::timer::call_clock_hook(ticks);
 
-    // ── 2. Heartbeat log (ISR-safe, no heap) ─────────────────────────────────
+    // ── 1b. Heartbeat log (ISR-safe, no heap) ────────────────────────────────
     // Log "[alive] tick=N\n" every 1000 ms using the ISR-safe serial writer.
     // We cannot use log::info! here (heap alloc forbidden at IRQL >= DISPATCH).
     // Debugging only (feature `heartbeat`): unconditional logging in an ISR
@@ -626,8 +642,22 @@ extern "x86-interrupt" fn irq_timer(_frame: InterruptStackFrame) {
             super::serial::write_str_isr("\n");
         }
     }
+}
 
-    // ── 3. EOI — MUST happen before context switch ────────────────────────────
+extern "x86-interrupt" fn irq_timer(_frame: InterruptStackFrame) {
+    // ── 0. CLOCK_LEVEL for the ISR (the APIC already masks up to it) ─────────
+    let interrupted = super::irql::enter_interrupt(super::irql::Irql::Clock);
+
+    // ── 1. On the boot processor alone: the interrupt time and Ke's clock
+    // work. The others count their interrupts until Ke schedules on them
+    // (ADR-029).
+    let pcr = super::pcr::current();
+    pcr.count_clock_interrupt();
+    if pcr.number() == 0 {
+        boot_processor_clock();
+    }
+
+    // ── 2. EOI — MUST happen before context switch ────────────────────────────
     // Acknowledge the interrupt at the APIC so the next periodic tick can be
     // delivered.  If we switch stacks before sending EOI, the idle thread
     // would `hlt` waiting for a timer interrupt that never comes (the APIC
@@ -636,7 +666,7 @@ extern "x86-interrupt" fn irq_timer(_frame: InterruptStackFrame) {
     // SAFETY: inside the APIC timer ISR (CLOCK_VECTOR); EOI is required.
     unsafe { apic_eoi() };
 
-    // ── 4. Back to the interrupted IRQL, then the DISPATCH interrupt ──────────
+    // ── 3. Back to the interrupted IRQL, then the DISPATCH interrupt ──────────
     // After EOI, so the APIC is free to fire the next tick while we run on the
     // next thread's stack. The DISPATCH interrupt (DPCs, thread switch) runs
     // now only if the interrupted code was below DISPATCH_LEVEL; otherwise it

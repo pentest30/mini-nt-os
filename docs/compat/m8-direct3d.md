@@ -648,9 +648,10 @@ interdit le blocage d'avant (« anisotropic filtering locked by driver »). Quan
 finira à temps : PASS, avec les images par seconde.
 
 **Ce qui reste au mainteneur.** Le critère demande 20 images par seconde en 800×600 ; llvmpipe en fait une sur un
-seul processeur, avec les réglages du jeu. Les suites possibles, aucune choisie :
+seul processeur, avec les réglages du jeu. Les suites possibles ; le mainteneur a pris la première :
 
-1. Le multiprocesseur (M10) avant le second critère : llvmpipe rastérise dans un thread par processeur. Son gain
+1. Le multiprocesseur avant le second critère, avancé du M10 au M8 : llvmpipe rastérise dans un thread par
+   processeur. Son gain
    n'est pas mesuré sous Mino. **Choisi le 2026-12-12** : le mainteneur a avancé le SMP au M8 (ADR-029).
 2. Les fautes de pages à zéro (14 %) et les commutations (7 %) : un gain borné, un quart d'images en plus au
    mieux.
