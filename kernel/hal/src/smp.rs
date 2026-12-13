@@ -320,12 +320,14 @@ pub unsafe fn start_processor(_base: u64, _start: &Start, _main: ProcessorMain) 
 /// pile, interruptions masquées, sur les tables du trampoline.
 #[cfg(target_os = "none")]
 extern "C" fn ap_entry() -> ! {
+    // `main` first: its Acquire pairs with the boot processor's Release,
+    // stored after the other parameters, which the loads below then see.
+    let main = PENDING.main.load(Ordering::Acquire);
     let number = PENDING.number.load(Ordering::Relaxed);
     let stack_top = PENDING.stack_top.load(Ordering::Relaxed);
     let double_fault_top = PENDING.double_fault_top.load(Ordering::Relaxed);
     let (cr3, cr0, cr4) =
         (PENDING.cr3.load(Ordering::Relaxed), PENDING.cr0.load(Ordering::Relaxed), PENDING.cr4.load(Ordering::Relaxed));
-    let main = PENDING.main.load(Ordering::Acquire);
     // SAFETY: once, on this processor, which `start_processor` gave this
     // number, these stacks, the system PML4 and the boot processor's control
     // registers. The GDT, then the IDT, are loaded before the system tables,

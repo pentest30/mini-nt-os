@@ -50,9 +50,15 @@ pub fn start(rsdp: u64) {
         log::warn!("[smp] no memory below 1 MiB for the startup trampoline: one processor");
         return;
     };
-    for &apic_id in ids.iter().filter(|&&id| id != own) {
+    for apic_id in apics.others(own) {
         let number = hal::pcr::active_count();
-        let (Some(stack), Some(double_fault)) = (mm::kstack::allocate(), mm::kstack::allocate()) else {
+        let Some(stack) = mm::kstack::allocate() else {
+            log::error!("[smp] no kernel stacks for processor {number}: the others stay stopped");
+            break;
+        };
+        let Some(double_fault) = mm::kstack::allocate() else {
+            // SAFETY: allocated just above; nothing runs on it.
+            unsafe { mm::kstack::free(stack) };
             log::error!("[smp] no kernel stacks for processor {number}: the others stay stopped");
             break;
         };
