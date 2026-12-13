@@ -861,3 +861,6 @@ Puis `ff9220e`, relu par Vortex le 2026-12-13 : une remarque, évaluée le même
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `kernel/ke/src/sched.rs:2091` | `terminate_user_threads` saute les threads en cours d'exécution : un thread utilisateur qui s'exécute sur un AP survit, alors que `kernel_main` compte sur cet appel pour que le shell du noyau lise seul le clavier et le port série. | Inatteignable | Vrai de la fonction : un thread de Ps peut s'exécuter sur un AP. Mais dans ce chemin, l'ancien lanceur (pris seulement si win32k n'a pas l'écran), ceux qui lisent la console sont les threads de l'ancien chargeur, que `create_user_thread` garde sur le processeur de démarrage (`owner` nul), là où s'exécute aussi cette fonction : aucun n'y est en cours d'exécution. Un thread de Ps ne lit ni le clavier ni le port série ; ses entrées passent par win32k. | Rien. |
+
+Cette passe redonne aussi la remarque de `next_dpc` comme encore ouverte, hors des lignes changées, et dit corrigée par
+`ff9220e` celle de `target`. La suivante (`4ac89b5`) n'a pas eu lieu : le quota mensuel de Vortex était épuisé.
