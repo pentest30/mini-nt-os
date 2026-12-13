@@ -56,11 +56,12 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [240](https://github.com/pentest30/mini-nt-os/pull/240) | 3 | 1 | 2 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | [245](https://github.com/pentest30/mini-nt-os/pull/245) | 3 | 1 | 2 | 0 | 0 | 0 | 2 |
-| **Total** | **152** | **85** | **24** | **8** | **7** | **28** | **10** |
+| [249](https://github.com/pentest30/mini-nt-os/pull/249) | 5 | 0 | 2 | 2 | 1 | 0 | 0 |
+| **Total** | **157** | **85** | **26** | **10** | **8** | **28** | **10** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242 et 245 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex
-n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245 et 249 ; sur les PR 173, 175, 178, 212, 215 et 220,
+Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242
 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220
 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242,
 cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console prennent des verrous qui
@@ -71,10 +72,10 @@ tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (85 sur 152). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (85 sur 157). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 152. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 157. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -710,10 +711,26 @@ pas relu la PR (limite d'usage de son compte).
 |---|---|---|---|---|
 | `CLAUDE.md:745` | Le résumé donne pour établi que llvmpipe rend et reprend les blocs de ses scènes et les sommets de chaque dessin, quand `compat/m8-direct3d.md` dit « pas cherché » lequel des deux : la part des sommets doit y être dite non vérifiée. | Partiellement fondé | Le « pas cherché » de la section porte sur la cadence de la plage (40 fois par seconde), pas sur la part des sommets : le résumé ne le contredit pas. Mais cette part n'est pas mesurée. Dans le relevé le plus chargé, les fautes du code nommé (`memmove` sous `try_update_scene_state`, `lp_scene_new_cmd_block`, `do_triangle_ccw`) écrivent dans la scène : la moitié. Le quart qui vient du code compilé à la volée n'a pas de symboles, et rien ne le relie aux sommets de `draw` plutôt qu'à la scène. La section le donnait aussi pour acquis (« les sommets transformés, la rastérisation », ligne 684), et la passation en faisait une cause. | La phrase a quitté `CLAUDE.md` avec la fusion de `main` dans la branche de la PR (`2228a48`, qui a gardé le paragraphe de `main`). Dans `compat/m8-direct3d.md` et la passation, la part des sommets est dite supposée, d'après le code de `draw` ; la piste de l'ICD dit qu'elle ôterait au plus la moitié des fautes : `9f0419c`. |
 | `docs/compat/m8-direct3d.md:665` | « Environ 15 000 par seconde » et « 190 000 à 307 000 par relevé » de 20 s n'ont pas la même base : le relevé donne de 9 500 à 15 350 par seconde. | Fondé | Les douze relevés de la démo (le journal série du run) vont de 189 448 à 307 108 fautes, en 20,0 à 20,4 s : de 9 300 à 15 200 par seconde, 13 300 en moyenne. 15 000 en est le haut, pas la moyenne. | 13 300 en moyenne, de 9 300 à 15 200 selon le relevé, dans la section, son paragraphe de la TLB (ligne 704) et la passation : `9f0419c`. |
-| `docs/passation.md:17` | Le 0,98 est mis en commun sur deux runs (323 et 79 images) dont un seul a son intervalle, et « ne change pas de façon mesurable » en dit plus que la preuve. | Partiellement fondé | 0,98 n'est pas mis en commun : chaque run le donne (0,984 et 0,983). Mais le second n'avait pas d'intervalle (de 0,80 à 1,20 à 95 %, recalculé par le même bootstrap sur les tranches de 10 s). « Pas de façon mesurable », comme « un gain de quelques pour cent n'est pas exclu » dans la section (ligne 711), tait la précision de l'essai : il n'exclut qu'un gain de plus d'un quart environ. | Chaque run avec son intervalle, et ce que l'essai exclut, dans la section et la passation : `9f0419c`. |
+| `docs/passation.md:17` | Le 0,98 est mis en commun sur deux runs (323 et 79 images) dont un seul a son intervalle, et « ne change pas de façon mesurable » en dit plus que la preuve. | Partiellement fondé | 0,98 n'est pas mis en commun : chaque run le donne (0,984 et 0,983). Mais le second n'avait pas d'intervalle (de 0,80 à 1,20 à 95 %, recalculé par le même bootstrap sur les tranches de 10 s). « Pas de façon mesurable », comme « un gain de quelques pour cent n'est pas exclu » dans la section (ligne 711), tait la précision de l'essai : il n'exclut qu'une image raccourcie de plus d'un quart environ. | Chaque run avec son intervalle, et ce que l'essai exclut, dans la section et la passation : `9f0419c`. |
 
 Défauts manqués, trouvés à la relecture :
 - La plage recommitée 849 fois ne fait pas 88 Kio mais 86 en moyenne : 75 116 544 octets en 849 commits
   (`docs/compat/m8-direct3d.md:668`). Corrigé dans `9f0419c`.
 - Les pistes de Mm bornaient leur gain par les 7,5 % (`docs/compat/m8-direct3d.md:716`), vidage de la TLB compris,
   quand la section dit que le coût de ce vidage n'est pas dans ces 7,5 %. Corrigé dans `9f0419c`.
+
+## PR 249 : les suites des revues des PR 240 et 245
+
+Commits relus par Vortex : `9a13f2e` (la PR entière : la sonde de `quake-timedemo` et la revue de la PR 240), puis
+`abd3bf7` (la revue de la PR 245). Évalué le 2026-12-13. Cinq remarques ; la seconde passe reliste les deux premières
+comme encore ouvertes, sans les reposter : elles ne comptent qu'une fois. Codex n'a rien trouvé sur `9a13f2e`.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `tests/native/quake1.c:235` | Un échantillon raté (`GetClientRect` ou `GetDC` en échec) donne une somme nulle, comptée comme un changement : un moteur figé gagnerait 120 s de plus à chaque échec isolé. | Inatteignable | Vrai de `demo_moves` prise seule. Mais la boucle voit la fin du moteur avant d'échantillonner (`WaitForSingleObject`, `quake1.c:308`), et un moteur figé garde sa fenêtre : `GetClientRect` n'échoue pas sur une fenêtre vivante, et `GetDC` n'échoue que si win32k ne peut pas prendre de DC (`dce::get_dc`), ce qui ferait échouer chaque échantillon, pas un seul. Des échecs suivis donnent une somme constante, donc FAIL, jamais un PASS à tort. | Rien ; réponse dans le fil. |
+| `tests/native/quake1.c:239` | `GetPixel` rend CLR_INVALID en cas d'échec, haché comme une couleur : une fenêtre illisible donne une somme constante, et une démo vivante finit en FAIL. L'échantillon devrait être écarté dès qu'un pixel est CLR_INVALID. | Inatteignable | Il faudrait que les 256 pixels soient hors de la région visible de la fenêtre pendant 120 s (fenêtre couverte ou réduite) : rien dans le scénario ne la couvre ni ne la réduit, et le run qui passe compte 105 changements. Un pixel illisible parmi d'autres garde une valeur constante dans la somme, et les autres portent le changement ; la correction proposée perdrait ce cas, et une fenêtre toute illisible finirait quand même en FAIL, le minuteur n'étant plus relancé. Ce serait un FAIL, pas un PASS à tort. | Rien ; réponse dans le fil. |
+| `docs/compat/m8-direct3d.md:668` | Les bornes par seconde (9 300 et 15 200) ne collent pas aux fautes « en 20 s » de la même phrase : 189 000 / 20 = 9 450, 307 000 / 20 = 15 350. | Partiellement fondé | Les bornes par seconde sont justes : 189 448 fautes en 20,394 s, 307 108 en 20,241 s (le journal série du run). C'est « en 20 s » qui arrondissait la durée des relevés ; corriger l'un des deux chiffres, comme le propose la remarque, en aurait faussé un. | La phrase donne la durée des deux relevés (de 189 000 fautes en 20,4 s à 307 000 en 20,2 s), et celle du relevé le plus chargé : `15512f7`. |
+| `docs/passation.md:14` | « L'essai exclut un gain de plus d'un quart environ » : l'intervalle de 0,76 à 1,28 admet des gains jusqu'à 28 % ; seul le second run exclut plus de 20 %. | Partiellement fondé | 1,28 est un ralentissement (une image 28 % plus longue sans le vidage), pas un gain. Compté en temps d'une image, le gain va au plus à 24 % dans le premier run (0,755) et à 20 % dans le second (0,795) : « plus d'un quart environ » tient. Mais « gain » ne disait pas de quoi : compté en images par seconde, 0,76 est un gain de 32 %, que le premier run n'exclut pas. | « Qu'une image raccourcisse de plus d'un quart environ (0,76 au mieux) », dans la passation et la section : `15512f7`. |
+| `docs/revues/mergestorm-vortex.md:687` | La ligne « idem » de la PR 240 compte deux fois la même remarque de Vortex : sa ligne du bilan devrait être 2, 1, 1 et le total 151, 85, 23. | Faux | Le journal compte chaque remarque postée, redites comprises, une ligne « idem » par redite. La PR 156 compte ainsi 7 remarques avec ses doublons, et la PR 132 la même S3 trois fois (« Les redites », plus haut). La seconde passe de la PR 240 a reposté la remarque parmi celles « hors des lignes changées » : elle compte. | Rien ; réponse dans le fil. |
+
+Défauts manqués : aucun trouvé à la relecture du diff de la sonde.

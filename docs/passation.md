@@ -13,7 +13,9 @@
     - Chaque run de l'essai de la TLB a son intervalle (de 0,76 à 1,28, et de 0,80 à 1,20) : l'essai exclut
       qu'une image raccourcisse de plus d'un quart environ (0,76 au mieux), pas moins. La plage recommitée fait
       86 Kio, pas 88.
-    - Les remarques évaluées dans `revues/mergestorm-vortex.md`.
+    - Les remarques évaluées dans `revues/mergestorm-vortex.md`, puis les cinq de Vortex sur la PR 249 elle-même :
+      la durée de chaque relevé dite, le gain de l'essai compté en temps d'une image ; les deux remarques sur
+      la sonde sont inatteignables (une fenêtre illisible donne FAIL, jamais un PASS à tort).
   - **Vérifié** : les chiffres recalculés à partir des journaux série des runs du diagnostic (des fichiers de la
     session, jamais commités) ; `cargo xtask lint`.
 
