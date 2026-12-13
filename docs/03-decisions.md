@@ -645,15 +645,18 @@ fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
 - ❌ L'horloge dépend d'un TSC qui compte à rythme constant, y compris à l'arrêt en HLT. C'est déjà le cas du
   compteur de performance, et les machines de Mino démarrent par UEFI : leur TSC est invariant en pratique.
 - ❌ Une lecture du TSC et deux divisions de plus par interruption d'horloge.
-- ⚠️ L'erreur d'étalonnage du TSC devient la dérive de l'horloge : de 0,2 à 0,6 % sous TCG et avec WHPX (le
-  dépassement du sondage du port 0x61 sur 10 ms), une fois 2 % avec WHPX, de 0,4 à 3,3 % sous VirtualBox. C'était
-  déjà celle de l'APIC, étalonné sur la même fenêtre. Une fenêtre plus longue la réduirait.
-- ⚠️ La période de l'APIC reste celle de l'étalonnage, de 1 à 4,5 % plus longue que l'intervalle sous TCG (mesuré
-  à 10 ms ; à 1 ms, l'étalonnage est le même, l'écart n'a pas été remesuré). Elle ne fait plus l'horloge, seulement
-  le moment où les minuteries échues expirent ; depuis l'ADR-028, le quantum est compté en ticks de 10 ms tirés du
-  temps d'interruption, plus par interruption. Dater ensemble les
-  lectures de l'APIC et du TSC la corrigerait sous TCG, pas avec WHPX, où chaque lecture de l'APIC sort vers l'hôte
-  (1,2 % d'écart mesuré) : c'est une tâche à part, avec l'étalonnage du TSC.
+- ⚠️ L'erreur d'étalonnage du TSC devient la dérive de l'horloge. Sur une fenêtre de 10 ms close quand le
+  processeur voyait le PIT s'épuiser, elle allait de 0,2 à 0,6 % sous TCG et avec WHPX (le dépassement du sondage
+  du port 0x61), une fois 2 % avec WHPX, de 0,4 à 3,3 % sous VirtualBox, et jusqu'à 63 % sous un hôte chargé.
+  Depuis le 2026-12-13, l'étalonnage ne compte que des lectures du PIT, de l'APIC et du TSC prises ensemble
+  (`hal::timer::calibrate`, [`compat/m8-timers.md`](compat/m8-timers.md#la-calibration-sous-un-hôte-chargé-2026-12-13)) :
+  le TSC à 0,01 % sous TCG, au repos comme sous charge ; le scénario `clock-rtc` compare le compteur au RTC (de 0 à
+  −72 ppm sous TCG et avec WHPX). VirtualBox n'a pas été remesuré.
+- ⚠️ La période de l'APIC est celle de l'étalonnage. Sur l'ancienne fenêtre, elle sortait de 1 à 4,5 % plus longue
+  que l'intervalle sous TCG, jusqu'à 64 % sous un hôte chargé ; datés ensemble, l'APIC et le TSC sortent à 0,02 %
+  de la valeur de QEMU (62 500 ticks par milliseconde), et à 0,02 % de celle de WHPX (12 500). Elle ne fait plus
+  l'horloge, seulement le moment où les minuteries échues expirent ; depuis l'ADR-028, le quantum est compté en
+  ticks de 10 ms tirés du temps d'interruption, plus par interruption.
 - ⚠️ Les pas de GetTickCount ne sont plus des multiples de 10 ms. Aucune application connue n'en dépend.
 
 **Alternatives écartées.**

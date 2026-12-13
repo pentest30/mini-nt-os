@@ -1,5 +1,31 @@
 # Notes de passation
 
+- **La calibration du timer sous un hôte chargé** (`claude/timer-calibration`, M8, HAL ;
+  [`compat/m8-timers.md`](compat/m8-timers.md#la-calibration-sous-un-hôte-chargé-2026-12-13)).
+  - **Avant** : `hal::timer::init` mesurait l'APIC et le TSC sur 10 ms de PIT, une fenêtre close quand le
+    processeur voyait le compte s'épuiser. Un arrêt du processeur par l'hôte à ce moment allongeait la fenêtre.
+    Sur six `smoke`, l'APIC sortait de 63 466 à 102 487 ticks/ms (62 500 en vrai) et le TSC de 2,606 à 4,248 GHz
+    (2,6112), même au repos ; GetTickCount allait jusqu'à 39 % trop lentement.
+  - **Ce qui change** : `hal::timer::calibrate`.
+    - Des lectures du PIT verrouillé, de l'APIC et du TSC prises ensemble, la plus étroite de cinq à chaque bout
+      d'une fenêtre de 25 ms.
+    - Les rythmes tirés des seules lectures, trois fenêtres et leurs médianes.
+    - Une fenêtre où le compte s'est épuisé recommence.
+    - `hal::rtc::next_second` et `drift_ppm`, le scénario `clock-rtc` (feature `test-clock-rtc`), des tests hôte
+      qui simulent un arrêt.
+  - **Vérifié** :
+    - six `smoke`, au repos et sous 16 processus de calcul : APIC de 62 499 à 62 513, TSC de 2,61117 à 2,61146 GHz ;
+    - `clock-rtc` de 0 à −72 ppm sous TCG et WHPX, sur AMD et Intel ;
+    - la mutation d'un TSC 0,4 % trop haut échoue à −3 997 ppm ;
+    - `cargo xtask lint`, 1 411 tests hôte ;
+    - `clock-rtc`, `smoke`, `timer-resolution` (Sleep(1) en 1,8 ms en moyenne), `timers` et `ke-starvation`
+      passent sur AMD et Intel ;
+    - `d3d9-fps` est sauté : l'ICD des sources épinglées n'est pas construit dans ce worktree.
+  - **À surveiller** : sous 16 processus de calcul, `smoke` échoue encore une fois sur trois, avant comme après.
+    Les causes : `tpr_self_test` sur `main`, `quantum_self_test` (« 2 switches in 200 ms ») ici, et un run au-delà
+    des 120 s. Ces auto-tests comptent du temps d'horloge pendant que l'hôte arrête le processeur. Le diagnostic
+    est à faire, à part.
+  - **Pas encore** : VirtualBox (de 0,4 à 3,3 % d'erreur sur l'ancienne fenêtre) n'a pas été remesuré.
 - **Les fautes de pages à zéro du thread de wined3d, diagnostiquées** (`claude/m8-wined3d-faults`, M8, des docs
   seules, au-dessus de la PR 238 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).

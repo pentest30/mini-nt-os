@@ -150,7 +150,8 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   épinglé demande : [`compat/m8-son.md`](compat/m8-son.md)).
 - DirectInput (les crochets de bas niveau dont le `dinput` de Wine tire ses données :
   [`compat/m8-directinput.md`](compat/m8-directinput.md)), timers haute résolution (`timeBeginPeriod(1)` réel ; fait : l'horloge interrompt toutes les millisecondes
-  dès le démarrage, ADR-028, [`compat/m8-timers.md`](compat/m8-timers.md)).
+  dès le démarrage, ADR-028, [`compat/m8-timers.md`](compat/m8-timers.md) ; calibrée sur des lectures du PIT, de
+  l'APIC et du TSC prises ensemble, que le scénario `clock-rtc` compare au RTC).
 - SMP, avancé du M10 par le mainteneur le 2026-12-12 (ADR-029) : llvmpipe compte ses threads de rastérisation
   par le nombre de processeurs, et Quake n'en a aucun sur un Mino monoprocesseur. Démarrage des processeurs
   secondaires (MADT, INIT-SIPI-SIPI), une GDT, un TSS et un thread idle par CPU, files prêtes communes sous le

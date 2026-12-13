@@ -181,6 +181,69 @@ rendait un délai dépassé (une injection temporaire, jamais commitée) donne :
 Une erreur signalée par le disque se lit « device error (status 0x51, error 0x04) », un vidage « FLUSH CACHE: … ».
 La borne `SPINS` ne change pas. Le diagnostic reste à faire, au prochain échec (passation).
 
+## La calibration sous un hôte chargé (2026-12-13)
+
+**Avant.** `hal::timer::init` programmait le canal 2 du PIT pour 10 ms en un coup et sondait le port 0x61 jusqu'à
+la fin du compte. Le timer de l'APIC comptait depuis avant la programmation du PIT, et le TSC était lu après elle,
+puis après le sondage : les deux rythmes venaient de cette fenêtre. Sous TCG, le PIT, l'APIC et le TSC suivent tous
+l'heure de l'hôte. Si l'hôte arrête le processeur de la machine au moment où le compte s'épuise, le processeur voit
+la fin en retard : la fenêtre s'allonge, et les deux rythmes sortent trop hauts.
+
+Six `smoke` sur AMD, trois au repos, puis trois pendant que 16 processus Python tournent sur les 12 cœurs de l'hôte.
+Les vraies valeurs sont 62 500 ticks par milliseconde pour l'APIC (le 1 GHz de QEMU divisé par 16) et 2,6112 GHz
+pour le TSC (celui de l'hôte) :
+
+| Calibration | Au repos : APIC (ticks/ms), TSC (GHz) | Sous charge : APIC, TSC |
+|---|---|---|
+| Sur 10 ms de PIT (`main`) | 90 636 et 3,7349 ; 64 649 et 2,6748 ; 63 466 et 2,6223 | 64 971 et 2,6064 ; 87 927 et 3,6537 ; 102 487 et 4,2479 |
+| Par lectures des trois horloges | 62 500 et 2,6112 ; 62 513 et 2,6115 ; 62 499 et 2,6112 | 62 499 et 2,6112 ; 62 502 et 2,6112 ; 62 501 et 2,6112 |
+
+Un TSC mesuré 63 % trop vite fait avancer GetTickCount, le temps système et les attentes 39 % trop lentement
+(ADR-026). Un rythme de l'APIC 64 % trop haut fait durer chaque période de l'horloge 1,64 ms au lieu d'une. Au
+repos aussi, une calibration sur trois est fausse de 43 % : l'hôte est un portable où tournent d'autres sessions.
+
+**Maintenant** (`hal::timer::calibrate`) :
+- Une lecture des trois horloges : le TSC, le compte du canal 2 verrouillé (commande 0x80), le compte courant de
+  l'APIC, puis le TSC encore. La différence des deux TSC est sa largeur : l'hôte a arrêté le processeur pendant
+  une lecture large.
+- Une fenêtre : le canal 2 compte en mode 0 depuis 0xFFFF. À chaque bout, la plus étroite de cinq lectures ; le
+  dernier bout vient quand le PIT a compté 29 829 ticks (25 ms). Les rythmes de l'APIC et du TSC viennent des seules
+  lectures, rapportées aux ticks du PIT entre elles. Un arrêt entre deux lectures ne coûte donc rien : chaque
+  horloge a compté le même temps.
+- Si le compte s'est épuisé en route (la sortie du canal 2, bit 5 du port 0x61, est haute), le PIT a pu boucler,
+  et la fenêtre recommence. Il faut un arrêt de plus de 30 ms pendant la fenêtre ; sous charge, une calibration en
+  a recommencé quatre (« 3 PIT windows of 25 ms in 7 »). Elle recommence aussi si le dernier compte n'est pas sous
+  le premier : un 8254 charge son compte à l'impulsion d'horloge qui suit l'écriture, et se lit comme avant
+  jusque-là. QEMU charge le compte tout de suite.
+- Trois fenêtres mesurées, et la médiane de chaque rythme. Le journal donne l'écart des fenêtres : au plus
+  0,05 % pour l'APIC, 0,03 % pour le TSC, sous TCG.
+- Sans PIT qui compte (un PIT dont l'horloge est coupée), les rythmes du cristal de CPUID 0x15, comme avant ; on
+  abandonne après une seconde de TSC si CPUID la donne, sinon après 3 millions de lectures.
+
+Avec WHPX, chaque lecture du PIT et de l'APIC sort vers l'hôte. L'APIC compte à 12 500 ticks par milliseconde
+(200 MHz divisés par 16), et deux démarrages le calibrent à 12 502 et 12 498. Une fenêtre sur trois s'écartait de
+0,7 % pour l'APIC et de 0,3 % pour le TSC, et la médiane l'écarte.
+
+**Le scénario `clock-rtc`** (feature `test-clock-rtc`, `clock_rtc_test` de `kernel/ntoskrnl/src/main.rs`) attend
+deux débuts de seconde du RTC à 5 s l'un de l'autre (`hal::rtc::next_second`). Chacun est vu entre deux lectures du
+compteur de performance, à 3 ms près ; une seconde vue plus largement laisse attendre la suivante. Le temps du
+compteur doit être celui du RTC à 0,1 % près, plus l'incertitude des deux débuts (`hal::rtc::drift_ppm`). Le RTC de
+QEMU suit l'horloge de l'hôte et ne doit rien à la calibration. Le temps d'interruption suit le compteur, et avec
+lui GetTickCount et le temps système (ADR-026).
+- Sous TCG : −32 ppm sur AMD, 0 sur Intel, avec des débuts vus à 0,25 ou 0,6 ms près ; avec WHPX, −72 et −13 ppm.
+- La mutation qui donne au TSC un rythme 0,4 % trop haut (l'erreur de `main` au repos) le fait échouer à
+  −3 997 ppm. Les six anciennes calibrations auraient donné de −385 000 à +1 900 ppm.
+- Les tests hôte de `hal::timer` refont le calcul avec des horloges simulées : un arrêt d'1 ms quand le compte
+  s'épuise ne change pas les rythmes, alors que l'ancienne fenêtre les sortait 10 % trop hauts. De même pour la
+  lecture la plus étroite et les médianes, qui écartent une fenêtre fausse.
+
+Sous la même charge, deux autres auto-tests de `smoke` échouent parfois, avant comme après :
+- `tpr_self_test` (« no clock interrupt at DISPATCH_LEVEL », sur `main`) ;
+- `quantum_self_test` (« 2 switches in 200 ms »).
+Tous deux comptent du temps d'horloge pendant que l'hôte arrête le processeur : un arrêt de plus d'un quantum
+tient alors en une seule interruption. Un run a aussi dépassé les 120 s du scénario (sur `main`, un run sous la même
+charge passait en 114 s). Ce ne sont pas des erreurs de la calibration ; le diagnostic est à faire (passation).
+
 ## Écarts avec XP
 
 - L'horloge est à une milliseconde pour tous les processus, dès le démarrage (hors du timeBeginPeriod de l'ancien
