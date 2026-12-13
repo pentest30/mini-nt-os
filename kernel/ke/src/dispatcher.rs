@@ -112,6 +112,14 @@ pub unsafe trait Platform {
     /// noyau du thread courant (`ke::apc::ki_deliver_apc`) dès que l'IRQL passe
     /// sous APC_LEVEL, avant de revenir si c'est déjà le cas.
     fn request_apc_interrupt();
+
+    /// Demande l'interruption APC du processeur où `thread`, qui n'est pas le
+    /// thread courant, s'exécute (une IPI). Rien par défaut : les plateformes
+    /// des tests n'ont qu'un processeur.
+    ///
+    /// # Safety
+    /// Verrou tenu ; `thread` est valide, à l'état `Running`.
+    unsafe fn request_remote_apc_interrupt(_thread: *mut KThread) {}
 }
 
 // ---------------------------------------------------------------------------

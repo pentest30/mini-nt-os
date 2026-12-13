@@ -61,11 +61,12 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [249](https://github.com/pentest30/mini-nt-os/pull/249) | 8 | 1 | 3 | 2 | 2 | 0 | 0 |
 | [250](https://github.com/pentest30/mini-nt-os/pull/250) | 12 | 9 | 0 | 3 | 0 | 0 | 0 |
 | [251](https://github.com/pentest30/mini-nt-os/pull/251) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| **Total** | **179** | **99** | **29** | **14** | **9** | **28** | **11** |
+| [255](https://github.com/pentest30/mini-nt-os/pull/255) | 3 | 1 | 0 | 1 | 0 | 1 | 1 |
+| **Total** | **182** | **100** | **29** | **15** | **9** | **29** | **12** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248, 249, 250 et 251 ; sur les PR 173, 175, 178,
-212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248, 249, 250, 251 et 255 ; sur les PR 173, 175,
+178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à
 corriger. Sur la PR 242 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite
 d'usage). Sur la PR 265 (`01698ae`, le 2026-12-13), de même. Le quota mensuel de Vortex s'est épuisé le même jour,
 jusqu'au 11 janvier, et Codex est à sa limite d'usage : rien n'est relu après `ff9220e` sur la PR 255, `1df4aa2` sur la
@@ -80,10 +81,10 @@ des PR 232 et 233 y en avaient laissé deux ; puis le 2026-12-13 : la fusion de 
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (99 sur 179). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (100 sur 182). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 179. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 29 sur 182. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -840,3 +841,27 @@ relu la PR (limite d'usage de son compte).
 | `kernel/lpc/src/conversation.rs:333` | Si l'attente du client finit autrement (alerte, délai) pendant que le serveur projette la vue hors du verrou, `connect` laisse `Waiting::Done` ; le second verrou d'`answer_connection` ne pose alors pas `Accepted`, mais le serveur relie quand même son port au port client abandonné et rend `Ok` : il devrait revérifier l'état et rendre STATUS_REPLY_MESSAGE_MISMATCH, en défaisant la projection. | Inatteignable | Vrai de la fonction prise seule, mais l'attente ne finit que par son événement : `Waiter::wait` n'est ni alertable ni bornée (`ke_wait_for_single_object(…, false, None)`), un APC noyau la relance (`ke::dispatcher`, `STATUS_KERNEL_APC`), et la fin d'un thread passe par `exit_thread`, qui ne revient pas dans `connect`. L'événement d'un client qui attend sa connexion n'est mis que par le refus d'`answer_connection` (le même appel, qui rend aussitôt) ou par `complete`, qui demande l'entrée de `PENDING_COMPLETIONS` posée après le second verrou ; `answer_request` laisse un état `Connection` sans le réveiller. Le second verrou trouve donc toujours `Connection`. ReactOS épinglé ne revérifie pas non plus : NtAcceptConnectPort pose `LpcReplyMessage` sous `LpcpLock` sans relire l'état du client (`ntoskrnl/lpc/complete.c`). | Un commentaire dit cet invariant au second verrou ; réponse dans le fil. |
 
 Aucun défaut manqué vérifié.
+
+## PR 255 : Ke sur tous les processeurs
+
+Commit relu : `9495a42`, par Vortex et Codex. Évalué le 2026-12-13. Deux remarques de Vortex, une de Codex.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ke/src/dpc.rs:229` | `next_dpc` sort le DPC puis met son numéro de file à 0 sous le verrou de sa file, alors qu'une insertion sur un autre processeur le prend par un CAS sous le verrou de la sienne : entre les deux, l'insertion échoue et ses arguments sont perdus, la routine s'exécutant avec les anciens ; mettre 0 avant de le sortir. | Sans suite | Le fait est vrai : pendant cette fenêtre, l'insertion rend `false` (« déjà en file »). Mais la routine s'exécute après elle, avec les premiers arguments, ce que KeInsertQueueDpc promet d'un DPC déjà en file. KiRetireDpcList de ReactOS fait de même : il retire l'entrée, puis efface `DpcData`, sous le verrou de la file. La correction proposée serait le défaut que Codex signale plus bas : une insertion prendrait le DPC et récrirait ses liens pendant que `pop` les défait. | Rien. |
+| `kernel/ke/src/sched.rs:622` | `target` désigne le processeur occupé dont le thread courant est le moins prioritaire, mais `current` ne change qu'à sa commutation : des threads rendus prêts sous un même verrou (`scan_starved`, un événement qui réveille plusieurs attentes) désignent tous ce processeur, et les autres gardent des threads moins prioritaires. | Fondé | Deux threads de priorité 15 rendus prêts l'un après l'autre, des processeurs à 5 et 6 : les deux désignaient celui à 5, et celui à 6 gardait son thread jusqu'à sa prochaine commutation. Un processeur inactif désigné quittait `idle_set`, puis passait pour un processeur occupé de priorité 0 : le thread suivant le désignait encore. | `39a459e` : `Scheduler::preempting`, la priorité du plus urgent des threads qui ont désigné un processeur depuis qu'il a examiné sa commutation, que `target` compte ; test hôte `threads_readied_together_designate_different_processors`, qui échoue sans elle. |
+
+Manqué, trouvé par Codex sur le même commit :
+
+| Où | Défaut | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ke/src/dpc.rs:224` | `ke_remove_queue_dpc` met le numéro de file du DPC à 0 avant de le retirer : une insertion sur un autre processeur peut le prendre entre-temps, sous le verrou de sa propre file, et récrire ses liens pendant que `DpcQueue::remove` les défait, ce qui abîme l'une des deux files. | Inatteignable | Vrai de la fonction : le retrait et l'insertion prennent deux verrous différents, que seul le numéro de file accorde, et il disait le DPC libre avant que ses liens soient défaits. KeRemoveQueueDpc de ReactOS retire l'entrée, puis efface `DpcData`. Mais seul un autotest du démarrage (`ntoskrnl`, sur le processeur de démarrage) appelle `ke_remove_queue_dpc` aujourd'hui. | `39a459e` : le DPC retiré, puis son numéro de file à 0. Pas de test : la fenêtre tient entre deux instructions sous un verrou, qu'aucun test hôte n'atteint. |
+
+Puis `ff9220e`, relu par Vortex le 2026-12-13 : une remarque, évaluée le même jour.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ke/src/sched.rs:2091` | `terminate_user_threads` saute les threads en cours d'exécution : un thread utilisateur qui s'exécute sur un AP survit, alors que `kernel_main` compte sur cet appel pour que le shell du noyau lise seul le clavier et le port série. | Inatteignable | Vrai de la fonction : un thread de Ps peut s'exécuter sur un AP. Mais dans ce chemin, l'ancien lanceur (pris seulement si win32k n'a pas l'écran), ceux qui lisent la console sont les threads de l'ancien chargeur, que `create_user_thread` garde sur le processeur de démarrage (`owner` nul), là où s'exécute aussi cette fonction : aucun n'y est en cours d'exécution. Un thread de Ps ne lit ni le clavier ni le port série ; ses entrées passent par win32k. | Rien. |
+
+Cette passe redonne aussi la remarque de `next_dpc` comme encore ouverte, hors des lignes changées, et dit corrigée par
+`ff9220e` celle de `target`. La suivante (`4ac89b5`) n'a pas eu lieu : le quota mensuel de Vortex était épuisé.

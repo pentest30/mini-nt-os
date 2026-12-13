@@ -486,7 +486,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     }
 
     // The other processors of the MADT (ADR-029), once the self-tests, tuned
-    // for one processor, have run: idle until Ke schedules on them.
+    // for one processor, have run: they schedule threads from then on.
     smp::start(boot_info.rsdp_phys);
 
     // ReactOS's ntdll, if the boot disk has it: the system DLL from now on,

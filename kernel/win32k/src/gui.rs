@@ -653,6 +653,10 @@ pub fn convert_current_thread() -> Result<Arc<ThreadInfo>, NtStatus> {
     if let Some(info) = thread.win32_thread() {
         return Ok(downcast(info));
     }
+    // win32k was written for one processor (no global USER lock): its
+    // threads run on the boot processor, the others where they like
+    // (ADR-029).
+    let _ = ke::sched::set_current_affinity(ke::sched::BOOT_PROCESSOR);
     let process = thread.process().clone();
     let process_info = process_info(&process)?;
     let info = Arc::new(ThreadInfo::new(

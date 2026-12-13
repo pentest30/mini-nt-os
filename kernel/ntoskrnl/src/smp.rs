@@ -3,13 +3,18 @@
 //! avec deux piles de `mm::kstack` (sa première pile et celle de ses doubles
 //! fautes), puis vérifie que l'horloge de chacun interrompt.
 //!
-//! Pour l'instant, un AP démarré reste inactif (`sti; hlt`) : son horloge
-//! compte ses interruptions (KPCR), sans le travail de Ke, qui n'ordonnance
-//! encore que sur le processeur de démarrage. Il ne touche qu'à ses piles,
-//! son KPCR, sa GDT, son TSS et son APIC, et fait le travail qu'on lui
-//! demande ([`run_on`]) : le test du TLB shootdown ([`check_shootdown`]).
+//! Un AP démarré attend d'abord (`sti; hlt`), son horloge comptant ses
+//! interruptions (KPCR) : il ne touche qu'à ses piles, son KPCR, sa GDT, son
+//! TSS et son APIC, et fait le travail qu'on lui demande ([`run_on`]) : le
+//! test du TLB shootdown ([`check_shootdown`]). Les vérifications faites,
+//! chacun entre dans l'ordonnancement de Ke (`ke::sched::run_processor`) : sa
+//! première pile devient celle de son thread idle, et il prend les threads
+//! prêts que leur affinité lui permet (ADR-029). Un thread noyau par AP, que
+//! son affinité y mène, vérifie qu'ils s'exécutent tous à la fois
+//! ([`check_scheduling`]).
 
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use alloc::sync::Arc;
 
@@ -94,7 +99,127 @@ pub fn start(rsdp: u64) {
     }
     check_clocks();
     check_shootdown();
+    if hal::pcr::active_count() > 1 {
+        SCHEDULING.store(true, Ordering::Release);
+        check_scheduling();
+    }
 }
+
+/// Le temps qu'ont les AP pour ordonnancer, puis les threads de
+/// [`check_scheduling`] pour finir, en unités de 100 ns : deux secondes (QEMU
+/// sans accélérateur, sur un hôte chargé).
+const SCHEDULING_CHECK_TIMEOUT: u64 = 20_000_000;
+
+/// Les threads de [`check_scheduling`] arrivés sur leur processeur.
+static ARRIVED: AtomicU32 = AtomicU32::new(0);
+
+/// Ceux qui ont vu tous les autres arrivés, sans quitter leur processeur.
+static TOGETHER: AtomicU32 = AtomicU32::new(0);
+
+/// Ceux qui se sont trouvés ailleurs que sur leur processeur.
+static MISPLACED: AtomicU32 = AtomicU32::new(0);
+
+/// Attend `done` au plus [`SCHEDULING_CHECK_TIMEOUT`], par pas de 1 ms ;
+/// `true` s'il est vrai.
+fn wait_for(done: impl Fn() -> bool) -> bool {
+    let deadline = hal::timer::interrupt_time() + SCHEDULING_CHECK_TIMEOUT;
+    while !done() {
+        if hal::timer::interrupt_time() > deadline {
+            return false;
+        }
+        hal::timer::delay_microseconds(1_000);
+    }
+    true
+}
+
+/// Vérifie que les AP ordonnancent : chacun prend son thread idle, puis un
+/// thread noyau créé sur le processeur de démarrage, que son affinité mène à
+/// lui seul (`ke::sched::set_current_affinity`). Chaque thread attend sur son
+/// processeur, sans le céder, que tous soient arrivés : ils s'exécutent tous à
+/// la fois.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage.
+fn check_scheduling() {
+    let count = hal::pcr::active_count();
+    let all = u32::MAX >> (32 - count);
+    if !wait_for(|| ke::sched::scheduling_processors() == all) {
+        log::error!(
+            "[smp] scheduling failed: processors {:#b} schedule, not {all:#b}",
+            ke::sched::scheduling_processors()
+        );
+        return;
+    }
+    log::info!("[smp] {count} processors schedule");
+    let mut threads = [None; hal::pcr::MAX_PROCESSORS];
+    for number in 1..count {
+        let Some(stack) = mm::kstack::allocate() else {
+            log::error!("[smp] scheduling failed: no kernel stack for processor {number}'s thread");
+            break;
+        };
+        // SAFETY: the stack is this thread's alone until it is freed below,
+        // once the thread is deleted; the context is a number, not a pointer.
+        let tid = unsafe {
+            ke::sched::create_kernel_thread(stack.top, 9, check_scheduling_thread, number as usize as *mut c_void)
+        };
+        let Some(tid) = tid else {
+            // SAFETY: no thread got it.
+            unsafe { mm::kstack::free(stack) };
+            log::error!("[smp] scheduling failed: no thread for processor {number}");
+            break;
+        };
+        threads[number as usize] = Some((tid, stack));
+    }
+    let ended = wait_for(|| threads.iter().flatten().all(|&(tid, _)| !ke::sched::is_thread_running(tid)));
+    if !ended {
+        log::error!("[smp] scheduling failed: a thread did not end ({} arrived)", ARRIVED.load(Ordering::Acquire));
+        return;
+    }
+    for &(tid, stack) in threads.iter().flatten() {
+        // SAFETY: the thread has ended: nothing runs on its stack once its
+        // processor has left it; nothing else deletes it.
+        unsafe {
+            ke::sched::wait_until_switched_out(tid);
+            ke::sched::delete_thread(tid);
+            mm::kstack::free(stack);
+        }
+    }
+    let (together, misplaced) = (TOGETHER.load(Ordering::Acquire), MISPLACED.load(Ordering::Acquire));
+    if together == count - 1 && misplaced == 0 {
+        log::info!("[smp] {together} threads ran at once, each on its processor");
+    } else {
+        log::error!("[smp] scheduling failed: {together} of {} threads ran at once, {misplaced} misplaced", count - 1);
+    }
+}
+
+/// Un thread de [`check_scheduling`], pour le processeur `context`.
+fn check_scheduling_thread(context: *mut c_void) {
+    let number = context as usize as u32;
+    let _ = ke::sched::set_current_affinity(1 << number);
+    if hal::pcr::current_number() != number {
+        MISPLACED.fetch_add(1, Ordering::AcqRel);
+        return;
+    }
+    let expected = hal::pcr::active_count() - 1;
+    ARRIVED.fetch_add(1, Ordering::AcqRel);
+    let deadline = hal::timer::interrupt_time() + SCHEDULING_CHECK_TIMEOUT;
+    // Without giving up the processor: the others arrive meanwhile only if
+    // they run on theirs at the same time.
+    while ARRIVED.load(Ordering::Acquire) < expected {
+        if hal::timer::interrupt_time() > deadline {
+            return;
+        }
+        core::hint::spin_loop();
+    }
+    if hal::pcr::current_number() == number {
+        TOGETHER.fetch_add(1, Ordering::AcqRel);
+    } else {
+        MISPLACED.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// Les AP entrent dans l'ordonnancement ([`processor_main`]).
+static SCHEDULING: AtomicBool = AtomicBool::new(false);
 
 /// Vérifie que l'horloge de chaque processeur démarré interrompt : chacun en
 /// reçoit au moins [`CLOCK_CHECK_MINIMUM`] en [`CLOCK_CHECK_STEPS`] pas.
@@ -133,18 +258,23 @@ fn check_clocks() {
 }
 
 /// L'entrée du noyau sur un processeur démarré (`hal::smp::ProcessorMain`) :
-/// il le dit, puis reste inactif, son horloge interrompant.
+/// il le dit, fait le travail qu'on lui demande, son horloge interrompant,
+/// puis entre dans l'ordonnancement.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, interruptions masquées à l'entrée.
 fn processor_main(number: u32) -> ! {
     log::info!("[smp] processor {number} (APIC {}) running", hal::pcr::current().apic_id());
-    loop {
+    while !SCHEDULING.load(Ordering::Acquire) {
         // `sti; hlt`: an interrupt between them still wakes the `hlt`; the
         // clock does every millisecond.
         x86_64::instructions::interrupts::enable_and_hlt();
         do_work(number);
     }
+    x86_64::instructions::interrupts::disable();
+    // SAFETY: once, on this processor, its number; after `ke::init`; on its
+    // first stack, its own for good.
+    unsafe { ke::sched::run_processor(number) }
 }
 
 /// Le travail demandé à un processeur inactif ([`run_on`]) : une routine,

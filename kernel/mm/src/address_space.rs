@@ -713,6 +713,10 @@ impl AddressSpace {
                 node.protect(page, page + PAGE, run.protect - PageProtect::GUARD);
                 Ok(STATUS_GUARD_PAGE_VIOLATION)
             }
+            Resolution::Retry => {
+                hal::tlb::flush_local_page(page);
+                Ok(STATUS_SUCCESS)
+            }
             Resolution::AccessViolation => Ok(STATUS_ACCESS_VIOLATION),
         }
     }

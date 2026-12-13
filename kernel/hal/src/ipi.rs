@@ -6,6 +6,11 @@
 //!
 //! - [`REQUEST_TLB`]: its part of the TLB shootdown in progress
 //!   (`tlb::service`).
+//! - [`request_dispatch_on`]: the DISPATCH interrupt, where Ke looks at its
+//!   ready threads (a thread readied for it, a priority changed).
+//! - [`request_apc_on`]: the APC interrupt, for the kernel APCs of the
+//!   thread that runs there.
+//! - [`freeze_others`]: stop, for good (a STOP screen).
 //!
 //! A processor that waits for another with interrupts masked (an `IrqLock`,
 //! the DISPATCH interrupt waiting for the dispatcher lock, an
@@ -25,6 +30,12 @@ const _: () = assert!(IPI_VECTOR >> 4 == Irql::Ipi.as_u8());
 
 /// Request: invalidate the TLB entries of the shootdown in progress.
 pub(crate) const REQUEST_TLB: u32 = 1 << 0;
+/// Request: the DISPATCH interrupt.
+const REQUEST_DISPATCH: u32 = 1 << 1;
+/// Request: the APC interrupt.
+const REQUEST_APC: u32 = 1 << 2;
+/// Request: stop.
+const REQUEST_FREEZE: u32 = 1 << 3;
 
 /// The ICR command of a fixed interrupt: [`IPI_VECTOR`], delivery mode fixed,
 /// level asserted, physical destination.
@@ -53,8 +64,69 @@ pub(crate) fn request(number: u32, requests: u32) {
 /// Any level, interrupts masked.
 pub(crate) fn service() {
     let requests = pcr::current().ipi_requests.swap(0, Ordering::AcqRel);
+    if requests & REQUEST_FREEZE != 0 {
+        freeze();
+    }
     if requests & REQUEST_TLB != 0 {
         crate::tlb::service();
+    }
+    // Interrupts masked: both stay pending until the IRQL allows them (the
+    // epilogue of the ISR, or the IRQL dropping).
+    if requests & REQUEST_DISPATCH != 0 {
+        crate::irql::request_dispatch();
+    }
+    if requests & REQUEST_APC != 0 {
+        crate::irql::request_apc();
+    }
+}
+
+/// Requests the DISPATCH interrupt on processor `number`: here at once
+/// (`irql::request_dispatch`), elsewhere by an interprocessor interrupt.
+///
+/// # IRQL
+/// Any level.
+pub fn request_dispatch_on(number: u32) {
+    if number == pcr::current_number() {
+        crate::irql::request_dispatch();
+    } else {
+        request(number, REQUEST_DISPATCH);
+    }
+}
+
+/// Requests the APC interrupt on processor `number`, like
+/// [`request_dispatch_on`].
+///
+/// # IRQL
+/// Any level.
+pub fn request_apc_on(number: u32) {
+    if number == pcr::current_number() {
+        crate::irql::request_apc();
+    } else {
+        request(number, REQUEST_APC);
+    }
+}
+
+/// Stops the other processors for good, as far as they take interrupts: a
+/// STOP screen, a power off. Returns at once.
+///
+/// # IRQL
+/// Any level.
+pub fn freeze_others() {
+    // Before the KPCR, or alone: nobody to stop.
+    if pcr::active_count() <= 1 {
+        return;
+    }
+    let me = pcr::current_number();
+    for number in (0..pcr::active_count()).filter(|&n| n != me) {
+        request(number, REQUEST_FREEZE);
+    }
+}
+
+/// This processor stops: interrupts masked, halted.
+fn freeze() -> ! {
+    loop {
+        x86_64::instructions::interrupts::disable();
+        x86_64::instructions::hlt();
     }
 }
 
