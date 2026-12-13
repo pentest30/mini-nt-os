@@ -57,10 +57,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [243](https://github.com/pentest30/mini-nt-os/pull/243) | 3 | 2 | 1 | 0 | 0 | 0 | 0 |
 | [248](https://github.com/pentest30/mini-nt-os/pull/248) | 2 | 1 | 1 | 0 | 0 | 0 | 1 |
 | [250](https://github.com/pentest30/mini-nt-os/pull/250) | 4 | 2 | 0 | 2 | 0 | 0 | 0 |
-| **Total** | **155** | **88** | **22** | **10** | **7** | **28** | **9** |
+| [255](https://github.com/pentest30/mini-nt-os/pull/255) | 2 | 1 | 0 | 0 | 0 | 1 | 1 |
+| **Total** | **157** | **89** | **22** | **10** | **7** | **29** | **10** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 243, 248 et 250 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
+220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 243, 248, 250 et 255 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
 à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
@@ -73,10 +74,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (88 sur 155). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (89 sur 157). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 155. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 29 sur 157. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -730,3 +731,18 @@ Commit relu par Vortex : `c79207e`. Évalué le 2026-12-13. Quatre remarques ; C
 
 Aucune de ces suites n'a de test qui l'aurait vue : deux chemins qu'aucun appelant n'atteint dans cette PR, et un
 délai expiré dans le code de vérification lui-même. Aucun défaut manqué vérifié.
+
+## PR 255 : Ke sur tous les processeurs
+
+Commit relu : `9495a42`, par Vortex et Codex. Évalué le 2026-12-13. Deux remarques de Vortex, une de Codex.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ke/src/dpc.rs:229` | `next_dpc` sort le DPC puis met son numéro de file à 0 sous le verrou de sa file, alors qu'une insertion sur un autre processeur le prend par un CAS sous le verrou de la sienne : entre les deux, l'insertion échoue et ses arguments sont perdus, la routine s'exécutant avec les anciens ; mettre 0 avant de le sortir. | Sans suite | Le fait est vrai : pendant cette fenêtre, l'insertion rend `false` (« déjà en file »). Mais la routine s'exécute après elle, avec les premiers arguments, ce que KeInsertQueueDpc promet d'un DPC déjà en file. KiRetireDpcList de ReactOS fait de même : il retire l'entrée, puis efface `DpcData`, sous le verrou de la file. La correction proposée serait le défaut que Codex signale plus bas : une insertion prendrait le DPC et récrirait ses liens pendant que `pop` les défait. | Rien. |
+| `kernel/ke/src/sched.rs:622` | `target` désigne le processeur occupé dont le thread courant est le moins prioritaire, mais `current` ne change qu'à sa commutation : des threads rendus prêts sous un même verrou (`scan_starved`, un événement qui réveille plusieurs attentes) désignent tous ce processeur, et les autres gardent des threads moins prioritaires. | Fondé | Deux threads de priorité 15 rendus prêts l'un après l'autre, des processeurs à 5 et 6 : les deux désignaient celui à 5, et celui à 6 gardait son thread jusqu'à sa prochaine commutation. Un processeur inactif désigné quittait `idle_set`, puis passait pour un processeur occupé de priorité 0 : le thread suivant le désignait encore. | `39a459e` : `Scheduler::preempting`, la priorité du plus urgent des threads qui ont désigné un processeur depuis qu'il a examiné sa commutation, que `target` compte ; test hôte `threads_readied_together_designate_different_processors`, qui échoue sans elle. |
+
+Manqué, trouvé par Codex sur le même commit :
+
+| Où | Défaut | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ke/src/dpc.rs:224` | `ke_remove_queue_dpc` met le numéro de file du DPC à 0 avant de le retirer : une insertion sur un autre processeur peut le prendre entre-temps, sous le verrou de sa propre file, et récrire ses liens pendant que `DpcQueue::remove` les défait, ce qui abîme l'une des deux files. | Inatteignable | Vrai de la fonction : le retrait et l'insertion prennent deux verrous différents, que seul le numéro de file accorde, et il disait le DPC libre avant que ses liens soient défaits. KeRemoveQueueDpc de ReactOS retire l'entrée, puis efface `DpcData`. Mais seul un autotest du démarrage (`ntoskrnl`, sur le processeur de démarrage) appelle `ke_remove_queue_dpc` aujourd'hui. | `39a459e` : le DPC retiré, puis son numéro de file à 0. Pas de test : la fenêtre tient entre deux instructions sous un verrou, qu'aucun test hôte n'atteint. |
