@@ -1,0 +1,36 @@
+# The services of a session (tests/native/pnp1.c as the shell of
+# Administrator). services.exe sends a service process the start of a
+# service by TransactNamedPipe (FSCTL_PIPE_TRANSCEIVE), which NPFS did not
+# have: no service ever started ("TransactNamedPipe(DcomLaunch, 80) failed
+# (Error 1)"). minoinit starts the user-mode PnP manager at setup, as
+# syssetup's CommonInstall does (EnableUserModePnpManager: PlugPlay set to
+# start automatically); on the second boot, services.exe starts it with
+# DcomLaunch in `svchost -k DcomLaunch`, and setupapi's CM_Locate_DevNodeW
+# gets the root of the device tree from it by RPC (\pipe\plugplay). The
+# sound (ADR-030) needs it: wdmaud.drv finds the audio filters through
+# setupapi. umpnpmgr installs at its start every instance of Enum with no
+# Class and no CONFIGFLAG_FAILEDINSTALL, by rundll32 and newdev.dll (absent):
+# mino.inf marks the root of the device tree, which has no driver. See
+# docs/compat/m8-son.md.
+features = test-smss, interactive
+requires = userland, native
+session = PNP1.EXE
+disk = system
+boots = 2
+cpus = default, intel
+timeout = 600
+
+expect = [minoinit] PlugPlay runs
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [pnp] DcomLaunch: state 4, exit code 0
+expect = [pnp] PlugPlay: state 4, exit code 0
+expect = [pnp] CM_Locate_DevNodeW (the root): 0
+expect = [pnp] CM_Get_Device_IDW: 0, HTREE\ROOT\0
+expect = [pnp] done
+forbid = [minoinit] stopped:
+forbid = [pnp] FAIL
+forbid = TransactNamedPipe(
+forbid = umpnpmgr/install.c:118) Installing:
+forbid = LoadLibrary failed to load
+forbid = *** STOP:
