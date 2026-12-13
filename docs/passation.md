@@ -23,8 +23,10 @@
   - **Vérifié** (2026-12-12, TCG, sur secteur).
     - `smp-count` passe sur AMD et Intel (APIC IDs 0 1 2 3).
     - Mutations : SystemBasicInformation qui dit 1, `smp-count` échoue (GetSystemInfo, GetProcessAffinityMask) ;
-      MUTD
-    - `cargo xtask lint` ; `cargo test --release --workspace`. FULLSUITE6
+      Ke qui ne suit pas l'affinité du thread courant, `smp-count` échoue (le même APIC ID sur chaque
+      processeur) ; un thread épinglé qui suivrait son affinité, le test hôte
+      `a_pinned_thread_keeps_the_boot_processor_whatever_its_affinity` échoue.
+    - `cargo xtask lint` ; `cargo test --release --workspace` (1 418 tests), puis les 126 de Ke avec le test du thread épinglé.
   - **Pas encore** : les mesures de `quake-timedemo` et `d3d9-fps` à quatre processeurs avec WHPX.
 - **Ke ordonnance sur tous les processeurs** (`claude/m8-smp-ke`, M8, Ke, HAL, Mm ; ADR-029 proposée ; au-dessus de
   la PR 250, IPI et TLB shootdown ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-5--ke-sur-n-processeurs)).
