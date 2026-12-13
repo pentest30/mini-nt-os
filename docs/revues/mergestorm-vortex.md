@@ -68,13 +68,15 @@ Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 
 220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248, 249, 250, 251 et 255 ; sur les PR 173, 175,
 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à
 corriger. Sur la PR 242 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite
-d'usage). Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut
-manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console
-prennent des verrous qui masquent les interruptions) et les lectures hors du disque (la vue d'une partition borne ses
-LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein). Les remarques de Vortex sur la PR 160 à
-`f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions de
-`main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en avaient
-laissé deux ; puis le 2026-12-13 : la fusion de la PR 251 en avait laissé deux dans `main`.
+d'usage). Sur la PR 265 (`01698ae`, le 2026-12-13), de même. Le quota mensuel de Vortex s'est épuisé le même jour : les
+passes suivantes des PR 255, 257 et 265, et la PR 266, n'ont pas été relues ; Codex non plus (sa limite d'usage). Sur la
+PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la
+PR 242, cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console prennent des
+verrous qui masquent les interruptions) et les lectures hors du disque (la vue d'une partition borne ses LBA avant
+`AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein). Les remarques de Vortex sur la PR 160 à `f623515` et
+`dd65dcd` ne sont pas encore dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions de `main` y avaient
+laissé trois tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en avaient laissé deux ; puis
+le 2026-12-13 : la fusion de la PR 251 en avait laissé deux dans `main`.
 
 Ce qui ressort :
 
@@ -809,7 +811,7 @@ Puis `f1169e4`, relu par Vortex le 2026-12-13 : deux remarques, évaluées le m�
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
-| `kernel/ntoskrnl/src/smp.rs:178` | À l'expiration, `run_on` remet la routine à 0, ce qui n'arrête pas une routine que l'AP a déjà prise : finie plus tard, elle met `done` et son résultat, et la demande suivante à ce processeur, qui efface `done` avant de publier la sienne, peut rendre ce résultat tardif. | Fondé | `do_work` prend la routine par un `swap`, puis écrit le résultat et `done` ; `run_on` efface `done` avant de publier. Après l'expiration de la moitié basse, la moitié haute pouvait lire la réponse de la première : une seconde ligne fausse, après un échec déjà dit. L'exemple de Vortex (la moitié haute qui expire sur sa première lecture) rend `None` de toute façon. | `48477c9`, le champ `abandoned` : une routine prise et pas finie à temps garde la place jusqu'à sa réponse, une qui n'a pas été prise est retirée (`compare_exchange`). `check_abandoned_work` (une routine de 200 ms abandonnée après 20, puis une autre demande) le vérifie à chaque démarrage à plusieurs processeurs ; `tlb-shootdown` l'attend, et échoue sans le champ (la demande suivante rend la réponse tardive). |
+| `kernel/ntoskrnl/src/smp.rs:178` | À l'expiration, `run_on` remet la routine à 0, ce qui n'arrête pas une routine que l'AP a déjà prise : finie plus tard, elle met `done` et son résultat, et la demande suivante à ce processeur, qui efface `done` avant de publier la sienne, peut rendre ce résultat tardif. | Fondé | `do_work` prend la routine par un `swap`, puis écrit le résultat et `done` ; `run_on` efface `done` avant de publier. Après l'expiration de la moitié basse, la moitié haute pouvait lire la réponse de la première : une seconde ligne fausse, après un échec déjà dit. L'exemple de Vortex (la moitié haute qui expire sur sa première lecture) rend `None` de toute façon. | `48477c9`, le champ `abandoned` : une routine prise et pas finie à temps garde la place jusqu'à sa réponse, une qui n'a pas été prise est retirée (`compare_exchange`). `check_abandoned_work` (une routine de 200 ms abandonnée après 20, puis une autre demande) le vérifie à chaque démarrage à plusieurs processeurs ; `tlb-shootdown` l'attend, et échoue sans le champ (la demande suivante rend la réponse tardive) : vérifié par mutation en CI le 2026-12-13, sur AMD et Intel. |
 | `kernel/ntoskrnl/src/smp.rs:300` | `mm::kstack::allocate()?` rend `None` sans délai expiré : `check_shootdown` dit « TLB shootdown failed, kernel half: read None » et ne rend pas les deux pages du test. | Fondé | `check_shootdown` ne rend les pages que si les deux moitiés ont répondu, et ne distinguait pas une allocation ratée d'un AP muet. `AddressSpace::new()?` dans la moitié basse avait le même défaut, et la première page restait prise quand la seconde manquait. | `48477c9` : les deux pages, l'espace et la pile alloués d'abord, rendus si l'un manque (« not checked »). Pas de test : il faudrait manquer de mémoire au bout de la phase 1. |
 
 Puis `791d90f` et `d92e9df`, deux fusions faites sur GitHub, relues par Vortex le 2026-12-13 : six remarques, évaluées
