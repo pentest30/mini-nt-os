@@ -260,6 +260,9 @@ impl<R: Registers> Controller<R> {
 
     /// Sends `command` and waits for its response.
     pub fn command(&mut self, command: u32) -> Result<u32, CodecError> {
+        // What the RIRB holds is not this command's: the late response of a
+        // command that timed out (`NoResponse`), or an unsolicited one.
+        self.rirb_read = self.registers.read16(RIRBWP) & 0xFF;
         let write = (self.registers.read16(CORBWP).wrapping_add(1)) % RING_ENTRIES;
         self.corb.write32(usize::from(write) * 4, command);
         self.registers.write16(CORBWP, write);
@@ -438,6 +441,8 @@ pub(crate) mod tests {
     struct State {
         registers: [u8; 0x200],
         commands: Vec<u32>,
+        /// The codec does not answer yet: the commands wait in the CORB.
+        held: bool,
     }
 
     impl State {
@@ -479,7 +484,7 @@ pub(crate) mod tests {
 
         /// The commands from CORBRP to CORBWP, their responses in the RIRB.
         fn run_commands(&mut self) {
-            if self.get(CORBCTL, 1) & u32::from(CORBCTL_RUN) == 0 || self.get(RINTCNT, 2) == 0 {
+            if self.held || self.get(CORBCTL, 1) & u32::from(CORBCTL_RUN) == 0 || self.get(RINTCNT, 2) == 0 {
                 return;
             }
             let corb = u64::from(self.get(CORBLBASE, 4)) | u64::from(self.get(CORBUBASE, 4)) << 32;
@@ -512,7 +517,7 @@ pub(crate) mod tests {
 
     impl FakeHda {
         pub fn new(_memory: &Memory) -> Self {
-            let mut state = State { registers: [0; 0x200], commands: Vec::new() };
+            let mut state = State { registers: [0; 0x200], commands: Vec::new(), held: false };
             state.set(GCAP, 2, 0x4401);
             Self { state: Arc::new(KSpinLock::new(state)) }
         }
@@ -524,6 +529,13 @@ pub(crate) mod tests {
 
         pub fn clear_commands(&self) {
             self.state.lock().commands.clear();
+        }
+
+        /// The codec holds its answers (`true`), or gives those it held.
+        pub fn hold(&self, held: bool) {
+            let mut state = self.state.lock();
+            state.held = held;
+            state.run_commands();
         }
 
         /// The first output stream's descriptor (after 4 input streams).
@@ -567,6 +579,20 @@ pub(crate) mod tests {
             assert_eq!(controller.command(0x002F_0012), Ok(0x8003_4A4A));
         }
         assert_eq!(hda.commands().len(), 600);
+    }
+
+    #[test]
+    fn a_late_response_is_not_the_next_commands() {
+        let memory = Memory::new(CORB_BYTES + RIRB_BYTES);
+        let hda = FakeHda::new(&memory);
+        let mut controller =
+            Controller::start(hda.clone(), memory.dma(0, CORB_BYTES), memory.dma(CORB_BYTES, RIRB_BYTES)).unwrap();
+        hda.hold(true);
+        assert_eq!(controller.command(0x000F_0004), Err(CodecError::NoResponse(0x000F_0004)));
+        // The codec answers after the wait: the next command gets its own.
+        hda.hold(false);
+        assert_eq!(controller.command(0x002F_0012), Ok(0x8003_4A4A));
+        assert_eq!(controller.command(0x000F_0004), Ok(0x0001_0001));
     }
 
     #[test]
