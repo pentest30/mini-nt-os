@@ -116,9 +116,26 @@ impl LocalApics {
     /// Les APIC des processeurs à démarrer depuis celui de `own` : ceux de
     /// la liste sauf `own`, [`MAX_PROCESSORS`] - 1 au plus. Le processeur
     /// `own` prend une place même quand la liste ne l'a pas gardé (plus de
-    /// [`MAX_PROCESSORS`] entrées, et lui après elles).
-    pub fn others(&self, own: u32) -> impl Iterator<Item = u32> + '_ {
-        self.ids().iter().copied().filter(move |&id| id != own).take(MAX_PROCESSORS - 1)
+    /// [`MAX_PROCESSORS`] entrées, et lui après elles). Sans `x2apic`, un
+    /// identifiant au-dessus de [`MAX_XAPIC_ID`] est laissé : la destination
+    /// d'une IPI n'a que 8 bits en mode xAPIC, et INIT irait à un autre APIC
+    /// (0x100 à l'APIC 0).
+    pub fn others(&self, own: u32, x2apic: bool) -> impl Iterator<Item = u32> + '_ {
+        self.ids()
+            .iter()
+            .copied()
+            .filter(move |&id| id != own && (x2apic || id <= MAX_XAPIC_ID))
+            .take(MAX_PROCESSORS - 1)
+    }
+
+    /// Les identifiants que le mode xAPIC n'atteint pas, sans `x2apic`
+    /// ([`others`](Self::others) les laisse).
+    pub fn unreachable(&self, x2apic: bool) -> usize {
+        if x2apic {
+            0
+        } else {
+            self.ids().iter().filter(|&&id| id > MAX_XAPIC_ID).count()
+        }
     }
 
     fn push(&mut self, id: u32) {
@@ -134,6 +151,9 @@ impl LocalApics {
         }
     }
 }
+
+/// Le plus grand identifiant d'APIC qu'une IPI atteint en mode xAPIC.
+pub const MAX_XAPIC_ID: u32 = 0xFF;
 
 /// Entrées Processor Local APIC et Processor Local x2APIC de la MADT.
 const MADT_LOCAL_APIC: u8 = 0;
@@ -420,7 +440,13 @@ mod tests {
         // duplicate of the same APIC: one each.
         let entries = [local_apic(0, 0, 1), local_apic(1, 5, 0), local_x2apic(0x100, 1, 2), local_x2apic(0, 1, 0)];
         let refs: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();
-        assert_eq!(local_apics(&with_table(madt(&refs)), 0xE0000).unwrap().ids(), &[0, 0x100]);
+        let apics = local_apics(&with_table(madt(&refs)), 0xE0000).unwrap();
+        assert_eq!(apics.ids(), &[0, 0x100]);
+        // APIC 0x100 is reached in x2APIC mode only (Vortex on PR 248: in
+        // xAPIC mode, its INIT went to APIC 0, the boot processor).
+        assert_eq!(apics.others(0, true).collect::<Vec<_>>(), [0x100]);
+        assert_eq!(apics.others(0, false).collect::<Vec<_>>(), Vec::<u32>::new());
+        assert_eq!((apics.unreachable(false), apics.unreachable(true)), (1, 0));
     }
 
     #[test]
@@ -432,8 +458,8 @@ mod tests {
         assert_eq!(apics.ignored, 8);
         // The boot processor among them, or after them: 31 others at most
         // either way (Codex on PR 248: the 33rd had no KPCR).
-        assert_eq!(apics.others(5).collect::<Vec<_>>(), (0..32).filter(|&id| id != 5).collect::<Vec<_>>());
-        assert_eq!(apics.others(39).collect::<Vec<_>>(), (0..31).collect::<Vec<_>>());
+        assert_eq!(apics.others(5, false).collect::<Vec<_>>(), (0..32).filter(|&id| id != 5).collect::<Vec<_>>());
+        assert_eq!(apics.others(39, false).collect::<Vec<_>>(), (0..31).collect::<Vec<_>>());
         // An entry of length 0 would loop for ever: the walk stops there.
         let entries = [local_apic(0, 0, 1), [0u8, 0, 0, 0].to_vec(), local_apic(1, 1, 1)];
         let refs: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();

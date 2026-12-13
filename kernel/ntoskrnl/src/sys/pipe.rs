@@ -2,7 +2,7 @@
 //! créer une instance (NtCreateNamedPipeFile), s'y connecter (NtCreateFile,
 //! NtOpenFile, par `file`), lire et écrire (NtReadFile, NtWriteFile), les
 //! contrôles du système de fichiers (NtFsControlFile : écoute, déconnexion,
-//! aperçu, attente d'une instance), les modes et l'état d'une extrémité
+//! aperçu, attente d'une instance, transaction), les modes et l'état d'une extrémité
 //! (NtQueryInformationFile, NtSetInformationFile), et l'annulation des E/S
 //! d'un thread (NtCancelIoFile).
 //!
@@ -21,7 +21,7 @@
 //! asynchrone se fait aussi dans l'appel ; une attente synchrone ne
 //! s'interrompt pas pour une APC (`FILE_SYNCHRONOUS_IO_ALERT` est traité
 //! comme `NONALERT`) ; les ports de complétion (ApcContext) ;
-//! FSCTL_PIPE_IMPERSONATE, FSCTL_PIPE_TRANSCEIVE et les événements de tube
+//! FSCTL_PIPE_IMPERSONATE et les événements de tube
 //! (`STATUS_NOT_IMPLEMENTED`, journalisé une fois) ; les attributs d'un
 //! tube autres que ses modes, son état et son nom.
 
@@ -41,7 +41,8 @@ use abi::ntstatus::{
 use abi::object::OBJ_INHERIT;
 use abi::pipe::{
     FilePipeInformation, PipeWait, FILE_DEVICE_NAMED_PIPE, FILE_PIPE_COMPLETE_OPERATION, FILE_PIPE_MESSAGE_MODE,
-    FILE_PIPE_MESSAGE_TYPE, FSCTL_PIPE_DISCONNECT, FSCTL_PIPE_LISTEN, FSCTL_PIPE_PEEK, FSCTL_PIPE_WAIT,
+    FILE_PIPE_MESSAGE_TYPE, FSCTL_PIPE_DISCONNECT, FSCTL_PIPE_LISTEN, FSCTL_PIPE_PEEK, FSCTL_PIPE_TRANSCEIVE,
+    FSCTL_PIPE_WAIT,
 };
 use ex::event::{Event, EVENT_MODIFY_STATE, EVENT_TYPE};
 use io_manager::npfs::{CreatePipe, Io, Wait};
@@ -364,7 +365,7 @@ static PIPE_CONTROLS: super::ClassReport = super::ClassReport::new("NtFsControlF
 /// FsControlCode, InputBuffer, InputBufferLength, OutputBuffer,
 /// OutputBufferLength) : les contrôles de NPFS sur un fichier de tube
 /// (FSCTL_PIPE_LISTEN, FSCTL_PIPE_DISCONNECT, FSCTL_PIPE_PEEK,
-/// FSCTL_PIPE_WAIT sur la racine). Le droit qu'un contrôle demande (ses
+/// FSCTL_PIPE_TRANSCEIVE, FSCTL_PIPE_WAIT sur la racine). Le droit qu'un contrôle demande (ses
 /// bits 14 et 15 : `FILE_READ_DATA`, `FILE_WRITE_DATA`) se vérifie sur le
 /// handle ; un contrôle sur un autre fichier : `STATUS_INVALID_DEVICE_REQUEST`.
 pub(super) fn nt_fs_control_file(arguments: &[u32]) -> NtStatus {
@@ -412,6 +413,13 @@ fn fs_control_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
             let (data, status) = call.file.peek(output_length as usize)?;
             let information = data.len() as u32;
             Ok(call.complete(&Completed { status, information, data }))
+        }
+        FSCTL_PIPE_TRANSCEIVE => {
+            // METHOD_NEITHER: the message is the input buffer, the reply
+            // goes to the output buffer.
+            let request = call.request();
+            let result = call.file.transceive(captured, output_length as usize, &request);
+            Ok(call.finish(result, &request))
         }
         FSCTL_PIPE_WAIT => {
             let wait = PipeWait::parse(&captured).ok_or(STATUS_INVALID_PARAMETER)?;

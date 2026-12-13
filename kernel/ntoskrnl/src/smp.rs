@@ -58,7 +58,15 @@ pub fn start(rsdp: u64) {
         log::warn!("[smp] no memory below 1 MiB for the startup trampoline: one processor");
         return;
     };
-    for apic_id in apics.others(own) {
+    let x2apic = hal::timer::x2apic();
+    if apics.unreachable(x2apic) > 0 {
+        log::warn!(
+            "[smp] {} processors with an APIC ID above {:#x}, which xAPIC mode does not reach: not started",
+            apics.unreachable(x2apic),
+            hal::acpi::MAX_XAPIC_ID
+        );
+    }
+    for apic_id in apics.others(own, x2apic) {
         let number = hal::pcr::active_count();
         let Some(stack) = mm::kstack::allocate() else {
             log::error!("[smp] no kernel stacks for processor {number}: the others stay stopped");

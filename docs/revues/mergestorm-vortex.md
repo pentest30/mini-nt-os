@@ -55,9 +55,9 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [239](https://github.com/pentest30/mini-nt-os/pull/239) | 12 | 8 | 4 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | [243](https://github.com/pentest30/mini-nt-os/pull/243) | 3 | 2 | 1 | 0 | 0 | 0 | 0 |
-| [248](https://github.com/pentest30/mini-nt-os/pull/248) | 2 | 1 | 1 | 0 | 0 | 0 | 1 |
+| [248](https://github.com/pentest30/mini-nt-os/pull/248) | 3 | 2 | 1 | 0 | 0 | 0 | 1 |
 | [250](https://github.com/pentest30/mini-nt-os/pull/250) | 4 | 2 | 0 | 2 | 0 | 0 | 0 |
-| **Total** | **155** | **88** | **22** | **10** | **7** | **28** | **9** |
+| **Total** | **156** | **89** | **22** | **10** | **7** | **28** | **9** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
 220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 243, 248 et 250 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
@@ -619,7 +619,6 @@ documentation.
 
 Défauts manqués : aucun trouvé à la relecture des corrections.
 
-
 ## PR 239 : l'horloge à une milliseconde (ADR-028)
 
 Commits relus par Vortex : `0a58ac3` (la PR entière), puis `17e9852`, `d86c46d`, `64729fb`, `5784982`, `22771f0` et
@@ -716,6 +715,12 @@ Manqué, trouvé par Codex sur le même commit :
 | Où | Défaut | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `kernel/ntoskrnl/src/smp.rs:54` | Plus de 32 processeurs, et le BSP après les 32 premières entrées actives de la MADT : la liste le laisse dehors, la boucle démarre ses 32 AP, et le dernier prend le numéro 32, hors du tableau des KPCR. | Fondé | `hal::acpi::local_apics` garde les `MAX_PROCESSORS` premières entrées actives et compte les autres (`ignored`) ; la boucle ne regardait pas `active_count`, et `pcr::init_processor(32)` indexe hors du tableau. | `f67a957` : les processeurs à démarrer viennent de `hal::acpi::LocalApics::others`, 31 au plus quelle que soit la place du BSP ; un test hôte, qui échoue sans la borne. |
+
+Puis `f818b6f`, relu par Vortex le 2026-12-13 : une remarque, évaluée le même jour.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/hal/src/acpi.rs:165` | Une entrée x2APIC d'identifiant au-dessus de 255 est gardée sans condition ; en mode xAPIC, `send_ipi` écrit `apic_id << 24` dans la destination de 8 bits de l'ICR : 0x100 devient 0, et INIT et SIPI vont à l'APIC 0, le BSP. | Fondé | `hal::timer::send_ipi` écrit `apic_id << 24` dans ICR_HIGH hors du mode x2APIC, et `local_apics` garde tout identifiant d'une entrée x2APIC active. Un firmware qui annonce de tels identifiants démarre d'ordinaire en mode x2APIC, mais rien ne l'imposait ici. | `hal::acpi::LocalApics::others` laisse, hors du mode x2APIC (`hal::timer::x2apic`), les identifiants au-dessus de `MAX_XAPIC_ID`, et `ntoskrnl::smp::start` dit combien ; un test hôte, qui échoue sans le filtre. |
 
 ## PR 250 : IPI et TLB shootdown
 
