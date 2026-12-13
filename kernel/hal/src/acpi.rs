@@ -113,6 +113,14 @@ impl LocalApics {
         &self.ids[..self.count]
     }
 
+    /// Les APIC des processeurs à démarrer depuis celui de `own` : ceux de
+    /// la liste sauf `own`, [`MAX_PROCESSORS`] - 1 au plus. Le processeur
+    /// `own` prend une place même quand la liste ne l'a pas gardé (plus de
+    /// [`MAX_PROCESSORS`] entrées, et lui après elles).
+    pub fn others(&self, own: u32) -> impl Iterator<Item = u32> + '_ {
+        self.ids().iter().copied().filter(move |&id| id != own).take(MAX_PROCESSORS - 1)
+    }
+
     fn push(&mut self, id: u32) {
         if self.ids().contains(&id) {
             return;
@@ -422,6 +430,10 @@ mod tests {
         let apics = local_apics(&with_table(madt(&refs)), 0xE0000).unwrap();
         assert_eq!(apics.ids().len(), MAX_PROCESSORS);
         assert_eq!(apics.ignored, 8);
+        // The boot processor among them, or after them: 31 others at most
+        // either way (Codex on PR 248: the 33rd had no KPCR).
+        assert_eq!(apics.others(5).collect::<Vec<_>>(), (0..32).filter(|&id| id != 5).collect::<Vec<_>>());
+        assert_eq!(apics.others(39).collect::<Vec<_>>(), (0..31).collect::<Vec<_>>());
         // An entry of length 0 would loop for ever: the walk stops there.
         let entries = [local_apic(0, 0, 1), [0u8, 0, 0, 0].to_vec(), local_apic(1, 1, 1)];
         let refs: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();
