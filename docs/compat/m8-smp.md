@@ -71,6 +71,18 @@ son APIC.
   au-dessus des feuilles gagne des droits ou si une grande page est découpée.
 - **Mm** : `MmPageTables::invalidate` sert `unmap_page`, `update_flags`, la copie sur écriture, le retrait d'une page
   et le changement de ses droits (`address_space`). `AddressSpace::destroy` refuse un espace actif sur un processeur.
+- **Par suites** (`mm::TlbBatch`, comme la liste de vidage de NT) : une suite de pages retirées, ou dont les droits
+  baissent, ne demande qu'un shootdown. Le lot tient l'étendue touchée dans un répertoire et 64 pages physiques au
+  plus, qu'il rend à la base PFN après l'invalidation (`MmPageTables::unmap_page_batched`) : le pool, les piles
+  noyau, les vues du système, le décommit, la libération et la protection d'une plage, le retrait d'une vue. Une
+  cible invalide la suite page par page jusqu'à 32 pages (`hal::tlb::Scope::Range`, `RANGE_PAGES`), tout son TLB
+  au-delà. Avant, chaque page retirée demandait son shootdown ; sous WHPX, une IPI à un AP arrêté coûte 250 µs
+  environ, et le StretchDIBits de 800×600 de `d3d9-fps` prenait 120 ms à quatre processeurs, contre 7 à un seul :
+  le pool rendait une à une les pages de la copie de l'image.
+- **Le test du lot** (`ntoskrnl::smp::check_batched_shootdown`) : 4 Mio du pool rendus, les shootdowns comptés
+  (`hal::tlb::shootdowns`) : 16 pour 1 009 pages. La moitié haute de `check_shootdown` change ensuite deux pages par
+  un lot, que l'AP doit voir toutes deux. Mutations : un lot d'une page (1 009 shootdowns, `tlb-shootdown` échoue),
+  une cible qui n'invalide que la première page de la suite (l'AP lit l'ancienne seconde page).
 - **Le test** (`ntoskrnl::smp::check_shootdown`, à chaque démarrage à plusieurs processeurs) : le dernier AP lit une
   page, le BSP en projette une autre à la même adresse, l'AP doit lire la nouvelle ; dans la moitié basse (un espace
   neuf, où l'AP passe), puis dans la moitié haute (la page du haut d'une pile de `mm::kstack`). Un AP inactif fait le

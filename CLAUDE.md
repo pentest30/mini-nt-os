@@ -792,8 +792,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`NumberOfProcessors`), `CentralProcessor\N` de la ruche HARDWARE (`ntoskrnl::hardware::add_processors`) ;
   les affinités des processus et des threads (`EProcess::affinity`, `EThread::affinity` : ProcessAffinityMask,
   ThreadAffinityMask, ThreadIdealProcessor), que Ke suit (`ke::sched::set_thread_affinity`), sauf pour un
-  thread GUI (`ke::sched::pin_current_thread`) ; scénario `smp-count` (`tests/native/ncpu1.c`). Pas encore :
-  les mesures à quatre processeurs.
+  thread GUI (`ke::sched::pin_current_thread`) ; scénario `smp-count` (`tests/native/ncpu1.c`). Une suite de pages retirées ne demande qu'un shootdown
+  (`mm::TlbBatch`, `hal::tlb::Scope::Range` : 64 pages rendues après l'invalidation, la suite invalidée page par
+  page jusqu'à 32) : sous WHPX, une IPI à un AP arrêté coûte 250 µs environ, et le pool rendait une à une les
+  pages d'un StretchDIBits. Pas encore : les mesures à quatre processeurs.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
