@@ -198,9 +198,15 @@ impl<F: IoFile> Requester for Caller<F> {
 
     /// IopCompleteRequest, depuis le thread qui termine la demande : écrit
     /// dans le processus du demandeur (une faute laisse la donnée non
-    /// écrite, comme l'APC de fin de NT sous son `try`).
+    /// écrite, comme l'APC de fin de NT sous son `try`). Le thread
+    /// demandeur se termine : rien ne va plus dans son processus, mais les
+    /// événements sont signalés (un autre thread peut attendre le fichier).
     fn deliver(&self, completed: &Completed) {
         let Some(delivery) = &self.delivery else { return };
+        if self.abandoned() {
+            signal(&**delivery.file, delivery.event.as_ref());
+            return;
+        }
         let process = self.thread.process();
         let data = &completed.data[..completed.data.len().min(delivery.limit)];
         if !data.is_empty() {

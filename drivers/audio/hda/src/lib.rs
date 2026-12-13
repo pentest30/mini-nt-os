@@ -115,15 +115,20 @@ impl Controller {
     }
 }
 
-/// Les formats du pin du flux.
+/// Les formats du pin du flux : une plage par fréquence que le flux sait
+/// jouer ([`codec::stream_format`]), 44,1 kHz d'abord (`mmixer` ne lit que la
+/// première plage pour les capacités de la sortie).
 fn ranges() -> Vec<KsDataRangeAudio> {
-    vec![KsDataRangeAudio {
-        maximum_channels: 2,
-        minimum_bits_per_sample: 16,
-        maximum_bits_per_sample: 16,
-        minimum_sample_frequency: 44100,
-        maximum_sample_frequency: 48000,
-    }]
+    [44100, 48000]
+        .into_iter()
+        .map(|rate| KsDataRangeAudio {
+            maximum_channels: 2,
+            minimum_bits_per_sample: 16,
+            maximum_bits_per_sample: 16,
+            minimum_sample_frequency: rate,
+            maximum_sample_frequency: rate,
+        })
+        .collect()
 }
 
 /// Le flux de sortie d'un contrôleur, sur son anneau.
@@ -335,6 +340,29 @@ mod tests {
             subsystem: 0x1100_1AF4,
             revision: 1,
             model: "ICH6",
+        }
+    }
+
+    #[test]
+    fn its_ranges_take_only_what_the_stream_plays() {
+        let ranges = ranges();
+        for rate in (8000..=96000).step_by(50).chain([11025, 22050, 44100]) {
+            for channels in 1..=2u16 {
+                let wave = abi::ks::WaveFormat {
+                    format_tag: abi::ks::WAVE_FORMAT_PCM,
+                    channels,
+                    samples_per_sec: rate,
+                    avg_bytes_per_sec: rate * 2 * u32::from(channels),
+                    block_align: 2 * channels,
+                    bits_per_sample: 16,
+                };
+                let accepted = ranges.iter().any(|range| range.accepts(&wave));
+                assert_eq!(
+                    accepted,
+                    codec::stream_format(rate, channels).is_some(),
+                    "{rate} Hz, {channels} channel(s)"
+                );
+            }
         }
     }
 

@@ -17,8 +17,10 @@
 //! comportements viennent des en-têtes du DDK et de ce que `mmixer` attend
 //! (`sdk/lib/drivers/sound/mmixer`, lu comme spécification).
 //!
-//! Pas encore : les pins (KsCreatePin), les flux (IOCTL_KS_WRITE_STREAM),
-//! les états de connexion, les événements.
+//! La création d'un pin (KsCreatePin) passe par [`Filter::connect`]
+//! (KsValidateConnectRequest) ; son flux (IOCTL_KS_WRITE_STREAM) et ses
+//! états de connexion sont au pilote (`hda::stream`). Pas encore : les
+//! événements (IOCTL_KS_ENABLE_EVENT), les allocateurs, les horloges.
 //!
 //! [`docs/compat/m8-son.md`]: ../../../docs/compat/m8-son.md
 
