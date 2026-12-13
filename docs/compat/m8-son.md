@@ -209,10 +209,11 @@ pin 0 (flux, puits, KSCATEGORY_AUDIO) → DAC → pin 1 (pont « Wave », entré
 pin 1 → volume « Wave » → somme → volume « Master Volume » → sourdine « Master Mute » → pin 2 (« Speakers », sortie)
 ```
 
-`mmixer` en tire une sortie `waveOut` (les formats du pin 0 : stéréo, 16 bits, 44,1 et 48 kHz pour l'instant) et
-un mixer : la destination « Speakers » avec son volume et sa sourdine, une source « Wave » avec son volume (le pin
-1, une entrée de catégorie KSCATEGORY_AUDIO : la ligne de la sortie wave). Un pin 0 → DAC → volume → sourdine →
-pin 1, sans pin de pont, ferait écrire `mmixer` hors de son tableau de pins (`TopologyPins[-1]`, `controls.c`).
+`mmixer` en tire une sortie `waveOut` (les formats du pin 0 : stéréo, 16 bits, 44,1 et 48 kHz pour l'instant, une
+plage par fréquence, les seules que le flux sait jouer ; `mmixer` ne lit que la première) et un mixer : la destination
+« Speakers » avec son volume et sa sourdine, une source « Wave » avec son volume (le pin 1, une entrée de catégorie
+KSCATEGORY_AUDIO : la ligne de la sortie wave). Un pin 0 → DAC → volume → sourdine → pin 1, sans pin de pont, ferait
+écrire `mmixer` hors de son tableau de pins (`TopologyPins[-1]`, `controls.c`).
 Les volumes vont de −96 à 0 dB par demi-décibel (le support de base : un KSPROPERTY_STEPPING_LONG par canal),
 deux canaux ; ils sont gardés, pas encore appliqués aux données.
 
@@ -255,7 +256,7 @@ qui attendent. *Fait depuis : [le troisième pas](#le-pilote-hd-audio-et-la-lect
 Le chemin d'un son de `waveOut`, tel que `wdmaud.drv`, `mmixer` et `mmebuddy` le font (lus comme spécification) :
 1. waveOutOpen : KsCreatePin, un NtCreateFile relatif au handle du filtre, `GENERIC_WRITE`, sans option (un fichier
    asynchrone) ; son nom : `{146F1A80-4791-11D0-A5D6-28DB04C10000}\` puis KSPIN_CONNECT (64 octets) et
-   KSDATAFORMAT_WAVEFORMATEX (82), en binaire, avec des zéros. Puis `KSPROPERTY_CONNECTION_STATE` à ACQUIRE, PAUSE,
+   KSDATAFORMAT_WAVEFORMATEX (88 : 64 et 18, arrondis à 8), en binaire, avec des zéros. Puis `KSPROPERTY_CONNECTION_STATE` à ACQUIRE, PAUSE,
    RUN (le flux tourne dès l'ouverture, et joue du silence).
 2. waveOutWrite : le thread de son de `mmebuddy` coupe chaque tampon en écritures de 16 Kio au plus, dix en cours au
    plus (`IOCTL_KS_WRITE_STREAM`, un KSSTREAM_HEADER de 48 octets en tampon de sortie, un APC de fin sans
@@ -279,16 +280,20 @@ Ce que fait le noyau :
   unes des autres, 12 Kio devant la lecture après un trou ; ce que le DMA a lu redevient du silence. Une écriture
   finit quand son dernier octet est joué (`STATUS_SUCCESS`, 48), sans que l'en-tête soit réécrit. RUN lance le DMA ;
   PAUSE, ACQUIRE et STOP l'arrêtent en gardant la file et la position (ce qui était copié sans être joué revient en
-  file). `KSRESET_BEGIN`, la fermeture et NtCancelIoFile finissent les écritures en file (`STATUS_CANCELLED`) ; la
-  remise à zéro remet aussi la position à 0, comme le dit waveOutReset (ReactOS ne le fait pas). Une écriture pendant
-  la remise à zéro finit avec `STATUS_DEVICE_NOT_READY`.
+  file). `KSRESET_BEGIN` et la fermeture finissent les écritures en file (`STATUS_CANCELLED`) ; NtCancelIoFile finit
+  celles du thread qui l'appelle, les autres se jouent à leur suite. La remise à zéro remet aussi la position à 0,
+  comme le dit waveOutReset (ReactOS ne le fait pas). Une écriture pendant la remise à zéro finit avec
+  `STATUS_DEVICE_NOT_READY`.
 - **La fin d'une E/S** est commune aux tubes et aux fichiers d'un pilote (`sys::io_call`, IopCompleteRequest) : le
   thread qui la finit écrit le bloc d'état dans le processus du demandeur, signale son événement et celui du fichier,
-  et met son APC de fin en file.
+  et met son APC de fin en file. Un demandeur qui se termine ne reçoit plus rien dans son processus, mais les deux
+  événements sont signalés, comme IopCompleteRequest le fait pour un IRP qu'IoCancelThreadIo annule ; une lecture d'un
+  tube ainsi abandonnée finit annulée (`STATUS_CANCELLED`).
 - **Le contrôleur** (`hda::controller`) : remis à zéro (GCTL), ses anneaux de commandes (CORB et RIRB de 256
   entrées), tout par interrogation (INTCTL à 0). Le codec (`hda::codec`) : la première sortie trouvée en parcourant
   ses nœuds (un convertisseur et la broche qui le liste) ; au démarrage du flux, le format, le tag du flux,
-  l'amplificateur à 0 dB, la broche en sortie. Le flux de sortie (`hda::output::HdaOutput`) : un anneau de 128 Kio
+  l'amplificateur à 0 dB, la broche en sortie. Une commande attend sa réponse un peu plus d'une seconde ; ce que le
+  RIRB tient avant elle (la réponse tardive d'une commande expirée) est sauté. Le flux de sortie (`hda::output::HdaOutput`) : un anneau de 128 Kio
   (743 ms à 44,1 kHz en stéréo) en quatre descripteurs de 32 Kio, le tag 1.
 - **La mise en route** (`ntoskrnl::sound`) : les registres par la projection directe de la barre 0, la maîtrise du
   bus (`hal::pci::enable_bus_master`), l'anneau et les anneaux de commandes pris à Mm sous 4 Gio. Le thread du son
