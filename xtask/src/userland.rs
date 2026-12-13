@@ -115,7 +115,9 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         // name: its mmixer talks to the kernel's KS filters (ADR-030).
         "wdmaud.drv",
         // winmm's wave mapper (Drivers32 `wavemapper`, in the pinned hives),
-        // loaded by name: dsound opens waveOut through it (WAVE_MAPPED).
+        // loaded by name: dsound opens waveOut through it (WAVE_MAPPED), and
+        // it converts by ACM a format that a pin refuses. Without it, winmm
+        // opens the output itself, for a format the pin takes.
         "msacm32.drv",
         // Loaded by name, out of the import closure: lsasrv's authentication
         // package (Lsa\Authentication Packages), winlogon's GINA.

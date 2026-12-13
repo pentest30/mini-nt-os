@@ -4,8 +4,9 @@
    dsound.dll is Wine's. Without a driver of its own (wdmaud.drv refuses
    DRV_QUERYDSOUNDIFACE), it mixes the secondary buffers into a primary ring
    of 64 KiB, 10 ms at a time, from a winmm timer of 10 ms, and writes each
-   fragment to waveOut 0 through winmm's wave mapper (WAVE_MAPPED,
-   msacm32.drv). The program streams like a game: a looping secondary buffer
+   fragment to waveOut 0 (WAVE_MAPPED: winmm's wave mapper, msacm32.drv,
+   passes this format through; without a mapper, winmm opens the output
+   itself). The program streams like a game: a looping secondary buffer
    of two halves of 250 ms, notified at the end of each (IDirectSoundNotify);
    each notification refills the half just played. It plays 440 Hz for 1 s,
    250 ms of silence, 660 Hz for 500 ms, then silence. It checks that the

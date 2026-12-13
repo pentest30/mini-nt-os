@@ -7,7 +7,7 @@
   - **Ce qui change.**
     - Aucun changement du noyau : le `dsound` de Wine mélange lui-même et joue par `waveOut`.
     - `xtask` : `msacm32.drv` sur les disques de l'espace utilisateur (le *wave mapper*, chargé par son nom ;
-      `msacm32.dll` par ses imports) ; `tests/native/dsound.def` ; `sound-gap = MS` (`xtask::wav::join` : un ton
+      `msacm32.dll` par ses imports ; le scénario n'en dépend pas, voir « Vérifié ») ; `tests/native/dsound.def` ; `sound-gap = MS` (`xtask::wav::join` : un ton
       coupé par un silence de MS au plus compte pour un, ses durées ajoutées ; deux fréquences ne se joignent
       jamais).
     - Scénario `dsound` (`tests/native/dsound1.c` : un tampon secondaire en boucle, deux moitiés de 250 ms
@@ -15,7 +15,13 @@
   - **Vérifié** (2026-12-13, sur ce PC, avant la consigne de tout passer en CI) : `dsound` passe sur Intel
     (152,3 s : 440,5 Hz pendant 970 ms, 660,0 Hz pendant 510 ms, les huit notifications de 224 à 2 280 ms) et sur
     AMD (225,3 s, avec la trace temporaire). Les disques de l'espace utilisateur et des programmes natifs font
-    58,1 Mio (le chargeur en prend 64). Tests de `xtask` (`join`, `sound-gap`). Les mutations passent par la CI.
+    58,1 Mio (le chargeur en prend 64). Tests de `xtask` (`join`, `sound-gap`). Deux mutations en CI, sur des
+    branches jetables (le 2026-12-13, AMD et Intel) :
+    - sans le remplissage à chaque notification, le scénario échoue : « 2 tone(s) expected, 1 found: 440.0 Hz for
+      1970 ms » ;
+    - sans `msacm32.drv`, il passe encore, les deux tons justes : sans mappeur chargé, `winmm` ouvre la sortie 0
+      lui-même (MMDRV_Open), et le format du tampon primaire est celui du pin. Le *wave mapper* ne sert qu'aux
+      formats que le pin refuse, un chemin qu'aucun scénario n'essaie.
   - **À surveiller.**
     - Deux runs sur AMD ont échoué avant `sound-gap` : un silence d'environ 220 ms dans le ton de 440 Hz. Le
       processeur virtuel s'arrêtait 232 à 300 ms, sans interruption d'horloge, sous un hôte à 65 % : la cause est

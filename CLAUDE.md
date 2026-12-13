@@ -783,7 +783,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `hal::pci::enable_bus_master`) avec le thread du son (toutes les 5 ms tant que le DMA tourne). Scénario
   `wave-out` (`tests/native/wave1.c` : deux tons par `waveOut`, retrouvés dans `sound.wav` par `sound = HZ MS`,
   `xtask/src/wav.rs`). Le quatrième pas : DirectSound, sans rien de plus du noyau (le `dsound` de Wine mélange
-  lui-même et joue par `waveOut`, à travers le *wave mapper* `msacm32.drv`, sur le disque) ; scénario `dsound`
+  lui-même et joue par `waveOut` ; le *wave mapper* `msacm32.drv` est sur le disque) ; scénario `dsound`
   (`tests/native/dsound1.c` : un tampon secondaire en boucle, rempli à chaque notification ; `sound-gap`, car le
   noyau ne tient que 116 ms de son et le processeur virtuel s'arrête jusqu'à 300 ms sous un hôte chargé).
   Le multiprocesseur, avancé du M10 au M8 ([`docs/compat/m8-smp.md`](docs/compat/m8-smp.md), ADR-029 proposée) :

@@ -7,7 +7,9 @@
 # The session's shell is DSOUND1.EXE (tests/native/dsound1.c). dsound.dll is
 # Wine's: wdmaud.drv has no DirectSound driver of its own, so dsound mixes
 # its buffers itself, 10 ms at a time from a winmm timer, and writes them to
-# waveOut 0 through winmm's wave mapper (msacm32.drv). The program sets the
+# waveOut 0 (WAVE_MAPPED: winmm's wave mapper, msacm32.drv, passes the
+# format through; without it, winmm opens the output itself, and the scenario
+# still passes, as a mutation showed). The program sets the
 # primary buffer's format, then streams a looping secondary buffer of two
 # halves of 250 ms, refilled at each position notification: 440 Hz for 1 s,
 # 250 ms of silence, 660 Hz for 500 ms. It checks that the notifications come

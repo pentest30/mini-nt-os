@@ -110,7 +110,8 @@ Le `dsound` épinglé est celui de Wine d'avant `mmdevapi` (`dll/directx/wine/ds
 - sans elle, il émule : il mélange lui-même ses tampons dans un tampon primaire, par défaut 44 100 Hz, 16 bits,
   stéréo (`ds_default_sample_rate`, `ds_default_bits_per_sample`) ;
 - il joue ce tampon par waveOutOpen(`WAVE_MAPPED`, `CALLBACK_FUNCTION`) : le *wave mapper* (`msacm32.drv`)
-  s'intercale, et peut convertir le format par ACM ;
+  s'intercale, et peut convertir le format par ACM ; sans mappeur chargé, `winmm` ouvre lui-même la première sortie
+  qui prend le format (MMDRV_Open, « doing it by hand » : `dll/win32/winmm/lolvldrv.c:196`) ;
 - les fragments font 512 trames à 44,1 kHz (2 048 octets, 11,6 ms : `DSOUND_fraglen`), 32 dans le tampon de
   65 536 octets (`ds_hel_buflen`), 10 en file au plus (`ds_snd_queue_max`), écrits par waveOutWrite ;
 - une minuterie multimédia de 10 ms (timeSetEvent, après timeBeginPeriod(2)) mélange la suite ;
@@ -327,12 +328,15 @@ les interruptions du contrôleur. *DirectSound : [le quatrième pas](#directsoun
 ## DirectSound (le quatrième pas)
 
 DirectSound n'a rien demandé de plus au noyau : le `dsound` de Wine joue par `waveOut` (voir
-[plus haut](#dsound--une-émulation-sur-waveout)). Il fallait deux fichiers sur le disque :
+[plus haut](#dsound--une-émulation-sur-waveout)). Deux fichiers vont sur le disque :
 - `dsound.dll`, par la fermeture des imports du programme de test (`tests/native/dsound.def`) ;
 - `msacm32.drv`, le *wave mapper* (`Drivers32`, `wavemapper`, dans les ruches épinglées), chargé par son nom, et
   `msacm32.dll` par ses imports. `dsound` ouvre `waveOut` par lui (`WAVE_MAPPED`). Le format du tampon primaire,
   le périphérique le prend : le *mapper* ouvre alors la sortie 0 telle quelle (`WAVE_FORMAT_DIRECT`, rappel par
-  fonction) et transmet, sans conversion ACM (`dll/win32/msacm32.drv/wavemap.c`, lu comme spécification).
+  fonction) et transmet, sans conversion ACM (`dll/win32/msacm32.drv/wavemap.c`, lu comme spécification). Le
+  scénario ne dépend pas de lui : sans `msacm32.drv` (une mutation, en CI le 2026-12-13), `winmm` ouvre la sortie 0
+  lui-même, et les deux tons sont là. Il sert aux formats que le pin refuse, que l'ACM convertit ; ce chemin n'est
+  pas essayé.
 
 Ce que le filtre voit (une trace temporaire des états du pin, le 2026-12-13) :
 1. DirectSoundCreate : waveOutOpen (ACQUIRE, PAUSE, RUN), puis waveOutPause (PAUSE, ACQUIRE, STOP) : le tampon
