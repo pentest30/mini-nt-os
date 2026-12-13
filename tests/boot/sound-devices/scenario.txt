@@ -1,0 +1,53 @@
+# M8, the sound card as programs see it (ADR-030, docs/compat/m8-son.md,
+# "Le filtre du noyau et ses interfaces").
+#
+# `audio = hda`: QEMU has its Intel HDA controller (ICH6) and an output
+# codec, whose sound goes to sound.wav of the run directory. At boot, once
+# the SYSTEM hive is mounted, the kernel finds the controller on the PCI
+# (`ntoskrnl::sound`): \Device\HdAudio0 serves the render filter of
+# drivers/audio/hda (kernel/ks), and its instance (Enum\PCI\..., with its
+# Class) and its interfaces (DeviceClasses of KSCATEGORY_AUDIO and
+# KSCATEGORY_RENDER, #Wave, Control\Linked) go to the registry, volatile,
+# with the link \GLOBAL??\<instance>#{class} to the device.
+#
+# The session's shell is SOUND1.EXE (tests/native/sound1.c). setupapi finds
+# the interface by SetupDiGetClassDevs (the device by RPC to PlugPlay); the
+# probe opens the filter by its path and asks it its pin types and the size
+# of its node list (IOCTL_KS_PROPERTY, overlapped: a size is a warning,
+# ERROR_MORE_DATA, 234). Then winmm, whose Drivers32 `wave` is wdmaud.drv
+# (the Mino layer): its mmixer makes one wave output of the filter (the
+# FriendlyName of the interface, the channels of the stream pin's range)
+# and one mixer, whose destination is the output pin, Speakers, with its
+# volume and mute, and whose source is the bridge pin, Wave.
+#
+# Without the controller (no `audio`), the kernel registers nothing and
+# winmm has no device: the interface and waveOutGetNumDevs are the checks
+# that the kernel's filter is what programs find.
+features = test-smss, interactive
+requires = userland, native
+session = SOUND1.EXE
+audio = hda
+disk = system
+boots = 2
+cpus = default, intel
+timeout = 600
+
+expect = [boot] sound: HD Audio ICH6 at
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [sound] SetupDiGetClassDevs: 1 interface(s) of KSCATEGORY_AUDIO
+expect = [sound] interface: \\?\PCI#VEN_8086&DEV_2668&SUBSYS_
+expect = [sound] filter: 3 pin types
+expect = [sound] filter: nodes need 88 bytes (error 234)
+expect = [sound] waveOutGetNumDevs: 1
+expect = [sound] waveOut 0: "Mino HD Audio", 2 channels
+expect = [sound] mixerGetNumDevs: 1
+expect = [sound] mixer 0: "Mino HD Audio", 1 destination(s)
+expect = [sound] destination 0: "Speakers", 1 source(s), 2 control(s)
+expect = [sound] done
+forbid = [sound] FAIL
+forbid = [minoinit] stopped:
+forbid = sound: HD Audio ICH6 not registered
+forbid = umpnpmgr/install.c:118) Installing:
+forbid = LoadLibrary failed to load
+forbid = *** STOP:
