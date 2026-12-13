@@ -46,6 +46,24 @@
     mélange de plusieurs flux, le volume du mixer appliqué aux données, les registres du contrôleur projetés sans
     cache, ses interruptions.
 
+- **Les docs qu'une fusion abîme sans conflit, vérifiées par `cargo xtask lint`** (`claude/lint-docs` ;
+  `xtask/src/docs.rs`).
+  - **Avant** : des PR parallèles qui ajoutaient au même tableau ou au même paragraphe fusionnaient sans conflit,
+    et `main` gardait les deux copies : deux lignes **Total** au bilan de Vortex (les PR 232 et 233), deux ADR-027
+    proposées en même temps (les PR 238 et 239), l'ADR-030 avant l'ADR-029 (les PR 243 et 244), une fin de phrase
+    copiée devant deux autres dans CLAUDE.md. Rien ne le vérifiait. Le 2026-12-13 encore, les PR 249 et 251 ont
+    laissé deux bilans dans `main` (totaux 160 et 147), recomposés à la fusion de `main` dans cette branche (162).
+  - **Fait** : `cargo xtask lint` commence par trois contrôles. Le bilan de
+    [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md) : une ligne par PR, dans l'ordre, dont les
+    remarques sont la somme des cinq verdicts, une seule ligne **Total**, la somme de chaque colonne. Les ADR de
+    [`03-decisions.md`](03-decisions.md) : l'index et les sections donnent les mêmes numéros, une fois chacun,
+    dans l'ordre. CLAUDE.md : aucune suite de 8 mots n'y paraît deux fois (la fin de phrase copiée en avait 9).
+    Toute ligne du bilan qui n'est ni une PR ni le total est signalée (la remarque de Vortex sur la PR 253).
+    L'ADR-029 remise avant l'ADR-030 (index et sections, texte inchangé) ; une phrase de CLAUDE.md, qui annonçait
+    dans les mêmes mots ce qu'en dit l'étape 25, reformulée.
+  - **Vérifié** : 14 tests de `xtask` (`docs::tests`), dont un par dégât vu dans `main` ; le contrôle signale les
+    deux défauts de `main` du 2026-12-12, le bilan doublé de `f1ca52b7` et la fin de phrase copiée de `3987c3ab` ;
+    `cargo xtask lint`, `cargo test --release --workspace`.
 - **Le son, deuxième pas : le filtre du noyau et ses interfaces** (`claude/ks-audio-devices`, M8, ADR-030, au-dessus
   de la PR 247 ; [`compat/m8-son.md`](compat/m8-son.md#le-filtre-du-noyau-et-ses-interfaces-le-deuxième-pas)).
   - **Avant.** PlugPlay répondait, mais aucun périphérique de son n'existait : ni pilote, ni clés, ni interface, et

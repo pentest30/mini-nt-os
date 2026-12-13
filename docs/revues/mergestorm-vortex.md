@@ -58,6 +58,27 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [245](https://github.com/pentest30/mini-nt-os/pull/245) | 3 | 1 | 2 | 0 | 0 | 0 | 2 |
 | [249](https://github.com/pentest30/mini-nt-os/pull/249) | 8 | 1 | 3 | 2 | 2 | 0 | 0 |
 | [251](https://github.com/pentest30/mini-nt-os/pull/251) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
+| [253](https://github.com/pentest30/mini-nt-os/pull/253) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| **Total** | **162** | **86** | **28** | **11** | **9** | **28** | **10** |
+
+Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251 et 253 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
+à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
+2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
+2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
+a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console prennent des verrous qui masquent les
+interruptions) et les lectures hors du disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant
+ne lit au-delà de la fin à dessein).
+Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
+recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 :
+les fusions des PR 232 et 233 y en avaient laissé deux ; et le 2026-12-13, celles des PR 249 et 251.
+
+Ce qui ressort :
+
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (86 sur 162). Le bot est bon sur les
+  bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
+  sur les documents qui contredisent le code.
+- **Les remarques sans suite.** Elles sont 28 sur 162. Le bot juge d'après la documentation de Win32 ou Wine, alors que
 | [252](https://github.com/pentest30/mini-nt-os/pull/252) | 5 | 2 | 0 | 0 | 1 | 2 | 0 |
 | [254](https://github.com/pentest30/mini-nt-os/pull/254) | 8 | 6 | 0 | 1 | 0 | 1 | 0 |
 | **Total** | **174** | **94** | **27** | **12** | **10** | **31** | **10** |
@@ -106,7 +127,9 @@ Ce qui ressort :
    - la suite donnée (le commit qui corrige, ou rien et pourquoi).
 3. Lister ensuite les défauts manqués, avec qui les a trouvés. Un défaut signalé par une autre revue et pas encore
    vérifié va dans « Manqués possibles », hors du bilan.
-4. Mettre à jour le bilan : la ligne de la PR, le total, et ce qui reste à évaluer.
+4. Mettre à jour le bilan : la ligne de la PR, le total, et ce qui reste à évaluer. `cargo xtask lint`
+   (`xtask/src/docs.rs`) vérifie le bilan : une ligne par PR, dans l'ordre, dont les remarques sont la somme des
+   cinq verdicts, et une seule ligne **Total**, la somme de chaque colonne.
 
 ## PR 122 : le défilement, le caret et les menus
 
@@ -753,6 +776,7 @@ Passe suivante : `c033a2f` (cette évaluation). Évaluée le 2026-12-13. Une rem
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | idem (`docs/passation.md:18`, hors des lignes changées, sur `c033a2f`) | La même, reprise : « jamais un PASS à tort ». | Faux | À `c033a2f`, la phrase n'est plus dans la passation : `9736190` l'a remplacée. Les « PASS à tort » qui restent, dans cette section, parlent d'échecs suivis et d'une fenêtre toute illisible. | Rien. |
+
 ## PR 251 : la course de NtReplyPort (`Waiting::Done`)
 
 Commits relus par Vortex : `dc96578` (la PR entière), puis `d1ca21f`, dont la passe redonne la même remarque comme
@@ -765,6 +789,15 @@ relu la PR (limite d'usage de son compte).
 
 Aucun défaut manqué vérifié.
 
+## PR 253 : les docs qu'une fusion abîme, vérifiées par le lint
+
+Commit relu par Vortex : `0f88ce1`. Évalué le 2026-12-12. Une remarque ; Codex n'a pas relu la PR (sa limite d'usage).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `xtask/src/docs.rs:66` | Une ligne du bilan d'une autre forme (le numéro de la PR sans son lien, une cellule de moins ou de trop) est sautée sans rien dire : ni sa somme ni son ordre ne sont vérifiés, et seul le total la révélerait, sauf s'il a été mis à jour aussi. | Partiellement fondé | `review_tally` passait (`continue`) toute ligne de tableau qui n'avait pas 8 cellules, ou dont la première n'était ni un lien `[N](…)` ni `**Total**` : à `0f88ce1`, le test `a_malformed_tally_row_is_caught` ne trouve aucun problème. Mais l'effet sur le total est inversé : un total mis à jour avec la ligne sautée diffère de la somme des lignes lues, ce que le lint signale ; c'est un total laissé tel quel qui la cache. | `2a92f0a` : le bilan est le tableau sous son en-tête (PR, Remarques…), jusqu'à la première ligne qui n'en est pas ; toute ligne qui n'y est ni une PR ni le total est signalée, et les tableaux hors du bilan sont ignorés (`rows_outside_the_tally_are_ignored`). Les deux tests échouent sans le correctif. |
+
+Aucun défaut manqué vérifié. La relecture du diff a regardé les autres lignes que les contrôles sautent : une ligne d'index ou un titre d'ADR mal écrits ne sont pas comptés, mais le contrôle croisé les signale (le numéro qui a sa section sans sa ligne d'index, ou l'inverse), sauf si les deux le sont pour la même ADR.
 ## PR 252 : le filtre de rendu du son et ses interfaces
 
 Commits relus par Vortex : `02d2a66` (la PR entière, 45 fichiers sur 46), puis `4b9897c` (les entrées de la CI), qui
