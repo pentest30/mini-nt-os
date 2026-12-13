@@ -450,6 +450,15 @@ pub fn local_apic_id() -> u32 {
     }
 }
 
+/// The local APICs run in x2APIC mode: an IPI reaches any 32-bit APIC ID.
+/// In xAPIC mode, the destination of the ICR has 8 bits: IDs up to 255.
+///
+/// # IRQL
+/// Any level, once [`init`] has run.
+pub fn x2apic() -> bool {
+    X2APIC.load(Ordering::Relaxed)
+}
+
 /// Sends an interprocessor interrupt: `command` is the low half of the ICR
 /// (vector, delivery mode, level, trigger), to the APIC `apic_id`. Returns
 /// once the APIC has sent it.

@@ -7,6 +7,9 @@
 # processor runs in (the shootdown aims at the processors of its directory);
 # in the kernel half, the top page of a kernel stack (it aims at all of
 # them). Without the shootdown, the test processor reads the old page.
+# Before that, the slot of the work given to an idle processor: a request
+# it took but did not answer in time keeps the slot until it answers, and
+# the next request gets its own result (check_abandoned_work).
 smp     = 3
 cpus    = default, intel
 timeout = 120
@@ -14,10 +17,13 @@ timeout = 120
 expect = [smp] 3 processors running, their clocks interrupting
 expect = [smp] TLB shootdown, user half: processor 2 reads the page mapped in place of the one it read
 expect = [smp] TLB shootdown, kernel half: processor 2 reads the page mapped in place of the one it read
+expect = [smp] work given up on: the next request waits for its late answer, then gets its own
 expect = kernel: phase 1 done
 
 forbid = *** STOP:
 forbid = TLB shootdown failed
 forbid = TLB shootdown not checked
+forbid = work given up on, failed
+forbid = work given up on, not checked
 forbid = did not start
 forbid = a clock stopped
