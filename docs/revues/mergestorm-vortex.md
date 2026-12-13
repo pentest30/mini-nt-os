@@ -54,10 +54,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [238](https://github.com/pentest30/mini-nt-os/pull/238) | 4 | 3 | 1 | 0 | 0 | 0 | 2 |
 | [239](https://github.com/pentest30/mini-nt-os/pull/239) | 12 | 8 | 4 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
-| **Total** | **146** | **83** | **20** | **8** | **7** | **28** | **8** |
+| [251](https://github.com/pentest30/mini-nt-os/pull/251) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
+| **Total** | **147** | **83** | **20** | **9** | **7** | **28** | **8** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 241 et 242 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
+220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242 et 251 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
 à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
@@ -70,10 +71,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (83 sur 146). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (83 sur 147). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 146. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 147. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -682,5 +683,17 @@ Commits relus par Vortex : `5e8bc38` et `7aa4412` (rien à corriger), puis `e370
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `docs/revues/mergestorm-vortex.md:581` | Chaque PR porte sur sa branche la section de ses évaluations : les passes de `22771f0` et `eaaa3b4` devraient aller dans une section de la PR 241, pas sous la PR 239. | Faux | « Ajouter une évaluation » veut la section de la PR relue, avec les commits que le bot a relus, et ne dit rien de la branche qui l'écrit. Ces deux passes ont relu des commits de la PR 239 : leurs remarques sont les siennes et comptent dans sa ligne du bilan. Les remarques de la PR 211 sont de même dans sa section, et leur correctif (`bc73357`) est venu par la PR 214. La section de la PR 239 dit que ses suites sont dans la PR 241. | Rien ; réponse dans le fil. |
+
+Aucun défaut manqué vérifié.
+
+## PR 251 : la course de NtReplyPort (`Waiting::Done`)
+
+Commits relus par Vortex : `dc96578` (la PR entière), puis `d1ca21f`, dont la passe redonne la même remarque comme
+encore ouverte, 32 s après la réponse dans son fil, sans en ajouter. Évalué le 2026-12-13. Une remarque ; Codex n'a pas
+relu la PR (limite d'usage de son compte).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/lpc/src/conversation.rs:333` | Si l'attente du client finit autrement (alerte, délai) pendant que le serveur projette la vue hors du verrou, `connect` laisse `Waiting::Done` ; le second verrou d'`answer_connection` ne pose alors pas `Accepted`, mais le serveur relie quand même son port au port client abandonné et rend `Ok` : il devrait revérifier l'état et rendre STATUS_REPLY_MESSAGE_MISMATCH, en défaisant la projection. | Inatteignable | Vrai de la fonction prise seule, mais l'attente ne finit que par son événement : `Waiter::wait` n'est ni alertable ni bornée (`ke_wait_for_single_object(…, false, None)`), un APC noyau la relance (`ke::dispatcher`, `STATUS_KERNEL_APC`), et la fin d'un thread passe par `exit_thread`, qui ne revient pas dans `connect`. L'événement d'un client qui attend sa connexion n'est mis que par le refus d'`answer_connection` (le même appel, qui rend aussitôt) ou par `complete`, qui demande l'entrée de `PENDING_COMPLETIONS` posée après le second verrou ; `answer_request` laisse un état `Connection` sans le réveiller. Le second verrou trouve donc toujours `Connection`. ReactOS épinglé ne revérifie pas non plus : NtAcceptConnectPort pose `LpcReplyMessage` sous `LpcpLock` sans relire l'état du client (`ntoskrnl/lpc/complete.c`). | Un commentaire dit cet invariant au second verrou ; réponse dans le fil. |
 
 Aucun défaut manqué vérifié.
