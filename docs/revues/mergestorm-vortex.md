@@ -54,27 +54,28 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [238](https://github.com/pentest30/mini-nt-os/pull/238) | 4 | 3 | 1 | 0 | 0 | 0 | 2 |
 | [239](https://github.com/pentest30/mini-nt-os/pull/239) | 12 | 8 | 4 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
-| **Total** | **146** | **83** | **20** | **8** | **7** | **28** | **8** |
+| [263](https://github.com/pentest30/mini-nt-os/pull/263) | 3 | 1 | 0 | 2 | 0 | 0 | 0 |
+| **Total** | **149** | **84** | **20** | **10** | **7** | **28** | **8** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242 et 262 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait
-rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 262 (`f013c9e`, le
-2026-12-13 : les privilèges lus dans le jeton qu'emprunte le thread), Vortex n'avait rien à corriger et Codex aucune
-remarque. Sur la PR 242 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite
-d'usage). Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut
-manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console
-prennent des verrous qui masquent les interruptions) et les lectures hors du disque (la vue d'une partition borne ses
-LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein).
+220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 262 et 263 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex
+n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 262
+(`f013c9e`, le 2026-12-13 : les privilèges lus dans le jeton qu'emprunte le thread), Vortex n'avait rien à corriger et
+Codex aucune remarque. Sur la PR 242 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas
+relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas
+trouvé de défaut manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le port
+série et la console prennent des verrous qui masquent les interruptions) et les lectures hors du disque (la vue d'une
+partition borne ses LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein).
 Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
 recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 :
 les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (83 sur 146). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (84 sur 149). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 146. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 149. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -683,5 +684,18 @@ Commits relus par Vortex : `5e8bc38` et `7aa4412` (rien à corriger), puis `e370
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `docs/revues/mergestorm-vortex.md:581` | Chaque PR porte sur sa branche la section de ses évaluations : les passes de `22771f0` et `eaaa3b4` devraient aller dans une section de la PR 241, pas sous la PR 239. | Faux | « Ajouter une évaluation » veut la section de la PR relue, avec les commits que le bot a relus, et ne dit rien de la branche qui l'écrit. Ces deux passes ont relu des commits de la PR 239 : leurs remarques sont les siennes et comptent dans sa ligne du bilan. Les remarques de la PR 211 sont de même dans sa section, et leur correctif (`bc73357`) est venu par la PR 214. La section de la PR 239 dit que ses suites sont dans la PR 241. | Rien ; réponse dans le fil. |
+
+Aucun défaut manqué vérifié.
+
+## PR 263 : les serveurs COM d'un autre processus (RpcSs, OLE Automation)
+
+Commit relu par Vortex : `c3d6719` (la PR entière). Évalué le 2026-12-13. Trois remarques ; Codex n'a pas relu la PR
+(limite d'usage de son compte).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `tests/native/comsrv1.c:231` | Le chemin que QueryPathOfRegTypeLib alloue (un BSTR) n'est jamais rendu par SysFreeString. | Fondé | L'appelant rend le BSTR ; chaque appel en perd un. La fuite est petite, le processus finit juste après. | `0e318e1` : SysFreeString après la copie du nom, `SysFreeString@4` dans `tests/native/oleaut32.def`. |
+| `tests/native/minoinit.c:822` | `n == 0` vaut aussi pour un script vide : `minoinit` journalise un E_OUTOFMEMORY qui n'en est pas un et arrête l'énumération avant les scripts suivants. | Inatteignable | C'est vrai de la fonction : `__wine_register_resources` de libwine, qu'elle suit, passe un script vide comme une chaîne vide et continue. Mais les quatre bibliothèques enregistrées (`riched20.dll`, `stdole2.tlb`, `stdole32.tlb`, `mshtml.tlb` de ReactOS épinglé) ont chacune une ressource WINE_REGISTRY, non vide (2 322, 1 326, 348 et 64 997 octets, `llvm-readobj --coff-resources`). | Corrigé quand même, à peu de frais (`0e318e1`) : un script vide passe comme une chaîne vide, un script illisible rend E_FAIL. |
+| `tests/native/minoinit.c:862` | Le retour d'EnumResourceNamesW est ignoré : une bibliothèque sans script WINE_REGISTRY est journalisée à 0. | Inatteignable | libwine l'ignore aussi (son DllRegisterServer rend alors S_OK). Ici le journal est le seul diagnostic, mais les quatre bibliothèques ont leur script (ligne précédente). | Corrigé quand même (`0e318e1`) : sans script qui ait échoué, l'échec de l'énumération donne l'HRESULT de son erreur (ERROR_RESOURCE_TYPE_NOT_FOUND pour une bibliothèque sans script). |
 
 Aucun défaut manqué vérifié.
