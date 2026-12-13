@@ -58,7 +58,8 @@
     - `hal::tlb` : chaque KPCR tient le répertoire chargé (`load_directory`, enregistré avant CR3) ;
       `invalidate(directory, scope)` invalide localement puis vise les processeurs du même répertoire (moitié
       basse) ou tous (moitié haute), un shootdown à la fois, réponses attendues deux secondes au plus (au-delà,
-      STOP). Une entrée qui devient présente n'invalide rien.
+      STOP). Une feuille qui devient présente sous des entrées inchangées n'invalide rien (une entrée au-dessus
+      des feuilles qui gagne des droits, ou une grande page découpée, si).
     - Mm : `MmPageTables::invalidate`, `invalidate_all` ; `unmap_page`, `update_flags` et l'élargissement d'une
       table intermédiaire passent par lui ; `AddressSpace::destroy` vérifie qu'aucun processeur n'est dans
       l'espace. Ke charge CR3 par `hal::tlb::load_directory`.

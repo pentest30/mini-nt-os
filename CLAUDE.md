@@ -769,7 +769,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   par qui attend un verrou interruptions masquées, `hal::ipi::poll`) et le TLB shootdown (`hal::tlb::invalidate` :
   une entrée présente qui change quitte le TLB des processeurs de son répertoire, tous pour la moitié haute, avant que
   la page soit rendue ; chaque KPCR tient son répertoire, `hal::tlb::load_directory` ; `MmPageTables::invalidate`) ;
-  une entrée qui devient présente n'invalide plus rien. Scénario `tlb-shootdown` (`smp = 3` : un AP lit une page,
+  une feuille qui devient présente sous des entrées inchangées n'invalide plus rien (une entrée au-dessus des
+  feuilles qui gagne des droits, ou une grande page découpée, si). Scénario `tlb-shootdown` (`smp = 3` : un AP lit une page,
   le BSP en projette une autre à sa place, l'AP lit la nouvelle, dans les deux moitiés).
   Ke ordonnance ensuite sur tous (`ke::sched::run_processor` : un thread idle par AP) : files prêtes communes sous
   le verrou dispatcher, un thread courant par processeur ; un thread prêt désigne un processeur inactif de son
