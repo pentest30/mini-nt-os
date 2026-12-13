@@ -1,5 +1,52 @@
 # Notes de passation
 
+- **Ke ordonnance sur tous les processeurs** (`claude/m8-smp-ke`, M8, Ke, HAL, Mm ; ADR-029 proposée ; au-dessus de
+  la PR 250, IPI et TLB shootdown ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-5--ke-sur-n-processeurs)).
+  - **Avant.** Les AP démarrés restaient inactifs : seul le processeur de démarrage exécutait des threads.
+  - **Ce qui change.**
+    - `ke::sched` : files prêtes communes sous le verrou dispatcher, un thread courant et un thread idle par
+      processeur (`Scheduler::current`, `idle`, `idle_set`) ; `Scheduler::target` désigne le processeur d'un thread
+      prêt (inactif de son affinité, sinon le thread courant le moins prioritaire sous lui), qui reçoit une IPI de
+      réordonnancement (`pokes`, `send_pokes`, `hal::ipi::request_dispatch_on`). Affinités (`Thread::affinity`,
+      `set_current_affinity`, `scheduling_processors`) ; un thread courant que son affinité exclut part à l'examen
+      suivant. `run_processor` : un AP prend un thread idle et entre dans l'ordonnancement.
+    - Le thread courant, le TEB et le numéro du processeur dans le KPCR, lus en une instruction
+      (`hal::pcr::current_thread`, `current_teb`, `current_number`) ; un KPRCB par processeur (`ke::prcb::of`) ;
+      l'état de la faute de page en cours dans le KPCR (`in_page_fault`).
+    - SwapBusy (`KContext::swap_busy`, remis à 0 par `context_switch_raw` une fois la pile quittée) : attendu avant
+      de restaurer l'état FPU d'un thread repris, par `delete_thread` et par le reaper de Ps
+      (`wait_until_switched_out`) avant de rendre sa pile.
+    - L'horloge d'un AP impute ses ticks (`hal::timer::processor_ticks`, `set_processor_clock_hook`) ; DPC dans la
+      file du processeur qui les insère (`KDpc::queue`) ; APC noyau d'un thread qui s'exécute ailleurs par une IPI
+      (`Platform::request_remote_apc_interrupt`) ; STOP et extinction arrêtent les autres processeurs
+      (`hal::ipi::freeze_others`, un seul écran).
+    - Restent sur le processeur de démarrage : les threads noyau, l'ancien chargeur, les threads GUI (convertis :
+      `win32k::convert_current_thread`) et le rappel de fin d'un processus GUI (`ps::exit`) — `win32k` n'a pas de
+      verrou global de USER.
+    - Mm : `fault::Resolution::Retry` (une faute sur une page résolue entre-temps reprend, l'entrée du TLB local
+      invalidée, `hal::tlb::flush_local_page`) ; les tables de la moitié haute sous `paging::KERNEL_TABLES` ; le
+      verrou du pool sert les IPI. Ke : barrière complète à l'insertion d'un timer.
+    - `ntoskrnl::smp::check_scheduling` (un thread noyau par AP, que son affinité y mène, tous à la fois) dans
+      `smp-boot` ; scénario `smp-threads` (`tests/native/smpthr1.c`, `smp = 4` : une boucle sur un thread, puis sur
+      quatre lâchés ensemble ; l'accélération doit atteindre 1,5). Huit tests hôte de l'ordonnanceur à plusieurs
+      processeurs.
+  - **Vérifié** (2026-12-12, TCG, sur secteur, l'hôte chargé par d'autres sessions).
+    - `smoke` (un processeur), `smp-boot`, `tlb-shootdown` et `smp-threads` passent sur AMD et Intel.
+      `smp-threads` : accélération de 2,64 à 3,15 avec quatre threads.
+    - Mutations : les threads des processus tous sur le processeur de démarrage, `smp-threads` échoue (0,58 à
+      1,04) ; les AP qui n'entrent pas dans l'ordonnancement, `smp-boot` échoue (« processors 0b1 schedule »).
+    - `cargo xtask lint` ; `cargo test --release --workspace` (1 418 tests).
+    - La suite des scénarios à quatre processeurs (`--smp 4`), arrêtée après 39 runs (l'hôte chargé par une
+      installation sous WHPX d'une autre session) : 37 passent. `app-gimp` (AMD : `gimp-2.6.exe` meurt d'une
+      violation d'accès dans le `strchr` de `msvcrt`, appelé par GLib, juste après sa fenêtre principale, à
+      622 s) et `app-notepadpp` (AMD : le remplacement n'est pas fait) échouent. À un processeur, sur le même
+      code et l'hôte aussi chargé, `app-gimp` échoue aussi (pas de boîte à outils en 944 s, sans exception),
+      et `app-devcpp` (encore vivant 15 s après WM_CLOSE).
+  - **Pas encore** : le nombre de processeurs et les affinités annoncés aux programmes (SystemBasicInformation,
+    PEB, `CentralProcessor\N`, Get/SetProcessAffinityMask) : llvmpipe n'a ses threads qu'avec eux. Puis les
+    mesures de `quake-timedemo` et `d3d9-fps` à 4 processeurs avec WHPX. Un verrou global de USER libérerait les
+    threads GUI du processeur de démarrage (une tâche à part).
+
 - **IPI et TLB shootdown** (`claude/m8-smp-tlb`, M8, HAL, Mm ; ADR-029 proposée ; au-dessus de la PR 248, les AP
   démarrés ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-4--ipi-et-tlb-shootdown)).
   - **Avant.** Un processeur qui changeait une entrée présente des tables de pages n'invalidait que son propre
