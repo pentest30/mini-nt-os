@@ -105,6 +105,8 @@ jobs:
             args: --scenario critical-process
           - name: a critical thread ends, CRITICAL_OBJECT_TERMINATION (M5)
             args: --scenario critical-thread
+          - name: four processors start, smp = 4 (M8, ADR-029)
+            args: --scenario smp-boot
           - name: ReactOS userland, NTDLL.DLL installed as the system DLL (M3)
             args: --scenario userland
             userland: true
