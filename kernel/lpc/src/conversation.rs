@@ -325,6 +325,10 @@ fn answer_connection(
     server_port.connect_to(&client_port);
     client_port.connect_to(&server_port);
     {
+        // Still `Connection`: the client wakes only on a refusal (above) or
+        // through `complete`, which needs the entry inserted below; its wait
+        // has neither alert nor timeout, and a thread terminated in it never
+        // returns to `connect`.
         let mut state = waiter.state.lock();
         if let Waiting::Connection { view, answer, .. } = &mut *state {
             if let Some(view) = view {

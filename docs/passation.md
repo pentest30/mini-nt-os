@@ -38,6 +38,10 @@
       permuté. Des deux côtés, le total bouge de 192 octets d'une lecture à l'autre. Pas une fuite de la branche.
     - Après la fusion de `main` (l'horloge à 1 ms, `--smp`) : `cargo xtask lint`, les tests hôte, et `smoke`,
       `session-shutdown`, `console` (AMD et Intel) et `logon` passent.
+  - **Revue de Vortex** (`dc96578`) : une remarque, inatteignable. Le client qui attend sa connexion ne se réveille
+    que par un refus ou par `complete` : le second verrou d'`answer_connection` trouve toujours `Connection`. Un
+    commentaire le dit ; l'évaluation est dans
+    [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-251--la-course-de-ntreplyport-waitingdone).
   - **Pas encore** : la croissance de 269 536 octets au tour 3 de `session-work`, vue une fois sur un hôte chargé, et
     pas cherchée plus avant. À diagnostiquer si elle revient.
 
