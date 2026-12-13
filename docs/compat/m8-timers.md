@@ -237,12 +237,99 @@ lui GetTickCount et le temps système (ADR-026).
   s'épuise ne change pas les rythmes, alors que l'ancienne fenêtre les sortait 10 % trop hauts. De même pour la
   lecture la plus étroite et les médianes, qui écartent une fenêtre fausse.
 
-Sous la même charge, deux autres auto-tests de `smoke` échouent parfois, avant comme après :
-- `tpr_self_test` (« no clock interrupt at DISPATCH_LEVEL », sur `main`) ;
-- `quantum_self_test` (« 2 switches in 200 ms »).
-Tous deux comptent du temps d'horloge pendant que l'hôte arrête le processeur : un arrêt de plus d'un quantum
-tient alors en une seule interruption. Un run a aussi dépassé les 120 s du scénario (sur `main`, un run sous la même
-charge passait en 114 s). Ce ne sont pas des erreurs de la calibration ; le diagnostic est à faire (passation).
+Sous la même charge, deux autres auto-tests de `smoke` échouaient parfois, avant comme après :
+`tpr_self_test` (« no clock interrupt at DISPATCH_LEVEL », sur `main`) et `quantum_self_test` (« 2 switches in
+200 ms »). Un run a aussi dépassé les 120 s du scénario (sur `main`). Ce ne sont pas des erreurs de la calibration :
+voir la section suivante.
+
+## Les auto-tests de l'horloge sous un hôte chargé (2026-12-13)
+
+**Mesuré.** `smoke` sous TCG, sur AMD, pendant que 16 processus Python calculent sur les 12 cœurs de l'hôte. Une
+trace temporaire (jamais commitée) :
+- compte les interruptions d'horloge, celles qui finissent un tick de 10 ms, et le plus grand pas du temps
+  d'interruption en une seule ;
+- lit le bit du vecteur de l'horloge dans l'IRR de l'APIC ;
+- date au TSC les 30 périodes de `tpr_self_test`.
+
+Douze runs. Dans les six derniers, les assertions de `tpr_self_test` et la borne basse de `quantum_self_test` ne
+font que journaliser.
+- Sept runs ont échoué à `tpr_self_test`, ou l'auraient fait. Pendant les 30 périodes à HIGH_LEVEL, le TSC a compté
+  de 29,6 à 38 ms, mais l'interruption n'était pas en attente quand l'IRQL est retombé : « pending clock interrupt
+  not delivered on IRQL drop ».
+- Dans deux de ces runs, aucune interruption n'est venue non plus pendant les 30 périodes à DISPATCH_LEVEL (29,8
+  et 30,4 ms de TSC) : c'est l'échec vu sur `main`. Elle est venue 27 et 70 ms plus tard.
+- Dans quatre runs, `quantum_self_test` a vu de 2 à 83 interruptions en plus de 200 ms, au lieu de 200 environ, et
+  des pas de 76 à 113 ms : une interruption finissait alors jusqu'à 11 ticks. L'un a fait « 2 switches in 209 ms »
+  sur 2 interruptions : l'échec vu. Les cinq autres runs : 10 commutations, de 18 à 20 interruptions qui finissent un
+  tick, des pas de 2,6 à 17 ms.
+
+**La cause.** Sous TCG, le compte du timer de l'APIC suit l'horloge de l'hôte : le processeur le voit se recharger
+chaque milliseconde. Mais QEMU lève l'interruption quand ses minuteries tournent, dans un autre thread que celui du
+processeur. Un hôte chargé laisse ce thread attendre :
+- le TSC compte, donc le processeur virtuel tourne ;
+- l'interruption n'est levée que toutes les 30 à 110 ms.
+
+Le processeur virtuel peut aussi attendre, lui. Le même jour, la session du son a mesuré sous `dsound` (TCG,
+l'hôte chargé par un autre QEMU) des absences de 232 à 300 ms entre deux interruptions. Un thread
+`THREAD_PRIORITY_TIME_CRITICAL` en `Sleep(1)` était en retard d'autant, aux mêmes ticks. Pendant ce temps, le DMA
+de l'HDA, que mènent les minuteries de QEMU, continuait de lire. Dans les deux cas, une seule interruption finit
+d'un coup tous les ticks de l'absence. Les auto-tests décrits plus bas tiennent dans les deux cas : un
+processeur arrêté ne voit passer aucune période de l'APIC, et l'interruption qui suit l'absence ne compte
+qu'une fois.
+
+Les deux auto-tests prenaient ce retard pour une erreur du noyau :
+- `tpr_self_test` attendait 30 périodes du compte et regardait si l'interruption était venue. Un TPR qui masque
+  l'horloge à DISPATCH_LEVEL lui ressemble.
+- `quantum_self_test` comptait les commutations sur 200 ms d'horloge. Le quantum est de deux ticks de 10 ms tirés
+  du temps d'interruption (ADR-028). Une interruption levée 100 ms après la précédente finit dix ticks, que Ke
+  impute au thread courant : une fin de quantum, une commutation, là où le temps en permettait cinq.
+
+Ke fait ce que décide l'ADR-028, et ne change pas. Imputer moins à une interruption tardive (un tick au plus, comme
+XP impute un décrément par interruption) ne donnerait pas plus de commutations : une interruption en donne une au
+plus.
+
+**Maintenant.** Les auto-tests jugent sur ce que l'APIC et les interruptions ont fait, pas sur le temps seul.
+- `hal::timer::clock_interrupt_pending` lit le bit de l'horloge dans l'IRR. `hal::timer::watch_clock_interrupt`
+  surveille l'interruption jusqu'à ce que le processeur la prenne (`Taken`), ou qu'elle soit restée en attente
+  sur le nombre de périodes demandé (`Masked`). Seules comptent les périodes où l'APIC la tient. Sans elle pendant
+  5 000 périodes, la surveillance abandonne (`NotRaised`).
+- `tpr_self_test` : à DISPATCH_LEVEL, l'interruption est prise ; à HIGH_LEVEL, elle reste en attente 30 périodes,
+  puis elle est prise quand l'IRQL retombe. `clock_self_test` attend de même qu'elle soit en attente avant de
+  baisser l'IRQL.
+- `hal::timer::tick_interrupts` compte les interruptions qui ont fini au moins un tick, celles après lesquelles Ke
+  impute le quantum. `ke::sched::spinning_quantum_ends(charged, ticks)` donne les fins de quantum de deux threads
+  de même priorité qui calculent : au moins une toutes les deux de ces interruptions (chacune impute au moins un
+  des deux ticks), au plus une tous les deux ticks, plus une.
+- `quantum_self_test` calcule jusqu'à 20 de ces interruptions, pendant 200 ms au moins et 2 s au plus. Il juge les
+  commutations sur elles : la borne basse moins 2 (des interruptions imputées à un autre thread), la haute plus 20
+  (dix réveils d'autres threads).
+- Tests hôte :
+  - `a_clock_interrupt_raised_late_is_still_watched` (`hal::timer`) : une interruption levée 38 périodes en retard
+    est prise, ou en attente 30 périodes si elle est masquée. La mutation qui compte toutes les périodes, comme
+    avant, le fait échouer.
+  - `the_quantum_ends_follow_the_interrupts_that_charged_it` (`ke::sched`) rejoue « 2 switches in 200 ms » : 20
+    ticks en quatre interruptions (1, 9, 1, 9). L'ancien jugement (4 à 40) le rejette, la borne l'accepte. Le
+    quantum imputé à chaque interruption d'une milliseconde (100 commutations) reste rejeté.
+  - `the_quantum_end_bounds_hold_for_any_charges` : les bornes tiennent pour toutes les suites de 6 interruptions
+    qui finissent de 1 à 4 ticks, quel que soit le quantum entamé.
+
+**Vérifié** (`cargo xtask test --boot --scenario smoke`, sous TCG) :
+- Au repos, AMD réussit deux runs sur deux et Intel un sur deux. L'autre run Intel s'est arrêté sur un STOP
+  0x1E de Lpc, sans rapport : « replied once », la course de NtReplyPort que corrige la PR 251.
+  `quantum_self_test` y voit 10 commutations sur 20 interruptions imputées, en 200 à 202 ms. La CI fait tourner
+  `smoke` sur les deux CPU.
+- Sous 16 processus de calcul, AMD réussit six runs sur six et Intel cinq sur six. Refait seul sous la même
+  charge, sur le code final, le run Intel réussit en 44,5 s. Aucun auto-test de l'horloge n'a échoué.
+  `quantum_self_test` voit de 10 à 16 commutations sur 14 à 22 interruptions imputées, en 202 ms à 2,6 s.
+- Le run le plus affamé a vu 14 interruptions en 2 647 ms, soit une toutes les 190 ms en moyenne, et une
+  commutation par interruption. Sur 200 ms, l'ancien test n'en aurait compté qu'une ou deux.
+- Le run Intel qui échoue dépasse en phase 1 les 120 s de `smoke`. QEMU n'a eu que 24 % d'un cœur (28 s de
+  processeur en 117 s), alors qu'un run lui en demande de 40 à 50 s. Ses auto-tests de l'horloge passent.
+- La durée des runs chargés suit la part d'un cœur que l'hôte laisse à QEMU, de 57 à 111 %, pas une attente du
+  noyau. Le run AMD de 113 s n'en a eu que 57 %.
+
+Le temps limite reste de 120 s. Quand l'hôte affame QEMU, ce temps ne dit rien du noyau. L'allonger cacherait
+un noyau lent sur tous les autres hôtes.
 
 ## Écarts avec XP
 
