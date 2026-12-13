@@ -59,9 +59,9 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [245](https://github.com/pentest30/mini-nt-os/pull/245) | 3 | 1 | 2 | 0 | 0 | 0 | 2 |
 | [248](https://github.com/pentest30/mini-nt-os/pull/248) | 3 | 2 | 1 | 0 | 0 | 0 | 1 |
 | [249](https://github.com/pentest30/mini-nt-os/pull/249) | 8 | 1 | 3 | 2 | 2 | 0 | 0 |
-| [250](https://github.com/pentest30/mini-nt-os/pull/250) | 6 | 4 | 0 | 2 | 0 | 0 | 0 |
+| [250](https://github.com/pentest30/mini-nt-os/pull/250) | 12 | 9 | 0 | 3 | 0 | 0 | 0 |
 | [251](https://github.com/pentest30/mini-nt-os/pull/251) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| **Total** | **173** | **94** | **29** | **13** | **9** | **28** | **11** |
+| **Total** | **179** | **99** | **29** | **14** | **9** | **28** | **11** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
 220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248, 249, 250 et 251 ; sur les PR 173, 175, 178,
@@ -77,10 +77,10 @@ laissé deux ; puis le 2026-12-13 : la fusion de la PR 251 en avait laissé deux
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (94 sur 173). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (99 sur 179). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 173. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 179. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -810,6 +810,21 @@ Puis `f1169e4`, relu par Vortex le 2026-12-13 : deux remarques, évaluées le m�
 |---|---|---|---|---|
 | `kernel/ntoskrnl/src/smp.rs:178` | À l'expiration, `run_on` remet la routine à 0, ce qui n'arrête pas une routine que l'AP a déjà prise : finie plus tard, elle met `done` et son résultat, et la demande suivante à ce processeur, qui efface `done` avant de publier la sienne, peut rendre ce résultat tardif. | Fondé | `do_work` prend la routine par un `swap`, puis écrit le résultat et `done` ; `run_on` efface `done` avant de publier. Après l'expiration de la moitié basse, la moitié haute pouvait lire la réponse de la première : une seconde ligne fausse, après un échec déjà dit. L'exemple de Vortex (la moitié haute qui expire sur sa première lecture) rend `None` de toute façon. | `48477c9`, le champ `abandoned` : une routine prise et pas finie à temps garde la place jusqu'à sa réponse, une qui n'a pas été prise est retirée (`compare_exchange`). `check_abandoned_work` (une routine de 200 ms abandonnée après 20, puis une autre demande) le vérifie à chaque démarrage à plusieurs processeurs ; `tlb-shootdown` l'attend, et échoue sans le champ (la demande suivante rend la réponse tardive). |
 | `kernel/ntoskrnl/src/smp.rs:300` | `mm::kstack::allocate()?` rend `None` sans délai expiré : `check_shootdown` dit « TLB shootdown failed, kernel half: read None » et ne rend pas les deux pages du test. | Fondé | `check_shootdown` ne rend les pages que si les deux moitiés ont répondu, et ne distinguait pas une allocation ratée d'un AP muet. `AddressSpace::new()?` dans la moitié basse avait le même défaut, et la première page restait prise quand la seconde manquait. | `48477c9` : les deux pages, l'espace et la pile alloués d'abord, rendus si l'un manque (« not checked »). Pas de test : il faudrait manquer de mémoire au bout de la phase 1. |
+
+Puis `791d90f` et `d92e9df`, deux fusions faites sur GitHub, relues par Vortex le 2026-12-13 : six remarques, évaluées
+le même jour. La PR 250 a ensuite été fusionnée dans `claude/m8-smp-boot`, après la PR 248 : la PR 265 porte son contenu
+dans `main`.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/revues/mergestorm-vortex.md:735` | Le titre de la PR 250 est au-dessus du paragraphe « Puis `f818b6f` » de la PR 248, la table n'a pas de ligne pour la PR 250, et son total ne suit pas le texte. | Fondé | La fusion de `791d90f` a mis la section de la PR 250 entre le tableau de la PR 248 et sa seconde passe, et gardé le bilan de `claude/m8-smp-boot`. | `af2a09e` : le journal recomposé, chaque section à sa place, une table et son total recompté. |
+| `kernel/hal/src/timer.rs:517` | Sans TSC calibré, `deadline_ms` rend `None`, et `hal::tlb::invalidate` attend sans fin un processeur qui ne répond pas au lieu du STOP au bout de 2 s. | Inatteignable | `deadline_ms` ne rend `None` que si `TSC_FREQUENCY` vaut 0, ou sur l'hôte. `hal::timer::init`, dans `hal::init` au début de `kernel_main`, y écrit toujours la durée en ticks du TSC de la mesure de 10 ms, non nulle (ou la fréquence de CPUID 0x15). Les AP ne démarrent qu'à la fin de la phase 1, et sans eux `invalidate` n'attend personne ; l'hôte n'a pas d'autre processeur. | Aucune. |
+| `kernel/ntoskrnl/src/smp.rs:227` | Si la seconde page manque, la première n'est pas rendue. | Fondé | `let (Some(first), Some(second)) = … else { return }` gardait la page prise. | Déjà corrigé par `48477c9`, pas encore poussé quand Vortex a relu : `check_shootdown` rend tout ce qu'il a pris. |
+| `docs/revues/mergestorm-vortex.md:61` | La phrase de la liste des PR évaluées est en double, et la première copie s'arrête au milieu. | Fondé | La fusion de `d92e9df` a gardé les deux copies du paragraphe du bilan, celle de la PR 250 et celle de `main`. | `af2a09e` : un paragraphe. |
+| `docs/revues/mergestorm-vortex.md:75` | Deux puces « Ce qui a servi » aux comptes contraires (88 sur 155, 83 sur 147), et le total de la table dit 147. | Fondé | La même fusion. | `af2a09e` : une puce, ses comptes ceux de la table. |
+| `docs/revues/mergestorm-vortex.md:78` | La puce « Les remarques sans suite » s'arrête au milieu d'une phrase, suivie de son ancienne copie. | Fondé | La même fusion. | `af2a09e` : la puce entière, une fois. |
+
+Aucun défaut manqué vérifié dans ces fusions, en dehors de ceux-là.
 
 ## PR 251 : la course de NtReplyPort (`Waiting::Done`)
 
