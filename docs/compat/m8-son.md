@@ -146,8 +146,41 @@ Deux pilotes de `winmm` des binaires épinglés parlent l'interface des pilotes 
   l'APC de fin dans le processus du demandeur).
 - `svchost.exe` tourne sur le disque des scénarios `app-*` (tout l'arbre de ReactOS). Le journal série d'`app-7zip`
   montre que `services.exe` ne parle pas au groupe `DcomLaunch` (« TransactNamedPipe(DcomLaunch, 80) failed
-  (Error 1) »). Que le service PlugPlay réponde n'est pas vérifié.
+  (Error 1) »). Que le service PlugPlay réponde n'est pas vérifié. *Fait depuis : la section suivante.*
 - Le PCI se lit (`hal::pci` : configuration, barres). Il n'y a pas de pilote de son.
+
+## Le service PlugPlay sous Mino (le premier pas)
+
+`services.exe` démarre un service par TransactNamedPipe sur le tube du processus du service
+(`ScmSendControlPacket`) : NtFsControlFile(FSCTL_PIPE_TRANSCEIVE), que NPFS n'avait pas. Aucun service ne démarrait
+donc, sur aucun disque. C'est fait (`io::npfs::PipeFile::transceive`, d'après NpTransceive) :
+- le tube doit être connecté, en duplex intégral, l'extrémité lue en mode message, sinon
+  `STATUS_INVALID_PIPE_STATE` ; un fichier de NPFS qui n'est pas une extrémité de tube rend
+  `STATUS_PIPE_DISCONNECTED` ;
+- des données déjà en attente de lecture rendent `STATUS_PIPE_BUSY` ;
+- le message s'écrit en entier, sans attendre le quota : ce qui le dépasse reste en file, sans retenir l'appelant ;
+- puis la lecture de la réponse attend, comme une lecture de tube (`STATUS_PENDING` sur un fichier asynchrone).
+
+Le service PlugPlay (`umpnpmgr.dll`) est à la demande dans les ruches. L'installation de ReactOS le passe en
+démarrage automatique et le démarre (CommonInstall de `syssetup`, EnableUserModePnpManager) : `minoinit` le fait au
+premier démarrage, avant les comptes. `svchost.exe`, `dcomlaunch.dll` et `umpnpmgr.dll` vont sur le disque des
+scénarios `session` (`userland::files_with`).
+
+À son démarrage, `umpnpmgr` installe chaque instance d'`Enum` qui n'a ni `Class` ni `CONFIGFLAG_FAILEDINSTALL` : il
+lance `rundll32 newdev.dll,ClientSideInstall`, puis attend qu'il se connecte à son tube. La racine des périphériques
+(`HTREE\ROOT\0`, sans classe dans `hivesys.inf`) n'a pas de pilote : `newdev.dll` absent, `rundll32` restait sur sa
+boîte « LoadLibrary failed to load 'newdev.dll' » à chaque démarrage, et le thread d'installation avec lui.
+`setupapi` met ce drapeau à un périphérique dont il installe le pilote nul (SetupDiInstallDevice,
+`DI_FLAGSEX_SETFAILEDINSTALL`) ; `minoinit` n'installe pas de pilotes, et `tools/mkhive/mino.inf` le met à la
+racine. Un périphérique que le noyau déclarera (le son) aura sa `Class`.
+
+Le scénario `session-services` (`tests/native/pnp1.c` comme shell d'Administrator) vérifie que DcomLaunch et
+PlugPlay tournent, que CM_Locate_DevNodeW trouve la racine par RPC (`\pipe\plugplay`) et que CM_Get_Device_IDW
+rend `HTREE\ROOT\0` ; il interdit l'installation au démarrage d'`umpnpmgr` et la boîte de `rundll32`.
+
+NtGetPlugPlayEvent n'a pas de handler : le thread d'événements de `umpnpmgr` s'arrête à son premier appel
+(« NtGetPlugPlayEvent() failed »), sans autre effet. Les périphériques qui arrivent après le démarrage attendront
+ces événements.
 
 ## QEMU
 

@@ -104,6 +104,13 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         "winlogon.exe",
         "services.exe",
         "lsass.exe",
+        // The services of `svchost -k DcomLaunch` (SOFTWARE's SvcHost key),
+        // loaded by name: DcomLaunch, started at boot, and PlugPlay (the
+        // user-mode PnP manager, which minoinit starts as syssetup does),
+        // which setupapi calls by RPC (ADR-030).
+        "svchost.exe",
+        "dcomlaunch.dll",
+        "umpnpmgr.dll",
         // Loaded by name, out of the import closure: lsasrv's authentication
         // package (Lsa\Authentication Packages), winlogon's GINA.
         "msv1_0.dll",
