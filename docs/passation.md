@@ -10,12 +10,13 @@
   - **Ce qui change.** `compat/m8-direct3d.md` et l'entrée de la PR 245, plus bas.
     - 13 300 fautes par seconde en moyenne sur les douze relevés de la démo, de 9 300 à 15 200 selon le relevé.
     - La part des sommets est supposée, pas mesurée ; la moitié des fautes écrit dans la scène.
-    - Chaque run de l'essai de la TLB a son intervalle (de 0,76 à 1,28, et de 0,80 à 1,20) : l'essai exclut
-      qu'une image raccourcisse de plus d'un quart environ (0,76 au mieux), pas moins. La plage recommitée fait
-      86 Kio, pas 88.
+    - Chaque run de l'essai de la TLB a son intervalle (de 0,76 à 1,28, et de 0,80 à 1,20) : le premier exclut
+      qu'une image raccourcisse de plus d'un quart environ, le second de plus d'un cinquième, pas moins. La plage
+      recommitée fait 86 Kio, pas 88.
     - Les remarques évaluées dans `revues/mergestorm-vortex.md`, puis les cinq de Vortex sur la PR 249 elle-même :
       la durée de chaque relevé dite, le gain de l'essai compté en temps d'une image ; les deux remarques sur
-      la sonde sont inatteignables (une fenêtre illisible donne FAIL, jamais un PASS à tort).
+      la sonde sont inatteignables (un échec isolé de `GetDC` n'a pas de cause sur la fenêtre d'un moteur vivant,
+      et une fenêtre toute illisible donne FAIL). Puis les deux de sa passe suivante : les bornes des deux runs.
   - **Vérifié** : les chiffres recalculés à partir des journaux série des runs du diagnostic (des fichiers de la
     session, jamais commités) ; `cargo xtask lint`.
 
@@ -79,8 +80,8 @@
       11 µs, un décommit 21 µs ; environ 7,5 % du temps, à l'anisotropie 2.
     - `try_map_page` vide toute la TLB à chaque projection. Sans ce vidage pour une page non présente (un essai
       temporaire), l'essai ne voit pas d'effet : 0,98 dans chacun de deux runs où les deux noyaux alternent toutes les
-      10 s d'un même démarrage (de 0,76 à 1,28 à 95 % sur 323 images, de 0,80 à 1,20 sur 79). Il exclut qu'une
-      image raccourcisse de plus d'un quart environ (0,76 au mieux), pas moins.
+      10 s d'un même démarrage (de 0,76 à 1,28 à 95 % sur 323 images, de 0,80 à 1,20 sur 79). Le premier exclut
+      qu'une image raccourcisse de plus d'un quart environ, le second de plus d'un cinquième, pas moins.
     - Avec l'horloge d'une milliseconde (la PR 239), Quake fait de 0,5 à 2,4 images par seconde selon la charge de
       l'hôte (six runs) : la mesure d'une image par seconde tient.
   - **Vérifié** : des docs seules ; `cargo xtask lint` et `cargo test --release --workspace` sur la fusion de `main`

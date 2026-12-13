@@ -713,8 +713,9 @@ présente n'a pas à être invalidée sur x86. Sans ce vidage pour une page qui 
 alternent toutes les 10 s d'un même démarrage, une image prend 0,98 fois son temps d'avant dans l'un comme dans
 l'autre : sur 323 images, de 0,76 à 1,28 à 95 % ; sur 79, de 0,80 à 1,20 (un bootstrap sur les tranches de 10 s, la
 scène changeant d'une tranche à l'autre). Un premier essai, un run de chaque noyau à la suite, donnait 1,41 et 2,38
-images par seconde : le bruit de l'hôte, que l'alternance écarte. L'essai exclut qu'ôter le vidage raccourcisse une
-image de plus d'un quart environ (0,76 fois son temps au mieux) ; un gain moindre lui échappe.
+images par seconde : le bruit de l'hôte, que l'alternance écarte. Le premier run exclut qu'ôter le vidage raccourcisse
+une image de plus d'un quart environ (0,76 fois son temps), le second de plus d'un cinquième (0,80) ; un gain moindre
+leur échappe.
 
 **Les pistes**, au mainteneur, aucune faite :
 
