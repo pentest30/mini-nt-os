@@ -22,6 +22,10 @@
     jamais avant. Le balance set manager ne change pas.
   - **Vérifié** : tests de `ke` et `hal` (`cargo test --release`), `cargo check` du noyau avec
     `test-ke-starvation`.
+  - **Reproduit** (2026-12-13, en CI, sur une branche jetable supprimée depuis) : la sonde attendait un passage du
+    balance set manager et prenait `START` juste après, dans le même tick (de 0,4 à 6,8 ms dans le tick). Sur les
+    six démarrages, trois sur AMD et trois sur Intel, le thread affamé a tourné au bout de 3 998 à 3 999 ms, après
+    400 frontières : l'ancienne borne échouait à chaque fois, la nouvelle passait.
 - **La revue de la PR 245 : ce que montrent les relevés des fautes à zéro** (`claude/m8-quake-review-240`, M8, des
   docs seules ;
   [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-245--les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).
