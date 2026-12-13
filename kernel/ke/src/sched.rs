@@ -345,6 +345,9 @@ pub struct Thread {
     affinity: u32,
     /// Le processeur où il s'exécute, ou s'est exécuté en dernier.
     processor: u32,
+    /// Il reste sur le processeur de démarrage, quelle que soit l'affinité
+    /// qu'on lui donne ([`set_thread_affinity`]) : un thread GUI.
+    pinned: bool,
 }
 
 impl Thread {
@@ -383,6 +386,7 @@ impl Thread {
             ptr::addr_of_mut!((*t).ready_link).write(ReadyLink::new());
             ptr::addr_of_mut!((*t).affinity).write(ALL_PROCESSORS);
             ptr::addr_of_mut!((*t).processor).write(0);
+            ptr::addr_of_mut!((*t).pinned).write(false);
         }
         t
     }
@@ -719,6 +723,23 @@ impl Scheduler {
                 _ => {}
             }
         }
+    }
+
+    /// [`set_affinity`](Self::set_affinity), sauf pour un thread qui reste
+    /// sur le processeur de démarrage ([`pin_current_thread`]) : rend s'il
+    /// a changé.
+    ///
+    /// # Safety
+    /// Comme [`set_affinity`](Self::set_affinity).
+    pub unsafe fn set_affinity_unless_pinned(&mut self, thread: *mut Thread, affinity: u32) -> bool {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            if (*thread).pinned {
+                return false;
+            }
+            self.set_affinity(thread, affinity);
+        }
+        true
     }
 
     /// Retire de sa file un thread prêt.
@@ -1895,6 +1916,53 @@ pub fn set_current_affinity(affinity: u32) -> u32 {
     }
 }
 
+/// Le thread courant reste désormais sur le processeur de démarrage, quelle
+/// que soit l'affinité qu'on lui donne ensuite ([`set_thread_affinity`]) :
+/// un thread GUI, `win32k` ayant été écrit pour un seul processeur (pas de
+/// verrou global de USER, ADR-029). Il y va avant le retour.
+///
+/// # IRQL
+/// < DISPATCH_LEVEL, interruptions actives.
+pub fn pin_current_thread() {
+    // SAFETY: lock held from acquire to release; the current thread is valid.
+    unsafe {
+        let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
+        (*current_thread()).pinned = true;
+        DISPATCHER_LOCK.release::<KePlatform>(old_irql);
+    }
+    let _ = set_current_affinity(BOOT_PROCESSOR);
+}
+
+/// KeSetAffinityThread : l'affinité du thread `tid` devient `affinity`, sauf
+/// s'il reste sur le processeur de démarrage ([`pin_current_thread`]). Le
+/// thread courant quitte avant le retour un processeur qu'elle exclut, un
+/// autre thread à son prochain examen ([`Scheduler::set_affinity`]). Rend
+/// `false`, sans rien changer, si le thread n'existe pas ou si aucun
+/// processeur de `affinity` n'ordonnance.
+///
+/// # IRQL
+/// < DISPATCH_LEVEL, interruptions actives.
+pub fn set_thread_affinity(tid: usize, affinity: u32) -> bool {
+    // SAFETY: lock held from acquire to release; a registered thread is valid.
+    let (found, current) = unsafe {
+        let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
+        let t = (*threads()).get(tid);
+        let found = !t.is_null()
+            && (0..MAX_PROCESSORS).any(|cpu| affinity & (1 << cpu) != 0 && !(*sched()).current[cpu].is_null());
+        let current = found && t == current_thread();
+        if found && !current && (*sched()).set_affinity_unless_pinned(t, affinity) {
+            send_pokes();
+        }
+        DISPATCHER_LOCK.release::<KePlatform>(old_irql);
+        (found, current)
+    };
+    // SAFETY: only the current thread changes its own `pinned`.
+    if current && !unsafe { (*current_thread()).pinned } {
+        let _ = set_current_affinity(affinity);
+    }
+    found
+}
+
 /// Priorité courante du thread appelant, boost compris.
 ///
 /// # IRQL
@@ -2754,6 +2822,28 @@ mod tests {
         assert_eq!(s.dispatch(1, 0), Some(s.idle[1]), "it leaves, nothing else for processor 1");
         assert_eq!(state(t), ThreadState::Ready);
         assert_eq!(s.highest_for(1), None);
+        assert_eq!(s.highest_for(0), Some(NORMAL_PRIORITY));
+    }
+
+    #[test]
+    fn a_pinned_thread_keeps_the_boot_processor_whatever_its_affinity() {
+        let (mut s, _) = processors(2);
+        let gui = with_affinity(NORMAL_PRIORITY, BOOT_PROCESSOR);
+        // SAFETY: thread du test, à lui seul.
+        unsafe { (*gui).pinned = true };
+        let worker = with_affinity(NORMAL_PRIORITY, BOOT_PROCESSOR);
+        ready(&mut s, gui, false);
+        ready(&mut s, worker, false);
+        s.take_pokes();
+        // SAFETY: threads prêts du test.
+        unsafe {
+            assert!(!s.set_affinity_unless_pinned(gui, 0b10), "a pinned thread is not moved");
+            assert!(s.set_affinity_unless_pinned(worker, 0b10));
+            assert_eq!((*gui).affinity, BOOT_PROCESSOR);
+        }
+        assert_eq!(s.take_pokes(), 0b10, "the worker designates processor 1");
+        assert_eq!(s.dispatch(1, 0), Some(worker));
+        assert_eq!(s.highest_for(1), None, "the pinned thread is not processor 1's");
         assert_eq!(s.highest_for(0), Some(NORMAL_PRIORITY));
     }
 

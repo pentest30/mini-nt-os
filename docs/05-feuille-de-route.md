@@ -156,8 +156,9 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   secondaires (MADT, INIT-SIPI-SIPI), une GDT, un TSS et un thread idle par CPU, files prêtes communes sous le
   verrou dispatcher global, IPI, *TLB shootdown*, l'horloge de chaque CPU, le nombre de processeurs et les
   affinités annoncés aux programmes ; `smp = N` dans les scénarios (fait : le démarrage des AP, les IPI et le
-  *TLB shootdown*, Ke qui ordonnance sur tous les processeurs ; pas encore : le nombre de processeurs et les
-  affinités annoncés, [`compat/m8-smp.md`](compat/m8-smp.md)).
+  *TLB shootdown*, Ke qui ordonnance sur tous les processeurs, le nombre de processeurs et les affinités
+  annoncés aux programmes ; pas encore : les mesures à quatre processeurs,
+  [`compat/m8-smp.md`](compat/m8-smp.md)).
 
 **Critères de sortie**
 - [ ] *Ghost Recon* (GOG) atteint le menu principal, puis une mission jouable (`docs/compat/ghost-recon.md`).

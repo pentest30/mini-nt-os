@@ -1,0 +1,27 @@
+# The processors a program learns of (M8, ADR-029; tests/native/ncpu1.c,
+# MinGW, linked to ReactOS's kernel32): NCPU1.EXE takes the place of
+# winlogon.exe, on four processors. GetSystemInfo, GetProcessAffinityMask,
+# the PEB and HKLM\HARDWARE count four; SetThreadAffinityMask moves a thread
+# to each processor before it returns (a distinct APIC ID on each, read by
+# CPUID), SetProcessAffinityMask moves the process's threads, those that run
+# and those to come; SetThreadIdealProcessor gives back the previous one.
+features = test-smss
+requires = userland, native
+initial-command = NCPU1.EXE
+smp      = 4
+cpus     = default, intel
+timeout  = 300
+
+expect = [boot] HARDWARE hive: 4 processors
+expect = [ncpu] ok: GetSystemInfo gives 4 processors, mask f
+expect = [ncpu] ok: GetProcessAffinityMask gives f, f
+expect = [ncpu] ok: the PEB says 4 processors
+expect = [ncpu] ok: HARDWARE has CentralProcessor\3
+expect = [ncpu] ok: SetThreadAffinityMask moved a thread to each processor
+expect = [ncpu] ok: SetProcessAffinityMask moved the process's threads
+expect = [ncpu] ok: SetThreadIdealProcessor gave back
+expect = [ncpu] 0 failures
+expect = [ncpu] done
+
+forbid = *** STOP:
+forbid = [ncpu] FAIL
