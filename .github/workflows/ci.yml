@@ -116,6 +116,10 @@ jobs:
             args: --scenario native
             userland: true
             native: true
+          - name: named pipes, NPFS and TransactNamedPipe (M5, AMD + Intel)
+            args: --scenario pipes
+            userland: true
+            native: true
           - name: Win32 apps, save and reopen, keyboard arithmetic and mouse (AMD + Intel)
             args: --scenario notepad-save --scenario calculator --scenario minesweeper --scenario desktop-launch --scenario desktop-notepad --scenario desktop-click
             userland: true
