@@ -31,7 +31,7 @@
 //!
 //! Pas encore : la sécurité des tubes (le descripteur de leur création est
 //! ignoré ; l'emprunt d'identité du client, FSCTL_PIPE_IMPERSONATE),
-//! FSCTL_PIPE_TRANSCEIVE, les événements de tube (FSCTL_PIPE_ASSIGN_EVENT,
+//! les événements de tube (FSCTL_PIPE_ASSIGN_EVENT,
 //! FSCTL_PIPE_QUERY_EVENT), l'énumération de la racine
 //! (NtQueryDirectoryFile), les notifications de changement, les alias de
 //! noms ; les lectures en attente ne prennent pas de quota.
@@ -689,6 +689,43 @@ impl PipeFile {
             } else {
                 Ok(Io::Done(Completed::status(STATUS_SUCCESS, size as u32)))
             }
+        })
+    }
+
+    /// FSCTL_PIPE_TRANSCEIVE (NpTransceive) : écrit `data` comme un message
+    /// vers l'autre extrémité, puis `request` attend sa réponse, lue comme
+    /// un message d'au plus `size` octets (TransactNamedPipe). Ce que le
+    /// quota ne tient pas est gardé sans faire attendre l'appel, comme
+    /// l'IRP d'écriture à part de NT. Erreurs : la racine ou une extrémité
+    /// détachée (`STATUS_PIPE_DISCONNECTED`), une instance qui n'est pas
+    /// connectée, un tube qui n'est pas bidirectionnel ou une extrémité qui
+    /// ne lit pas en mode message (`STATUS_INVALID_PIPE_STATE`), des données
+    /// déjà là à lire (`STATUS_PIPE_BUSY`).
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn transceive(&self, data: Vec<u8>, size: usize, request: &Arc<Request>) -> Result<Io, NtStatus> {
+        self.npfs.locked(|state, deferred| {
+            let (f, c, end) = self.attached(state, STATUS_PIPE_DISCONNECTED)?;
+            let fcb = &mut state.pipes[f];
+            let (configuration, pipe_type) = (fcb.configuration, fcb.pipe_type);
+            let ccb = &mut fcb.instances[c];
+            if ccb.state != FILE_PIPE_CONNECTED_STATE
+                || configuration != FILE_PIPE_FULL_DUPLEX
+                || ccb.read_mode[end.index()] != FILE_PIPE_MESSAGE_MODE
+            {
+                return Err(STATUS_INVALID_PIPE_STATE);
+            }
+            if ccb.queues[end.read_queue()].state() != QueueState::Empty {
+                return Err(STATUS_PIPE_BUSY);
+            }
+            let queue = &mut ccb.queues[end.write_queue()];
+            if let Some(left) = queue.write_to_readers(&data, FILE_PIPE_MESSAGE_MODE, pipe_type, deferred) {
+                let written = data.len() - left;
+                queue.add_write(data, written, None);
+            }
+            ccb.queues[end.read_queue()].add_read(request.clone(), size);
+            Ok(Io::Pending)
         })
     }
 
