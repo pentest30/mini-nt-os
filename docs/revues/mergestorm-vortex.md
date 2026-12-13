@@ -879,3 +879,10 @@ Manqué, trouvé par Codex sur le même commit :
 | Où | Défaut | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `kernel/ps/src/eprocess.rs:593` | Deux SetProcessAffinityMask à la fois : l'écriture atomique du masque ne sérialise pas sa propagation aux threads ; A écrit 1, B écrit 2 et le donne à tous, A donne ensuite 1 : le processus dit 2, ses threads s'exécutent sur le processeur 0. | Fondé | `EProcess::set_affinity` écrivait le masque, puis le donnait à une copie de la liste des threads, sans verrou ; l'appelant se déplace lui-même pendant sa propagation, ce qui laisse l'autre la finir avant lui. KeSetAffinityProcess de ReactOS écrit et propage sous le verrou du processus. | `616ae2b` : le même verrou tient l'écriture et la propagation ; le même test. |
+
+La mutation qui retire le verrou (une branche jetable, en CI le 2026-12-13) fait échouer `smp-count` dès le deuxième
+tour sur AMD, du deuxième au quatrième sur Intel. Puis `722f8b0`, que ni Vortex ni Codex n'ont relu (leurs quotas
+épuisés) : le test échouait lui-même en CI. Au dernier tour, les threads qui changent les affinités finissaient avant la
+vérification, et un thread fini n'est plus du processus et garde son masque (KeSetAffinityProcess de ReactOS ne parcourt
+que les threads encore dans le processus) ; ils attendent maintenant la vérification du dernier tour. Et sur un hôte de
+CI chargé, la sonde de `smss` terminait le programme à ses 10 s, vers le 110e tour : 50 tours au lieu de 300.
