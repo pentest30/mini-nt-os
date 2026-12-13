@@ -2,12 +2,14 @@
 //! leur ouverture par NtCreateFile et NtOpenFile, leurs contrôles par
 //! NtDeviceIoControlFile (le filtre KS du son : ADR-030).
 //!
-//! Un contrôle copie les tampons de l'appelant, les donne au pilote, puis
-//! écrit chez l'appelant ce que le pilote rend, comme IopCompleteRequest :
-//! une erreur n'écrit rien (ni bloc d'état, ni événement, ni APC) ; un succès
-//! ou un avertissement (`STATUS_BUFFER_OVERFLOW` : une taille demandée)
-//! écrit les données, le bloc d'état, signale l'événement de l'appelant et
-//! celui du fichier, et met l'APC de fin en file.
+//! Un contrôle copie les tampons de l'appelant, remet à zéro son événement
+//! et celui du fichier (comme IopDeviceFsIoControl, avant l'IRP), les donne
+//! au pilote, puis écrit chez l'appelant ce que le pilote rend, comme
+//! IopCompleteRequest : une erreur n'écrit rien (ni bloc d'état, ni APC) et
+//! laisse les deux événements à zéro, l'appel ne rendant pas
+//! `STATUS_PENDING` ; un succès ou un avertissement (`STATUS_BUFFER_OVERFLOW` :
+//! une taille demandée) écrit les données, le bloc d'état, signale les deux
+//! événements et met l'APC de fin en file.
 //!
 //! Pas encore : un contrôle qui attend (`STATUS_PENDING`), les lectures et
 //! les écritures.
