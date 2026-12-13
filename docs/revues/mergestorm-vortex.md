@@ -53,30 +53,34 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [235](https://github.com/pentest30/mini-nt-os/pull/235) | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | [238](https://github.com/pentest30/mini-nt-os/pull/238) | 4 | 3 | 1 | 0 | 0 | 0 | 2 |
 | [239](https://github.com/pentest30/mini-nt-os/pull/239) | 12 | 8 | 4 | 0 | 0 | 0 | 0 |
+| [240](https://github.com/pentest30/mini-nt-os/pull/240) | 3 | 1 | 2 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
+| [245](https://github.com/pentest30/mini-nt-os/pull/245) | 3 | 1 | 2 | 0 | 0 | 0 | 2 |
+| [249](https://github.com/pentest30/mini-nt-os/pull/249) | 8 | 1 | 3 | 2 | 2 | 0 | 0 |
+| [251](https://github.com/pentest30/mini-nt-os/pull/251) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | [252](https://github.com/pentest30/mini-nt-os/pull/252) | 5 | 2 | 0 | 0 | 1 | 2 | 0 |
 | [254](https://github.com/pentest30/mini-nt-os/pull/254) | 8 | 6 | 0 | 1 | 0 | 1 | 0 |
 | [260](https://github.com/pentest30/mini-nt-os/pull/260) | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **159** | **91** | **20** | **9** | **8** | **31** | **9** |
+| **Total** | **174** | **94** | **27** | **12** | **10** | **31** | **11** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 252, 254 et 260 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
-à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
-2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
-2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
-a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console prennent des verrous qui masquent les
-interruptions) et les lectures hors du disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant
-ne lit au-delà de la fin à dessein).
-Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
-recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 :
-les fusions des PR 232 et 233 y en avaient laissé deux.
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251, 252, 254 et 260 ; sur les PR 173, 175, 178, 212, 215 et 220,
+Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242
+(`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220
+(`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242,
+cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console prennent des verrous qui
+masquent les interruptions) et les lectures hors du disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et
+aucun appelant ne lit au-delà de la fin à dessein). Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne
+sont pas encore dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois
+tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en avaient laissé deux ; puis le 2026-12-13 : les fusions
+des PR 249 et 251 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (91 sur 159). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (94 sur 174). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 31 sur 159. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 31 sur 174. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -677,6 +681,20 @@ Deux remarques sur `eaaa3b4`, la septième passe, venue après la fusion :
 
 Aucun défaut manqué vérifié.
 
+## PR 240 : Quake sous Mesa 21.3.9, une image par seconde
+
+Commits relus : `d0ec04d` par Vortex et par Codex, puis `0659ddb` par Vortex (la fusion de la PR 238 dans sa
+branche). Évalué le 2026-12-12, après la fusion de la PR 240 dans la PR 238, puis de celle-ci dans `main` : les
+corrections vont dans une PR à part. Vortex a posté une remarque, reprise à sa seconde passe ; Codex en a posté une.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-direct3d.md:676` | « Deux runs de la mesure ci-dessus l'ont subi » (le sommeil de l'hôte, qui fait tomber les limites de la sonde) : les débits du tableau (0,98 et 1,85 images par seconde) et la conclusion qu'on en tire ne disent pas qu'ils pourraient être faux. | Partiellement fondé | La phrase laisse croire que les runs mesurés en sont faussés, sans le dire ni le démentir. Ils ne le sont pas : dans le run de l'anisotropie à 1, le temps saute à +330 s, 49 s après la dernière image comptée (+282 s) ; le run de l'anisotropie à 2 n'a pas de saut (5,6 s au plus entre deux lignes relayées, au chargement du niveau). Les journaux série des deux runs le montrent. | La phrase dit quel run l'a subi, où, et que les débits n'en sont pas faussés : `57d772a`. |
+| idem (hors des lignes changées, sur `0659ddb`) | La même, reprise. | Partiellement fondé | Voir la ligne précédente. | Le même commit. |
+| `tests/native/quake1.c:284` (Codex, P2) | Un moteur figé après « Playing demo » finit en BELOW, que le scénario accepte : rien ne prouve que la démo avance encore. | Fondé | `demo_playing` ne retient qu'une ligne du journal, et la branche de `DEMO_LIMIT_MS` ne regarde que le temps : un interblocage du rendu, qui faisait échouer le scénario sur sa limite avant la PR, le fait passer. Le moteur n'écrit rien pendant la démo sans `r_speeds` : son journal ne peut pas servir de preuve. | La sonde lit 16 × 16 pixels de la fenêtre du moteur toutes les 2 s ; une image qui ne change pas pendant 120 s donne FAIL, et BELOW dit combien de fois elle a changé, ce que le scénario attend : `6fc5c92`. Vérifié avec WHPX : `quake-timedemo` passe (l'image change 105 fois en 300 s), et un run où la sonde suspend le fil principal du moteur, une fois la démo en mouvement, finit en FAIL (un essai temporaire, jamais commité). |
+
+Défauts manqués : aucun trouvé à la relecture du diff de la sonde et du scénario.
+
 ## PR 241 : les suites de la revue de la PR 239
 
 Commits relus par Vortex : `5e8bc38` et `7aa4412` (rien à corriger), puis `e37008c` (la fusion de `main`, PR 242).
@@ -685,6 +703,66 @@ Commits relus par Vortex : `5e8bc38` et `7aa4412` (rien à corriger), puis `e370
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `docs/revues/mergestorm-vortex.md:581` | Chaque PR porte sur sa branche la section de ses évaluations : les passes de `22771f0` et `eaaa3b4` devraient aller dans une section de la PR 241, pas sous la PR 239. | Faux | « Ajouter une évaluation » veut la section de la PR relue, avec les commits que le bot a relus, et ne dit rien de la branche qui l'écrit. Ces deux passes ont relu des commits de la PR 239 : leurs remarques sont les siennes et comptent dans sa ligne du bilan. Les remarques de la PR 211 sont de même dans sa section, et leur correctif (`bc73357`) est venu par la PR 214. La section de la PR 239 dit que ses suites sont dans la PR 241. | Rien ; réponse dans le fil. |
+
+Aucun défaut manqué vérifié.
+
+## PR 245 : les fautes de pages à zéro du thread de wined3d
+
+Commit relu par Vortex : `047968d` (la PR entière, avant la fusion de `main` dans sa branche). Évalué le 2026-12-12,
+après la fusion de la PR 245 : les corrections vont dans la PR 249. Trois remarques, sur la documentation ; Codex n'a
+pas relu la PR (limite d'usage de son compte).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `CLAUDE.md:745` | Le résumé donne pour établi que llvmpipe rend et reprend les blocs de ses scènes et les sommets de chaque dessin, quand `compat/m8-direct3d.md` dit « pas cherché » lequel des deux : la part des sommets doit y être dite non vérifiée. | Partiellement fondé | Le « pas cherché » de la section porte sur la cadence de la plage (40 fois par seconde), pas sur la part des sommets : le résumé ne le contredit pas. Mais cette part n'est pas mesurée. Dans le relevé le plus chargé, les fautes du code nommé (`memmove` sous `try_update_scene_state`, `lp_scene_new_cmd_block`, `do_triangle_ccw`) écrivent dans la scène : la moitié. Le quart qui vient du code compilé à la volée n'a pas de symboles, et rien ne le relie aux sommets de `draw` plutôt qu'à la scène. La section le donnait aussi pour acquis (« les sommets transformés, la rastérisation », ligne 684), et la passation en faisait une cause. | La phrase a quitté `CLAUDE.md` avec la fusion de `main` dans la branche de la PR (`2228a48`, qui a gardé le paragraphe de `main`). Dans `compat/m8-direct3d.md` et la passation, la part des sommets est dite supposée, d'après le code de `draw` ; la piste de l'ICD dit qu'elle ôterait au plus la moitié des fautes : `9f0419c`. |
+| `docs/compat/m8-direct3d.md:665` | « Environ 15 000 par seconde » et « 190 000 à 307 000 par relevé » de 20 s n'ont pas la même base : le relevé donne de 9 500 à 15 350 par seconde. | Fondé | Les douze relevés de la démo (le journal série du run) vont de 189 448 à 307 108 fautes, en 20,0 à 20,4 s : de 9 300 à 15 200 par seconde, 13 300 en moyenne. 15 000 en est le haut, pas la moyenne. | 13 300 en moyenne, de 9 300 à 15 200 selon le relevé, dans la section, son paragraphe de la TLB (ligne 704) et la passation : `9f0419c`. |
+| `docs/passation.md:17` | Le 0,98 est mis en commun sur deux runs (323 et 79 images) dont un seul a son intervalle, et « ne change pas de façon mesurable » en dit plus que la preuve. | Partiellement fondé | 0,98 n'est pas mis en commun : chaque run le donne (0,984 et 0,983). Mais le second n'avait pas d'intervalle (de 0,80 à 1,20 à 95 %, recalculé par le même bootstrap sur les tranches de 10 s). « Pas de façon mesurable », comme « un gain de quelques pour cent n'est pas exclu » dans la section (ligne 711), tait la précision de l'essai : il n'exclut qu'une image raccourcie de plus d'un quart environ. | Chaque run avec son intervalle, et ce que l'essai exclut, dans la section et la passation : `9f0419c`. |
+
+Défauts manqués, trouvés à la relecture :
+- La plage recommitée 849 fois ne fait pas 88 Kio mais 86 en moyenne : 75 116 544 octets en 849 commits
+  (`docs/compat/m8-direct3d.md:668`). Corrigé dans `9f0419c`.
+- Les pistes de Mm bornaient leur gain par les 7,5 % (`docs/compat/m8-direct3d.md:716`), vidage de la TLB compris,
+  quand la section dit que le coût de ce vidage n'est pas dans ces 7,5 %. Corrigé dans `9f0419c`.
+
+## PR 249 : les suites des revues des PR 240 et 245
+
+Commits relus par Vortex : `9a13f2e` (la PR entière : la sonde de `quake-timedemo` et la revue de la PR 240), puis
+`abd3bf7` (la revue de la PR 245). Évalué le 2026-12-13. Cinq remarques ; la seconde passe reliste les deux premières
+comme encore ouvertes, sans les reposter : elles ne comptent qu'une fois. Codex n'a rien trouvé sur `9a13f2e`.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `tests/native/quake1.c:235` | Un échantillon raté (`GetClientRect` ou `GetDC` en échec) donne une somme nulle, comptée comme un changement : un moteur figé gagnerait 120 s de plus à chaque échec isolé. | Inatteignable | Vrai de `demo_moves` prise seule. Mais la boucle voit la fin du moteur avant d'échantillonner (`WaitForSingleObject`, `quake1.c:308`), et un moteur figé garde sa fenêtre : `GetClientRect` n'échoue pas sur une fenêtre vivante, et `GetDC` n'échoue que si win32k ne peut pas prendre de DC (`dce::get_dc`), ce qui ferait échouer chaque échantillon, pas un seul. Des échecs suivis donnent une somme constante, donc FAIL, jamais un PASS à tort. | Rien ; réponse dans le fil. |
+| `tests/native/quake1.c:239` | `GetPixel` rend CLR_INVALID en cas d'échec, haché comme une couleur : une fenêtre illisible donne une somme constante, et une démo vivante finit en FAIL. L'échantillon devrait être écarté dès qu'un pixel est CLR_INVALID. | Inatteignable | Il faudrait que les 256 pixels soient hors de la région visible de la fenêtre pendant 120 s (fenêtre couverte ou réduite) : rien dans le scénario ne la couvre ni ne la réduit, et le run qui passe compte 105 changements. Un pixel illisible parmi d'autres garde une valeur constante dans la somme, et les autres portent le changement ; la correction proposée perdrait ce cas, et une fenêtre toute illisible finirait quand même en FAIL, le minuteur n'étant plus relancé. Ce serait un FAIL, pas un PASS à tort. | Rien ; réponse dans le fil. |
+| `docs/compat/m8-direct3d.md:668` | Les bornes par seconde (9 300 et 15 200) ne collent pas aux fautes « en 20 s » de la même phrase : 189 000 / 20 = 9 450, 307 000 / 20 = 15 350. | Partiellement fondé | Les bornes par seconde sont justes : 189 448 fautes en 20,394 s, 307 108 en 20,241 s (le journal série du run). C'est « en 20 s » qui arrondissait la durée des relevés ; corriger l'un des deux chiffres, comme le propose la remarque, en aurait faussé un. | La phrase donne la durée des deux relevés (de 189 000 fautes en 20,4 s à 307 000 en 20,2 s), et celle du relevé le plus chargé : `15512f7`. |
+| `docs/passation.md:14` | « L'essai exclut un gain de plus d'un quart environ » : l'intervalle de 0,76 à 1,28 admet des gains jusqu'à 28 % ; seul le second run exclut plus de 20 %. | Partiellement fondé | 1,28 est un ralentissement (une image 28 % plus longue sans le vidage), pas un gain. Compté en temps d'une image, le gain va au plus à 24 % dans le premier run (0,755) et à 20 % dans le second (0,795) : « plus d'un quart environ » tient. Mais « gain » ne disait pas de quoi : compté en images par seconde, 0,76 est un gain de 32 %, que le premier run n'exclut pas. | « Qu'une image raccourcisse de plus d'un quart environ (0,76 au mieux) », dans la passation et la section : `15512f7`. |
+| `docs/revues/mergestorm-vortex.md:687` | La ligne « idem » de la PR 240 compte deux fois la même remarque de Vortex : sa ligne du bilan devrait être 2, 1, 1 et le total 151, 85, 23. | Faux | Le journal compte chaque remarque postée, redites comprises, une ligne « idem » par redite. La PR 156 compte ainsi 7 remarques avec ses doublons, et la PR 132 la même S3 trois fois (« Les redites », plus haut). La seconde passe de la PR 240 a reposté la remarque parmi celles « hors des lignes changées » : elle compte. | Rien ; réponse dans le fil. |
+
+Défauts manqués : aucun trouvé à la relecture du diff de la sonde.
+
+Passe suivante : `e8f1366` (les corrections de la première et cette section). Évaluée le 2026-12-13. Deux remarques,
+sur la passation ; la passe reliste comme encore ouvertes les trois remarques laissées telles quelles et l'une des
+corrigées, sans les reposter.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/passation.md:14` | « (0,76 au mieux) » : le second run exclut qu'une image raccourcisse de plus de 20 % environ (0,80) ; donner 0,76 pour l'essai sous-estime ce qu'il exclut. | Fondé | 0,76 est la borne du premier run seul : la phrase la donnait pour celle de l'essai. La même dans l'entrée de la PR 245 de la passation et dans la section (« 0,76 fois son temps au mieux »). | Les deux bornes, run par run (un quart environ, un cinquième), aux trois endroits : `9736190`. |
+| `docs/passation.md:18` | « Jamais un PASS à tort » ne tient pas pour des échecs intermittents : un échantillon raté puis juste compte un changement et relance les 120 s. La phrase ne devrait le dire que d'une fenêtre toute illisible. | Partiellement fondé | La phrase prêtait aux deux remarques sur la sonde la conclusion de la seconde. Pour la première, le chemin existe dans `demo_moves` ; il est inatteignable (voir la première ligne de la section), pas absent. | La parenthèse dit les deux raisons, chacune pour sa remarque : `9736190`. |
+
+Passe suivante : `c033a2f` (cette évaluation). Évaluée le 2026-12-13. Une remarque, hors des lignes changées.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| idem (`docs/passation.md:18`, hors des lignes changées, sur `c033a2f`) | La même, reprise : « jamais un PASS à tort ». | Faux | À `c033a2f`, la phrase n'est plus dans la passation : `9736190` l'a remplacée. Les « PASS à tort » qui restent, dans cette section, parlent d'échecs suivis et d'une fenêtre toute illisible. | Rien. |
+## PR 251 : la course de NtReplyPort (`Waiting::Done`)
+
+Commits relus par Vortex : `dc96578` (la PR entière), puis `d1ca21f`, dont la passe redonne la même remarque comme
+encore ouverte, 32 s après la réponse dans son fil, sans en ajouter. Évalué le 2026-12-13. Une remarque ; Codex n'a pas
+relu la PR (limite d'usage de son compte).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/lpc/src/conversation.rs:333` | Si l'attente du client finit autrement (alerte, délai) pendant que le serveur projette la vue hors du verrou, `connect` laisse `Waiting::Done` ; le second verrou d'`answer_connection` ne pose alors pas `Accepted`, mais le serveur relie quand même son port au port client abandonné et rend `Ok` : il devrait revérifier l'état et rendre STATUS_REPLY_MESSAGE_MISMATCH, en défaisant la projection. | Inatteignable | Vrai de la fonction prise seule, mais l'attente ne finit que par son événement : `Waiter::wait` n'est ni alertable ni bornée (`ke_wait_for_single_object(…, false, None)`), un APC noyau la relance (`ke::dispatcher`, `STATUS_KERNEL_APC`), et la fin d'un thread passe par `exit_thread`, qui ne revient pas dans `connect`. L'événement d'un client qui attend sa connexion n'est mis que par le refus d'`answer_connection` (le même appel, qui rend aussitôt) ou par `complete`, qui demande l'entrée de `PENDING_COMPLETIONS` posée après le second verrou ; `answer_request` laisse un état `Connection` sans le réveiller. Le second verrou trouve donc toujours `Connection`. ReactOS épinglé ne revérifie pas non plus : NtAcceptConnectPort pose `LpcReplyMessage` sous `LpcpLock` sans relire l'état du client (`ntoskrnl/lpc/complete.c`). | Un commentaire dit cet invariant au second verrou ; réponse dans le fil. |
 
 Aucun défaut manqué vérifié.
 

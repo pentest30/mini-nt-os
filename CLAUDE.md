@@ -786,6 +786,14 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   lui-même et joue par `waveOut`, à travers le *wave mapper* `msacm32.drv`, sur le disque) ; scénario `dsound`
   (`tests/native/dsound1.c` : un tampon secondaire en boucle, rempli à chaque notification ; `sound-gap`, car le
   noyau ne tient que 116 ms de son et le processeur virtuel s'arrête jusqu'à 300 ms sous un hôte chargé).
+  Le multiprocesseur, avancé du M10 au M8 ([`docs/compat/m8-smp.md`](docs/compat/m8-smp.md), ADR-029 proposée) :
+  les AP démarrent. Au bout de la phase 1, `ntoskrnl::smp::start` démarre ceux de la MADT (`hal::acpi::processors`)
+  par INIT-SIPI-SIPI, un à la fois, sur un trampoline qui passe du mode réel au mode long d'un coup (`hal::smp`,
+  dans quatre pages sous 1 Mio que Mm réserve : `mm::trampoline_pages`, `PageUsage::Trampoline`). Chaque processeur
+  a son KPCR (`hal::pcr`, un tableau statique), sa GDT et son TSS (`hal::gdt::init_processor`), ses MSR de SYSENTER
+  et son APIC à 1 ms (`hal::timer::init_processor` : LINT0 masqué, les ExtINT du 8259 ne vont qu'au BSP) ; seule
+  l'horloge du BSP fait avancer le temps. Les AP restent inactifs, leur horloge comptée : scénario `smp-boot`
+  (`smp = 4`).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

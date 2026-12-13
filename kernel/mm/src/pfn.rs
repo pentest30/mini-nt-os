@@ -57,10 +57,13 @@ pub enum PageUsage {
     PagedPool = 6,
     /// Une page d'une section, partagée par ses vues (`mm::section`).
     Section = 7,
+    /// Le démarrage des autres processeurs, sous 1 Mio : leur trampoline et
+    /// ses tables de pages (`mm::trampoline_pages`, ADR-029).
+    Trampoline = 8,
 }
 
 /// Nombre d'usages de [`PageUsage`].
-pub const USAGE_COUNT: usize = 8;
+pub const USAGE_COUNT: usize = 9;
 
 impl PageUsage {
     const ALL: [PageUsage; USAGE_COUNT] = [
@@ -72,6 +75,7 @@ impl PageUsage {
         PageUsage::Buffer,
         PageUsage::PagedPool,
         PageUsage::Section,
+        PageUsage::Trampoline,
     ];
 }
 
