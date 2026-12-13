@@ -1,5 +1,28 @@
 # Notes de passation
 
+- **Le son, premier pas : les services démarrent, PlugPlay répond** (`claude/npfs-transceive`, M8, ADR-030 ;
+  [`compat/m8-son.md`](compat/m8-son.md#le-service-plugplay-sous-mino-le-premier-pas)).
+  - **Avant.** `mmixer` trouve les filtres de son par `setupapi`, qui demande chaque périphérique au service
+    PlugPlay par RPC. Aucun service ne démarrait : `services.exe` leur parle par TransactNamedPipe
+    (FSCTL_PIPE_TRANSCEIVE), que NPFS n'avait pas (« TransactNamedPipe(DcomLaunch, 80) failed (Error 1) »).
+  - **Ce qui change.**
+    - `io::npfs::PipeFile::transceive` (NpTransceive) et sa branche dans `sys::pipe` (METHOD_NEITHER : le message
+      est le tampon d'entrée, la réponse va au tampon de sortie) ; deux tests de NPFS.
+    - `minoinit` passe PlugPlay en démarrage automatique et le démarre, en premier (CommonInstall de `syssetup`) ;
+      `svchost.exe`, `dcomlaunch.dll` et `umpnpmgr.dll` vont sur le disque des scénarios `session`.
+    - `mino.inf` : `ConfigFlags` = `CONFIGFLAG_FAILEDINSTALL` sur `Enum\HTREE\ROOT\0`. Sans lui, `umpnpmgr`
+      installait la racine à chaque démarrage par `rundll32 newdev.dll`, absent, qui restait sur une boîte d'erreur.
+    - Scénario `session-services` (`tests/native/pnp1.c`) : DcomLaunch et PlugPlay tournent, CM_Locate_DevNodeW
+      trouve la racine, CM_Get_Device_IDW rend `HTREE\ROOT\0`.
+  - **Vérifié** (2026-12-12, sur `main` fusionné) : `session-services` passe sur AMD (325,7 s) et Intel (236,5 s),
+    sans « Installing: » de `umpnpmgr` ni boîte de `rundll32` ; `logon` passe (161,4 s : la barre des tâches et le
+    menu Démarrer, `svchost` et PlugPlay lancés) ; `cargo xtask lint`, tests de NPFS. Avant le marquage de la
+    racine, `session-services` passait déjà, mais `rundll32` restait sur sa boîte.
+  - **Conséquence à surveiller** : les services en démarrage automatique des ruches démarrent désormais sur les
+    disques qui les ont (tout l'arbre de ReactOS : les scénarios `app-*`, pas relancés ici).
+  - **Pas encore** : NtGetPlugPlayEvent (le thread d'événements de `umpnpmgr` s'arrête à son premier appel) ; la
+    suite du son, l'interface `KSCATEGORY_AUDIO` d'un filtre servi par le noyau.
+
 - **Les fautes de pages à zéro du thread de wined3d, diagnostiquées** (`claude/m8-wined3d-faults`, M8, des docs
   seules, au-dessus de la PR 238 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).
