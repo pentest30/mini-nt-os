@@ -24,7 +24,12 @@
  *    third gives a sleeping thread the first processor. Once all three have
  *    returned, every thread has the process's mask, and the sleeping one a
  *    part of it (Vortex and Codex on PR 257: unserialized, a thread could
- *    keep a mask outside its process's).
+ *    keep a mask outside its process's). The three stay until the last
+ *    round is checked: a thread that has ended is no longer one of its
+ *    process's, and keeps the mask it had (KeSetAffinityProcess of ReactOS
+ *    walks the threads still in the process). Unserialized, the masks went
+ *    wrong by the fourth round; 50 rounds stay within the 10 s the
+ *    scenario's program has, at 90 ms a round on a loaded CI host.
  * Each result goes to the debug port (DbgPrint), where the scenario looks
  * for it: "[ncpu] ok" lines, "[ncpu] FAIL" for any difference.
  *
@@ -288,7 +293,7 @@ static void check_ideal_processor(void)
 
 /* 5. Affinity changes at the same moment. */
 #define SLEEPERS 8
-#define ROUNDS 300
+#define ROUNDS 50
 #define CHANGERS 3
 
 static volatile long round_number, finished;
@@ -313,7 +318,7 @@ static DWORD __stdcall sleeper(void *unused)
     return 0;
 }
 
-/* Waits for round `round`, given by the main thread, then makes its change. */
+/* Waits for round `round`, given by the main thread. */
 static void wait_round(long round)
 {
     while (round_number < round)
@@ -328,6 +333,8 @@ static DWORD __stdcall process_changer(void *mask)
         SetProcessAffinityMask(GetCurrentProcess(), (DWORD)mask);
         __sync_fetch_and_add(&finished, 1);
     }
+    /* Alive until the last round is checked. */
+    wait_round(ROUNDS + 1);
     return 0;
 }
 
@@ -341,6 +348,7 @@ static DWORD __stdcall thread_changer(void *unused)
         SetThreadAffinityMask(sleeping_thread, 1);
         __sync_fetch_and_add(&finished, 1);
     }
+    wait_round(ROUNDS + 1);
     return 0;
 }
 
@@ -384,7 +392,7 @@ static void check_concurrent_changes(void)
         }
     }
     /* Released, then ended. */
-    round_number = ROUNDS;
+    round_number = ROUNDS + 1;
     sleepers_stop = 1;
     for (i = 0; i < count - 1; i++) {
         WaitForSingleObject(threads[i], INFINITE);
