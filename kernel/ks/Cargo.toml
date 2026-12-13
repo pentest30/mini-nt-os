@@ -1,0 +1,10 @@
+[package]
+name    = "ks"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "ks"
+
+[dependencies]
+abi      = { path = "../../abi" }

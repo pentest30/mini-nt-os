@@ -421,12 +421,14 @@ mini-nt-os/
 ├── kernel/
 │   ├── ntoskrnl/        # binaire : point d'entrée, phases d'init, assemblage des crates
 │   ├── hal/  ke/  mm/  ob/  ps/  io/  cm/  se/  lpc/  ex/  rtl/  kd/
+│   ├── ks/              # kernel streaming : filtres, pins, propriétés (le son, ADR-030)
 │   └── win32k/          # user/  gdi/  font/  display/
 ├── drivers/
 │   ├── storage/{ata,virtio-blk,ahci,partmgr}
 │   ├── fs/{fat,iso9660,ntfs}
 │   ├── input/{i8042,kbdclass,mouclass}
 │   ├── video/{gopfb,bochs-dispi}
+│   ├── audio/hda        # HD Audio (ICH6, ICH9) et son filtre de rendu (ADR-030)
 │   └── misc/{serial,acpi,pci,rtc}
 ├── libs/
 │   ├── pe/              # parseur PE32/PE32+ no_std (hôte + noyau)

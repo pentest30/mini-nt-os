@@ -95,16 +95,32 @@ pub(super) struct Attributes {
 /// `STATUS_INVALID_PARAMETER` pour une taille autre que 24 ; celles de
 /// [`capture_name`] et du handle.
 pub(super) fn capture_attributes(address: u32) -> Result<Attributes, NtStatus> {
+    let RawAttributes { root, name, attributes } = capture_raw_attributes(address)?;
+    let name = match name {
+        None => None,
+        Some(units) => {
+            Some(alloc::string::String::from_utf16(&units).map_err(|_| abi::ntstatus::STATUS_OBJECT_NAME_INVALID)?)
+        }
+    };
+    Ok(Attributes { root, name, attributes })
+}
+
+/// OBJECT_ATTRIBUTES, leur nom tel quel (le nom binaire d'un pin KS).
+pub(super) struct RawAttributes {
+    pub root: Option<ob::ObjectRef>,
+    pub name: Option<alloc::vec::Vec<u16>>,
+    pub attributes: u32,
+}
+
+/// Comme [`capture_attributes`], le nom tel quel.
+pub(super) fn capture_raw_attributes(address: u32) -> Result<RawAttributes, NtStatus> {
     let captured = ke::usermem::UserPtr::<abi::object::ObjectAttributes32>::new(address).read()?;
     if captured.length as usize != core::mem::size_of::<abi::object::ObjectAttributes32>() {
         return Err(abi::ntstatus::STATUS_INVALID_PARAMETER);
     }
     let name = match captured.object_name {
         0 => None,
-        at => {
-            let units = capture_unicode_string(at)?;
-            Some(alloc::string::String::from_utf16(&units).map_err(|_| abi::ntstatus::STATUS_OBJECT_NAME_INVALID)?)
-        }
+        at => Some(capture_unicode_string(at)?),
     };
     let root = match captured.root_directory {
         0 => None,
@@ -112,7 +128,7 @@ pub(super) fn capture_attributes(address: u32) -> Result<Attributes, NtStatus> {
             Some(super::current_process().handle_table.reference(ob::Handle(handle), None, ob::AccessMask::NONE)?)
         }
     };
-    Ok(Attributes { root, name, attributes: captured.attributes })
+    Ok(RawAttributes { root, name, attributes: captured.attributes })
 }
 
 /// Capture le UNICODE_STRING en `address` et ses caractères.

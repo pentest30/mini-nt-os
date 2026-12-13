@@ -7,8 +7,10 @@
 //! `\WINDOWS\system32` du volume, comme objet `File`) ; celui des tubes
 //! nommés (`\Device\NamedPipe`, [`crate::npfs`]) donne un objet fichier de
 //! NPFS pour sa racine ou pour un tube, que le service qui ouvre (ou qui
-//! crée une instance) lie ensuite. Le nom du périphérique seul désigne le
-//! périphérique lui-même.
+//! crée une instance) lie ensuite ; celui d'un pilote
+//! ([`crate::device_file`]) lui demande le fichier de la suite du nom (la
+//! chaîne de référence d'une interface). Le nom du périphérique seul
+//! désigne le périphérique lui-même.
 //!
 //! Pas encore : les objets pilote, les piles de périphériques et les IRP.
 
@@ -17,6 +19,7 @@ use alloc::sync::Arc;
 use abi::ntstatus::{NtStatus, STATUS_OBJECT_TYPE_MISMATCH};
 use ob::{create_object, downcast, Object, ObjectRef, ObjectType, Parsed};
 
+use crate::device_file::{DeviceFile, Driver};
 use crate::file::{File, FILE_ALL_ACCESS_MASK, FILE_GENERIC_MAPPING};
 use crate::npfs::Npfs;
 use crate::volume::Volume;
@@ -34,6 +37,7 @@ pub struct Device {
 enum DeviceKind {
     Volume(Arc<Volume>),
     NamedPipe(Arc<Npfs>),
+    Driver(Arc<dyn Driver>),
 }
 
 impl Device {
@@ -53,11 +57,19 @@ impl Device {
         create_object(&DEVICE_TYPE, Device { kind: DeviceKind::NamedPipe(npfs) })
     }
 
+    /// Le périphérique du pilote `driver`.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn with_driver(driver: Arc<dyn Driver>) -> Arc<Object<Device>> {
+        create_object(&DEVICE_TYPE, Device { kind: DeviceKind::Driver(driver) })
+    }
+
     /// Le volume qu'il porte, s'il en porte un.
     pub fn volume(&self) -> Option<&Arc<Volume>> {
         match &self.kind {
             DeviceKind::Volume(volume) => Some(volume),
-            DeviceKind::NamedPipe(_) => None,
+            _ => None,
         }
     }
 
@@ -65,7 +77,7 @@ impl Device {
     pub fn named_pipes(&self) -> Option<&Arc<Npfs>> {
         match &self.kind {
             DeviceKind::NamedPipe(npfs) => Some(npfs),
-            DeviceKind::Volume(_) => None,
+            _ => None,
         }
     }
 }
@@ -86,7 +98,7 @@ pub fn dos_drive_type(object: &ObjectRef) -> u8 {
     };
     use abi::process::dosdevice_drive;
     let Some(device) = downcast::<Device>(object) else { return dosdevice_drive::CALCULATE };
-    // The named pipe file system is no drive.
+    // The named pipe file system and a driver are no drive.
     let Some(volume) = device.volume() else { return dosdevice_drive::UNKNOWN };
     let information = volume.device_information();
     match information.device_type {
@@ -105,8 +117,8 @@ pub fn dos_drive_type(object: &ObjectRef) -> u8 {
 }
 
 /// La procédure *parse* des périphériques : le fichier que désigne la suite
-/// du nom sur le volume, l'objet fichier de NPFS, ou le périphérique sans
-/// suite.
+/// du nom sur le volume, l'objet fichier de NPFS, le fichier que le pilote
+/// ouvre, ou le périphérique sans suite.
 fn parse_device(object: &ObjectRef, remaining: &str) -> Result<Parsed, NtStatus> {
     let device = downcast::<Device>(object).ok_or(STATUS_OBJECT_TYPE_MISMATCH)?;
     if remaining.is_empty() {
@@ -115,5 +127,6 @@ fn parse_device(object: &ObjectRef, remaining: &str) -> Result<Parsed, NtStatus>
     match &device.kind {
         DeviceKind::Volume(volume) => Ok(Parsed::Object(File::open(volume, remaining)?)),
         DeviceKind::NamedPipe(npfs) => npfs.parse(remaining),
+        DeviceKind::Driver(driver) => Ok(Parsed::Object(DeviceFile::create(driver.create(remaining)?))),
     }
 }

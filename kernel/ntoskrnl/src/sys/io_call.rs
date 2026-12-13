@@ -1,0 +1,222 @@
+//! La fin d'une E/S qui peut attendre, commune aux tubes (`super::pipe`)
+//! et aux fichiers d'un pilote (`super::device`), comme IopCompleteRequest.
+//!
+//! Une E/S finit tout de suite ou attend ([`io_manager::request::Io`]). Sur
+//! un fichier synchrone (`FILE_SYNCHRONOUS_IO_*`), le thread attend sa fin
+//! dans l'appel, sans alerte, puis écrit lui-même les données et le bloc
+//! d'état. Sur un fichier asynchrone, l'appel rend `STATUS_PENDING` ; à sa
+//! fin, le thread qui la termine écrit les données et le bloc d'état dans le
+//! processus du demandeur (MmCopyVirtualMemory : `EProcess::write_memory`),
+//! signale son événement et l'événement du fichier (FILE_OBJECT.Event), et
+//! met en file son APC de fin (`ApcRoutine(ApcContext, IoStatusBlock, 0)`).
+//! Une erreur rendue tout de suite n'écrit ni le bloc d'état ni
+//! l'événement, comme sous NT.
+
+use alloc::boxed::Box;
+use alloc::sync::Arc;
+use core::mem::size_of;
+
+use abi::file::IoStatusBlock32;
+use abi::ntstatus::{NtStatus, STATUS_PENDING};
+use ex::event::{Event, EVENT_MODIFY_STATE, EVENT_TYPE};
+use io_manager::request::{Completed, Io, IoEvent, Request, Requester};
+use io_manager::{DeviceFile, PipeFile};
+use ob::{Handle, Object};
+use ps::EThread;
+
+/// Un objet fichier dont une E/S peut attendre.
+pub(super) trait IoFile: Send + Sync + 'static {
+    /// Son identifiant (les demandes d'un fichier).
+    fn id(&self) -> u64;
+    /// FO_SYNCHRONOUS_IO.
+    fn is_synchronous(&self) -> bool;
+    /// FILE_OBJECT.Event.
+    fn event(&self) -> &IoEvent;
+}
+
+impl IoFile for PipeFile {
+    fn id(&self) -> u64 {
+        PipeFile::id(self)
+    }
+    fn is_synchronous(&self) -> bool {
+        PipeFile::is_synchronous(self)
+    }
+    fn event(&self) -> &IoEvent {
+        PipeFile::event(self)
+    }
+}
+
+impl IoFile for DeviceFile {
+    fn id(&self) -> u64 {
+        DeviceFile::id(self)
+    }
+    fn is_synchronous(&self) -> bool {
+        DeviceFile::is_synchronous(self)
+    }
+    fn event(&self) -> &IoEvent {
+        DeviceFile::event(self)
+    }
+}
+
+/// Le thread courant, un thread de Ps.
+pub(super) fn current_thread() -> Arc<Object<EThread>> {
+    ps::ethread::current_thread().expect("a system service outside a Ps thread")
+}
+
+/// Le bloc d'état en `iosb`, dans le processus courant.
+pub(super) fn write_iosb(iosb: u32, status: NtStatus, information: u32) -> Result<(), NtStatus> {
+    let block = IoStatusBlock32 { status: status.0, information };
+    ke::usermem::copy_to_user(u64::from(iosb), &block.to_bytes())
+}
+
+/// Ce que l'appelant d'une E/S donne pour sa fin.
+pub(super) struct Call<F: IoFile> {
+    pub(super) file: Arc<Object<F>>,
+    /// Son événement (Event), remis à zéro au début de l'E/S.
+    event: Option<Arc<Object<Event>>>,
+    /// ApcRoutine et ApcContext.
+    apc: Option<(u32, u32)>,
+    iosb: u32,
+    /// Où vont les données d'une fin, et combien au plus.
+    buffer: u32,
+    limit: usize,
+}
+
+impl<F: IoFile> Call<F> {
+    /// Le début d'une E/S sur `file` : l'événement de l'appelant (`event`,
+    /// avec `EVENT_MODIFY_STATE`) et celui du fichier remis à zéro, le bloc
+    /// d'état sondé ; ses données iront en `buffer`, `limit` octets au plus.
+    pub(super) fn start(
+        file: Arc<Object<F>>,
+        event: u32,
+        apc: (u32, u32),
+        iosb: u32,
+        (buffer, limit): (u32, usize),
+    ) -> Result<Self, NtStatus> {
+        let event = match event {
+            0 => None,
+            handle => Some(super::current_process().handle_table.reference_as::<Event>(
+                Handle(handle),
+                &EVENT_TYPE,
+                EVENT_MODIFY_STATE,
+            )?),
+        };
+        ke::usermem::probe_for_write(u64::from(iosb), size_of::<IoStatusBlock32>(), 4)?;
+        if let Some(event) = &event {
+            event.reset();
+        }
+        file.event().clear();
+        let apc = (apc.0 != 0).then_some(apc);
+        Ok(Self { file, event, apc, iosb, buffer, limit })
+    }
+
+    /// La demande de l'appel : livrée par le thread qui la termine si le
+    /// fichier est asynchrone, par l'appelant sinon.
+    pub(super) fn request(&self) -> Arc<Request> {
+        let thread = current_thread();
+        let delivery = (!self.file.is_synchronous()).then(|| Delivery {
+            file: self.file.clone(),
+            event: self.event.clone(),
+            apc: self.apc,
+            iosb: self.iosb,
+            buffer: self.buffer,
+            limit: self.limit,
+        });
+        Request::new(self.file.id(), Box::new(Caller { thread, delivery }))
+    }
+
+    /// La fin d'une E/S qui a fini tout de suite, ou qu'un fichier synchrone
+    /// a attendue : données, bloc d'état, événements, APC ; rend son statut.
+    pub(super) fn complete(&self, completed: &Completed) -> NtStatus {
+        let data = &completed.data[..completed.data.len().min(self.limit)];
+        if !data.is_empty() {
+            if let Err(fault) = ke::usermem::copy_to_user(u64::from(self.buffer), data) {
+                return fault;
+            }
+        }
+        if let Err(fault) = write_iosb(self.iosb, completed.status, completed.information) {
+            return fault;
+        }
+        signal(&**self.file, self.event.as_ref());
+        if let Some((routine, context)) = self.apc {
+            let _ = current_thread().queue_user_apc(routine, context, self.iosb, 0);
+        }
+        completed.status
+    }
+
+    /// Ce que devient l'appel pour ce que rend l'opération : une erreur
+    /// tout de suite, sans rien écrire ; une fin tout de suite ; ou une
+    /// attente, dans l'appel pour un fichier synchrone (`STATUS_PENDING`
+    /// sinon).
+    pub(super) fn finish(&self, result: Result<Io, NtStatus>, request: &Request) -> NtStatus {
+        match result {
+            Err(status) => status,
+            Ok(Io::Done(completed)) => self.complete(&completed),
+            Ok(Io::Pending) if self.file.is_synchronous() => {
+                request.wait(None);
+                let completed = request.take().expect("a finished request keeps its end");
+                self.complete(&completed)
+            }
+            Ok(Io::Pending) => STATUS_PENDING,
+        }
+    }
+}
+
+/// Signale l'événement de l'appelant et celui du fichier.
+fn signal(file: &dyn IoFile, event: Option<&Arc<Object<Event>>>) {
+    if let Some(event) = event {
+        event.set();
+    }
+    file.event().set();
+}
+
+/// Ce que livre la fin d'une E/S asynchrone.
+struct Delivery<F: IoFile> {
+    file: Arc<Object<F>>,
+    event: Option<Arc<Object<Event>>>,
+    apc: Option<(u32, u32)>,
+    iosb: u32,
+    buffer: u32,
+    limit: usize,
+}
+
+/// Le demandeur d'une E/S : son thread, et pour un fichier asynchrone ce
+/// que livre sa fin.
+struct Caller<F: IoFile> {
+    thread: Arc<Object<EThread>>,
+    delivery: Option<Delivery<F>>,
+}
+
+impl<F: IoFile> Requester for Caller<F> {
+    fn thread_id(&self) -> u32 {
+        self.thread.tid()
+    }
+
+    fn abandoned(&self) -> bool {
+        self.thread.is_terminating()
+    }
+
+    /// IopCompleteRequest, depuis le thread qui termine la demande : écrit
+    /// dans le processus du demandeur (une faute laisse la donnée non
+    /// écrite, comme l'APC de fin de NT sous son `try`). Le thread
+    /// demandeur se termine : rien ne va plus dans son processus, mais les
+    /// événements sont signalés (un autre thread peut attendre le fichier).
+    fn deliver(&self, completed: &Completed) {
+        let Some(delivery) = &self.delivery else { return };
+        if self.abandoned() {
+            signal(&**delivery.file, delivery.event.as_ref());
+            return;
+        }
+        let process = self.thread.process();
+        let data = &completed.data[..completed.data.len().min(delivery.limit)];
+        if !data.is_empty() {
+            let _ = process.write_memory(u64::from(delivery.buffer), data);
+        }
+        let block = IoStatusBlock32 { status: completed.status.0, information: completed.information };
+        let _ = process.write_memory(u64::from(delivery.iosb), &block.to_bytes());
+        signal(&**delivery.file, delivery.event.as_ref());
+        if let Some((routine, context)) = delivery.apc {
+            let _ = self.thread.queue_user_apc(routine, context, delivery.iosb, 0);
+        }
+    }
+}
