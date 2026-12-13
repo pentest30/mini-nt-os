@@ -56,10 +56,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | [243](https://github.com/pentest30/mini-nt-os/pull/243) | 3 | 2 | 1 | 0 | 0 | 0 | 0 |
 | [248](https://github.com/pentest30/mini-nt-os/pull/248) | 2 | 1 | 1 | 0 | 0 | 0 | 1 |
-| **Total** | **151** | **86** | **22** | **8** | **7** | **28** | **9** |
+| [250](https://github.com/pentest30/mini-nt-os/pull/250) | 4 | 2 | 0 | 2 | 0 | 0 | 0 |
+| **Total** | **155** | **88** | **22** | **10** | **7** | **28** | **9** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 243 et 248 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
+220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 243, 248 et 250 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
 à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
@@ -72,10 +73,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (86 sur 151). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (88 sur 155). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 151. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 155. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -715,3 +716,17 @@ Manqué, trouvé par Codex sur le même commit :
 | Où | Défaut | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `kernel/ntoskrnl/src/smp.rs:54` | Plus de 32 processeurs, et le BSP après les 32 premières entrées actives de la MADT : la liste le laisse dehors, la boucle démarre ses 32 AP, et le dernier prend le numéro 32, hors du tableau des KPCR. | Fondé | `hal::acpi::local_apics` garde les `MAX_PROCESSORS` premières entrées actives et compte les autres (`ignored`) ; la boucle ne regardait pas `active_count`, et `pcr::init_processor(32)` indexe hors du tableau. | `f67a957` : les processeurs à démarrer viennent de `hal::acpi::LocalApics::others`, 31 au plus quelle que soit la place du BSP ; un test hôte, qui échoue sans la borne. |
+
+## PR 250 : IPI et TLB shootdown
+
+Commit relu par Vortex : `c79207e`. Évalué le 2026-12-13. Quatre remarques ; Codex n'en a fait aucune.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `CLAUDE.md:772` | « Une entrée qui devient présente n'invalide plus rien » (la passation aussi) : `try_map_page` invalide encore quand une entrée au-dessus des feuilles gagne des droits ou qu'une grande page est découpée. | Fondé | `MmPageTables::try_map_page` appelle `invalidate_all` dans ces deux cas. `compat/m8-smp.md` le disait ; CLAUDE.md et la passation l'abrégeaient à tort. | `7b0e70b` : « une feuille qui devient présente sous des entrées inchangées », et ce qui invalide encore. |
+| `kernel/hal/src/tlb.rs:113` | `shoot_down` compte les processeurs et calcule ses cibles avant de prendre le verrou : un AP que `exclusive` démarre entre-temps est oublié et garde une traduction périmée. | Inatteignable | Vrai de la fonction prise seule. Mais les AP démarrent à la fin de la phase 1, par le BSP, dans `exclusive` à DISPATCH_LEVEL : aucun autre code ne change alors de projection (les AP déjà démarrés sont inactifs dans cette PR, et n'ont encore rien à exécuter dans la PR 255). | `7b0e70b` : compté sous le verrou quand même, pour ne pas dépendre de ce moment. |
+| `kernel/mm/src/paging.rs:384` | `unmap_page` peut faire un shootdown sous le verrou du pool, interruptions masquées ; un AP qui attend ce verrou sans servir les IPI laisse le BSP aller au STOP. | Inatteignable | Dans cette PR, les AP n'exécutent que leur boucle inactive et les routines de vérification, qui n'allouent rien (le journal du port série formate sans allocation, `hal::serial`) : aucun AP ne prend le verrou du pool. Le défaut devient atteignable avec des threads sur les AP ; la PR 255 fait servir les IPI à cette attente. | `7b0e70b` : la même attente que dans la PR 255 (`hal::ipi::poll`), pour que la PR tienne seule. |
+| `kernel/ntoskrnl/src/smp.rs:300` | `check_kernel_half` rend la pile même si l'AP n'a pas répondu : un AP en retard lirait une page du noyau déprojetée. | Fondé | `run_on` rend `None` à l'expiration, l'AP pouvant encore exécuter la routine ; la pile était rendue quoi qu'il en soit, et les pages du test aussi par `check_shootdown`, qui ne regardait que la moitié basse. | `7b0e70b` : la pile et les pages gardées si une moitié n'a pas répondu, comme pour la moitié basse. |
+
+Aucune de ces suites n'a de test qui l'aurait vue : deux chemins qu'aucun appelant n'atteint dans cette PR, et un
+délai expiré dans le code de vérification lui-même. Aucun défaut manqué vérifié.
