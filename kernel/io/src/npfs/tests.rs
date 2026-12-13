@@ -486,3 +486,35 @@ fn the_root_parses_relative_names() {
     assert!(file(&npfs, "\\x").parse_relative("\\y").is_err(), "only the root");
     assert!(npfs.parse("x").is_err(), "a name starts with \\");
 }
+
+#[test]
+fn a_transceive_writes_a_message_then_waits_for_the_reply() {
+    let (_npfs, server, client) = connected_messages();
+    // The client reads in byte mode: it may write, not transceive.
+    assert_eq!(client.transceive(b"x".to_vec(), 4, &request(&client)), Err(STATUS_INVALID_PIPE_STATE));
+    let pending = request(&server);
+    assert_eq!(server.transceive(b"start".to_vec(), 4, &pending), Ok(Io::Pending));
+    assert_eq!(read(&client, 64), (b"start".to_vec(), STATUS_SUCCESS), "the message went out");
+    assert!(!pending.is_finished(), "it waits for the reply");
+    assert_eq!(written(&client, b"reply"), 5);
+    let completed = pending.take().expect("finished");
+    assert_eq!((completed.status, completed.data), (STATUS_BUFFER_OVERFLOW, b"repl".to_vec()), "one message");
+    assert_eq!(read(&server, 64), (b"y".to_vec(), STATUS_SUCCESS), "the rest stays");
+}
+
+#[test]
+fn a_transceive_needs_an_empty_read_queue_and_does_not_wait_for_the_quota() {
+    let npfs = Npfs::new();
+    let create = CreatePipe { outbound_quota: 4, ..parameters(FILE_PIPE_MESSAGE_TYPE, FILE_PIPE_MESSAGE_MODE) };
+    let server = server(&npfs, "\\svcctl", &create);
+    let client = client(&npfs, "\\svcctl");
+    written(&client, b"early");
+    assert_eq!(server.transceive(b"x".to_vec(), 4, &request(&server)), Err(STATUS_PIPE_BUSY));
+    assert_eq!(read(&server, 64), (b"early".to_vec(), STATUS_SUCCESS));
+    let pending = request(&server);
+    assert_eq!(server.transceive(b"past the quota".to_vec(), 64, &pending), Ok(Io::Pending), "waits for a reply");
+    assert_eq!(read(&client, 64), (b"past the quota".to_vec(), STATUS_SUCCESS));
+    written(&client, b"ok");
+    assert_eq!(pending.take().map(|c| c.data), Some(b"ok".to_vec()));
+    assert_eq!(file(&npfs, "\\").transceive(Vec::new(), 4, &request(&server)), Err(STATUS_PIPE_DISCONNECTED));
+}

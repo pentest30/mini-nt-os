@@ -53,6 +53,137 @@
     `tpr_self_test` sur `main`, `quantum_self_test` (« 2 switches in 200 ms ») ici, et un run au-delà des 120 s.
     Les deux auto-tests sont corrigés par `claude/smoke-host-stop` (l'entrée au-dessus).
   - **Pas encore** : VirtualBox (de 0,4 à 3,3 % d'erreur sur l'ancienne fenêtre) n'a pas été remesuré.
+
+- **La revue de la PR 245 : ce que montrent les relevés des fautes à zéro** (`claude/m8-quake-review-240`, M8, des
+  docs seules ;
+  [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-245--les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).
+  - **Avant.** La PR 245 a été fusionnée avant l'évaluation des trois remarques de Vortex. Les docs donnaient
+    environ 15 000 fautes à zéro par seconde, le haut des relevés ; elles prêtaient aux sommets de `draw` des fautes du
+    code compilé à la volée, qui n'a pas de symboles ; elles disaient que l'essai de la TLB ne voyait rien, sans dire
+    ce qu'il pouvait voir.
+  - **Ce qui change.** `compat/m8-direct3d.md` et l'entrée de la PR 245, plus bas.
+    - 13 300 fautes par seconde en moyenne sur les douze relevés de la démo, de 9 300 à 15 200 selon le relevé.
+    - La part des sommets est supposée, pas mesurée ; la moitié des fautes écrit dans la scène.
+    - Chaque run de l'essai de la TLB a son intervalle (de 0,76 à 1,28, et de 0,80 à 1,20) : le premier exclut
+      qu'une image raccourcisse de plus d'un quart environ, le second de plus d'un cinquième, pas moins. La plage
+      recommitée fait 86 Kio, pas 88.
+    - Les remarques évaluées dans `revues/mergestorm-vortex.md`, puis les cinq de Vortex sur la PR 249 elle-même :
+      la durée de chaque relevé dite, le gain de l'essai compté en temps d'une image ; les deux remarques sur
+      la sonde sont inatteignables (un échec isolé de `GetDC` n'a pas de cause sur la fenêtre d'un moteur vivant,
+      et une fenêtre toute illisible donne FAIL). Puis les deux de sa passe suivante : les bornes des deux runs.
+  - **Vérifié** : les chiffres recalculés à partir des journaux série des runs du diagnostic (des fichiers de la
+    session, jamais commités) ; `cargo xtask lint`.
+
+- **La revue de la PR 240 : le plancher de Quake demande une démo qui avance** (`claude/m8-quake-review-240`, M8,
+  après la fusion de la PR 240 ;
+  [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-240--quake-sous-mesa-2139-une-image-par-seconde)).
+  - **Avant.** La sonde de `quake-timedemo` disait BELOW 300 s après « Playing demo », sans preuve que la démo
+    avançait : un moteur figé faisait passer le scénario (Codex, P2). La phrase sur le sommeil de l'hôte laissait
+    croire faussés les débits du tableau (Vortex).
+  - **Ce qui change.**
+    - La sonde (`tests/native/quake1.c`) lit 16 × 16 pixels de la fenêtre du moteur toutes les 2 s une fois la démo
+      commencée (GetPixel sur le DC de la fenêtre). Une image qui ne change pas pendant 120 s donne FAIL (« the demo
+      stopped moving ») ; BELOW dit combien de fois elle a changé (« the demo moves: … »), ce que le scénario attend.
+    - `compat/m8-direct3d.md` : le plancher le dit ; la phrase sur le sommeil dit quel run l'a subi, et que les
+      débits du tableau n'en sont pas faussés (le saut vient 49 s après la dernière image comptée).
+    - Les trois remarques évaluées dans `revues/mergestorm-vortex.md` (une seule table de bilan, un seul total).
+  - **Vérifié** (WHPX, un hôte chargé par d'autres QEMU).
+    - `quake-timedemo` passe en 920 s : l'image change 105 fois pendant les 300 s de la démo.
+    - Un run où la sonde suspend le fil principal du moteur une fois la démo en mouvement (un essai temporaire,
+      jamais commité) finit en FAIL, l'image figée depuis 120 s. Avec 60 s, un run a échoué pendant le chargement
+      du niveau, plus d'une minute sur cet hôte : d'où 120 s.
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+- **Les autres processeurs démarrent** (`claude/m8-smp-boot`, M8, HAL, Mm ; ADR-029 proposée, PR 243 ;
+  après la PR 246, `smp = N` ; [`compat/m8-smp.md`](compat/m8-smp.md)).
+  - **Avant.** Mino ne démarrait que le processeur du firmware ; les autres attendaient INIT.
+  - **Ce qui change.**
+    - `hal::acpi::processors` lit la MADT (Local APIC et Local x2APIC actifs, sans doublon, 32 au plus).
+    - `mm::init` réserve quatre pages sous 1 Mio, hors de la page 0 (`mm::trampoline_pages`,
+      `PageUsage::Trampoline`).
+    - `hal::smp` : le trampoline (mode réel → mode long d'un coup, saut lointain écrit en octets), INIT-SIPI-SIPI,
+      `ap_entry`. Par processeur : KPCR (`hal::pcr`, tableau statique), GDT et TSS (`hal::gdt::init_processor`),
+      MSR de SYSENTER, APIC à 1 ms (`hal::timer::init_processor` : LINT0 masqué, LINT1 en NMI).
+    - Seule l'horloge du BSP fait le temps et appelle Ke (`hal::idt::boot_processor_clock`) ; celle d'un AP
+      compte ses interruptions.
+    - `ntoskrnl::smp::start`, au bout de la phase 1 : les AP un à un (deux piles de `mm::kstack` chacun), puis la
+      vérification de leurs horloges (dix interruptions au moins chacune, attendues deux secondes au plus : QEMU
+      sans accélérateur, sur un hôte chargé, en fondait jusqu'à n'en compter que 4 en 100 ms). Les AP restent inactifs.
+    - Scénario `smp-boot` (`smp = 4`).
+  - **Vérifié** (2026-12-12, TCG, sur secteur, d'autres sessions compilant et faisant tourner QEMU sur l'hôte).
+    - `smp-boot` passe sur AMD et Intel (10 à 24 interruptions par processeur, en 20 à 200 ms selon la charge).
+    - Mutation : sans `hal::timer::init_processor` sur les AP, `smp-boot` échoue (« a clock stopped »).
+    - `smoke` à un processeur passe. Un premier `smp-boot` sur AMD s'était arrêté dans `boost_self_test` (test de
+      temps de la phase 1, d'avant les AP, hôte chargé) : relancé seul, il passe.
+  - **Pas encore** : IPI et TLB shootdown (la PR suivante, `claude/m8-smp-tlb`), puis Ke sur N processeurs, les
+    affinités, le nombre de processeurs annoncé, et les mesures de Quake.
+- **Une course de Lpc : une seconde réponse au même message réussissait** (`claude/lpc-reply-race`, M5, étape 7,
+  [`compat/m5-csrss.md`](compat/m5-csrss.md#étape-13--la-connexion-lpc--csrss-et-smss-se-connectent)).
+  - **Vu deux fois**, sur Intel : le 2026-11-25 dans `installed-persistence` (noté plus bas, « à corriger à part »),
+    puis le 2026-12-11 dans `session-shutdown`, sur un hôte chargé, sur `claude/timer-1ms` (le code de
+    `lpc::conversation` est le même sur `main`). STOP 0x1E dans `lpc_connection_self_test`, « replied once » : la
+    seconde NtReplyPort du serveur au même message (`statuses[9]`) rendait STATUS_SUCCESS au lieu de
+    STATUS_REPLY_MESSAGE_MISMATCH.
+  - **La cause.** `reply` cherche le thread qui attend (sous le verrou `WAITERS`), puis prend le verrou de son état.
+    Réveillé, le client se désinscrivait et remettait son état à `Waiting::Reply(None)`, celui d'une requête qui
+    attend encore. Un serveur préempté entre les deux verrous à sa seconde réponse trouvait donc un état « en
+    attente » : il réussissait, et posait sa réponse dans un `Waiter` que plus personne n'attendait. Une réponse au
+    message d'une connexion déjà reprise (`connect` faisait de même) réussissait aussi.
+  - **Ce qui change.**
+    - Le client laisse `Waiting::Done` quand il reprend sa réponse ou sa connexion (`finish`, `take_reply`,
+      `take_connection`), et aussi quand son message n'a pu partir ou que son attente finit autrement. `reply` et
+      `accept` y rendent STATUS_REPLY_MESSAGE_MISMATCH.
+    - `reply` et `accept` sont séparés en une recherche (`waiter`) et une réponse (`answer_request`,
+      `answer_connection`) : un test hôte peut ainsi rejouer l'entrelacement sans fil d'exécution.
+  - **Vérifié.**
+    - Deux tests hôte (`a_reply_after_the_client_took_its_reply_is_refused`,
+      `a_connection_taken_takes_no_other_answer`) : le serveur trouve le client, le client reprend sa réponse ou sa
+      connexion, puis le serveur répond, ou accepte : refusé. Vérifiés par mutation : avec `Reply(None)` remis dans
+      `finish`, les deux échouent (« replied once », « a reply to a connection »).
+    - `cargo xtask lint` ; `cargo test --release --workspace`.
+    - `cargo xtask test --boot` (l'autotest LPC tourne à chaque démarrage) : 238 runs sur 244 passent, dont
+      `session-shutdown` sur AMD et Intel ; `ntfs-readonly` sauté (pas de `mkntfs`). L'hôte était chargé par les
+      QEMU et les compilations d'autres sessions, et le portable s'est mis deux fois en veille pendant la suite.
+      Relancés seuls : `smoke` (Intel, un STOP de `tpr_self_test`), `cmd` (coupé par la veille) et `app-gimp` (son
+      installeur à 900 s) passent. `app-notepadpp` échoue aussi sur `main`, deux runs sur deux : la boîte Remplacer
+      perd ses touches. `app-openoffice` dépasse ses 4 800 s : Writer s'ouvre en 1 248 s (259 à 473 d'habitude) et
+      le parcours s'arrête à « save as ».
+    - `session-work` sur Intel a échoué trois fois. La première, les pools ont grandi de 269 536 octets au tour 3 ;
+      la deuxième, l'autotest de pile s'est arrêté (`overflow.exe` pas fini en 3 s) ; la troisième, les pools ont
+      grandi de 480 octets au tour 4.
+      Quatre runs alternés passent ensuite, deux de `main` et deux de la branche, avec seul `conversation.rs`
+      permuté. Des deux côtés, le total bouge de 192 octets d'une lecture à l'autre. Pas une fuite de la branche.
+    - Après la fusion de `main` (l'horloge à 1 ms, `--smp`) : `cargo xtask lint`, les tests hôte, et `smoke`,
+      `session-shutdown`, `console` (AMD et Intel) et `logon` passent.
+  - **Revue de Vortex** (`dc96578`) : une remarque, inatteignable. Le client qui attend sa connexion ne se réveille
+    que par un refus ou par `complete` : le second verrou d'`answer_connection` trouve toujours `Connection`. Un
+    commentaire le dit ; l'évaluation est dans
+    [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-251--la-course-de-ntreplyport-waitingdone).
+  - **Pas encore** : la croissance de 269 536 octets au tour 3 de `session-work`, vue une fois sur un hôte chargé, et
+    pas cherchée plus avant. À diagnostiquer si elle revient.
+
+- **Le son, premier pas : les services démarrent, PlugPlay répond** (`claude/npfs-transceive`, M8, ADR-030 ;
+  [`compat/m8-son.md`](compat/m8-son.md#le-service-plugplay-sous-mino-le-premier-pas)).
+  - **Avant.** `mmixer` trouve les filtres de son par `setupapi`, qui demande chaque périphérique au service
+    PlugPlay par RPC. Aucun service ne démarrait : `services.exe` leur parle par TransactNamedPipe
+    (FSCTL_PIPE_TRANSCEIVE), que NPFS n'avait pas (« TransactNamedPipe(DcomLaunch, 80) failed (Error 1) »).
+  - **Ce qui change.**
+    - `io::npfs::PipeFile::transceive` (NpTransceive) et sa branche dans `sys::pipe` (METHOD_NEITHER : le message
+      est le tampon d'entrée, la réponse va au tampon de sortie) ; deux tests de NPFS.
+    - `minoinit` passe PlugPlay en démarrage automatique et le démarre, en premier (CommonInstall de `syssetup`) ;
+      `svchost.exe`, `dcomlaunch.dll` et `umpnpmgr.dll` vont sur le disque des scénarios `session`.
+    - `mino.inf` : `ConfigFlags` = `CONFIGFLAG_FAILEDINSTALL` sur `Enum\HTREE\ROOT\0`. Sans lui, `umpnpmgr`
+      installait la racine à chaque démarrage par `rundll32 newdev.dll`, absent, qui restait sur une boîte d'erreur.
+    - Scénario `session-services` (`tests/native/pnp1.c`) : DcomLaunch et PlugPlay tournent, CM_Locate_DevNodeW
+      trouve la racine, CM_Get_Device_IDW rend `HTREE\ROOT\0`.
+  - **Vérifié** (2026-12-12, sur `main` fusionné) : `session-services` passe sur AMD (325,7 s) et Intel (236,5 s),
+    sans « Installing: » de `umpnpmgr` ni boîte de `rundll32` ; `logon` passe (161,4 s : la barre des tâches et le
+    menu Démarrer, `svchost` et PlugPlay lancés) ; `cargo xtask lint`, tests de NPFS. Avant le marquage de la
+    racine, `session-services` passait déjà, mais `rundll32` restait sur sa boîte.
+  - **Conséquence à surveiller** : les services en démarrage automatique des ruches démarrent désormais sur les
+    disques qui les ont (tout l'arbre de ReactOS : les scénarios `app-*`, pas relancés ici).
+  - **Pas encore** : NtGetPlugPlayEvent (le thread d'événements de `umpnpmgr` s'arrête à son premier appel) ; la
+    suite du son, l'interface `KSCATEGORY_AUDIO` d'un filtre servi par le noyau.
+
 - **Les fautes de pages à zéro du thread de wined3d, diagnostiquées** (`claude/m8-wined3d-faults`, M8, des docs
   seules, au-dessus de la PR 238 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).
@@ -62,13 +193,16 @@
     - Le tas de `ntdll` (ReactOS 0.4.16) décommite tout bloc libre d'une page ou plus : RtlFreeHeap décommite si le
       bloc atteint `DeCommitFreeBlockThreshold` **ou** si le total libre atteint `DeCommitTotalFreeThreshold`, et
       RtlCreateHeap ramène le premier seuil à une page. llvmpipe rend et reprend les blocs de données de ses scènes
-      (64 Kio) et les sommets transformés de chaque dessin. D'où environ 15 000 fautes à zéro par seconde, 1,2 Go
-      commités et autant décommités en 20 s, la même plage recommitée 849 fois.
+      (64 Kio), où écrit la moitié des fautes, et sans doute les sommets transformés de chaque dessin (supposé : le
+      code compilé à la volée, un quart des fautes, n'a pas de symboles). D'où environ 13 300 fautes à zéro par
+      seconde en moyenne (9 300 à 15 200 selon le relevé), 1,2 Go commités et autant décommités en 20 s, la même
+      plage recommitée 849 fois.
     - Ce que coûte Mm : une faute 3,2 à 4,7 µs (dont 1,4 µs à parcourir les suites du nœud de la VAD), un commit
       11 µs, un décommit 21 µs ; environ 7,5 % du temps, à l'anisotropie 2.
     - `try_map_page` vide toute la TLB à chaque projection. Sans ce vidage pour une page non présente (un essai
-      temporaire), le temps d'une image ne change pas de façon mesurable : 0,98 dans deux runs où les deux noyaux
-      alternent toutes les 10 s d'un même démarrage (pour le premier, de 0,76 à 1,28 à 95 %).
+      temporaire), l'essai ne voit pas d'effet : 0,98 dans chacun de deux runs où les deux noyaux alternent toutes les
+      10 s d'un même démarrage (de 0,76 à 1,28 à 95 % sur 323 images, de 0,80 à 1,20 sur 79). Le premier exclut
+      qu'une image raccourcisse de plus d'un quart environ, le second de plus d'un cinquième, pas moins.
     - Avec l'horloge d'une milliseconde (la PR 239), Quake fait de 0,5 à 2,4 images par seconde selon la charge de
       l'hôte (six runs) : la mesure d'une image par seconde tient.
   - **Vérifié** : des docs seules ; `cargo xtask lint` et `cargo test --release --workspace` sur la fusion de `main`
@@ -918,7 +1052,8 @@
   l'autotest LPC sur Intel (« replied once ») dans `installed-persistence`, une course préexistante de
   `lpc::conversation::reply` : le serveur trouve le waiter, relâche `WAITERS`, le client réveillé par la première
   réponse le préempte, remet son état à `Reply(None)` et part ; la seconde réponse « réussit ». À corriger à part
-  (un état « répondu » que `request_wait_reply` laisse au lieu de `Reply(None)`, et un test hôte).
+  (un état « répondu » que `request_wait_reply` laisse au lieu de `Reply(None)`, et un test hôte). Corrigé depuis
+  (`Waiting::Done`, `claude/lpc-reply-race` : « Une course de Lpc », en tête de ces notes).
 - **Le relevé des threads, pour le blocage d'Intel** (`claude/intel-hang`, sur la PR 193 ; demandé le 2026-11-24 :
   diagnostiquer le blocage vu une fois sous Intel dans `display-desktop`, après la commande de la boîte Exécuter).
   Le blocage ne s'est pas reproduit : 18 runs Intel de plus, dont 10 avec 8 cœurs de l'hôte occupés, tous réussis
