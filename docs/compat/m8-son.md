@@ -139,15 +139,17 @@ Deux pilotes de `winmm` des binaires épinglés parlent l'interface des pilotes 
 
 - NtDeviceIoControlFile ne connaît que les contrôles privés de l'installateur (`IOCTL_MINO_SETUP_*`,
   `sys::file`), synchrones : un événement ou un APC rendent `STATUS_NOT_IMPLEMENTED`. Il ne transmet rien à un
-  périphérique.
+  périphérique. *Fait depuis pour les fichiers d'un pilote : [le deuxième pas](#le-filtre-du-noyau-et-ses-interfaces-le-deuxième-pas).*
 - Il n'y a pas de gestionnaire PnP : ni clés `Enum` pour les périphériques, ni interfaces de périphériques.
-  NtPlugPlayControl et NtGetPlugPlayEvent n'ont pas de handler.
+  NtPlugPlayControl et NtGetPlugPlayEvent n'ont pas de handler. *Les clés et les interfaces de la carte son :
+  le deuxième pas.*
 - NPFS achève déjà des demandes asynchrones (`io::request` : `STATUS_PENDING`, puis le bloc d'état, l'événement et
   l'APC de fin dans le processus du demandeur).
 - `svchost.exe` tourne sur le disque des scénarios `app-*` (tout l'arbre de ReactOS). Le journal série d'`app-7zip`
   montre que `services.exe` ne parle pas au groupe `DcomLaunch` (« TransactNamedPipe(DcomLaunch, 80) failed
   (Error 1) »). Que le service PlugPlay réponde n'est pas vérifié. *Fait depuis : la section suivante.*
-- Le PCI se lit (`hal::pci` : configuration, barres). Il n'y a pas de pilote de son.
+- Le PCI se lit (`hal::pci` : configuration, barres). Il n'y a pas de pilote de son. *Son début : le deuxième
+  pas.*
 
 ## Le service PlugPlay sous Mino (le premier pas)
 
@@ -163,8 +165,8 @@ donc, sur aucun disque. C'est fait (`io::npfs::PipeFile::transceive`, d'après N
 
 Le service PlugPlay (`umpnpmgr.dll`) est à la demande dans les ruches. L'installation de ReactOS le passe en
 démarrage automatique et le démarre (CommonInstall de `syssetup`, EnableUserModePnpManager) : `minoinit` le fait au
-premier démarrage, avant les comptes. `svchost.exe`, `dcomlaunch.dll` et `umpnpmgr.dll` vont sur le disque des
-scénarios `session` (`userland::files_with`).
+premier démarrage, avant les comptes. `svchost.exe`, `dcomlaunch.dll` et `umpnpmgr.dll` vont sur les disques
+de l'espace utilisateur (`userland::files_with`).
 
 À son démarrage, `umpnpmgr` installe chaque instance d'`Enum` qui n'a ni `Class` ni `CONFIGFLAG_FAILEDINSTALL` : il
 lance `rundll32 newdev.dll,ClientSideInstall`, puis attend qu'il se connecte à son tube. La racine des périphériques
@@ -181,6 +183,71 @@ rend `HTREE\ROOT\0` ; il interdit l'installation au démarrage d'`umpnpmgr` et l
 NtGetPlugPlayEvent n'a pas de handler : le thread d'événements de `umpnpmgr` s'arrête à son premier appel
 (« NtGetPlugPlayEvent() failed »), sans autre effet. Les périphériques qui arrivent après le démarrage attendront
 ces événements.
+
+## Le filtre du noyau et ses interfaces (le deuxième pas)
+
+Le contrôleur HD Audio de QEMU (`intel-hda`, l'ICH6, `8086:2668` ; l'ICH9, `8086:293E`, aussi) est trouvé sur le
+PCI au démarrage (`hda::Controller::probe`), après le montage de la ruche SYSTEM (`ntoskrnl::sound`). Rien sans
+lui : les scénarios sans carte son n'en voient pas trace.
+
+Le noyau sert un sous-ensemble de KS (crate `kernel/ks`) :
+- un filtre (`ks::Filter`) : ses pins (nom, catégorie, sens, communication, formats, instances), ses nœuds (type,
+  nom, contrôle : volume par canal ou sourdine) et leurs connexions, ses catégories ;
+- ses réponses à IOCTL_KS_PROPERTY (`Filter::property`) : une taille demandée par un tampon vide rend
+  `STATUS_BUFFER_OVERFLOW` et la taille ; une liste (KSMULTIPLE_ITEM) se donne aussi en un ULONG, sa taille seule ;
+  un tampon trop petit rend `STATUS_BUFFER_TOO_SMALL` ; ce que le filtre n'a pas, `STATUS_NOT_FOUND` ; un pin, un
+  nœud ou un canal qui n'existe pas, `STATUS_INVALID_PARAMETER` ;
+- le filtre de rendu d'un pilote de son (`ks::audio::render_filter`), dans la forme que `mmixer` lit sur un seul
+  filtre (ci-dessous).
+
+`mmixer` lit la topologie sur un seul filtre si aucun pin n'a de connexion physique. Il lui faut alors, en aval du
+DAC, un pin de pont qui mène lui-même à un autre pin par des nœuds. Le filtre de Mino :
+
+```text
+pin 0 (flux, puits, KSCATEGORY_AUDIO) → DAC → pin 1 (pont « Wave », entrée, KSCATEGORY_AUDIO)
+pin 1 → volume « Wave » → somme → volume « Master Volume » → sourdine « Master Mute » → pin 2 (« Speakers », sortie)
+```
+
+`mmixer` en tire une sortie `waveOut` (les formats du pin 0 : stéréo, 16 bits, 44,1 et 48 kHz pour l'instant) et
+un mixer : la destination « Speakers » avec son volume et sa sourdine, une source « Wave » avec son volume (le pin
+1, une entrée de catégorie KSCATEGORY_AUDIO : la ligne de la sortie wave). Un pin 0 → DAC → volume → sourdine →
+pin 1, sans pin de pont, ferait écrire `mmixer` hors de son tableau de pins (`TopologyPins[-1]`, `controls.c`).
+Les volumes vont de −96 à 0 dB par demi-décibel (le support de base : un KSPROPERTY_STEPPING_LONG par canal),
+deux canaux ; ils sont gardés, pas encore appliqués aux données.
+
+Le pilote (`drivers/audio/hda`) est le périphérique `\Device\HdAudio0` (`io::Device::with_driver`). Io lui donne
+la suite du nom à ouvrir (`io::device_file::Driver::create` : la chaîne de référence `\Wave` ouvre le filtre) et
+ses contrôles (`DeviceControl::control`) ; NtCreateFile rend son handle, NtDeviceIoControlFile lui passe les
+tampons copiés (`sys::device`, METHOD_NEITHER : la valeur d'un SET est le tampon de sortie). Comme
+IopCompleteRequest, une erreur n'écrit rien ; un succès ou un avertissement écrit les données, le bloc d'état,
+signale l'événement de l'appelant et celui du fichier, et met l'APC de fin en file. Les contrôles finissent tous
+tout de suite.
+
+Ce que le noyau écrit (`ntoskrnl::pnp`, volatil, refait à chaque démarrage) :
+- `Enum\PCI\VEN_8086&DEV_2668&SUBSYS_…&REV_…\0&20` : `Class` = `MEDIA` (sans elle, `umpnpmgr` l'installerait par
+  `newdev.dll`), `ClassGUID`, `HardwareID`, `DeviceDesc`, `Mfg`, `ConfigFlags` = 0 ;
+- pour KSCATEGORY_AUDIO et KSCATEGORY_RENDER, `Control\DeviceClasses\{classe}\##?#<instance>#{classe}` et sa
+  valeur `DeviceInstance`, sa sous-clé `#Wave` (`SymbolicLink`, `FriendlyName` « Mino HD Audio », que montre
+  waveOutGetDevCaps ; `Device Parameters` ; `Control\Linked` = 1) ;
+- le lien `\GLOBAL??\<instance>#{classe}` vers `\Device\HdAudio0`.
+
+`tools/mkhive/mino.inf` donne à `winmm` son pilote : `Drivers32`, `wave` = `wdmaud.drv` (une seule valeur : le
+même pilote sous `mixer` compterait chaque périphérique deux fois). `wdmaud.drv` va sur les disques de l'espace
+utilisateur, avec ce qu'il importe (`ksuser.dll`) : la fermeture des imports de `xtask` (`userland::import_closure`)
+suit aussi les `.drv`, qu'elle laissait de côté (`winmm` ne chargeait pas son pilote, faute de `ksuser.dll`). Les
+mappeurs que nomment les ruches (`wavemapper` = `msacm32.drv`, `midimapper` = `midimap.dll`) et `beepmidi.dll`
+ne sont pas sur le disque : `winmm` le dit (LoadLibraryExW, `c0000135`) et compte sans eux. Le mappeur de
+`waveOut` (WAVE_MAPPER) viendra avec le premier son joué. `winmm` charge ses pilotes à DLL_PROCESS_ATTACH : tout
+processus qui le charge charge donc `wdmaud.drv`, dont `mmixer` cherche les interfaces de son (sans carte, il n'en
+trouve aucune ; `timer-resolution` le vérifie sans PlugPlay).
+
+Le scénario `sound-devices` (`audio = hda` : QEMU a la carte, `tests/native/sound1.c` comme shell
+d'Administrator) vérifie l'interface que rend SetupDiGetClassDevs, le filtre ouvert par son chemin et ses
+propriétés, puis ce que `winmm` en montre : une sortie, un mixer, la destination « Speakers ».
+
+Pas encore : le contrôleur lui-même (CORB et RIRB, le codec, le flux de sortie), les pins (KsCreatePin, un nom
+relatif au handle du filtre rend `STATUS_OBJECT_NAME_INVALID`), les données (IOCTL_KS_WRITE_STREAM), les contrôles
+qui attendent.
 
 ## QEMU
 
