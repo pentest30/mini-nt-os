@@ -1,5 +1,51 @@
 # Notes de passation
 
+- **Le son, troisième pas : le pilote HD Audio et la lecture** (`claude/hda-playback`, M8, ADR-030, au-dessus de la
+  PR 252 ; [`compat/m8-son.md`](compat/m8-son.md#le-pilote-hd-audio-et-la-lecture-le-troisième-pas)).
+  - **Avant.** `winmm` voyait une sortie et un mixer, mais waveOutOpen échouait : un nom relatif au handle du filtre
+    (KsCreatePin) rendait `STATUS_OBJECT_NAME_INVALID`, le contrôleur n'était pas mis en route, et
+    NtDeviceIoControlFile finissait tout tout de suite.
+  - **Ce qui change.**
+    - `abi::ks` : KSPIN_CONNECT, KSDATAFORMAT_WAVEFORMATEX, KSSTREAM_HEADER, les états et KSRESET ;
+      `STATUS_NO_MATCH`.
+    - `ks::Filter::connect` et `release` : la demande d'un pin vérifiée (puits, format dans les plages, une
+      instance).
+    - Io : un nom ouvert relativement au handle d'un fichier de pilote va à ce fichier
+      (`DeviceControl::create`, `sys::device::open_relative`) ; les contrôles d'un pilote peuvent attendre
+      (`io::request::Io::Pending`), lire la mémoire du processus pendant l'appel (`io::device_file::UserMemory`) et
+      être annulés ; la fin d'une E/S est commune aux tubes et aux pilotes (`sys::io_call`).
+    - `drivers/audio/hda` : le contrôleur (`controller` : remise à zéro, CORB et RIRB, le flux de sortie, avec un
+      faux contrôleur pour les tests hôte), le codec (`codec` : la première sortie, son format, ses commandes),
+      l'anneau de 128 Kio (`output`), le flux du pin (`stream::Playback` : écritures en file, finies une fois
+      jouées ; états, position, remise à zéro, annulation) ; le pin (`PinFile`).
+    - `ntoskrnl::sound` : la mise en route au démarrage (la barre 0 par la projection directe, la maîtrise du bus,
+      la mémoire du DMA sous 4 Gio) et le thread du son.
+    - `xtask` : `sound = HZ MS` (`xtask/src/wav.rs` : les tons de `sound.wav`, fréquence à 2 % et durée à 10 %) ;
+      scénario `wave-out` (`tests/native/wave1.c`) ; `waveOut*` dans `tests/native/winmm.def`.
+  - **Vérifié** (2026-12-12) : `wave-out` passe sur AMD (75,7 s) et Intel (68,3 s) : la position vaut 317 520
+    octets, waveOutReset rend le tampon aussitôt, et `sound.wav` contient 440,0 Hz pendant 1 010 ms puis 660,0 Hz
+    pendant 510 ms (une fenêtre de 10 ms de plus que le ton). Mutation : un anneau laissé silencieux
+    (`HdaOutput::write` sans copie) fait passer tous les marqueurs du programme, et `xtask` échoue (« sound.wav:
+    2 tone(s) expected, 0 found »). La fréquence se comptait d'abord sur la durée des fenêtres bruyantes : 647,1 Hz
+    pour 660, à la limite des 2 % ; elle se tire maintenant des périodes (test
+    `a_tone_off_the_windows_keeps_its_frequency`). `sound-devices` (137,7 s), `pipes` (36,5 s) et
+    `timer-resolution` (34,0 s) passent ; `cargo xtask lint` ; `cargo test --release --workspace` (1 446 tests).
+  - **À surveiller** : le thread du son doit passer au moins toutes les 743 ms (la longueur de l'anneau), sinon la
+    lecture fait un tour sans qu'il le voie et des écritures finissent trop tard ; il est à la priorité 24. QEMU lit
+    l'anneau en temps réel même quand le système est en retard : un hôte très chargé peut faire entendre du
+    silence entre deux écritures, sans faire échouer `waveOut` (la position suit le DMA). Un seul pin à la fois :
+    un second waveOutOpen échoue (`STATUS_INSUFFICIENT_RESOURCES`, MMSYSERR_ALLOCATED pour `winmm`). Un démarrage
+    sur un hôte chargé (`cargo xtask lint` en même temps) a calibré le timer de l'APIC 7,7 % trop haut et le TSC
+    2,2 % trop haut (68 771 ticks par ms et 2 684 MHz, contre 63 876 et 2 626 au repos) : le temps du système
+    retardait de 8 %, et 1 800 ms de son revenaient en 1 646 ms de GetTickCount. `wave1.c` demande donc les trois
+    quarts de la durée. La calibration sous charge est un défaut à part (`hal::timer`), pas encore suivi. Sur cinq
+    runs, les 36 tampons sont revenus en 1 796 à 1 907 ms, une fois en 2 335 ms, son `sound.wav` à l'heure : le
+    retard est dans le retour du tampon (la fin de l'écriture, l'APC de `mmebuddy`, le thread du programme), pas
+    dans le son ; à mesurer avec DirectSound, dont les notifications en dépendent.
+  - **Pas encore** : DirectSound (le `dsound` de Wine joue par `waveOut` : la PR suivante, avec son scénario), le
+    mélange de plusieurs flux, le volume du mixer appliqué aux données, les registres du contrôleur projetés sans
+    cache, ses interruptions.
+
 - **Les docs qu'une fusion abîme sans conflit, vérifiées par `cargo xtask lint`** (`claude/lint-docs` ;
   `xtask/src/docs.rs`).
   - **Avant** : des PR parallèles qui ajoutaient au même tableau ou au même paragraphe fusionnaient sans conflit,

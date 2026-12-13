@@ -272,6 +272,17 @@ pub const KSDATARANGE_SIZE: usize = 64;
 pub const KSDATARANGE_AUDIO_SIZE: usize = 88;
 
 impl KsDataRangeAudio {
+    /// Whether `wave`, a PCM format, is in the range.
+    pub fn accepts(&self, wave: &WaveFormat) -> bool {
+        let block = u32::from(wave.channels) * u32::from(wave.bits_per_sample) / 8;
+        wave.format_tag == WAVE_FORMAT_PCM
+            && (1..=self.maximum_channels).contains(&u32::from(wave.channels))
+            && (self.minimum_bits_per_sample..=self.maximum_bits_per_sample).contains(&u32::from(wave.bits_per_sample))
+            && (self.minimum_sample_frequency..=self.maximum_sample_frequency).contains(&wave.samples_per_sec)
+            && u32::from(wave.block_align) == block
+            && block != 0
+    }
+
     /// Its bytes: a PCM range of WAVEFORMATEX formats.
     pub fn to_bytes(&self) -> [u8; KSDATARANGE_AUDIO_SIZE] {
         let mut out = [0; KSDATARANGE_AUDIO_SIZE];
@@ -316,6 +327,190 @@ pub const KSSTATE_ACQUIRE: u32 = 1;
 pub const KSSTATE_PAUSE: u32 = 2;
 pub const KSSTATE_RUN: u32 = 3;
 
+/// KSRESET, the input of IOCTL_KS_RESET_STATE.
+pub const KSRESET_BEGIN: u32 = 0;
+pub const KSRESET_END: u32 = 1;
+
+/// KSNAME_Pin as KsCreatePin (`ksuser`) writes it before the `\` and the
+/// parameters of a pin's creation.
+pub const KSSTRING_PIN: &str = "{146F1A80-4791-11D0-A5D6-28DB04C10000}";
+
+/// The parameters of a creation relative to a KS object: the bytes after
+/// `object` (KSSTRING_Pin…) and a `\` in `name`, the UTF-16LE bytes of the
+/// ObjectName. The object's name is compared without case, as KS does.
+pub fn create_parameters<'a>(name: &'a [u8], object: &str) -> Option<&'a [u8]> {
+    let prefix = object.len() * 2 + 2;
+    if name.len() < prefix {
+        return None;
+    }
+    let units = name[..prefix].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
+    let expected = object.encode_utf16().chain(core::iter::once(u16::from(b'\\')));
+    let same = units.zip(expected).all(|(unit, want)| match (u8::try_from(unit), u8::try_from(want)) {
+        (Ok(a), Ok(b)) => a.eq_ignore_ascii_case(&b),
+        _ => unit == want,
+    });
+    same.then(|| &name[prefix..])
+}
+
+/// KSPIN_CONNECT: the interface and the medium (two KSIDENTIFIERs), the
+/// pin to create (`PinId`), the pin it connects to (`PinToHandle`, NULL for
+/// a sink) and its priority.
+pub const KSPIN_CONNECT_SIZE: usize = 64;
+/// KSDATAFORMAT: its size, flags, sample size, a reserved word, then the
+/// major format, the sub-format and the specifier.
+pub const KSDATAFORMAT_SIZE: usize = 64;
+/// WAVEFORMATEX, packed as `mmsystem.h` declares it.
+pub const WAVEFORMATEX_SIZE: usize = 18;
+/// WAVEFORMATEX.wFormatTag of PCM.
+pub const WAVE_FORMAT_PCM: u16 = 1;
+
+/// A WAVEFORMATEX.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WaveFormat {
+    pub format_tag: u16,
+    pub channels: u16,
+    pub samples_per_sec: u32,
+    pub avg_bytes_per_sec: u32,
+    pub block_align: u16,
+    pub bits_per_sample: u16,
+}
+
+impl WaveFormat {
+    /// The WAVEFORMATEX at the start of `bytes`.
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < WAVEFORMATEX_SIZE {
+            return None;
+        }
+        let get16 = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+        Some(Self {
+            format_tag: get16(0),
+            channels: get16(2),
+            samples_per_sec: get32(bytes, 4),
+            avg_bytes_per_sec: get32(bytes, 8),
+            block_align: get16(12),
+            bits_per_sample: get16(14),
+        })
+    }
+
+    /// Its 18 bytes (`cbSize` 0).
+    pub fn to_bytes(&self) -> [u8; WAVEFORMATEX_SIZE] {
+        let mut out = [0; WAVEFORMATEX_SIZE];
+        out[0..2].copy_from_slice(&self.format_tag.to_le_bytes());
+        out[2..4].copy_from_slice(&self.channels.to_le_bytes());
+        put32(&mut out, 4, self.samples_per_sec);
+        put32(&mut out, 8, self.avg_bytes_per_sec);
+        out[12..14].copy_from_slice(&self.block_align.to_le_bytes());
+        out[14..16].copy_from_slice(&self.bits_per_sample.to_le_bytes());
+        out
+    }
+}
+
+/// What a pin's creation asks: KSPIN_CONNECT, then its KSDATAFORMAT (here,
+/// one of audio, its WAVEFORMATEX after it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PinConnect {
+    pub pin_id: u32,
+    /// `PinToHandle`: 0 for a pin that others connect to (a sink).
+    pub pin_to_handle: u32,
+    pub major_format: Guid,
+    pub sub_format: Guid,
+    pub specifier: Guid,
+    /// The WAVEFORMATEX after the data format, if its specifier says so.
+    pub wave: Option<WaveFormat>,
+}
+
+impl PinConnect {
+    /// The parameters of a pin's creation ([`create_parameters`]).
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < KSPIN_CONNECT_SIZE + KSDATAFORMAT_SIZE {
+            return None;
+        }
+        let format = &bytes[KSPIN_CONNECT_SIZE..];
+        let format_size = get32(format, 0) as usize;
+        let specifier = Guid::from_bytes(&format[48..])?;
+        let wave = if specifier == KSDATAFORMAT_SPECIFIER_WAVEFORMATEX {
+            if format_size < KSDATAFORMAT_SIZE + WAVEFORMATEX_SIZE {
+                return None;
+            }
+            Some(WaveFormat::parse(&format[KSDATAFORMAT_SIZE..])?)
+        } else {
+            None
+        };
+        Some(Self {
+            pin_id: get32(bytes, 48),
+            pin_to_handle: get32(bytes, 52),
+            major_format: Guid::from_bytes(&format[16..])?,
+            sub_format: Guid::from_bytes(&format[32..])?,
+            specifier,
+            wave,
+        })
+    }
+
+    /// The parameters for `pin_id` and an audio `wave` format, as `mmixer`
+    /// builds them (KSINTERFACE_STANDARD_STREAMING, KSMEDIUM_TYPE_ANYINSTANCE,
+    /// KSDATAFORMAT_WAVEFORMATEX of 88 bytes).
+    pub fn audio(pin_id: u32, wave: &WaveFormat) -> [u8; KSPIN_CONNECT_SIZE + KSDATAFORMAT_WAVEFORMATEX_SIZE] {
+        let mut out = [0; KSPIN_CONNECT_SIZE + KSDATAFORMAT_WAVEFORMATEX_SIZE];
+        out[0..16].copy_from_slice(&KSINTERFACESETID_STANDARD.to_bytes());
+        out[24..40].copy_from_slice(&KSMEDIUMSETID_STANDARD.to_bytes());
+        put32(&mut out, 48, pin_id);
+        put32(&mut out, 56, 1); // KSPRIORITY_NORMAL
+        let format = &mut out[KSPIN_CONNECT_SIZE..];
+        put32(format, 0, KSDATAFORMAT_WAVEFORMATEX_SIZE as u32);
+        put32(format, 8, u32::from(wave.block_align));
+        format[16..32].copy_from_slice(&KSDATAFORMAT_TYPE_AUDIO.to_bytes());
+        format[32..48].copy_from_slice(&KSDATAFORMAT_SUBTYPE_PCM.to_bytes());
+        format[48..64].copy_from_slice(&KSDATAFORMAT_SPECIFIER_WAVEFORMATEX.to_bytes());
+        format[64..82].copy_from_slice(&wave.to_bytes());
+        out
+    }
+}
+
+/// sizeof(KSDATAFORMAT_WAVEFORMATEX): KSDATAFORMAT, then WAVEFORMATEX,
+/// rounded up to the alignment of KSDATAFORMAT (8).
+pub const KSDATAFORMAT_WAVEFORMATEX_SIZE: usize = 88;
+/// KSINTERFACESETID_Standard and KSMEDIUMSETID_Standard.
+pub const KSINTERFACESETID_STANDARD: Guid =
+    Guid::new(0x1A8766A0, 0x62CE, 0x11CF, [0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00]);
+pub const KSMEDIUMSETID_STANDARD: Guid =
+    Guid::new(0x4747B320, 0x62CE, 0x11CF, [0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00]);
+
+/// KSSTREAM_HEADER of an i386 process: its size, flags, presentation time
+/// (KSTIME) and duration, then `FrameExtent`, `DataUsed`, `Data` and
+/// `OptionsFlags`.
+pub const KSSTREAM_HEADER_SIZE: usize = 48;
+
+/// What a KSSTREAM_HEADER says of its data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KsStreamHeader {
+    /// `Size`: this header, and what follows it, up to the next one.
+    pub size: u32,
+    pub frame_extent: u32,
+    pub data_used: u32,
+    /// `Data`, an address in the caller's process.
+    pub data: u32,
+    pub options_flags: u32,
+}
+
+impl KsStreamHeader {
+    /// The header at the start of `bytes`.
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < KSSTREAM_HEADER_SIZE {
+            return None;
+        }
+        Some(Self {
+            size: get32(bytes, 0),
+            frame_extent: get32(bytes, 32),
+            data_used: get32(bytes, 36),
+            data: get32(bytes, 40),
+            options_flags: get32(bytes, 44),
+        })
+    }
+}
+
+/// KSAUDIO_POSITION: `PlayOffset` and `WriteOffset`, two DWORDLONGs.
+pub const KSAUDIO_POSITION_SIZE: usize = 16;
+
 const _: () = {
     assert!(size_of::<Guid>() == 16);
     assert!(size_of::<KsProperty>() == KSPROPERTY_SIZE);
@@ -327,6 +522,7 @@ const _: () = {
     assert!(IOCTL_KS_WRITE_STREAM == 0x002F_8013);
     assert!(IOCTL_KS_READ_STREAM == 0x002F_4017);
     assert!(IOCTL_KS_RESET_STATE == 0x002F_001B);
+    assert!(KSDATAFORMAT_WAVEFORMATEX_SIZE == (KSDATAFORMAT_SIZE + WAVEFORMATEX_SIZE).next_multiple_of(8));
 };
 
 fn put32(out: &mut [u8], at: usize, value: u32) {
@@ -348,6 +544,42 @@ mod tests {
         assert_eq!(format!("{KSCATEGORY_AUDIO}"), "{6994ad04-93ef-11d0-a3cc-00a0c9223196}");
         assert_eq!(format!("{GUID_DEVCLASS_MEDIA}"), "{4d36e96c-e325-11ce-bfc1-08002be10318}");
         assert_eq!(Guid::from_bytes(&KSNODETYPE_DAC.to_bytes()), Some(KSNODETYPE_DAC));
+    }
+
+    #[test]
+    fn a_pin_is_created_by_its_name_and_its_connect_parameters() {
+        let wave = WaveFormat {
+            format_tag: WAVE_FORMAT_PCM,
+            channels: 2,
+            samples_per_sec: 44100,
+            avg_bytes_per_sec: 176_400,
+            block_align: 4,
+            bits_per_sample: 16,
+        };
+        let parameters = PinConnect::audio(0, &wave);
+        // KsCreatePin: KSSTRING_Pin in upper case, `\`, the parameters.
+        let mut name: alloc::vec::Vec<u8> =
+            "{146f1a80-4791-11d0-a5d6-28db04c10000}\\".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        name.extend_from_slice(&parameters);
+        let rest = create_parameters(&name, KSSTRING_PIN).expect("the pin's name");
+        let connect = PinConnect::parse(rest).unwrap();
+        assert_eq!((connect.pin_id, connect.pin_to_handle, connect.wave), (0, 0, Some(wave)));
+        assert_eq!(connect.sub_format, KSDATAFORMAT_SUBTYPE_PCM);
+        assert_eq!(create_parameters(&name[..10], KSSTRING_PIN), None);
+        assert_eq!(create_parameters(&name, "{0}"), None);
+        assert_eq!(PinConnect::parse(&rest[..100]), None, "a short format");
+    }
+
+    #[test]
+    fn a_stream_header_gives_its_data() {
+        let mut header = [0u8; KSSTREAM_HEADER_SIZE];
+        put32(&mut header, 0, 48);
+        put32(&mut header, 32, 16384);
+        put32(&mut header, 36, 16000);
+        put32(&mut header, 40, 0x0012_0000);
+        let parsed = KsStreamHeader::parse(&header).unwrap();
+        assert_eq!((parsed.size, parsed.frame_extent, parsed.data_used, parsed.data), (48, 16384, 16000, 0x12_0000));
+        assert_eq!(KsStreamHeader::parse(&header[..40]), None);
     }
 
     #[test]

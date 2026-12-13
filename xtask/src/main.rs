@@ -45,6 +45,7 @@ mod tar;
 #[cfg(windows)]
 mod timer_resolution;
 mod userland;
+mod wav;
 mod zip;
 
 use std::path::{Path, PathBuf};

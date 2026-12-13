@@ -80,10 +80,11 @@ Ce qui ressort :
   sur les documents qui contredisent le code.
 - **Les remarques sans suite.** Elles sont 28 sur 162. Le bot juge d'après la documentation de Win32 ou Wine, alors que
 | [252](https://github.com/pentest30/mini-nt-os/pull/252) | 5 | 2 | 0 | 0 | 1 | 2 | 0 |
-| **Total** | **166** | **88** | **27** | **11** | **10** | **30** | **10** |
+| [254](https://github.com/pentest30/mini-nt-os/pull/254) | 8 | 6 | 0 | 1 | 0 | 1 | 0 |
+| **Total** | **174** | **94** | **27** | **12** | **10** | **31** | **10** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251 et 252 ; sur les PR 173, 175, 178, 212, 215 et 220,
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251, 252 et 254 ; sur les PR 173, 175, 178, 212, 215 et 220,
 Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242
 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220
 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242,
@@ -96,10 +97,10 @@ des PR 249 et 251 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (88 sur 166). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (94 sur 174). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 30 sur 166. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 31 sur 174. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -812,5 +813,26 @@ compte).
 | `kernel/ks/src/tests.rs:175` | Le test et `Volume::description` mettent le pas de KSPROPERTY_STEPPING_LONG avant les bornes ; dans KS, les bornes viendraient d'abord, et `mmixer` lirait le pas comme minimum. | Faux | `ks.h` de ReactOS : `SteppingDelta`, `Reserved`, puis `Bounds` (`sdk/include/psdk/ks.h:1641`) ; `mmixer` lit `Range->Bounds.SignedMinimum` et `SignedMaximum` après `Members + 1` (`sdk/lib/drivers/sound/mmixer/controls.c:190` à `:197`). Le test lit le minimum en 64, après la description (40 octets), l'en-tête des membres (16), le pas et le mot réservé. | Rien ; réponse dans le fil. |
 | `kernel/ntoskrnl/src/sys/device.rs:113` | Les événements de l'appelant et du fichier sont remis à zéro avant le pilote et les copies : une erreur les laisse à zéro, et qui les attend bloque, contre le commentaire du module (« une erreur n'écrit rien »). | Sans suite | IopDeviceFsIoControl remet l'événement de l'appelant et celui du fichier à zéro avant l'IRP (`ntoskrnl/io/iomgr/iofunc.c:136`, `:275`), et IopCompleteRequest ne les signale pas pour une erreur d'une requête qui n'a pas rendu `STATUS_PENDING` (`irp.c:331`) : l'appelant ne les attend pas, il a l'erreur. Le commentaire du module ne disait pas la remise à zéro. | Le commentaire du module dit la remise à zéro, et qu'une erreur laisse les deux événements à zéro. |
 | `tests/native/minoinit.c:326` | L'attente de PlugPlay boucle sans borne tant que le service démarre : un `umpnpmgr` figé finirait l'installation au délai du scénario, sans ligne `[minoinit] stopped:`. | Fondé | La boucle suit EnableUserModePnpManager de `syssetup`, sans borne aussi (`dll/win32/syssetup/install.c`), mais `minoinit` est le programme d'installation de Mino : rien ne dépend de son attente, et l'attente de la SAM qui suit est bornée (`SAM_WAIT_MS`). Un service qui reste à démarrer n'aurait laissé que le relevé du run expiré. | `PNP_WAIT_MS` (60 s) : passé ce temps, la ligne dit le temps, le point de contrôle et l'indication d'attente, puis `stop`. Pas de test : aucun scénario ne fige PlugPlay au démarrage. |
+
+Aucun défaut manqué vérifié.
+
+## PR 254 : la lecture (le pin du flux et le pilote HD Audio)
+
+Commits relus par Vortex : `cdc1da9` (la PR entière, 57 fichiers sur 58), puis `0ba1d76` (l'entrée de la CI) et
+`6113a75` (la fusion de la PR 252), qui redonnent les cinq mêmes remarques « hors des lignes changées ». La passe de
+`6113a75` redonne celle de `minoinit.c`, que la fusion venait de corriger. Codex a relu `cdc1da9` (trois remarques,
+P2). Évalué le 2026-12-13. La PR est empilée sur la PR 252 : la première passe a relu ses commits avec ceux de la 252,
+et la remarque de `minoinit.c` y est celle de la 252.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-son.md:13` | Le chemin de waveOutOpen donne KSDATAFORMAT_WAVEFORMATEX de 82 octets ; `KSDATAFORMAT_WAVEFORMATEX_SIZE` vaut 88, et `PinConnect::audio` en construit 88. | Fondé | 82 est la somme de KSDATAFORMAT (64) et de WAVEFORMATEX (18) ; la structure est alignée sur 8 (l'union de KSDATAFORMAT avec un LONGLONG, `ks.h`), et `mmixer` alloue `sizeof(KSDATAFORMAT_WAVEFORMATEX)` (`sdk/lib/drivers/sound/mmixer/wave.c:258`). | `1a384ec` : « 88 : 64 et 18, arrondis à 8 ». |
+| `drivers/audio/hda/src/controller.rs:270` | Une commande expirée (`NoResponse`) laisse la lecture du RIRB où elle était : sa réponse tardive passe pour celle de la commande suivante. | Fondé | `bring_up` passe au codec suivant après une erreur, et chaque démarrage du flux reprend le contrôleur : une réponse arrivée après l'attente (un million de lectures de registre) aurait répondu à la commande d'après. QEMU répond tout de suite, d'où aucun symptôme. | `8b90b1d` : une commande part de la position d'écriture du RIRB, ce qui la précède est sauté ; test `a_late_response_is_not_the_next_commands` (le codec du test retient ses réponses ; vérifié par mutation). |
+| `kernel/ks/src/lib.rs:20` | L'en-tête du crate dit les pins, les flux et les états de connexion « pas encore » faits ; la PR les fait. | Fondé | `Filter::connect` et `release` sont dans `ks::filter`, le flux et ses états dans `hda::stream`. | `9e44d1f` : l'en-tête dit où ils sont, et ce qui manque (événements, allocateurs, horloges). |
+| `kernel/ntoskrnl/src/sys/io_call.rs:196` | Une demande dont le thread se termine (`abandoned`) finit sans `deliver` : ni l'événement de l'appelant ni celui du fichier, remis à zéro au début de l'E/S, ne sont signalés, et qui attend le fichier bloque. | Fondé | `Request::finish` sautait `deliver` pour un demandeur abandonné, et `signal` n'est appelé que là. Le défaut était déjà dans `main` (`sys::pipe`), que la PR déplace dans `sys::io_call`. IopCompleteRequest signale encore les événements d'un IRP qu'IoCancelThreadIo annule. Le même défaut, par un autre chemin : une lecture de tube abandonnée était retirée de la file sans finir (`Deferred::drop_later`). | `f2cb76c` : `finish` livre toujours ; la livraison d'un demandeur abandonné signale les deux événements sans écrire dans son processus ni mettre son APC en file ; la lecture retirée finit avec `STATUS_CANCELLED`. Test `a_read_of_an_abandoned_thread_takes_no_data` (la lecture finit annulée, sans données, et sa fin est livrée). Pas encore : annuler les E/S d'un thread qui se termine (IoCancelThreadIo). |
+| `tests/native/minoinit.c:326` | L'attente de PlugPlay boucle sans borne. | Fondé | Redite de la PR 252. | `5576fa8` (PR 252), fusionné par `6113a75`. |
+| `kernel/io/src/npfs/mod.rs:716` (Codex, P2) | `transceive` écrit avec `FILE_PIPE_MESSAGE_MODE` au lieu du mode de lecture de l'autre extrémité. | Sans suite | Redite de la remarque de Vortex sur la PR 252 : NpTransceive de ReactOS passe `FILE_PIPE_MESSAGE_MODE` (`drivers/filesystems/npfs/fsctrl.c:549`). | Rien ; réponse dans le fil. |
+| `drivers/audio/hda/src/stream.rs:417` (Codex, P2) | NtCancelIoFile d'un thread vide la file entière du pin et remet ses positions à zéro : deux threads qui écrivent par le même handle, l'un annule les écritures de l'autre. | Inatteignable | NtCancelIoFile n'annule que les IRP du thread qui l'appelle, mais `mmebuddy` écrit d'un seul thread, et ni lui, ni `wdmaud.drv`, ni `winmm` n'appellent CancelIo (`git grep` dans 0.4.16). Le commentaire de la fonction le disait. | Corrigé quand même (`5ba0d4e`) : seules les écritures du thread finissent annulées ; les autres restent à la suite des données jouées, ce qui était copié sans être joué revenant en file. Test `a_cancel_takes_only_the_threads_writes`. |
+| `drivers/audio/hda/src/lib.rs:124` (Codex, P2) | La plage de 44 100 à 48 000 Hz laisse créer un pin à 46 000 Hz, que le flux refuse au passage en RUN (`STATUS_NO_MATCH`). | Fondé | `Filter::connect` accepte toute fréquence d'une plage, et `codec::stream_format` ne connaît que 44 100 et 48 000 Hz : un waveOutOpen à une fréquence entre les deux créait le pin, puis échouait plus loin, au lieu d'échouer à l'ouverture, où le mappeur peut convertir. | `9f48398` : une plage par fréquence, 44,1 kHz d'abord (`mmixer` ne lit que la première, MMixerFindAudioDataRange : les capacités ne changent pas) ; test `its_ranges_take_only_what_the_stream_plays`. |
 
 Aucun défaut manqué vérifié.

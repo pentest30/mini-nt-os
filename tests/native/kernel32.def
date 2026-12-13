@@ -65,6 +65,7 @@ SetEvent@4
 SetLastError@4
 SetNamedPipeHandleState@16
 Sleep@4
+VirtualAlloc@16
 VirtualQuery@12
 WaitForMultipleObjects@16
 WaitForSingleObject@8

@@ -771,7 +771,17 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `\GLOBAL??`, volatils (`ntoskrnl::sound`) ; `Drivers32` `wave` = `wdmaud.drv` dans `mino.inf` ; `audio = hda`
   dans un scénario donne la carte à QEMU (`sound.wav` du run) ; scénario `sound-devices`
   (`tests/native/sound1.c` : l'interface par SetupDiGetClassDevs, le filtre ouvert, une sortie et un mixer de
-  `winmm`).
+  `winmm`). Le troisième pas : la lecture. Le pin du flux (KsCreatePin : un nom relatif au handle du filtre va au
+  fichier du pilote, `DeviceControl::create`, `sys::device::open_relative` ; `ks::Filter::connect`, une instance ;
+  `abi::ks::PinConnect`) ; ses écritures (IOCTL_KS_WRITE_STREAM : les données copiées du processus,
+  `io::device_file::UserMemory`) attendent et finissent une fois jouées (`hda::stream::Playback` : le temps du flux
+  tiré de la position de lecture, l'anneau remis à zéro derrière elle ; états, KSAUDIO_POSITION, KSRESET) ; la fin
+  d'une E/S commune aux tubes et aux pilotes (`sys::io_call`). Le contrôleur (`hda::controller` : CORB et RIRB,
+  RIRBCTL avec son interruption sans quoi QEMU s'arrête), le codec (`hda::codec` : la première sortie), le flux de
+  sortie (`hda::output`, un anneau de 128 Kio), mis en route au démarrage (`ntoskrnl::sound` : la maîtrise du bus,
+  `hal::pci::enable_bus_master`) avec le thread du son (toutes les 5 ms tant que le DMA tourne). Scénario
+  `wave-out` (`tests/native/wave1.c` : deux tons par `waveOut`, retrouvés dans `sound.wav` par `sound = HZ MS`,
+  `xtask/src/wav.rs`).
   Le multiprocesseur, avancé du M10 au M8 ([`docs/compat/m8-smp.md`](docs/compat/m8-smp.md), ADR-029 proposée) :
   les AP démarrent. Au bout de la phase 1, `ntoskrnl::smp::start` démarre ceux de la MADT (`hal::acpi::processors`)
   par INIT-SIPI-SIPI, un à la fois, sur un trampoline qui passe du mode réel au mode long d'un coup (`hal::smp`,
@@ -855,6 +865,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   sinon un. La clé `cpus` nomme les modèles de CPU (`default`, `intel`), pas un nombre.
 - `audio = hda` : la carte son HD Audio de QEMU (`intel-hda`, l'ICH6, et le codec `hda-output`), dont QEMU écrit
   le son dans `sound.wav` du répertoire du run (ADR-030, scénario `sound-devices`).
+- `sound = HZ MS` (avec `audio = hda`) : une fois le run passé, `sound.wav` doit contenir ces tons, une ligne par ton,
+  dans l'ordre (fréquence à 2 % près, durée à 10 % près ; `xtask/src/wav.rs`, scénario `wave-out`).
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
   charge le chargeur au-dessus de 4 Gio.
 - `session = PROGRAMME.EXE` : le vrai `winlogon` installe le système (`minoinit`, premier démarrage), ouvre la

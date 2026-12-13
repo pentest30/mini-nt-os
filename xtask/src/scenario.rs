@@ -158,6 +158,9 @@ pub struct Scenario {
     /// The guest has a sound card (`audio = hda`: QEMU's Intel HDA and its
     /// codec), whose output QEMU writes to `sound.wav` of the run directory.
     pub audio: bool,
+    /// The tones the guest must play, in order (`sound = HZ MS`), checked in
+    /// `sound.wav` once QEMU has ended (`crate::wav`).
+    pub sound: Vec<crate::wav::Tone>,
     /// Pixels the screen must show once the markers are found.
     pub screen: Vec<crate::screen::Pixel>,
     /// How long the screen may take to show them once the markers are found
@@ -344,6 +347,7 @@ impl Scenario {
             memory_mb: None,
             smp: None,
             audio: false,
+            sound: Vec::new(),
             screen: Vec::new(),
             screen_wait: Duration::ZERO,
             screen_size: None,
@@ -463,6 +467,7 @@ impl Scenario {
                     "hda" => sc.audio = true,
                     _ => return Err(format!("{}: unknown audio `{value}`", at())),
                 },
+                "sound" => sc.sound.push(crate::wav::Tone::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "smp" => {
                     let processors = crate::qemu::parse_smp(value).map_err(|e| format!("{}: {e}", at()))?;
                     sc.smp = Some(processors);
@@ -509,6 +514,9 @@ impl Scenario {
                     "{name}/{SCENARIO_FILE}: `session = {program}` sets up then logs on: a system disk and `boots` from 2"
                 ));
             }
+        }
+        if !sc.sound.is_empty() && !sc.audio {
+            return Err(format!("{name}/{SCENARIO_FILE}: `sound` without `audio = hda`"));
         }
         if sc.screen_size.is_some() && sc.screen.is_empty() {
             return Err(format!("{name}/{SCENARIO_FILE}: `screen-size` without `screen` pixels"));

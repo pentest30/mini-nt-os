@@ -1,33 +1,52 @@
 //! Le son HD Audio (02 §8, `drivers/audio/hda` ; ADR-030) : le contrôleur
 //! Intel HDA trouvé sur le PCI, et le filtre KS qu'il sert à `mmixer`.
 //!
-//! Le premier pas (`docs/compat/m8-son.md`) : le contrôleur est trouvé
-//! ([`Controller::probe`] : l'ICH6 de QEMU, `intel-hda`, que VirtualBox
-//! émule aussi, et l'ICH9, `ich9-intel-hda`), son filtre de rendu s'ouvre
-//! par la chaîne de référence de son interface ([`REFERENCE`]) et répond aux
-//! propriétés de `mmixer` ([`HdaDriver`]). Le noyau l'inscrit comme
-//! périphérique et déclare ses interfaces (`ntoskrnl::sound`).
+//! Le contrôleur est trouvé ([`Controller::probe`] : l'ICH6 de QEMU,
+//! `intel-hda`, que VirtualBox émule aussi, et l'ICH9, `ich9-intel-hda`), son
+//! filtre de rendu s'ouvre par la chaîne de référence de son interface
+//! ([`REFERENCE`]) et répond aux propriétés de `mmixer` ([`HdaDriver`]). Le
+//! noyau l'inscrit comme périphérique et déclare ses interfaces
+//! (`ntoskrnl::sound`), puis le met en route ([`output::HdaOutput`] : ses
+//! anneaux de commandes, la première sortie de son codec, un flux de sortie).
+//! Un pin du flux se crée sous le filtre (KsCreatePin) ; ses écritures vont
+//! au flux ([`stream::Playback`]), et finissent une fois jouées
+//! (`docs/compat/m8-son.md`, le troisième pas).
 //!
-//! Pas encore : le contrôleur lui-même (CORB et RIRB, le codec, le flux de
-//! sortie), les pins (KsCreatePin) et les données. Les formats du filtre
-//! sont ceux qu'un codec HDA prend presque toujours (16 bits, stéréo, 44,1 et
-//! 48 kHz) : le codec les donnera (AC_PAR_PCM).
+//! Pas encore : plusieurs pins à la fois (le mélange), le volume du mixer
+//! appliqué aux données, les interruptions du contrôleur. Les formats du
+//! filtre sont ceux qu'un codec HDA prend presque toujours (16 bits, stéréo,
+//! 44,1 et 48 kHz) : le codec les donnera (AC_PAR_PCM).
 
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 extern crate alloc;
 
+pub mod codec;
+pub mod controller;
+pub mod output;
+pub mod stream;
+
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
-use abi::ks::{KsDataRangeAudio, IOCTL_KS_PROPERTY};
-use abi::ntstatus::{NtStatus, STATUS_INVALID_DEVICE_REQUEST, STATUS_OBJECT_NAME_NOT_FOUND};
+use abi::ks::{
+    create_parameters, KsDataRangeAudio, KsProperty, KsStreamHeader, IOCTL_KS_PROPERTY, IOCTL_KS_RESET_STATE,
+    IOCTL_KS_WRITE_STREAM, KSAUDIO_POSITION_SIZE, KSPROPERTY_AUDIO_POSITION, KSPROPERTY_CONNECTION_STATE,
+    KSPROPERTY_TYPE_GET, KSPROPERTY_TYPE_SET, KSPROPSETID_AUDIO, KSPROPSETID_CONNECTION, KSRESET_BEGIN, KSRESET_END,
+    KSSTREAM_HEADER_SIZE, KSSTRING_PIN,
+};
+use abi::ntstatus::{
+    NtStatus, STATUS_BUFFER_TOO_SMALL, STATUS_DEVICE_NOT_READY, STATUS_INVALID_DEVICE_REQUEST,
+    STATUS_INVALID_PARAMETER, STATUS_NOT_FOUND, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_SUCCESS,
+};
 use hal::pci::{self, Function};
 use io_manager::device_file::{Control, DeviceControl, Driver};
-use io_manager::request::Completed;
+use io_manager::request::{Completed, Io, Request};
 use ks::Filter;
 
 /// Les contrôleurs HDA connus : (fabricant, modèle, nom).
@@ -96,26 +115,36 @@ impl Controller {
     }
 }
 
-/// Les formats du pin du flux.
+/// Les formats du pin du flux : une plage par fréquence que le flux sait
+/// jouer ([`codec::stream_format`]), 44,1 kHz d'abord (`mmixer` ne lit que la
+/// première plage pour les capacités de la sortie).
 fn ranges() -> Vec<KsDataRangeAudio> {
-    vec![KsDataRangeAudio {
-        maximum_channels: 2,
-        minimum_bits_per_sample: 16,
-        maximum_bits_per_sample: 16,
-        minimum_sample_frequency: 44100,
-        maximum_sample_frequency: 48000,
-    }]
+    [44100, 48000]
+        .into_iter()
+        .map(|rate| KsDataRangeAudio {
+            maximum_channels: 2,
+            minimum_bits_per_sample: 16,
+            maximum_bits_per_sample: 16,
+            minimum_sample_frequency: rate,
+            maximum_sample_frequency: rate,
+        })
+        .collect()
 }
 
-/// Le pilote d'un contrôleur : son filtre de rendu.
+/// Le flux de sortie d'un contrôleur, sur son anneau.
+pub type SoundStream = stream::Playback<Box<dyn stream::Ring>>;
+
+/// Le pilote d'un contrôleur : son filtre de rendu, et son flux s'il a pu
+/// être démarré.
 pub struct HdaDriver {
     controller: Controller,
     filter: Arc<Filter>,
+    playback: Option<Arc<SoundStream>>,
 }
 
 impl HdaDriver {
-    pub fn new(controller: Controller) -> Self {
-        Self { controller, filter: Arc::new(ks::audio::render_filter(ranges())) }
+    pub fn new(controller: Controller, playback: Option<Arc<SoundStream>>) -> Self {
+        Self { controller, filter: Arc::new(ks::audio::render_filter(ranges())), playback }
     }
 
     pub fn controller(&self) -> &Controller {
@@ -136,30 +165,172 @@ impl Driver for HdaDriver {
         if !reference.eq_ignore_ascii_case(REFERENCE) {
             return Err(STATUS_OBJECT_NAME_NOT_FOUND);
         }
-        Ok(Arc::new(FilterFile { filter: self.filter.clone() }))
+        Ok(Arc::new(FilterFile { filter: self.filter.clone(), playback: self.playback.clone() }))
     }
 }
 
 /// Un handle ouvert sur le filtre.
 struct FilterFile {
     filter: Arc<Filter>,
+    playback: Option<Arc<SoundStream>>,
+}
+
+fn done(status: NtStatus, data: Vec<u8>) -> Result<Io, NtStatus> {
+    Ok(Io::Done(Completed { status, information: data.len() as u32, data }))
 }
 
 impl DeviceControl for FilterFile {
-    fn control(&self, control: &Control) -> Result<Completed, NtStatus> {
+    fn control(&self, control: &Control, _request: &Arc<Request>) -> Result<Io, NtStatus> {
         match control.code {
             IOCTL_KS_PROPERTY => {
                 let answer = self.filter.property(control.input, control.output, control.output.len())?;
-                Ok(Completed { status: answer.status, information: answer.information, data: answer.data })
+                Ok(Io::Done(Completed { status: answer.status, information: answer.information, data: answer.data }))
             }
             _ => Err(STATUS_INVALID_DEVICE_REQUEST),
         }
+    }
+
+    /// KsCreatePin : le pin du flux, au format demandé, une instance à la
+    /// fois.
+    fn create(&self, name: &[u8]) -> Result<Arc<dyn DeviceControl>, NtStatus> {
+        let parameters = create_parameters(name, KSSTRING_PIN).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
+        let playback = self.playback.clone().ok_or(STATUS_DEVICE_NOT_READY)?;
+        let (pin, format) = self.filter.connect(parameters)?;
+        playback.open(format);
+        Ok(Arc::new(PinFile { filter: self.filter.clone(), pin, playback, closed: AtomicBool::new(false) }))
+    }
+}
+
+/// La plus grande écriture d'un flux (`mmebuddy` en fait de 16 Kio).
+const LARGEST_WRITE: usize = 1024 * 1024;
+
+/// Un pin ouvert : le flux du contrôleur.
+struct PinFile {
+    filter: Arc<Filter>,
+    pin: usize,
+    playback: Arc<SoundStream>,
+    closed: AtomicBool,
+}
+
+impl PinFile {
+    /// KSPROPERTY_CONNECTION_STATE et KSPROPERTY_AUDIO_POSITION.
+    fn property(&self, control: &Control) -> Result<Io, NtStatus> {
+        let property = KsProperty::parse(control.input).ok_or(STATUS_INVALID_PARAMETER)?;
+        let get = property.flags & KSPROPERTY_TYPE_GET != 0;
+        let set = property.flags & KSPROPERTY_TYPE_SET != 0;
+        if property.set == KSPROPSETID_CONNECTION && property.id == KSPROPERTY_CONNECTION_STATE {
+            if set {
+                let value = control.output.get(..4).ok_or(STATUS_BUFFER_TOO_SMALL)?;
+                self.playback.set_state(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))?;
+                return done(STATUS_SUCCESS, Vec::new());
+            }
+            if get {
+                if control.output.len() < 4 {
+                    return Err(STATUS_BUFFER_TOO_SMALL);
+                }
+                return done(STATUS_SUCCESS, self.playback.state().to_le_bytes().to_vec());
+            }
+        }
+        if property.set == KSPROPSETID_AUDIO && property.id == KSPROPERTY_AUDIO_POSITION && get {
+            if control.output.len() < KSAUDIO_POSITION_SIZE {
+                return Err(STATUS_BUFFER_TOO_SMALL);
+            }
+            let (played, written) = self.playback.position();
+            let mut data = played.to_le_bytes().to_vec();
+            data.extend_from_slice(&written.to_le_bytes());
+            return done(STATUS_SUCCESS, data);
+        }
+        Err(STATUS_NOT_FOUND)
+    }
+
+    /// IOCTL_KS_WRITE_STREAM : les en-têtes du tampon de sortie, leurs
+    /// données lues chez l'appelant ; la demande finit quand elles sont
+    /// jouées.
+    fn write(&self, control: &Control, request: &Arc<Request>) -> Result<Io, NtStatus> {
+        let mut data = Vec::new();
+        let mut at = 0;
+        while at < control.output.len() || at == 0 {
+            let header = KsStreamHeader::parse(&control.output[at..]).ok_or(STATUS_INVALID_PARAMETER)?;
+            let size = header.size as usize;
+            if size < KSSTREAM_HEADER_SIZE
+                || !size.is_multiple_of(8)
+                || at + size > control.output.len()
+                || header.data_used > header.frame_extent
+                || data.len() + header.data_used as usize > LARGEST_WRITE
+            {
+                return Err(STATUS_INVALID_PARAMETER);
+            }
+            if header.data_used != 0 {
+                data.extend_from_slice(&control.user.read(header.data, header.data_used as usize)?);
+            }
+            at += size;
+        }
+        self.playback.write(request.clone(), data);
+        Ok(Io::Pending)
+    }
+
+    /// IOCTL_KS_RESET_STATE.
+    fn reset(&self, control: &Control) -> Result<Io, NtStatus> {
+        let value = control.input.get(..4).ok_or(STATUS_INVALID_PARAMETER)?;
+        let begin = match u32::from_le_bytes([value[0], value[1], value[2], value[3]]) {
+            KSRESET_BEGIN => true,
+            KSRESET_END => false,
+            _ => return Err(STATUS_INVALID_PARAMETER),
+        };
+        self.playback.reset(begin);
+        done(STATUS_SUCCESS, Vec::new())
+    }
+
+    /// La fermeture : le flux s'arrête, l'instance du pin est rendue.
+    fn close(&self) {
+        if !self.closed.swap(true, Ordering::AcqRel) {
+            self.playback.close();
+            self.filter.release(self.pin);
+        }
+    }
+}
+
+impl DeviceControl for PinFile {
+    fn control(&self, control: &Control, request: &Arc<Request>) -> Result<Io, NtStatus> {
+        match control.code {
+            IOCTL_KS_PROPERTY => self.property(control),
+            IOCTL_KS_WRITE_STREAM => self.write(control, request),
+            IOCTL_KS_RESET_STATE => self.reset(control),
+            _ => Err(STATUS_INVALID_DEVICE_REQUEST),
+        }
+    }
+
+    fn cancel(&self, thread: u32) {
+        self.playback.cancel(thread);
+    }
+
+    fn cleanup(&self) {
+        self.close();
+    }
+}
+
+impl Drop for PinFile {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A requester that receives nothing.
+    struct Nobody;
+
+    impl io_manager::request::Requester for Nobody {
+        fn thread_id(&self) -> u32 {
+            4
+        }
+        fn abandoned(&self) -> bool {
+            false
+        }
+        fn deliver(&self, _completed: &Completed) {}
+    }
 
     fn controller() -> Controller {
         Controller {
@@ -173,6 +344,29 @@ mod tests {
     }
 
     #[test]
+    fn its_ranges_take_only_what_the_stream_plays() {
+        let ranges = ranges();
+        for rate in (8000..=96000).step_by(50).chain([11025, 22050, 44100]) {
+            for channels in 1..=2u16 {
+                let wave = abi::ks::WaveFormat {
+                    format_tag: abi::ks::WAVE_FORMAT_PCM,
+                    channels,
+                    samples_per_sec: rate,
+                    avg_bytes_per_sec: rate * 2 * u32::from(channels),
+                    block_align: 2 * channels,
+                    bits_per_sample: 16,
+                };
+                let accepted = ranges.iter().any(|range| range.accepts(&wave));
+                assert_eq!(
+                    accepted,
+                    codec::stream_format(rate, channels).is_some(),
+                    "{rate} Hz, {channels} channel(s)"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn its_instance_is_named_from_its_ids_and_place() {
         let controller = controller();
         assert_eq!(controller.hardware_ids()[2], "PCI\\VEN_8086&DEV_2668");
@@ -181,18 +375,35 @@ mod tests {
 
     #[test]
     fn the_filter_opens_by_its_reference_and_answers_properties() {
-        let driver = HdaDriver::new(controller());
+        let driver = HdaDriver::new(controller(), None);
         assert_eq!(driver.create("\\Nope").err(), Some(STATUS_OBJECT_NAME_NOT_FOUND));
         assert!(driver.create("").is_err());
         let file = driver.create("\\wave").unwrap();
         let request =
             abi::ks::KsProperty { set: abi::ks::KSPROPSETID_PIN, id: abi::ks::KSPROPERTY_PIN_CTYPES, flags: 1 }
                 .to_bytes();
-        let completed = file.control(&Control { code: IOCTL_KS_PROPERTY, input: &request, output: &[0; 4] }).unwrap();
+        let user = io_manager::device_file::NoUserMemory;
+        let pending = io_manager::request::Request::new(1, alloc::boxed::Box::new(Nobody));
+        let call =
+            |code, output: &[u8]| file.control(&Control { code, input: &request, output, user: &user }, &pending);
+        let Ok(Io::Done(completed)) = call(IOCTL_KS_PROPERTY, &[0; 4]) else { panic!("done") };
         assert_eq!((completed.data, completed.information), (3u32.to_le_bytes().to_vec(), 4));
-        let size = file.control(&Control { code: IOCTL_KS_PROPERTY, input: &request, output: &[] }).unwrap();
+        let Ok(Io::Done(size)) = call(IOCTL_KS_PROPERTY, &[]) else { panic!("done") };
         assert_eq!((size.status, size.information), (abi::ntstatus::STATUS_BUFFER_OVERFLOW, 4));
-        let other = file.control(&Control { code: abi::ks::IOCTL_KS_WRITE_STREAM, input: &[], output: &[] });
-        assert_eq!(other.err(), Some(STATUS_INVALID_DEVICE_REQUEST));
+        assert_eq!(call(IOCTL_KS_WRITE_STREAM, &[]).err(), Some(STATUS_INVALID_DEVICE_REQUEST));
+        // No stream (the controller was not brought up): no pin.
+        let wave = abi::ks::WaveFormat {
+            format_tag: 1,
+            channels: 2,
+            samples_per_sec: 44100,
+            avg_bytes_per_sec: 176_400,
+            block_align: 4,
+            bits_per_sample: 16,
+        };
+        let mut name: Vec<u8> =
+            KSSTRING_PIN.encode_utf16().chain([u16::from(b'\\')]).flat_map(u16::to_le_bytes).collect();
+        name.extend_from_slice(&abi::ks::PinConnect::audio(0, &wave));
+        assert_eq!(file.create(&name).err(), Some(STATUS_DEVICE_NOT_READY));
+        assert_eq!(file.create(&name[..20]).err(), Some(STATUS_OBJECT_NAME_NOT_FOUND));
     }
 }

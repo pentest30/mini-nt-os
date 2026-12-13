@@ -224,3 +224,38 @@ fn what_the_filter_does_not_have_is_not_found() {
     assert_eq!(filter.property(short, &[], 0), Err(STATUS_INVALID_PARAMETER));
     assert_eq!(filter.property(&[0; 8], &[], 0), Err(STATUS_INVALID_PARAMETER));
 }
+
+#[test]
+fn the_stream_pin_is_created_once_in_a_format_of_its_ranges() {
+    use abi::ks::{PinConnect, WaveFormat, WAVE_FORMAT_PCM};
+    use abi::ntstatus::{STATUS_INSUFFICIENT_RESOURCES, STATUS_NO_MATCH};
+    let filter = filter();
+    let wave = |channels: u16, rate: u32, bits: u16| WaveFormat {
+        format_tag: WAVE_FORMAT_PCM,
+        channels,
+        samples_per_sec: rate,
+        avg_bytes_per_sec: rate * u32::from(channels * bits / 8),
+        block_align: channels * bits / 8,
+        bits_per_sample: bits,
+    };
+    let stereo = wave(2, 44100, 16);
+    assert_eq!(filter.connect(&PinConnect::audio(STREAM_PIN as u32, &stereo)), Ok((STREAM_PIN, stereo)));
+    assert_eq!(filter.pin(STREAM_PIN).unwrap().current_instances(), 1);
+    assert_eq!(
+        filter.connect(&PinConnect::audio(STREAM_PIN as u32, &stereo)),
+        Err(STATUS_INSUFFICIENT_RESOURCES),
+        "one instance"
+    );
+    filter.release(STREAM_PIN);
+    assert_eq!(filter.pin(STREAM_PIN).unwrap().current_instances(), 0);
+    for refused in [wave(2, 22050, 16), wave(2, 44100, 8), wave(4, 48000, 16)] {
+        assert_eq!(filter.connect(&PinConnect::audio(STREAM_PIN as u32, &refused)), Err(STATUS_NO_MATCH));
+    }
+    assert_eq!(filter.connect(&PinConnect::audio(STREAM_PIN as u32, &wave(1, 48000, 16))).map(|c| c.0), Ok(0));
+    filter.release(STREAM_PIN);
+    // The bridge and the speakers are not created; nor a pin that is not.
+    for pin in [WAVE_PIN as u32, SPEAKERS_PIN as u32, 7] {
+        assert_eq!(filter.connect(&PinConnect::audio(pin, &stereo)), Err(STATUS_INVALID_PARAMETER));
+    }
+    assert_eq!(filter.connect(&[0; 100]), Err(STATUS_INVALID_PARAMETER));
+}

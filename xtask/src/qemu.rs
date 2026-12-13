@@ -345,8 +345,24 @@ pub fn boot_and_watch(
         earlier.push_str(&read_lossy(&serial_log));
     }
     let serial_log = run_dir.join("serial.log");
-    let outcome =
-        boot_once(machine_of(scenario.boots), opts, scenario, timeout, run_dir, &serial_log, &earlier, End::Markers)?;
+    let last = machine_of(scenario.boots);
+    let outcome = boot_once(last, opts, scenario, timeout, run_dir, &serial_log, &earlier, End::Markers)?;
+    // What the guest played, once QEMU has ended (its file is complete; each
+    // boot writes it anew, the last boot's is kept).
+    if outcome.passed && !scenario.sound.is_empty() {
+        let wav = last.sound.as_deref().expect("`sound` needs `audio`, checked with the scenario");
+        match crate::wav::check_file(wav, &scenario.sound) {
+            Ok(found) => {
+                for tone in found {
+                    println!(
+                        "xtask: {}: sound.wav: {:.1} Hz for {} ms at {} ms",
+                        scenario.name, tone.hertz, tone.milliseconds, tone.start_ms
+                    );
+                }
+            }
+            Err(why) => return Ok(Outcome { passed: false, reason: why, elapsed: start.elapsed(), ..outcome }),
+        }
+    }
     Ok(Outcome { elapsed: start.elapsed(), ..outcome })
 }
 

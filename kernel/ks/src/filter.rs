@@ -32,9 +32,10 @@ use abi::ks::{
     KSPROPERTY_TYPE_TOPOLOGY, KSPROPSETID_AUDIO, KSPROPSETID_PIN, KSPROPSETID_TOPOLOGY, KSPROPTYPESETID_GENERAL,
     KSP_PIN_SIZE, VT_I4,
 };
+use abi::ks::{PinConnect, WaveFormat, KSDATAFORMAT_SUBTYPE_PCM, KSDATAFORMAT_TYPE_AUDIO, KSPIN_COMMUNICATION_SINK};
 use abi::ntstatus::{
-    NtStatus, STATUS_BUFFER_OVERFLOW, STATUS_BUFFER_TOO_SMALL, STATUS_INVALID_PARAMETER, STATUS_NOT_FOUND,
-    STATUS_SUCCESS,
+    NtStatus, STATUS_BUFFER_OVERFLOW, STATUS_BUFFER_TOO_SMALL, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_PARAMETER,
+    STATUS_NOT_FOUND, STATUS_NO_MATCH, STATUS_SUCCESS,
 };
 
 /// Un pin du filtre (KSPIN_DESCRIPTOR).
@@ -308,6 +309,45 @@ impl Filter {
     /// Le nœud `index`.
     pub fn node(&self, index: usize) -> Option<&Node> {
         self.nodes.get(index)
+    }
+
+    /// KsValidateConnectRequest : la création d'un pin que demandent
+    /// `parameters` (KSPIN_CONNECT et son format, [`abi::ks::PinConnect`]) ;
+    /// rend le pin et son format, et le compte comme une instance ouverte
+    /// (rendue par [`release`](Self::release)). Un pin qui n'existe pas, qui
+    /// n'est pas un puits de données (un pont) ou qui se connecte à un autre :
+    /// `STATUS_INVALID_PARAMETER` ; un format hors de ses plages :
+    /// `STATUS_NO_MATCH` ; toutes ses instances ouvertes :
+    /// `STATUS_INSUFFICIENT_RESOURCES`.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn connect(&self, parameters: &[u8]) -> Result<(usize, WaveFormat), NtStatus> {
+        let connect = PinConnect::parse(parameters).ok_or(STATUS_INVALID_PARAMETER)?;
+        let index = connect.pin_id as usize;
+        let pin = self.pins.get(index).ok_or(STATUS_INVALID_PARAMETER)?;
+        if pin.communication & KSPIN_COMMUNICATION_SINK == 0 || pin.ranges.is_empty() || connect.pin_to_handle != 0 {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        let wave = connect.wave.filter(|_| {
+            connect.major_format == KSDATAFORMAT_TYPE_AUDIO && connect.sub_format == KSDATAFORMAT_SUBTYPE_PCM
+        });
+        let wave = wave.filter(|wave| pin.ranges.iter().any(|range| range.accepts(wave))).ok_or(STATUS_NO_MATCH)?;
+        pin.current_instances
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < pin.possible_instances).then_some(n + 1))
+            .map_err(|_| STATUS_INSUFFICIENT_RESOURCES)?;
+        Ok((index, wave))
+    }
+
+    /// Une instance du pin `index`, que [`connect`](Self::connect) a
+    /// comptée, se ferme.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn release(&self, index: usize) {
+        if let Some(pin) = self.pins.get(index) {
+            let _ = pin.current_instances.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1));
+        }
     }
 
     /// IOCTL_KS_PROPERTY : la propriété que demande `request`, `value` étant
