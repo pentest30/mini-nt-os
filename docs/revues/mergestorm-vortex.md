@@ -54,12 +54,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [238](https://github.com/pentest30/mini-nt-os/pull/238) | 4 | 3 | 1 | 0 | 0 | 0 | 2 |
 | [239](https://github.com/pentest30/mini-nt-os/pull/239) | 12 | 8 | 4 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
-| [243](https://github.com/pentest30/mini-nt-os/pull/243) | 3 | 2 | 1 | 0 | 0 | 0 | 0 |
-| [248](https://github.com/pentest30/mini-nt-os/pull/248) | 3 | 2 | 1 | 0 | 0 | 0 | 1 |
-| **Total** | **152** | **87** | **22** | **8** | **7** | **28** | **9** |
+| [251](https://github.com/pentest30/mini-nt-os/pull/251) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
+| **Total** | **147** | **83** | **20** | **9** | **7** | **28** | **8** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242, 243 et 248 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
+220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242 et 251 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
 à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
@@ -72,10 +71,10 @@ les fusions des PR 232 et 233 y en avaient laissé deux.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (86 sur 151). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (83 sur 147). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 151. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 147. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -687,37 +686,14 @@ Commits relus par Vortex : `5e8bc38` et `7aa4412` (rien à corriger), puis `e370
 
 Aucun défaut manqué vérifié.
 
-## PR 243 : l'ADR-029, le SMP avancé au M8
+## PR 251 : la course de NtReplyPort (`Waiting::Done`)
 
-Commit relu par Vortex : `2d7a30b`. Évalué le 2026-12-13. Trois remarques ; Codex ne l'a pas relue (sa limite
-d'usage). La PR a été fusionnée sans leurs suites, qui viennent par la PR 248.
-
-| Où | Remarque | Verdict | Pourquoi | Suite |
-|---|---|---|---|---|
-| `docs/03-decisions.md:918` | « Un vecteur au niveau IPI (14) » : le vecteur 14 est l'exception #PF, une IPI sur lui serait prise pour une faute de page sur chaque CPU. | Partiellement fondé | La phrase prête à confusion, mais 14 y est le niveau, pas le vecteur : l'IRQL de Mino est le TPR de l'APIC (CR8), dont la classe 14 couvre les vecteurs 0xE0 à 0xEF ; la PR 250 prend 0xE1 (`hal::ipi`). L'effet décrit n'arrive pas. | `f67a957` : la classe 14 de l'APIC, ses vecteurs, et que ce n'est pas le vecteur 14. |
-| `docs/03-decisions.md:927` | L'attente des accusés d'un shootdown n'a ni délai ni issue : un CPU qui ne répond pas bloque Mm, ou une page encore dans son TLB est rendue. | Fondé | L'ADR ne disait rien de ce cas. La PR 250 attend deux secondes au plus, puis un STOP (`hal::tlb::shoot_down`, `ANSWER_TIMEOUT_MS`). | `f67a957` : l'ADR dit le délai, le STOP, et pourquoi. |
-| `docs/compat/m8-direct3d.md:647` | « Les suites possibles, aucune choisie », au-dessus d'un premier point marqué « Choisi le 2026-12-12 », et encore étiqueté M10. | Fondé | Le point 1 dit le choix du mainteneur ; l'en-tête et l'étiquette dataient d'avant. | `f67a957` : l'en-tête dit le choix, le point 1 le M8. |
-
-Aucun défaut manqué vérifié. L'ADR disait aussi qu'un NMI arrête les autres CPU avant l'écran STOP ; la PR 255 les
-arrête par une IPI, et reporte l'écart dans l'ADR : un choix d'implémentation venu après, pas un défaut de la PR 243.
-
-## PR 248 : les AP démarrent
-
-Commit relu : `2cc7bc3`, par Vortex et Codex. Évalué le 2026-12-13. Deux remarques de Vortex, une de Codex.
+Commits relus par Vortex : `dc96578` (la PR entière), puis `d1ca21f`, dont la passe redonne la même remarque comme
+encore ouverte, 32 s après la réponse dans son fil, sans en ajouter. Évalué le 2026-12-13. Une remarque ; Codex n'a pas
+relu la PR (limite d'usage de son compte).
 
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
-| `kernel/hal/src/smp.rs:328` | Dans `ap_entry`, la lecture Acquire de `main` vient après les lectures Relaxed des autres paramètres : le Release du BSP ne les ordonne pas, et le modèle mémoire de Rust ne garantit pas que l'AP les voie. | Partiellement fondé | Vrai du modèle : seules les lectures qui suivent l'Acquire sont ordonnées. Mais l'effet n'arrive pas : le BSP écrit les paramètres, puis `main`, puis envoie INIT et les SIPI par l'APIC (`start_processor`), et l'AP ne lit rien avant le SIPI ; x86 garde l'ordre des écritures. | `f67a957` : `main` lu d'abord. |
-| `kernel/ntoskrnl/src/smp.rs:55` | Si la première pile s'alloue et pas la seconde, la première est perdue : `KernelStack` est `Copy`, sans `Drop`, ses pages et sa place restent prises. | Fondé | `mm::kstack::allocate` rend un `KernelStack` que seul `free` rend. Le chemin n'est pris qu'à court de mémoire au démarrage. | `f67a957` : la première pile rendue (`mm::kstack::free`) avant de s'arrêter. |
+| `kernel/lpc/src/conversation.rs:333` | Si l'attente du client finit autrement (alerte, délai) pendant que le serveur projette la vue hors du verrou, `connect` laisse `Waiting::Done` ; le second verrou d'`answer_connection` ne pose alors pas `Accepted`, mais le serveur relie quand même son port au port client abandonné et rend `Ok` : il devrait revérifier l'état et rendre STATUS_REPLY_MESSAGE_MISMATCH, en défaisant la projection. | Inatteignable | Vrai de la fonction prise seule, mais l'attente ne finit que par son événement : `Waiter::wait` n'est ni alertable ni bornée (`ke_wait_for_single_object(…, false, None)`), un APC noyau la relance (`ke::dispatcher`, `STATUS_KERNEL_APC`), et la fin d'un thread passe par `exit_thread`, qui ne revient pas dans `connect`. L'événement d'un client qui attend sa connexion n'est mis que par le refus d'`answer_connection` (le même appel, qui rend aussitôt) ou par `complete`, qui demande l'entrée de `PENDING_COMPLETIONS` posée après le second verrou ; `answer_request` laisse un état `Connection` sans le réveiller. Le second verrou trouve donc toujours `Connection`. ReactOS épinglé ne revérifie pas non plus : NtAcceptConnectPort pose `LpcReplyMessage` sous `LpcpLock` sans relire l'état du client (`ntoskrnl/lpc/complete.c`). | Un commentaire dit cet invariant au second verrou ; réponse dans le fil. |
 
-Manqué, trouvé par Codex sur le même commit :
-
-| Où | Défaut | Verdict | Pourquoi | Suite |
-|---|---|---|---|---|
-| `kernel/ntoskrnl/src/smp.rs:54` | Plus de 32 processeurs, et le BSP après les 32 premières entrées actives de la MADT : la liste le laisse dehors, la boucle démarre ses 32 AP, et le dernier prend le numéro 32, hors du tableau des KPCR. | Fondé | `hal::acpi::local_apics` garde les `MAX_PROCESSORS` premières entrées actives et compte les autres (`ignored`) ; la boucle ne regardait pas `active_count`, et `pcr::init_processor(32)` indexe hors du tableau. | `f67a957` : les processeurs à démarrer viennent de `hal::acpi::LocalApics::others`, 31 au plus quelle que soit la place du BSP ; un test hôte, qui échoue sans la borne. |
-
-Puis `f818b6f`, relu par Vortex le 2026-12-13 : une remarque, évaluée le même jour.
-
-| Où | Remarque | Verdict | Pourquoi | Suite |
-|---|---|---|---|---|
-| `kernel/hal/src/acpi.rs:165` | Une entrée x2APIC d'identifiant au-dessus de 255 est gardée sans condition ; en mode xAPIC, `send_ipi` écrit `apic_id << 24` dans la destination de 8 bits de l'ICR : 0x100 devient 0, et INIT et SIPI vont à l'APIC 0, le BSP. | Fondé | `hal::timer::send_ipi` écrit `apic_id << 24` dans ICR_HIGH hors du mode x2APIC, et `local_apics` garde tout identifiant d'une entrée x2APIC active. Un firmware qui annonce de tels identifiants démarre d'ordinaire en mode x2APIC, mais rien ne l'imposait ici. | `hal::acpi::LocalApics::others` laisse, hors du mode x2APIC (`hal::timer::x2apic`), les identifiants au-dessus de `MAX_XAPIC_ID`, et `ntoskrnl::smp::start` dit combien ; un test hôte, qui échoue sans le filtre. |
+Aucun défaut manqué vérifié.
