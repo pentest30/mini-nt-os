@@ -57,8 +57,10 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | **Total** | **146** | **83** | **20** | **8** | **7** | **28** | **8** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 241 et 242 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
-à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
+220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242 et 256 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex
+n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 256
+(`ccd0965` et `926bf6e`, le 2026-12-13 : des tests de FSCTL_PIPE_TRANSCEIVE et le scénario `pipes` dans la CI),
+Vortex n'avait rien à corriger et Codex, qui a relu `ccd0965`, aucune remarque. Sur la PR 242 (`9c97f05`, le
 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
 a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console prennent des verrous qui masquent les
