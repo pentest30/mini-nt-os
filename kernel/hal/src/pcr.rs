@@ -343,6 +343,19 @@ pub fn active_count() -> u32 {
     ACTIVE.load(Ordering::Acquire)
 }
 
+/// KeActiveProcessors : un bit par processeur démarré, au moins celui du
+/// processeur de démarrage (les tests de l'hôte n'en démarrent aucun).
+///
+/// # IRQL
+/// Tout niveau.
+pub fn active_mask() -> u32 {
+    match active_count() {
+        0 | 1 => 1,
+        n if n >= 32 => u32::MAX,
+        n => (1 << n) - 1,
+    }
+}
+
 /// Le KPCR du processeur `number`, s'il a démarré.
 ///
 /// # IRQL

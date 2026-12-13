@@ -17,11 +17,13 @@ use abi::ntstatus::{
     STATUS_NOT_IMPLEMENTED, STATUS_PRIVILEGE_NOT_HELD, STATUS_SUCCESS,
 };
 use abi::process::{
-    InitialTeb32, ProcessBasicInformation32, NT_CURRENT_PROCESS, PROCESS_ACCESS_TOKEN, PROCESS_BASE_PRIORITY,
-    PROCESS_BASIC_INFORMATION, PROCESS_BREAK_ON_TERMINATION, PROCESS_COOKIE, PROCESS_CREATE_FLAGS_INHERIT_HANDLES,
-    PROCESS_CREATE_FLAGS_LEGAL_MASK, PROCESS_DEFAULT_HARD_ERROR_MODE, PROCESS_EXCEPTION_PORT,
-    PROCESS_LUID_DEVICE_MAPS_ENABLED, PROCESS_SESSION_INFORMATION, THREAD_BASE_PRIORITY, THREAD_BASE_PRIORITY_MAX,
-    THREAD_BASE_PRIORITY_MIN, THREAD_BASE_PRIORITY_SATURATION, THREAD_BREAK_ON_TERMINATION, THREAD_IMPERSONATION_TOKEN,
+    InitialTeb32, ProcessBasicInformation32, MAXIMUM_PROCESSORS, NT_CURRENT_PROCESS, PROCESS_ACCESS_TOKEN,
+    PROCESS_AFFINITY_MASK, PROCESS_BASE_PRIORITY, PROCESS_BASIC_INFORMATION, PROCESS_BREAK_ON_TERMINATION,
+    PROCESS_COOKIE, PROCESS_CREATE_FLAGS_INHERIT_HANDLES, PROCESS_CREATE_FLAGS_LEGAL_MASK,
+    PROCESS_DEFAULT_HARD_ERROR_MODE, PROCESS_EXCEPTION_PORT, PROCESS_LUID_DEVICE_MAPS_ENABLED,
+    PROCESS_SESSION_INFORMATION, THREAD_AFFINITY_MASK, THREAD_BASE_PRIORITY, THREAD_BASE_PRIORITY_MAX,
+    THREAD_BASE_PRIORITY_MIN, THREAD_BASE_PRIORITY_SATURATION, THREAD_BREAK_ON_TERMINATION, THREAD_IDEAL_PROCESSOR,
+    THREAD_IMPERSONATION_TOKEN,
 };
 use abi::security::{SE_DEBUG_PRIVILEGE, SE_INC_BASE_PRIORITY_PRIVILEGE, SE_TCB_PRIVILEGE};
 use abi::teb32::ClientId32;
@@ -361,7 +363,7 @@ pub(super) fn nt_query_information_process(arguments: &[u32]) -> NtStatus {
             basic = ProcessBasicInformation32 {
                 exit_status: process.exit_status().0,
                 peb_base_address: process.peb(),
-                affinity_mask: 1,
+                affinity_mask: process.affinity(),
                 base_priority: i32::from(process.base_priority()),
                 unique_process_id: process.pid(),
                 inherited_from_unique_process_id: process.parent_pid(),
@@ -490,7 +492,7 @@ pub(super) fn nt_query_information_thread(arguments: &[u32]) -> NtStatus {
             exit_status: thread.exit_status().0,
             teb_base_address: thread.teb(),
             client_id: ClientId32 { unique_process: thread.pid(), unique_thread: thread.tid() },
-            affinity_mask: 1,
+            affinity_mask: thread.affinity(),
             priority: i32::from(priority),
             base_priority: thread.base_increment(),
         };
@@ -522,6 +524,10 @@ pub(super) fn nt_query_information_thread(arguments: &[u32]) -> NtStatus {
 ///   du premier plan, est ignoré : pas de pagination ;
 /// - `ProcessDefaultHardErrorMode` (`PROCESS_SET_INFORMATION`) : ses
 ///   `SEM_*`, que ses enfants héritent ;
+/// - `ProcessAffinityMask` (`PROCESS_SET_INFORMATION`) : les processeurs de
+///   ses threads, non nuls et parmi ceux qui ont démarré
+///   (`STATUS_INVALID_PARAMETER` sinon), que ses enfants héritent
+///   (`ps::eprocess::EProcess::set_affinity`) ;
 /// - `ProcessBreakOnTermination` (`PROCESS_SET_INFORMATION`,
 ///   `SeDebugPrivilege`) : non nul, il devient critique, et sa fin arrête le
 ///   système ; nul, il ne l'est plus ;
@@ -552,6 +558,7 @@ pub(super) fn nt_set_information_process(arguments: &[u32]) -> NtStatus {
             class,
             PROCESS_SESSION_INFORMATION
                 | PROCESS_BASE_PRIORITY
+                | PROCESS_AFFINITY_MASK
                 | PROCESS_DEFAULT_HARD_ERROR_MODE
                 | PROCESS_BREAK_ON_TERMINATION
                 | PROCESS_EXCEPTION_PORT
@@ -612,6 +619,7 @@ pub(super) fn nt_set_information_process(arguments: &[u32]) -> NtStatus {
                 }
                 process.set_base_priority(base);
             }
+            PROCESS_AFFINITY_MASK => process.set_affinity(value)?,
             PROCESS_DEFAULT_HARD_ERROR_MODE => process.set_hard_error_mode(value),
             _ => {
                 if !super::security::privilege_enabled(SE_DEBUG_PRIVILEGE) {
@@ -633,7 +641,14 @@ pub(super) fn nt_set_information_process(arguments: &[u32]) -> NtStatus {
 ///   il reprend la sienne (`super::security::assign_impersonation_token`) ;
 /// - `ThreadBreakOnTermination` (`THREAD_SET_INFORMATION`,
 ///   `SeDebugPrivilege`) : non nul, il devient critique, et sa fin arrête le
-///   système ; nul, il ne l'est plus.
+///   système ; nul, il ne l'est plus ;
+/// - `ThreadAffinityMask` (`THREAD_SET_INFORMATION`) : les processeurs où il
+///   s'exécute, non nuls et parmi ceux de son processus
+///   (`STATUS_INVALID_PARAMETER` sinon) ; le thread courant les rejoint avant
+///   le retour (`ps::ethread::EThread::set_affinity`) ;
+/// - `ThreadIdealProcessor` (`THREAD_SET_INFORMATION`) : le processeur qu'il
+///   préfère, jusqu'à MAXIMUM_PROCESSORS (`STATUS_INVALID_PARAMETER` au-delà),
+///   qui le demande seulement ; le statut rendu est l'ancien.
 ///
 /// Les autres classes rendent `STATUS_NOT_IMPLEMENTED`, journalisé à leur
 /// premier appel.
@@ -645,12 +660,32 @@ pub(super) fn nt_set_information_thread(arguments: &[u32]) -> NtStatus {
             // du démarrage demande sans y attendre rien.
             return Ok(STATUS_SUCCESS);
         }
-        if class != THREAD_BREAK_ON_TERMINATION && class != THREAD_IMPERSONATION_TOKEN && class != THREAD_BASE_PRIORITY
-        {
+        if !matches!(
+            class,
+            THREAD_BREAK_ON_TERMINATION
+                | THREAD_IMPERSONATION_TOKEN
+                | THREAD_BASE_PRIORITY
+                | THREAD_AFFINITY_MASK
+                | THREAD_IDEAL_PROCESSOR
+        ) {
             return Err(UNSUPPORTED_THREAD_SET_CLASSES.report(class));
         }
         if length != 4 {
             return Err(STATUS_INFO_LENGTH_MISMATCH);
+        }
+        if class == THREAD_AFFINITY_MASK {
+            let affinity = UserPtr::<u32>::new(buffer).read()?;
+            super::reference_thread(handle, THREAD_SET_INFORMATION)?.set_affinity(affinity)?;
+            return Ok(STATUS_SUCCESS);
+        }
+        if class == THREAD_IDEAL_PROCESSOR {
+            let processor = UserPtr::<u32>::new(buffer).read()?;
+            if processor > MAXIMUM_PROCESSORS {
+                return Err(STATUS_INVALID_PARAMETER);
+            }
+            let thread = super::reference_thread(handle, THREAD_SET_INFORMATION)?;
+            // The previous one, as a success status (under 32).
+            return Ok(NtStatus(thread.set_ideal_processor(processor)));
         }
         if class == THREAD_BASE_PRIORITY {
             // ps/query.c: from -2 to 2, or saturated (±16); any increment in

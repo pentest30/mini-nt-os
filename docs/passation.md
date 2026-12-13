@@ -1,5 +1,33 @@
 # Notes de passation
 
+- **Les programmes voient les processeurs** (`claude/m8-smp-processors`, M8, Ps, Ke, Cm ; ADR-029 proposée ;
+  au-dessus de la PR de Ke sur tous les processeurs ;
+  [`compat/m8-smp.md`](compat/m8-smp.md#étape-6--le-nombre-annoncé)).
+  - **Avant.** Ke ordonnançait sur tous les processeurs, mais SystemBasicInformation et le PEB disaient 1 : le
+    `kernel32` de ReactOS rendait un processeur à GetSystemInfo et le masque 1, et llvmpipe ne prenait pas de
+    threads.
+  - **Ce qui change.**
+    - SystemBasicInformation et le PEB (`NumberOfProcessors`) disent les processeurs démarrés
+      (`hal::pcr::active_mask`) ; la ruche HARDWARE reçoit `CentralProcessor\N` et `FloatingPointProcessor\N`
+      des AP (`ntoskrnl::hardware::add_processors`, `processor_values`).
+    - Ps : l'affinité d'un processus (`EProcess::affinity`, `set_affinity`, héritée de son créateur) et d'un
+      thread (`EThread::affinity`, `set_affinity`, `apply_affinity`), le processeur préféré
+      (`set_ideal_processor`, `next_ideal_processor`) ; ProcessBasicInformation et ThreadBasicInformation les
+      rendent ; NtSetInformationProcess(`ProcessAffinityMask`), NtSetInformationThread(`ThreadAffinityMask`,
+      `ThreadIdealProcessor`) ; `abi::process` (classes 21, 4, 13, MAXIMUM_PROCESSORS).
+    - Ke : `set_thread_affinity` (un autre thread changé sous le verrou, le thread courant par
+      `set_current_affinity`), `pin_current_thread` (`Thread::pinned` : un thread GUI reste sur le processeur de
+      démarrage, son affinité gardée par Ps).
+    - Scénario `smp-count` (`tests/native/ncpu1.c`) ; l'autotest de SystemBasicInformation suit les processeurs
+      démarrés.
+  - **Vérifié** (2026-12-12, TCG, sur secteur).
+    - `smp-count` passe sur AMD et Intel (APIC IDs 0 1 2 3).
+    - Mutations : SystemBasicInformation qui dit 1, `smp-count` échoue (GetSystemInfo, GetProcessAffinityMask) ;
+      Ke qui ne suit pas l'affinité du thread courant, `smp-count` échoue (le même APIC ID sur chaque
+      processeur) ; un thread épinglé qui suivrait son affinité, le test hôte
+      `a_pinned_thread_keeps_the_boot_processor_whatever_its_affinity` échoue.
+    - `cargo xtask lint` ; `cargo test --release --workspace` (1 418 tests), puis les 126 de Ke avec le test du thread épinglé.
+  - **Pas encore** : les mesures de `quake-timedemo` et `d3d9-fps` à quatre processeurs avec WHPX.
 - **Ke ordonnance sur tous les processeurs** (`claude/m8-smp-ke`, M8, Ke, HAL, Mm ; ADR-029 proposée ; au-dessus de
   la PR 250, IPI et TLB shootdown ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-5--ke-sur-n-processeurs)).
   - **Avant.** Les AP démarrés restaient inactifs : seul le processeur de démarrage exécutait des threads.

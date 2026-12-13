@@ -14,7 +14,7 @@ par seconde sur un seul ([`m8-direct3d.md`](m8-direct3d.md)). L'ADR-029 fixe la 
 | 3. Les AP démarrent | Cette page, plus bas : les AP restent inactifs, leur horloge comptée | `smp-boot` |
 | 4. IPI et TLB shootdown | Plus bas : les entrées présentes qui changent invalidées sur les autres processeurs | `tlb-shootdown` |
 | 5. Ke sur N processeurs | Plus bas : les threads sur tous les processeurs, IPI de réordonnancement, affinités | `smp-boot`, `smp-threads` |
-| 6. Le nombre annoncé | Le nombre de processeurs et les affinités annoncés aux programmes | — |
+| 6. Le nombre annoncé | Plus bas : le nombre de processeurs et les affinités annoncés aux programmes | `smp-count` |
 | 7. Mesures | `quake-timedemo` et `d3d9-fps` à 4 processeurs avec WHPX | — |
 
 ## Étape 3 : les AP démarrent
@@ -119,3 +119,33 @@ que leur affinité lui permet.
   `smp-boot`). Dans l'espace utilisateur, `tests/native/smpthr1.c` (scénario `smp-threads`, `smp = 4`) fait tourner
   une boucle sur un thread, puis sur quatre lâchés ensemble : quatre prennent à peu près le même temps qu'un
   (l'accélération doit atteindre 1,5).
+
+## Étape 6 : le nombre annoncé
+
+Jusque-là, les programmes voyaient un seul processeur : SystemBasicInformation rendait 1 et le masque 1, le PEB
+aussi. Le `kernel32` de ReactOS en tire GetSystemInfo (`BaseCachedSysInfo`) et le masque du système de
+GetProcessAffinityMask (`BaseStaticServerData`, que `csrss` remplit) ; le `u_cpu_detect.c` de Mesa compte par
+GetSystemInfo les threads de llvmpipe, et sur AMD il mène son thread sur chaque processeur par
+SetThreadAffinityMask pour lire son APIC ID.
+
+- **Le nombre** : SystemBasicInformation rend les processeurs démarrés (`hal::pcr::active_count`, `active_mask`),
+  le PEB de chaque processus aussi (`NumberOfProcessors` : les sections critiques de ntdll ne tournent avant
+  d'attendre qu'à plus d'un) ; la ruche HARDWARE reçoit `CentralProcessor\N` et `FloatingPointProcessor\N` de
+  chaque AP démarré (`ntoskrnl::hardware::add_processors`, des clés volatiles).
+- **L'affinité d'un processus** (`EProcess::affinity`) : celle de son créateur, tous les processeurs pour System ;
+  ProcessBasicInformation la rend. NtSetInformationProcess(`ProcessAffinityMask`) l'accepte non nulle et parmi
+  les processeurs démarrés (`STATUS_INVALID_PARAMETER` sinon), et la donne à tous ses threads, ceux qui viendront
+  compris (KeSetAffinityProcess).
+- **L'affinité d'un thread** (`EThread::affinity`) : celle de son processus à sa création ; ThreadBasicInformation
+  la rend (SetThreadAffinityMask de `kernel32` rend l'ancienne par elle). NtSetInformationThread
+  (`ThreadAffinityMask`) l'accepte non nulle et dans celle de son processus. Ke la suit
+  (`ke::sched::set_thread_affinity`) : le thread courant quitte avant le retour un processeur qu'elle exclut
+  (KeSetAffinityThread). `ThreadIdealProcessor` rend le processeur préféré et le change, une indication que
+  l'ordonnanceur ne suit pas ; chaque nouveau thread d'un processus en a un, à tour de rôle (ThreadSeed).
+- **Un thread GUI** reste sur le processeur de démarrage (`ke::sched::pin_current_thread`, à sa conversion) :
+  l'affinité qu'on lui donne est gardée et rendue, mais Ke ne la suit pas.
+- **La vérification** : scénario `smp-count` (`tests/native/ncpu1.c`, `smp = 4`, AMD et Intel). GetSystemInfo
+  (4 processeurs, masque `f`), GetProcessAffinityMask (`f`, `f`), le PEB, `CentralProcessor\3` ;
+  SetThreadAffinityMask mène un thread sur chaque processeur (l'APIC ID de CPUID, distinct pour chacun, et le même
+  après un Sleep) ; SetProcessAffinityMask(4) mène sur le troisième les threads du processus, un nouveau compris ;
+  les masques hors des processeurs refusés (ERROR_INVALID_PARAMETER) ; SetThreadIdealProcessor.

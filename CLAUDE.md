@@ -788,7 +788,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   global de USER) ; les autres threads des processus vont partout. Une faute sur une page qu'un autre processeur
   vient de résoudre reprend (`mm::fault::Resolution::Retry`). Scénarios `smp-boot` (un thread noyau par AP, tous à
   la fois : `ntoskrnl::smp::check_scheduling`) et `smp-threads` (`tests/native/smpthr1.c` : quatre threads calculent
-  à la fois). Pas encore : le nombre de processeurs annoncé aux programmes.
+  à la fois). Les programmes voient les processeurs démarrés : SystemBasicInformation, le PEB
+  (`NumberOfProcessors`), `CentralProcessor\N` de la ruche HARDWARE (`ntoskrnl::hardware::add_processors`) ;
+  les affinités des processus et des threads (`EProcess::affinity`, `EThread::affinity` : ProcessAffinityMask,
+  ThreadAffinityMask, ThreadIdealProcessor), que Ke suit (`ke::sched::set_thread_affinity`), sauf pour un
+  thread GUI (`ke::sched::pin_current_thread`) ; scénario `smp-count` (`tests/native/ncpu1.c`). Pas encore :
+  les mesures à quatre processeurs.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

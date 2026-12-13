@@ -62,29 +62,30 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [250](https://github.com/pentest30/mini-nt-os/pull/250) | 12 | 9 | 0 | 3 | 0 | 0 | 0 |
 | [251](https://github.com/pentest30/mini-nt-os/pull/251) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | [255](https://github.com/pentest30/mini-nt-os/pull/255) | 3 | 1 | 0 | 1 | 0 | 1 | 1 |
-| **Total** | **182** | **100** | **29** | **15** | **9** | **29** | **12** |
+| [257](https://github.com/pentest30/mini-nt-os/pull/257) | 1 | 1 | 0 | 0 | 0 | 0 | 1 |
+| **Total** | **183** | **101** | **29** | **15** | **9** | **29** | **13** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248, 249, 250, 251 et 255 ; sur les PR 173, 175,
-178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à
-corriger. Sur la PR 242 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite
-d'usage). Sur la PR 265 (`01698ae`, le 2026-12-13), de même. Le quota mensuel de Vortex s'est épuisé le même jour,
-jusqu'au 11 janvier, et Codex est à sa limite d'usage : rien n'est relu après `ff9220e` sur la PR 255, `1df4aa2` sur la
-PR 257 et `01698ae` sur la PR 265, ni la PR 266. Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture
-du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur le chemin
-d'erreur (le port série et la console prennent des verrous qui masquent les interruptions) et les lectures hors du
-disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein). Les
-remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été recomposé
-le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 : les fusions
-des PR 232 et 233 y en avaient laissé deux ; puis le 2026-12-13 : la fusion de la PR 251 en avait laissé deux dans
-`main`.
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248, 249, 250, 251, 255 et 257 ; sur les PR 173,
+175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien
+à corriger. Sur la PR 242 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa
+limite d'usage). Sur la PR 265 (`01698ae`, le 2026-12-13), de même. Le quota mensuel de Vortex s'est épuisé le même
+jour, jusqu'au 11 janvier, et Codex est à sa limite d'usage : rien n'est relu après `ff9220e` sur la PR 255, `1df4aa2`
+sur la PR 257 et `01698ae` sur la PR 265, ni la PR 266. Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la
+relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur
+le chemin d'erreur (le port série et la console prennent des verrous qui masquent les interruptions) et les lectures
+hors du disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à
+dessein). Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a
+été recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le
+2026-12-11 : les fusions des PR 232 et 233 y en avaient laissé deux ; puis le 2026-12-13 : la fusion de la PR 251 en
+avait laissé deux dans `main`.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (100 sur 182). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (101 sur 183). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 29 sur 182. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 29 sur 183. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -865,3 +866,24 @@ Puis `ff9220e`, relu par Vortex le 2026-12-13 : une remarque, évaluée le même
 
 Cette passe redonne aussi la remarque de `next_dpc` comme encore ouverte, hors des lignes changées, et dit corrigée par
 `ff9220e` celle de `target`. La suivante (`4ac89b5`) n'a pas eu lieu : le quota mensuel de Vortex était épuisé.
+
+## PR 257 : les processeurs et les affinités annoncés aux programmes
+
+Commit relu : `1df4aa2`, par Vortex et Codex. Évalué le 2026-12-13. Une remarque de Vortex, une de Codex.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ps/src/ethread.rs:588` | `EThread::set_affinity` vérifie l'affinité contre celle du processus, puis la donne sans verrou : un `EProcess::set_affinity` qui rétrécit le processus entre les deux et donne son masque au thread est écrasé, et le thread s'exécute hors des processeurs du processus. De même à la création d'un thread (`ethread.rs:1043`). | Fondé | La vérification lit `process.affinity()`, puis `apply_affinity` écrit sans rien tenir ; la création donnait aussi `process.affinity()` sans verrou. | `616ae2b` : un verrou par processus (`EProcess::lock_affinity`, un `KGuardedMutex` : le thread courant peut changer de processeur sous lui), sous lequel le thread vérifie et prend son affinité, et un thread créé celle du processus. `ncpu1.c` (scénario `smp-count`) : 300 tours de trois changements à la fois, puis l'affinité de chaque thread vérifiée. |
+
+Manqué, trouvé par Codex sur le même commit :
+
+| Où | Défaut | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ps/src/eprocess.rs:593` | Deux SetProcessAffinityMask à la fois : l'écriture atomique du masque ne sérialise pas sa propagation aux threads ; A écrit 1, B écrit 2 et le donne à tous, A donne ensuite 1 : le processus dit 2, ses threads s'exécutent sur le processeur 0. | Fondé | `EProcess::set_affinity` écrivait le masque, puis le donnait à une copie de la liste des threads, sans verrou ; l'appelant se déplace lui-même pendant sa propagation, ce qui laisse l'autre la finir avant lui. KeSetAffinityProcess de ReactOS écrit et propage sous le verrou du processus. | `616ae2b` : le même verrou tient l'écriture et la propagation ; le même test. |
+
+La mutation qui retire le verrou (une branche jetable, en CI le 2026-12-13) fait échouer `smp-count` dès le deuxième
+tour sur AMD, du deuxième au quatrième sur Intel. Puis `722f8b0`, que ni Vortex ni Codex n'ont relu (leurs quotas
+épuisés) : le test échouait lui-même en CI. Au dernier tour, les threads qui changent les affinités finissaient avant la
+vérification, et un thread fini n'est plus du processus et garde son masque (KeSetAffinityProcess de ReactOS ne parcourt
+que les threads encore dans le processus) ; ils attendent maintenant la vérification du dernier tour. Et sur un hôte de
+CI chargé, la sonde de `smss` terminait le programme à ses 10 s, vers le 110e tour : 50 tours au lieu de 300.

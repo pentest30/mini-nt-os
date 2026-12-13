@@ -327,8 +327,8 @@ fn basic_information() -> SystemBasicInformation32 {
     info.allocation_granularity = ALLOC_GRANULARITY as u32;
     info.minimum_user_mode_address = MINIMUM_USER_MODE_ADDRESS;
     info.maximum_user_mode_address = MAXIMUM_USER_MODE_ADDRESS;
-    info.active_processors_affinity_mask = 1;
-    info.number_of_processors = 1;
+    info.active_processors_affinity_mask = hal::pcr::active_mask();
+    info.number_of_processors = hal::pcr::active_count().max(1) as u8;
     info
 }
 
