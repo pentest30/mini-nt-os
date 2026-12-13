@@ -68,15 +68,16 @@ Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 
 220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248, 249, 250, 251 et 255 ; sur les PR 173, 175,
 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à
 corriger. Sur la PR 242 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite
-d'usage). Sur la PR 265 (`01698ae`, le 2026-12-13), de même. Le quota mensuel de Vortex s'est épuisé le même jour : les
-passes suivantes des PR 255, 257 et 265, et la PR 266, n'ont pas été relues ; Codex non plus (sa limite d'usage). Sur la
-PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la
-PR 242, cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console prennent des
-verrous qui masquent les interruptions) et les lectures hors du disque (la vue d'une partition borne ses LBA avant
-`AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein). Les remarques de Vortex sur la PR 160 à `f623515` et
-`dd65dcd` ne sont pas encore dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions de `main` y avaient
-laissé trois tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en avaient laissé deux ; puis
-le 2026-12-13 : la fusion de la PR 251 en avait laissé deux dans `main`.
+d'usage). Sur la PR 265 (`01698ae`, le 2026-12-13), de même. Le quota mensuel de Vortex s'est épuisé le même jour,
+jusqu'au 11 janvier, et Codex est à sa limite d'usage : rien n'est relu après `ff9220e` sur la PR 255, `1df4aa2` sur la
+PR 257 et `01698ae` sur la PR 265, ni la PR 266. Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture
+du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur le chemin
+d'erreur (le port série et la console prennent des verrous qui masquent les interruptions) et les lectures hors du
+disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein). Les
+remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été recomposé
+le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 : les fusions
+des PR 232 et 233 y en avaient laissé deux ; puis le 2026-12-13 : la fusion de la PR 251 en avait laissé deux dans
+`main`.
 
 Ce qui ressort :
 
