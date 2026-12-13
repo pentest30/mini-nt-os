@@ -51,15 +51,16 @@ use abi::file::{
     FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_POSITION_INFORMATION, FILE_READ_ATTRIBUTES, FILE_SHARE_VALID_FLAGS,
     FILE_STANDARD_INFORMATION, FILE_VALID_OPTION_FLAGS, FILE_WRITE_ATTRIBUTES,
 };
+use abi::file::{FileRename, FileRenameInformation32, FILE_RENAME_INFORMATION, RENAME_NAME_OFFSET};
 use abi::ntstatus::{
     NtStatus, STATUS_ACCESS_DENIED, STATUS_BUFFER_OVERFLOW, STATUS_DEVICE_BUSY, STATUS_DEVICE_NOT_READY,
     STATUS_DISK_FULL, STATUS_EAS_NOT_SUPPORTED, STATUS_END_OF_FILE, STATUS_FILE_LOCK_CONFLICT,
     STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER,
-    STATUS_IO_DEVICE_ERROR, STATUS_NOT_IMPLEMENTED, STATUS_NO_MORE_FILES, STATUS_NO_SUCH_DEVICE,
-    STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_INVALID, STATUS_OBJECT_NAME_NOT_FOUND,
-    STATUS_OBJECT_TYPE_MISMATCH, STATUS_REVISION_MISMATCH, STATUS_SUCCESS,
+    STATUS_IO_DEVICE_ERROR, STATUS_NOT_IMPLEMENTED, STATUS_NOT_SAME_DEVICE, STATUS_NO_MORE_FILES,
+    STATUS_NO_SUCH_DEVICE, STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_INVALID, STATUS_OBJECT_NAME_NOT_FOUND,
+    STATUS_OBJECT_PATH_SYNTAX_BAD, STATUS_OBJECT_TYPE_MISMATCH, STATUS_REVISION_MISMATCH, STATUS_SUCCESS,
 };
-use abi::object::OBJ_INHERIT;
+use abi::object::{OBJ_CASE_INSENSITIVE, OBJ_INHERIT};
 use abi::pipe::{FilePipeInformation, FilePipeLocalInformation, FILE_PIPE_INFORMATION, FILE_PIPE_LOCAL_INFORMATION};
 use abi::setup::{
     SetupPrepare, IOCTL_MINO_SETUP_COPY, IOCTL_MINO_SETUP_FORMAT, IOCTL_MINO_SETUP_PREPARE, IOCTL_MINO_SETUP_QUERY,
@@ -725,8 +726,9 @@ static SET_CLASSES: super::ClassReport = super::ClassReport::new("NtSetInformati
 /// taille, `FILE_WRITE_DATA`), FileAllocationInformation (la place
 /// réservée, `FILE_WRITE_DATA` : `io_manager::File::set_allocation_size`) et
 /// FileDispositionInformation (l'effacement en attente ou annulé, `DELETE` :
-/// `io_manager::File::set_delete_pending`) ; FilePipeInformation d'un tube
-/// (ses modes, `FILE_WRITE_ATTRIBUTES`).
+/// `io_manager::File::set_delete_pending`), FileRenameInformation (un
+/// nouveau nom sur le même volume, `DELETE` : [`rename_file`]) ;
+/// FilePipeInformation d'un tube (ses modes, `FILE_WRITE_ATTRIBUTES`).
 pub(super) fn nt_set_information_file(arguments: &[u32]) -> NtStatus {
     status(set_information_file(arguments))
 }
@@ -742,6 +744,7 @@ fn set_information_file(arguments: &[u32]) -> Result<(), NtStatus> {
         FILE_END_OF_FILE_INFORMATION | FILE_ALLOCATION_INFORMATION => (8, FILE_WRITE_DATA),
         // FILE_DISPOSITION_INFORMATION: a BOOLEAN.
         FILE_DISPOSITION_INFORMATION => (1, AccessMask::DELETE.0),
+        FILE_RENAME_INFORMATION => (size_of::<FileRenameInformation32>(), AccessMask::DELETE.0),
         FILE_PIPE_INFORMATION => (size_of::<FilePipeInformation>(), FILE_WRITE_ATTRIBUTES),
         _ => return Err(SET_CLASSES.report(class)),
     };
@@ -783,6 +786,16 @@ fn set_information_file(arguments: &[u32]) -> Result<(), NtStatus> {
             ke::usermem::copy_from_user(&mut delete, u64::from(buffer))?;
             file.set_delete_pending(delete[0] != 0)?;
         }
+        FILE_RENAME_INFORMATION => {
+            // The name may be as long as a UNICODE_STRING holds.
+            let mut bytes = alloc::vec![0u8; (length as usize).min(RENAME_NAME_OFFSET + usize::from(u16::MAX))];
+            ke::usermem::probe_for_read(u64::from(buffer), bytes.len(), 4)?;
+            ke::usermem::copy_from_user(&mut bytes, u64::from(buffer))?;
+            let rename = FileRename::parse(&bytes).ok_or(STATUS_INVALID_PARAMETER)?;
+            let units: Vec<u16> = rename.name_units(&bytes).collect();
+            let name = alloc::string::String::from_utf16(&units).map_err(|_| STATUS_OBJECT_NAME_INVALID)?;
+            rename_file(&file, &rename, &name)?;
+        }
         _ => {
             let value = UserPtr::<u64>::new(buffer).read()?;
             if file.is_directory() {
@@ -792,6 +805,37 @@ fn set_information_file(arguments: &[u32]) -> Result<(), NtStatus> {
         }
     }
     write_iosb(iosb, STATUS_SUCCESS, 0)
+}
+
+/// FileRenameInformation de `file` vers `name`, comme IopSetInformationFile
+/// le donne au système de fichiers : un nom sans `\` et sans répertoire
+/// (`RootDirectory`) reste dans le répertoire du fichier ; un nom complet
+/// (`\??\C:\GR\a.dll`, ce que passe MoveFileWithProgressW de `kernel32`) va
+/// dans le répertoire qu'il désigne, ouvert comme le ferait
+/// IopOpenLinkOrRenameTarget ; avec `RootDirectory`, le nom est relatif à
+/// ce répertoire ouvert (`STATUS_OBJECT_NAME_INVALID` s'il commence par
+/// `\`, comme vfatfs). Un répertoire d'un autre volume, ou ce qui n'est pas
+/// un répertoire de volume (un tube), rend `STATUS_NOT_SAME_DEVICE` :
+/// MoveFileEx copie alors le fichier si on le lui permet.
+fn rename_file(file: &File, rename: &FileRename, name: &str) -> Result<(), NtStatus> {
+    let replace = rename.replace_if_exists;
+    let root = match rename.root_directory {
+        0 if !name.contains('\\') => return file.rename(None, name, replace),
+        // A relative path without a directory to start from.
+        0 if !name.starts_with('\\') => return Err(STATUS_OBJECT_PATH_SYNTAX_BAD),
+        0 => None,
+        _ if name.starts_with('\\') => return Err(STATUS_OBJECT_NAME_INVALID),
+        handle => {
+            Some(super::current_process().handle_table.reference(Handle(handle), Some(&FILE_TYPE), AccessMask::NONE)?)
+        }
+    };
+    let (directory, last) = io_manager::split_last(name);
+    let directory = match (directory, &root) {
+        ("", Some(root)) => root.clone(),
+        (directory, root) => ob::namespace().open(directory, root.as_ref(), Some(&FILE_TYPE), OBJ_CASE_INSENSITIVE)?,
+    };
+    let directory = ob::downcast::<File>(&directory).ok_or(STATUS_NOT_SAME_DEVICE)?;
+    file.rename(Some(&directory), last, replace)
 }
 
 /// Les classes de NtQueryDirectoryFile demandées sans être implémentées.

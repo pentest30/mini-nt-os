@@ -1,5 +1,19 @@
 # Notes de passation
 
+- **Le renommage des fichiers** (`claude/io-fat-rename`, M8, Io ;
+  [`compat/applications.md`](compat/applications.md#le-renommage-des-fichiers-filerenameinformation-le-2026-12-12)).
+  - **Avant** : NtSetInformationFile(FileRenameInformation) rendait STATUS_NOT_IMPLEMENTED, et MoveFileEx de
+    `kernel32` copiait puis effaçait chaque fichier. L'installeur InstallShield 6 de *Ghost Recon* a fait 3 157 copies
+    forcées dans ses 504 premiers Mio (run du 2026-12-12 avec WHPX, coupé par la mise en veille de l'hôte).
+  - **Ce qui change** : `sys::file::rename_file` (un nom seul, un chemin complet, un nom relatif à RootDirectory) ;
+    `io_manager::Volume::rename` sous le verrou des FCB (collision, remplacement, cible ouverte refusée ; ouvertures,
+    effacement en attente, verrous et objet fichier qui suivent) ; `Volume` compte les objets fichiers de chaque
+    fichier ; `FatVolume::move_entry` (les entrées du nouveau nom, puis l'ancienne effacée sans sa chaîne) ;
+    `io_manager::File` change de chemin et d'entrée.
+  - **Vérifié** : `kernel/io/src/rename_tests.rs` (quatre tests ; neuf mutations détectées) ; scénario
+    `file-rename` (`tests/native/rename1.c` : MoveFileW, MoveFileExW, NtSetInformationFile directement).
+  - **Pas encore** : un répertoire, un fichier qu'un autre objet fichier désigne, un fichier tenu par une section
+    d'image (STATUS_NOT_IMPLEMENTED : `kernel32` copie comme avant).
 - **Le son, premier pas : les services démarrent, PlugPlay répond** (`claude/npfs-transceive`, M8, ADR-030 ;
   [`compat/m8-son.md`](compat/m8-son.md#le-service-plugplay-sous-mino-le-premier-pas)).
   - **Avant.** `mmixer` trouve les filtres de son par `setupapi`, qui demande chaque périphérique au service

@@ -112,6 +112,10 @@ jobs:
             args: --scenario native
             userland: true
             native: true
+          - name: file rename, MoveFileEx and FileRenameInformation (M8, AMD + Intel)
+            args: --scenario file-rename
+            userland: true
+            native: true
           - name: Win32 apps, save and reopen, keyboard arithmetic and mouse (AMD + Intel)
             args: --scenario notepad-save --scenario calculator --scenario minesweeper --scenario desktop-launch --scenario desktop-notepad --scenario desktop-click
             userland: true

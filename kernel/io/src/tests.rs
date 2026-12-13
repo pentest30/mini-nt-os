@@ -163,7 +163,7 @@ fn a_file_reads_across_clusters() {
 fn a_file_describes_itself() {
     let volume = volume();
     let file = File::open(&volume, "\\WINDOWS\\SYSTEM32\\NTDLL.DLL").unwrap();
-    assert_eq!(file.path(), "\\WINDOWS\\SYSTEM32\\NTDLL.DLL");
+    assert_eq!(&*file.path(), "\\WINDOWS\\SYSTEM32\\NTDLL.DLL");
     let standard = file.standard_information().unwrap();
     assert_eq!((standard.allocation_size, standard.end_of_file, standard.directory), (1024, 600, 0));
     assert_eq!(standard.number_of_links, 1);
@@ -174,7 +174,7 @@ fn a_file_describes_itself() {
     let open = file.network_open_information().unwrap();
     assert_eq!((open.allocation_size, open.end_of_file, open.file_attributes), (1024, 600, basic.file_attributes));
     let root = File::open(&volume, "\\").unwrap();
-    assert_eq!((root.path(), root.is_directory()), ("\\", true));
+    assert_eq!((&*root.path(), root.is_directory()), ("\\", true));
     assert_eq!(root.standard_information().unwrap().directory, 1);
 }
 
@@ -182,12 +182,12 @@ fn a_file_describes_itself() {
 fn a_name_relative_to_a_directory() {
     let volume = volume();
     let system32 = File::open(&volume, "\\WINDOWS\\SYSTEM32\\").unwrap();
-    assert_eq!(system32.path(), "\\WINDOWS\\SYSTEM32");
+    assert_eq!(&*system32.path(), "\\WINDOWS\\SYSTEM32");
     let ntdll = system32.open_relative("ntdll.dll").unwrap();
-    assert_eq!((ntdll.path(), ntdll.node().unwrap().size), ("\\WINDOWS\\SYSTEM32\\ntdll.dll", 600));
+    assert_eq!((&*ntdll.path(), ntdll.node().unwrap().size), ("\\WINDOWS\\SYSTEM32\\ntdll.dll", 600));
     assert_eq!(ntdll.open_relative("x").err(), Some(STATUS_OBJECT_PATH_NOT_FOUND), "relative to a file");
     let root = File::open(&volume, "\\").unwrap();
-    assert_eq!(root.open_relative("BOOT.INI").map(|f| String::from(f.path())), Ok(String::from("\\BOOT.INI")));
+    assert_eq!(root.open_relative("BOOT.INI").map(|f| String::from(&*f.path())), Ok(String::from("\\BOOT.INI")));
 }
 
 #[test]
@@ -226,11 +226,11 @@ fn the_namespace_reaches_files_through_the_drive_letter() {
 
     let file = |object: ObjectRef| downcast::<File>(&object).expect("a file");
     let system32 = ns.open("\\??\\C:\\WINDOWS\\system32", None, Some(&FILE_TYPE), 0).unwrap();
-    assert_eq!(file(system32.clone()).path(), "\\WINDOWS\\system32");
+    assert_eq!(&*file(system32.clone()).path(), "\\WINDOWS\\system32");
     let ntdll = ns.open("ntdll.dll", Some(&system32), Some(&FILE_TYPE), 0).unwrap();
     assert_eq!(file(ntdll).node().unwrap().size, 600);
     let through_root = ns.open("\\SystemRoot\\System32\\NTDLL.DLL", None, Some(&FILE_TYPE), 0).unwrap();
-    assert_eq!(file(through_root).path(), "\\WINDOWS\\System32\\NTDLL.DLL");
+    assert_eq!(&*file(through_root).path(), "\\WINDOWS\\System32\\NTDLL.DLL");
     let root = ns.open("\\??\\C:\\", None, Some(&FILE_TYPE), 0).unwrap();
     assert!(file(root).is_directory());
     assert!(ns.open("\\??\\C:", None, None, 0).unwrap().is_type(&DEVICE_TYPE), "the device itself");

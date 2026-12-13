@@ -762,6 +762,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   CommonInstall de `syssetup` ; `svchost`, `dcomlaunch` et `umpnpmgr` sur le disque ; `mino.inf` marque la racine
   des périphériques (`CONFIGFLAG_FAILEDINSTALL`, sans quoi `umpnpmgr` lançait `newdev.dll`, absent) ; scénario
   `session-services` (`tests/native/pnp1.c` : CM_Locate_DevNodeW de la racine par RPC).
+  Le renommage des fichiers ([`docs/compat/applications.md`](docs/compat/applications.md), les installeurs) :
+  NtSetInformationFile(FileRenameInformation) (`sys::file::rename_file` : un nom seul, un chemin complet ou relatif
+  à RootDirectory ; `io_manager::Volume::rename`, comme vfatfs : remplacement, collision, l'objet fichier, ses
+  ouvertures et ses verrous qui suivent ; `FatVolume::move_entry`) ; un répertoire, ou un fichier qu'un autre objet
+  fichier désigne (`Volume` compte les objets fichiers de chaque fichier), rend encore STATUS_NOT_IMPLEMENTED et
+  `kernel32` les copie ; scénario `file-rename` (`tests/native/rename1.c`).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

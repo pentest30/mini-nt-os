@@ -76,6 +76,8 @@ GetLogicalDrives@0
 GetDiskFreeSpaceExW@16
 GetEnvironmentVariableW@12
 GetFileAttributesW@4
+MoveFileW@8
+MoveFileExW@12
 MultiByteToWideChar@24
 SetEnvironmentVariableW@8
 TerminateProcess@8
