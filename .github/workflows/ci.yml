@@ -107,6 +107,8 @@ jobs:
             args: --scenario critical-thread
           - name: four processors start, smp = 4 (M8, ADR-029)
             args: --scenario smp-boot
+          - name: TLB shootdown, both halves of the address space, smp = 3 (M8, ADR-029)
+            args: --scenario tlb-shootdown
           - name: ReactOS userland, NTDLL.DLL installed as the system DLL (M3)
             args: --scenario userland
             userland: true
