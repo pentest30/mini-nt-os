@@ -56,8 +56,8 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [240](https://github.com/pentest30/mini-nt-os/pull/240) | 3 | 1 | 2 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | [245](https://github.com/pentest30/mini-nt-os/pull/245) | 3 | 1 | 2 | 0 | 0 | 0 | 2 |
-| [249](https://github.com/pentest30/mini-nt-os/pull/249) | 7 | 1 | 3 | 2 | 1 | 0 | 0 |
-| **Total** | **159** | **86** | **27** | **10** | **8** | **28** | **10** |
+| [249](https://github.com/pentest30/mini-nt-os/pull/249) | 8 | 1 | 3 | 2 | 2 | 0 | 0 |
+| **Total** | **160** | **86** | **27** | **10** | **9** | **28** | **10** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
 220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245 et 249 ; sur les PR 173, 175, 178, 212, 215 et 220,
@@ -72,10 +72,10 @@ tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (86 sur 159). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (86 sur 160). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 159. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 28 sur 160. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -743,3 +743,9 @@ corrigées, sans les reposter.
 |---|---|---|---|---|
 | `docs/passation.md:14` | « (0,76 au mieux) » : le second run exclut qu'une image raccourcisse de plus de 20 % environ (0,80) ; donner 0,76 pour l'essai sous-estime ce qu'il exclut. | Fondé | 0,76 est la borne du premier run seul : la phrase la donnait pour celle de l'essai. La même dans l'entrée de la PR 245 de la passation et dans la section (« 0,76 fois son temps au mieux »). | Les deux bornes, run par run (un quart environ, un cinquième), aux trois endroits : `9736190`. |
 | `docs/passation.md:18` | « Jamais un PASS à tort » ne tient pas pour des échecs intermittents : un échantillon raté puis juste compte un changement et relance les 120 s. La phrase ne devrait le dire que d'une fenêtre toute illisible. | Partiellement fondé | La phrase prêtait aux deux remarques sur la sonde la conclusion de la seconde. Pour la première, le chemin existe dans `demo_moves` ; il est inatteignable (voir la première ligne de la section), pas absent. | La parenthèse dit les deux raisons, chacune pour sa remarque : `9736190`. |
+
+Passe suivante : `c033a2f` (cette évaluation). Évaluée le 2026-12-13. Une remarque, hors des lignes changées.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| idem (`docs/passation.md:18`, hors des lignes changées, sur `c033a2f`) | La même, reprise : « jamais un PASS à tort ». | Faux | À `c033a2f`, la phrase n'est plus dans la passation : `9736190` l'a remplacée. Les « PASS à tort » qui restent, dans cette section, parlent d'échecs suivis et d'une fenêtre toute illisible. | Rien. |
