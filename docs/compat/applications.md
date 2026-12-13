@@ -1639,8 +1639,10 @@ NtSetInformationFile(FileRenameInformation) avec le chemin NT complet du nouveau
 RootDirectory). La classe n'avait pas de handler : STATUS_NOT_IMPLEMENTED, sur quoi `kernel32` copie le fichier puis
 l'efface (« Forcing copy, renaming not supported by FSD »). Inno Setup installe chaque fichier sous un nom temporaire
 puis le renomme (l'item 4 de la liste plus haut) ; le moteur d'InstallShield 6 de *Ghost Recon* (M8) fait de même :
-3 157 copies forcées dans ses 504 premiers Mio (un run du 2026-12-12 avec WHPX, coupé par la
-mise en veille de l'hôte).
+3 157 copies forcées dans ses 504 premiers Mio (un run du 2026-12-12 avec WHPX, coupé à 7 762 s par la mise en
+veille de l'hôte). Avec le renommage, la même installation finit en 8 617 s (965 Mio, 5 686 renommages, aucun refusé,
+aucune copie forcée ; le 2026-12-13, avec WHPX) ; vers 5 830 s, elle avait installé 600 Mio, contre 340 sans lui. Le
+reste du temps est l'extraction des cabinets d'InstallShield.
 
 **Ce qui est fait**, comme vfatfs (VfatSetRenameInformation, vfatPrepareTargetForRename), lu comme spécification :
 
@@ -1666,12 +1668,13 @@ qui est ouvert dessous) ; un fichier qu'un autre objet fichier désigne, une aut
 de données dont le handle est fermé, qui nommerait encore l'ancienne entrée (`Volume` compte pour cela les objets
 fichiers de chaque fichier) ; un fichier tenu par une section d'image.
 
-**Les tests.** `kernel/io/src/rename_tests.rs` (quatre tests, vérifiés par `fsck.vfat` quand il est là) détecte
-chacune de neuf mutations (les ouvertures, les verrous ou l'objet fichier laissés à l'ancienne entrée, un autre objet
-fichier ou une cible ouverte ignorés, le remplacement sans ReplaceIfExists, la cible remplacée gardée, l'entrée
-nouvelle sans taille ni dates, l'ancienne gardée). Le scénario `file-rename` (`tests/native/rename1.c`) passe par
-le vrai `kernel32` (MoveFileW, MoveFileExW avec et sans MOVEFILE_REPLACE_EXISTING) et par NtSetInformationFile
-directement ; « Forcing copy » y est interdit.
+**Les tests.** `kernel/io/src/rename_tests.rs` (cinq tests, vérifiés par `fsck.vfat` quand il est là) détecte chacune de
+dix mutations (les ouvertures, les verrous ou l'objet fichier laissés à l'ancienne entrée, un autre objet fichier ou une
+cible ouverte ignorés, le remplacement sans ReplaceIfExists, la cible remplacée gardée, l'entrée nouvelle sans taille ni
+dates, l'ancienne gardée, l'entrée lue ou la place de l'objet fichier donnée hors du verrou des FCB : deux renommages en
+même temps par un même objet fichier, 200 essais lancés par une barrière). Le scénario `file-rename`
+(`tests/native/rename1.c`) passe par le vrai `kernel32` (MoveFileW, MoveFileExW avec et sans MOVEFILE_REPLACE_EXISTING)
+et par NtSetInformationFile directement ; « Forcing copy » y est interdit.
 
 ### OleSetClipboard : `ole32` enregistré, le 2026-12-05
 
