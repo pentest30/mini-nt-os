@@ -64,6 +64,7 @@ UnmapViewOfFile@4
 SetEvent@4
 SetLastError@4
 SetNamedPipeHandleState@16
+TransactNamedPipe@28
 Sleep@4
 VirtualQuery@12
 WaitForMultipleObjects@16

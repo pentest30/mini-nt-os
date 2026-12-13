@@ -518,3 +518,61 @@ fn a_transceive_needs_an_empty_read_queue_and_does_not_wait_for_the_quota() {
     assert_eq!(pending.take().map(|c| c.data), Some(b"ok".to_vec()));
     assert_eq!(file(&npfs, "\\").transceive(Vec::new(), 4, &request(&server)), Err(STATUS_PIPE_DISCONNECTED));
 }
+
+/// Un tube de commande, comme ceux de `services.exe` : les deux extrémités
+/// lisent en mode message (le client comme le répartiteur de services
+/// d'`advapi32`), le serveur écrit au plus 4 octets en attente.
+fn control_pipe() -> (Arc<Npfs>, Arc<Object<PipeFile>>, Arc<Object<PipeFile>>) {
+    let npfs = Npfs::new();
+    let create = CreatePipe { outbound_quota: 4, ..parameters(FILE_PIPE_MESSAGE_TYPE, FILE_PIPE_MESSAGE_MODE) };
+    let server = server(&npfs, "\\control", &create);
+    let client = client(&npfs, "\\control");
+    let modes = FilePipeInformation { read_mode: FILE_PIPE_MESSAGE_MODE, completion_mode: FILE_PIPE_QUEUE_OPERATION };
+    client.set_pipe_information(&modes).unwrap();
+    (npfs, server, client)
+}
+
+#[test]
+fn a_transceive_goes_to_a_waiting_read_and_frees_the_quota_it_used() {
+    let (_npfs, server, client) = control_pipe();
+    // The service waits for its command, like advapi32's dispatcher.
+    let service = request(&client);
+    assert_eq!(client.read(64, &service), Ok(Io::Pending));
+    let transaction = request(&server);
+    assert_eq!(server.transceive(b"start".to_vec(), 7, &transaction), Ok(Io::Pending));
+    let delivered = service.take().expect("the request goes to the waiting read");
+    assert_eq!((delivered.status, delivered.data), (STATUS_SUCCESS, b"start".to_vec()));
+    assert_eq!(server.local_information().unwrap().write_quota_available, 4, "nothing left in the queue");
+    assert!(!transaction.is_finished(), "it waits for the reply");
+    assert_eq!(written(&client, b"started, and more"), 17);
+    let reply = transaction.take().expect("the reply ends the transaction");
+    assert_eq!((reply.status, reply.information, reply.data), (STATUS_BUFFER_OVERFLOW, 7, b"started".to_vec()));
+    assert_eq!(read(&server, 64), (b", and more".to_vec(), STATUS_SUCCESS), "the rest of the reply stays");
+    // Without a waiting read, the request waits in the queue, past the
+    // quota, and a read gives the quota back.
+    let transaction = request(&server);
+    assert_eq!(server.transceive(b"a long request".to_vec(), 64, &transaction), Ok(Io::Pending));
+    assert_eq!(server.local_information().unwrap().write_quota_available, 0);
+    assert_eq!(read(&client, 64), (b"a long request".to_vec(), STATUS_SUCCESS));
+    assert!(!transaction.is_finished(), "a read of the request does not end it");
+    assert_eq!(server.local_information().unwrap().write_quota_available, 4, "the quota is free again");
+    written(&client, b"ok");
+    assert_eq!(transaction.take().map(|c| (c.status, c.data)), Some((STATUS_SUCCESS, b"ok".to_vec())));
+}
+
+#[test]
+fn a_transceive_is_refused_while_its_end_reads_or_on_a_pipe_that_cannot_answer() {
+    let (npfs, server, client) = control_pipe();
+    let transceive = |file: &PipeFile| file.transceive(b"x".to_vec(), 8, &request(file));
+    let waiting = request(&server);
+    assert_eq!(server.read(8, &waiting), Ok(Io::Pending));
+    assert_eq!(transceive(&server), Err(STATUS_PIPE_BUSY), "a read of its end waits");
+    written(&client, b"late");
+    assert!(waiting.is_finished());
+    let inbound = CreatePipe { share: FILE_SHARE_WRITE, ..parameters(FILE_PIPE_MESSAGE_TYPE, FILE_PIPE_MESSAGE_MODE) };
+    let one_way = self::server(&npfs, "\\in", &inbound);
+    assert_eq!(file(&npfs, "\\in").open_client(FILE_WRITE_DATA), Ok(FILE_OPENED));
+    assert_eq!(transceive(&one_way), Err(STATUS_INVALID_PIPE_STATE), "a one-way pipe");
+    let listening = self::server(&npfs, "\\mino", &parameters(FILE_PIPE_MESSAGE_TYPE, FILE_PIPE_MESSAGE_MODE));
+    assert_eq!(transceive(&listening), Err(STATUS_INVALID_PIPE_STATE), "an instance that is not connected");
+}
