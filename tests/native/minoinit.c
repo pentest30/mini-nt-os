@@ -817,9 +817,15 @@ static BOOL __stdcall register_script(HMODULE module, const WCHAR *type, WCHAR *
     const char *script = resource ? LoadResource(module, resource) : 0;
     int size = resource ? (int)SizeofResource(module, resource) : 0;
     int n = script ? MultiByteToWideChar(65001 /* CP_UTF8 */, 0, script, size, 0, 0) : 0;
-    WCHAR *text = n ? LocalAlloc(0, (n + 1) * sizeof(WCHAR)) : 0;
+    WCHAR *text;
+    if (!script) {
+        registration->result = (LONG)0x80004005; /* E_FAIL: the script not loaded */
+        return 0;
+    }
+    /* An empty script runs as an empty string, as in libwine. */
+    text = LocalAlloc(0, (n + 1) * sizeof(WCHAR));
     if (!text) {
-        registration->result = (LONG)0x8007000E; /* E_OUTOFMEMORY, or no script */
+        registration->result = (LONG)0x8007000E; /* E_OUTOFMEMORY */
         return 0;
     }
     MultiByteToWideChar(65001, 0, script, size, text, n);
@@ -859,7 +865,12 @@ static void register_the_type_libraries(void)
             GetModuleFileNameW(library, path, 260);
             registration.registrar->lpVtbl->AddReplacement(registration.registrar, L"MODULE", path);
             registration.registrar->lpVtbl->AddReplacement(registration.registrar, L"SystemRoot", system_root);
-            EnumResourceNamesW(library, L"WINE_REGISTRY", register_script, (LONG)&registration);
+            /* No WINE_REGISTRY script (ERROR_RESOURCE_TYPE_NOT_FOUND): nothing
+               registered, which the result says; a script that fails stops the
+               enumeration with its own. */
+            if (!EnumResourceNamesW(library, L"WINE_REGISTRY", register_script, (LONG)&registration) &&
+                registration.result >= 0)
+                registration.result = (LONG)(0x80070000 | (GetLastError() & 0xFFFF)); /* HRESULT_FROM_WIN32 */
             registration.registrar->lpVtbl->Release(registration.registrar);
         }
         DbgPrint("[minoinit] type library %s: %lx\n", ascii(libraries[i]), (DWORD)registration.result);

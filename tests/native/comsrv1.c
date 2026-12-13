@@ -239,6 +239,7 @@ static void type_library(WORD major, const char *what)
             ++n;
         }
     }
+    SysFreeString(path);
     DbgPrint(TAG "step 4: %s: QueryPathOfRegTypeLib %lx (%s), LoadRegTypeLib %lx\n", what, (DWORD)found, name,
              (DWORD)loaded);
     if (found != S_OK || loaded != S_OK) DbgPrint(TAG "FAIL step 4: %s\n", what);
