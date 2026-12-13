@@ -13,8 +13,9 @@
    engine ends (on an exception, its code an NTSTATUS error: BLOCKED too;
    otherwise FAIL), DEMO_LIMIT_MS after the demo starts without its result
    (BELOW: the frame rate is under the criterion's, the engine terminated),
-   or after LIMIT_MS (FAIL). Each window of the engine is printed when it
-   first shows.
+   when the image of the demo stops changing (FAIL: a demo that no longer
+   moves is not a slow one, the engine terminated), or after LIMIT_MS
+   (FAIL). Each window of the engine is printed when it first shows.
    The engine gets APPDATA, as winlogon gives it to the programs of a session
    (CreateUserEnvironment, base/system/winlogon/environment.c): Mark V copies
    getenv("APPDATA") without checking it (dx8_mark_v.exe at 0x494960,
@@ -34,6 +35,17 @@
 #define CRITERION_FPS 20u
 #define DEMO_LIMIT_MS 300000u
 
+/* The demo must move. Once it plays, the launcher samples the engine's image
+   every SAMPLE_MS: GRID x GRID pixels of its window's client area, read from
+   the screen through the window's DC (GetPixel), where the engine presents
+   each frame. An image that has not changed for STILL_MS is a demo that no
+   longer moves: a frame takes 0.5 to 2.5 s at the floor's rate, and the
+   level loads in about 10 s when the demo starts, more than 60 s on a host
+   loaded by other virtual machines. */
+#define SAMPLE_MS 2000u
+#define STILL_MS 120000u
+#define GRID 16
+
 static const WCHAR appdata[] = L"C:\\QUAKE\\Application Data";
 
 static WCHAR command[] =
@@ -52,6 +64,12 @@ static int log_found = -1;
 static char result[256];
 static BOOL demo_playing;
 static DWORD demo_started;
+static HWND game_window;
+static BOOL image_sampled;
+static DWORD image_sum;
+static DWORD image_changes;
+static DWORD image_changed;
+static DWORD last_sample;
 
 static void finish(const char *verdict)
 {
@@ -106,6 +124,7 @@ static void line_done(void)
     if (!demo_playing && prefix_at(pending, "Playing demo from ")) {
         demo_playing = TRUE;
         demo_started = GetTickCount();
+        image_changed = demo_started;
     }
     if (!result[0] && is_result(pending)) {
         unsigned int i;
@@ -200,8 +219,46 @@ static BOOL CALLBACK look_at_window(HWND window, LPARAM unused)
     if (same_class(class_name, L"#32770")) {
         EnumChildWindows(window, print_control, 0);
         dialog = window;
+    } else if (!game_window && client.right > 0 && client.bottom > 0) {
+        game_window = window;
     }
     return TRUE;
+}
+
+/* A checksum of GRID x GRID pixels of the game window's client area. */
+static DWORD image_checksum(void)
+{
+    RECT client;
+    HDC dc;
+    DWORD sum = 2166136261u;
+    int x, y;
+    if (!game_window || !GetClientRect(game_window, &client) || !(dc = GetDC(game_window))) return 0;
+    for (y = 0; y < GRID; ++y)
+        for (x = 0; x < GRID; ++x) {
+            COLORREF color = GetPixel(dc, (2 * x + 1) * client.right / (2 * GRID),
+                                      (2 * y + 1) * client.bottom / (2 * GRID));
+            sum = (sum ^ color) * 16777619u;
+        }
+    ReleaseDC(game_window, dc);
+    return sum;
+}
+
+/* Samples the image of the demo; FALSE once it has not changed for
+   STILL_MS (since the demo started, if it never changed). */
+static BOOL demo_moves(void)
+{
+    DWORD now = GetTickCount();
+    if (now - last_sample >= SAMPLE_MS) {
+        DWORD sum = image_checksum();
+        last_sample = now;
+        if (image_sampled && sum != image_sum) {
+            ++image_changes;
+            image_changed = now;
+        }
+        image_sampled = TRUE;
+        image_sum = sum;
+    }
+    return now - image_changed <= STILL_MS;
 }
 
 /* The fps of the result line, in tenths: its last number. */
@@ -277,11 +334,21 @@ DWORD WINAPI GuiStartup(void)
             TerminateProcess(process.hProcess, 1);
             finish("BLOCKED");
         }
+        if (demo_playing && !demo_moves()) {
+            if (pending_length) line_done();
+            DbgPrint(TAG "+%lu s the demo stopped moving: its image has not changed for %lu s (%lu changes since "
+                         "it started)\n",
+                     elapsed_tenths() / 10, (DWORD)(STILL_MS / 1000), image_changes);
+            TerminateProcess(process.hProcess, 1);
+            finish("FAIL");
+        }
         if (demo_playing && GetTickCount() - demo_started > DEMO_LIMIT_MS) {
             if (pending_length) line_done();
             DbgPrint(TAG "+%lu s no timedemo %lu s after the demo started (its %u frames take %u s at %u fps)\n",
                      elapsed_tenths() / 10, (DWORD)(DEMO_LIMIT_MS / 1000), DEMO_FRAMES,
                      (DEMO_FRAMES + CRITERION_FPS - 1) / CRITERION_FPS, CRITERION_FPS);
+            DbgPrint(TAG "the demo moves: its image changed %lu times, the last %lu s ago\n", image_changes,
+                     (GetTickCount() - image_changed) / 1000);
             TerminateProcess(process.hProcess, 1);
             finish("BELOW");
         }
