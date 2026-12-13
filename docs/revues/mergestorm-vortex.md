@@ -54,10 +54,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [238](https://github.com/pentest30/mini-nt-os/pull/238) | 4 | 3 | 1 | 0 | 0 | 0 | 2 |
 | [239](https://github.com/pentest30/mini-nt-os/pull/239) | 12 | 8 | 4 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
-| **Total** | **146** | **83** | **20** | **8** | **7** | **28** | **8** |
+| [260](https://github.com/pentest30/mini-nt-os/pull/260) | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| **Total** | **146** | **83** | **20** | **8** | **7** | **28** | **9** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 241 et 242 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
+220, 221, 224, 227, 231, 232, 235, 238, 239, 241, 242 et 260 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
 à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
@@ -684,3 +685,22 @@ Commits relus par Vortex : `5e8bc38` et `7aa4412` (rien à corriger), puis `e370
 | `docs/revues/mergestorm-vortex.md:581` | Chaque PR porte sur sa branche la section de ses évaluations : les passes de `22771f0` et `eaaa3b4` devraient aller dans une section de la PR 241, pas sous la PR 239. | Faux | « Ajouter une évaluation » veut la section de la PR relue, avec les commits que le bot a relus, et ne dit rien de la branche qui l'écrit. Ces deux passes ont relu des commits de la PR 239 : leurs remarques sont les siennes et comptent dans sa ligne du bilan. Les remarques de la PR 211 sont de même dans sa section, et leur correctif (`bc73357`) est venu par la PR 214. La section de la PR 239 dit que ses suites sont dans la PR 241. | Rien ; réponse dans le fil. |
 
 Aucun défaut manqué vérifié.
+
+## PR 260 : DirectSound, un tampon secondaire rempli à chaque notification
+
+Commit relu par Vortex : `78c62ec` (la PR entière, 13 fichiers), rien à corriger. Codex ne l'a pas relue (limite
+d'usage de son compte). Évalué le 2026-12-13.
+
+Aucune remarque.
+
+Défaut manqué, trouvé à la relecture du diff :
+- `tests/boot/dsound/scenario.txt:19` et `docs/compat/m8-son.md:351` disaient qu'une moitié remplie trop tard
+  « rejouerait, et allongerait son ton de 25 % ». C'est faux pour deux des cinq remplissages :
+  - le 660 Hz rejoué s'allonge de 50 % ;
+  - la moitié qui tenait le silence (`parts[4]`, remplacé par `parts[6]` dans la même moitié, `dsound1.c:31` et
+    `:159`), remplie en retard, joue d'abord du silence : le ton de 660 Hz est coupé et raccourci.
+
+  `sound-gap = 500` joint alors ses deux parties, et seule la durée montre le retard, au-delà de 50 ms. Sans
+  `sound-gap`, un silence de plus de 30 ms (`GAP_WINDOWS`) aurait déjà coupé le ton en deux : `sound-gap` laisse
+  passer un retard de 30 à 50 ms à cet endroit, l'écart que la tolérance de durée laisse déjà partout ailleurs.
+  Corrigé par un commit de documentation : les deux textes disent ce qu'une moitié en retard rejoue et l'exception.
