@@ -6,7 +6,7 @@
 //! Un AP démarré attend d'abord (`sti; hlt`), son horloge comptant ses
 //! interruptions (KPCR) : il ne touche qu'à ses piles, son KPCR, sa GDT, son
 //! TSS et son APIC, et fait le travail qu'on lui demande ([`run_on`]) : le
-//! test du TLB shootdown ([`check_shootdown`]). Les vérifications faites,
+//! test du TLB shootdown ([`check_shootdown`], [`check_batched_shootdown`]). Les vérifications faites,
 //! chacun entre dans l'ordonnancement de Ke (`ke::sched::run_processor`) : sa
 //! première pile devient celle de son thread idle, et il prend les threads
 //! prêts que leur affinité lui permet (ADR-029). Un thread noyau par AP, que
@@ -88,6 +88,7 @@ pub fn start(rsdp: u64) {
     }
     check_clocks();
     check_shootdown();
+    check_batched_shootdown();
     if hal::pcr::active_count() > 1 {
         SCHEDULING.store(true, Ordering::Release);
         check_scheduling();
@@ -377,6 +378,45 @@ fn check_shootdown() {
     }
 }
 
+/// Le bloc du pool non paginé de [`check_batched_shootdown`] : bien plus
+/// que les pages libres que le pool garde (`mm::pool::GROW_PAGES`).
+const BATCH_CHECK_BYTES: usize = 4 << 20;
+
+/// Vérifie que des pages rendues ensemble ne coûtent qu'un shootdown par lot
+/// (`mm::TlbBatch`) et non un par page : un bloc de 4 Mio du pool non paginé,
+/// alloué puis libéré, que le pool rend presque en entier. Un shootdown
+/// réveille chaque processeur qui attend (`hlt`), ce qui coûte environ 250 µs
+/// sous WHPX : rendues une à une, les 469 pages d'un StretchDIBits de 800×600
+/// prenaient 120 ms.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage.
+fn check_batched_shootdown() {
+    if hal::pcr::active_count() < 2 {
+        return;
+    }
+    let pool = mm::pool::kernel_pool(mm::pool::PoolType::NonPaged);
+    let before = hal::tlb::shootdowns();
+    let block: alloc::vec::Vec<u8> = alloc::vec::Vec::with_capacity(BATCH_CHECK_BYTES);
+    core::hint::black_box(block.as_ptr());
+    let grown = pool.capacity();
+    drop(block);
+    let released = grown.saturating_sub(pool.capacity()) / 4096;
+    let shootdowns = hal::tlb::shootdowns() - before;
+    // A batch gives back 64 frames (`mm::paging`); two more for whatever
+    // else changes meanwhile.
+    let limit = released.div_ceil(64) as u64 + 2;
+    if released < BATCH_CHECK_BYTES / 4096 / 2 {
+        log::error!("[smp] TLB shootdown not checked, batched: the pool gave back {released} pages");
+    } else if shootdowns > limit {
+        log::error!(
+            "[smp] TLB shootdown failed, batched: {shootdowns} shootdowns for {released} pages the pool gave back, at most {limit}"
+        );
+    } else {
+        log::info!("[smp] TLB shootdown batched: {shootdowns} shootdowns for {released} pages the pool gave back");
+    }
+}
+
 /// Moitié basse de [`check_shootdown`] : ce que le processeur `target` lit
 /// avant et après le changement, `None` s'il n'a pas répondu (l'espace du
 /// test reste alors, sans être détruit).
@@ -422,9 +462,15 @@ fn check_kernel_half(target: u32, first: Pfn, second: Pfn) -> Option<[u64; 2]> {
     // SAFETY: as above.
     unsafe { tables.map_page(virt, PhysAddr::new(first.to_phys()), flags) };
     let before = run_on(target, read_kernel_page, virt.as_u64());
-    // SAFETY: as above.
+    // SAFETY: as above. The change goes through a batch that starts one page
+    // lower, a page of the stack that does not change: the test page is the
+    // second of the range (`hal::tlb::Scope::Range`), which every processor
+    // must invalidate, not only its first page.
     unsafe {
-        tables.unmap_page(virt);
+        let mut batch = mm::TlbBatch::new();
+        batch.changed(&tables, VirtAddr::new(virt.as_u64() - 4096), None);
+        tables.unmap_page_batched(virt, &mut batch, false);
+        batch.flush();
         tables.map_page(virt, PhysAddr::new(second.to_phys()), flags);
     }
     let after = run_on(target, read_kernel_page, virt.as_u64());

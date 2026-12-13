@@ -17,6 +17,13 @@
 //! fence: a processor the shootdown leaves out loads the directory after the
 //! change, and walks the new tables.
 //!
+//! A run of pages whose entries changed together is invalidated together
+//! ([`Scope::Range`], `mm::paging::TlbBatch`): one shootdown for the run, as
+//! the flush lists of NT, instead of one per page. Each answer costs an
+//! interrupt on every target, and under a hypervisor the wakeup of an idle
+//! processor: about 250 µs under WHPX, where the 469 pages of a 1.9 MB buffer
+//! freed one by one took 120 ms.
+//!
 //! One shootdown at a time ([`BUSY`]), at DISPATCH_LEVEL or above: its sender
 //! is never switched out. While a processor waits for the shootdown lock or
 //! for the answers, it does what the others ask of it
@@ -34,17 +41,29 @@ use crate::pcr;
 pub enum Scope {
     /// The translation of the page at this address.
     Page(u64),
+    /// The translations of `pages` pages from `start`: one by one up to
+    /// [`RANGE_PAGES`], every translation beyond.
+    Range { start: u64, pages: u64 },
     /// Every translation but global ones (Mino has none).
     All,
 }
 
-/// [`Scope`] in [`PAGE`].
+/// The most pages of a [`Scope::Range`] invalidated one by one (`invlpg`);
+/// beyond, the whole TLB is (CR3 reloaded), which costs less than as many
+/// `invlpg` and the refills of the pages left. NT's flush list holds 33.
+pub const RANGE_PAGES: u64 = 32;
+
+/// [`PAGES`] of [`Scope::All`].
 const ALL: u64 = u64::MAX;
 
 /// A shootdown is in progress.
 static BUSY: AtomicBool = AtomicBool::new(false);
-/// The page of the shootdown in progress, or [`ALL`].
-static PAGE: AtomicU64 = AtomicU64::new(0);
+/// The first page of the shootdown in progress.
+static START: AtomicU64 = AtomicU64::new(0);
+/// Its pages from [`START`], or [`ALL`].
+static PAGES: AtomicU64 = AtomicU64::new(0);
+/// The shootdowns sent so far (with at least one target).
+static SHOOTDOWNS: AtomicU64 = AtomicU64::new(0);
 /// The processors that have not answered the shootdown in progress, one bit
 /// each.
 static PENDING: AtomicU32 = AtomicU32::new(0);
@@ -132,13 +151,14 @@ fn shoot_down(directory: Option<u64>, scope: Scope) {
         BUSY.store(false, Ordering::Release);
         return;
     }
-    PAGE.store(
-        match scope {
-            Scope::Page(page) => page,
-            Scope::All => ALL,
-        },
-        Ordering::Relaxed,
-    );
+    let (start, pages) = match scope {
+        Scope::Page(page) => (page, 1),
+        Scope::Range { start, pages } => (start, pages),
+        Scope::All => (0, ALL),
+    };
+    START.store(start, Ordering::Relaxed);
+    PAGES.store(pages, Ordering::Relaxed);
+    SHOOTDOWNS.fetch_add(1, Ordering::Relaxed);
     PENDING.store(targets, Ordering::SeqCst);
     for n in 0..count {
         if targets & 1 << n != 0 {
@@ -187,9 +207,18 @@ fn acquire() {
 /// This processor's part of the shootdown in progress: [`REQUEST_TLB`]
 /// (`ipi::service`).
 pub(crate) fn service() {
-    let page = PAGE.load(Ordering::Relaxed);
-    flush_local(if page == ALL { Scope::All } else { Scope::Page(page) });
+    let pages = PAGES.load(Ordering::Relaxed);
+    flush_local(if pages == ALL { Scope::All } else { Scope::Range { start: START.load(Ordering::Relaxed), pages } });
     PENDING.fetch_and(!(1 << pcr::current().number()), Ordering::Release);
+}
+
+/// The shootdowns sent so far, by every processor: those that had at least
+/// one processor to wait for.
+///
+/// # IRQL
+/// Any level.
+pub fn shootdowns() -> u64 {
+    SHOOTDOWNS.load(Ordering::Relaxed)
 }
 
 /// Invalidates the entry of `page` in this processor's TLB alone: a page
@@ -202,15 +231,37 @@ pub fn flush_local_page(page: u64) {
     flush_local(Scope::Page(page));
 }
 
+/// What invalidating a [`Scope`] does in one TLB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LocalFlush {
+    /// `invlpg` of `pages` pages from `start`.
+    Pages { start: u64, pages: u64 },
+    /// The whole TLB.
+    All,
+}
+
+fn local_flush(scope: Scope) -> LocalFlush {
+    match scope {
+        Scope::Page(page) => LocalFlush::Pages { start: page, pages: 1 },
+        Scope::Range { start, pages } if pages <= RANGE_PAGES => LocalFlush::Pages { start, pages },
+        Scope::Range { .. } | Scope::All => LocalFlush::All,
+    }
+}
+
 /// Invalidates `scope` in this processor's TLB.
 fn flush_local(scope: Scope) {
-    #[cfg(target_os = "none")]
-    match scope {
-        Scope::Page(page) => x86_64::instructions::tlb::flush(x86_64::VirtAddr::new(page)),
-        Scope::All => x86_64::instructions::tlb::flush_all(),
+    match local_flush(scope) {
+        #[cfg(target_os = "none")]
+        LocalFlush::Pages { start, pages } => {
+            for page in 0..pages {
+                x86_64::instructions::tlb::flush(x86_64::VirtAddr::new(start + page * 4096));
+            }
+        }
+        #[cfg(target_os = "none")]
+        LocalFlush::All => x86_64::instructions::tlb::flush_all(),
+        #[cfg(not(target_os = "none"))]
+        _ => {}
     }
-    #[cfg(not(target_os = "none"))]
-    let _ = scope;
 }
 
 /// The IRQL raised to DISPATCH_LEVEL if it is below; the previous one.
@@ -225,5 +276,21 @@ fn raise_to_dispatch() -> Irql {
 fn lower(old: Irql) {
     if old < Irql::Dispatch && cfg!(target_os = "none") {
         irql::lower(old);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_run_is_invalidated_page_by_page_and_a_long_one_whole() {
+        assert_eq!(local_flush(Scope::Page(0x5000)), LocalFlush::Pages { start: 0x5000, pages: 1 });
+        assert_eq!(
+            local_flush(Scope::Range { start: 0x5000, pages: RANGE_PAGES }),
+            LocalFlush::Pages { start: 0x5000, pages: RANGE_PAGES }
+        );
+        assert_eq!(local_flush(Scope::Range { start: 0x5000, pages: RANGE_PAGES + 1 }), LocalFlush::All);
+        assert_eq!(local_flush(Scope::All), LocalFlush::All);
     }
 }

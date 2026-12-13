@@ -4,6 +4,8 @@
 //!   - [`PageTableFrameAllocator`]: implements `FrameAllocator<Size4KiB>`
 //!     with pages of the PFN database (`mm::pfn`, usage `PageTable`).
 //!   - [`MmPageTables`]: safe `map_page` / `unmap_page` / `translate` API.
+//!   - [`TlbBatch`]: changes to present entries invalidated together, one
+//!     TLB shootdown for a run of pages (ADR-029).
 //!
 //! # Usage
 //! ```ignore
@@ -415,6 +417,26 @@ impl MmPageTables {
         frame
     }
 
+    /// Unmaps the 4 KiB page at `virt`, like [`unmap_page`](Self::unmap_page),
+    /// but its translation leaves the TLBs with the other changes of `batch`;
+    /// with `give_back`, its frame goes back to the PFN database then (the
+    /// frame of a section's page stays the section's).
+    ///
+    /// # Safety
+    /// `virt` must currently be mapped as a 4 KiB page (not a huge page), and
+    /// nothing may use it any more.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub unsafe fn unmap_page_batched(&mut self, virt: VirtAddr, batch: &mut TlbBatch, give_back: bool) {
+        let page = Page::<Size4KiB>::containing_address(virt);
+        // SAFETY: caller guarantees the page is mapped.
+        let (frame, flush) = self.inner.unmap(page).expect("MmPageTables::unmap_page_batched: page not mapped");
+        flush.ignore();
+        let frame = give_back.then(|| Pfn(frame.start_address().as_u64() / 4096));
+        batch.changed(self, virt, frame);
+    }
+
     /// Replace the flags of the 4 KiB page mapped at `virt` and flush its
     /// TLB entry.
     ///
@@ -537,5 +559,95 @@ impl MmPageTables {
         }
         let base = e1.addr().as_u64();
         Some(PhysAddr::new(base + (virt.as_u64() & 0xFFF)))
+    }
+}
+
+/// How many frames a [`TlbBatch`] holds before it invalidates.
+const BATCH_FRAMES: usize = 64;
+
+/// Changes to present entries of one half of one address space, invalidated
+/// together: one TLB shootdown for the run of pages (`hal::tlb::Scope::Range`)
+/// instead of one per page, as the flush lists of NT. The frames that the
+/// entries mapped go back to the PFN database once no TLB holds them: at
+/// [`flush`](Self::flush), when the batch holds [`BATCH_FRAMES`] of them, or
+/// when it drops. Until then the changes are in the page tables only: whoever
+/// relies on a change before the batch drops (frees what a page held, a
+/// section) flushes it first.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL, where every flush runs.
+pub struct TlbBatch {
+    /// The processors that may hold the batch's translations
+    /// (`MmPageTables::directory_of`), once a change is in.
+    directory: Option<Option<u64>>,
+    /// The pages changed: `[start, end)` holds them all.
+    start: u64,
+    end: u64,
+    /// The frames to give back, by number.
+    frames: [u64; BATCH_FRAMES],
+    held: usize,
+}
+
+impl TlbBatch {
+    /// An empty batch.
+    pub const fn new() -> Self {
+        Self { directory: None, start: 0, end: 0, frames: [0; BATCH_FRAMES], held: 0 }
+    }
+
+    /// The present entry of `virt` in `tables` has changed (cleared, another
+    /// page, fewer rights); `frame`, if given, goes back to the PFN database
+    /// once no TLB holds the old translation. A change of another directory or
+    /// half flushes the batch first.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn changed(&mut self, tables: &MmPageTables, virt: VirtAddr, frame: Option<Pfn>) {
+        let page = virt.as_u64() & !0xFFF;
+        let directory = tables.directory_of(virt);
+        if self.directory.is_some_and(|held| held != directory) || (frame.is_some() && self.held == BATCH_FRAMES) {
+            self.flush();
+        }
+        if self.directory.is_none() {
+            self.directory = Some(directory);
+            self.start = page;
+            self.end = page + 4096;
+        } else {
+            self.start = self.start.min(page);
+            self.end = self.end.max(page + 4096);
+        }
+        if let Some(frame) = frame {
+            self.frames[self.held] = frame.0;
+            self.held += 1;
+        }
+    }
+
+    /// Invalidates the changes so far on every processor that may hold them,
+    /// then gives their frames back.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn flush(&mut self) {
+        let Some(directory) = self.directory.take() else {
+            return;
+        };
+        let pages = (self.end - self.start) / 4096;
+        hal::tlb::invalidate(directory, hal::tlb::Scope::Range { start: self.start, pages });
+        for &frame in &self.frames[..self.held] {
+            crate::pfn::free_page(Pfn(frame));
+        }
+        self.held = 0;
+    }
+}
+
+impl Default for TlbBatch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for TlbBatch {
+    /// The changes left are flushed.
+    fn drop(&mut self) {
+        self.flush();
     }
 }

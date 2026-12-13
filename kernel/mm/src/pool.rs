@@ -760,10 +760,12 @@ impl Backing for KernelBacking {
     fn unmap(&self, addr: usize, pages: usize) {
         // SAFETY: as in `map`.
         let mut pt = unsafe { crate::MmPageTables::new(crate::HHDM_OFFSET.load(Ordering::Acquire)) };
+        // One shootdown per batch, not per page: a large block freed (the
+        // bits of a StretchDIBits) gives back hundreds of pages at once.
+        let mut batch = crate::TlbBatch::new();
         for i in 0..pages {
             // SAFETY: `map` projected these pages; the pool no longer uses them.
-            let frame = unsafe { pt.unmap_page(x86_64::VirtAddr::new((addr + i * PAGE) as u64)) };
-            crate::pfn::free_page(crate::Pfn(frame.start_address().as_u64() / PAGE as u64));
+            unsafe { pt.unmap_page_batched(x86_64::VirtAddr::new((addr + i * PAGE) as u64), &mut batch, true) };
         }
     }
 }
