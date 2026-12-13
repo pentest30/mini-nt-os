@@ -12,6 +12,12 @@
 //! duration has that error. The expected tones match the tones of the file
 //! one by one, in order.
 //!
+//! With `sound-gap = MS`, tones of one frequency that a silence of at most
+//! MS separates count as one, their durations added ([`join`]): a stream
+//! whose guest falls behind the sound card (the vCPU stopped by a loaded
+//! host while QEMU's card reads on) gets silence inserted in a tone, but loses
+//! none of it (`docs/compat/m8-son.md`, "DirectSound").
+//!
 //! QEMU writes the sizes of the RIFF header when it closes the file; a QEMU
 //! that was killed leaves them at 0, so the data runs to the end of the file.
 
@@ -223,11 +229,42 @@ pub fn check(found: &[Found], expected: &[Tone]) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks the tones of the WAV file `path` against `expected`.
-pub fn check_file(path: &Path, expected: &[Tone]) -> Result<Vec<Found>, String> {
+/// Joins the consecutive tones of one frequency (within
+/// [`FREQUENCY_TOLERANCE`]) that only a silence of at most `gap_ms`
+/// separates: one tone, from the first one's start, its durations added, its
+/// frequency their mean weighted by duration (`sound-gap`). Tones of two
+/// frequencies stay apart, however close.
+pub fn join(found: &[Found], gap_ms: u32) -> Vec<Found> {
+    let mut joined: Vec<Found> = Vec::new();
+    // Where the last tone kept ends (its last part's start and duration).
+    let mut end_ms = 0;
+    for &tone in found {
+        if let Some(last) = joined.last_mut() {
+            let same = (tone.hertz - last.hertz).abs() <= last.hertz * FREQUENCY_TOLERANCE;
+            if same && tone.start_ms.saturating_sub(end_ms) <= gap_ms {
+                let (a, b) = (f64::from(last.milliseconds), f64::from(tone.milliseconds));
+                last.hertz = (last.hertz * a + tone.hertz * b) / (a + b);
+                last.milliseconds += tone.milliseconds;
+                end_ms = tone.start_ms + tone.milliseconds;
+                continue;
+            }
+        }
+        joined.push(tone);
+        end_ms = tone.start_ms + tone.milliseconds;
+    }
+    joined
+}
+
+/// Checks the tones of the WAV file `path` against `expected`; with
+/// `gap_ms`, after joining the tones that a silence of at most `gap_ms`
+/// splits ([`join`]).
+pub fn check_file(path: &Path, expected: &[Tone], gap_ms: Option<u32>) -> Result<Vec<Found>, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let pcm = parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    let found = tones(&pcm);
+    let found = match gap_ms {
+        Some(gap_ms) => join(&tones(&pcm), gap_ms),
+        None => tones(&pcm),
+    };
     check(&found, expected)?;
     Ok(found)
 }
@@ -311,6 +348,35 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert!((found[0].milliseconds as i32 - 1000).abs() <= 20, "{found:?}");
         assert!((found[0].hertz - 440.0).abs() < 1.0, "the period across the gap left out: {found:?}");
+    }
+
+    #[test]
+    fn a_long_underrun_is_joined_only_with_a_gap() {
+        // The DirectSound run's sound: 440 Hz split by 220 ms of silence, the
+        // silence written, then 660 Hz.
+        let pcm =
+            parse(&wav(44100, &[(440.0, 640), (0.0, 220), (440.0, 380), (0.0, 250), (660.0, 500)], true)).unwrap();
+        let expected = [Tone { hertz: 440.0, milliseconds: 1000 }, Tone { hertz: 660.0, milliseconds: 500 }];
+        let found = tones(&pcm);
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert!(check(&found, &expected).is_err(), "without `sound-gap`");
+        let joined = join(&found, 300);
+        assert_eq!(joined.len(), 2, "{joined:?}");
+        assert_eq!(joined[0].start_ms, found[0].start_ms);
+        assert!((joined[0].hertz - 440.0).abs() < 1.0, "{joined:?}");
+        check(&joined, &expected).unwrap();
+        assert_eq!(join(&found, 200).len(), 3, "a silence longer than the gap");
+    }
+
+    #[test]
+    fn a_join_keeps_two_pitches_apart_and_their_lengths() {
+        // Two frequencies are never joined, however close.
+        let found = tones(&parse(&wav(44100, &[(440.0, 500), (0.0, 100), (660.0, 500)], true)).unwrap());
+        assert_eq!(join(&found, 1000).len(), 2, "{found:?}");
+        // A half that plays twice (a buffer refilled late) lengthens its
+        // tone, joined or not.
+        let found = tones(&parse(&wav(44100, &[(440.0, 1000), (0.0, 100), (440.0, 250)], true)).unwrap());
+        assert!(check(&join(&found, 300), &[Tone { hertz: 440.0, milliseconds: 1000 }]).is_err());
     }
 
     #[test]

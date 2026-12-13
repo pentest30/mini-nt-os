@@ -351,7 +351,7 @@ pub fn boot_and_watch(
     // boot writes it anew, the last boot's is kept).
     if outcome.passed && !scenario.sound.is_empty() {
         let wav = last.sound.as_deref().expect("`sound` needs `audio`, checked with the scenario");
-        match crate::wav::check_file(wav, &scenario.sound) {
+        match crate::wav::check_file(wav, &scenario.sound, scenario.sound_gap_ms) {
             Ok(found) => {
                 for tone in found {
                     println!(
