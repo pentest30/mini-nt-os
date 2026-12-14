@@ -1,0 +1,13 @@
+[package]
+name    = "hda"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "hda"
+
+[dependencies]
+abi        = { path = "../../../abi" }
+hal        = { path = "../../../kernel/hal" }
+io-manager = { path = "../../../kernel/io" }
+ks         = { path = "../../../kernel/ks" }

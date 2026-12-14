@@ -16,8 +16,10 @@ mod hardware;
 mod input;
 mod launcher;
 mod lazy_writer;
+mod pnp;
 mod shared_data;
 mod smp;
+mod sound;
 mod srm;
 mod sys;
 mod syscall;
@@ -466,6 +468,9 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     if cfg!(feature = "test-fpu") {
         fpu_parallel_test();
     }
+    if cfg!(feature = "test-clock-rtc") {
+        clock_rtc_test();
+    }
     if cfg!(feature = "test-ke-starvation") {
         starvation_test();
     }
@@ -497,6 +502,9 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     userland::mount_machine_hives();
     // The display mode the registry keeps, before win32k draws.
     sys::display::apply_registry_mode();
+    // The sound card, its filter and its interfaces (ADR-030), once the
+    // SYSTEM hive is there.
+    sound::start();
     userland::install_fonts();
     if cfg!(feature = "test-persistence") {
         persistence_test();
@@ -9795,6 +9803,45 @@ fn starvation_test() {
         after_ms,
         ticks,
     );
+}
+
+/// The performance counter keeps time with the real-time clock (scenario
+/// `tests/boot/clock-rtc`): between two starts of a second of the RTC about
+/// 5 s apart, each seen within 3 ms, the counter's time is the RTC's to
+/// 0.1 %. The interrupt time, GetTickCount and the system time follow the
+/// counter (ADR-026). QEMU's RTC follows the host's clock and owes nothing to
+/// the calibration (`hal::timer::calibrate`), which measured the TSC up to
+/// 63 % fast on a loaded host when it ended its window as the processor saw
+/// the PIT run out (docs/compat/m8-timers.md). Called only with the
+/// `test-clock-rtc` feature.
+///
+/// # IRQL
+/// PASSIVE_LEVEL; spins for about 6 s.
+fn clock_rtc_test() {
+    const SECONDS: u64 = 5;
+    const TOLERANCE_PPM: u64 = 1_000;
+    let (_, frequency) = hal::timer::performance_counter();
+    let max_width = frequency * 3 / 1000;
+    // SAFETY: after the boot, only this test reads the CMOS.
+    let edge = || unsafe { hal::rtc::next_second(max_width, 5 * frequency) };
+    let first = edge().expect("no start of a second of the RTC seen within 3 ms in 5 s");
+    while hal::timer::performance_counter().0 < first.counter + SECONDS * frequency - frequency / 2 {
+        core::hint::spin_loop();
+    }
+    let last = edge().expect("no start of a second of the RTC seen within 3 ms in 5 s");
+    let (drift, uncertainty) = hal::rtc::drift_ppm(&first, &last, frequency).expect("the RTC went back");
+    let microseconds = |ticks: u64| ticks * 1_000_000 / frequency;
+    log::info!(
+        "[clock] {} s of the RTC: the performance counter at {frequency} Hz drifts by {drift} ppm (edges seen within {} and {} us)",
+        (last.time - first.time) / 10_000_000,
+        microseconds(first.width),
+        microseconds(last.width),
+    );
+    assert!(
+        drift.unsigned_abs() <= TOLERANCE_PPM + uncertainty,
+        "the performance counter drifts from the RTC by {drift} ppm: the TSC's rate is wrong"
+    );
+    log::info!("[clock] the performance counter keeps time with the RTC");
 }
 
 /// M1 exit criterion (05): four kernel threads compute in floating point at

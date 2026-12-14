@@ -18,6 +18,13 @@
 #   limit of two instances (ERROR_PIPE_BUSY), a busy pipe (ERROR_PIPE_BUSY)
 #   and a wait that runs out of time (ERROR_SEM_TIMEOUT), and the pipe gone
 #   with its last instance (ERROR_FILE_NOT_FOUND).
+# - A control pipe, \\.\pipe\mino\transact, used as services.exe starts a
+#   service: TransactNamedPipe (FSCTL_PIPE_TRANSCEIVE, overlapped) while the
+#   service's end, read in message mode, waits in a read; the request goes
+#   to that read, the transaction waits for the reply, 17 bytes for a
+#   buffer of 7 (ERROR_MORE_DATA, the other 10 read after); refused while a
+#   message waits to be read (STATUS_PIPE_BUSY: ERROR_PIPE_BUSY) and on a
+#   pipe read in byte mode (STATUS_INVALID_PIPE_STATE: ERROR_BAD_PIPE).
 # - An anonymous pipe (CreatePipe: byte mode, synchronous, a quota of 16
 #   bytes): a read across two writes, a write of 40 bytes that waits until
 #   reads free the quota, a read that waits for a write, and a read once the
@@ -57,6 +64,14 @@ expect = [pipe] a client of the second instance: 1; another: 0, error 231
 expect = [pipe] WaitNamedPipeW of a busy pipe: 0, error 121
 expect = [pipe] the second instance reads: 1, 1 bytes
 expect = [pipe] the pipe after its last instance: 0, error 2
+expect = [pipe] a control pipe: 1, its service connected: wait 0
+expect = [pipe-service] ReadFile: 1, 5 bytes, start
+expect = [pipe-service] WriteFile of the reply: 1, 17 bytes
+expect = [pipe] TransactNamedPipe to a waiting service: 0, error 234, 7 bytes, started
+expect = [pipe] ReadFile of the rest of the reply: 1, error 0, 10 bytes, , and more
+expect = [pipe] TransactNamedPipe with a message to read: 0, error 231, 0 bytes
+expect = [pipe] ReadFile of that message: 1, error 0, 5 bytes, early
+expect = [pipe] TransactNamedPipe in byte mode: 0, error 230, 0 bytes
 expect = [pipe] CreatePipe: 1, types 3 3
 expect = [pipe] PeekNamedPipe: 1, 8 bytes
 expect = [pipe] ReadFile of 6 bytes: 1, abcdef

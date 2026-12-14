@@ -260,8 +260,9 @@ le M5 rejoint ici la partie minimale du M6 (05 : « sinon ce jalon dépend de la
 
 Le temps d'abord (`hal`) : l'horloge temps réel du CMOS, lue au démarrage (`hal::rtc`), donne l'heure du démarrage, et
 le temps système est elle plus le temps d'interruption ; `KUSER_SHARED_DATA.SystemTime` le donne désormais. Le RTC
-est lu comme UTC (biais de fuseau nul). Le compteur de temps du processeur, calibré sur les 10 ms de PIT qui calibrent
-le timer de l'APIC, donne le compteur de performance. Puis les services :
+est lu comme UTC (biais de fuseau nul). Le compteur de temps du processeur, calibré sur le PIT avec le timer de l'APIC
+(sur 10 ms à l'époque ; depuis, [des lectures des trois horloges](m8-timers.md#la-calibration-sous-un-hôte-chargé-2026-12-13)),
+donne le compteur de performance. Puis les services :
 
 | Service | Ce qu'il rend | Demandé par |
 |---|---|---|
@@ -806,9 +807,9 @@ NtIsProcessInJob manquent, tolérés.
 Écarts et limites :
 - La sécurité des tubes : le descripteur de leur création est ignoré, le contrôle d'accès d'un client est celui du
   type `File` (ADR-011) ; FSCTL_PIPE_IMPERSONATE (ImpersonateNamedPipeClient, que le serveur de `rpcrt4` appellera pour
-  chaque appel) manque, comme FSCTL_PIPE_TRANSCEIVE (TransactNamedPipe ; fait au M8), les événements de tube
-  (FSCTL_PIPE_ASSIGN_EVENT, FSCTL_PIPE_QUERY_EVENT) et le processus client : `STATUS_NOT_IMPLEMENTED`, journalisé une
-  fois.
+  chaque appel) manque, comme les événements de tube (FSCTL_PIPE_ASSIGN_EVENT, FSCTL_PIPE_QUERY_EVENT) et le
+  processus client : `STATUS_NOT_IMPLEMENTED`, journalisé une fois. FSCTL_PIPE_TRANSCEIVE (TransactNamedPipe), qui
+  manquait aussi, est fait au M8 (`io::npfs::PipeFile::transceive`).
 - FSCTL_PIPE_WAIT attend dans l'appel, même sur un fichier asynchrone ; une attente synchrone ne s'interrompt pas pour
   une APC (`FILE_SYNCHRONOUS_IO_ALERT` vaut `NONALERT`) ; pas de ports de complétion.
 - La fin d'un thread n'annule pas ses demandes (IoCancelThreadIo) : une demande dont le thread se termine est

@@ -1,0 +1,47 @@
+# M8, sound played by waveOut (ADR-030, docs/compat/m8-son.md, "Le pilote
+# HD Audio et la lecture").
+#
+# `audio = hda`: QEMU's Intel HDA controller (ICH6) and its output codec,
+# whose sound goes to sound.wav of the run directory. At boot the kernel
+# brings the controller up (`ntoskrnl::sound`: its command rings, the first
+# output of its codec, an output stream on a ring of 128 KiB) and starts the
+# sound thread, which follows the stream while its DMA runs.
+#
+# The session's shell is WAVE1.EXE (tests/native/wave1.c): waveOut 0 is
+# wdmaud.drv, whose mmixer creates the pin (KsCreatePin under the filter)
+# and runs it; mmebuddy's sound thread sends the buffers in writes of
+# 16 KiB, which the kernel finishes once played (drivers/audio/hda,
+# `stream`). The program plays 440 Hz for 1 s, 300 ms of silence, then
+# 660 Hz for 500 ms, checks that the buffers came back when the sound ended
+# (three quarters of its length at least: a clock calibrated on a loaded host
+# runs some percent slow) and the byte position, then writes 2 s of silence
+# and resets the output: the buffer comes back at once, the position is 0.
+#
+# Then xtask finds the two tones in sound.wav (`sound`): their frequency
+# within 2 %, their duration within 10 %, in this order.
+features = test-smss, interactive
+requires = userland, native
+session = WAVE1.EXE
+audio = hda
+disk = system
+boots = 2
+cpus = default, intel
+timeout = 600
+
+sound = 440 1000
+sound = 660 500
+
+expect = [boot] sound: HD Audio ICH6 at
+expect = [boot] sound: codec 0 output: converter 2, pin 3
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [wave] waveOutOpen: 44100 Hz, 2 channels
+expect = [wave] played 36 buffers in
+expect = [wave] position: 317520 bytes
+expect = [wave] reset: the buffer back, position 0
+expect = [wave] done
+forbid = [wave] FAIL
+forbid = [minoinit] stopped:
+forbid = sound: HD Audio ICH6 not
+forbid = LoadLibrary failed to load
+forbid = *** STOP:

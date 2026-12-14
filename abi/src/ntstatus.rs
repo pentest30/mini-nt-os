@@ -227,9 +227,13 @@ pub const STATUS_PROCESS_IS_TERMINATING: NtStatus = NtStatus(0xC000_010A);
 pub const STATUS_MAPPED_FILE_SIZE_ZERO: NtStatus = NtStatus(0xC000_011E);
 pub const STATUS_REPLY_MESSAGE_MISMATCH: NtStatus = NtStatus(0xC000_021F);
 pub const STATUS_MAPPED_ALIGNMENT: NtStatus = NtStatus(0xC000_0220);
+/// What a KS filter does not have (a property, a pin's physical connection).
+pub const STATUS_NOT_FOUND: NtStatus = NtStatus(0xC000_0225);
 pub const STATUS_HANDLE_NOT_CLOSABLE: NtStatus = NtStatus(0xC000_0235);
 pub const STATUS_LPC_REPLY_LOST: NtStatus = NtStatus(0xC000_0253);
 pub const STATUS_NO_CALLBACK_ACTIVE: NtStatus = NtStatus(0xC000_0258);
+/// KS: a pin's data format matches none of its ranges.
+pub const STATUS_NO_MATCH: NtStatus = NtStatus(0xC000_0272);
 pub const STATUS_SERVER_SID_MISMATCH: NtStatus = NtStatus(0xC000_02A0);
 pub const STATUS_ASSERTION_FAILURE: NtStatus = NtStatus(0xC000_0420);
 pub const STATUS_CALLBACK_POP_STACK: NtStatus = NtStatus(0xC000_0423);
