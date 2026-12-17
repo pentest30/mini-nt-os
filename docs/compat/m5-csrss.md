@@ -997,6 +997,15 @@ choses manquaient encore, toutes deux dans l'espace utilisateur épinglé, faute
 
 `xtask` met `rpcss.exe`, `actxprxy.dll`, `stdole2.tlb` et `stdole32.tlb` sur le disque système (`userland.rs`).
 
+RpcSs démarre donc au second démarrage, avec les services automatiques qui dépendent de lui. `services.exe` démarre
+les services par groupe : PlugPlay (« PlugPlay ») après RpcSs (« COM Infrastructure »). La session d'Administrator
+peut alors commencer avant que PlugPlay tourne. En CI, à `caa6031`, `SOUND1.EXE` demandait les interfaces de
+KSCATEGORY_AUDIO trop tôt (SetupDiGetClassDevsW : ERROR_GEN_FAILURE, quatre runs sur quatre), et `WAVE1.EXE` ne
+trouvait aucune sortie (waveOutGetNumDevs : 0, deux runs sur quatre ; un sur quatre sans cette PR, à `74cf086`). Les
+deux sondes attendent maintenant que PlugPlay tourne, 60 s au plus (`app_wait_service`, `tests/native/app_probe.h`),
+comme `pnp1.c`. Un programme de la session qui énumère les périphériques dès son début court le même risque ; l'ordre
+de démarrage des services face à la session reste à comparer avec XP.
+
 Scénario `com-local-server` (`tests/native/comsrv1.c`, `session =`, deux démarrages). Le même programme a deux rôles.
 Client dans la session d'Administrator, il inscrit son CLSID (`LocalServer32` : son propre chemin) et demande sa
 fabrique par CoGetClassObject(CLSCTX_LOCAL_SERVER). RpcSs le lance alors avec `-Embedding`, et le serveur inscrit sa

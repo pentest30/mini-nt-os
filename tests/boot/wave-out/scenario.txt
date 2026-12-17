@@ -7,7 +7,9 @@
 # output of its codec, an output stream on a ring of 128 KiB) and starts the
 # sound thread, which follows the stream while its DMA runs.
 #
-# The session's shell is WAVE1.EXE (tests/native/wave1.c): waveOut 0 is
+# The session's shell is WAVE1.EXE (tests/native/wave1.c). It first waits
+# for PlugPlay to run, which wdmaud.drv needs (setupapi) and which
+# services.exe starts after RpcSs (docs/compat/m5-csrss.md). waveOut 0 is
 # wdmaud.drv, whose mmixer creates the pin (KsCreatePin under the filter)
 # and runs it; mmebuddy's sound thread sends the buffers in writes of
 # 16 KiB, which the kernel finishes once played (drivers/audio/hda,
