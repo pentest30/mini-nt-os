@@ -9,8 +9,8 @@
 # with the native test programs of tests/native/ compiled by MinGW and clang;
 # and two boots on an ATA system disk, a file and a registry value kept,
 # checked by fsck.vfat; and the sound of a session (M8): the services that
-# start, the kernel's sound filter, and waveOut, whose tones xtask finds in
-# the sound.wav of QEMU's HD Audio card.
+# start, the kernel's sound filter, waveOut and DirectSound, whose tones
+# xtask finds in the sound.wav of QEMU's HD Audio card.
 name: CI
 
 on:
@@ -164,6 +164,11 @@ jobs:
             fsck: true
           - name: two tones played by waveOut, found in QEMU's sound.wav (M8, sound)
             args: --scenario wave-out
+            userland: true
+            native: true
+            fsck: true
+          - name: a DirectSound buffer refilled at each notification, its tones in sound.wav (M8, sound)
+            args: --scenario dsound
             userland: true
             native: true
             fsck: true

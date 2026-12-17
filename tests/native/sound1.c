@@ -10,11 +10,12 @@
    Drivers32 `wave` is wdmaud.drv: its mmixer reads the filter's pins and
    topology and makes one wave output and one mixer of it, whose destination
    is the filter's output pin (Speakers) with its volume and mute, and whose
-   source is the bridge pin (Wave) with its volume. Each line goes to the
-   debug port (DbgPrint). */
+   source is the bridge pin (Wave) with its volume. It starts once PlugPlay
+   answers (plugplay.h). Each line goes to the debug port (DbgPrint). */
 #include "app_probe.h"
 #include <mmsystem.h>
 #include <setupapi.h>
+#include "plugplay.h"
 
 #define TAG "[sound] "
 
@@ -163,6 +164,7 @@ static void devices(void)
 
 DWORD WINAPI GuiStartup(void)
 {
+    wait_for_plug_and_play(TAG);
     interfaces();
     devices();
     DbgPrint(TAG "done\n");

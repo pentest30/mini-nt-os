@@ -1003,9 +1003,9 @@ avant. La session d'Administrator commence alors avant que PlugPlay réponde. En
 recevait ERROR_GEN_FAILURE de SetupDiGetClassDevsW (quatre runs sur quatre), et `WAVE1.EXE` ne trouvait aucune
 sortie (waveOutGetNumDevs : 0, deux runs sur quatre ; un sur quatre sans cette PR, à `74cf086`). Le retard est de
 quelques secondes : le run qui échoue dure 32,6 s en tout, deux démarrages compris, et le premier NtGetPlugPlayEvent
-d'`umpnpmgr` suit l'échec dans le même journal. Les sondes du son attendent que PlugPlay réponde, 60 s au plus, avec
-la PR 260 (`tests/native/plugplay.h`, [`m8-son.md`](m8-son.md)) : `winmm` y est chargé après l'attente, car il
-charge `wdmaud.drv` en se chargeant. Cette PR la suit dans `main`.
+d'`umpnpmgr` suit l'échec dans le même journal. Les sondes du son attendent que PlugPlay réponde, 60 s au plus
+(`tests/native/plugplay.h`, de la PR 260 ; [`m8-son.md`](m8-son.md)) : `winmm` y est chargé après l'attente, car il
+charge `wdmaud.drv` en se chargeant.
 
 Scénario `com-local-server` (`tests/native/comsrv1.c`, `session =`, deux démarrages). Le même programme a deux rôles.
 Client dans la session d'Administrator, il inscrit son CLSID (`LocalServer32` : son propre chemin) et demande sa
