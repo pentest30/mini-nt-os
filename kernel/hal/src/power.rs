@@ -45,6 +45,7 @@ const SCI_ENABLE: u16 = 1;
 /// Tout niveau ; ne revient pas.
 pub fn power_off() -> ! {
     x86_64::instructions::interrupts::disable();
+    crate::ipi::freeze_others();
     if let Some(off) = crate::acpi::soft_off() {
         // SAFETY: the ports of the FADT, whose checksum was verified; going
         // to S5 is the intent, nothing runs after it.

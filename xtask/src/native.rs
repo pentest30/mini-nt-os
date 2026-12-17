@@ -139,6 +139,8 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["progdir1.c"], "PROGDIR1.EXE", Toolchain::MinGwWin32),
     (&["batch1.c"], "BATCH1.EXE", Toolchain::MinGwWin32),
     (&["seqfile1.c"], "SEQFILE1.EXE", Toolchain::MinGwWin32),
+    (&["smpthr1.c"], "SMPTHR1.EXE", Toolchain::MinGwWin32),
+    (&["ncpu1.c"], "NCPU1.EXE", Toolchain::MinGwWin32),
     (&["oleclip1.c"], "OLECLIP1.EXE", Toolchain::MinGwWin32),
     (&["llhook1.c"], "LLHOOK1.EXE", Toolchain::MinGwWin32),
     (&["dinput1.c"], "DINPUT1.EXE", Toolchain::MinGwWin32),

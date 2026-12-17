@@ -2,8 +2,8 @@
 //!
 //! Ke y ajoute ce qu'il sait du processeur, le thread courant, puis passe la
 //! main à l'écran de la HAL (`hal::bugcheck`), qui affiche la pile noyau
-//! symbolisée depuis l'appelant. Un seul processeur pour l'instant : il n'y en
-//! a pas d'autre à arrêter.
+//! symbolisée depuis l'appelant. Les autres processeurs s'arrêtent avant
+//! l'écran (`hal::ipi::freeze_others`, ADR-029).
 
 use core::fmt;
 

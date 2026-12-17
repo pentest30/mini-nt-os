@@ -42,7 +42,6 @@ static STACK_GUARD_HOOK: AtomicUsize = AtomicUsize::new(0);
 static PAGE_FAULT_HOOK: AtomicUsize = AtomicUsize::new(0);
 /// End (exclusive) of the user half of an address space.
 const USER_HALF_END: u64 = 1 << 47;
-static IN_PF_OUTER: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// NMIs received since the last [`take_nmi_request`].
 static NMI_REQUESTS: AtomicUsize = AtomicUsize::new(0);
 
@@ -109,6 +108,7 @@ pub unsafe fn init() {
         // ── Interrupts: the vector's class is the ISR's IRQL (hal::irql) ─────
         // APIC timer at CLOCK_LEVEL, above DISPATCH_LEVEL.
         idt[super::timer::CLOCK_VECTOR].set_handler_fn(irq_timer);
+        idt[super::ipi::IPI_VECTOR].set_handler_fn(irq_ipi);
         // PS/2 keyboard (8259 IRQ1) and mouse (IRQ12) at DEVICE_LEVEL.
         idt[super::timer::PIC_VECTOR_BASE + 1].set_handler_fn(irq_keyboard);
         idt[super::timer::PIC_VECTOR_BASE + 12].set_handler_fn(irq_mouse);
@@ -134,6 +134,7 @@ pub unsafe fn init() {
             // interrupt frame the handler's IRETQ comes back from.
             unsafe {
                 idt[super::timer::CLOCK_VECTOR].set_handler_addr(stub(Entry::Clock, handler(irq_timer)));
+                idt[super::ipi::IPI_VECTOR].set_handler_addr(stub(Entry::Ipi, handler(irq_ipi)));
                 idt[super::timer::PIC_VECTOR_BASE + 1].set_handler_addr(stub(Entry::Keyboard, handler(irq_keyboard)));
                 idt[super::timer::PIC_VECTOR_BASE + 12].set_handler_addr(stub(Entry::Mouse, handler(irq_mouse)));
                 let spurious = stub(Entry::Spurious, handler(irq_spurious));
@@ -322,7 +323,9 @@ fn stack_guard_hit(addr: u64) -> Option<(u64, u64)> {
 
 extern "x86-interrupt" fn exception_page_fault(mut frame: InterruptStackFrame, error: PageFaultErrorCode) {
     let rbp = interrupted_rbp();
-    if IN_PF_OUTER.swap(true, core::sync::atomic::Ordering::SeqCst) {
+    // Per processor (its KPCR): a fault on another processor meanwhile is
+    // not a nested one. Set and cleared interrupts masked, on this processor.
+    if super::pcr::current().in_page_fault.swap(true, Ordering::SeqCst) {
         // Nested page fault — log minimal info then halt.
         let cr2 = x86_64::registers::control::Cr2::read_raw();
         super::serial::write_str("\n[NESTED #PF] CR2=0x");
@@ -346,7 +349,7 @@ extern "x86-interrupt" fn exception_page_fault(mut frame: InterruptStackFrame, e
 /// (`usermem`): where it resumes.
 fn recover(rip: u64) -> Option<u64> {
     let fixup = super::usermem::fixup(rip)?;
-    IN_PF_OUTER.store(false, Ordering::SeqCst);
+    super::pcr::current().in_page_fault.store(false, Ordering::SeqCst);
     Some(fixup)
 }
 
@@ -387,11 +390,12 @@ fn exception_page_fault_inner(frame: &InterruptStackFrame, error: PageFaultError
         // file's section is read from the disk, interrupts enabled): another
         // thread's fault meanwhile is not a nested one. A fault of the
         // resolution itself on a kernel address still stops below.
-        IN_PF_OUTER.store(false, Ordering::SeqCst);
+        super::pcr::current().in_page_fault.store(false, Ordering::SeqCst);
         match page_fault_hook(cr2_raw, error) {
             Some(STATUS_SUCCESS) => {
-                // Resolved: the faulting instruction runs again.
-                IN_PF_OUTER.store(false, Ordering::SeqCst);
+                // Resolved: the faulting instruction runs again. The hook may
+                // have enabled interrupts and moved to another processor,
+                // whose flag is clear already.
                 return None;
             }
             Some(status) => {
@@ -648,13 +652,18 @@ extern "x86-interrupt" fn irq_timer(_frame: InterruptStackFrame) {
     // ── 0. CLOCK_LEVEL for the ISR (the APIC already masks up to it) ─────────
     let interrupted = super::irql::enter_interrupt(super::irql::Irql::Clock);
 
-    // ── 1. On the boot processor alone: the interrupt time and Ke's clock
-    // work. The others count their interrupts until Ke schedules on them
-    // (ADR-029).
+    // ── 1. On the boot processor: the interrupt time and Ke's clock work.
+    // On another: the scheduler ticks of the interrupt time since its
+    // previous interrupt, for the quantum of its thread (ADR-029).
     let pcr = super::pcr::current();
     pcr.count_clock_interrupt();
     if pcr.number() == 0 {
         boot_processor_clock();
+    } else {
+        let ticks = super::timer::processor_ticks(pcr);
+        if ticks > 0 {
+            super::timer::call_processor_clock_hook(ticks);
+        }
     }
 
     // ── 2. EOI — MUST happen before context switch ────────────────────────────
@@ -671,6 +680,16 @@ extern "x86-interrupt" fn irq_timer(_frame: InterruptStackFrame) {
     // next thread's stack. The DISPATCH interrupt (DPCs, thread switch) runs
     // now only if the interrupted code was below DISPATCH_LEVEL; otherwise it
     // waits for the IRQL to drop (a KSpinLock holder is never preempted).
+    super::irql::exit_interrupt(interrupted);
+}
+
+/// An interprocessor interrupt (`ipi`): the requests the other processors
+/// sent, done at IPI_LEVEL.
+extern "x86-interrupt" fn irq_ipi(_frame: InterruptStackFrame) {
+    let interrupted = super::irql::enter_interrupt(super::irql::Irql::Ipi);
+    super::ipi::service();
+    // SAFETY: inside the ISR of a fixed APIC interrupt; EOI is required.
+    unsafe { apic_eoi() };
     super::irql::exit_interrupt(interrupted);
 }
 

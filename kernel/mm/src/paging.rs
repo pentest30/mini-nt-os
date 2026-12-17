@@ -4,6 +4,8 @@
 //!   - [`PageTableFrameAllocator`]: implements `FrameAllocator<Size4KiB>`
 //!     with pages of the PFN database (`mm::pfn`, usage `PageTable`).
 //!   - [`MmPageTables`]: safe `map_page` / `unmap_page` / `translate` API.
+//!   - [`TlbBatch`]: changes to present entries invalidated together, one
+//!     TLB shootdown for a run of pages (ADR-029).
 //!
 //! # Usage
 //! ```ignore
@@ -27,6 +29,16 @@ use abi::ntstatus::{NtStatus, STATUS_NO_MEMORY};
 
 use crate::buddy::Pfn;
 use crate::pfn::PageUsage;
+
+/// The first address of the kernel half, shared by every address space.
+const KERNEL_HALF_START: u64 = 0xFFFF_8000_0000_0000;
+
+/// Held while [`MmPageTables::try_map_page`] maps a page of the kernel half:
+/// two processors mapping pages under one missing page table (two kernel
+/// stacks of neighbouring slots, `kstack`) would each create it, and the
+/// second would drop the first's mapping (ADR-029). Interrupts masked; the
+/// PFN database's lock is taken inside it, never the other way round.
+static KERNEL_TABLES: hal::sync::IrqLock<()> = hal::sync::IrqLock::new(());
 
 // ── Frame allocator ───────────────────────────────────────────────────────────
 
@@ -138,6 +150,31 @@ impl MmPageTables {
         unsafe { &mut *((self.phys_offset + self.pml4) as *mut PageTable) }
     }
 
+    /// The processors whose TLBs may hold a translation of `virt`: those in
+    /// this directory for the user half, all of them for the kernel half,
+    /// which every directory shares (`hal::tlb`).
+    fn directory_of(&self, virt: VirtAddr) -> Option<u64> {
+        (usize::from(virt.p4_index()) < 256).then_some(self.pml4)
+    }
+
+    /// The present entry of `virt` has changed: its translation leaves every
+    /// TLB that may hold it before this returns (`hal::tlb::invalidate`).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn invalidate(&self, virt: VirtAddr) {
+        hal::tlb::invalidate(self.directory_of(virt), hal::tlb::Scope::Page(virt.as_u64()));
+    }
+
+    /// An entry above the leaves around `virt` has changed: every
+    /// translation leaves the TLBs that may hold one of the half of `virt`.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    fn invalidate_all(&self, virt: VirtAddr) {
+        hal::tlb::invalidate(self.directory_of(virt), hal::tlb::Scope::All);
+    }
+
     /// Removes the bootloader's identity map of [0, 4 GiB) by clearing PML4[0]
     /// (ADR-014): the user half then starts empty, and a bad user pointer
     /// faults instead of reading physical memory. The tables under PML4[0]
@@ -149,13 +186,13 @@ impl MmPageTables {
     /// - No user mapping exists yet: PML4[0] holds the identity map only.
     ///
     /// # IRQL
-    /// Any level. Edits the active PML4 and flushes the TLB.
+    /// <= DISPATCH_LEVEL. Edits the active PML4 and flushes the TLB.
     pub unsafe fn remove_identity_map(&mut self) {
         let l4 = self.l4();
         l4[0].set_unused();
         // PML4[0] spans whole TLB entries: drop them all, global ones aside
         // (the identity map never sets GLOBAL).
-        x86_64::instructions::tlb::flush_all();
+        self.invalidate_all(VirtAddr::new(0));
     }
 
     /// Patch `USER_ACCESSIBLE` into the PML4 → PDPT → PD intermediate entries
@@ -229,8 +266,10 @@ impl MmPageTables {
     ///
     /// Intermediate page-table frames are allocated from the PFN database;
     /// never a PML4 entry of the kernel half, which `mm::address_space` fills
-    /// at boot for every address space to share. The TLB entry for `virt` is
-    /// flushed after the mapping is installed.
+    /// at boot for every address space to share. An entry that becomes
+    /// present needs no invalidation (a processor caches none that is not);
+    /// one above the leaves that gains rights, or a large page split, is
+    /// invalidated on every processor of the directory.
     ///
     /// # Panics
     /// When a page table cannot be allocated ([`try_map_page`](Self::try_map_page)
@@ -263,12 +302,43 @@ impl MmPageTables {
         phys: PhysAddr,
         flags: PageTableFlags,
     ) -> Result<(), NtStatus> {
+        if virt.as_u64() >= KERNEL_HALF_START {
+            // SAFETY: forwarded; under the lock of the kernel half's tables.
+            KERNEL_TABLES.with(|_| unsafe { self.map_page_unlocked(virt, phys, flags) })
+        } else {
+            // SAFETY: forwarded; the lower half's tables are their address
+            // space's, under its lock.
+            unsafe { self.map_page_unlocked(virt, phys, flags) }
+        }
+    }
+
+    /// [`try_map_page`](Self::try_map_page), its lock held if it needs one.
+    ///
+    /// # Safety
+    /// As [`map_page`](Self::map_page).
+    unsafe fn map_page_unlocked(
+        &mut self,
+        virt: VirtAddr,
+        phys: PhysAddr,
+        flags: PageTableFlags,
+    ) -> Result<(), NtStatus> {
         let h = self.phys_offset;
         let user = flags.contains(PageTableFlags::USER_ACCESSIBLE);
         let mut parent = PageTableFlags::PRESENT | PageTableFlags::WRITABLE;
         if user {
             parent |= PageTableFlags::USER_ACCESSIBLE;
         }
+        // A present entry above the leaves that changed: the translations
+        // through it leave the TLBs.
+        let mut changed = false;
+        // Gives `entry` the rights of `parent`; `true` if it lacked some.
+        let widen = |entry: &mut x86_64::structures::paging::page_table::PageTableEntry| {
+            let narrower = !entry.flags().contains(parent);
+            if narrower {
+                entry.set_addr(entry.addr(), entry.flags() | parent);
+            }
+            narrower
+        };
         let l4 = self.l4();
         let l4e = &mut l4[virt.p4_index()];
         if !l4e.flags().contains(PageTableFlags::PRESENT) {
@@ -280,7 +350,7 @@ impl MmPageTables {
             let p = alloc_zeroed_pt_phys().ok_or(STATUS_NO_MEMORY)?;
             l4e.set_addr(PhysAddr::new(p), parent);
         } else {
-            l4e.set_addr(l4e.addr(), l4e.flags() | parent);
+            changed |= widen(l4e);
         }
         let l3 = unsafe { &mut *((h + l4e.addr().as_u64()) as *mut PageTable) };
         let l3e = &mut l3[virt.p3_index()];
@@ -291,7 +361,7 @@ impl MmPageTables {
             if l3e.flags().contains(PageTableFlags::HUGE_PAGE) {
                 panic!("map_page: unexpected 1GiB huge page parent");
             }
-            l3e.set_addr(l3e.addr(), l3e.flags() | parent);
+            changed |= widen(l3e);
         }
         let l2 = unsafe { &mut *((h + l3e.addr().as_u64()) as *mut PageTable) };
         let l2e = &mut l2[virt.p2_index()];
@@ -314,18 +384,20 @@ impl MmPageTables {
                 pt[i].set_addr(PhysAddr::new(base + (i as u64) * 4096), f);
             }
             l2e.set_addr(PhysAddr::new(pt_phys), parent);
-            x86_64::instructions::tlb::flush_all();
+            changed = true;
         }
         if !l2e.flags().contains(PageTableFlags::PRESENT) {
             let p = alloc_zeroed_pt_phys().ok_or(STATUS_NO_MEMORY)?;
             l2e.set_addr(PhysAddr::new(p), parent);
         } else {
-            l2e.set_addr(l2e.addr(), l2e.flags() | parent);
+            changed |= widen(l2e);
         }
         let l1 = unsafe { &mut *((h + l2e.addr().as_u64()) as *mut PageTable) };
         let pte = &mut l1[virt.p1_index()];
         pte.set_addr(phys, flags | PageTableFlags::PRESENT);
-        x86_64::instructions::tlb::flush_all();
+        if changed {
+            self.invalidate_all(virt);
+        }
         Ok(())
     }
 
@@ -340,8 +412,29 @@ impl MmPageTables {
         let page = Page::<Size4KiB>::containing_address(virt);
         // SAFETY: caller guarantees the page is mapped.
         let (frame, flush) = self.inner.unmap(page).expect("MmPageTables::unmap_page: page not mapped");
-        flush.flush();
+        flush.ignore();
+        self.invalidate(virt);
         frame
+    }
+
+    /// Unmaps the 4 KiB page at `virt`, like [`unmap_page`](Self::unmap_page),
+    /// but its translation leaves the TLBs with the other changes of `batch`;
+    /// with `give_back`, its frame goes back to the PFN database then (the
+    /// frame of a section's page stays the section's).
+    ///
+    /// # Safety
+    /// `virt` must currently be mapped as a 4 KiB page (not a huge page), and
+    /// nothing may use it any more.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub unsafe fn unmap_page_batched(&mut self, virt: VirtAddr, batch: &mut TlbBatch, give_back: bool) {
+        let page = Page::<Size4KiB>::containing_address(virt);
+        // SAFETY: caller guarantees the page is mapped.
+        let (frame, flush) = self.inner.unmap(page).expect("MmPageTables::unmap_page_batched: page not mapped");
+        flush.ignore();
+        let frame = give_back.then(|| Pfn(frame.start_address().as_u64() / 4096));
+        batch.changed(self, virt, frame);
     }
 
     /// Replace the flags of the 4 KiB page mapped at `virt` and flush its
@@ -358,7 +451,8 @@ impl MmPageTables {
         // SAFETY: caller guarantees the page is mapped and its rights may change.
         let flush = unsafe { self.inner.update_flags(page, flags | PageTableFlags::PRESENT) }
             .expect("MmPageTables::update_flags: page not mapped");
-        flush.flush();
+        flush.ignore();
+        self.invalidate(virt);
     }
 
     /// The level-1 entry of `virt`, if the tables down to it exist and no
@@ -465,5 +559,95 @@ impl MmPageTables {
         }
         let base = e1.addr().as_u64();
         Some(PhysAddr::new(base + (virt.as_u64() & 0xFFF)))
+    }
+}
+
+/// How many frames a [`TlbBatch`] holds before it invalidates.
+const BATCH_FRAMES: usize = 64;
+
+/// Changes to present entries of one half of one address space, invalidated
+/// together: one TLB shootdown for the run of pages (`hal::tlb::Scope::Range`)
+/// instead of one per page, as the flush lists of NT. The frames that the
+/// entries mapped go back to the PFN database once no TLB holds them: at
+/// [`flush`](Self::flush), when the batch holds [`BATCH_FRAMES`] of them, or
+/// when it drops. Until then the changes are in the page tables only: whoever
+/// relies on a change before the batch drops (frees what a page held, a
+/// section) flushes it first.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL, where every flush runs.
+pub struct TlbBatch {
+    /// The processors that may hold the batch's translations
+    /// (`MmPageTables::directory_of`), once a change is in.
+    directory: Option<Option<u64>>,
+    /// The pages changed: `[start, end)` holds them all.
+    start: u64,
+    end: u64,
+    /// The frames to give back, by number.
+    frames: [u64; BATCH_FRAMES],
+    held: usize,
+}
+
+impl TlbBatch {
+    /// An empty batch.
+    pub const fn new() -> Self {
+        Self { directory: None, start: 0, end: 0, frames: [0; BATCH_FRAMES], held: 0 }
+    }
+
+    /// The present entry of `virt` in `tables` has changed (cleared, another
+    /// page, fewer rights); `frame`, if given, goes back to the PFN database
+    /// once no TLB holds the old translation. A change of another directory or
+    /// half flushes the batch first.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn changed(&mut self, tables: &MmPageTables, virt: VirtAddr, frame: Option<Pfn>) {
+        let page = virt.as_u64() & !0xFFF;
+        let directory = tables.directory_of(virt);
+        if self.directory.is_some_and(|held| held != directory) || (frame.is_some() && self.held == BATCH_FRAMES) {
+            self.flush();
+        }
+        if self.directory.is_none() {
+            self.directory = Some(directory);
+            self.start = page;
+            self.end = page + 4096;
+        } else {
+            self.start = self.start.min(page);
+            self.end = self.end.max(page + 4096);
+        }
+        if let Some(frame) = frame {
+            self.frames[self.held] = frame.0;
+            self.held += 1;
+        }
+    }
+
+    /// Invalidates the changes so far on every processor that may hold them,
+    /// then gives their frames back.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn flush(&mut self) {
+        let Some(directory) = self.directory.take() else {
+            return;
+        };
+        let pages = (self.end - self.start) / 4096;
+        hal::tlb::invalidate(directory, hal::tlb::Scope::Range { start: self.start, pages });
+        for &frame in &self.frames[..self.held] {
+            crate::pfn::free_page(Pfn(frame));
+        }
+        self.held = 0;
+    }
+}
+
+impl Default for TlbBatch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for TlbBatch {
+    /// The changes left are flushed.
+    fn drop(&mut self) {
+        self.flush();
     }
 }
