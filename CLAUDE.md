@@ -239,8 +239,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   le tas et remplit le `CLIENTINFO`) ; dispositions de clavier (`win32k::keyboard` : le fichier lu par le noyau
   d'après le registre, ses tables trouvées sans exécuter `KbdLayerDescriptor`) : `winlogon` crée `WinSta0` et ses
   bureaux, s'y place, charge `00000409`, démarre son serveur RPC (le tube nommé `\pipe\winreg`, voir NPFS plus
-  bas), lance `services.exe` et `lsass.exe`, charge `msgina`, crée sa fenêtre SAS et reste dans sa boucle (voir
-  plus bas).
+  bas) ; la suite, `services.exe` et `lsass.exe`, `msgina`, la fenêtre SAS et sa boucle, est plus bas.
   Premier affichage : pilote d'affichage (`win32k::display`, trait `DisplayDriver`, `drivers/video/gopfb` sur le
   framebuffer UEFI), moteur DIB (`win32k::gdi::dib`) ; la fenêtre du bureau (`win32k::window` : `WND` et `CLS` dans
   le tas du bureau, handle dans la table USER de la section partagée, `win32k::handles` ; DesktopWindowProc côté
@@ -753,7 +752,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `ke::clock::ki_clock_interrupt` impute (`ke::sched::clock_tick`). NtQueryTimerResolution rend 1 ms ;
   NtSetTimerResolution ne change plus la période. Scénario `timer-resolution` (`tests/native/timeres1.c` : Sleep(1)
   et une attente d'une milliseconde en 1,8 ms en moyenne sous TCG, une minuterie multimédia d'une milliseconde) ;
-  `smoke` vérifie que le quantum reste de 20 ms (`quantum_self_test`).
+  `smoke` vérifie que le quantum reste de 20 ms (`quantum_self_test`). La calibration (`hal::timer::calibrate`)
+  mesure l'APIC et le TSC contre le PIT par des lectures des trois horloges prises ensemble : la plus étroite de
+  cinq à chaque bout de trois fenêtres de 25 ms, puis les médianes. Close quand le processeur voyait le PIT
+  s'épuiser, l'ancienne fenêtre de 10 ms mesurait le TSC jusqu'à 63 % trop vite sous un hôte chargé. Scénario
+  `clock-rtc` : le compteur de performance contre le RTC (`hal::rtc::next_second`).
   Le son ([`docs/compat/m8-son.md`](docs/compat/m8-son.md), ADR-030 acceptée) : le `wdmaud.drv` épinglé parle
   directement aux filtres de *kernel streaming* par sa bibliothèque `mmixer` (ni `wdmaud.sys`, ni `sysaudio`, ni
   `kmixer`), et le `dsound` de Wine joue par `waveOut`. Le noyau sert à `mmixer` un sous-ensemble de KS. Le premier
@@ -804,7 +807,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
 `cargo xtask` (02 §9.2, `xtask/`) :
 
 ```bash
-cargo xtask lint                                     # cargo fmt --check, clippy -D warnings (hôte et bare-metal)
+cargo xtask lint                                     # docs abîmées par une fusion, cargo fmt --check, clippy -D warnings
 cargo xtask test                                     # tests hôte, puis scénarios de démarrage QEMU (tests/boot/)
 cargo xtask test --boot --scenario smoke --cpu intel # un scénario, un CPU
 cargo xtask test --boot --scenario smoke --smp 4     # avec 4 processeurs (QEMU -smp, ADR-029)

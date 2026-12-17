@@ -1,6 +1,6 @@
 # Notes de passation
 
-- **Le son, quatrième pas : DirectSound** (`claude/dsound`, M8, ADR-030, au-dessus de la PR 254 ;
+- **Le son, quatrième pas : DirectSound** (`claude/dsound`, M8, ADR-030 ;
   [`compat/m8-son.md`](compat/m8-son.md#directsound-le-quatrième-pas)).
   - **Avant.** `waveOut` jouait, mais aucun programme n'avait essayé DirectSound : `dsound.dll` et le *wave mapper*
     n'étaient pas sur le disque.
@@ -35,6 +35,49 @@
     (DirectSoundCapture, `waveIn`) ; le son 3D ; le mélange de plusieurs flux dans le noyau (un pin à la fois :
     `dsound` en ouvre un seul pour tous ses tampons).
 
+- **Les attentes d'ATA bornées par le temps** (`claude/ata-flush-timeout`, HAL ; le second échec de `persistence` en
+  CI, [`compat/m8-timers.md`](compat/m8-timers.md#le-second-échec--un-vidage-plus-long-que-la-borne-2026-12-13)).
+  - **Avant.** `hal::ata` bornait chaque attente du disque à dix millions de lectures de l'état (`SPINS`), environ
+    10 s sur une machine réelle mais 1,2 s sous TCG. Le 2026-12-13, en CI (PR 264, job 151073884131),
+    `registry-persistence` a échoué au premier démarrage : « FLUSH CACHE: timeout (status 0xC0) », puis la ruche
+    SYSTEM non vidée (0xc0000185). Le `fsync` de l'image par QEMU, de 8 à 17 ms d'habitude, a dépassé 1,2 s sur le
+    runner chargé.
+  - **Ce qui change.** Les attentes sont bornées par le compteur de performance (le TSC) : 10 s chacune
+    (`READY_TIMEOUT_MS`), 30 s pour la fin de FLUSH CACHE (`FLUSH_TIMEOUT_MS` : « peut prendre plus de 30 secondes »,
+    dit l'`atapi` de ReactOS 0.4.16). Sans le TSC, une attente cesse aussi après dix millions de lectures sans que
+    le compteur avance (`FROZEN_CLOCK_READS`). Un vidage lent tient le processeur à DISPATCH_LEVEL, 30 s au plus.
+  - **Vérifié** : trois tests hôte de `hal::ata` (`poll_not_busy`, un disque et un compteur factices) ; remettre la
+    borne de dix millions de lectures fait échouer celui du vidage. Tests de `hal` (`cargo test --release`), clippy de
+    `hal`, `cargo check` du noyau.
+  - **Pas encore** : un disque servi par interruption, qui laisserait le processeur aux autres threads pendant un
+    vidage.
+
+- **La calibration du timer sous un hôte chargé** (`claude/timer-calibration`, M8, HAL ;
+  [`compat/m8-timers.md`](compat/m8-timers.md#la-calibration-sous-un-hôte-chargé-2026-12-13)).
+  - **Avant** : `hal::timer::init` mesurait l'APIC et le TSC sur 10 ms de PIT, une fenêtre close quand le
+    processeur voyait le compte s'épuiser. Un arrêt du processeur par l'hôte à ce moment allongeait la fenêtre.
+    Sur six `smoke`, l'APIC sortait de 63 466 à 102 487 ticks/ms (62 500 en vrai) et le TSC de 2,606 à 4,248 GHz
+    (2,6112), même au repos ; GetTickCount allait jusqu'à 39 % trop lentement.
+  - **Ce qui change** : `hal::timer::calibrate`.
+    - Des lectures du PIT verrouillé, de l'APIC et du TSC prises ensemble, la plus étroite de cinq à chaque bout
+      d'une fenêtre de 25 ms.
+    - Les rythmes tirés des seules lectures, trois fenêtres et leurs médianes.
+    - Une fenêtre où le compte s'est épuisé recommence.
+    - `hal::rtc::next_second` et `drift_ppm`, le scénario `clock-rtc` (feature `test-clock-rtc`), des tests hôte
+      qui simulent un arrêt.
+  - **Vérifié** :
+    - six `smoke`, au repos et sous 16 processus de calcul : APIC de 62 499 à 62 513, TSC de 2,61117 à 2,61146 GHz ;
+    - `clock-rtc` de 0 à −72 ppm sous TCG et WHPX, sur AMD et Intel ;
+    - la mutation d'un TSC 0,4 % trop haut échoue à −3 997 ppm ;
+    - `cargo xtask lint`, 1 411 tests hôte ;
+    - `clock-rtc`, `smoke`, `timer-resolution` (Sleep(1) en 1,8 ms en moyenne), `timers` et `ke-starvation`
+      passent sur AMD et Intel ;
+    - `d3d9-fps` est sauté : l'ICD des sources épinglées n'est pas construit dans ce worktree.
+  - **À surveiller** : sous 16 processus de calcul, `smoke` échoue encore une fois sur trois, avant comme après.
+    Les causes : `tpr_self_test` sur `main`, `quantum_self_test` (« 2 switches in 200 ms ») ici, et un run au-delà
+    des 120 s. Ces auto-tests comptent du temps d'horloge pendant que l'hôte arrête le processeur. Le diagnostic
+    est à faire, à part.
+  - **Pas encore** : VirtualBox (de 0,4 à 3,3 % d'erreur sur l'ancienne fenêtre) n'a pas été remesuré.
 - **Le son, troisième pas : le pilote HD Audio et la lecture** (`claude/hda-playback`, M8, ADR-030, au-dessus de la
   PR 252 ; [`compat/m8-son.md`](compat/m8-son.md#le-pilote-hd-audio-et-la-lecture-le-troisième-pas)).
   - **Avant.** `winmm` voyait une sortie et un mixer, mais waveOutOpen échouait : un nom relatif au handle du filtre
@@ -81,6 +124,24 @@
     mélange de plusieurs flux, le volume du mixer appliqué aux données, les registres du contrôleur projetés sans
     cache, ses interruptions.
 
+- **Les docs qu'une fusion abîme sans conflit, vérifiées par `cargo xtask lint`** (`claude/lint-docs` ;
+  `xtask/src/docs.rs`).
+  - **Avant** : des PR parallèles qui ajoutaient au même tableau ou au même paragraphe fusionnaient sans conflit,
+    et `main` gardait les deux copies : deux lignes **Total** au bilan de Vortex (les PR 232 et 233), deux ADR-027
+    proposées en même temps (les PR 238 et 239), l'ADR-030 avant l'ADR-029 (les PR 243 et 244), une fin de phrase
+    copiée devant deux autres dans CLAUDE.md. Rien ne le vérifiait. Le 2026-12-13 encore, les PR 249 et 251 ont
+    laissé deux bilans dans `main` (totaux 160 et 147), recomposés à la fusion de `main` dans cette branche (162).
+  - **Fait** : `cargo xtask lint` commence par trois contrôles. Le bilan de
+    [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md) : une ligne par PR, dans l'ordre, dont les
+    remarques sont la somme des cinq verdicts, une seule ligne **Total**, la somme de chaque colonne. Les ADR de
+    [`03-decisions.md`](03-decisions.md) : l'index et les sections donnent les mêmes numéros, une fois chacun,
+    dans l'ordre. CLAUDE.md : aucune suite de 8 mots n'y paraît deux fois (la fin de phrase copiée en avait 9).
+    Toute ligne du bilan qui n'est ni une PR ni le total est signalée (la remarque de Vortex sur la PR 253).
+    L'ADR-029 remise avant l'ADR-030 (index et sections, texte inchangé) ; une phrase de CLAUDE.md, qui annonçait
+    dans les mêmes mots ce qu'en dit l'étape 25, reformulée.
+  - **Vérifié** : 14 tests de `xtask` (`docs::tests`), dont un par dégât vu dans `main` ; le contrôle signale les
+    deux défauts de `main` du 2026-12-12, le bilan doublé de `f1ca52b7` et la fin de phrase copiée de `3987c3ab` ;
+    `cargo xtask lint`, `cargo test --release --workspace`.
 - **Le son, deuxième pas : le filtre du noyau et ses interfaces** (`claude/ks-audio-devices`, M8, ADR-030, au-dessus
   de la PR 247 ; [`compat/m8-son.md`](compat/m8-son.md#le-filtre-du-noyau-et-ses-interfaces-le-deuxième-pas)).
   - **Avant.** PlugPlay répondait, mais aucun périphérique de son n'existait : ni pilote, ni clés, ni interface, et

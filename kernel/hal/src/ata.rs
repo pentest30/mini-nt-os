@@ -1,6 +1,7 @@
 //! ATA en PIO (02 §8, M4) : un disque IDE, lu et écrit en PIO, sans DMA ni
 //! interruption (nIEN) : chaque commande attend son disque en lisant son
-//! état.
+//! état, un temps borné au compteur de performance (10 s, 30 s pour la fin de
+//! FLUSH CACHE).
 //!
 //! [`AtaDrive`] désigne un disque : le canal primaire (0x1F0) ou secondaire
 //! (0x170), maître ou esclave. [`AtaDrive::identify`] dit s'il y a un disque
@@ -98,8 +99,54 @@ const COMMAND_IDENTIFY: u8 = 0xEC;
 /// Le registre de contrôle : nIEN, pas d'interruption.
 const CONTROL_NIEN: u8 = 0x02;
 
-/// Les lectures de l'état qu'on attend au plus un disque.
-const SPINS: u32 = 10_000_000;
+/// Le temps qu'on attend au plus un disque occupé (BSY), en millisecondes :
+/// avant une commande, pour chaque secteur, et à la fin d'une commande. Une
+/// borne de temps, lue au compteur de performance (le TSC) : l'ancienne borne
+/// de dix millions de lectures de l'état visait 10 s sur une machine réelle,
+/// où une lecture d'un port prend une microseconde, mais sous TCG une lecture
+/// en prend 0,12 : la borne tombait à 1,2 s (docs/compat/m8-timers.md).
+const READY_TIMEOUT_MS: u64 = 10_000;
+
+/// Le temps qu'on attend au plus la fin de FLUSH CACHE, en millisecondes.
+/// Le disque écrit alors tout son cache : la commande « peut prendre plus de
+/// 30 secondes », dit l'`atapi` de ReactOS 0.4.16 (AtaReqScsiSynchronizeCache,
+/// `drivers/storage/ide/atapi/satl.c`), et le vidage d'une image par QEMU, un
+/// `fsync` de l'hôte, a dépassé 1,2 s en CI sur un hôte chargé.
+const FLUSH_TIMEOUT_MS: u64 = 30_000;
+
+/// Les lectures de l'état sans que le compteur de performance avance après
+/// lesquelles une attente cesse : sans le TSC, le compteur est le temps
+/// d'interruption, figé si les interruptions sont masquées.
+const FROZEN_CLOCK_READS: u32 = 10_000_000;
+
+/// Lit l'état par `status` jusqu'à ce que BSY tombe : `Ok(état)`, ou
+/// `Err(dernier état)` une fois `limit` tops de `clock` passés depuis le début,
+/// ou après [`FROZEN_CLOCK_READS`] lectures sans que `clock` change.
+fn poll_not_busy(mut status: impl FnMut() -> u8, mut clock: impl FnMut() -> u64, limit: u64) -> Result<u8, u8> {
+    let start = clock();
+    let mut last = start;
+    let mut frozen = 0u32;
+    loop {
+        let state = status();
+        if state & STATUS_BSY == 0 {
+            return Ok(state);
+        }
+        let now = clock();
+        if now.wrapping_sub(start) >= limit {
+            return Err(state);
+        }
+        if now == last {
+            frozen += 1;
+            if frozen >= FROZEN_CLOCK_READS {
+                return Err(state);
+            }
+        } else {
+            last = now;
+            frozen = 0;
+        }
+        core::hint::spin_loop();
+    }
+}
 
 impl AtaDrive {
     /// Le disque maître (ou esclave) du canal `channel`.
@@ -171,18 +218,23 @@ impl AtaDrive {
         }
     }
 
-    /// Attend que le disque ne soit plus occupé ; rend son état.
+    /// Attend que le disque ne soit plus occupé, [`READY_TIMEOUT_MS`] au plus ;
+    /// rend son état.
     fn wait_ready(&self) -> Result<u8, AtaError> {
-        for _ in 0..SPINS {
-            let status = self.alternate_status();
-            if status & STATUS_BSY == 0 {
-                if status & (STATUS_ERR | STATUS_DF) != 0 {
-                    return Err(AtaError::Device(status, self.inb(1)));
-                }
-                return Ok(status);
-            }
+        self.wait_ready_within(READY_TIMEOUT_MS)
+    }
+
+    /// Attend que le disque ne soit plus occupé, `timeout_ms` au plus ; rend
+    /// son état.
+    fn wait_ready_within(&self, timeout_ms: u64) -> Result<u8, AtaError> {
+        let (_, frequency) = crate::timer::performance_counter();
+        let limit = frequency.saturating_mul(timeout_ms) / 1000;
+        let clock = || crate::timer::performance_counter().0;
+        match poll_not_busy(|| self.alternate_status(), clock, limit) {
+            Ok(status) if status & (STATUS_ERR | STATUS_DF) != 0 => Err(AtaError::Device(status, self.inb(1))),
+            Ok(status) => Ok(status),
+            Err(status) => Err(AtaError::Timeout(status)),
         }
-        Err(AtaError::Timeout(self.alternate_status()))
     }
 
     /// Attend que le disque demande des données (DRQ).
@@ -290,10 +342,12 @@ impl AtaDrive {
         self.wait_ready().map(drop)
     }
 
-    /// FLUSH CACHE : ce qui est écrit atteint le support.
+    /// FLUSH CACHE : ce qui est écrit atteint le support. Le disque a
+    /// [`FLUSH_TIMEOUT_MS`] pour finir.
     ///
     /// # IRQL
-    /// <= DISPATCH_LEVEL (attente active).
+    /// <= DISPATCH_LEVEL (attente active, sous le verrou du canal : jusqu'à
+    /// 30 s si le disque tarde).
     pub fn flush(&self) -> Result<(), AtaError> {
         let _command = self.channel.command_lock().lock();
         // SAFETY: as in `outb`: the control register of this channel.
@@ -301,7 +355,7 @@ impl AtaDrive {
         self.select(0);
         self.wait_ready()?;
         self.outb(7, COMMAND_FLUSH_CACHE);
-        self.wait_ready().map(drop)
+        self.wait_ready_within(FLUSH_TIMEOUT_MS).map(drop)
     }
 }
 
@@ -379,6 +433,64 @@ mod tests {
         };
         assert_eq!(fail(), Err(AtaError::Timeout(STATUS_BSY)));
         assert!(copy.channel.command_lock().try_lock().is_some());
+    }
+
+    /// A drive busy for `busy_reads` status reads, then ready (DRDY, DSC);
+    /// and a clock that advances `step` ticks at each reading. Gives how the
+    /// wait ends and the status reads it made.
+    fn wait_for(busy_reads: u64, step: u64, limit: u64) -> (Result<u8, u8>, u64) {
+        let mut reads = 0u64;
+        let mut time = 0u64;
+        let status = || {
+            reads += 1;
+            if reads > busy_reads {
+                0x50
+            } else {
+                STATUS_BSY | 0x40
+            }
+        };
+        let clock = || {
+            time += step;
+            time
+        };
+        let end = poll_not_busy(status, clock, limit);
+        (end, reads)
+    }
+
+    /// The flush that failed in CI (PR 264, job 151073884131: « FLUSH CACHE:
+    /// timeout (status 0xC0) »): the drive stays busy longer than ten million
+    /// status reads, the old bound, which TCG makes in 1.2 s. Counted by time,
+    /// at 0.12 µs a read, it is 1.8 s, well within the flush's 30 s.
+    #[test]
+    fn a_flush_busy_for_more_than_ten_million_reads_ends_once_the_drive_is_ready() {
+        // A counter at 100 MHz: a read is 12 ticks (0.12 us).
+        let limit = 100_000_000 * FLUSH_TIMEOUT_MS / 1000;
+        let (end, reads) = wait_for(15_000_000, 12, limit);
+        assert_eq!(end, Ok(0x50), "the drive became ready");
+        assert_eq!(reads, 15_000_001);
+    }
+
+    /// A drive that never becomes ready is given up once the time has passed,
+    /// whatever the number of reads: 10 s at 1 ms a read is 10 000 reads.
+    #[test]
+    fn a_drive_busy_past_the_limit_times_out_by_time() {
+        // A counter at 1 kHz: a read is a millisecond.
+        let limit = 1000 * READY_TIMEOUT_MS / 1000;
+        let (end, reads) = wait_for(u64::MAX, 1, limit);
+        assert_eq!(end, Err(STATUS_BSY | 0x40), "the last status, busy");
+        assert_eq!(reads, 10_000);
+    }
+
+    /// Without the TSC, the counter is the interrupt time, which does not
+    /// advance with interrupts masked: the wait ends anyway.
+    #[test]
+    fn a_frozen_clock_does_not_make_the_wait_endless() {
+        let (end, reads) = wait_for(u64::MAX, 0, 1000);
+        assert_eq!(end, Err(STATUS_BSY | 0x40));
+        assert_eq!(reads, u64::from(FROZEN_CLOCK_READS));
+        // A clock that moves, even slowly, keeps the wait going.
+        let (end, _) = wait_for(2 * u64::from(FROZEN_CLOCK_READS), 1, u64::MAX);
+        assert_eq!(end, Ok(0x50));
     }
 
     #[test]

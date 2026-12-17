@@ -260,8 +260,9 @@ le M5 rejoint ici la partie minimale du M6 (05 : « sinon ce jalon dépend de la
 
 Le temps d'abord (`hal`) : l'horloge temps réel du CMOS, lue au démarrage (`hal::rtc`), donne l'heure du démarrage, et
 le temps système est elle plus le temps d'interruption ; `KUSER_SHARED_DATA.SystemTime` le donne désormais. Le RTC
-est lu comme UTC (biais de fuseau nul). Le compteur de temps du processeur, calibré sur les 10 ms de PIT qui calibrent
-le timer de l'APIC, donne le compteur de performance. Puis les services :
+est lu comme UTC (biais de fuseau nul). Le compteur de temps du processeur, calibré sur le PIT avec le timer de l'APIC
+(sur 10 ms à l'époque ; depuis, [des lectures des trois horloges](m8-timers.md#la-calibration-sous-un-hôte-chargé-2026-12-13)),
+donne le compteur de performance. Puis les services :
 
 | Service | Ce qu'il rend | Demandé par |
 |---|---|---|

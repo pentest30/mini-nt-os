@@ -24,6 +24,7 @@
 //! `kvm`.
 
 mod apps;
+mod docs;
 mod fat32;
 mod game;
 mod icd;
@@ -196,7 +197,7 @@ fn dispatch(mut args: Args) -> Result<()> {
 
 /// Every ntoskrnl feature, checked together by `lint`.
 const ALL_KERNEL_FEATURES: &str =
-    "trace-syscalls,test-stack-overflow,test-ke-events,test-fpu,test-bugcheck,test-ke-starvation,\
+    "trace-syscalls,test-stack-overflow,test-ke-events,test-fpu,test-clock-rtc,test-bugcheck,test-ke-starvation,\
      test-page-fault-irql,test-page-fault-access-violation,test-critical-process,\
      test-critical-thread,heartbeat";
 
@@ -206,8 +207,10 @@ const ALL_KERNEL_FEATURES: &str =
 /// and the kernel and loader on their own targets (cfg(target_os = "none")
 /// code), the kernel with and without its features. `-D warnings` goes to
 /// clippy, not RUSTFLAGS, which would replace the target flags of
-/// .cargo/config.toml.
+/// .cargo/config.toml. First, the docs that a merge can damage without a
+/// conflict (`docs.rs`).
 fn lint(ws: &Workspace) -> Result<()> {
+    docs::check(&ws.root)?;
     cargo(ws, &["fmt", "--all", "--check"])?;
     cargo(ws, &["run", "--quiet", "-p", "syscall-gen", "--", "--check"])?;
     cargo(ws, &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])?;
