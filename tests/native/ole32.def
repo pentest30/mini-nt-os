@@ -5,6 +5,11 @@ LIBRARY ole32.dll
 EXPORTS
 CoGetPSClsid@8
 CoInitialize@4
+CoInitializeEx@8
+CoGetClassObject@20
+CoRegisterClassObject@20
+CoRevokeClassObject@4
+CoUninitialize@0
 CreateStreamOnHGlobal@12
 OleFlushClipboard@0
 OleInitialize@4

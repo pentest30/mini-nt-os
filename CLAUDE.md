@@ -802,6 +802,13 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   et son APIC à 1 ms (`hal::timer::init_processor` : LINT0 masqué, les ExtINT du 8259 ne vont qu'au BSP) ; seule
   l'horloge du BSP fait avancer le temps. Les AP restent inactifs, leur horloge comptée : scénario `smp-boot`
   (`smp = 4`).
+  Les serveurs COM d'un autre processus ([`docs/compat/m5-csrss.md`](docs/compat/m5-csrss.md), le moteur
+  d'InstallShield de *Ghost Recon*) : RpcSs démarre sous NetworkService (les privilèges lus dans le jeton qu'emprunte
+  le thread) ; `minoinit` enregistre
+  `actxprxy` (le proxy d'IServiceProvider) et les bibliothèques de types d'OLE Automation (`stdole2.tlb`,
+  `stdole32.tlb` : RegisterTypeLibraries de `syssetup`, par le *registrar* d'`atl100`), que `xtask` met sur le disque
+  avec `rpcss.exe` ; scénario `com-local-server` (`tests/native/comsrv1.c` : CoGetClassObject(CLSCTX_LOCAL_SERVER)
+  lance le serveur, un objet créé par le proxy rend sa classe).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

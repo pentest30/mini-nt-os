@@ -122,6 +122,11 @@ jobs:
             args: --scenario pipes
             userland: true
             native: true
+          - name: a COM local server activated by CoGetClassObject, RpcSs in the session (M8)
+            args: --scenario com-local-server
+            userland: true
+            native: true
+            fsck: true
           - name: Win32 apps, save and reopen, keyboard arithmetic and mouse (AMD + Intel)
             args: --scenario notepad-save --scenario calculator --scenario minesweeper --scenario desktop-launch --scenario desktop-notepad --scenario desktop-click
             userland: true

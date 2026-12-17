@@ -94,6 +94,11 @@ LockFileEx@24
 UnlockFile@20
 FormatMessageW@28
 LocalAlloc@8
+GetModuleFileNameW@12
+FindResourceW@12
+LoadResource@8
+SizeofResource@8
+EnumResourceNamesW@16
 GetCurrentThread@0
 GetThreadPriority@4
 SetThreadPriority@8
