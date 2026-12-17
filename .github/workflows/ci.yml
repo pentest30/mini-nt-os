@@ -134,6 +134,10 @@ jobs:
             args: --scenario pipes
             userland: true
             native: true
+          - name: file rename, MoveFileEx and FileRenameInformation (M8, AMD + Intel)
+            args: --scenario file-rename
+            userland: true
+            native: true
           - name: a COM local server activated by CoGetClassObject, RpcSs in the session (M8)
             args: --scenario com-local-server
             userland: true

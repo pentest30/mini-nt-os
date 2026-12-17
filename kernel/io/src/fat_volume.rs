@@ -661,6 +661,31 @@ impl FatMount {
         let entry = self.fat.set_times(at, self.now(), None).map_err(device_error)?;
         Ok(Node::from_entry(&DirEntry::parse(&entry), Some(at)))
     }
+    /// Donne au fichier `node` le nom `name` dans le répertoire `directory`,
+    /// le sien ou un autre du volume (FileRenameInformation) : ses entrées
+    /// changent de place (`FatVolume::move_entry`), ses clusters et ce que
+    /// dit son entrée restent. Rend ce que dit sa nouvelle entrée.
+    /// `STATUS_OBJECT_NAME_INVALID` pour un nom interdit ;
+    /// `STATUS_OBJECT_PATH_NOT_FOUND` si `directory` n'est pas un
+    /// répertoire ; `STATUS_INVALID_PARAMETER` pour la racine, qui n'a pas
+    /// d'entrée. Le fichier qui portait déjà ce nom, s'il y en avait un, est
+    /// effacé avant ([`crate::Volume::rename`]).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn rename(&self, node: &Node, directory: &Node, name: &str) -> Result<Node, NtStatus> {
+        if is_invalid_name(name) {
+            return Err(STATUS_OBJECT_NAME_INVALID);
+        }
+        if !directory.directory {
+            return Err(STATUS_OBJECT_PATH_NOT_FOUND);
+        }
+        let Some(at) = node.entry else { return Err(STATUS_INVALID_PARAMETER) };
+        let _guard = self.lock.lock();
+        let moved = self.fat.move_entry(at, directory.first_cluster, name, NO_HINT).map_err(device_error)?;
+        let entry = self.fat.read_entry(moved).map_err(device_error)?;
+        Ok(Node::from_entry(&DirEntry::parse(&entry), Some(moved)))
+    }
 }
 
 fn device_error(error: FatError) -> NtStatus {

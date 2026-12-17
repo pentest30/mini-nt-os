@@ -21,6 +21,11 @@
 //! [`crate::file_lock`]): [`Volume::lock`], [`Volume::unlock`],
 //! [`Volume::unlock_all`] at the last close of a file object, and the checks
 //! of reads and writes ([`Volume::check_read`], [`Volume::check_write`]).
+//!
+//! It counts the file objects of each file, with a handle or without (the
+//! file object of a data section whose handle is closed): a file whose only
+//! file object is the one that renames it moves to its new entry
+//! ([`Volume::rename`]); another file object would still name the old one.
 pub use crate::fat_volume::{Listed, Node, SharedBlockDevice, Space, VolumeLabel};
 use crate::file_lock::{FileLocks, LockOwner};
 use crate::{fat_volume::FatMount, ntfs_volume::NtfsMount};
@@ -41,6 +46,9 @@ pub struct Volume {
     opened: KSpinLock<BTreeMap<u64, Opened>>,
     /// The byte-range locks of each file that has some, by its identity.
     locks: KSpinLock<BTreeMap<u64, FileLocks>>,
+    /// The file objects of each file that has some, by its identity
+    /// ([`Volume::object_opened`], [`Volume::object_closed`]).
+    objects: KSpinLock<BTreeMap<u64, u32>>,
 }
 
 /// The opens of a file (its FCB).
@@ -59,7 +67,39 @@ impl Volume {
             fcb: KGuardedMutex::new(()),
             opened: KSpinLock::new(BTreeMap::new()),
             locks: KSpinLock::new(BTreeMap::new()),
+            objects: KSpinLock::new(BTreeMap::new()),
         }
+    }
+
+    /// A file object designates `node` ([`crate::File`]): it counts until
+    /// it goes ([`Volume::object_closed`]).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL; allocates from the non-paged pool.
+    pub(crate) fn object_opened(&self, node: &Node) {
+        if let Some(identity) = node.identity() {
+            *self.objects.lock().entry(identity).or_insert(0) += 1;
+        }
+    }
+
+    /// A file object that designated `node` goes.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub(crate) fn object_closed(&self, node: &Node) {
+        let Some(identity) = node.identity() else { return };
+        let mut objects = self.objects.lock();
+        if let Some(count) = objects.get_mut(&identity) {
+            *count -= 1;
+            if *count == 0 {
+                objects.remove(&identity);
+            }
+        }
+    }
+
+    /// The file objects that designate the file `identity`.
+    fn objects_of(&self, identity: u64) -> u32 {
+        self.objects.lock().get(&identity).copied().unwrap_or(0)
     }
 
     /// The content of `node` changes: before the change, and after it (even
@@ -109,7 +149,7 @@ impl Volume {
             Backend::Fat(v) => Backend::Fat(Box::new((*v).with_clock(clock))),
             other => other,
         };
-        Self { backend, fcb: self.fcb, opened: self.opened, locks: self.locks }
+        Self { backend, fcb: self.fcb, opened: self.opened, locks: self.locks, objects: self.objects }
     }
     /// Whether all mutations are refused by this filesystem driver.
     pub fn is_read_only(&self) -> bool {
@@ -430,6 +470,89 @@ impl Volume {
             Backend::Fat(v) => v.is_empty_directory(node),
             Backend::Ntfs(_) => Ok(false),
         }
+    }
+
+    /// NtSetInformationFile(FileRenameInformation) of the file that
+    /// `current` gives, by its only file object: its new name is `name`, in
+    /// the directory `directory` of the same volume (its own or another), as
+    /// VfatSetRenameInformation. Under the FCB lock, as the opens: an open
+    /// looked up before the rename finds the old entry gone
+    /// ([`Volume::begin_open`]). A file that already has the name (case
+    /// ignored) is replaced only with `replace` (`STATUS_OBJECT_NAME_COLLISION`
+    /// without, or for a directory or a read-only file), and not while a file
+    /// object designates it or an image section holds it
+    /// (`STATUS_ACCESS_DENIED`); a new case for the same file is a rename.
+    /// The opens, the pending deletion, the byte-range locks and the file
+    /// object of the file follow it to its new entry. `current` is read and
+    /// `renamed` given what the new entry says under the FCB lock, so that
+    /// the file object never names the old entry once it is gone: a second
+    /// rename by the same file object, which read the old entry, would move
+    /// it again, deleted, and two entries would hold the same clusters.
+    ///
+    /// Not yet (`STATUS_NOT_IMPLEMENTED`, so that kernel32's MoveFile copies
+    /// then deletes, as before): a directory (its `..`, the paths of what is
+    /// open below it), a file that other file objects designate (they would
+    /// still name the old entry), a file held by an image section.
+    /// `STATUS_INVALID_PARAMETER` for the root, `STATUS_MEDIA_WRITE_PROTECTED`
+    /// on NTFS.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL; may write the device.
+    pub fn rename(
+        &self,
+        current: impl FnOnce() -> Node,
+        directory: &Node,
+        name: &str,
+        replace: bool,
+        renamed: impl FnOnce(Node),
+    ) -> Result<(), NtStatus> {
+        let Backend::Fat(fat) = &self.backend else { return Err(STATUS_MEDIA_WRITE_PROTECTED) };
+        let image_held = |identity| crate::section_cache::image_held(self.cache_id(), identity);
+        let _fcb = self.fcb.lock();
+        let node = current();
+        let Some(identity) = node.identity() else { return Err(STATUS_INVALID_PARAMETER) };
+        let node = fat.current(&node)?;
+        if node.directory || self.objects_of(identity) > 1 || image_held(identity) {
+            return Err(STATUS_NOT_IMPLEMENTED);
+        }
+        match fat.lookup(directory, name) {
+            Ok(target) if target.entry == node.entry => {}
+            Ok(target) => {
+                if !replace || target.directory || target.attributes & abi::file::FILE_ATTRIBUTE_READONLY != 0 {
+                    return Err(STATUS_OBJECT_NAME_COLLISION);
+                }
+                let target_identity = target.identity().expect("an entry");
+                if self.objects_of(target_identity) > 0 || image_held(target_identity) {
+                    return Err(STATUS_ACCESS_DENIED);
+                }
+                self.changed(&target);
+                fat.delete(&target)?;
+                self.opened.lock().remove(&target_identity);
+                self.locks.lock().remove(&target_identity);
+            }
+            Err(STATUS_OBJECT_NAME_NOT_FOUND) => {}
+            Err(status) => return Err(status),
+        }
+        let new = fat.rename(&node, directory, name)?;
+        self.changed(&node);
+        let moved = new.identity().expect("an entry");
+        let mut opened = self.opened.lock();
+        if let Some(opens) = opened.remove(&identity) {
+            opened.insert(moved, opens);
+        }
+        drop(opened);
+        let mut locks = self.locks.lock();
+        if let Some(held) = locks.remove(&identity) {
+            locks.insert(moved, held);
+        }
+        drop(locks);
+        let mut objects = self.objects.lock();
+        if let Some(count) = objects.remove(&identity) {
+            objects.insert(moved, count);
+        }
+        drop(objects);
+        renamed(new);
+        Ok(())
     }
 }
 

@@ -21,6 +21,24 @@
     l'écriture suivante allant quand même à la lecture suivante.
   - **Pas encore** : l'attente d'IoCancelThreadIo que les pilotes finissent les demandes annulées (ceux de Mino les
     finissent dans l'appel) ; les routines d'annulation (IoSetCancelRoutine).
+
+- **Le renommage des fichiers** (`claude/io-fat-rename`, M8, Io ;
+  [`compat/applications.md`](compat/applications.md#le-renommage-des-fichiers-filerenameinformation-le-2026-12-12)).
+  - **Avant** : NtSetInformationFile(FileRenameInformation) rendait STATUS_NOT_IMPLEMENTED, et MoveFileEx de
+    `kernel32` copiait puis effaçait chaque fichier. L'installeur InstallShield 6 de *Ghost Recon* a fait 3 157 copies
+    forcées dans ses 504 premiers Mio (run du 2026-12-12 avec WHPX, coupé à 7 762 s par la mise en veille de l'hôte).
+    Avec le renommage, il finit en 8 617 s (965 Mio, 5 686 renommages, aucune copie forcée).
+  - **Ce qui change** : `sys::file::rename_file` (un nom seul, un chemin complet, un nom relatif à RootDirectory) ;
+    `io_manager::Volume::rename` sous le verrou des FCB (collision, remplacement, cible ouverte refusée ; ouvertures,
+    effacement en attente, verrous et objet fichier qui suivent) ; `Volume` compte les objets fichiers de chaque
+    fichier ; `FatVolume::move_entry` (les entrées du nouveau nom, puis l'ancienne effacée sans sa chaîne) ;
+    `io_manager::File` change de chemin et d'entrée.
+  - **Vérifié** : `kernel/io/src/rename_tests.rs` (cinq tests, dont deux renommages en même temps par un même objet
+    fichier ; dix mutations détectées) ; scénario
+    `file-rename` (`tests/native/rename1.c` : MoveFileW, MoveFileExW, NtSetInformationFile directement).
+  - **Pas encore** : un répertoire, un fichier qu'un autre objet fichier désigne, un fichier tenu par une section
+    d'image (STATUS_NOT_IMPLEMENTED : `kernel32` copie comme avant).
+
 - **Une suite de pages en un seul shootdown** (`claude/m8-smp-tlb-batch`, M8, Mm, HAL ; ADR-029 proposée ; au-dessus
   de la PR des processeurs annoncés ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-4--ipi-et-tlb-shootdown)).
   - **Avant.** Chaque page retirée des tables demandait son shootdown. Sous WHPX, une IPI à un AP arrêté coûte

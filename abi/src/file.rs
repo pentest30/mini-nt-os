@@ -112,6 +112,9 @@ pub const FILE_ATTRIBUTE_TAG_INFORMATION: u32 = 35;
 pub const FILE_NETWORK_OPEN_INFORMATION: u32 = 34;
 /// FileNameInformation: the path of the file from the root of its volume.
 pub const FILE_NAME_INFORMATION: u32 = 9;
+/// FileRenameInformation (NtSetInformationFile): a new name, in the same
+/// directory or another one of the same volume ([`FileRename`]).
+pub const FILE_RENAME_INFORMATION: u32 = 10;
 
 /// The classes of NtQueryDirectoryFile (`FILE_INFORMATION_CLASS`).
 pub const FILE_DIRECTORY_INFORMATION: u32 = 1;
@@ -389,6 +392,61 @@ impl DirectoryEntry<'_> {
 pub struct FileNameInformation {
     pub file_name_length: u32,
     pub file_name: [u16; 1],
+}
+
+/// FILE_RENAME_INFORMATION of an i386 process, as in C: `ReplaceIfExists` (a
+/// BOOLEAN), `RootDirectory` (a handle, 0 without), `FileNameLength` in
+/// bytes, then the name (`FileName[1]`, at [`RENAME_NAME_OFFSET`]).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileRenameInformation32 {
+    pub replace_if_exists: u8,
+    _padding: [u8; 3],
+    pub root_directory: u32,
+    pub file_name_length: u32,
+    pub file_name: [u16; 1],
+}
+
+/// FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName).
+pub const RENAME_NAME_OFFSET: usize = offset_of!(FileRenameInformation32, file_name);
+
+/// FILE_RENAME_INFORMATION as the caller gave it: whether a file that has
+/// the new name is replaced, the directory the name is relative to (a
+/// handle, 0 for none), and where the name is in the buffer (UTF-16).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileRename {
+    pub replace_if_exists: bool,
+    pub root_directory: u32,
+    pub name: core::ops::Range<usize>,
+}
+
+impl FileRename {
+    /// FILE_RENAME_INFORMATION in `bytes`, the whole buffer of
+    /// NtSetInformationFile (at least `size_of::<FileRenameInformation32>()`
+    /// bytes, which the caller checks first); `None` for an empty name, a
+    /// name of an odd length, or one past the buffer.
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        let length = get32(bytes, offset_of!(FileRenameInformation32, file_name_length)) as usize;
+        let end = RENAME_NAME_OFFSET.checked_add(length)?;
+        if length == 0 || !length.is_multiple_of(2) || end > bytes.len() {
+            return None;
+        }
+        Some(Self {
+            replace_if_exists: bytes[offset_of!(FileRenameInformation32, replace_if_exists)] != 0,
+            root_directory: get32(bytes, offset_of!(FileRenameInformation32, root_directory)),
+            name: RENAME_NAME_OFFSET..end,
+        })
+    }
+
+    /// The UTF-16 units of the name, in `bytes` (the buffer it was parsed
+    /// from).
+    pub fn name_units<'a>(&self, bytes: &'a [u8]) -> impl Iterator<Item = u16> + 'a {
+        bytes[self.name.clone()].chunks_exact(2).map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+    }
+}
+
+fn get32(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
 }
 
 /// FILE_FS_VOLUME_INFORMATION, as in C: the label begins at `volume_label`.
@@ -672,6 +730,10 @@ const _: () = {
     assert!(offset_of!(FileBothDirInformation, file_name_length) == 60);
     assert!(offset_of!(FileBothDirInformation, allocation_size) == 48);
     assert!(size_of::<FileNameInformation>() == 8);
+    assert!(size_of::<FileRenameInformation32>() == 16);
+    assert!(offset_of!(FileRenameInformation32, root_directory) == 4);
+    assert!(offset_of!(FileRenameInformation32, file_name_length) == 8);
+    assert!(RENAME_NAME_OFFSET == 12);
     assert!(offset_of!(FileNameInformation, file_name) == 4);
     assert!(size_of::<FileFsVolumeInformation>() == 24);
     assert!(offset_of!(FileFsVolumeInformation, volume_serial_number) == 8);
@@ -794,5 +856,27 @@ mod tests {
         let small =
             FileFsSizeInformation { available_allocation_units: 3, bytes_per_sector: 512, ..Default::default() };
         assert_eq!((small.to_bytes()[8], small.to_bytes()[21]), (3, 2));
+    }
+
+    /// What kernel32's MoveFileWithProgressW puts in the buffer: the name
+    /// right after the three fields, its length in bytes; an empty name, an
+    /// odd length or a name past the buffer is refused.
+    #[test]
+    fn a_rename_buffer_gives_its_flag_its_root_and_its_name() {
+        let name: [u16; 3] = [b'a' as u16, b'.' as u16, b'b' as u16];
+        let mut bytes = [0u8; RENAME_NAME_OFFSET + 6];
+        bytes[0] = 1;
+        bytes[4..8].copy_from_slice(&0x1Cu32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&6u32.to_le_bytes());
+        for (at, unit) in name.iter().enumerate() {
+            bytes[12 + 2 * at..14 + 2 * at].copy_from_slice(&unit.to_le_bytes());
+        }
+        let rename = FileRename::parse(&bytes).expect("a valid buffer");
+        assert_eq!((rename.replace_if_exists, rename.root_directory, rename.name.clone()), (true, 0x1C, 12..18));
+        assert!(rename.name_units(&bytes).eq(name.iter().copied()));
+        for length in [0u32, 5, 8] {
+            bytes[8..12].copy_from_slice(&length.to_le_bytes());
+            assert_eq!(FileRename::parse(&bytes), None, "a name of {length} bytes");
+        }
     }
 }
