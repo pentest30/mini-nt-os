@@ -12,12 +12,17 @@
    250 ms of silence, 660 Hz for 500 ms, then silence. It checks that the
    notifications come in order and at the pace of the sound, and that the
    play cursor moves. The scenario finds the two tones in QEMU's sound.wav.
-   Each line goes to the debug port (DbgPrint). */
+   It loads dsound.dll once PlugPlay answers (plugplay.h): dsound imports
+   winmm, which loads wdmaud.drv as it loads. Each line goes to the debug
+   port (DbgPrint). */
 #define COBJMACROS
 #include "app_probe.h"
 #include <initguid.h>
 #include <mmsystem.h>
 #include <dsound.h>
+#include "plugplay.h"
+
+typedef HRESULT(WINAPI *DirectSoundCreateFn)(const GUID *, IDirectSound **, IUnknown *);
 
 #define TAG "[dsound] "
 #define RATE 44100
@@ -105,12 +110,19 @@ void WINAPI GuiStartup(void)
     HANDLE events[2];
     DWORD at[NOTIFIED], cursors[NOTIFIED], start, status, write;
     int next, done, moved = 0, i;
+    HMODULE dsound;
+    DirectSoundCreateFn create;
 
     events[0] = CreateEventW(0, FALSE, FALSE, 0);
     events[1] = CreateEventW(0, FALSE, FALSE, 0);
     if (!events[0] || !events[1]) fail("CreateEvent", GetLastError());
 
-    check(DirectSoundCreate(0, &sound, 0), "DirectSoundCreate");
+    wait_for_plug_and_play(TAG);
+    dsound = LoadLibraryW(L"dsound.dll");
+    if (!dsound) fail("LoadLibrary(dsound.dll)", GetLastError());
+    create = (DirectSoundCreateFn)(void *)GetProcAddress(dsound, "DirectSoundCreate");
+    if (!create) fail("DirectSoundCreate not found", GetLastError());
+    check(create(0, &sound, 0), "DirectSoundCreate");
     check(IDirectSound_SetCooperativeLevel(sound, GetDesktopWindow(), DSSCL_PRIORITY), "SetCooperativeLevel");
 
     format.wFormatTag = WAVE_FORMAT_PCM;

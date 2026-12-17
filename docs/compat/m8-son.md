@@ -186,6 +186,28 @@ NtGetPlugPlayEvent n'a pas de handler : le thread d'événements de `umpnpmgr` s
 (« NtGetPlugPlayEvent() failed »), sans autre effet. Les périphériques qui arrivent après le démarrage attendront
 ces événements.
 
+PlugPlay peut ne pas répondre encore quand la session commence. `services.exe` de ReactOS signale
+`SvcctrlStartEvent`, que `winlogon` attend avant d'ouvrir la session, puis démarre les services automatiques
+(ScmAutoStartServices) : le shell d'une session peut partir avant qu'`umpnpmgr` écoute sur `\pipe\plugplay`. Le
+client RPC n'attend pas un tube qui n'existe pas encore (`rpcrt4_ncacn_np_open` : `RPC_S_SERVER_UNAVAILABLE`). Le
+2026-12-17, en CI (PR 260, job 154249737845, `dsound` sur Intel ; le même run sur AMD et l'autre run du même commit
+passaient), DirectSoundCreate a rendu DSERR_NODRIVER : `winmm` n'avait aucune sortie. Les indices :
+- `wdmaud.drv` a été déchargé aussitôt chargé : `comctl32`, que `setupapi` importe, a désinscrit ses classes
+  (NtUserUnregisterClass), ce que le run qui passe ne fait pas ;
+- `mmixer` n'a rien journalisé, alors que chacun de ses échecs le fait (`DPRINT1`). Reste l'échec de
+  SetupDiGetClassDevs, donc de CM_Locate_DevNode_ExW ;
+- aucun serveur de tube n'a emprunté l'identité d'un client (FSCTL_PIPE_IMPERSONATE), ce que le run qui passe fait
+  pendant le démarrage du programme ;
+- la session s'est ouverte 13 lignes du journal après le démarrage d'`umpnpmgr`, contre 32 dans le run qui passe.
+
+Ce n'est pas un défaut de Mino : l'ordre est celui de `services.exe` épinglé, et un programme lancé à l'ouverture de
+session sous ReactOS a la même course. Les trois programmes du son (`sound1.c`, `wave1.c`, `dsound1.c`) attendent
+donc que PlugPlay réponde (`tests/native/plugplay.h` : CM_Locate_DevNodeW de la racine, toutes les 100 ms, 60 s au
+plus) avant de charger `winmm` ou `dsound`, qui chargent `wdmaud.drv` en se chargeant (MMDRV_Init dans le DllMain de
+`winmm`). `wave1.c` et `dsound1.c` les chargent par LoadLibrary, et `dsound.dll` va sur le disque par son nom
+(`userland::files_with`). Le programme dit combien de temps il a attendu (« PlugPlay answered after … ») : un run
+qui le dit confirme la course, que le journal ne montrait pas directement.
+
 ## Le filtre du noyau et ses interfaces (le deuxième pas)
 
 Le contrôleur HD Audio de QEMU (`intel-hda`, l'ICH6, `8086:2668` ; l'ICH9, `8086:293E`, aussi) est trouvé sur le

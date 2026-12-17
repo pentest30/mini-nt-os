@@ -142,6 +142,10 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         // header, the tab control...
         "uxtheme.dll",
         "winmm.dll",
+        // Loaded by name by the DirectSound test (`tests/native/dsound1.c`)
+        // once PlugPlay answers: winmm, which dsound imports, loads
+        // wdmaud.drv as it loads (`tests/native/plugplay.h`).
+        "dsound.dll",
         // Loaded by name by kernel32 to check a DNS host name
         // (SetComputerNameExW: BaseVerifyDnsName, DnsValidateName_W).
         "dnsapi.dll",

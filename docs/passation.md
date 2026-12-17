@@ -31,6 +31,12 @@
       la cause n'est pas connue : peut-être la boucle principale de QEMU arrêtée, qui saute du son quand elle
       reprend. `sound-gap` ne le couvre pas : s'il revient, le scénario échoue.
     - Les notifications viennent quand `dsound` mélange, environ 116 ms avant que le son soit joué.
+  - **La course de PlugPlay** (2026-12-17, CI de la PR 260 à `734de1c`, `dsound` sur Intel) : DirectSoundCreate a
+    rendu DSERR_NODRIVER, `wdmaud.drv` n'ayant trouvé aucun filtre. `services.exe` épinglé laisse ouvrir la session
+    avant de démarrer PlugPlay, et `setupapi` demande chaque périphérique à PlugPlay par RPC. Les programmes `sound1.c`,
+    `wave1.c` et `dsound1.c` attendent que PlugPlay réponde (`tests/native/plugplay.h`) avant de charger `winmm` ou
+    `dsound` ; `dsound.dll` va sur le disque par son nom. Les indices et ce qui confirmera la cause :
+    [`compat/m8-son.md`](compat/m8-son.md#le-service-plugplay-sous-mino-le-premier-pas).
   - **Pas encore** : un `dsound` matériel (DRV_QUERYDSOUNDIFACE, que `wdmaud.drv` ignore) ; la capture
     (DirectSoundCapture, `waveIn`) ; le son 3D ; le mélange de plusieurs flux dans le noyau (un pin à la fois :
     `dsound` en ouvre un seul pour tous ses tampons).
