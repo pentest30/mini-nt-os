@@ -181,6 +181,43 @@ rendait un délai dépassé (une injection temporaire, jamais commitée) donne :
 Une erreur signalée par le disque se lit « device error (status 0x51, error 0x04) », un vidage « FLUSH CACHE: … ».
 La borne `SPINS` ne change pas. Le diagnostic reste à faire, au prochain échec (passation).
 
+### Le second échec : un vidage plus long que la borne (2026-12-13)
+
+Dans la CI de la PR 264 (le run de `31f4d208`, job 151073884131, un commit qui ne touche pas Io), `registry-persistence`
+a échoué au premier démarrage, et le journal dit cette fois la commande :
+
+```
+[WARN] io: ATA secondary master: FLUSH CACHE: timeout (status 0xC0)
+[ERROR] [m4] persistence: failed: first boot: the SYSTEM hive: 0xc0000185
+```
+
+L'état 0xC0 (BSY et DRDY) : le disque vidait encore son cache. QEMU vide l'image du disque par un `fsync` de l'hôte.
+Ici, la plus longue attente de `persistence` faisait de 72 000 à 139 000 lectures de l'état, de 8 à 17 ms ; sur le
+runner chargé, le vidage en a dépassé dix millions. Cette borne visait 10 s sur une machine réelle, où une lecture d'un
+port prend une microseconde ; sous TCG une lecture en prend 0,12, et la borne tombait à 1,2 s. Le premier échec, celui
+de la PR 239, ne disait pas sa commande : c'était sans doute le même vidage.
+
+**Ce qui change.** `hal::ata` borne ses attentes par le temps, au compteur de performance : le TSC, qui avance à tout
+IRQL, interruptions masquées comprises.
+
+- Chaque attente a 10 s (`READY_TIMEOUT_MS`), ce que visait l'ancienne borne.
+- La fin de FLUSH CACHE a 30 s (`FLUSH_TIMEOUT_MS`). La commande « peut prendre plus de 30 secondes », dit l'`atapi`
+  de ReactOS 0.4.16 (AtaReqScsiSynchronizeCache) ; `uniata` attend 3 s celle de l'arrêt (30 000 fois 100 µs).
+- Sans le TSC, le compteur est le temps d'interruption, figé quand les interruptions sont masquées. Une attente cesse
+  donc aussi après dix millions de lectures sans que le compteur avance (`FROZEN_CLOCK_READS`).
+
+Le disque est servi sous le verrou de son canal, à DISPATCH_LEVEL : un vidage lent y tient le processeur, 30 s au
+plus, au lieu d'échouer au bout de 1,2 s avec STATUS_IO_DEVICE_ERROR, une ruche non vidée.
+
+Les tests hôte de `hal::ata` (`poll_not_busy`, avec un disque et un compteur factices) :
+
+- `a_flush_busy_for_more_than_ten_million_reads_ends_once_the_drive_is_ready` : un disque occupé quinze millions de
+  lectures, 1,8 s à 0,12 µs la lecture, finit prêt. L'ancienne borne de dix millions de lectures, remise par une
+  mutation, le fait échouer.
+- `a_drive_busy_past_the_limit_times_out_by_time` : un disque qui reste occupé est abandonné une fois le temps passé,
+  quel que soit le nombre de lectures.
+- `a_frozen_clock_does_not_make_the_wait_endless` : le compteur figé, l'attente cesse quand même.
+
 ## La calibration sous un hôte chargé (2026-12-13)
 
 **Avant.** `hal::timer::init` programmait le canal 2 du PIT pour 10 ms en un coup et sondait le port 0x61 jusqu'à
