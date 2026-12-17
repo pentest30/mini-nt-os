@@ -309,9 +309,10 @@ Ce que fait le noyau :
   `STATUS_DEVICE_NOT_READY`.
 - **La fin d'une E/S** est commune aux tubes et aux fichiers d'un pilote (`sys::io_call`, IopCompleteRequest) : le
   thread qui la finit écrit le bloc d'état dans le processus du demandeur, signale son événement et celui du fichier,
-  et met son APC de fin en file. Un demandeur qui se termine ne reçoit plus rien dans son processus, mais les deux
-  événements sont signalés, comme IopCompleteRequest le fait pour un IRP qu'IoCancelThreadIo annule ; une lecture d'un
-  tube ainsi abandonnée finit annulée (`STATUS_CANCELLED`).
+  et met son APC de fin en file. La fin du demandeur annule ses demandes (IoCancelThreadIo, `ps::thread_io`) : leur
+  bloc d'état est écrit (`STATUS_CANCELLED`) et les deux événements signalés, sans APC de fin, comme IopCompleteRequest
+  le fait pour un IRP qu'IoCancelThreadIo annule ; ses écritures du son en file finissent ainsi, ce qui n'en était
+  pas joué rendu au silence (`hda::stream::Playback::cancel`).
 - **Le contrôleur** (`hda::controller`) : remis à zéro (GCTL), ses anneaux de commandes (CORB et RIRB de 256
   entrées), tout par interrogation (INTCTL à 0). Le codec (`hda::codec`) : la première sortie trouvée en parcourant
   ses nœuds (un convertisseur et la broche qui le liste) ; au démarrage du flux, le format, le tag du flux,

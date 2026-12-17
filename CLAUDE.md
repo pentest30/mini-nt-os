@@ -537,7 +537,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   tubes dans NtCreateFile, NtReadFile, NtWriteFile, NtQuery/SetInformationFile et les attentes ; E/S asynchrones des
   tubes (`STATUS_PENDING`, puis le bloc d'état et les données écrits dans le processus du demandeur, son événement et
   son APC de fin). Le vrai `winlogon` démarre son serveur RPC sur `\pipe\winreg` ; scénario `pipes`
-  (`tests/native/pipe1.c`).
+  (`tests/native/pipe1.c`). Au M8, la fin d'un thread annule ses E/S qui attendent (IoCancelThreadIo :
+  `ps::thread_io`, où `sys::io_call` inscrit chaque demande) : bloc d'état écrit, événements signalés, sans APC.
   M5, étape 9, `services.exe` et `lsass.exe` (étape 25 de `compat/m5-csrss.md`) : le serveur de commandes du
   moniteur de références (`ntoskrnl::srm` : `\Security`, `\SeRmCommandPort`, `\SeLsaInitEvent`, un thread noyau qui
   accepte `lsass` et se connecte à son `\SeLsaCommandPort` ; `se::logon` ; un TID réservé du processus System,

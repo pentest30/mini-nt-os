@@ -118,7 +118,7 @@ jobs:
             args: --scenario native
             userland: true
             native: true
-          - name: named pipes, NPFS and TransactNamedPipe (M5, AMD + Intel)
+          - name: named pipes, NPFS, TransactNamedPipe, the I/O of a thread cancelled at its end (M5, AMD + Intel)
             args: --scenario pipes
             userland: true
             native: true

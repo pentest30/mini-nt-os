@@ -2,7 +2,8 @@
 //!
 //! - [`exit_thread`] (PspExitThread) : le thread courant se termine. Il passe
 //!   dans l'espace du système, fait le rundown de ses APC, quitte la liste
-//!   de son processus, annonce sa fin à son port de fin ou au port
+//!   de son processus, annule ses E/S en attente (IoCancelThreadIo :
+//!   [`crate::thread_io`]), annonce sa fin à son port de fin ou au port
 //!   d'exception de son processus (`LPC_CLIENT_DIED`, ce qu'attend `csrss`)
 //!   et rend son TEB. Le dernier thread termine aussi le
 //!   processus : rundown de la table de handles, espace d'adresses rendu une
@@ -201,7 +202,8 @@ fn critical_break(message: &str, kind: u64, object: *const u8, image: &str) {
 
 /// PspExitThread : termine le thread courant avec `status`. Un thread noyau
 /// ou de l'ancien chargeur se termine directement dans Ke. Sa fin est
-/// annoncée par `LPC_CLIENT_DIED` ([`notify_client_died`]). La fin d'un thread
+/// annoncée par `LPC_CLIENT_DIED` ([`notify_client_died`]) ; ses E/S qui
+/// attendent sont annulées ([`EThread::io`]). La fin d'un thread
 /// critique, ou du dernier thread d'un processus critique, arrête le système
 /// (CRITICAL_OBJECT_TERMINATION). Un thread GUI, puis son processus GUI s'il
 /// est le dernier, passent par les rappels de win32k
@@ -227,6 +229,9 @@ pub fn exit_thread(status: NtStatus) -> ! {
         critical_break("Critical thread exited:", 6, Arc::as_ptr(&thread).cast(), process.image_file_name());
     }
     win32_thread_callout(&thread);
+    // IoCancelThreadIo: its requests that wait finish now, cancelled, their
+    // events set; whoever waits for them wakes.
+    thread.io().cancel_all();
     let last = {
         let mut threads = process.threads.lock();
         let index = threads.list.iter().position(|t| Arc::ptr_eq(t, &thread)).expect("a thread out of its process");

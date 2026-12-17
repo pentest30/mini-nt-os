@@ -11,9 +11,15 @@
 //! met en file son APC de fin (`ApcRoutine(ApcContext, IoStatusBlock, 0)`).
 //! Une erreur rendue tout de suite n'écrit ni le bloc d'état ni
 //! l'événement, comme sous NT.
+//!
+//! Chaque demande va dans la liste de son thread (IrpList :
+//! [`ps::thread_io`]), dont la fin annule celles qui attendent encore
+//! (IoCancelThreadIo) : elles finissent avec `STATUS_CANCELLED`, leur bloc
+//! d'état écrit et leurs événements signalés, sans APC de fin (le thread ne
+//! revient plus en mode utilisateur).
 
 use alloc::boxed::Box;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use core::mem::size_of;
 
 use abi::file::IoStatusBlock32;
@@ -22,6 +28,7 @@ use ex::event::{Event, EVENT_MODIFY_STATE, EVENT_TYPE};
 use io_manager::request::{Completed, Io, IoEvent, Request, Requester};
 use io_manager::{DeviceFile, PipeFile};
 use ob::{Handle, Object};
+use ps::thread_io::PendingIo;
 use ps::EThread;
 
 /// Un objet fichier dont une E/S peut attendre.
@@ -32,6 +39,12 @@ pub(super) trait IoFile: Send + Sync + 'static {
     fn is_synchronous(&self) -> bool;
     /// FILE_OBJECT.Event.
     fn event(&self) -> &IoEvent;
+    /// NtCancelIoFile de `thread` : ses demandes sur ce fichier finissent
+    /// avec `STATUS_CANCELLED`.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn cancel(&self, thread: u32);
 }
 
 impl IoFile for PipeFile {
@@ -44,6 +57,9 @@ impl IoFile for PipeFile {
     fn event(&self) -> &IoEvent {
         PipeFile::event(self)
     }
+    fn cancel(&self, thread: u32) {
+        PipeFile::cancel(self, thread);
+    }
 }
 
 impl IoFile for DeviceFile {
@@ -55,6 +71,9 @@ impl IoFile for DeviceFile {
     }
     fn event(&self) -> &IoEvent {
         DeviceFile::event(self)
+    }
+    fn cancel(&self, thread: u32) {
+        self.control().cancel(thread);
     }
 }
 
@@ -111,7 +130,8 @@ impl<F: IoFile> Call<F> {
     }
 
     /// La demande de l'appel : livrée par le thread qui la termine si le
-    /// fichier est asynchrone, par l'appelant sinon.
+    /// fichier est asynchrone, par l'appelant sinon. Elle va dans la liste
+    /// du thread, que sa fin annule ([`ThreadRequest`]).
     pub(super) fn request(&self) -> Arc<Request> {
         let thread = current_thread();
         let delivery = (!self.file.is_synchronous()).then(|| Delivery {
@@ -122,7 +142,10 @@ impl<F: IoFile> Call<F> {
             buffer: self.buffer,
             limit: self.limit,
         });
-        Request::new(self.file.id(), Box::new(Caller { thread, delivery }))
+        let io = thread.clone();
+        let request = Request::new(self.file.id(), Box::new(Caller { thread, delivery }));
+        io.io().track(Box::new(ThreadRequest { request: Arc::downgrade(&request), file: Arc::downgrade(&self.file) }));
+        request
     }
 
     /// La fin d'une E/S qui a fini tout de suite, ou qu'un fichier synchrone
@@ -170,6 +193,35 @@ fn signal(file: &dyn IoFile, event: Option<&Arc<Object<Event>>>) {
     file.event().set();
 }
 
+/// Une demande dans la liste de son thread (IRP.ThreadListEntry), annulée à
+/// sa fin. Ses références sont faibles : la liste ne garde ni la demande ni
+/// le fichier en vie, et un fichier fermé a déjà fini ses demandes.
+struct ThreadRequest<F: IoFile> {
+    request: Weak<Request>,
+    file: Weak<Object<F>>,
+}
+
+impl<F: IoFile> PendingIo for ThreadRequest<F> {
+    fn may_be_pending(&self) -> bool {
+        // Not upgraded: dropping the last reference here would free the
+        // request (and what its requester holds) under the list's lock.
+        self.request.strong_count() > 0
+    }
+
+    /// IoCancelIrp : les demandes de son thread sur son fichier finissent,
+    /// dans l'appel (les pilotes de Mino finissent une demande annulée sans
+    /// attendre).
+    fn cancel(&self) {
+        let Some(request) = self.request.upgrade() else { return };
+        if request.is_finished() {
+            return;
+        }
+        if let Some(file) = self.file.upgrade() {
+            file.cancel(request.requester().thread_id());
+        }
+    }
+}
+
 /// Ce que livre la fin d'une E/S asynchrone.
 struct Delivery<F: IoFile> {
     file: Arc<Object<F>>,
@@ -198,15 +250,17 @@ impl<F: IoFile> Requester for Caller<F> {
 
     /// IopCompleteRequest, depuis le thread qui termine la demande : écrit
     /// dans le processus du demandeur (une faute laisse la donnée non
-    /// écrite, comme l'APC de fin de NT sous son `try`). Le thread
-    /// demandeur se termine : rien ne va plus dans son processus, mais les
-    /// événements sont signalés (un autre thread peut attendre le fichier).
+    /// écrite, comme l'APC de fin de NT sous son `try`), signale les
+    /// événements. Un espace d'adresses déjà rendu (une demande finie par le
+    /// thread d'un pilote après le dernier thread du processus) n'est pas
+    /// touché : `EProcess::write_memory` passe par le rundown du processus.
+    /// Le thread demandeur se termine (sa fin annule ses demandes :
+    /// IoCancelThreadIo) : pas d'APC de fin, qu'il ne recevrait plus. Sa fin
+    /// a déjà vidé ses APC (`ke_rundown_apcs`), avant l'annulation, quand
+    /// ReactOS ne les vide qu'après IoCancelThreadIo (KeFlushQueueApc) :
+    /// c'est pourquoi aucune n'est mise en file ici.
     fn deliver(&self, completed: &Completed) {
         let Some(delivery) = &self.delivery else { return };
-        if self.abandoned() {
-            signal(&**delivery.file, delivery.event.as_ref());
-            return;
-        }
         let process = self.thread.process();
         let data = &completed.data[..completed.data.len().min(delivery.limit)];
         if !data.is_empty() {
@@ -215,6 +269,9 @@ impl<F: IoFile> Requester for Caller<F> {
         let block = IoStatusBlock32 { status: completed.status.0, information: completed.information };
         let _ = process.write_memory(u64::from(delivery.iosb), &block.to_bytes());
         signal(&**delivery.file, delivery.event.as_ref());
+        if self.abandoned() {
+            return;
+        }
         if let Some((routine, context)) = delivery.apc {
             let _ = self.thread.queue_user_apc(routine, context, delivery.iosb, 0);
         }
