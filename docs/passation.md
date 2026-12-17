@@ -1,5 +1,26 @@
 # Notes de passation
 
+- **Une suite de pages en un seul shootdown** (`claude/m8-smp-tlb-batch`, M8, Mm, HAL ; ADR-029 proposée ; au-dessus
+  de la PR des processeurs annoncés ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-4--ipi-et-tlb-shootdown)).
+  - **Avant.** Chaque page retirée des tables demandait son shootdown. Sous WHPX, une IPI à un AP arrêté coûte
+    250 µs environ : le StretchDIBits de 800×600 de `d3d9-fps` prenait 120 ms à quatre processeurs, contre 7 à un
+    seul, le pool rendant une à une les pages de la copie de l'image.
+  - **Ce qui change.**
+    - `mm::TlbBatch`, comme la liste de vidage de NT : l'étendue touchée dans un répertoire et 64 pages physiques
+      au plus, rendues à la base PFN après l'invalidation (`MmPageTables::unmap_page_batched`). Le pool, les piles
+      noyau, les vues du système, le décommit, la libération et la protection d'une plage, le retrait d'une vue
+      passent par lui.
+    - `hal::tlb::Scope::Range` : une cible invalide la suite page par page jusqu'à 32 pages (`RANGE_PAGES`), tout
+      son TLB au-delà ; `hal::tlb::shootdowns` les compte.
+    - `ntoskrnl::smp::check_batched_shootdown` : 4 Mio du pool rendus, au plus un shootdown par lot ; la moitié
+      haute de `check_shootdown` change la seconde page d'une suite. Scénario `tlb-shootdown`.
+  - **Vérifié** (2026-12-12, TCG).
+    - `tlb-shootdown` : 16 shootdowns pour 1 009 pages rendues.
+    - Mutations : un lot d'une page (1 009 shootdowns, `tlb-shootdown` échoue) ; une cible qui n'invalide que la
+      première page de la suite (l'AP lit l'ancienne seconde page).
+    - Le 2026-12-13, après la fusion de la pile : `cargo fmt`, clippy du noyau, tests hôte de `hal` et `mm` ;
+      `tlb-shootdown` tourne dans la CI.
+  - **Pas encore** : les mesures de `quake-timedemo` et `d3d9-fps` à quatre processeurs avec WHPX.
 - **Les programmes voient les processeurs** (`claude/m8-smp-processors`, M8, Ps, Ke, Cm ; ADR-029 proposée ;
   au-dessus de la PR de Ke sur tous les processeurs ;
   [`compat/m8-smp.md`](compat/m8-smp.md#étape-6--le-nombre-annoncé)).
