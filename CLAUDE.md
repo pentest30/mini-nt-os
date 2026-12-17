@@ -790,7 +790,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   sortie (`hda::output`, un anneau de 128 Kio), mis en route au démarrage (`ntoskrnl::sound` : la maîtrise du bus,
   `hal::pci::enable_bus_master`) avec le thread du son (toutes les 5 ms tant que le DMA tourne). Scénario
   `wave-out` (`tests/native/wave1.c` : deux tons par `waveOut`, retrouvés dans `sound.wav` par `sound = HZ MS`,
-  `xtask/src/wav.rs`).
+  `xtask/src/wav.rs`). Le quatrième pas : DirectSound, sans rien de plus du noyau (le `dsound` de Wine mélange
+  lui-même et joue par `waveOut` ; le *wave mapper* `msacm32.drv` est sur le disque) ; scénario `dsound`
+  (`tests/native/dsound1.c` : un tampon secondaire en boucle, rempli à chaque notification ; `sound-gap`, car le
+  noyau ne tient que 116 ms de son et le processeur virtuel s'arrête jusqu'à 300 ms sous un hôte chargé).
   Le multiprocesseur, avancé du M10 au M8 ([`docs/compat/m8-smp.md`](docs/compat/m8-smp.md), ADR-029 proposée) :
   les AP démarrent. Au bout de la phase 1, `ntoskrnl::smp::start` démarre ceux de la MADT (`hal::acpi::processors`)
   par INIT-SIPI-SIPI, un à la fois, sur un trampoline qui passe du mode réel au mode long d'un coup (`hal::smp`,
@@ -825,6 +828,13 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`mm::TlbBatch`, `hal::tlb::Scope::Range` : 64 pages rendues après l'invalidation, la suite invalidée page par
   page jusqu'à 32) : sous WHPX, une IPI à un AP arrêté coûte 250 µs environ, et le pool rendait une à une les
   pages d'un StretchDIBits. Pas encore : les mesures à quatre processeurs.
+  Les serveurs COM d'un autre processus ([`docs/compat/m5-csrss.md`](docs/compat/m5-csrss.md), le moteur
+  d'InstallShield de *Ghost Recon*) : RpcSs démarre sous NetworkService (les privilèges lus dans le jeton qu'emprunte
+  le thread) ; `minoinit` enregistre
+  `actxprxy` (le proxy d'IServiceProvider) et les bibliothèques de types d'OLE Automation (`stdole2.tlb`,
+  `stdole32.tlb` : RegisterTypeLibraries de `syssetup`, par le *registrar* d'`atl100`), que `xtask` met sur le disque
+  avec `rpcss.exe` ; scénario `com-local-server` (`tests/native/comsrv1.c` : CoGetClassObject(CLSCTX_LOCAL_SERVER)
+  lance le serveur, un objet créé par le proxy rend sa classe).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
@@ -902,6 +912,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   le son dans `sound.wav` du répertoire du run (ADR-030, scénario `sound-devices`).
 - `sound = HZ MS` (avec `audio = hda`) : une fois le run passé, `sound.wav` doit contenir ces tons, une ligne par ton,
   dans l'ordre (fréquence à 2 % près, durée à 10 % près ; `xtask/src/wav.rs`, scénario `wave-out`).
+- `sound-gap = MS` (avec `sound`) : un ton coupé par un silence de MS au plus compte pour un, ses durées ajoutées ;
+  deux fréquences ne se joignent jamais (scénario `dsound`, dont le flux se vide quand l'hôte arrête le processeur
+  virtuel).
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
   charge le chargeur au-dessus de 4 Gio.
 - `session = PROGRAMME.EXE` : le vrai `winlogon` installe le système (`minoinit`, premier démarrage), ouvre la

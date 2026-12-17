@@ -114,6 +114,11 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         // winmm's driver (Drivers32 `wave`, from the Mino layer), loaded by
         // name: its mmixer talks to the kernel's KS filters (ADR-030).
         "wdmaud.drv",
+        // winmm's wave mapper (Drivers32 `wavemapper`, in the pinned hives),
+        // loaded by name: dsound opens waveOut through it (WAVE_MAPPED), and
+        // it converts by ACM a format that a pin refuses. Without it, winmm
+        // opens the output itself, for a format the pin takes.
+        "msacm32.drv",
         // Loaded by name, out of the import closure: lsasrv's authentication
         // package (Lsa\Authentication Packages), winlogon's GINA.
         "msv1_0.dll",
@@ -137,6 +142,10 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         // header, the tab control...
         "uxtheme.dll",
         "winmm.dll",
+        // Loaded by name by the DirectSound test (`tests/native/dsound1.c`)
+        // once PlugPlay answers: winmm, which dsound imports, loads
+        // wdmaud.drv as it loads (`tests/native/plugplay.h`).
+        "dsound.dll",
         // Loaded by name by kernel32 to check a DNS host name
         // (SetComputerNameExW: BaseVerifyDnsName, DnsValidateName_W).
         "dnsapi.dll",
@@ -157,6 +166,17 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         // RegInstall of its INF), which calls RegInstall without checking
         // that advpack loaded: without it, minoinit dies at address 0.
         "advpack.dll",
+        // COM servers in other processes (CLSCTX_LOCAL_SERVER): RpcSs, which
+        // services.exe starts at boot (the class objects that processes
+        // serve); actxprxy, which minoinit registers (the proxy and stub of
+        // IServiceProvider, through which combase hands a class object to
+        // RpcSs); OLE Automation's type libraries, which minoinit registers
+        // (HKCR\TypeLib, where oleaut32 finds stdole32 when another type
+        // library imports it). InstallShield's engine needs all of them.
+        "rpcss.exe",
+        "actxprxy.dll",
+        "stdole2.tlb",
+        "stdole32.tlb",
         // The Display panel (M6): `rundll32 shell32.dll,Control_RunDLL
         // desk.cpl`, which `control desk.cpl` starts; shell32 loads the
         // applet by name.

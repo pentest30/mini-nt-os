@@ -110,7 +110,8 @@ Le `dsound` épinglé est celui de Wine d'avant `mmdevapi` (`dll/directx/wine/ds
 - sans elle, il émule : il mélange lui-même ses tampons dans un tampon primaire, par défaut 44 100 Hz, 16 bits,
   stéréo (`ds_default_sample_rate`, `ds_default_bits_per_sample`) ;
 - il joue ce tampon par waveOutOpen(`WAVE_MAPPED`, `CALLBACK_FUNCTION`) : le *wave mapper* (`msacm32.drv`)
-  s'intercale, et peut convertir le format par ACM ;
+  s'intercale, et peut convertir le format par ACM ; sans mappeur chargé, `winmm` ouvre lui-même la première sortie
+  qui prend le format (MMDRV_Open, « doing it by hand » : `dll/win32/winmm/lolvldrv.c:196`) ;
 - les fragments font 512 trames à 44,1 kHz (2 048 octets, 11,6 ms : `DSOUND_fraglen`), 32 dans le tampon de
   65 536 octets (`ds_hel_buflen`), 10 en file au plus (`ds_snd_queue_max`), écrits par waveOutWrite ;
 - une minuterie multimédia de 10 ms (timeSetEvent, après timeBeginPeriod(2)) mélange la suite ;
@@ -184,6 +185,28 @@ rend `HTREE\ROOT\0` ; il interdit l'installation au démarrage d'`umpnpmgr` et l
 NtGetPlugPlayEvent n'a pas de handler : le thread d'événements de `umpnpmgr` s'arrête à son premier appel
 (« NtGetPlugPlayEvent() failed »), sans autre effet. Les périphériques qui arrivent après le démarrage attendront
 ces événements.
+
+PlugPlay peut ne pas répondre encore quand la session commence. `services.exe` de ReactOS signale
+`SvcctrlStartEvent`, que `winlogon` attend avant d'ouvrir la session, puis démarre les services automatiques
+(ScmAutoStartServices) : le shell d'une session peut partir avant qu'`umpnpmgr` écoute sur `\pipe\plugplay`. Le
+client RPC n'attend pas un tube qui n'existe pas encore (`rpcrt4_ncacn_np_open` : `RPC_S_SERVER_UNAVAILABLE`). Le
+2026-12-17, en CI (PR 260, job 154249737845, `dsound` sur Intel ; le même run sur AMD et l'autre run du même commit
+passaient), DirectSoundCreate a rendu DSERR_NODRIVER : `winmm` n'avait aucune sortie. Les indices :
+- `wdmaud.drv` a été déchargé aussitôt chargé : `comctl32`, que `setupapi` importe, a désinscrit ses classes
+  (NtUserUnregisterClass), ce que le run qui passe ne fait pas ;
+- `mmixer` n'a rien journalisé, alors que chacun de ses échecs le fait (`DPRINT1`). Reste l'échec de
+  SetupDiGetClassDevs, donc de CM_Locate_DevNode_ExW ;
+- aucun serveur de tube n'a emprunté l'identité d'un client (FSCTL_PIPE_IMPERSONATE), ce que le run qui passe fait
+  pendant le démarrage du programme ;
+- la session s'est ouverte 13 lignes du journal après le démarrage d'`umpnpmgr`, contre 32 dans le run qui passe.
+
+Ce n'est pas un défaut de Mino : l'ordre est celui de `services.exe` épinglé, et un programme lancé à l'ouverture de
+session sous ReactOS a la même course. Les trois programmes du son (`sound1.c`, `wave1.c`, `dsound1.c`) attendent
+donc que PlugPlay réponde (`tests/native/plugplay.h` : CM_Locate_DevNodeW de la racine, toutes les 100 ms, 60 s au
+plus) avant de charger `winmm` ou `dsound`, qui chargent `wdmaud.drv` en se chargeant (MMDRV_Init dans le DllMain de
+`winmm`). `wave1.c` et `dsound1.c` les chargent par LoadLibrary, et `dsound.dll` va sur le disque par son nom
+(`userland::files_with`). Le programme dit combien de temps il a attendu (« PlugPlay answered after … ») : un run
+qui le dit confirme la course, que le journal ne montrait pas directement.
 
 ## Le filtre du noyau et ses interfaces (le deuxième pas)
 
@@ -322,7 +345,62 @@ tard : le tampon revient aussitôt, la position est 0. `xtask` retrouve ensuite 
 
 Pas encore : le mélange de plusieurs flux (un pin à la fois), les formats que le codec ne prend pas (8 bits, autres
 fréquences : refusés à l'ouverture), le volume du mixer appliqué aux données, les registres projetés sans cache,
-les interruptions du contrôleur, DirectSound (le pas suivant).
+les interruptions du contrôleur. *DirectSound : [le quatrième pas](#directsound-le-quatrième-pas).*
+
+## DirectSound (le quatrième pas)
+
+DirectSound n'a rien demandé de plus au noyau : le `dsound` de Wine joue par `waveOut` (voir
+[plus haut](#dsound--une-émulation-sur-waveout)). Deux fichiers vont sur le disque :
+- `dsound.dll`, par la fermeture des imports du programme de test (`tests/native/dsound.def`) ;
+- `msacm32.drv`, le *wave mapper* (`Drivers32`, `wavemapper`, dans les ruches épinglées), chargé par son nom, et
+  `msacm32.dll` par ses imports. `dsound` ouvre `waveOut` par lui (`WAVE_MAPPED`). Le format du tampon primaire,
+  le périphérique le prend : le *mapper* ouvre alors la sortie 0 telle quelle (`WAVE_FORMAT_DIRECT`, rappel par
+  fonction) et transmet, sans conversion ACM (`dll/win32/msacm32.drv/wavemap.c`, lu comme spécification). Le
+  scénario ne dépend pas de lui : sans `msacm32.drv` (une mutation, en CI le 2026-12-13), `winmm` ouvre la sortie 0
+  lui-même, et les deux tons sont là. Il sert aux formats que le pin refuse, que l'ACM convertit ; ce chemin n'est
+  pas essayé.
+
+Ce que le filtre voit (une trace temporaire des états du pin, le 2026-12-13) :
+1. DirectSoundCreate : waveOutOpen (ACQUIRE, PAUSE, RUN), puis waveOutPause (PAUSE, ACQUIRE, STOP) : le tampon
+   primaire démarre en pause.
+2. SetFormat du tampon primaire, même au format par défaut : waveOutReset (`KSRESET_BEGIN`, `KSRESET_END`),
+   waveOutClose, puis un nouveau pin, en pause.
+3. Play d'un tampon secondaire : waveOutRestart (ACQUIRE, PAUSE, RUN), puis des écritures d'un fragment chacune
+   (2 048 octets, 11,6 ms), dix en cours au plus. Chaque fragment rendu (WOM_DONE) avance la position de `dsound` ;
+   sa minuterie de 10 ms mélange la suite.
+4. Stop du dernier tampon : le mélangeur ne voit plus de tampon qui joue et appelle waveOutPause. Release :
+   waveOutReset, waveOutClose.
+
+Une notification de position (IDirectSoundNotify) est signalée quand `dsound` mélange l'octet, pas quand il est
+joué : au plus une file de fragments plus tôt, environ 116 ms.
+
+Le scénario `dsound` (`tests/native/dsound1.c` comme shell d'Administrator) fait comme un jeu : le format du tampon
+primaire (44 100 Hz, 16 bits, stéréo), puis un tampon secondaire en boucle de deux moitiés de 250 ms, notifié à la
+fin de chacune ; chaque notification remplit la moitié qui vient de jouer. Il joue 440 Hz pendant 1 s, 250 ms de
+silence, puis 660 Hz pendant 500 ms. Il vérifie que les huit notifications viennent dans l'ordre et au rythme du
+son (la dernière après les trois quarts de ses 2 s au moins), que le curseur de lecture avance, et que Stop arrête
+le tampon. `xtask` retrouve les deux tons dans `sound.wav`. Une moitié remplie trop tard rejoue ce qu'elle tenait :
+le ton de 440 Hz s'allonge de 250 ms (25 %), celui de 660 Hz de 250 ms aussi (50 %). Une moitié fait exception :
+celle qui tenait le silence et reçoit la seconde partie du 660 Hz. Remplie en retard, elle joue d'abord du silence :
+le ton de 660 Hz est coupé et perd ce que le retard a sauté. `sound-gap` joint ses deux parties, et seul le ton plus
+court montre le retard, au-delà de 50 ms (10 % du ton). Sans `sound-gap`, un silence de plus de 30 ms aurait déjà
+coupé le ton en deux.
+
+**Un hôte chargé fait des trous.** Le noyau ne tient jamais plus de 116 ms de son : `dsound` garde dix fragments en
+file (`ds_snd_queue_max`), et `mmebuddy` dix écritures en cours (`SOUND_KERNEL_BUFFER_COUNT`). Sur deux runs sur
+AMD, le 2026-12-13 (l'hôte à 65 %, une autre session sous WHPX), un silence d'environ 220 ms a coupé le ton de
+440 Hz en deux, tout le son joué après lui. Une trace l'a expliqué : l'horloge n'a pas interrompu pendant 232 à
+300 ms, sept fois en 3 s, et un thread `THREAD_PRIORITY_TIME_CRITICAL` qui dort 1 ms était en retard d'autant, aux
+mêmes instants. C'est donc tout le processeur virtuel qui s'arrête, pas un thread du système. Pendant ce temps, la
+carte de QEMU lit l'anneau, qui se vide. Le scénario donne donc `sound-gap = 500` :
+- deux parties d'un ton, séparées par 500 ms de silence au plus, comptent pour un ton, leurs durées ajoutées
+  (`xtask::wav::join`) ;
+- la fréquence, l'ordre et la durée totale restent vérifiés ;
+- deux fréquences ne se joignent jamais.
+
+Ces arrêts du processeur virtuel sont ceux qui font échouer l'auto-test du quantum de `smoke` sous un hôte chargé
+(« 2 switches in 200 ms ») ; le diagnostic est une tâche à part. Un logiciel qui tient plus de son d'avance
+(`waveOut` en tampons de 50 ms, scénario `wave-out`) ne les entend pas.
 
 ## QEMU
 

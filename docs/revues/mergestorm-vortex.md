@@ -66,11 +66,13 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [254](https://github.com/pentest30/mini-nt-os/pull/254) | 8 | 6 | 0 | 1 | 0 | 1 | 0 |
 | [255](https://github.com/pentest30/mini-nt-os/pull/255) | 3 | 1 | 0 | 1 | 0 | 1 | 1 |
 | [257](https://github.com/pentest30/mini-nt-os/pull/257) | 1 | 1 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **197** | **109** | **30** | **16** | **10** | **32** | **13** |
+| [260](https://github.com/pentest30/mini-nt-os/pull/260) | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| [263](https://github.com/pentest30/mini-nt-os/pull/263) | 3 | 1 | 0 | 2 | 0 | 0 | 0 |
+| **Total** | **200** | **110** | **30** | **18** | **10** | **32** | **14** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248 à 257, 261, 262 et 264 ; sur les PR 173, 175,
-178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248 à 257 et 260 à 264 ; sur les PR 173, 175, 178,
+212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à
 corriger. Sur la PR 256 (`ccd0965` et `926bf6e`, le 2026-12-13 : des tests de FSCTL_PIPE_TRANSCEIVE et le scénario
 `pipes` dans la CI), Vortex n'avait rien à corriger et Codex, qui a relu `ccd0965`, aucune remarque. Sur la PR 242
 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). De même sur
@@ -97,10 +99,10 @@ du bilan : les deux autres, sans en-tête, lui échappaient.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (109 sur 197). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (110 sur 200). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 32 sur 197. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 32 sur 200. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -953,3 +955,36 @@ tour sur AMD, du deuxième au quatrième sur Intel. Puis `722f8b0`, que ni Vorte
 vérification, et un thread fini n'est plus du processus et garde son masque (KeSetAffinityProcess de ReactOS ne parcourt
 que les threads encore dans le processus) ; ils attendent maintenant la vérification du dernier tour. Et sur un hôte de
 CI chargé, la sonde de `smss` terminait le programme à ses 10 s, vers le 110e tour : 50 tours au lieu de 300.
+
+## PR 260 : DirectSound, un tampon secondaire rempli à chaque notification
+
+Commit relu par Vortex : `78c62ec` (la PR entière, 13 fichiers), rien à corriger. Codex ne l'a pas relue (limite
+d'usage de son compte). Évalué le 2026-12-13.
+
+Aucune remarque.
+
+Défaut manqué, trouvé à la relecture du diff :
+- `tests/boot/dsound/scenario.txt:19` et `docs/compat/m8-son.md:351` disaient qu'une moitié remplie trop tard
+  « rejouerait, et allongerait son ton de 25 % ». C'est faux pour deux des cinq remplissages :
+  - le 660 Hz rejoué s'allonge de 50 % ;
+  - la moitié qui tenait le silence (`parts[4]`, remplacé par `parts[6]` dans la même moitié, `dsound1.c:31` et
+    `:159`), remplie en retard, joue d'abord du silence : le ton de 660 Hz est coupé et raccourci.
+
+  `sound-gap = 500` joint alors ses deux parties, et seule la durée montre le retard, au-delà de 50 ms. Sans
+  `sound-gap`, un silence de plus de 30 ms (`GAP_WINDOWS`) aurait déjà coupé le ton en deux : `sound-gap` laisse
+  passer un retard de 30 à 50 ms à cet endroit, l'écart que la tolérance de durée laisse déjà partout ailleurs.
+  Corrigé dans `f073e537` : les deux textes disent ce qu'une moitié en retard rejoue et l'exception.
+
+## PR 263 : les serveurs COM d'un autre processus (RpcSs, OLE Automation)
+
+Commit relu par Vortex : `c3d6719` (la PR entière). Évalué le 2026-12-13. Trois remarques ; Codex n'a pas relu la PR
+(limite d'usage de son compte). Vortex n'a pas relu les commits suivants, dont le correctif `0e318e1` (sa limite
+d'usage, jusqu'au 11 janvier).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `tests/native/comsrv1.c:231` | Le chemin que QueryPathOfRegTypeLib alloue (un BSTR) n'est jamais rendu par SysFreeString. | Fondé | L'appelant rend le BSTR ; chaque appel en perd un. La fuite est petite, le processus finit juste après. | `0e318e1` : SysFreeString après la copie du nom, `SysFreeString@4` dans `tests/native/oleaut32.def`. |
+| `tests/native/minoinit.c:822` | `n == 0` vaut aussi pour un script vide : `minoinit` journalise un E_OUTOFMEMORY qui n'en est pas un et arrête l'énumération avant les scripts suivants. | Inatteignable | C'est vrai de la fonction : `__wine_register_resources` de libwine, qu'elle suit, passe un script vide comme une chaîne vide et continue. Mais les quatre bibliothèques enregistrées (`riched20.dll`, `stdole2.tlb`, `stdole32.tlb`, `mshtml.tlb` de ReactOS épinglé) ont chacune une ressource WINE_REGISTRY, non vide (2 322, 1 326, 348 et 64 997 octets, `llvm-readobj --coff-resources`). | Corrigé quand même, à peu de frais (`0e318e1`) : un script vide passe comme une chaîne vide, un script illisible rend E_FAIL. |
+| `tests/native/minoinit.c:862` | Le retour d'EnumResourceNamesW est ignoré : une bibliothèque sans script WINE_REGISTRY est journalisée à 0. | Inatteignable | libwine l'ignore aussi (son DllRegisterServer rend alors S_OK). Ici le journal est le seul diagnostic, mais les quatre bibliothèques ont leur script (ligne précédente). | Corrigé quand même (`0e318e1`) : sans script qui ait échoué, l'échec de l'énumération donne l'HRESULT de son erreur (ERROR_RESOURCE_TYPE_NOT_FOUND pour une bibliothèque sans script). |
+
+Aucun défaut manqué vérifié.

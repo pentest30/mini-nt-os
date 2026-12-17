@@ -10,10 +10,12 @@
    came back when the sound ended, and the byte position. Then it
    writes 2 s of silence and resets the output 300 ms later: the buffer comes
    back at once (its writes cancelled), and the position is 0 again. The
-   scenario finds the two tones in QEMU's sound.wav. Each line goes to the
-   debug port (DbgPrint). */
+   scenario finds the two tones in QEMU's sound.wav. It loads winmm once
+   PlugPlay answers (plugplay.h): winmm loads wdmaud.drv as it loads. Each
+   line goes to the debug port (DbgPrint). */
 #include "app_probe.h"
 #include <mmsystem.h>
+#include "plugplay.h"
 
 #define TAG "[wave] "
 #define RATE 44100
@@ -75,6 +77,38 @@ static short *tone(short *at, double hertz, int milliseconds)
 static WAVEHDR headers[PARTS];
 static WAVEHDR silent;
 
+/* winmm's wave output functions, taken once PlugPlay answers. */
+static struct {
+    UINT(WINAPI *GetNumDevs)(void);
+    MMRESULT(WINAPI *Open)(HWAVEOUT *, UINT, const WAVEFORMATEX *, DWORD_PTR, DWORD_PTR, DWORD);
+    MMRESULT(WINAPI *PrepareHeader)(HWAVEOUT, WAVEHDR *, UINT);
+    MMRESULT(WINAPI *UnprepareHeader)(HWAVEOUT, WAVEHDR *, UINT);
+    MMRESULT(WINAPI *Write)(HWAVEOUT, WAVEHDR *, UINT);
+    MMRESULT(WINAPI *Reset)(HWAVEOUT);
+    MMRESULT(WINAPI *Close)(HWAVEOUT);
+    MMRESULT(WINAPI *GetPosition)(HWAVEOUT, MMTIME *, UINT);
+} wave;
+
+#define WAVE_ENTRY(field, name)                                                       \
+    if (!(wave.field = (__typeof__(wave.field))(void *)GetProcAddress(winmm, name))) \
+    fail(name " not found", GetLastError())
+
+static void load_winmm(void)
+{
+    HMODULE winmm;
+    wait_for_plug_and_play(TAG);
+    winmm = LoadLibraryW(L"winmm.dll");
+    if (!winmm) fail("LoadLibrary(winmm.dll)", GetLastError());
+    WAVE_ENTRY(GetNumDevs, "waveOutGetNumDevs");
+    WAVE_ENTRY(Open, "waveOutOpen");
+    WAVE_ENTRY(PrepareHeader, "waveOutPrepareHeader");
+    WAVE_ENTRY(UnprepareHeader, "waveOutUnprepareHeader");
+    WAVE_ENTRY(Write, "waveOutWrite");
+    WAVE_ENTRY(Reset, "waveOutReset");
+    WAVE_ENTRY(Close, "waveOutClose");
+    WAVE_ENTRY(GetPosition, "waveOutGetPosition");
+}
+
 /* Waits until `count` headers are done, `limit` ms at most. */
 static BOOL wait_done(HANDLE event, WAVEHDR *list, int count, DWORD limit)
 {
@@ -93,7 +127,7 @@ static DWORD position(HWAVEOUT out)
     MMTIME time;
     MMRESULT result;
     time.wType = TIME_BYTES;
-    result = waveOutGetPosition(out, &time, sizeof(time));
+    result = wave.GetPosition(out, &time, sizeof(time));
     if (result != MMSYSERR_NOERROR) fail("waveOutGetPosition", result);
     if (time.wType != TIME_BYTES) fail("waveOutGetPosition: not in bytes", time.wType);
     return time.u.cb;
@@ -111,7 +145,8 @@ void WINAPI GuiStartup(void)
     int i;
 
     if (!event || !sound) fail("memory", GetLastError());
-    if (waveOutGetNumDevs() != 1) fail("waveOutGetNumDevs", waveOutGetNumDevs());
+    load_winmm();
+    if (wave.GetNumDevs() != 1) fail("waveOutGetNumDevs", wave.GetNumDevs());
     at = tone((short *)sound, 440, FIRST_MS);
     at += RATE * GAP_MS / 1000 * 2; /* zeros */
     tone(at, 660, SECOND_MS);
@@ -123,19 +158,19 @@ void WINAPI GuiStartup(void)
     format.nBlockAlign = FRAME;
     format.nAvgBytesPerSec = RATE * FRAME;
     format.cbSize = 0;
-    result = waveOutOpen(&out, 0, &format, (DWORD_PTR)event, 0, CALLBACK_EVENT);
+    result = wave.Open(&out, 0, &format, (DWORD_PTR)event, 0, CALLBACK_EVENT);
     if (result != MMSYSERR_NOERROR) fail("waveOutOpen", result);
     DbgPrint(TAG "waveOutOpen: %lu Hz, %u channels\n", format.nSamplesPerSec, format.nChannels);
 
     for (i = 0; i < PARTS; i++) {
         headers[i].lpData = (LPSTR)(sound + i * PART_BYTES);
         headers[i].dwBufferLength = PART_BYTES;
-        result = waveOutPrepareHeader(out, &headers[i], sizeof(WAVEHDR));
+        result = wave.PrepareHeader(out, &headers[i], sizeof(WAVEHDR));
         if (result != MMSYSERR_NOERROR) fail("waveOutPrepareHeader", result);
     }
     start = GetTickCount();
     for (i = 0; i < PARTS; i++) {
-        result = waveOutWrite(out, &headers[i], sizeof(WAVEHDR));
+        result = wave.Write(out, &headers[i], sizeof(WAVEHDR));
         if (result != MMSYSERR_NOERROR) fail("waveOutWrite", result);
     }
     if (!wait_done(event, headers, PARTS, TOTAL_MS + 8000)) fail("buffers not done", position(out));
@@ -154,24 +189,24 @@ void WINAPI GuiStartup(void)
     /* 2 s of silence, reset after 300 ms: back at once, position 0. */
     silent.lpData = (LPSTR)(sound + PARTS * PART_BYTES);
     silent.dwBufferLength = SILENCE_BYTES;
-    result = waveOutPrepareHeader(out, &silent, sizeof(WAVEHDR));
+    result = wave.PrepareHeader(out, &silent, sizeof(WAVEHDR));
     if (result != MMSYSERR_NOERROR) fail("waveOutPrepareHeader", result);
     start = GetTickCount();
-    result = waveOutWrite(out, &silent, sizeof(WAVEHDR));
+    result = wave.Write(out, &silent, sizeof(WAVEHDR));
     if (result != MMSYSERR_NOERROR) fail("waveOutWrite", result);
     Sleep(300);
-    result = waveOutReset(out);
+    result = wave.Reset(out);
     if (result != MMSYSERR_NOERROR) fail("waveOutReset", result);
     if (!wait_done(event, &silent, 1, 1000)) fail("the reset buffer not back", GetTickCount() - start);
     elapsed = GetTickCount() - start;
     if (elapsed > 1500) fail("the reset buffer back late (ms)", elapsed);
     DbgPrint(TAG "reset: the buffer back, position %lu\n", position(out));
 
-    for (i = 0; i < PARTS; i++) waveOutUnprepareHeader(out, &headers[i], sizeof(WAVEHDR));
-    waveOutUnprepareHeader(out, &silent, sizeof(WAVEHDR));
+    for (i = 0; i < PARTS; i++) wave.UnprepareHeader(out, &headers[i], sizeof(WAVEHDR));
+    wave.UnprepareHeader(out, &silent, sizeof(WAVEHDR));
     /* The trailing silence reaches sound.wav before the stream stops. */
     Sleep(300);
-    result = waveOutClose(out);
+    result = wave.Close(out);
     if (result != MMSYSERR_NOERROR) fail("waveOutClose", result);
     DbgPrint(TAG "done\n");
     ExitProcess(0);
