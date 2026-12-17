@@ -1,0 +1,28 @@
+# Renaming files on the FAT system volume (tests/native/rename1.c, MinGW,
+# linked to ReactOS's kernel32): RENAME1.EXE takes the place of
+# winlogon.exe. MoveFileWithProgressW of kernel32 asks
+# NtSetInformationFile(FileRenameInformation) with the full NT path of the
+# new name; the class was not implemented (STATUS_NOT_IMPLEMENTED), and
+# kernel32 copied each file, then deleted it ("Forcing copy, renaming not
+# supported by FSD"): InstallShield moves every file it installs. Statuses:
+# c0000033 STATUS_OBJECT_NAME_INVALID, c000003b
+# STATUS_OBJECT_PATH_SYNTAX_BAD, c0000004 STATUS_INFO_LENGTH_MISMATCH,
+# c0000022 STATUS_ACCESS_DENIED; 183 ERROR_ALREADY_EXISTS.
+features = test-smss
+requires = userland, native
+initial-command = RENAME1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [rename] started
+expect = [rename] step 1: old gone, new "first"
+expect = [rename] step 2: old gone, new "first"
+expect = [rename] step 3: refused 183, kept "new" and "old"
+expect = [rename] step 4: replaced, old gone, "new"
+expect = [rename] step 5: alone 00000000, relative 00000000 "plain", rooted c0000033, syntax c000003b, short c0000004, denied c0000022
+expect = [rename] step 6: SUB holds moved.dll relative.txt
+expect = [rename] done
+
+forbid = *** STOP:
+forbid = [rename] FAIL
+forbid = Forcing copy

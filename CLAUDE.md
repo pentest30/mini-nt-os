@@ -828,6 +828,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`mm::TlbBatch`, `hal::tlb::Scope::Range` : 64 pages rendues après l'invalidation, la suite invalidée page par
   page jusqu'à 32) : sous WHPX, une IPI à un AP arrêté coûte 250 µs environ, et le pool rendait une à une les
   pages d'un StretchDIBits. Pas encore : les mesures à quatre processeurs.
+  Le renommage des fichiers ([`docs/compat/applications.md`](docs/compat/applications.md), les installeurs) :
+  NtSetInformationFile(FileRenameInformation) (`sys::file::rename_file` : un nom seul, un chemin complet ou relatif
+  à RootDirectory ; `io_manager::Volume::rename`, comme vfatfs : remplacement, collision, l'objet fichier, ses
+  ouvertures et ses verrous qui suivent ; `FatVolume::move_entry`) ; un répertoire, ou un fichier qu'un autre objet
+  fichier désigne (`Volume` compte les objets fichiers de chaque fichier), rend encore STATUS_NOT_IMPLEMENTED et
+  `kernel32` les copie ; scénario `file-rename` (`tests/native/rename1.c`).
   Les serveurs COM d'un autre processus ([`docs/compat/m5-csrss.md`](docs/compat/m5-csrss.md), le moteur
   d'InstallShield de *Ghost Recon*) : RpcSs démarre sous NetworkService (les privilèges lus dans le jeton qu'emprunte
   le thread) ; `minoinit` enregistre

@@ -210,7 +210,7 @@ fn create_section(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
                 let reader = file.clone();
                 let segment = file.data_segment(|length| Ok(FileSegment::new(Box::new(FilePages(reader)), length)))?;
                 let hold = hold.map(|hold| -> Arc<dyn core::any::Any + Send + Sync> { hold });
-                Section::create_paged_image(&head, segment, file.path(), hold)?
+                Section::create_paged_image(&head, segment, &file.path(), hold)?
             } else {
                 // Nothing read: the file's segment, which another data
                 // section of the unchanged file may hold

@@ -107,7 +107,7 @@ fn volume_disk(volume: &FatVolume<RwDisk>) -> &RwDisk {
 }
 
 /// The big volume `fsck.vfat` wants.
-const FSCK_CLUSTERS: u32 = 65_600;
+pub(crate) const FSCK_CLUSTERS: u32 = 65_600;
 
 fn read_all<D: BlockDevice>(volume: &FatVolume<D>, first_cluster: u32, size: u32) -> Vec<u8> {
     let mut file = FatFile { first_cluster, file_size: size, position: 0 };
@@ -317,7 +317,7 @@ fn a_read_only_device_writes_nothing() {
 }
 
 /// A disk the test keeps, to read its bytes after the volume wrote them.
-struct Shared(alloc::sync::Arc<RwDisk>);
+pub(crate) struct Shared(pub(crate) alloc::sync::Arc<RwDisk>);
 
 impl BlockDevice for Shared {
     fn sector_size(&self) -> u32 {
@@ -331,7 +331,7 @@ impl BlockDevice for Shared {
     }
 }
 
-fn mounted(clusters: u32) -> (alloc::sync::Arc<crate::Volume>, alloc::sync::Arc<RwDisk>) {
+pub(crate) fn mounted(clusters: u32) -> (alloc::sync::Arc<crate::Volume>, alloc::sync::Arc<RwDisk>) {
     let disk = alloc::sync::Arc::new(fat32(clusters));
     let volume = crate::Volume::mount(alloc::boxed::Box::new(Shared(disk.clone()))).unwrap();
     (alloc::sync::Arc::new(volume), disk)
@@ -347,9 +347,9 @@ fn files_are_created_written_and_seen_by_every_open() {
     let root = File::open(&volume, "\\").unwrap();
     let logs = root.create_child("Logs", true, 0).unwrap();
     assert!(logs.is_directory());
-    assert_eq!(logs.path(), "\\Logs");
+    assert_eq!(&*logs.path(), "\\Logs");
     let file = logs.create_child("today.txt", false, 0).unwrap();
-    assert_eq!((file.path(), file.node().unwrap().size), ("\\Logs\\today.txt", 0));
+    assert_eq!((&*file.path(), file.node().unwrap().size), ("\\Logs\\today.txt", 0));
     assert_eq!(file.node().unwrap().attributes, FILE_ATTRIBUTE_ARCHIVE);
     file.write(0, b"hello").unwrap();
     let other = File::open(&volume, "\\LOGS\\TODAY.TXT").unwrap();

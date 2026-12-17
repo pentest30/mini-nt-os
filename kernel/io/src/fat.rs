@@ -1676,13 +1676,28 @@ impl<D: BlockDevice> FatVolume<D> {
         first_cluster: u32,
         hint: u32,
     ) -> Result<EntryRef, FatError> {
+        self.add_named_entry_like(dir_cluster, long, &make_entry(&[b' '; 11], attributes, first_cluster, 0), hint)
+    }
+
+    /// [`add_entry_long`](Self::add_entry_long), the 8.3 entry a copy of
+    /// `like` (its attributes, dates, first cluster and size) with the name
+    /// and the case flags of `long`.
+    fn add_named_entry_like(
+        &self,
+        dir_cluster: u32,
+        long: &str,
+        like: &[u8; 32],
+        hint: u32,
+    ) -> Result<EntryRef, FatError> {
+        let named = |short: &[u8; 11], case: u8| {
+            let mut entry = *like;
+            entry[..11].copy_from_slice(short);
+            entry[12] = case;
+            entry
+        };
         let alias = match short_name(long) {
             Ok(short) => match case_flags(long) {
-                Some(case) => {
-                    let mut entry = make_entry(&short, attributes, first_cluster, 0);
-                    entry[12] = case;
-                    return self.add_entry(dir_cluster, &entry, hint);
-                }
+                Some(case) => return self.add_entry(dir_cluster, &named(&short, case), hint),
                 // The long name keeps the case.
                 None => short,
             },
@@ -1697,7 +1712,7 @@ impl<D: BlockDevice> FatVolume<D> {
             }
         };
         let mut entries = long_name_entries(long, &alias);
-        entries.push(make_entry(&alias, attributes, first_cluster, 0));
+        entries.push(named(&alias, 0));
         let written = self.add_entries(dir_cluster, &entries, hint)?;
         Ok(*written.last().expect("the 8.3 entry"))
     }
@@ -1759,6 +1774,21 @@ impl<D: BlockDevice> FatVolume<D> {
         }
         let previous = (2..self.clusters + 2).find(|&cluster| self.fat_entry(cluster) == Ok(at.cluster))?;
         Some(EntryRef { cluster: previous, index: self.cluster_bytes() / 32 - 1 })
+    }
+
+    /// Gives the file or directory whose 8.3 entry is at `at` the name
+    /// `long` in the directory at `dir_cluster`, its own or another one
+    /// (vfatRenameEntry, VfatMoveEntry): the entries of the new name are
+    /// written first, the 8.3 one saying what the old one says (attributes,
+    /// dates, first cluster and size, a change held in memory included),
+    /// then the old entry and its long-name entries are deleted, its chain
+    /// kept. Returns where the new 8.3 entry is. The `..` of a directory is
+    /// not rewritten: the caller moves files only.
+    pub fn move_entry(&self, at: EntryRef, dir_cluster: u32, long: &str, hint: u32) -> Result<EntryRef, FatError> {
+        let entry = self.read_entry(at)?;
+        let moved = self.add_named_entry_like(dir_cluster, long, &entry, hint)?;
+        self.delete_entry(at, 0)?;
+        Ok(moved)
     }
 
     /// Deletes the entry at `at` (FatDeleteDirent): it is marked deleted

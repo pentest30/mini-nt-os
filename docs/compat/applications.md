@@ -324,6 +324,7 @@ suivante) :
    `ShellExtensionU.dll` ; à suivre par les services sans handler de ce processus.
 4. **Le renommage** (NtSetInformationFile classe 0xa, FileRenameInformation) : Inno installe chaque fichier sous un
    nom temporaire puis le renomme ; sans renommage, il copie puis efface. Pas bloquant, mais lent et à faire.
+   Fait le 2026-12-12 : [le renommage des fichiers](#le-renommage-des-fichiers-filerenameinformation-le-2026-12-12).
 5. **Les raccourcis** : CoCreateInstance(CLSID_ShellLink) rend REGDB_E_CLASSNOTREG sur le disque du banc (les
    serveurs COM de `shell32` ne sont enregistrés que par `minoinit`, au premier démarrage d'une installation) ;
    Inno passe outre.
@@ -1630,6 +1631,50 @@ départagent pas les deux Io ; la paire profilée le fait.
   en mémoire seuls. Le plancher ne l'attend pas.
 - `fsck.vfat` n'est pas installé sur l'hôte de ces mesures : `persistence` et `power-cut` y ont passé sans lui (la CI
   l'a).
+
+### Le renommage des fichiers (FileRenameInformation), le 2026-12-12
+
+**Le constat.** MoveFileWithProgressW de `kernel32` ouvre le fichier avec DELETE et demande
+NtSetInformationFile(FileRenameInformation) avec le chemin NT complet du nouveau nom (`\??\C:\…`, sans
+RootDirectory). La classe n'avait pas de handler : STATUS_NOT_IMPLEMENTED, sur quoi `kernel32` copie le fichier puis
+l'efface (« Forcing copy, renaming not supported by FSD »). Inno Setup installe chaque fichier sous un nom temporaire
+puis le renomme (l'item 4 de la liste plus haut) ; le moteur d'InstallShield 6 de *Ghost Recon* (M8) fait de même :
+3 157 copies forcées dans ses 504 premiers Mio (un run du 2026-12-12 avec WHPX, coupé à 7 762 s par la mise en
+veille de l'hôte). Avec le renommage, la même installation finit en 8 617 s (965 Mio, 5 686 renommages, aucun refusé,
+aucune copie forcée ; le 2026-12-13, avec WHPX) ; vers 5 830 s, elle avait installé 600 Mio, contre 340 sans lui. Le
+reste du temps est l'extraction des cabinets d'InstallShield.
+
+**Ce qui est fait**, comme vfatfs (VfatSetRenameInformation, vfatPrepareTargetForRename), lu comme spécification :
+
+- `sys::file::rename_file` : un nom seul reste dans le répertoire du fichier ; un nom complet va dans le répertoire
+  qu'il désigne, ouvert par l'espace de noms ; un nom relatif à RootDirectory ne commence pas par `\`
+  (STATUS_OBJECT_NAME_INVALID) ; un chemin relatif sans RootDirectory rend STATUS_OBJECT_PATH_SYNTAX_BAD ; un
+  répertoire d'un autre volume, ou un tube, STATUS_NOT_SAME_DEVICE (MoveFileEx copie alors, avec
+  MOVEFILE_COPY_ALLOWED). Le handle doit porter DELETE.
+- `io_manager::Volume::rename`, sous le verrou des FCB comme les ouvertures (une ouverture cherchée avant le
+  renommage trouve l'ancienne entrée effacée) : un nom pris, sans casse, est une collision sans ReplaceIfExists, et
+  toujours pour un répertoire ou un fichier en lecture seule ; le fichier remplacé est effacé d'abord, et refusé
+  (STATUS_ACCESS_DENIED) tant qu'un objet fichier le désigne ou qu'une section d'image le tient ; une autre casse du
+  même nom renomme. Les ouvertures comptées, l'effacement en attente, les verrous de plages et l'objet fichier
+  suivent le fichier à sa nouvelle entrée ; le cache des sections oublie l'ancienne.
+- `FatVolume::move_entry` : les entrées du nouveau nom (noms longs, alias 8.3 et drapeaux de casse, comme une
+  création) sont écrites d'abord, l'entrée 8.3 copiant l'ancienne (attributs, dates, premier cluster, taille, ce
+  qu'une écriture garde en mémoire compris), puis l'ancienne entrée est effacée sans libérer sa chaîne. La nouvelle
+  prend les premières places libres du répertoire, comme une création.
+- `io_manager::File` : son chemin et son entrée changent avec le renommage.
+
+**Pas encore** (STATUS_NOT_IMPLEMENTED : `kernel32` copie comme avant) : un répertoire (son `..`, les chemins de ce
+qui est ouvert dessous) ; un fichier qu'un autre objet fichier désigne, une autre ouverture ou l'objet d'une section
+de données dont le handle est fermé, qui nommerait encore l'ancienne entrée (`Volume` compte pour cela les objets
+fichiers de chaque fichier) ; un fichier tenu par une section d'image.
+
+**Les tests.** `kernel/io/src/rename_tests.rs` (cinq tests, vérifiés par `fsck.vfat` quand il est là) détecte chacune de
+dix mutations (les ouvertures, les verrous ou l'objet fichier laissés à l'ancienne entrée, un autre objet fichier ou une
+cible ouverte ignorés, le remplacement sans ReplaceIfExists, la cible remplacée gardée, l'entrée nouvelle sans taille ni
+dates, l'ancienne gardée, l'entrée lue ou la place de l'objet fichier donnée hors du verrou des FCB : deux renommages en
+même temps par un même objet fichier, 200 essais lancés par une barrière). Le scénario `file-rename`
+(`tests/native/rename1.c`) passe par le vrai `kernel32` (MoveFileW, MoveFileExW avec et sans MOVEFILE_REPLACE_EXISTING)
+et par NtSetInformationFile directement ; « Forcing copy » y est interdit.
 
 ### OleSetClipboard : `ole32` enregistré, le 2026-12-05
 
