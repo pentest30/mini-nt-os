@@ -27,6 +27,35 @@
     six démarrages, trois sur AMD et trois sur Intel, le thread affamé a tourné au bout de 3 998 à 3 999 ms, après
     400 frontières : l'ancienne borne échouait à chaque fois, la nouvelle passait.
 
+- **Les auto-tests de l'horloge de `smoke` sous un hôte chargé** (`claude/smoke-host-stop`, M8, HAL et Ke, au-dessus
+  de la PR 258 ;
+  [`compat/m8-timers.md`](compat/m8-timers.md#les-auto-tests-de-lhorloge-sous-un-hôte-chargé-2026-12-13)).
+  - **Avant** : sous TCG, avec 16 processus de calcul sur les 12 cœurs de l'hôte, sept `smoke` sur douze
+    échouaient ou auraient échoué à `tpr_self_test`, un à `quantum_self_test`. QEMU lève l'interruption du timer
+    depuis un autre thread que celui du processeur, et l'hôte chargé la laissait venir toutes les 30 à 110 ms. Le
+    processeur, lui, voyait le compte de l'APIC se recharger chaque milliseconde. 30 périodes sans interruption
+    passaient pour un TPR qui masque l'horloge. Une interruption qui finit dix ticks d'un coup ne fait qu'une fin
+    de quantum, et 200 ms en donnaient 2.
+  - **Ce qui change** :
+    - `hal::timer::watch_clock_interrupt` ne compte que les périodes où l'IRR tient l'interruption
+      (`clock_interrupt_pending`) ;
+    - `hal::timer::tick_interrupts` et `ke::sched::spinning_quantum_ends` : les commutations jugées sur les
+      interruptions qui ont imputé le quantum, sur une fenêtre de 20 de ces interruptions (200 ms à 2 s) ;
+    - `tpr_self_test`, `clock_self_test` et `quantum_self_test` ;
+    - des tests hôte qui rejouent l'interruption tardive et « 2 switches in 200 ms ».
+  - **Ce qui ne change pas** : l'ordonnanceur, qui impute ce que décide l'ADR-028.
+  - **Vérifié** :
+    - les tests hôte, dont les trois nouveaux (la mutation qui compte toutes les périodes, comme avant, fait
+      échouer le premier), et `cargo xtask lint` ;
+    - `smoke` sous TCG au repos : AMD 2 runs sur 2, Intel 1 sur 2 (l'autre s'est arrêté sur le STOP
+      « replied once » de Lpc, que corrige la PR 251) ;
+    - `smoke` sous 16 processus de calcul : AMD 6 sur 6, Intel 5 sur 6, puis 1 sur 1 refait seul sur le code
+      final. Aucun auto-test de l'horloge n'a échoué.
+
+    Le run Intel qui échoue dépasse les 120 s : QEMU n'a eu que 24 % d'un cœur. La durée des runs chargés suit
+    cette part (voir `compat/m8-timers.md`), et le temps limite ne change pas. `smoke` au repos sur le code
+    final : par la CI.
+
 - **Les attentes d'ATA bornées par le temps** (`claude/ata-flush-timeout`, HAL ; le second échec de `persistence` en
   CI, [`compat/m8-timers.md`](compat/m8-timers.md#le-second-échec--un-vidage-plus-long-que-la-borne-2026-12-13)).
   - **Avant.** `hal::ata` bornait chaque attente du disque à dix millions de lectures de l'état (`SPINS`), environ
@@ -65,10 +94,9 @@
     - `clock-rtc`, `smoke`, `timer-resolution` (Sleep(1) en 1,8 ms en moyenne), `timers` et `ke-starvation`
       passent sur AMD et Intel ;
     - `d3d9-fps` est sauté : l'ICD des sources épinglées n'est pas construit dans ce worktree.
-  - **À surveiller** : sous 16 processus de calcul, `smoke` échoue encore une fois sur trois, avant comme après.
-    Les causes : `tpr_self_test` sur `main`, `quantum_self_test` (« 2 switches in 200 ms ») ici, et un run au-delà
-    des 120 s. Ces auto-tests comptent du temps d'horloge pendant que l'hôte arrête le processeur. Le diagnostic
-    est à faire, à part.
+  - **À surveiller** : sous 16 processus de calcul, `smoke` échouait encore une fois sur trois, avant comme après :
+    `tpr_self_test` sur `main`, `quantum_self_test` (« 2 switches in 200 ms ») ici, et un run au-delà des 120 s.
+    Les deux auto-tests sont corrigés par `claude/smoke-host-stop` (l'entrée au-dessus).
   - **Pas encore** : VirtualBox (de 0,4 à 3,3 % d'erreur sur l'ancienne fenêtre) n'a pas été remesuré.
 - **Le son, troisième pas : le pilote HD Audio et la lecture** (`claude/hda-playback`, M8, ADR-030, au-dessus de la
   PR 252 ; [`compat/m8-son.md`](compat/m8-son.md#le-pilote-hd-audio-et-la-lecture-le-troisième-pas)).
