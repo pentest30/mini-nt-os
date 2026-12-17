@@ -1,5 +1,38 @@
 # Notes de passation
 
+- ***Ghost Recon* depuis le CD du mainteneur, jusqu'au contrôle de SafeDisc** (`claude/m8-ghost-recon-safedisc`,
+  M8, `xtask` et un banc ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-cd-du-mainteneur-safedisc-v2-le-2026-12-12)).
+  - **Avant.** Le premier critère du M8 vise la version GOG 1.4. Le mainteneur n'a que le CD de 2001, protégé par
+    SafeDisc v2 : il a choisi le 2026-12-12 de l'essayer jusqu'au contrôle de SafeDisc, sans le contourner.
+  - **Ce qui change.**
+    - `cargo xtask fetch-ghost-recon --from DIR` (`xtask/src/ghost_recon.rs`) : 35 fichiers vérifiés (taille,
+      SHA-256) et copiés dans `third_party/ghost-recon/`, sans `directx8\` ni `ubicom\` ; `requires = ghost-recon`
+      les met dans `C:\GRECON`. `data2.cab` va tel quel (le choix du mainteneur, le précédent d'OpenOffice).
+    - Le banc `tests/native/grbench.c` : l'InstallShield 6 du CD au bout (le bouton par défaut ; No aux dialogues
+      de DirectX ou d'ubi.com), `dbghelp.dll` renommé puis vérifié absent, le jeu lancé avec `-nointro` et regardé
+      240 s.
+    - Le scénario `ghost-recon`, hors CI, est un plancher au blocage : la faute RPC 0x3e6 du gestionnaire des
+      services, aucune fenêtre en 240 s, puis la fin des deux processus du jeu, que le banc termine. Le NMI à ce
+      marqueur relève les threads sous TCG ou KVM, pas sous WHPX : le plancher ne l'attend pas.
+    - Les corrections de Mino que l'installation demandait sont dans leurs PR : 247 (ses tests dans la 256), 259,
+      262 et 263.
+  - **Ce qui reste.**
+    - Le blocage est un défaut du `services.exe` de ReactOS : un service de pilote n'a pas de descripteur de
+      sécurité, et QueryServiceObjectSecurity le passe NULL à `ntdll`. Rien à faire dans Mino. L'étape suivante
+      serait NtLoadDriver pour `secdrv.sys`, que Mino n'a pas.
+    - L'invité s'arrête plusieurs secondes au démarrage d'un processus sous WHPX (la boucle du banc muette pendant
+      4,4 s au run 8), d'où l'échec du run 6 : à diagnostiquer, dans une tâche à part.
+    - Le critère du M8 attend toujours la version GOG 1.4.
+  - **Vérifié** (WHPX, l'hôte chargé par d'autres QEMU).
+    - Le run 9b (2026-12-17, sans traces, la branche avec `main` et la PR 263, sans la PR 259) : chaque marqueur
+      du plancher, dans l'ordre ; l'installation finit avec le code 0 en 8 115 s, avec 5 668 copies forcées faute
+      de renommage, puis la faute 0x3e6 et aucune fenêtre en 240 s. Le NMI n'y a rien relevé (WHPX), et le
+      scénario l'attendait : il ne l'attend plus. Ses autres marqueurs sont vérifiés un par un contre le journal du
+      run 9b ; le scénario tel qu'il est commité n'a pas encore tourné en entier (le run 10, en cours).
+    - Les runs 7 et 8 passaient la même route, le run 8 avec des traces temporaires (jamais commitées) qui ont
+      montré la faute dans `services.exe` et la course du run 6.
+
 - **Le son, quatrième pas : DirectSound** (`claude/dsound`, M8, ADR-030 ;
   [`compat/m8-son.md`](compat/m8-son.md#directsound-le-quatrième-pas)).
   - **Avant.** `waveOut` jouait, mais aucun programme n'avait essayé DirectSound : `dsound.dll` et le *wave mapper*

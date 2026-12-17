@@ -7,10 +7,151 @@ Le code correspondant disparaîtra, pas ces informations.
 
 ## Version visée
 
-- **Version GOG 1.4, sans DRM, uniquement.** La version disque utilise SafeDisc v2, hors périmètre ([01 — Vision](../01-vision.md#ce-qui-nest-pas-dans-le-périmètre)).
+- **Version GOG 1.4, sans DRM**, pour le premier critère du M8. La version disque utilise SafeDisc v2, hors périmètre
+  ([01 — Vision](../01-vision.md#ce-qui-nest-pas-dans-le-périmètre)) : le mainteneur, qui n'a que celle-ci, l'a fait
+  essayer jusqu'au contrôle de SafeDisc ([plus bas](#le-cd-du-mainteneur-safedisc-v2-le-2026-12-12)), et le critère
+  attend toujours la version GOG 1.4.
 - Lancement avec `-nointro` pour sauter les vidéos d'introduction. Sous l'ancienne architecture, elles plantaient faute de `ddraw.dll`.
   À revérifier quand `ddraw` (Wine, via ReactOS) sera disponible (ADR-006).
 - Un `dbghelp.dll` présent dans le dossier du jeu entre en conflit : le renommer en `dbghelp.old.dll`.
+
+## Le CD du mainteneur (SafeDisc v2), le 2026-12-12
+
+Le mainteneur n'a que le CD de 2001 (version européenne en anglais, octobre 2001), protégé par SafeDisc v2. Il a choisi
+le 2026-12-12 de s'en servir jusqu'au contrôle de SafeDisc (« CD up to SafeDisc »), sachant que le premier critère du
+M8, qui vise la version GOG 1.4, n'est pas atteignable ainsi.
+
+**Règles suivies.** SafeDisc n'est pas contourné : ni patch « no-CD », ni exécutable du jeu modifié, rien dans Mino qui
+imite `secdrv.sys` ou la signature du disque. Le jeu s'arrête là où SafeDisc l'arrête, et on le documente. Les fichiers
+du CD sont ceux du mainteneur : jamais dans le dépôt, jamais dans une image publiée, jamais envoyés ailleurs.
+
+### Le CD sur le disque du scénario
+
+`cargo xtask fetch-ghost-recon --from DIR` (ou `MINO_GHOST_RECON_CD=DIR`) prend les fichiers d'un répertoire où ils
+ont été copiés du CD. Il vérifie la taille et le SHA-256 de chacun (35 fichiers, `xtask/src/ghost_recon.rs`), puis
+les copie dans `third_party/ghost-recon/cd/`, ignoré par Git, avec un tampon `cd.sha256`. Rien ne se télécharge.
+Le scénario `ghost-recon` (`requires = userland, native, ghost-recon`) les met dans `C:\GRECON` d'un disque système
+qui porte tout l'arbre de ReactOS et 1 400 Mio libres. Sans eux, le scénario est sauté.
+
+L'installeur est InstallShield 6.30 : `Setup.exe`, `ikernel.ex_` (le moteur), le script `Setup.inx` et les cabinets
+`data1` et `data2`. SafeDisc v2 se voit dans `GhostRecon.exe`, que l'installeur copie depuis la racine du CD (ses
+sections `stxt371` et `stxt774`), et dans `00000001.TMP`, `drvmgt.dll` et `secdrv.sys`, qui sont de Macrovision.
+
+Deux répertoires du CD restent dehors :
+- `directx8\` : le redistribuable DirectX 8.0, de Microsoft ;
+- `ubicom\` : l'installeur du client ubi.com, dont le cabinet porte les runtimes C et C++, MFC et ATL de Microsoft.
+
+`data2.cab` (524 Mio) va tel quel. Il porte les fichiers du jeu, et donc les DLL que l'installation met dans son
+répertoire (la liste est plus bas). La session du M8 l'a choisi et le mainteneur l'a confirmé le 2026-12-12 (« Oui, tel
+quel »). Le précédent est le banc du M7 : ses disques de test portent l'installeur d'OpenOffice, qui porte et lance
+`vcredist_x86.exe` ([`applications.md`](applications.md), « Plus de 64 threads »). La règle « aucun binaire
+Microsoft » (CLAUDE.md, règle 1) vise le dépôt et l'image de Mino : ici, ce sont les fichiers du mainteneur, sur un
+disque de test construit chez lui. Les conditions :
+- le redistribuable DirectX 8 n'est jamais lancé : il n'est pas sur le disque. Le banc répond « No » à un dialogue qui
+  parle de DirectX ou d'ubi.com, et termine un `DXSETUP.EXE` ou un `DSETUP*` qui démarrerait ;
+- `dbghelp.dll` est renommé `dbghelp.old.dll` après l'installation et avant le premier lancement du jeu (voir
+  « Version visée »). Le banc vérifie qu'il n'est plus là, et ne lance pas le jeu sinon.
+
+### Le banc
+
+`tests/native/grbench.c` (`GRBENCH.EXE`) est le shell de la session d'Administrator (`session =`, deux démarrages). Il
+ne juge rien et ne contourne rien :
+- il lance `C:\GRECON\Setup.exe` comme une personne le ferait depuis le CD ;
+- il répond à chaque page de l'assistant qui attend depuis 10 s par son bouton par défaut (DM_GETDEFID : Next, Yes,
+  Finish). Un dialogue sans bouton par défaut, ou une barre de progression avec seulement Cancel, attend ;
+- il journalise les processus qui viennent et partent (le moteur d'InstallShield, ce que lance le jeu) avec leur code
+  de sortie, les fenêtres à l'écran et les textes des dialogues ;
+- après l'installation, il liste les programmes et les bibliothèques installés, met `dbghelp.dll` de côté, puis lance
+  le jeu avec `-nointro` dans son répertoire et le regarde 240 s.
+
+Le noyau journalise chaque service sans handler à son premier appel, et chaque exception qui termine un processus. Les
+marqueurs du scénario disent jusqu'où le jeu va.
+
+### La route
+
+Les runs se font sur le PC du mainteneur, avec WHPX (`--accel whpx`, un processeur) : sous TCG, l'extraction des
+cabinets prendrait plus que le délai du scénario (4 h).
+
+**L'installation** demandait quatre corrections de Mino, chacune dans sa PR avec son test :
+
+| Ce qui bloquait | La correction | PR |
+|---|---|---|
+| `services.exe` ne démarrait aucun service : il leur parle par TransactNamedPipe | FSCTL_PIPE_TRANSCEIVE (`io::npfs`) | [247](https://github.com/pentest30/mini-nt-os/pull/247), ses tests dans la [256](https://github.com/pentest30/mini-nt-os/pull/256) |
+| RpcSs, qui lance les serveurs COM d'un autre processus, ne démarrait pas sous NetworkService | Se lit les privilèges dans le jeton qu'emprunte le thread | [262](https://github.com/pentest30/mini-nt-os/pull/262) |
+| Le moteur d'InstallShield (`IKernel.exe`, un serveur COM local) démarrait, mais `oleaut32` ne marshalait pas son interface (0x80029c4a) : la bibliothèque de types du moteur importe `stdole32` | `minoinit` enregistre `actxprxy` et les bibliothèques de types d'OLE Automation (scénario `com-local-server`) | [263](https://github.com/pentest30/mini-nt-os/pull/263) |
+| Chaque fichier installé était copié puis effacé au lieu d'être renommé (« Forcing copy ») | NtSetInformationFile(FileRenameInformation) | [259](https://github.com/pentest30/mini-nt-os/pull/259) |
+
+Les runs de l'installation :
+
+| Run | Ce qui change | Résultat |
+|---|---|---|
+| 5 (2026-12-12) | les PR 247, 262 et 263 | coupé à 7 762 s par la mise en veille de l'hôte, avec 504 Mio installés et 3 157 copies forcées |
+| 6 (2026-12-13) | le renommage | arrêté à 789 s : « The InstallShield Engine (iKernel.exe) could not be launched. (0x80040154) » (voir plus bas) |
+| 7 (2026-12-13) | le même | `Setup.exe` finit avec le code 0 après 8 617 s : 955 Mio dans `C:\Program Files\Red Storm Entertainment` (5 578 fichiers), 5 686 renommages, aucun refusé, aucune copie forcée |
+| 8 (2026-12-13) | le même, avec des traces temporaires (attentes de processus, tubes, ports, exceptions ; jamais commitées) | le même résultat après 6 668 s (l'horloge de l'invité ; 3 h 14 min de temps réel pour le second démarrage) |
+| 9b (2026-12-17) | le plancher, sans traces, sur la branche avec `main` et la PR 263, mais pas la PR 259 | `Setup.exe` finit avec le code 0 après 8 115 s, avec 5 668 copies forcées faute de renommage |
+
+L'assistant passe Welcome, License Agreement (Yes), Destination, « Verify Install Path » (Yes : 955 Mo demandés,
+1 380 disponibles), Setup Status, puis la question du moteur sur le client ubi.com (« Would you like to install the
+ubi.com game service application? »), et InstallShield Wizard Complete (Finish). Aux runs 7 et 8, le banc répondait
+Yes à la question d'ubi.com, son bouton par défaut, et aucun processus n'a démarré : l'installeur du client est dans
+`ubicom\`, qui n'est pas sur le disque. Il y répond maintenant No, comme à DirectX. Aucun autre processus ne démarre
+après Setup Status. `dbghelp.dll` est renommé, puis le jeu démarre.
+
+**Le run 6 : le moteur pas encore enregistré.** `Setup.exe` lance `IKernel.exe /REGSERVER` et l'attend 10 s au plus
+(une attente bornée sur le processus) ; puis il ouvre la classe du moteur sous HKCR et le démarre. Au run 8, l'attente
+dure 8,6 s : le processus démarre et se connecte à `csrss`, puis rien ne se passe pendant 7,3 s jusqu'à sa première
+opération sur le registre, et l'enregistrement lui-même prend 250 ms. La boucle d'une seconde du banc, elle aussi, ne
+journalise rien pendant 4,4 s de ces 7,3 s : ce n'est pas le moteur seul qui attend. Au run 7, l'enregistrement avait
+pris 4,5 s. Au run 6, sur un hôte chargé, il a dû passer 10 s : `Setup.exe` a continué sans que la classe soit
+enregistrée, d'où « class not registered » (0x80040154). L'attente bornée est celle d'InstallShield ; l'arrêt de
+l'invité au démarrage d'un processus, sous WHPX, reste à diagnostiquer.
+
+### Le jeu, jusqu'au contrôle de SafeDisc
+
+Le run 8, avec ses traces, a montré où le jeu s'arrête :
+1. Le banc lance `GhostRecon.exe -nointro` dans son répertoire : c'est le chargeur de SafeDisc qui démarre. 16,7 s
+   plus tard, il lance l'assistant de SafeDisc, `~ef7194.tmp`, qui se connecte à `csrss` et devient un processus GUI.
+2. 2,7 s après, `GhostRecon.exe` ouvre `\ntsvcs`, le tube du gestionnaire des services de `services.exe`. Le
+   `drvmgt.dll` de SafeDisc importe CreateServiceA, OpenServiceA, StartServiceA, ControlService, DeleteService,
+   QueryServiceStatus, QueryServiceObjectSecurity, SetServiceObjectSecurity, InitializeSecurityDescriptor,
+   GetSecurityDescriptorDacl, SetSecurityDescriptorDacl et GetAclInformation : il installe le pilote `secdrv.sys`
+   comme service, puis lit et change le DACL de ce service.
+3. 17 ms plus tard, un thread RPC de `services.exe` meurt d'une violation d'accès : la lecture de l'adresse 0 en
+   `0x7c96414d`, `RtlGetDaclSecurityDescriptor+0x19` dans `ntdll` (`cmpb $0x1,(%ebx)` : la révision d'un descripteur
+   dont l'adresse est 0). Le runtime RPC du serveur attrape l'exception et rend une faute au client : le `rpcrt4` de
+   `GhostRecon.exe` journalise « we got fault packet with status 0x3e6 » (ERROR_NOACCESS).
+4. Le jeu et l'assistant tournent encore 240 s sans montrer de fenêtre, puis le banc les termine.
+
+Le run 9b, sans traces, refait la même route : la faute 0x3e6, aucune fenêtre en 240 s, puis le banc termine
+`GhostRecon.exe` et `~ef7194.tmp`. Ce que leurs threads attendent alors n'est pas relevé : sous WHPX, le NMI ne
+donne pas le relevé des threads du noyau (le scénario `thread-report` échoue aussi avec `--accel whpx`), et le
+scénario ne peut pas tourner sous TCG dans son temps limite.
+
+**La cause est dans le `services.exe` de ReactOS 0.4.16.** Seuls les services Win32 y ont un descripteur de
+sécurité. RCreateServiceW (`base/system/services/rpcserver.c`) n'en crée un que si `dwServiceType & SERVICE_WIN32`,
+et CreateServiceListEntry (`database.c`) ne lit ou ne crée celui d'un service du registre qu'à la même condition. Le
+`pSecurityDescriptor` d'un service de pilote reste donc NULL. RQueryServiceObjectSecurity le passe tel quel à
+RtlQuerySecurityObject, et RSetServiceObjectSecurity à RtlSetSecurityObject. XP donne un descripteur à tout service.
+Le défaut est en mode utilisateur, chez ReactOS : Mino n'y est pour rien et ne le contourne pas, puisque les binaires
+de l'espace utilisateur sont ceux de ReactOS épinglé. Il est documenté ici, comme ceux de `conutils` et de `browseui`
+([`applications.md`](applications.md)).
+
+**Sans ce défaut, l'étape suivante.** StartServiceA sur `secdrv` ferait appeler NtLoadDriver par `services.exe`.
+Mino n'a pas de handler pour ce service ([`syscalls.md`](syscalls.md)) : il ne charge pas de pilote tiers, ses
+pilotes étant écrits en Rust, sans l'interface WDM. Le jeu s'arrêterait là au plus tard, sans `secdrv.sys`, que rien
+dans Mino n'imitera (les règles plus haut).
+
+**Le plancher.** Le scénario `ghost-recon` attend cette route :
+- l'installation finie (code 0), `GhostRecon.exe` installé, `dbghelp.dll` absent ;
+- le jeu démarré, `~ef7194.tmp`, la faute RPC 0x3e6 ;
+- aucune fenêtre en 240 s (« BLOCKED »), puis la fin des deux processus, que le banc termine.
+
+Un NMI à « BLOCKED » fait relever les threads sous TCG ou KVM ; sous WHPX, il ne donne rien, et le plancher ne
+l'attend pas. Il donne aussi au run un moniteur : un run qui expire laisse `hang.txt`.
+
+Une fenêtre du jeu, sa fin, un FAIL du banc ou un écran STOP le font échouer : le plancher se déplace alors vers le
+nouveau blocage. Le scénario n'est pas dans la CI, puisque les fichiers du CD restent sur le PC du mainteneur.
 
 ## Ce que le jeu attend du système
 
