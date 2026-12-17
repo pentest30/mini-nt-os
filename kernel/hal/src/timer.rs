@@ -547,10 +547,12 @@ pub fn tick() -> u32 {
 
 /// The scheduler ticks ([`TICK_INTERVAL_MS`]) completed when the interrupt
 /// time goes from `previous` to `now` (in 100 ns, `now >= previous`): the
-/// multiples of the tick passed. Ke charges them to the quantum.
+/// multiples of the tick passed. Ke charges them to the quantum, and counts
+/// them to find starved threads: from one time to another, the scheduler's
+/// clock advances by this many ticks.
 ///
 /// # IRQL
-/// Any level.
+/// Any level (pure computation).
 pub fn ticks_completed(previous: u64, now: u64) -> u32 {
     const TICK: u64 = TICK_INTERVAL_MS * 10_000;
     u32::try_from(now / TICK - previous / TICK).unwrap_or(u32::MAX)
