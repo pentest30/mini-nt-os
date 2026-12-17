@@ -16,7 +16,9 @@
     - Scénario `pipes` : un thread qui se termine pendant une lecture asynchrone ; l'événement est signalé, l'OVERLAPPED
       dit ERROR_OPERATION_ABORTED (995), et l'écriture suivante va à la lecture suivante.
   - **Vérifié** (2026-12-17) : `kernel/ps` (2 tests de `thread_io`), `io-manager` ; noyau construit. Le scénario
-    `pipes` tourne en CI (AMD et Intel), pas sur ce PC.
+    `pipes` tourne en CI (AMD et Intel), pas sur ce PC. Une mutation en CI (le 2026-12-17, sur une branche jetable :
+    `exit_thread` sans `cancel_all`) le fait échouer sur AMD et Intel : « thread 0, event 258, result 0, error 996 »,
+    l'écriture suivante allant quand même à la lecture suivante.
   - **Pas encore** : l'attente d'IoCancelThreadIo que les pilotes finissent les demandes annulées (ceux de Mino les
     finissent dans l'appel) ; les routines d'annulation (IoSetCancelRoutine).
 
