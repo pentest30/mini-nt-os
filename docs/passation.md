@@ -122,6 +122,33 @@
   - **Pas encore** : Ke sur N processeurs (files prêtes communes, IPI de réordonnancement, affinités,
     `claude/m8-smp-ke`), le nombre de processeurs annoncé, et les mesures de Quake.
 
+- **`ke-starvation` borne ce que le balance set manager garantit** (`claude/ke-starvation-ticks`, M1, un défaut du
+  test).
+  - **Avant.** Le scénario voulait que le thread affamé tourne 4 à 6 s après `START`. Il a échoué une fois en CI,
+    sur AMD (PR 253, job 151040703422, un commit qui ne touche pas le noyau) : « ran after 3998 ms ».
+  - **Cause.** Le balance set manager compte les frontières de tick de 10 ms, comme KiScanReadyQueues compte
+    `KeTickCount` (ReactOS 0.4.16, `ke/balmgr.c` : `WaitLimit = KeTickCount - 300`, relevé si
+    `WaitLimit >= WaitTime` ; `WaitTime = KeTickCount` à la mise en file, `ke/thrdschd.c`). `ready_since` prend
+    l'horloge de l'ordonnanceur, qui avance des ticks que `hal::timer::ticks_completed` tire du temps
+    d'interruption (ADR-026, ADR-028). Un thread mis en file à la fin d'un tick est donc daté du début de ce tick,
+    et relevé dès le passage qui suit sa 400e frontière : plus de 3 990 ms de temps d'interruption, pas 4 s. Depuis
+    l'ADR-028, `START` tombe n'importe où dans son tick ; les passages, une fois par seconde, gardent la même place
+    dans le leur. Le relèvement vient avant 4 s quand le passage qui suit la 400e frontière tombe plus tôt dans son
+    tick que `START` dans le sien, soit environ une fois sur 200 (le décalage moyen de `START`, 5 ms, sur la
+    période d'une seconde).
+  - **Ce qui change.** Le scénario vérifie la garantie de la conception, celle de ReactOS : au moins
+    `STARVATION_TICKS` frontières de `START` à `RAN_AT` (`hal::timer::ticks_completed`, rendue publique), et moins
+    de 6 s ; le raisonnement est en commentaire. `STARVATION_TICKS` documente cette garantie. Test hôte
+    `a_starved_thread_is_raised_once_its_tick_boundaries_are_passed_not_after_four_seconds` (`ke::sched`) : mis en
+    file à la dernière milliseconde d'un tick, le thread est relevé 3 991 ms plus tard, après sa 400e frontière,
+    jamais avant. Le balance set manager ne change pas.
+  - **Vérifié** : tests de `ke` et `hal` (`cargo test --release`), `cargo check` du noyau avec
+    `test-ke-starvation`.
+  - **Reproduit** (2026-12-13, en CI, sur une branche jetable supprimée depuis) : la sonde attendait un passage du
+    balance set manager et prenait `START` juste après, dans le même tick (de 0,4 à 6,8 ms dans le tick). Sur les
+    six démarrages, trois sur AMD et trois sur Intel, le thread affamé a tourné au bout de 3 998 à 3 999 ms, après
+    400 frontières : l'ancienne borne échouait à chaque fois, la nouvelle passait.
+
 - **Les auto-tests de l'horloge de `smoke` sous un hôte chargé** (`claude/smoke-host-stop`, M8, HAL et Ke, au-dessus
   de la PR 258 ;
   [`compat/m8-timers.md`](compat/m8-timers.md#les-auto-tests-de-lhorloge-sous-un-hôte-chargé-2026-12-13)).

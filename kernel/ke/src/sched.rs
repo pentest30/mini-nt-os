@@ -105,7 +105,13 @@ const QUANTUM_UNITS_PER_TICK: i32 = 3;
 /// Un quantum entier, en unités.
 const QUANTUM: i32 = QUANTUM_TICKS as i32 * QUANTUM_UNITS_PER_TICK;
 
-/// Un thread prêt depuis autant de ticks est affamé : 4 s.
+/// Un thread prêt depuis autant de ticks est affamé : 4 s, à un tick près.
+/// Comme KiScanReadyQueues, qui compare `KeTickCount` au `WaitTime` noté à la
+/// mise en file, l'horloge de l'ordonnanceur compte les frontières de tick
+/// passées (`hal::timer::ticks_completed`) : un thread mis en file à la fin
+/// d'un tick est daté du début de ce tick. Il est relevé une fois
+/// `STARVATION_TICKS` frontières passées : après plus de `STARVATION_TICKS - 1`
+/// ticks de temps d'interruption, parfois moins de 4 s.
 pub const STARVATION_TICKS: u64 = 4000 / hal::timer::TICK_INTERVAL_MS;
 
 /// Threads affamés relevés au plus par examen des files prêtes.
@@ -2746,6 +2752,47 @@ mod tests {
         assert_eq!(s.dispatch(0, 2 * QUANTUM_TICKS - 1), None, "a double quantum");
         assert_eq!(s.dispatch(0, 1), Some(boot), "back at its base once it is over");
         assert_eq!(priority(low), 4);
+    }
+
+    /// The scheduler's clock counts tick boundaries, as KiScanReadyQueues
+    /// counts `KeTickCount`: a thread readied in the last millisecond of a
+    /// tick is raised by a scan right after its 400th boundary, 3 991 ms of
+    /// interrupt time later, never before. The `ke-starvation` scenario
+    /// asked for 4 s and failed once in CI at 3 998 ms; it now checks the
+    /// boundaries passed.
+    #[test]
+    fn a_starved_thread_is_raised_once_its_tick_boundaries_are_passed_not_after_four_seconds() {
+        const MS: u64 = 10_000;
+        const TICK: u64 = hal::timer::TICK_INTERVAL_MS * MS;
+        /// Clock interrupts, one per millisecond (ADR-028), until the
+        /// interrupt time `to`; the ticks they complete are charged as the
+        /// clock interrupt and the DISPATCH interrupt do (`ki_clock_interrupt`,
+        /// `schedule`).
+        fn run_to(s: &mut Scheduler, now: &mut u64, to: u64) {
+            while *now < to {
+                let next = *now + hal::timer::CLOCK_INTERVAL_MS * MS;
+                let ticks = hal::timer::ticks_completed(*now, next);
+                if ticks > 0 {
+                    s.dispatch(0, ticks);
+                }
+                *now = next;
+            }
+        }
+        let (mut s, _) = scheduler();
+        let mut now = 0;
+        run_to(&mut s, &mut now, 7 * TICK + 9 * MS);
+        let ready_at = now;
+        let low = thread(4);
+        ready(&mut s, low, false);
+        let boundary = (ready_at / TICK + STARVATION_TICKS) * TICK;
+        run_to(&mut s, &mut now, boundary - MS);
+        assert!(!s.scan_starved(STARVATION_TICKS), "a boundary short, 3 990 ms later");
+        assert_eq!(priority(low), 4);
+        run_to(&mut s, &mut now, boundary);
+        assert!(s.scan_starved(STARVATION_TICKS), "raised above the boot thread");
+        assert_eq!(priority(low), LOW_REALTIME_PRIORITY - 1);
+        assert_eq!(u64::from(hal::timer::ticks_completed(ready_at, now)), STARVATION_TICKS);
+        assert_eq!(now - ready_at, (STARVATION_TICKS - 1) * TICK + MS, "less than 4 s");
     }
 
     #[test]
