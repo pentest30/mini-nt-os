@@ -875,11 +875,11 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   et les données de LibreQuake, épinglés, que `cargo xtask fetch-game` vérifie et déballe) va dans `C:\QUAKE` du
   disque de l'ICD, avec tout l'arbre de ReactOS (le moteur charge des DLL par leur nom) ; sans lui, le scénario est
   sauté (scénario `quake-timedemo`).
-- `requires = ghost-recon` (avec `requires = userland, native`) : les fichiers du CD de *Ghost Recon* du
-  mainteneur, que `cargo xtask fetch-ghost-recon --from DIR` (ou `MINO_GHOST_RECON_CD`) a vérifiés et copiés,
-  vont dans `C:\GRECON` d'un disque système avec tout l'arbre de ReactOS et la place de l'installation ; sans eux,
-  le scénario est sauté. Ces fichiers restent sur le PC du mainteneur : ni dans le dépôt, ni dans une image publiée,
-  ni dans la CI (scénario `ghost-recon`, avec WHPX).
+- `requires = ghost-recon` (avec `requires = userland, native`) : les fichiers du CD de *Ghost Recon* du mainteneur, que
+  `cargo xtask fetch-ghost-recon --from DIR` (ou `MINO_GHOST_RECON_CD`) a vérifiés et copiés, vont dans `C:\GRECON` d'un
+  disque système à part, qui porte aussi l'arbre entier de ReactOS et laisse la place d'installer le jeu ; sans eux, le
+  scénario est sauté. Ces fichiers restent sur le PC du mainteneur : ni dans le dépôt, ni dans une image publiée, ni
+  dans la CI (scénario `ghost-recon`, avec WHPX).
 - `screen = X Y RRGGBB` : une fois les marqueurs trouvés, le moniteur de QEMU fait une capture de l'écran
   (`screen.ppm` dans le répertoire du run) où le pixel (X, Y) doit avoir cette couleur.
 - `screen-wait = SECONDES` : l'écran peut mettre ce temps à montrer les pixels de `screen` après les marqueurs
