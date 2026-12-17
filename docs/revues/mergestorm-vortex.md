@@ -61,10 +61,11 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [252](https://github.com/pentest30/mini-nt-os/pull/252) | 5 | 2 | 0 | 0 | 1 | 2 | 0 |
 | [253](https://github.com/pentest30/mini-nt-os/pull/253) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
 | [254](https://github.com/pentest30/mini-nt-os/pull/254) | 8 | 6 | 0 | 1 | 0 | 1 | 0 |
-| **Total** | **175** | **94** | **28** | **12** | **10** | **31** | **10** |
+| [260](https://github.com/pentest30/mini-nt-os/pull/260) | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| **Total** | **175** | **94** | **28** | **12** | **10** | **31** | **11** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251 à 254, 256, 261, 262 et 264 ; sur les PR 173,
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251 à 254, 256, 260 à 262 et 264 ; sur les PR 173,
 175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien
 à corriger. Sur la PR 256 (`ccd0965` et `926bf6e`, le 2026-12-13 : des tests de FSCTL_PIPE_TRANSCEIVE et le scénario
 `pipes` dans la CI), Vortex n'avait rien à corriger et Codex, qui a relu `ccd0965`, aucune remarque. Sur la PR 242
@@ -782,15 +783,6 @@ relu la PR (limite d'usage de son compte).
 
 Aucun défaut manqué vérifié.
 
-## PR 253 : les docs qu'une fusion abîme, vérifiées par le lint
-
-Commit relu par Vortex : `0f88ce1`. Évalué le 2026-12-12. Une remarque ; Codex n'a pas relu la PR (sa limite d'usage).
-
-| Où | Remarque | Verdict | Pourquoi | Suite |
-|---|---|---|---|---|
-| `xtask/src/docs.rs:66` | Une ligne du bilan d'une autre forme (le numéro de la PR sans son lien, une cellule de moins ou de trop) est sautée sans rien dire : ni sa somme ni son ordre ne sont vérifiés, et seul le total la révélerait, sauf s'il a été mis à jour aussi. | Partiellement fondé | `review_tally` passait (`continue`) toute ligne de tableau qui n'avait pas 8 cellules, ou dont la première n'était ni un lien `[N](…)` ni `**Total**` : à `0f88ce1`, le test `a_malformed_tally_row_is_caught` ne trouve aucun problème. Mais l'effet sur le total est inversé : un total mis à jour avec la ligne sautée diffère de la somme des lignes lues, ce que le lint signale ; c'est un total laissé tel quel qui la cache. | `2a92f0a` : le bilan est le tableau sous son en-tête (PR, Remarques…), jusqu'à la première ligne qui n'en est pas ; toute ligne qui n'y est ni une PR ni le total est signalée, et les tableaux hors du bilan sont ignorés (`rows_outside_the_tally_are_ignored`). Les deux tests échouent sans le correctif. |
-
-Aucun défaut manqué vérifié. La relecture du diff a regardé les autres lignes que les contrôles sautent : une ligne d'index ou un titre d'ADR mal écrits ne sont pas comptés, mais le contrôle croisé les signale (le numéro qui a sa section sans sa ligne d'index, ou l'inverse), sauf si les deux le sont pour la même ADR.
 ## PR 252 : le filtre de rendu du son et ses interfaces
 
 Commits relus par Vortex : `02d2a66` (la PR entière, 45 fichiers sur 46), puis `4b9897c` (les entrées de la CI), qui
@@ -808,6 +800,16 @@ compte).
 | `tests/native/minoinit.c:326` | L'attente de PlugPlay boucle sans borne tant que le service démarre : un `umpnpmgr` figé finirait l'installation au délai du scénario, sans ligne `[minoinit] stopped:`. | Fondé | La boucle suit EnableUserModePnpManager de `syssetup`, sans borne aussi (`dll/win32/syssetup/install.c`), mais `minoinit` est le programme d'installation de Mino : rien ne dépend de son attente, et l'attente de la SAM qui suit est bornée (`SAM_WAIT_MS`). Un service qui reste à démarrer n'aurait laissé que le relevé du run expiré. | `PNP_WAIT_MS` (60 s) : passé ce temps, la ligne dit le temps, le point de contrôle et l'indication d'attente, puis `stop`. Pas de test : aucun scénario ne fige PlugPlay au démarrage. |
 
 Aucun défaut manqué vérifié.
+
+## PR 253 : les docs qu'une fusion abîme, vérifiées par le lint
+
+Commit relu par Vortex : `0f88ce1`. Évalué le 2026-12-12. Une remarque ; Codex n'a pas relu la PR (sa limite d'usage).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `xtask/src/docs.rs:66` | Une ligne du bilan d'une autre forme (le numéro de la PR sans son lien, une cellule de moins ou de trop) est sautée sans rien dire : ni sa somme ni son ordre ne sont vérifiés, et seul le total la révélerait, sauf s'il a été mis à jour aussi. | Partiellement fondé | `review_tally` passait (`continue`) toute ligne de tableau qui n'avait pas 8 cellules, ou dont la première n'était ni un lien `[N](…)` ni `**Total**` : à `0f88ce1`, le test `a_malformed_tally_row_is_caught` ne trouve aucun problème. Mais l'effet sur le total est inversé : un total mis à jour avec la ligne sautée diffère de la somme des lignes lues, ce que le lint signale ; c'est un total laissé tel quel qui la cache. | `2a92f0a` : le bilan est le tableau sous son en-tête (PR, Remarques…), jusqu'à la première ligne qui n'en est pas ; toute ligne qui n'y est ni une PR ni le total est signalée, et les tableaux hors du bilan sont ignorés (`rows_outside_the_tally_are_ignored`). Les deux tests échouent sans le correctif. |
+
+Aucun défaut manqué vérifié. La relecture du diff a regardé les autres lignes que les contrôles sautent : une ligne d'index ou un titre d'ADR mal écrits ne sont pas comptés, mais le contrôle croisé les signale (le numéro qui a sa section sans sa ligne d'index, ou l'inverse), sauf si les deux le sont pour la même ADR.
 
 ## PR 254 : la lecture (le pin du flux et le pilote HD Audio)
 
@@ -829,3 +831,22 @@ et la remarque de `minoinit.c` y est celle de la 252.
 | `drivers/audio/hda/src/lib.rs:124` (Codex, P2) | La plage de 44 100 à 48 000 Hz laisse créer un pin à 46 000 Hz, que le flux refuse au passage en RUN (`STATUS_NO_MATCH`). | Fondé | `Filter::connect` accepte toute fréquence d'une plage, et `codec::stream_format` ne connaît que 44 100 et 48 000 Hz : un waveOutOpen à une fréquence entre les deux créait le pin, puis échouait plus loin, au lieu d'échouer à l'ouverture, où le mappeur peut convertir. | `9f48398` : une plage par fréquence, 44,1 kHz d'abord (`mmixer` ne lit que la première, MMixerFindAudioDataRange : les capacités ne changent pas) ; test `its_ranges_take_only_what_the_stream_plays`. |
 
 Aucun défaut manqué vérifié.
+
+## PR 260 : DirectSound, un tampon secondaire rempli à chaque notification
+
+Commit relu par Vortex : `78c62ec` (la PR entière, 13 fichiers), rien à corriger. Codex ne l'a pas relue (limite
+d'usage de son compte). Évalué le 2026-12-13.
+
+Aucune remarque.
+
+Défaut manqué, trouvé à la relecture du diff :
+- `tests/boot/dsound/scenario.txt:19` et `docs/compat/m8-son.md:351` disaient qu'une moitié remplie trop tard
+  « rejouerait, et allongerait son ton de 25 % ». C'est faux pour deux des cinq remplissages :
+  - le 660 Hz rejoué s'allonge de 50 % ;
+  - la moitié qui tenait le silence (`parts[4]`, remplacé par `parts[6]` dans la même moitié, `dsound1.c:31` et
+    `:159`), remplie en retard, joue d'abord du silence : le ton de 660 Hz est coupé et raccourci.
+
+  `sound-gap = 500` joint alors ses deux parties, et seule la durée montre le retard, au-delà de 50 ms. Sans
+  `sound-gap`, un silence de plus de 30 ms (`GAP_WINDOWS`) aurait déjà coupé le ton en deux : `sound-gap` laisse
+  passer un retard de 30 à 50 ms à cet endroit, l'écart que la tolérance de durée laisse déjà partout ailleurs.
+  Corrigé dans `f073e537` : les deux textes disent ce qu'une moitié en retard rejoue et l'exception.

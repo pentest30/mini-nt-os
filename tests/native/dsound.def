@@ -1,0 +1,7 @@
+; The exports of dsound.dll (ReactOS 0.4.16, i386: Wine's DirectSound) that
+; the Win32 test programs call, for their import library (`cargo xtask`
+; builds it with dlltool --kill-at). A program that imports it brings dsound
+; to the boot disk through the import closure.
+LIBRARY dsound.dll
+EXPORTS
+DirectSoundCreate@12

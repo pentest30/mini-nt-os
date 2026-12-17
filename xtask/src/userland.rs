@@ -114,6 +114,11 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         // winmm's driver (Drivers32 `wave`, from the Mino layer), loaded by
         // name: its mmixer talks to the kernel's KS filters (ADR-030).
         "wdmaud.drv",
+        // winmm's wave mapper (Drivers32 `wavemapper`, in the pinned hives),
+        // loaded by name: dsound opens waveOut through it (WAVE_MAPPED), and
+        // it converts by ACM a format that a pin refuses. Without it, winmm
+        // opens the output itself, for a format the pin takes.
+        "msacm32.drv",
         // Loaded by name, out of the import closure: lsasrv's authentication
         // package (Lsa\Authentication Packages), winlogon's GINA.
         "msv1_0.dll",
@@ -137,6 +142,10 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         // header, the tab control...
         "uxtheme.dll",
         "winmm.dll",
+        // Loaded by name by the DirectSound test (`tests/native/dsound1.c`)
+        // once PlugPlay answers: winmm, which dsound imports, loads
+        // wdmaud.drv as it loads (`tests/native/plugplay.h`).
+        "dsound.dll",
         // Loaded by name by kernel32 to check a DNS host name
         // (SetComputerNameExW: BaseVerifyDnsName, DnsValidateName_W).
         "dnsapi.dll",
