@@ -93,34 +93,6 @@ static inline int app_file_view(const PROCESS_INFORMATION *process, HWND dialog)
     }
     app_check(FALSE,"the file view lists nothing");return 0;
 }
-/* The state of the service `name` (SERVICE_STATUS.dwCurrentState, 4 once it
-   runs) after waiting `limit` ms at most for it to run; 0 if services.exe
-   cannot tell. A program of the session starts while services.exe still
-   starts the automatic services, by group: PlugPlay ("PlugPlay") comes after
-   RpcSs ("COM Infrastructure"), which can take seconds. */
-static inline DWORD app_wait_service(const WCHAR *name, DWORD limit)
-{
-    typedef HANDLE(WINAPI *OpenManagerFn)(const WCHAR *, const WCHAR *, DWORD);
-    typedef HANDLE(WINAPI *OpenServiceFn)(HANDLE, const WCHAR *, DWORD);
-    typedef BOOL(WINAPI *QueryStatusFn)(HANDLE, DWORD *);
-    typedef BOOL(WINAPI *CloseFn)(HANDLE);
-    HMODULE advapi32 = LoadLibraryW(L"advapi32.dll");
-    OpenManagerFn open_manager = (OpenManagerFn)(void *)GetProcAddress(advapi32, "OpenSCManagerW");
-    OpenServiceFn open_service = (OpenServiceFn)(void *)GetProcAddress(advapi32, "OpenServiceW");
-    QueryStatusFn query = (QueryStatusFn)(void *)GetProcAddress(advapi32, "QueryServiceStatus");
-    CloseFn close = (CloseFn)(void *)GetProcAddress(advapi32, "CloseServiceHandle");
-    DWORD status[7] = {0}; /* SERVICE_STATUS, whose second field is the state */
-    if (!open_manager || !open_service || !query || !close) return 0;
-    HANDLE manager = open_manager(0, 0, 0x1 /* SC_MANAGER_CONNECT */);
-    if (!manager) return 0;
-    HANDLE service = open_service(manager, name, 0x4 /* SERVICE_QUERY_STATUS */);
-    if (service) {
-        for (DWORD waited = 0; query(service, status) && status[1] != 4 && waited < limit; waited += 100) Sleep(100);
-        close(service);
-    }
-    close(manager);
-    return status[1];
-}
 static inline void app_closed(PROCESS_INFORMATION *process)
 {
     app_check(WaitForSingleObject(process->hProcess,5000)==WAIT_OBJECT_0,"close timed out");

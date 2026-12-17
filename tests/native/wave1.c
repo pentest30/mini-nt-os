@@ -111,10 +111,6 @@ void WINAPI GuiStartup(void)
     int i;
 
     if (!event || !sound) fail("memory", GetLastError());
-    /* wdmaud.drv finds the filter by setupapi, which asks PlugPlay: the
-       session may come before services.exe has started it. */
-    DWORD state = app_wait_service(L"PlugPlay", 60000);
-    if (state != 4) fail("PlugPlay not running: its state", state);
     if (waveOutGetNumDevs() != 1) fail("waveOutGetNumDevs", waveOutGetNumDevs());
     at = tone((short *)sound, 440, FIRST_MS);
     at += RATE * GAP_MS / 1000 * 2; /* zeros */

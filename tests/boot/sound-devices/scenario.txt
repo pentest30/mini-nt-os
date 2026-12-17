@@ -10,9 +10,7 @@
 # KSCATEGORY_RENDER, #Wave, Control\Linked) go to the registry, volatile,
 # with the link \GLOBAL??\<instance>#{class} to the device.
 #
-# The session's shell is SOUND1.EXE (tests/native/sound1.c). It first waits
-# for PlugPlay to run: services.exe starts it after RpcSs, and the session
-# can come before (docs/compat/m5-csrss.md). setupapi finds
+# The session's shell is SOUND1.EXE (tests/native/sound1.c). setupapi finds
 # the interface by SetupDiGetClassDevs (the device by RPC to PlugPlay); the
 # probe opens the filter by its path and asks it its pin types and the size
 # of its node list (IOCTL_KS_PROPERTY, overlapped: a size is a warning,

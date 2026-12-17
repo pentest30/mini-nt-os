@@ -163,13 +163,6 @@ static void devices(void)
 
 DWORD WINAPI GuiStartup(void)
 {
-    /* setupapi asks PlugPlay for the device, and winmm's wdmaud.drv asks it
-       too: the session may come before services.exe has started it. */
-    DWORD state = app_wait_service(L"PlugPlay", 60000);
-    if (state != 4) {
-        SetLastError(state);
-        fail("PlugPlay not running: its state");
-    }
     interfaces();
     devices();
     DbgPrint(TAG "done\n");
