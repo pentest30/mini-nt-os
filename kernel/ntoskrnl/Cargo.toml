@@ -24,6 +24,10 @@ test-ke-events = []
 # Four kernel threads compute in floating point in parallel and must get the
 # host's results (M1 exit criterion, scenario tests/boot/fpu).
 test-fpu = []
+# The performance counter, which the interrupt time follows (ADR-026), keeps
+# time with the real-time clock between two starts of a second 5 s apart, to
+# 0.1 % (M8, the calibration under a loaded host; scenario tests/boot/clock-rtc).
+test-clock-rtc = []
 # Fails an assertion two calls deep after the boot self-tests: the boot must
 # end on the STOP screen of KeBugCheckEx, with the panic message and a
 # symbolized call stack (M1, scenario tests/boot/bugcheck).
@@ -100,5 +104,6 @@ vboxmouse        = { path = "../../drivers/input/vboxmouse" }
 regf             = { path = "../../libs/regf", features = ["builder"] }
 ps               = { path = "../ps" }
 io-manager       = { path = "../io" }
+hda              = { path = "../../drivers/audio/hda" }
 x86_64           = { workspace = true }
 log              = { workspace = true }

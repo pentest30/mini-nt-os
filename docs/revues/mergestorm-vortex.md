@@ -58,27 +58,33 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [245](https://github.com/pentest30/mini-nt-os/pull/245) | 3 | 1 | 2 | 0 | 0 | 0 | 2 |
 | [249](https://github.com/pentest30/mini-nt-os/pull/249) | 8 | 1 | 3 | 2 | 2 | 0 | 0 |
 | [251](https://github.com/pentest30/mini-nt-os/pull/251) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
+| [252](https://github.com/pentest30/mini-nt-os/pull/252) | 5 | 2 | 0 | 0 | 1 | 2 | 0 |
+| [253](https://github.com/pentest30/mini-nt-os/pull/253) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| [254](https://github.com/pentest30/mini-nt-os/pull/254) | 8 | 6 | 0 | 1 | 0 | 1 | 0 |
 | [259](https://github.com/pentest30/mini-nt-os/pull/259) | 5 | 1 | 0 | 0 | 2 | 2 | 0 |
-| **Total** | **166** | **87** | **27** | **11** | **11** | **30** | **10** |
+| **Total** | **180** | **95** | **28** | **12** | **12** | **33** | **10** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251 et 259 ; sur les PR 173, 175, 178, 212, 215 et
-220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR
-242 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR
-220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR
-242, cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console prennent des
-verrous qui masquent les interruptions) et les lectures hors du disque (la vue d'une partition borne ses LBA avant
-`AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein). Les remarques de Vortex sur la PR 160 à `f623515` et
-`dd65dcd` ne sont pas encore dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions de `main` y avaient
-laissé trois tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en avaient laissé deux ; puis
-le 2026-12-13 : celles des PR 249 et 251 en avaient laissé deux.
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251, 252, 253, 254, 256 et 259 ; sur les PR 173,
+175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien
+à corriger. Sur la PR 256 (`ccd0965` et `926bf6e`, le 2026-12-13 : des tests de FSCTL_PIPE_TRANSCEIVE et le scénario
+`pipes` dans la CI), Vortex n'avait rien à corriger et Codex, qui a relu `ccd0965`, aucune remarque. Sur la PR 242
+(`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220
+(`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242,
+cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console prennent des verrous qui
+masquent les interruptions) et les lectures hors du disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et
+aucun appelant ne lit au-delà de la fin à dessein). Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne
+sont pas encore dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois
+tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en avaient laissé deux ; puis le
+2026-12-13 : celles des PR 249 et 251 en avaient laissé deux ; puis le 2026-12-17 : celles des PR 252, 253, 254 et 256
+en avaient laissé trois.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (87 sur 166). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (95 sur 180). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 30 sur 166. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 33 sur 180. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -105,7 +111,9 @@ Ce qui ressort :
    - la suite donnée (le commit qui corrige, ou rien et pourquoi).
 3. Lister ensuite les défauts manqués, avec qui les a trouvés. Un défaut signalé par une autre revue et pas encore
    vérifié va dans « Manqués possibles », hors du bilan.
-4. Mettre à jour le bilan : la ligne de la PR, le total, et ce qui reste à évaluer.
+4. Mettre à jour le bilan : la ligne de la PR, le total, et ce qui reste à évaluer. `cargo xtask lint`
+   (`xtask/src/docs.rs`) vérifie le bilan : une ligne par PR, dans l'ordre, dont les remarques sont la somme des
+   cinq verdicts, et une seule ligne **Total**, la somme de chaque colonne.
 
 ## PR 122 : le défilement, le caret et les menus
 
@@ -752,6 +760,7 @@ Passe suivante : `c033a2f` (cette évaluation). Évaluée le 2026-12-13. Une rem
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | idem (`docs/passation.md:18`, hors des lignes changées, sur `c033a2f`) | La même, reprise : « jamais un PASS à tort ». | Faux | À `c033a2f`, la phrase n'est plus dans la passation : `9736190` l'a remplacée. Les « PASS à tort » qui restent, dans cette section, parlent d'échecs suivis et d'une fenêtre toute illisible. | Rien. |
+
 ## PR 251 : la course de NtReplyPort (`Waiting::Done`)
 
 Commits relus par Vortex : `dc96578` (la PR entière), puis `d1ca21f`, dont la passe redonne la même remarque comme
@@ -761,6 +770,54 @@ relu la PR (limite d'usage de son compte).
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `kernel/lpc/src/conversation.rs:333` | Si l'attente du client finit autrement (alerte, délai) pendant que le serveur projette la vue hors du verrou, `connect` laisse `Waiting::Done` ; le second verrou d'`answer_connection` ne pose alors pas `Accepted`, mais le serveur relie quand même son port au port client abandonné et rend `Ok` : il devrait revérifier l'état et rendre STATUS_REPLY_MESSAGE_MISMATCH, en défaisant la projection. | Inatteignable | Vrai de la fonction prise seule, mais l'attente ne finit que par son événement : `Waiter::wait` n'est ni alertable ni bornée (`ke_wait_for_single_object(…, false, None)`), un APC noyau la relance (`ke::dispatcher`, `STATUS_KERNEL_APC`), et la fin d'un thread passe par `exit_thread`, qui ne revient pas dans `connect`. L'événement d'un client qui attend sa connexion n'est mis que par le refus d'`answer_connection` (le même appel, qui rend aussitôt) ou par `complete`, qui demande l'entrée de `PENDING_COMPLETIONS` posée après le second verrou ; `answer_request` laisse un état `Connection` sans le réveiller. Le second verrou trouve donc toujours `Connection`. ReactOS épinglé ne revérifie pas non plus : NtAcceptConnectPort pose `LpcReplyMessage` sous `LpcpLock` sans relire l'état du client (`ntoskrnl/lpc/complete.c`). | Un commentaire dit cet invariant au second verrou ; réponse dans le fil. |
+
+Aucun défaut manqué vérifié.
+
+## PR 253 : les docs qu'une fusion abîme, vérifiées par le lint
+
+Commit relu par Vortex : `0f88ce1`. Évalué le 2026-12-12. Une remarque ; Codex n'a pas relu la PR (sa limite d'usage).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `xtask/src/docs.rs:66` | Une ligne du bilan d'une autre forme (le numéro de la PR sans son lien, une cellule de moins ou de trop) est sautée sans rien dire : ni sa somme ni son ordre ne sont vérifiés, et seul le total la révélerait, sauf s'il a été mis à jour aussi. | Partiellement fondé | `review_tally` passait (`continue`) toute ligne de tableau qui n'avait pas 8 cellules, ou dont la première n'était ni un lien `[N](…)` ni `**Total**` : à `0f88ce1`, le test `a_malformed_tally_row_is_caught` ne trouve aucun problème. Mais l'effet sur le total est inversé : un total mis à jour avec la ligne sautée diffère de la somme des lignes lues, ce que le lint signale ; c'est un total laissé tel quel qui la cache. | `2a92f0a` : le bilan est le tableau sous son en-tête (PR, Remarques…), jusqu'à la première ligne qui n'en est pas ; toute ligne qui n'y est ni une PR ni le total est signalée, et les tableaux hors du bilan sont ignorés (`rows_outside_the_tally_are_ignored`). Les deux tests échouent sans le correctif. |
+
+Aucun défaut manqué vérifié. La relecture du diff a regardé les autres lignes que les contrôles sautent : une ligne d'index ou un titre d'ADR mal écrits ne sont pas comptés, mais le contrôle croisé les signale (le numéro qui a sa section sans sa ligne d'index, ou l'inverse), sauf si les deux le sont pour la même ADR.
+## PR 252 : le filtre de rendu du son et ses interfaces
+
+Commits relus par Vortex : `02d2a66` (la PR entière, 45 fichiers sur 46), puis `4b9897c` (les entrées de la CI), qui
+redonne les cinq mêmes remarques. Évalué le 2026-12-13. La PR a été ouverte sur `main` avant la fusion de la PR 247
+(le premier pas du son) : la première passe a relu ses commits avec ceux de la 247, et trois remarques portent sur du
+code de la 247, déjà dans `main`. Leurs suites viennent par cette PR. Codex ne l'a pas relue (limite d'usage de son
+compte).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m5-csrss.md:800` | La liste des FSCTL qui manquent dit FSCTL_PIPE_TRANSCEIVE manquant (« manque, comme ») et fait au M8. | Fondé | La phrase met TRANSCEIVE parmi les FSCTL qui rendent `STATUS_NOT_IMPLEMENTED`, puis le dit fait : `io::npfs::PipeFile::transceive` le sert depuis la PR 247. | La liste ne le compte plus ; une phrase dit qu'il manquait et qu'il est fait au M8. |
+| `kernel/io/src/npfs/mod.rs:723` | `transceive` écrit avec `FILE_PIPE_MESSAGE_MODE` au lieu du mode de lecture de l'autre extrémité, comme `write` : un lecteur en attente en mode octets, au tampon plus petit que le message, finirait en `STATUS_BUFFER_OVERFLOW` au lieu de `STATUS_SUCCESS`. | Sans suite | NpTransceive de ReactOS passe `FILE_PIPE_MESSAGE_MODE` à NpWriteDataQueue (`drivers/filesystems/npfs/fsctrl.c:549`), quand NpCommonWrite passe le mode de l'autre extrémité (`write.c:96` et `:101`). Mino suit les deux. | Rien ; réponse dans le fil. |
+| `kernel/ks/src/tests.rs:175` | Le test et `Volume::description` mettent le pas de KSPROPERTY_STEPPING_LONG avant les bornes ; dans KS, les bornes viendraient d'abord, et `mmixer` lirait le pas comme minimum. | Faux | `ks.h` de ReactOS : `SteppingDelta`, `Reserved`, puis `Bounds` (`sdk/include/psdk/ks.h:1641`) ; `mmixer` lit `Range->Bounds.SignedMinimum` et `SignedMaximum` après `Members + 1` (`sdk/lib/drivers/sound/mmixer/controls.c:190` à `:197`). Le test lit le minimum en 64, après la description (40 octets), l'en-tête des membres (16), le pas et le mot réservé. | Rien ; réponse dans le fil. |
+| `kernel/ntoskrnl/src/sys/device.rs:113` | Les événements de l'appelant et du fichier sont remis à zéro avant le pilote et les copies : une erreur les laisse à zéro, et qui les attend bloque, contre le commentaire du module (« une erreur n'écrit rien »). | Sans suite | IopDeviceFsIoControl remet l'événement de l'appelant et celui du fichier à zéro avant l'IRP (`ntoskrnl/io/iomgr/iofunc.c:136`, `:275`), et IopCompleteRequest ne les signale pas pour une erreur d'une requête qui n'a pas rendu `STATUS_PENDING` (`irp.c:331`) : l'appelant ne les attend pas, il a l'erreur. Le commentaire du module ne disait pas la remise à zéro. | Le commentaire du module dit la remise à zéro, et qu'une erreur laisse les deux événements à zéro. |
+| `tests/native/minoinit.c:326` | L'attente de PlugPlay boucle sans borne tant que le service démarre : un `umpnpmgr` figé finirait l'installation au délai du scénario, sans ligne `[minoinit] stopped:`. | Fondé | La boucle suit EnableUserModePnpManager de `syssetup`, sans borne aussi (`dll/win32/syssetup/install.c`), mais `minoinit` est le programme d'installation de Mino : rien ne dépend de son attente, et l'attente de la SAM qui suit est bornée (`SAM_WAIT_MS`). Un service qui reste à démarrer n'aurait laissé que le relevé du run expiré. | `PNP_WAIT_MS` (60 s) : passé ce temps, la ligne dit le temps, le point de contrôle et l'indication d'attente, puis `stop`. Pas de test : aucun scénario ne fige PlugPlay au démarrage. |
+
+Aucun défaut manqué vérifié.
+
+## PR 254 : la lecture (le pin du flux et le pilote HD Audio)
+
+Commits relus par Vortex : `cdc1da9` (la PR entière, 57 fichiers sur 58), puis `0ba1d76` (l'entrée de la CI) et
+`6113a75` (la fusion de la PR 252), qui redonnent les cinq mêmes remarques « hors des lignes changées ». La passe de
+`6113a75` redonne celle de `minoinit.c`, que la fusion venait de corriger. Codex a relu `cdc1da9` (trois remarques,
+P2). Évalué le 2026-12-13. La PR est empilée sur la PR 252 : la première passe a relu ses commits avec ceux de la 252,
+et la remarque de `minoinit.c` y est celle de la 252.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/compat/m8-son.md:13` | Le chemin de waveOutOpen donne KSDATAFORMAT_WAVEFORMATEX de 82 octets ; `KSDATAFORMAT_WAVEFORMATEX_SIZE` vaut 88, et `PinConnect::audio` en construit 88. | Fondé | 82 est la somme de KSDATAFORMAT (64) et de WAVEFORMATEX (18) ; la structure est alignée sur 8 (l'union de KSDATAFORMAT avec un LONGLONG, `ks.h`), et `mmixer` alloue `sizeof(KSDATAFORMAT_WAVEFORMATEX)` (`sdk/lib/drivers/sound/mmixer/wave.c:258`). | `1a384ec` : « 88 : 64 et 18, arrondis à 8 ». |
+| `drivers/audio/hda/src/controller.rs:270` | Une commande expirée (`NoResponse`) laisse la lecture du RIRB où elle était : sa réponse tardive passe pour celle de la commande suivante. | Fondé | `bring_up` passe au codec suivant après une erreur, et chaque démarrage du flux reprend le contrôleur : une réponse arrivée après l'attente (un million de lectures de registre) aurait répondu à la commande d'après. QEMU répond tout de suite, d'où aucun symptôme. | `8b90b1d` : une commande part de la position d'écriture du RIRB, ce qui la précède est sauté ; test `a_late_response_is_not_the_next_commands` (le codec du test retient ses réponses ; vérifié par mutation). |
+| `kernel/ks/src/lib.rs:20` | L'en-tête du crate dit les pins, les flux et les états de connexion « pas encore » faits ; la PR les fait. | Fondé | `Filter::connect` et `release` sont dans `ks::filter`, le flux et ses états dans `hda::stream`. | `9e44d1f` : l'en-tête dit où ils sont, et ce qui manque (événements, allocateurs, horloges). |
+| `kernel/ntoskrnl/src/sys/io_call.rs:196` | Une demande dont le thread se termine (`abandoned`) finit sans `deliver` : ni l'événement de l'appelant ni celui du fichier, remis à zéro au début de l'E/S, ne sont signalés, et qui attend le fichier bloque. | Fondé | `Request::finish` sautait `deliver` pour un demandeur abandonné, et `signal` n'est appelé que là. Le défaut était déjà dans `main` (`sys::pipe`), que la PR déplace dans `sys::io_call`. IopCompleteRequest signale encore les événements d'un IRP qu'IoCancelThreadIo annule. Le même défaut, par un autre chemin : une lecture de tube abandonnée était retirée de la file sans finir (`Deferred::drop_later`). | `f2cb76c` : `finish` livre toujours ; la livraison d'un demandeur abandonné signale les deux événements sans écrire dans son processus ni mettre son APC en file ; la lecture retirée finit avec `STATUS_CANCELLED`. Test `a_read_of_an_abandoned_thread_takes_no_data` (la lecture finit annulée, sans données, et sa fin est livrée). Pas encore : annuler les E/S d'un thread qui se termine (IoCancelThreadIo). |
+| `tests/native/minoinit.c:326` | L'attente de PlugPlay boucle sans borne. | Fondé | Redite de la PR 252. | `5576fa8` (PR 252), fusionné par `6113a75`. |
+| `kernel/io/src/npfs/mod.rs:716` (Codex, P2) | `transceive` écrit avec `FILE_PIPE_MESSAGE_MODE` au lieu du mode de lecture de l'autre extrémité. | Sans suite | Redite de la remarque de Vortex sur la PR 252 : NpTransceive de ReactOS passe `FILE_PIPE_MESSAGE_MODE` (`drivers/filesystems/npfs/fsctrl.c:549`). | Rien ; réponse dans le fil. |
+| `drivers/audio/hda/src/stream.rs:417` (Codex, P2) | NtCancelIoFile d'un thread vide la file entière du pin et remet ses positions à zéro : deux threads qui écrivent par le même handle, l'un annule les écritures de l'autre. | Inatteignable | NtCancelIoFile n'annule que les IRP du thread qui l'appelle, mais `mmebuddy` écrit d'un seul thread, et ni lui, ni `wdmaud.drv`, ni `winmm` n'appellent CancelIo (`git grep` dans 0.4.16). Le commentaire de la fonction le disait. | Corrigé quand même (`5ba0d4e`) : seules les écritures du thread finissent annulées ; les autres restent à la suite des données jouées, ce qui était copié sans être joué revenant en file. Test `a_cancel_takes_only_the_threads_writes`. |
+| `drivers/audio/hda/src/lib.rs:124` (Codex, P2) | La plage de 44 100 à 48 000 Hz laisse créer un pin à 46 000 Hz, que le flux refuse au passage en RUN (`STATUS_NO_MATCH`). | Fondé | `Filter::connect` accepte toute fréquence d'une plage, et `codec::stream_format` ne connaît que 44 100 et 48 000 Hz : un waveOutOpen à une fréquence entre les deux créait le pin, puis échouait plus loin, au lieu d'échouer à l'ouverture, où le mappeur peut convertir. | `9f48398` : une plage par fréquence, 44,1 kHz d'abord (`mmixer` ne lit que la première, MMixerFindAudioDataRange : les capacités ne changent pas) ; test `its_ranges_take_only_what_the_stream_plays`. |
 
 Aucun défaut manqué vérifié.
 

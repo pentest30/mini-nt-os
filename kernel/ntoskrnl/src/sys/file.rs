@@ -75,7 +75,7 @@ use io_manager::{File, FILE_TYPE};
 use ke::usermem::UserPtr;
 use ob::{AccessMask, Handle, HandleAttributes, Object};
 
-use super::object::{capture_attributes, capture_unicode_string, give_handle};
+use super::object::{capture_attributes, capture_raw_attributes, capture_unicode_string, give_handle};
 
 /// Les classes demandées sans être implémentées.
 static FILE_CLASSES: super::ClassReport = super::ClassReport::new("NtQueryInformationFile");
@@ -130,15 +130,27 @@ fn create_file(out: u32, attributes: u32, iosb: u32, open: Open) -> Result<(), N
     let out = UserPtr::<u32>::new(out);
     out.write(&0)?;
     ke::usermem::probe_for_write(u64::from(iosb), size_of::<IoStatusBlock32>(), 4)?;
-    let captured = capture_attributes(attributes)?;
+    let captured = capture_raw_attributes(attributes)?;
     let attributes = captured.attributes;
-    let name = captured.name.unwrap_or_default();
+    // A name relative to a driver's file goes to it as it is (a KS pin
+    // under its filter: binary after its first `\`).
+    if let Some(parent) = captured.root.as_ref().and_then(ob::downcast::<io_manager::DeviceFile>) {
+        let units = captured.name.unwrap_or_default();
+        return super::device::open_relative(&parent, &units, &out, iosb, open.desired, open.options, attributes);
+    }
+    let name = match captured.name {
+        None => alloc::string::String::new(),
+        Some(units) => alloc::string::String::from_utf16(&units).map_err(|_| STATUS_OBJECT_NAME_INVALID)?,
+    };
     let root = captured.root.as_ref();
     let namespace = ob::namespace();
     let (file, information, granted) = match namespace.open(&name, root, Some(&FILE_TYPE), attributes) {
         Ok(object) => {
             if let Some(pipe) = ob::downcast::<io_manager::PipeFile>(&object) {
                 return super::pipe::open(pipe, &out, iosb, open.desired, open.options, attributes);
+            }
+            if let Some(device_file) = ob::downcast::<io_manager::DeviceFile>(&object) {
+                return super::device::open(device_file, &out, iosb, open.desired, open.options, attributes);
             }
             let file = ob::downcast::<File>(&object).ok_or(STATUS_OBJECT_TYPE_MISMATCH)?;
             // A trailing `\` names a directory only (vfatfs's VfatCreateFile).
@@ -576,6 +588,10 @@ pub(super) fn nt_flush_buffers_file(arguments: &[u32]) -> NtStatus {
 /// `FILE_READ_ATTRIBUTES`, la préparation `FILE_WRITE_ATTRIBUTES`, en plus
 /// du jeton.
 pub(super) fn nt_device_io_control_file(arguments: &[u32]) -> NtStatus {
+    // A driver's file (the sound card's KS filter, ADR-030): `sys::device`.
+    if let Some(status) = super::device::device_io_control(arguments) {
+        return status;
+    }
     status(device_io_control_file(arguments))
 }
 

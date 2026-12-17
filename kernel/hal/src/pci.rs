@@ -1,8 +1,9 @@
 //! L'espace de configuration PCI, par le mécanisme n° 1 : l'adresse d'un
 //! registre de 32 bits au port 0xCF8, sa valeur au port 0xCFC. Assez pour
-//! trouver une fonction par son fabricant et son modèle, et lire ses barres
-//! d'adresse (BAR), d'entrées-sorties ou de mémoire. Pas encore : l'écriture
-//! (et donc la taille d'une barre), PCIe (ECAM), les interruptions.
+//! trouver une fonction par son fabricant et son modèle, lire ses barres
+//! d'adresse (BAR), d'entrées-sorties ou de mémoire, et lui permettre
+//! l'accès à la mémoire (son registre de commande). Pas encore : la taille
+//! d'une barre, PCIe (ECAM), les interruptions.
 //!
 //! # IRQL
 //! Les deux ports forment une paire : un seul appelant à la fois. Le noyau
@@ -24,6 +25,12 @@ const NO_VENDOR: u16 = 0xFFFF;
 const HEADER_TYPE: u8 = 0x0C;
 /// La première barre d'adresse d'un en-tête de type 0.
 const BAR0: u8 = 0x10;
+/// Le registre de commande (16 bits bas) et d'état (16 bits hauts).
+const COMMAND: u8 = 0x04;
+/// Commande : la fonction répond à ses barres de mémoire.
+const COMMAND_MEMORY: u32 = 1 << 1;
+/// Commande : la fonction lit et écrit elle-même la mémoire (DMA).
+const COMMAND_BUS_MASTER: u32 = 1 << 2;
 
 /// L'adresse de configuration (port 0xCF8) d'un registre de 32 bits.
 pub fn config_address(f: Function, offset: u8) -> u32 {
@@ -56,6 +63,45 @@ pub fn read32(f: Function, offset: u8) -> u32 {
         let _ = (f, offset);
         u32::MAX
     }
+}
+
+/// Écrit `value` dans le registre de 32 bits en `offset` de l'espace de
+/// configuration de `f` (rien sur l'hôte).
+///
+/// # IRQL
+/// Voir le module.
+pub fn write32(f: Function, offset: u8, value: u32) {
+    #[cfg(target_os = "none")]
+    {
+        use x86_64::instructions::port::Port;
+        // SAFETY: les ports 0xCF8 et 0xCFC du mécanisme n° 1 ; l'appelant
+        // choisit le registre et sa valeur pour la fonction qu'il pilote. Un
+        // seul appelant à la fois (voir le module).
+        unsafe {
+            Port::<u32>::new(0xCF8).write(config_address(f, offset));
+            Port::<u32>::new(0xCFC).write(value);
+        }
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = (f, offset, value);
+    }
+}
+
+/// Le registre de commande de `f` qui lui permet de répondre à ses barres de
+/// mémoire et de faire du DMA, son état laissé tel quel : ses bits
+/// s'effacent en y écrivant 1, et la moitié haute écrite est à 0.
+fn bus_master_command(register: u32) -> u32 {
+    (register & 0xFFFF) | COMMAND_MEMORY | COMMAND_BUS_MASTER
+}
+
+/// Permet à `f` de répondre à ses barres de mémoire et de lire et écrire la
+/// mémoire elle-même (un contrôleur qui fait du DMA).
+///
+/// # IRQL
+/// Voir le module.
+pub fn enable_bus_master(f: Function) {
+    write32(f, COMMAND, bus_master_command(read32(f, COMMAND)));
 }
 
 /// La première fonction de fabricant `vendor` et de modèle `device`, en
@@ -159,6 +205,14 @@ mod tests {
         assert_eq!(find_in(space, 0x80EE, 0xCAFE), Some(Function { bus: 0, device: 4, function: 0 }));
         assert_eq!(find_in(space, 0x8086, 0x7111), Some(Function { bus: 0, device: 1, function: 1 }));
         assert_eq!(find_in(space, 0x1234, 0x1111), None);
+    }
+
+    #[test]
+    fn bus_mastering_keeps_the_command_and_clears_no_status() {
+        // Interrupts disabled (bit 10) kept; a pending master abort in the
+        // status half is not written back (writing 1 would clear it).
+        assert_eq!(bus_master_command(0x2000_0400), 0x0000_0406);
+        assert_eq!(bus_master_command(0x0000_0007), 0x0000_0007);
     }
 
     #[test]
