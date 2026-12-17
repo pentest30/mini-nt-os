@@ -7,17 +7,22 @@
 //! ([`ThreadTable`], TID → thread) est commune aux processeurs ; elle grandit
 //! à la création d'un thread, hors du verrou dispatcher : le nombre de threads
 //! n'a d'autre limite que la mémoire, comme dans XP. L'ordonnancement
-//! ([`Scheduler`]) est propre à chaque processeur et vit dans son KPRCB
-//! (`ke::prcb`, ADR-015). Les threads prêts d'un processeur attendent dans une
-//! file par priorité ([`ReadyQueue`]), chaînée par des liens que porte chaque
-//! thread, comme dans ReactOS (KxQueueReadyThread : le `WaitListEntry` du
-//! thread dans `DispatcherReadyListHead`) : une file n'a pas de capacité, et
-//! l'ordonnanceur n'alloue jamais. Un bitmap résume les files non vides. Le
-//! thread idle n'est dans aucune file : il tourne quand aucun autre n'est prêt.
+//! ([`Scheduler`]) est commun aux processeurs (ADR-029) : les threads prêts
+//! attendent dans une file par priorité ([`ReadyQueue`]), chaînée par des
+//! liens que porte chaque thread, comme dans ReactOS (KxQueueReadyThread : le
+//! `WaitListEntry` du thread dans `DispatcherReadyListHead`) : une file n'a
+//! pas de capacité, et l'ordonnanceur n'alloue jamais. Un bitmap résume les
+//! files non vides. Chaque processeur a son thread courant et son thread idle,
+//! qui n'est dans aucune file : il tourne quand aucun autre n'est prêt pour
+//! lui. Un thread a une affinité, les processeurs où il peut s'exécuter : un
+//! processeur prend le plus prioritaire des threads prêts qu'elle lui permet.
 //!
-//! - Préemption : un thread qui devient prêt avec une priorité supérieure à celle
-//!   du thread courant le préempte à la prochaine interruption DISPATCH ; le
-//!   préempté repasse en tête de sa file, avec le reste de son quantum.
+//! - Préemption : un thread qui devient prêt va à un processeur inactif de son
+//!   affinité, ou préempte celui dont le thread courant est le moins
+//!   prioritaire, s'il l'est moins que lui : l'interruption DISPATCH de ce
+//!   processeur, demandée par une IPI (`hal::ipi`) s'il n'est pas le
+//!   processeur courant, examine la commutation ; le préempté repasse en tête
+//!   de sa file, avec le reste de son quantum.
 //! - Quantum : deux ticks d'horloge, comptés en tiers de tick. Une attente en
 //!   coûte un tiers : un thread qui attend souvent finit aussi ses quanta. Au
 //!   terme d'un quantum, le thread cède la place aux threads prêts de même
@@ -38,10 +43,13 @@
 //!   moins prioritaire finit ainsi par s'exécuter, et par rendre un verrou qu'un
 //!   thread plus prioritaire attend.
 //!
-//! Table et ordonnancement sont protégés par le verrou dispatcher (ADR-005). Une
-//! commutation relâche ce verrou juste avant de changer de pile, en restant à
-//! DISPATCH_LEVEL : sur un seul CPU (ADR-015), rien de ce qui touche à cet état ne
-//! peut s'exécuter entre-temps. Le thread repris rabaisse lui-même son IRQL.
+//! Table et ordonnancement sont protégés par le verrou dispatcher (ADR-005),
+//! un seul pour tous les processeurs (ADR-029). Une commutation relâche ce
+//! verrou juste avant de changer de pile, en restant à DISPATCH_LEVEL ; le
+//! thread qu'elle quitte est marqué SwapBusy (`KContext::swap_busy`) jusqu'à
+//! ce que sa pile soit quittée : un autre processeur qui le reprend, ou qui
+//! rend sa pile, attend jusque-là. Le thread repris rabaisse lui-même son
+//! IRQL.
 //!
 //! Pas encore : changement de priorité, récupération des threads terminés (leur
 //! objet et leur pile restent alloués).
@@ -339,6 +347,13 @@ pub struct Thread {
     owner: *const c_void,
     /// Ses liens dans la file prête où il attend son tour, s'il est prêt.
     ready_link: ReadyLink,
+    /// Les processeurs où il peut s'exécuter, un bit par numéro.
+    affinity: u32,
+    /// Le processeur où il s'exécute, ou s'est exécuté en dernier.
+    processor: u32,
+    /// Il reste sur le processeur de démarrage, quelle que soit l'affinité
+    /// qu'on lui donne ([`set_thread_affinity`]) : un thread GUI.
+    pinned: bool,
 }
 
 impl Thread {
@@ -375,6 +390,9 @@ impl Thread {
             ptr::addr_of_mut!((*t).teb).write(0);
             ptr::addr_of_mut!((*t).owner).write(ptr::null());
             ptr::addr_of_mut!((*t).ready_link).write(ReadyLink::new());
+            ptr::addr_of_mut!((*t).affinity).write(ALL_PROCESSORS);
+            ptr::addr_of_mut!((*t).processor).write(0);
+            ptr::addr_of_mut!((*t).pinned).write(false);
         }
         t
     }
@@ -476,18 +494,52 @@ impl ThreadTable {
     }
 }
 
-// ── Ordonnancement d'un processeur ───────────────────────────────────────────
+// ── Ordonnancement ───────────────────────────────────────────────────────────
 
-/// Files prêtes, thread courant et thread idle d'un processeur (son KPRCB).
-/// Dans le noyau, sous le verrou dispatcher. Ne tient que des threads valides
-/// (contrat de [`start`](Self::start) et de [`ready`](Self::ready)).
+/// Processeurs au plus (`hal::pcr::MAX_PROCESSORS`) : une affinité en a un bit
+/// chacun.
+const MAX_PROCESSORS: usize = hal::pcr::MAX_PROCESSORS;
+
+const _: () = assert!(MAX_PROCESSORS <= 32, "an affinity is a u32");
+
+/// L'affinité de tous les processeurs.
+pub const ALL_PROCESSORS: u32 = u32::MAX;
+
+/// L'affinité du processeur de démarrage seul.
+pub const BOOT_PROCESSOR: u32 = 1;
+
+/// Files prêtes communes aux processeurs, thread courant et thread idle de
+/// chacun (ADR-029). Dans le noyau, sous le verrou dispatcher. Ne tient que
+/// des threads valides (contrat de [`start`](Self::start) et de
+/// [`ready`](Self::ready)).
+///
+/// Un thread rendu prêt désigne le processeur qui doit examiner une
+/// commutation ([`take_pokes`](Self::take_pokes)) : un processeur inactif de
+/// son affinité (celui où il s'est exécuté en dernier, s'il l'est), ou, à
+/// défaut, celui de son affinité dont le thread courant est le moins
+/// prioritaire, s'il l'est moins que lui.
 pub struct Scheduler {
     ready: [ReadyQueue; PRIORITY_LEVELS],
     /// Bit `p` : la file de priorité `p` n'est pas vide.
     summary: u32,
-    current: *mut Thread,
-    idle: *mut Thread,
-    /// Ticks d'horloge vus par ce processeur ([`dispatch`](Self::dispatch)).
+    /// Par processeur : son thread courant, nul s'il n'ordonnance pas encore.
+    current: [*mut Thread; MAX_PROCESSORS],
+    /// Par processeur : son thread idle.
+    idle: [*mut Thread; MAX_PROCESSORS],
+    /// Bit `n` : le processeur `n` exécute son thread idle, et aucun thread
+    /// prêt ne l'a encore désigné.
+    idle_set: u32,
+    /// Bit `n` : le processeur `n` doit examiner une commutation, à lui
+    /// demander verrou tenu.
+    pokes: u32,
+    /// Par processeur : la priorité du plus urgent des threads prêts qui
+    /// l'ont désigné depuis qu'il a examiné une commutation, 0 sans.
+    /// [`target`](Self::target) la compte comme celle de son thread
+    /// courant : des threads rendus prêts sous un même verrou désignent
+    /// des processeurs différents.
+    preempting: [u8; MAX_PROCESSORS],
+    /// Ticks d'horloge vus par le processeur de démarrage
+    /// ([`dispatch`](Self::dispatch)).
     clock: u64,
 }
 
@@ -502,34 +554,51 @@ impl Scheduler {
         Self {
             ready: [const { ReadyQueue::new() }; PRIORITY_LEVELS],
             summary: 0,
-            current: ptr::null_mut(),
-            idle: ptr::null_mut(),
+            current: [ptr::null_mut(); MAX_PROCESSORS],
+            idle: [ptr::null_mut(); MAX_PROCESSORS],
+            idle_set: 0,
+            pokes: 0,
+            preempting: [0; MAX_PROCESSORS],
             clock: 0,
         }
     }
 
-    /// `current` s'exécute sur ce processeur ; `idle` y tournera quand rien
-    /// d'autre n'est prêt.
+    /// `current` s'exécute sur le processeur `cpu` ; `idle` y tournera quand
+    /// rien d'autre n'est prêt pour lui.
     ///
     /// # Safety
-    /// Les deux threads sont valides pour toute la vie de l'ordonnanceur.
-    pub unsafe fn start(&mut self, current: *mut Thread, idle: *mut Thread) {
-        self.idle = idle;
-        self.make_current(current);
+    /// Les deux threads sont valides pour toute la vie de l'ordonnanceur ;
+    /// `cpu` < `MAX_PROCESSORS` n'ordonnance pas encore.
+    pub unsafe fn start(&mut self, cpu: usize, current: *mut Thread, idle: *mut Thread) {
+        self.idle[cpu] = idle;
+        self.make_current(cpu, current);
+    }
+
+    /// `thread` est le thread idle du processeur `cpu`.
+    pub fn is_idle(&self, cpu: usize, thread: *mut Thread) -> bool {
+        self.idle[cpu] == thread
+    }
+
+    /// Les processeurs désignés pour examiner une commutation depuis l'appel
+    /// précédent, un bit par numéro.
+    pub fn take_pokes(&mut self) -> u32 {
+        core::mem::take(&mut self.pokes)
     }
 
     /// `thread` devient prêt : en queue de la file de sa priorité, ou en tête
-    /// s'il vient d'être préempté. `true` s'il doit préempter le thread courant.
+    /// s'il vient d'être préempté. `true` s'il désigne un processeur
+    /// ([`take_pokes`](Self::take_pokes)) : un processeur inactif, ou un
+    /// processeur dont il doit préempter le thread courant.
     ///
     /// # Safety
     /// `thread` est valide pour toute la vie de l'ordonnanceur ; il n'est ni
     /// courant ni déjà en file.
     pub unsafe fn ready(&mut self, thread: *mut Thread, front: bool) -> bool {
         // SAFETY: garanti par l'appelant.
-        let p = unsafe {
+        let (p, affinity, last) = unsafe {
             (*thread).tcb.state = ThreadState::Ready;
             (*thread).ready_since = self.clock;
-            (*thread).priority
+            ((*thread).priority, (*thread).affinity, (*thread).processor)
         };
         let queue = &mut self.ready[usize::from(p)];
         // SAFETY: garanti par l'appelant ; un thread déjà en file arrête le
@@ -542,14 +611,46 @@ impl Scheduler {
             }
         }
         self.summary |= 1 << p;
-        self.current == self.idle || p > priority(self.current)
+        match self.target(p, affinity, last) {
+            Some(cpu) => {
+                self.pokes |= 1 << cpu;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Le processeur que désigne un thread prêt de priorité `p` et
+    /// d'affinité `affinity`, qui s'est exécuté en dernier sur `last` : un
+    /// processeur inactif (`last` d'abord), qui n'est plus inactif pour les
+    /// suivants ; sinon celui dont le thread courant est le moins prioritaire,
+    /// s'il l'est moins que `p`. Un processeur désigné compte pour les
+    /// suivants avec la priorité du thread qui l'a désigné
+    /// ([`preempting`](Self::preempting)), jusqu'à ce qu'il examine sa
+    /// commutation.
+    fn target(&mut self, p: u8, affinity: u32, last: u32) -> Option<usize> {
+        let idle = self.idle_set & affinity;
+        let cpu = if idle != 0 {
+            let cpu = if idle & (1 << last) != 0 { last } else { idle.trailing_zeros() };
+            self.idle_set &= !(1 << cpu);
+            cpu as usize
+        } else {
+            (0..MAX_PROCESSORS)
+                .filter(|&cpu| affinity & (1 << cpu) != 0 && !self.current[cpu].is_null())
+                .map(|cpu| (cpu, priority(self.current[cpu]).max(self.preempting[cpu])))
+                .filter(|&(_, current)| current < p)
+                .min_by_key(|&(_, current)| current)
+                .map(|(cpu, _)| cpu)?
+        };
+        self.preempting[cpu] = self.preempting[cpu].max(p);
+        Some(cpu)
     }
 
     /// `thread` sort d'une attente, réveillé avec le relèvement `increment`, et
     /// devient prêt ([`ready`](Self::ready)). Si le relèvement élève sa priorité
     /// ([`wait_boost`]), il reçoit un quantum neuf ; sinon l'attente coûte une
     /// unité de son quantum, dont la fin fait décroître sa priorité ([`decay`]).
-    /// `true` s'il doit préempter le thread courant.
+    /// `true` s'il désigne un processeur.
     ///
     /// # Safety
     /// Comme [`ready`](Self::ready).
@@ -579,8 +680,9 @@ impl Scheduler {
     /// `base`. Sa priorité courante la suit, avec le relèvement qu'il avait
     /// au-dessus de l'ancienne (sans dépasser 15 pour une base variable, et
     /// sans relèvement pour une base temps réel) ; un thread prêt change de
-    /// file. `true` s'il faut examiner une commutation : le thread prêt passe
-    /// devant le courant, ou le courant passe sous un thread prêt.
+    /// file. `true` s'il faut examiner une commutation, sur le processeur
+    /// désigné : le thread prêt passe devant un thread courant, ou un thread
+    /// courant passe sous un thread prêt.
     ///
     /// # Safety
     /// `thread` est un thread de l'ordonnanceur ; `base` < [`PRIORITY_LEVELS`].
@@ -603,9 +705,60 @@ impl Scheduler {
                 self.ready(thread, false)
             } else {
                 (*thread).priority = priority;
-                thread == self.current && self.highest().is_some_and(|best| best > priority)
+                let cpu = (*thread).processor as usize;
+                let preempt = (*thread).tcb.state == ThreadState::Running
+                    && self.current[cpu] == thread
+                    && self.highest_for(cpu).is_some_and(|best| best > priority);
+                if preempt {
+                    self.pokes |= 1 << cpu;
+                }
+                preempt
             }
         }
+    }
+
+    /// L'affinité de `thread` devient `affinity`, qui contient un processeur
+    /// qui ordonnance : un thread prêt désigne à nouveau un processeur ; le
+    /// processeur d'un thread courant qu'elle exclut est désigné, et le thread
+    /// le quitte à son prochain examen ([`dispatch`](Self::dispatch)).
+    ///
+    /// # Safety
+    /// `thread` est un thread de l'ordonnanceur.
+    pub unsafe fn set_affinity(&mut self, thread: *mut Thread, affinity: u32) {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            (*thread).affinity = affinity;
+            match (*thread).tcb.state {
+                ThreadState::Ready => {
+                    self.unready(thread);
+                    self.ready(thread, false);
+                }
+                ThreadState::Running => {
+                    let cpu = (*thread).processor as usize;
+                    if self.current[cpu] == thread && affinity & (1 << cpu) == 0 {
+                        self.pokes |= 1 << cpu;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// [`set_affinity`](Self::set_affinity), sauf pour un thread qui reste
+    /// sur le processeur de démarrage ([`pin_current_thread`]) : rend s'il
+    /// a changé.
+    ///
+    /// # Safety
+    /// Comme [`set_affinity`](Self::set_affinity).
+    pub unsafe fn set_affinity_unless_pinned(&mut self, thread: *mut Thread, affinity: u32) -> bool {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            if (*thread).pinned {
+                return false;
+            }
+            self.set_affinity(thread, affinity);
+        }
+        true
     }
 
     /// Retire de sa file un thread prêt.
@@ -625,66 +778,98 @@ impl Scheduler {
         }
     }
 
-    /// Priorité du plus prioritaire des threads prêts.
-    fn highest(&self) -> Option<u8> {
-        (self.summary != 0).then(|| 31 - self.summary.leading_zeros() as u8)
+    /// Priorité du plus prioritaire des threads prêts que le processeur `cpu`
+    /// peut prendre.
+    fn highest_for(&self, cpu: usize) -> Option<u8> {
+        let mut summary = self.summary;
+        while summary != 0 {
+            let p = 31 - summary.leading_zeros() as usize;
+            if self.ready[p].iter().any(|thread| eligible(thread, cpu)) {
+                return Some(p as u8);
+            }
+            summary &= !(1 << p);
+        }
+        None
     }
 
-    fn pop_highest(&mut self) -> Option<*mut Thread> {
-        let p = usize::from(self.highest()?);
-        let thread = self.ready[p].pop();
-        if self.ready[p].is_empty() {
-            self.summary &= !(1 << p);
+    /// Sort de sa file le plus prioritaire des threads prêts que le processeur
+    /// `cpu` peut prendre, le premier venu de sa priorité.
+    fn pop_highest(&mut self, cpu: usize) -> Option<*mut Thread> {
+        let p = usize::from(self.highest_for(cpu)?);
+        let thread = self.ready[p].iter().find(|&thread| eligible(thread, cpu))?;
+        // SAFETY: un thread prêt de la file `p`, valide.
+        unsafe { self.unready(thread) };
+        Some(thread)
+    }
+
+    fn make_current(&mut self, cpu: usize, thread: *mut Thread) -> *mut Thread {
+        // SAFETY: l'ordonnanceur ne tient que des threads valides.
+        unsafe {
+            (*thread).tcb.state = ThreadState::Running;
+            (*thread).processor = cpu as u32;
+        }
+        self.current[cpu] = thread;
+        self.preempting[cpu] = 0;
+        if thread == self.idle[cpu] {
+            self.idle_set |= 1 << cpu;
+        } else {
+            self.idle_set &= !(1 << cpu);
         }
         thread
     }
 
-    fn make_current(&mut self, thread: *mut Thread) -> *mut Thread {
-        // SAFETY: l'ordonnanceur ne tient que des threads valides.
-        unsafe { (*thread).tcb.state = ThreadState::Running };
-        self.current = thread;
-        thread
+    /// Le thread courant du processeur `cpu` le cède (il attend, ou se
+    /// termine) : le plus prioritaire des threads prêts pour `cpu` devient
+    /// courant, ou idle.
+    pub fn select_next(&mut self, cpu: usize) -> *mut Thread {
+        let next = self.pop_highest(cpu).unwrap_or(self.idle[cpu]);
+        self.make_current(cpu, next)
     }
 
-    /// Le thread courant cède le processeur (il attend, ou se termine) : le plus
-    /// prioritaire des threads prêts devient courant, ou idle.
-    pub fn select_next(&mut self) -> *mut Thread {
-        let next = self.pop_highest().unwrap_or(self.idle);
-        self.make_current(next)
-    }
-
-    /// Le thread courant cède le reste de son quantum (Sleep(0) :
-    /// KeDelayExecutionThread d'un intervalle nul) à un thread prêt de sa
-    /// priorité : s'il y en a un, le courant passe en queue de sa file avec
-    /// un quantum neuf, et le premier de la file devient courant ; sinon rien
+    /// Le thread courant du processeur `cpu` cède le reste de son quantum
+    /// (Sleep(0) : KeDelayExecutionThread d'un intervalle nul) à un thread
+    /// prêt de sa priorité que `cpu` peut prendre : s'il y en a un, le courant
+    /// passe en queue de sa file avec un quantum neuf (il peut désigner un
+    /// autre processeur), et le premier de la file devient courant ; sinon rien
     /// ne change (`None`).
-    pub fn yield_to_equal(&mut self) -> Option<*mut Thread> {
-        let cur = self.current;
-        if cur == self.idle {
+    pub fn yield_to_equal(&mut self, cpu: usize) -> Option<*mut Thread> {
+        let cur = self.current[cpu];
+        if cur == self.idle[cpu] {
             return None;
         }
         let p = priority(cur);
-        if self.ready[usize::from(p)].is_empty() {
+        if !self.ready[usize::from(p)].iter().any(|thread| eligible(thread, cpu)) {
             return None;
         }
+        let next = self.pop_highest(cpu)?;
         // SAFETY: l'ordonnanceur ne tient que des threads valides ; le thread
         // courant n'est dans aucune file.
         unsafe {
             (*cur).quantum = QUANTUM;
             self.ready(cur, false);
         }
-        let next = self.pop_highest()?;
-        Some(self.make_current(next))
+        Some(self.make_current(cpu, next))
     }
 
-    /// Interruption DISPATCH, `ticks` d'horloge après la précédente : le
-    /// prochain thread s'il faut commuter, le courant étant remis en file.
-    pub fn dispatch(&mut self, ticks: u32) -> Option<*mut Thread> {
-        self.clock += u64::from(ticks);
-        let cur = self.current;
-        if cur == self.idle {
-            let next = self.pop_highest()?;
-            return Some(self.make_current(next));
+    /// Interruption DISPATCH du processeur `cpu`, `ticks` d'horloge après la
+    /// précédente : le prochain thread s'il faut commuter, le courant étant
+    /// remis en file. Seul le processeur de démarrage avance l'horloge de
+    /// l'ordonnanceur. Un thread courant que son affinité exclut de `cpu` le
+    /// quitte.
+    pub fn dispatch(&mut self, cpu: usize, ticks: u32) -> Option<*mut Thread> {
+        if cpu == 0 {
+            self.clock += u64::from(ticks);
+        }
+        // It examines its switch: what designated it is in the queues.
+        self.preempting[cpu] = 0;
+        let cur = self.current[cpu];
+        if cur == self.idle[cpu] {
+            let Some(next) = self.pop_highest(cpu) else {
+                // Désigné pour un thread qu'un autre processeur a pris.
+                self.idle_set |= 1 << cpu;
+                return None;
+            };
+            return Some(self.make_current(cpu, next));
         }
         // SAFETY: l'ordonnanceur ne tient que des threads valides ; le thread
         // courant n'est dans aucune file, sa priorité peut changer.
@@ -697,12 +882,18 @@ impl Scheduler {
             }
             expired
         };
-        let best = self.highest()?;
-        if best > priority(cur) || (expired && best == priority(cur)) {
+        if !eligible(cur, cpu) {
+            let next = self.pop_highest(cpu).unwrap_or(self.idle[cpu]);
             // SAFETY: le thread courant est valide, et n'est pas en file.
             unsafe { self.ready(cur, !expired) };
-            let next = self.pop_highest()?;
-            Some(self.make_current(next))
+            return Some(self.make_current(cpu, next));
+        }
+        let best = self.highest_for(cpu)?;
+        if best > priority(cur) || (expired && best == priority(cur)) {
+            let next = self.pop_highest(cpu)?;
+            // SAFETY: le thread courant est valide, et n'est pas en file.
+            unsafe { self.ready(cur, !expired) };
+            Some(self.make_current(cpu, next))
         } else {
             None
         }
@@ -712,8 +903,8 @@ impl Scheduler {
     /// depuis au moins `threshold` ticks passent à 15 pour un double quantum,
     /// au bout duquel ils reviennent à leur base. Au plus [`STARVATION_BOOSTS`]
     /// par appel, les moins prioritaires d'abord ; toutes les files sont
-    /// examinées, chacune jusqu'au bout. `true` si l'un d'eux doit préempter
-    /// le thread courant.
+    /// examinées, chacune jusqu'au bout. `true` si l'un d'eux désigne un
+    /// processeur.
     pub fn scan_starved(&mut self, threshold: u64) -> bool {
         let mut starved = [ptr::null_mut(); STARVATION_BOOSTS];
         let mut found = 0;
@@ -744,6 +935,13 @@ impl Scheduler {
         }
         preempt
     }
+}
+
+/// `thread`, que tient l'ordonnanceur, peut s'exécuter sur le processeur
+/// `cpu`.
+fn eligible(thread: *mut Thread, cpu: usize) -> bool {
+    // SAFETY: l'ordonnanceur ne tient que des threads valides.
+    unsafe { (*thread).affinity & (1 << cpu) != 0 }
 }
 
 /// Fin du quantum d'un thread qui n'est dans aucune file : quantum neuf, et sa
@@ -803,19 +1001,51 @@ unsafe fn threads() -> *mut ThreadTable {
     THREADS.0.get()
 }
 
-/// L'ordonnancement du processeur courant, dans son KPRCB.
+/// L'ordonnancement commun aux processeurs, sous le verrou dispatcher.
+struct SchedulerCell(UnsafeCell<Scheduler>);
+
+// SAFETY: l'ordonnancement n'est touché que verrou dispatcher tenu (voir
+// `sched`).
+unsafe impl Sync for SchedulerCell {}
+
+static SCHEDULER: SchedulerCell = SchedulerCell(UnsafeCell::new(Scheduler::new()));
+
+/// L'ordonnancement. Chaque accès crée une référence qui ne vit que le temps
+/// d'un appel de méthode : jamais à travers un appel au dispatcher, qui peut
+/// revenir ici (`KePlatform::ready_thread`).
 ///
 /// # Safety
-/// Verrou dispatcher tenu (voir `KPrcb::scheduler`).
+/// Verrou dispatcher tenu.
 unsafe fn sched() -> *mut Scheduler {
-    // SAFETY: garanti par l'appelant.
-    unsafe { prcb::current().scheduler() }
+    SCHEDULER.0.get()
 }
 
-/// Le thread courant de ce processeur. Seule une commutation le change ; lu
-/// sans verrou.
+/// Le numéro du processeur courant, verrou dispatcher tenu : à
+/// DISPATCH_LEVEL, le thread ne change pas de processeur.
+fn this_cpu() -> usize {
+    hal::pcr::current_number() as usize
+}
+
+/// Demande aux processeurs que l'ordonnanceur a désignés d'examiner une
+/// commutation ([`request_reschedule_on`]).
+///
+/// # Safety
+/// Verrou dispatcher tenu.
+unsafe fn send_pokes() {
+    // SAFETY: garanti par l'appelant.
+    let mut pokes = unsafe { (*sched()).take_pokes() };
+    while pokes != 0 {
+        let cpu = pokes.trailing_zeros() as usize;
+        pokes &= pokes - 1;
+        request_reschedule_on(cpu);
+    }
+}
+
+/// Le thread courant, lu dans le KPCR en une instruction
+/// (`hal::pcr::current_thread`) : un thread qui change de processeur se lit
+/// toujours lui-même. Seule une commutation le change ; lu sans verrou.
 fn current_thread() -> *mut Thread {
-    prcb::current().current_thread.load(Ordering::Relaxed)
+    hal::pcr::current_thread().cast()
 }
 
 /// TID du thread courant, sans verrou ni assertion (écran d'erreur fatale) ;
@@ -824,7 +1054,8 @@ fn current_thread() -> *mut Thread {
 /// # IRQL
 /// Tout niveau.
 pub(crate) fn try_current_tid() -> Option<usize> {
-    let thread = prcb::try_current()?.current_thread.load(Ordering::Relaxed);
+    prcb::try_current()?;
+    let thread = current_thread();
     // SAFETY: le thread courant vit tant qu'il s'exécute, donc pendant cet appel.
     (!thread.is_null()).then(|| unsafe { (*thread).tid })
 }
@@ -860,15 +1091,27 @@ pub fn context_switches() -> u64 {
     CONTEXT_SWITCHES.load(Ordering::Relaxed)
 }
 
-/// Demande l'examen d'une commutation à la prochaine interruption DISPATCH :
-/// aussitôt sous DISPATCH_LEVEL avec les interruptions actives, sinon quand
-/// l'IRQL redescend.
+/// Demande l'examen d'une commutation à la prochaine interruption DISPATCH de
+/// ce processeur : aussitôt sous DISPATCH_LEVEL avec les interruptions
+/// actives, sinon quand l'IRQL redescend.
 ///
 /// # IRQL
-/// Tout niveau, ISR comprise.
+/// Tout niveau, ISR comprise ; à DISPATCH_LEVEL ou plus, ou interruptions
+/// masquées, pour qu'il s'agisse du processeur où l'appelant s'exécute.
 pub fn request_reschedule() {
     prcb::current().reschedule.store(true, Ordering::Release);
     hal::irql::request_dispatch();
+}
+
+/// Demande l'examen d'une commutation au processeur `cpu` : celui-ci par
+/// [`request_reschedule`], un autre par une IPI (`hal::ipi`), qui le tire
+/// aussi d'un `hlt`.
+///
+/// # IRQL
+/// DISPATCH_LEVEL ou plus.
+pub(crate) fn request_reschedule_on(cpu: usize) {
+    prcb::of(cpu).reschedule.store(true, Ordering::Release);
+    hal::ipi::request_dispatch_on(cpu as u32);
 }
 
 /// Consomme une demande d'examen (`ke::dpc::ki_dispatch_interrupt`).
@@ -886,17 +1129,20 @@ pub(crate) fn clock_tick(ticks: u32) {
     request_reschedule();
 }
 
-/// Commute de `old` vers `new`, qui vient de devenir courant : relâche le verrou
-/// dispatcher juste avant de changer de pile, en restant à DISPATCH_LEVEL.
-/// Revient quand `old` est repris, à DISPATCH_LEVEL, verrou non tenu.
+/// Commute de `old` vers `new`, qui vient de devenir courant : marque `old`
+/// SwapBusy, relâche le verrou dispatcher juste avant de changer de pile, en
+/// restant à DISPATCH_LEVEL, puis attend que `new` ne soit plus SwapBusy :
+/// qu'un autre processeur qui le quittait ait quitté sa pile. Revient quand
+/// `old` est repris, à DISPATCH_LEVEL, verrou non tenu.
 ///
 /// # Safety
 /// Verrou dispatcher tenu, à DISPATCH_LEVEL ; `old` est le thread qui
 /// s'exécute ; `new` est un autre thread enregistré.
 unsafe fn switch_to(old: *mut Thread, new: *mut Thread) {
-    // SAFETY: garanti par l'appelant ; à DISPATCH_LEVEL, rien d'autre ne
-    // s'exécute sur ce CPU (ADR-015) entre le relâchement du verrou et la
-    // commutation, faite interruptions masquées.
+    // SAFETY: garanti par l'appelant ; à DISPATCH_LEVEL, le thread reste sur
+    // ce processeur jusqu'à la commutation, faite interruptions masquées.
+    // Marqué SwapBusy avant que le verrou tombe, `old` n'est repris ailleurs,
+    // et sa pile n'est rendue, qu'une fois quittée.
     unsafe {
         if (*new).user_mode {
             // Interrupts and system calls from user mode land on its own
@@ -905,12 +1151,16 @@ unsafe fn switch_to(old: *mut Thread, new: *mut Thread) {
             hal::sysenter::set_entry_stack((*new).kernel_stack_top);
             hal::gdt::set_teb_base((*new).teb);
         }
-        hal::pcr::current().set_teb((*new).teb);
+        let pcr = hal::pcr::current();
+        pcr.set_teb((*new).teb);
+        pcr.set_thread(new.cast());
         ki_request_pending_apcs(new);
-        prcb::current().current_thread.store(new, Ordering::Relaxed);
+        swap_busy(old).store(1, Ordering::Relaxed);
         CONTEXT_SWITCHES.fetch_add(1, Ordering::Relaxed);
         DISPATCHER_LOCK.unlock();
         x86_64::instructions::interrupts::without_interrupts(|| {
+            // Its FPU state is saved, and its stack left, once its flag is 0.
+            wait_switched_out(new);
             // ADR-009 : l'état FPU suit chaque thread, sans commutation
             // paresseuse. Le noyau, compilé sans SSE, ne touche plus ces
             // registres d'ici la reprise de `new`.
@@ -923,23 +1173,39 @@ unsafe fn switch_to(old: *mut Thread, new: *mut Thread) {
     }
 }
 
-/// Charge `directory` dans CR3 s'il n'y est pas déjà (changer CR3 vide le TLB
-/// des pages non globales).
-fn load_directory_table_base(directory: u64) {
-    #[cfg(target_os = "none")]
-    {
-        use x86_64::registers::control::Cr3;
-        let (frame, flags) = Cr3::read_raw();
-        if frame.start_address().as_u64() != directory {
-            let frame = x86_64::structures::paging::PhysFrame::containing_address(x86_64::PhysAddr::new(directory));
-            // SAFETY: `directory` est la PML4 d'un espace vivant, dont la
-            // moitié haute est celle du système : le code, les données et les
-            // piles du noyau y restent projetés.
-            unsafe { Cr3::write_raw(frame, flags) };
-        }
+/// Le drapeau SwapBusy de `thread` (`KContext::swap_busy`).
+///
+/// # Safety
+/// `thread` est valide pendant l'usage de la référence.
+unsafe fn swap_busy<'a>(thread: *mut Thread) -> &'a AtomicU64 {
+    // SAFETY: un `u64` aligné d'un thread valide (contrat) ; hors de
+    // `context_switch_raw`, qui le remet à 0 en une écriture, il n'est lu et
+    // écrit que par cet atomique.
+    unsafe { AtomicU64::from_ptr(ptr::addr_of_mut!((*thread).ctx.swap_busy)) }
+}
+
+/// Attend qu'aucun processeur ne quitte plus `thread` (SwapBusy à 0), en
+/// servant les IPI : le processeur qui le quitte peut attendre un TLB
+/// shootdown de celui-ci.
+///
+/// # Safety
+/// `thread` est valide pendant l'attente.
+unsafe fn wait_switched_out(thread: *mut Thread) {
+    // SAFETY: garanti par l'appelant.
+    while unsafe { swap_busy(thread) }.load(Ordering::Acquire) != 0 {
+        hal::ipi::poll();
+        core::hint::spin_loop();
     }
-    #[cfg(not(target_os = "none"))]
-    let _ = directory;
+}
+
+/// Charge `directory` dans CR3 s'il n'y est pas déjà (changer CR3 vide le TLB
+/// des pages non globales), enregistré d'abord dans le KPCR : les TLB
+/// shootdowns de ses pages visent ce processeur (`hal::tlb`).
+fn load_directory_table_base(directory: u64) {
+    // SAFETY: `directory` est la PML4 d'un espace vivant, dont la moitié
+    // haute est celle du système : le code, les données et les piles du noyau
+    // y restent projetés.
+    unsafe { hal::tlb::load_directory(directory) };
 }
 
 /// `thread` va s'exécuter sur ce processeur, qu'il reprenne ou démarre, avec
@@ -977,9 +1243,8 @@ unsafe impl Platform for KePlatform {
         // SAFETY: verrou tenu ; tout `KThread` du noyau est le `tcb` d'un `Thread`
         // enregistré, qui attendait : il n'est dans aucune file.
         unsafe {
-            if (*sched()).ready_unwaited(t, increment) {
-                request_reschedule();
-            }
+            (*sched()).ready_unwaited(t, increment);
+            send_pokes();
         }
     }
 
@@ -988,7 +1253,7 @@ unsafe impl Platform for KePlatform {
         // SAFETY: verrou tenu (contrat du trait) ; le thread courant attend, il
         // n'est donc dans aucune file : le suivant est un autre thread.
         unsafe {
-            let next = (*sched()).select_next();
+            let next = (*sched()).select_next(this_cpu());
             switch_to(old, next);
         }
         hal::irql::lower(old_irql);
@@ -1003,8 +1268,9 @@ unsafe impl Platform for KePlatform {
         // il n'est dans aucune file : le suivant, s'il y en a un, est un autre
         // thread.
         unsafe {
-            match (*sched()).yield_to_equal() {
+            match (*sched()).yield_to_equal(this_cpu()) {
                 Some(next) => {
+                    send_pokes();
                     switch_to(old, next);
                     hal::irql::lower(old_irql);
                 }
@@ -1033,6 +1299,12 @@ unsafe impl Platform for KePlatform {
 
     fn request_apc_interrupt() {
         hal::irql::request_apc();
+    }
+
+    unsafe fn request_remote_apc_interrupt(thread: *mut KThread) {
+        // SAFETY: contrat du trait ; `tcb` est le premier champ d'un `Thread`.
+        let cpu = unsafe { (*thread.cast::<Thread>()).processor };
+        hal::ipi::request_apc_on(cpu);
     }
 }
 
@@ -1068,14 +1340,59 @@ pub unsafe fn init(idle_stack_top: u64) {
         let unused = table.grow(storage);
         table.register(boot).expect("thread table");
         table.register(idle).expect("thread table");
-        (*sched()).start(boot, idle);
-        prcb::current().current_thread.store(boot, Ordering::Relaxed);
+        (*boot).affinity = BOOT_PROCESSOR;
+        (*idle).affinity = BOOT_PROCESSOR;
+        (*sched()).start(0, boot, idle);
+        hal::pcr::current().set_thread(boot.cast());
         DISPATCHER_LOCK.release::<KePlatform>(old_irql);
         unused
     };
     drop(unused);
     crate::timer::init::<KePlatform>();
+    hal::timer::set_processor_clock_hook(Some(processor_clock));
     log::info!("Ke scheduler: initialised (boot TID=0, idle TID=1, {} priorities)", PRIORITY_LEVELS);
+}
+
+/// L'horloge d'un processeur autre que celui du démarrage
+/// (`hal::timer::set_processor_clock_hook`) : `ticks` ticks de 10 ms à
+/// imputer au quantum de son thread courant, une fois qu'il ordonnance.
+///
+/// # IRQL
+/// Dans l'ISR d'horloge de ce processeur.
+fn processor_clock(ticks: u32) {
+    if prcb::try_current().is_some() && !current_thread().is_null() {
+        clock_tick(ticks);
+    }
+}
+
+/// Le processeur `number`, démarré (`ntoskrnl::smp`), entre dans
+/// l'ordonnancement : son KPRCB est enregistré, et le code en cours devient
+/// son thread idle, qui ne revient pas.
+///
+/// # Panics
+/// Si la mémoire manque pour son thread idle.
+///
+/// # Safety
+/// Une fois par processeur, sur lui, `number` étant son numéro, après
+/// [`init`] ; sur une pile noyau qu'il garde pour toujours.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, interruptions masquées.
+pub unsafe fn run_processor(number: u32) -> ! {
+    prcb::init_processor(number);
+    let idle = Thread::create(IDLE_PRIORITY, KContext::default(), false, 0, None);
+    // SAFETY: un thread neuf ; le verrou, pris par `register_locked`, est
+    // tenu jusqu'au release.
+    unsafe {
+        (*idle).affinity = 1 << number;
+        hal::pcr::current().set_thread(idle.cast());
+        let (_, old_irql) =
+            register_locked(idle).unwrap_or_else(|| panic!("no memory for the idle thread of processor {number}"));
+        (*sched()).start(number as usize, idle, idle);
+        DISPATCHER_LOCK.release::<KePlatform>(old_irql);
+    }
+    log::info!("[smp] processor {number} schedules");
+    idle_loop()
 }
 
 /// Prend le verrou dispatcher et enregistre `t` ([`ThreadTable::register`]) ;
@@ -1130,8 +1447,9 @@ fn start_thread(t: *mut Thread, published: Option<&AtomicUsize>, ready: bool) ->
         if let Some(slot) = published {
             slot.store(tid, Ordering::Release);
         }
-        if ready && (*sched()).ready(t, false) {
-            request_reschedule();
+        if ready {
+            (*sched()).ready(t, false);
+            send_pokes();
         }
         DISPATCHER_LOCK.release::<KePlatform>(old_irql);
     }
@@ -1180,8 +1498,13 @@ pub unsafe fn create_kernel_thread_in(
     assert!((1..PRIORITY_LEVELS as u8).contains(&priority), "priority {priority} (0 is the idle thread's)");
     let ctx = KContext::initial(stack_top, ki_thread_startup as *const () as u64);
     let t = Thread::create(priority, ctx, false, 0, Some((routine, context)));
-    // SAFETY: un thread neuf, encore inconnu de l'ordonnanceur.
-    unsafe { (*t).directory_table_base = directory_table_base };
+    // SAFETY: un thread neuf, encore inconnu de l'ordonnanceur. Le code des
+    // threads noyau a été écrit pour un seul processeur : ils restent sur
+    // celui du démarrage (ADR-029).
+    unsafe {
+        (*t).directory_table_base = directory_table_base;
+        (*t).affinity = BOOT_PROCESSOR;
+    }
     start_thread(t, None, true)
 }
 
@@ -1311,11 +1634,16 @@ pub unsafe fn create_user_thread(start: &UserThreadStart) -> Option<usize> {
     }
     let ctx = KContext { rsp: frame as u64, rip: hal::ring3::ring3_iretq_trampoline_fn(), ..KContext::default() };
     let t = Thread::create(NORMAL_PRIORITY, ctx, true, start.kernel_stack_top, None);
-    // SAFETY: un thread neuf, encore inconnu de l'ordonnanceur.
+    // SAFETY: un thread neuf, encore inconnu de l'ordonnanceur. Ceux de
+    // l'ancien chargeur, sans thread de l'exécutif, restent sur le processeur
+    // de démarrage : `syscall.rs` a été écrit pour un seul (ADR-029).
     unsafe {
         (*t).directory_table_base = start.directory_table_base;
         (*t).teb = start.teb;
         (*t).owner = start.owner;
+        if start.owner.is_null() {
+            (*t).affinity = BOOT_PROCESSOR;
+        }
     }
     // SAFETY: `start.tid`, s'il n'est pas nul, vaut pour toute la création
     // (contrat).
@@ -1343,9 +1671,8 @@ pub fn ready_new_thread(tid: usize) {
         let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
         let t = (*threads()).get(tid);
         assert!(!t.is_null() && (*t).tcb.state == ThreadState::Initialized, "thread {tid} is not a new thread");
-        if (*sched()).ready(t, false) {
-            request_reschedule();
-        }
+        (*sched()).ready(t, false);
+        send_pokes();
         DISPATCHER_LOCK.release::<KePlatform>(old_irql);
     }
 }
@@ -1402,10 +1729,11 @@ pub(crate) unsafe fn set_current_callout_state(initial_stack: u64, callout: *mut
 /// # Panics
 /// S'il n'est pas terminé.
 ///
+/// Un processeur peut encore quitter sa pile au moment où un autre le voit
+/// terminé : sa mémoire n'est rendue qu'une fois SwapBusy à 0.
+///
 /// # Safety
-/// Le thread a quitté le processeur après sa fin : sur ce processeur unique
-/// (ADR-015), c'est le cas dès qu'un autre thread le voit terminé. Personne
-/// n'attend plus son objet thread ni n'en garde l'adresse
+/// Personne n'attend plus son objet thread ni n'en garde l'adresse
 /// ([`thread_object`]).
 ///
 /// # IRQL
@@ -1428,10 +1756,40 @@ pub unsafe fn delete_thread(tid: usize) -> bool {
         return false;
     }
     // SAFETY: terminé, il n'est dans aucune file ni attente (`ki_thread_exit`),
-    // ni sur le processeur (contrat) ; retiré de la table, plus rien ne le
-    // désigne.
-    drop(unsafe { Box::from_raw(t) });
+    // et ne redeviendra jamais courant ; retiré de la table, plus rien ne le
+    // désigne, une fois quitté par le processeur où il a fini.
+    unsafe {
+        wait_switched_out(t);
+        drop(Box::from_raw(t));
+    }
     true
+}
+
+/// Attend que le thread `tid`, terminé, ait quitté le processeur où il a
+/// fini, sa pile comprise : sa pile noyau peut alors être rendue. Rien pour
+/// un thread qui n'existe pas.
+///
+/// # Panics
+/// S'il n'est pas terminé.
+///
+/// # Safety
+/// Le thread `tid` n'est pas supprimé ([`delete_thread`]) pendant l'appel.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub unsafe fn wait_until_switched_out(tid: usize) {
+    // SAFETY: verrou tenu de acquire à release ; un thread enregistré est
+    // valide, et le reste pendant l'attente (contrat).
+    unsafe {
+        let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
+        let t = (*threads()).get(tid);
+        let terminated = t.is_null() || (*t).tcb.state == ThreadState::Terminated;
+        DISPATCHER_LOCK.release::<KePlatform>(old_irql);
+        assert!(terminated, "thread {tid} is not terminated");
+        if !t.is_null() {
+            wait_switched_out(t);
+        }
+    }
 }
 
 /// `true` si le thread `tid` existe et n'est pas terminé.
@@ -1496,8 +1854,9 @@ pub fn set_base_priority(tid: usize, base: u8) {
     unsafe {
         let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
         let t = (*threads()).get(tid);
-        if !t.is_null() && (*sched()).set_base_priority(t, base) {
-            request_reschedule();
+        if !t.is_null() {
+            (*sched()).set_base_priority(t, base);
+            send_pokes();
         }
         DISPATCHER_LOCK.release::<KePlatform>(old_irql);
     }
@@ -1522,16 +1881,15 @@ pub fn rebase_priority(tid: usize, rebase: impl FnOnce(u8) -> Option<u8>) {
         if !t.is_null() {
             if let Some(base) = rebase((*t).base_priority) {
                 assert!(usize::from(base) < PRIORITY_LEVELS, "a priority of {base}");
-                if (*sched()).set_base_priority(t, base) {
-                    request_reschedule();
-                }
+                (*sched()).set_base_priority(t, base);
+                send_pokes();
             }
         }
         DISPATCHER_LOCK.release::<KePlatform>(old_irql);
     }
 }
 
-/// Examine les files prêtes de ce processeur et relève les threads affamés
+/// Examine les files prêtes et relève les threads affamés
 /// ([`Scheduler::scan_starved`]) ; appelé chaque seconde par le balance set
 /// manager (`ke::balance`).
 ///
@@ -1541,11 +1899,110 @@ pub fn ki_scan_ready_queues() {
     // SAFETY: verrou tenu de acquire à release.
     unsafe {
         let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
-        if (*sched()).scan_starved(STARVATION_TICKS) {
-            request_reschedule();
-        }
+        (*sched()).scan_starved(STARVATION_TICKS);
+        send_pokes();
         DISPATCHER_LOCK.release::<KePlatform>(old_irql);
     }
+}
+
+/// Les processeurs qui ordonnancent (ADR-029), un bit par numéro : celui du
+/// démarrage après [`init`], chaque autre après son [`run_processor`].
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn scheduling_processors() -> u32 {
+    // SAFETY: verrou tenu de acquire à release.
+    unsafe {
+        let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
+        let current = (*sched()).current;
+        DISPATCHER_LOCK.release::<KePlatform>(old_irql);
+        current.iter().enumerate().filter(|(_, t)| !t.is_null()).fold(0, |mask, (cpu, _)| mask | 1 << cpu)
+    }
+}
+
+/// L'affinité du thread courant devient `affinity`, dont un processeur au
+/// moins ordonnance ; s'il s'exécute sur un processeur qu'elle exclut, il le
+/// quitte avant le retour (un thread GUI va au processeur de démarrage :
+/// `win32k` a été écrit pour un seul processeur, ADR-029). Rend l'ancienne.
+///
+/// # Panics
+/// Si aucun processeur de `affinity` n'ordonnance.
+///
+/// # IRQL
+/// < DISPATCH_LEVEL, interruptions actives.
+pub fn set_current_affinity(affinity: u32) -> u32 {
+    // SAFETY: le thread courant est valide ; seul lui change son affinité.
+    let previous = unsafe { (*current_thread()).affinity };
+    loop {
+        // SAFETY: verrou tenu de acquire à release ; le thread courant est
+        // valide.
+        let moved = unsafe {
+            let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
+            let scheduling =
+                (0..MAX_PROCESSORS).any(|cpu| affinity & (1 << cpu) != 0 && !(*sched()).current[cpu].is_null());
+            if !scheduling {
+                DISPATCHER_LOCK.release::<KePlatform>(old_irql);
+                panic!("no processor schedules in the affinity {affinity:#x}");
+            }
+            let here = this_cpu();
+            (*sched()).set_affinity(current_thread(), affinity);
+            send_pokes();
+            // Its DISPATCH interrupt, requested, runs at the release: the
+            // thread leaves this processor there.
+            DISPATCHER_LOCK.release::<KePlatform>(old_irql);
+            affinity & (1 << here) != 0
+        };
+        if moved || affinity & (1 << hal::pcr::current_number()) != 0 {
+            return previous;
+        }
+    }
+}
+
+/// Le thread courant reste désormais sur le processeur de démarrage, quelle
+/// que soit l'affinité qu'on lui donne ensuite ([`set_thread_affinity`]) :
+/// un thread GUI, `win32k` ayant été écrit pour un seul processeur (pas de
+/// verrou global de USER, ADR-029). Il y va avant le retour.
+///
+/// # IRQL
+/// < DISPATCH_LEVEL, interruptions actives.
+pub fn pin_current_thread() {
+    // SAFETY: lock held from acquire to release; the current thread is valid.
+    unsafe {
+        let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
+        (*current_thread()).pinned = true;
+        DISPATCHER_LOCK.release::<KePlatform>(old_irql);
+    }
+    let _ = set_current_affinity(BOOT_PROCESSOR);
+}
+
+/// KeSetAffinityThread : l'affinité du thread `tid` devient `affinity`, sauf
+/// s'il reste sur le processeur de démarrage ([`pin_current_thread`]). Le
+/// thread courant quitte avant le retour un processeur qu'elle exclut, un
+/// autre thread à son prochain examen ([`Scheduler::set_affinity`]). Rend
+/// `false`, sans rien changer, si le thread n'existe pas ou si aucun
+/// processeur de `affinity` n'ordonnance.
+///
+/// # IRQL
+/// < DISPATCH_LEVEL, interruptions actives.
+pub fn set_thread_affinity(tid: usize, affinity: u32) -> bool {
+    // SAFETY: lock held from acquire to release; a registered thread is valid.
+    let (found, current) = unsafe {
+        let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
+        let t = (*threads()).get(tid);
+        let found = !t.is_null()
+            && (0..MAX_PROCESSORS).any(|cpu| affinity & (1 << cpu) != 0 && !(*sched()).current[cpu].is_null());
+        let current = found && t == current_thread();
+        if found && !current && (*sched()).set_affinity_unless_pinned(t, affinity) {
+            send_pokes();
+        }
+        DISPATCHER_LOCK.release::<KePlatform>(old_irql);
+        (found, current)
+    };
+    // SAFETY: only the current thread changes its own `pinned`.
+    if current && !unsafe { (*current_thread()).pinned } {
+        let _ = set_current_affinity(affinity);
+    }
+    found
 }
 
 /// Priorité courante du thread appelant, boost compris.
@@ -1619,7 +2076,8 @@ pub(crate) fn record(tid: usize) -> Option<crate::report::Record> {
         record.priority = (*t).priority;
         record.base_priority = (*t).base_priority;
         record.user_mode = (*t).user_mode;
-        record.current = t == current_thread();
+        // On a processor: its saved context is stale.
+        record.current = (*t).tcb.state == ThreadState::Running;
         record.wait_mode = (*t).tcb.wait_mode;
         record.alertable = (*t).tcb.alertable;
         let blocks = (*t).tcb.wait_block_list;
@@ -1718,7 +2176,14 @@ pub fn terminate_user_threads() {
         let current = current_thread();
         for tid in 0..(*threads()).tid_bound() {
             let t = (*threads()).get(tid);
-            if t.is_null() || t == current || !(*t).user_mode || (*t).tcb.state == ThreadState::Terminated {
+            // Those of the old loader stay on the boot processor, the shell's:
+            // none runs elsewhere. A thread running on another processor
+            // could not end here.
+            if t.is_null()
+                || t == current
+                || !(*t).user_mode
+                || matches!((*t).tcb.state, ThreadState::Terminated | ThreadState::Running)
+            {
                 continue;
             }
             if (*t).tcb.state == ThreadState::Ready {
@@ -1748,9 +2213,10 @@ pub fn terminate_current_thread() {
     // autre thread.
     unsafe {
         DISPATCHER_LOCK.acquire::<KePlatform>();
-        assert!(current != (*sched()).idle, "the idle thread cannot end");
+        let cpu = this_cpu();
+        assert!(!(*sched()).is_idle(cpu, current), "the idle thread cannot end");
         ki_thread_exit::<KePlatform>(ptr::addr_of_mut!((*current).tcb));
-        let next = (*sched()).select_next();
+        let next = (*sched()).select_next(cpu);
         switch_to(current, next);
     }
     unreachable!("a terminated thread was resumed");
@@ -1770,17 +2236,26 @@ pub fn schedule() {
     // la commutation, qui le relâche, ou jusqu'au release.
     unsafe {
         let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
-        match (*sched()).dispatch(ticks) {
+        let next = (*sched()).dispatch(this_cpu(), ticks);
+        send_pokes();
+        match next {
             Some(next) => switch_to(old, next),
             None => DISPATCHER_LOCK.release::<KePlatform>(old_irql),
         }
     }
 }
 
-/// Le thread idle, à priorité 0, quand aucun autre n'est prêt. Sa première
-/// commutation l'amène ici verrou relâché, à DISPATCH_LEVEL, interruptions
-/// masquées.
+/// Le thread idle du processeur de démarrage, à priorité 0, quand aucun
+/// autre n'est prêt. Sa première commutation l'amène ici verrou relâché, à
+/// DISPATCH_LEVEL, interruptions masquées.
 extern "C" fn idle_thread_main() -> ! {
+    idle_loop()
+}
+
+/// La boucle d'un thread idle : `hlt` jusqu'à la prochaine interruption,
+/// dont l'épilogue commute s'il le faut (une horloge, une IPI d'un autre
+/// processeur qui lui donne un thread prêt).
+fn idle_loop() -> ! {
     x86_64::instructions::interrupts::enable();
     hal::irql::lower(Irql::Passive);
     loop {
@@ -1970,9 +2445,9 @@ mod tests {
             assert!(!ready(&mut s, t, false), "a peer waits for the end of the quantum");
         }
         for &t in &peers {
-            assert_eq!(s.dispatch(QUANTUM_TICKS), Some(t));
+            assert_eq!(s.dispatch(0, QUANTUM_TICKS), Some(t));
         }
-        assert_eq!(s.dispatch(QUANTUM_TICKS), Some(boot), "round robin, behind its 200 peers");
+        assert_eq!(s.dispatch(0, QUANTUM_TICKS), Some(boot), "round robin, behind its 200 peers");
     }
 
     /// Ordonnanceur d'un processeur : le thread de démarrage (priorité
@@ -1981,7 +2456,7 @@ mod tests {
         let mut s = Box::new(Scheduler::new());
         let boot = thread(NORMAL_PRIORITY);
         // SAFETY: threads du test, jamais libérés.
-        unsafe { s.start(boot, thread(IDLE_PRIORITY)) };
+        unsafe { s.start(0, boot, thread(IDLE_PRIORITY)) };
         (s, boot)
     }
 
@@ -2000,8 +2475,8 @@ mod tests {
         let (mut s, boot) = scheduler();
         let high = thread(NORMAL_PRIORITY + 1);
         assert!(ready(&mut s, high, false), "preempts the current thread");
-        assert_eq!(s.dispatch(0), Some(high));
-        assert_eq!(s.current, high);
+        assert_eq!(s.dispatch(0, 0), Some(high));
+        assert_eq!(s.current[0], high);
         assert_eq!(state(high), ThreadState::Running);
         assert_eq!(state(boot), ThreadState::Ready, "the preempted thread is queued");
     }
@@ -2015,10 +2490,10 @@ mod tests {
         unsafe {
             assert!(s.set_base_priority(t, 11), "now above the boot thread");
             assert_eq!(((*t).base_priority, (*t).priority), (11, 11));
-            assert_eq!(s.dispatch(0), Some(t), "queued at its new priority");
+            assert_eq!(s.dispatch(0, 0), Some(t), "queued at its new priority");
             assert_eq!(state(boot), ThreadState::Ready);
             assert!(s.set_base_priority(boot, 12), "the preempted thread, raised above the current one");
-            assert_eq!(s.dispatch(0), Some(boot));
+            assert_eq!(s.dispatch(0, 0), Some(boot));
             // A thread that waits, boosted 2 over its base: the boost is
             // kept, under 15.
             let waiting = thread(NORMAL_PRIORITY);
@@ -2040,7 +2515,7 @@ mod tests {
         unsafe {
             assert!(!s.set_base_priority(boot, 9), "raised: still the best");
             assert!(s.set_base_priority(boot, 7), "lowered under the ready one");
-            assert_eq!(s.dispatch(0), Some(peer));
+            assert_eq!(s.dispatch(0, 0), Some(peer));
             assert!(!s.set_base_priority(peer, LOW_REALTIME_PRIORITY + 2), "the current one, raised");
             assert_eq!((*peer).priority, LOW_REALTIME_PRIORITY + 2, "real time: no boost carried");
         }
@@ -2049,22 +2524,22 @@ mod tests {
     #[test]
     fn a_yield_goes_to_a_ready_peer_only() {
         let (mut s, boot) = scheduler();
-        assert_eq!(s.yield_to_equal(), None, "nobody ready: the thread goes on");
+        assert_eq!(s.yield_to_equal(0), None, "nobody ready: the thread goes on");
         let low = thread(NORMAL_PRIORITY - 1);
         ready(&mut s, low, false);
-        assert_eq!(s.yield_to_equal(), None, "a lower thread does not get the processor");
+        assert_eq!(s.yield_to_equal(0), None, "a lower thread does not get the processor");
         let peer = thread(NORMAL_PRIORITY);
         let other = thread(NORMAL_PRIORITY);
         ready(&mut s, peer, false);
         ready(&mut s, other, false);
         // SAFETY: test threads, valid.
         unsafe { (*boot).quantum = 1 };
-        assert_eq!(s.yield_to_equal(), Some(peer), "the first of its peers");
+        assert_eq!(s.yield_to_equal(0), Some(peer), "the first of its peers");
         // SAFETY: as above.
         assert_eq!(unsafe { (*boot).quantum }, QUANTUM, "a fresh quantum for the one that yielded");
-        assert_eq!(s.yield_to_equal(), Some(other));
-        assert_eq!(s.yield_to_equal(), Some(boot), "behind its peers, then its turn");
-        assert_eq!(s.select_next(), peer, "the queue goes on in order");
+        assert_eq!(s.yield_to_equal(0), Some(other));
+        assert_eq!(s.yield_to_equal(0), Some(boot), "behind its peers, then its turn");
+        assert_eq!(s.select_next(0), peer, "the queue goes on in order");
     }
 
     #[test]
@@ -2072,9 +2547,9 @@ mod tests {
         let (mut s, boot) = scheduler();
         let peer = thread(NORMAL_PRIORITY);
         assert!(!ready(&mut s, peer, false));
-        assert_eq!(s.dispatch(1), None, "one tick of the quantum left");
-        assert_eq!(s.dispatch(1), Some(peer));
-        assert_eq!(s.dispatch(2), Some(boot), "round robin");
+        assert_eq!(s.dispatch(0, 1), None, "one tick of the quantum left");
+        assert_eq!(s.dispatch(0, 1), Some(peer));
+        assert_eq!(s.dispatch(0, 2), Some(boot), "round robin");
     }
 
     /// Two threads of one priority that spin, the current one with
@@ -2085,7 +2560,7 @@ mod tests {
         ready(&mut s, thread(NORMAL_PRIORITY), false);
         // SAFETY: test thread, valid.
         unsafe { (*boot).quantum = quantum };
-        charges.iter().filter(|&&ticks| s.dispatch(ticks).is_some()).count() as u64
+        charges.iter().filter(|&&ticks| s.dispatch(0, ticks).is_some()).count() as u64
     }
 
     fn ticks(charges: &[u32]) -> u64 {
@@ -2136,9 +2611,9 @@ mod tests {
         let (mut s, boot) = scheduler();
         let low = thread(NORMAL_PRIORITY - 1);
         assert!(!ready(&mut s, low, false));
-        assert_eq!(s.dispatch(QUANTUM_TICKS * 3), None, "quantum over, but no peer");
-        assert_eq!(s.current, boot);
-        assert_eq!(s.select_next(), low, "it runs once the current thread waits");
+        assert_eq!(s.dispatch(0, QUANTUM_TICKS * 3), None, "quantum over, but no peer");
+        assert_eq!(s.current[0], boot);
+        assert_eq!(s.select_next(0), low, "it runs once the current thread waits");
     }
 
     #[test]
@@ -2148,9 +2623,9 @@ mod tests {
         let high = thread(NORMAL_PRIORITY + 1);
         ready(&mut s, peer, false);
         ready(&mut s, high, false);
-        assert_eq!(s.dispatch(0), Some(high));
-        assert_eq!(s.select_next(), boot, "back at the head of its queue, before its peer");
-        assert_eq!(s.select_next(), peer);
+        assert_eq!(s.dispatch(0, 0), Some(high));
+        assert_eq!(s.select_next(0), boot, "back at the head of its queue, before its peer");
+        assert_eq!(s.select_next(0), peer);
     }
 
     #[test]
@@ -2160,19 +2635,19 @@ mod tests {
         let high = thread(NORMAL_PRIORITY + 1);
         ready(&mut s, peer, false);
         ready(&mut s, high, false);
-        assert_eq!(s.dispatch(QUANTUM_TICKS), Some(high));
-        assert_eq!(s.select_next(), peer);
-        assert_eq!(s.select_next(), boot);
+        assert_eq!(s.dispatch(0, QUANTUM_TICKS), Some(high));
+        assert_eq!(s.select_next(0), peer);
+        assert_eq!(s.select_next(0), boot);
     }
 
     #[test]
     fn idle_runs_when_nothing_is_ready_and_is_never_queued() {
         let (mut s, boot) = scheduler();
-        assert_eq!(s.select_next(), s.idle, "the boot thread waits");
-        assert_eq!(s.dispatch(5), None, "idle keeps the processor");
+        assert_eq!(s.select_next(0), s.idle[0], "the boot thread waits");
+        assert_eq!(s.dispatch(0, 5), None, "idle keeps the processor");
         assert_eq!(s.summary, 0);
         assert!(ready(&mut s, boot, false), "any ready thread preempts idle");
-        assert_eq!(s.dispatch(0), Some(boot));
+        assert_eq!(s.dispatch(0, 0), Some(boot));
         assert_eq!(s.summary, 0, "idle was not queued");
         assert_eq!(state(boot), ThreadState::Running);
     }
@@ -2204,11 +2679,11 @@ mod tests {
         let woken = thread(NORMAL_PRIORITY - 1);
         // SAFETY: thread du test, hors file.
         assert!(unsafe { s.ready_unwaited(woken, 2) }, "boosted above the boot thread");
-        assert_eq!(s.dispatch(0), Some(woken));
-        assert_eq!(s.dispatch(QUANTUM_TICKS), Some(boot), "one level down: a peer of the boot thread");
+        assert_eq!(s.dispatch(0, 0), Some(woken));
+        assert_eq!(s.dispatch(0, QUANTUM_TICKS), Some(boot), "one level down: a peer of the boot thread");
         assert_eq!(priority(woken), NORMAL_PRIORITY);
-        assert_eq!(s.dispatch(QUANTUM_TICKS), Some(woken), "round robin at the decayed priority");
-        assert_eq!(s.dispatch(QUANTUM_TICKS), Some(boot), "back at its base, below the boot thread");
+        assert_eq!(s.dispatch(0, QUANTUM_TICKS), Some(woken), "round robin at the decayed priority");
+        assert_eq!(s.dispatch(0, QUANTUM_TICKS), Some(boot), "back at its base, below the boot thread");
         assert_eq!(priority(woken), NORMAL_PRIORITY - 1);
         assert_eq!(priority(boot), NORMAL_PRIORITY, "an unboosted thread keeps its priority");
     }
@@ -2267,15 +2742,15 @@ mod tests {
         let (mut s, boot) = scheduler();
         let low = thread(4);
         ready(&mut s, low, false);
-        assert_eq!(s.dispatch(STARVATION_TICKS as u32 - 1), None, "the boot thread keeps the processor");
+        assert_eq!(s.dispatch(0, STARVATION_TICKS as u32 - 1), None, "the boot thread keeps the processor");
         assert!(!s.scan_starved(STARVATION_TICKS), "not starved yet");
         assert_eq!(priority(low), 4);
-        assert_eq!(s.dispatch(1), None);
+        assert_eq!(s.dispatch(0, 1), None);
         assert!(s.scan_starved(STARVATION_TICKS), "starved: raised above the boot thread");
         assert_eq!(priority(low), LOW_REALTIME_PRIORITY - 1);
-        assert_eq!(s.dispatch(0), Some(low));
-        assert_eq!(s.dispatch(2 * QUANTUM_TICKS - 1), None, "a double quantum");
-        assert_eq!(s.dispatch(1), Some(boot), "back at its base once it is over");
+        assert_eq!(s.dispatch(0, 0), Some(low));
+        assert_eq!(s.dispatch(0, 2 * QUANTUM_TICKS - 1), None, "a double quantum");
+        assert_eq!(s.dispatch(0, 1), Some(boot), "back at its base once it is over");
         assert_eq!(priority(low), 4);
     }
 
@@ -2298,7 +2773,7 @@ mod tests {
                 let next = *now + hal::timer::CLOCK_INTERVAL_MS * MS;
                 let ticks = hal::timer::ticks_completed(*now, next);
                 if ticks > 0 {
-                    s.dispatch(ticks);
+                    s.dispatch(0, ticks);
                 }
                 *now = next;
             }
@@ -2360,7 +2835,7 @@ mod tests {
         let (mut s, boot) = scheduler();
         // SAFETY: thread courant du test, hors file.
         unsafe { (*boot).priority = NORMAL_PRIORITY + 2 };
-        assert_eq!(s.dispatch(QUANTUM_TICKS), None, "nothing else is ready");
+        assert_eq!(s.dispatch(0, QUANTUM_TICKS), None, "nothing else is ready");
         assert_eq!(priority(boot), NORMAL_PRIORITY + 1);
     }
 
@@ -2373,10 +2848,199 @@ mod tests {
         ready(&mut s, b, false);
         // SAFETY: threads du test.
         unsafe { s.unready(a) };
-        assert_eq!(s.highest(), Some(4));
+        assert_eq!(s.highest_for(0), Some(4));
         // SAFETY: comme ci-dessus.
         unsafe { s.unready(b) };
-        assert_eq!(s.highest(), None);
-        assert_eq!(s.select_next(), s.idle);
+        assert_eq!(s.highest_for(0), None);
+        assert_eq!(s.select_next(0), s.idle[0]);
+    }
+
+    // ── Plusieurs processeurs (ADR-029) ──────────────────────────────────────
+
+    /// Un ordonnanceur à `n` processeurs : le 0 exécute un thread de priorité
+    /// normale, les autres leur thread idle.
+    fn processors(n: usize) -> (Box<Scheduler>, *mut Thread) {
+        let (mut s, boot) = scheduler();
+        for cpu in 1..n {
+            let idle = thread(IDLE_PRIORITY);
+            // SAFETY: threads du test, jamais libérés.
+            unsafe { s.start(cpu, idle, idle) };
+        }
+        assert_eq!(s.take_pokes(), 0);
+        (s, boot)
+    }
+
+    fn with_affinity(priority: u8, affinity: u32) -> *mut Thread {
+        let t = thread(priority);
+        // SAFETY: thread du test, à lui seul.
+        unsafe { (*t).affinity = affinity };
+        t
+    }
+
+    #[test]
+    fn a_ready_thread_goes_to_an_idle_processor_which_takes_it() {
+        let (mut s, boot) = processors(3);
+        let t = thread(NORMAL_PRIORITY);
+        assert!(ready(&mut s, t, false));
+        let poked = s.take_pokes();
+        assert_eq!(poked.count_ones(), 1, "one processor designated: {poked:#b}");
+        let cpu = poked.trailing_zeros() as usize;
+        assert_ne!(cpu, 0, "an idle processor, not the busy one");
+        assert_eq!(s.dispatch(cpu, 0), Some(t));
+        assert_eq!(s.current[0], boot, "the boot processor keeps its thread");
+    }
+
+    #[test]
+    fn two_ready_threads_go_to_two_idle_processors() {
+        let (mut s, _) = processors(3);
+        let (a, b) = (thread(NORMAL_PRIORITY), thread(NORMAL_PRIORITY));
+        assert!(ready(&mut s, a, false));
+        assert!(ready(&mut s, b, false));
+        assert_eq!(s.take_pokes(), 0b110, "each its own processor");
+        assert_eq!(s.dispatch(1, 0), Some(a));
+        assert_eq!(s.dispatch(2, 0), Some(b));
+    }
+
+    #[test]
+    fn a_designated_processor_that_finds_nothing_is_idle_again() {
+        let (mut s, _) = processors(2);
+        let t = thread(NORMAL_PRIORITY);
+        ready(&mut s, t, false);
+        assert_eq!(s.take_pokes(), 0b10);
+        // SAFETY: le thread prêt du test.
+        unsafe { s.unready(t) };
+        assert_eq!(s.dispatch(1, 0), None);
+        assert!(ready(&mut s, thread(NORMAL_PRIORITY), false));
+        assert_eq!(s.take_pokes(), 0b10, "designated again");
+    }
+
+    #[test]
+    fn a_processor_takes_only_the_threads_of_its_affinity() {
+        let (mut s, _) = processors(2);
+        let pinned = with_affinity(NORMAL_PRIORITY + 2, BOOT_PROCESSOR);
+        let free = thread(NORMAL_PRIORITY);
+        ready(&mut s, pinned, false);
+        assert_eq!(s.take_pokes(), 0b01, "the boot processor's thread is less urgent");
+        ready(&mut s, free, false);
+        assert_eq!(s.take_pokes(), 0b10);
+        assert_eq!(s.dispatch(1, 0), Some(free), "the pinned thread, more urgent, is not its own");
+        assert_eq!(s.dispatch(0, 0), Some(pinned));
+    }
+
+    #[test]
+    fn a_ready_thread_preempts_the_least_urgent_of_the_busy_processors() {
+        let (mut s, _) = processors(3);
+        let (low, mid) = (thread(4), thread(6));
+        ready(&mut s, low, false);
+        ready(&mut s, mid, false);
+        s.take_pokes();
+        assert_eq!(s.dispatch(1, 0), Some(mid), "the most urgent ready thread first");
+        assert_eq!(s.dispatch(2, 0), Some(low));
+        let urgent = thread(10);
+        assert!(ready(&mut s, urgent, false));
+        assert_eq!(s.take_pokes(), 0b100, "processor 2 runs the least urgent thread");
+        assert_eq!(s.dispatch(2, 0), Some(urgent));
+        assert_eq!(state(low), ThreadState::Ready);
+        let peer = thread(6);
+        assert!(!ready(&mut s, peer, false), "nobody runs a less urgent thread than it");
+        assert_eq!(s.take_pokes(), 0);
+    }
+
+    #[test]
+    fn threads_readied_together_designate_different_processors() {
+        // Vortex on PR 255: under one hold of the lock, the second urgent
+        // thread designated the processor the first had designated.
+        let (mut s, _) = processors(3);
+        let (low, mid) = (thread(4), thread(6));
+        ready(&mut s, low, false);
+        ready(&mut s, mid, false);
+        s.take_pokes();
+        assert_eq!(s.dispatch(1, 0), Some(mid));
+        assert_eq!(s.dispatch(2, 0), Some(low));
+        let (a, b) = (thread(15), thread(15));
+        assert!(ready(&mut s, a, false));
+        assert!(ready(&mut s, b, false));
+        assert_eq!(s.take_pokes(), 0b110, "the two least urgent processors");
+        assert_eq!(s.dispatch(2, 0), Some(a));
+        assert_eq!(s.dispatch(1, 0), Some(b));
+        // Idle processors designated count for the next ones too.
+        let (mut s, _) = processors(3);
+        let urgent = [thread(10), thread(10), thread(10)];
+        for t in urgent {
+            assert!(ready(&mut s, t, false));
+        }
+        assert_eq!(s.take_pokes(), 0b111, "two idle processors, then the busy one");
+        // A processor that examined its switch is designated by its thread
+        // again.
+        assert_eq!(s.dispatch(0, 0), Some(urgent[0]));
+        assert_eq!(s.dispatch(1, 0), Some(urgent[1]));
+        assert_eq!(s.dispatch(2, 0), Some(urgent[2]));
+        assert!(ready(&mut s, thread(11), false));
+        assert_eq!(s.take_pokes().count_ones(), 1);
+    }
+
+    #[test]
+    fn a_thread_its_affinity_excludes_leaves_its_processor() {
+        let (mut s, _) = processors(2);
+        let t = thread(NORMAL_PRIORITY);
+        ready(&mut s, t, false);
+        s.take_pokes();
+        assert_eq!(s.dispatch(1, 0), Some(t));
+        // SAFETY: un thread du test, courant sur le processeur 1.
+        unsafe { s.set_affinity(t, BOOT_PROCESSOR) };
+        assert_eq!(s.take_pokes(), 0b10, "its processor examines it");
+        assert_eq!(s.dispatch(1, 0), Some(s.idle[1]), "it leaves, nothing else for processor 1");
+        assert_eq!(state(t), ThreadState::Ready);
+        assert_eq!(s.highest_for(1), None);
+        assert_eq!(s.highest_for(0), Some(NORMAL_PRIORITY));
+    }
+
+    #[test]
+    fn a_pinned_thread_keeps_the_boot_processor_whatever_its_affinity() {
+        let (mut s, _) = processors(2);
+        let gui = with_affinity(NORMAL_PRIORITY, BOOT_PROCESSOR);
+        // SAFETY: thread du test, à lui seul.
+        unsafe { (*gui).pinned = true };
+        let worker = with_affinity(NORMAL_PRIORITY, BOOT_PROCESSOR);
+        ready(&mut s, gui, false);
+        ready(&mut s, worker, false);
+        s.take_pokes();
+        // SAFETY: threads prêts du test.
+        unsafe {
+            assert!(!s.set_affinity_unless_pinned(gui, 0b10), "a pinned thread is not moved");
+            assert!(s.set_affinity_unless_pinned(worker, 0b10));
+            assert_eq!((*gui).affinity, BOOT_PROCESSOR);
+        }
+        assert_eq!(s.take_pokes(), 0b10, "the worker designates processor 1");
+        assert_eq!(s.dispatch(1, 0), Some(worker));
+        assert_eq!(s.highest_for(1), None, "the pinned thread is not processor 1's");
+        assert_eq!(s.highest_for(0), Some(NORMAL_PRIORITY));
+    }
+
+    #[test]
+    fn only_the_boot_processor_advances_the_scheduler_clock() {
+        let (mut s, _) = processors(2);
+        s.dispatch(1, 5);
+        assert_eq!(s.clock, 0);
+        s.dispatch(0, 5);
+        assert_eq!(s.clock, 5);
+    }
+
+    #[test]
+    fn a_running_thread_lowered_under_a_ready_one_designates_its_processor() {
+        let (mut s, _) = processors(2);
+        let (t, waiting) = (thread(10), thread(9));
+        ready(&mut s, t, false);
+        s.take_pokes();
+        assert_eq!(s.dispatch(1, 0), Some(t));
+        // Processor 1 only: the boot processor's thread is not less urgent.
+        // SAFETY: thread du test, à lui seul.
+        unsafe { (*waiting).affinity = 0b10 };
+        ready(&mut s, waiting, false);
+        assert_eq!(s.take_pokes(), 0);
+        // SAFETY: un thread du test, courant sur le processeur 1.
+        assert!(unsafe { s.set_base_priority(t, 4) });
+        assert_eq!(s.take_pokes(), 0b10);
+        assert_eq!(s.dispatch(1, 0), Some(waiting));
     }
 }

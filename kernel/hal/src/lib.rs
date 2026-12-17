@@ -21,6 +21,7 @@ pub mod fb;
 pub mod fpu;
 pub mod gdt;
 pub mod idt;
+pub mod ipi;
 pub mod irql;
 pub mod msr;
 pub mod pci;
@@ -36,6 +37,7 @@ pub mod symbols;
 pub mod sync;
 pub mod sysenter;
 pub mod timer;
+pub mod tlb;
 pub mod trap;
 pub mod usermem;
 pub mod vmmdev;
@@ -77,6 +79,7 @@ pub unsafe fn init() {
         }
         timer::init(); // APIC timer calibration + periodic tick (needs IDT)
         pcr::set_current_apic_id(timer::local_apic_id());
+        tlb::init(); // the directory the boot processor runs in, in its KPCR
         ps2::init(); // flush PS/2 output buffer left by UEFI firmware
     }
     log::info!("HAL initialised");

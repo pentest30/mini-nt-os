@@ -531,9 +531,9 @@ impl Surface {
         // SAFETY: the system view maps `view.size()` bytes, at least
         // `count` pixels (`create_dib_section`), of pages resident while the
         // view lives, which is as long as `self`; `drawing` keeps the kernel
-        // to one slice at a time. The process writes through its own view
-        // only while the kernel does not run this thread at DISPATCH_LEVEL
-        // (one processor): pixel by pixel, as GdiFlush leaves it.
+        // to one slice at a time. Another thread of the process, on another
+        // processor (ADR-029), may write through its own view meanwhile, as
+        // on XP: the pixels they both write end as either left them.
         let pixels = unsafe { core::slice::from_raw_parts_mut(view.base() as *mut u32, count) };
         let Some(bitmap) = Bitmap::new(pixels, self.width, self.height, self.width, PixelLayout::Bgrx) else {
             return false;

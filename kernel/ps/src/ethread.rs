@@ -157,6 +157,13 @@ pub struct EThread {
     /// haute ou la plus basse de la classe de son processus
     /// (THREAD_PRIORITY_TIME_CRITICAL, THREAD_PRIORITY_IDLE), 0 sinon.
     saturation: core::sync::atomic::AtomicI8,
+    /// Affinity de KTHREAD : les processeurs où il peut s'exécuter
+    /// (ThreadAffinityMask), ceux de son processus au départ. Ke la suit, sauf
+    /// pour un thread GUI, qui reste sur le processeur de démarrage.
+    affinity: AtomicU32,
+    /// IdealProcessor : le processeur qu'il préfère (ThreadIdealProcessor),
+    /// une indication que l'ordonnanceur ne suit pas.
+    ideal_processor: AtomicU32,
     /// Win32Thread : ce que win32k garde de lui, une fois devenu un thread
     /// GUI ; rendu avec lui.
     win32_thread: KSpinLock<Option<Arc<dyn Any + Send + Sync>>>,
@@ -556,6 +563,63 @@ impl EThread {
         self.saturation.load(Ordering::Acquire)
     }
 
+    /// Affinity : les processeurs où il peut s'exécuter, parmi ceux qui ont
+    /// démarré ; ceux qu'on lui a donnés, même s'il reste sur le processeur de
+    /// démarrage (un thread GUI).
+    ///
+    /// # IRQL
+    /// Tout niveau.
+    pub fn affinity(&self) -> u32 {
+        self.affinity.load(Ordering::Acquire) & hal::pcr::active_mask()
+    }
+
+    /// NtSetInformationThread(`ThreadAffinityMask`, KeSetAffinityThread) : il
+    /// s'exécute désormais sur les processeurs de `affinity`, non nulle et
+    /// parmi ceux de son processus (`STATUS_INVALID_PARAMETER` sinon) ; le
+    /// thread courant quitte avant le retour un processeur qu'elle exclut.
+    /// Un thread GUI reste sur le processeur de démarrage.
+    ///
+    /// # IRQL
+    /// < DISPATCH_LEVEL.
+    pub fn set_affinity(&self, affinity: u32) -> Result<(), NtStatus> {
+        // Checked against its process's and given under the same lock: a
+        // process change between the two left the thread outside the new
+        // mask (Vortex on PR 257).
+        let _serialized = self.process.lock_affinity();
+        if affinity == 0 || affinity & !self.process.affinity() != 0 {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        self.apply_affinity(affinity);
+        Ok(())
+    }
+
+    /// Son affinité devient `affinity`, et celle de son thread Ke s'il
+    /// existe ([`ke::sched::set_thread_affinity`]).
+    ///
+    /// # IRQL
+    /// < DISPATCH_LEVEL.
+    pub(crate) fn apply_affinity(&self, affinity: u32) {
+        self.affinity.store(affinity, Ordering::Release);
+        if let Some(tid) = self.ke_tid() {
+            let _ = ke::sched::set_thread_affinity(tid, affinity);
+        }
+    }
+
+    /// NtSetInformationThread(`ThreadIdealProcessor`,
+    /// KeSetIdealProcessorThread) : rend le processeur qu'il préférait ;
+    /// `processor` le devient s'il a démarré (sinon rien ne change :
+    /// MAXIMUM_PROCESSORS le demande seulement).
+    ///
+    /// # IRQL
+    /// Tout niveau.
+    pub fn set_ideal_processor(&self, processor: u32) -> u32 {
+        if processor < hal::pcr::active_count().max(1) {
+            self.ideal_processor.swap(processor, Ordering::AcqRel)
+        } else {
+            self.ideal_processor.load(Ordering::Acquire)
+        }
+    }
+
     /// KeQueryBasePriorityThread : sa priorité de base moins celle de son
     /// processus, ou ±16 si elle est saturée.
     ///
@@ -929,6 +993,8 @@ fn start_thread(
             suspend_apc: UnsafeCell::new(MaybeUninit::uninit()),
             critical: AtomicBool::new(false),
             saturation: core::sync::atomic::AtomicI8::new(0),
+            affinity: AtomicU32::new(process.affinity()),
+            ideal_processor: AtomicU32::new(process.next_ideal_processor()),
             win32_thread: KSpinLock::new(None),
             impersonation: KSpinLock::new(None),
         },
@@ -976,6 +1042,12 @@ fn start_thread(
     let base = process.base_priority();
     if base != ke::sched::NORMAL_PRIORITY {
         ke::sched::set_base_priority(ke_tid, base);
+    }
+    // Its process's processors, the same way, under the lock of affinity
+    // changes: a change that missed the thread is read here.
+    {
+        let _serialized = process.lock_affinity();
+        thread.apply_affinity(process.affinity());
     }
     // Une fin du processus demandée avant que le thread Ke existe n'a pas pu
     // lui envoyer son APC.
