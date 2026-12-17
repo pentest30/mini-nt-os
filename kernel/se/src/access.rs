@@ -27,8 +27,8 @@ use alloc::vec::Vec;
 use abi::ntstatus::{NtStatus, STATUS_ACCESS_DENIED, STATUS_PRIVILEGE_NOT_HELD};
 use abi::object::{AccessMask, GenericMapping};
 use abi::security::{
-    ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, INHERIT_ONLY_ACE, SE_GROUP_ENABLED, SE_GROUP_USE_FOR_DENY_ONLY,
-    SE_SECURITY_PRIVILEGE, SE_TAKE_OWNERSHIP_PRIVILEGE,
+    ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, INHERIT_ONLY_ACE, SECURITY_IMPERSONATION, SE_GROUP_ENABLED,
+    SE_GROUP_USE_FOR_DENY_ONLY, SE_SECURITY_PRIVILEGE, SE_TAKE_OWNERSHIP_PRIVILEGE,
 };
 
 use crate::descriptor::SecurityDescriptor;
@@ -77,6 +77,24 @@ pub fn privilege_check(token: &Token, desired: AccessMask) -> Result<PrivilegeGr
         }
     }
     Ok(grant)
+}
+
+/// SeSinglePrivilegeCheck (SePrivilegeCheck d'un sujet) : le privilège
+/// `privilege` est actif dans le jeton du sujet. Ce jeton est celui dont le
+/// thread emprunte l'identité (`client`, au niveau de son emprunt), sinon le
+/// jeton primaire de son processus (`primary`) ; un emprunt aux niveaux
+/// Anonymous ou Identification n'en donne aucun. C'est ainsi que
+/// CreateProcessAsUser d'`advapi32` donne un jeton primaire : il emprunte sa
+/// propre identité (RtlImpersonateSelf), active SeAssignPrimaryTokenPrivilege
+/// dans cette copie, puis appelle NtSetInformationProcess(ProcessAccessToken).
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn subject_has_privilege(primary: &Token, client: Option<(&Token, u32)>, privilege: Luid) -> bool {
+    match client {
+        None => primary.is_privilege_enabled(privilege),
+        Some((token, level)) => level >= SECURITY_IMPERSONATION && token.is_privilege_enabled(privilege),
+    }
 }
 
 /// SepSidInToken : `sid` est l'utilisateur de `token` ou l'un de ses
@@ -323,6 +341,36 @@ mod tests {
         let foreign = SecurityDescriptor { owner: Some(Sid::LOCAL_SYSTEM), ..empty };
         assert_eq!(check(&foreign, &token, AccessMask::READ_CONTROL.0, &FILE), Err(STATUS_ACCESS_DENIED));
         assert_eq!(check(&foreign, &token, AccessMask::MAXIMUM_ALLOWED.0, &FILE), Err(STATUS_ACCESS_DENIED));
+    }
+
+    #[test]
+    fn a_thread_that_impersonates_has_the_privileges_of_its_token() {
+        // services.exe starts RpcSs as NetworkService on the second boot:
+        // CreateProcessAsUser impersonates the service itself, enables
+        // SeAssignPrimaryTokenPrivilege in that copy and gives the token. Read
+        // in the primary token alone, where it is disabled, the privilege was
+        // refused (ERROR_PRIVILEGE_NOT_HELD), and COM had no RpcSs.
+        let assign = Luid(SE_ASSIGNPRIMARYTOKEN_PRIVILEGE.into());
+        let holding = Token::system();
+        assert!(!subject_has_privilege(&holding, None, assign), "held, but disabled in the primary token");
+        let own = holding.duplicate(TOKEN_TYPE_IMPERSONATION, SECURITY_IMPERSONATION);
+        let enable = Privilege { luid: assign, attributes: SE_PRIVILEGE_ENABLED };
+        own.adjust_privileges(PrivilegeChange::Set(&[enable]), None).unwrap();
+        assert!(!subject_has_privilege(&holding, None, assign), "the copy is not the primary token");
+        assert!(
+            subject_has_privilege(&holding, Some((&own, SECURITY_IMPERSONATION)), assign),
+            "enabled in the token the thread impersonates"
+        );
+        assert!(
+            !subject_has_privilege(&holding, Some((&own, SECURITY_IDENTIFICATION)), assign),
+            "an identification gives no privilege"
+        );
+        holding.adjust_privileges(PrivilegeChange::Set(&[enable]), None).unwrap();
+        assert!(subject_has_privilege(&holding, None, assign));
+        assert!(
+            !subject_has_privilege(&holding, Some((&token(), SECURITY_DELEGATION)), assign),
+            "the client's token decides, not the primary one"
+        );
     }
 
     #[test]
