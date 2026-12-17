@@ -1,0 +1,16 @@
+# The clock against the real-time clock (M8, docs/compat/m8-timers.md): the
+# performance counter, which the interrupt time, GetTickCount and the system
+# time follow (ADR-026), keeps time with the RTC between two starts of a
+# second 5 s apart, to 0.1 %. QEMU's RTC follows the host's clock. The
+# calibration (hal::timer) measures the TSC and the APIC timer against the
+# PIT between readings of the three clocks; when it ended a 10 ms window as
+# the processor saw the PIT run out, a loaded host made it measure the TSC
+# up to 63 % fast.
+features = test-clock-rtc
+cpus     = default, intel
+timeout  = 120
+
+expect = HAL timer: 3 PIT windows of 25 ms
+expect = [clock] the performance counter keeps time with the RTC
+
+forbid = *** STOP:

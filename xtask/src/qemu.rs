@@ -195,6 +195,9 @@ pub struct Machine {
     pub system_disk: Option<PathBuf>,
     /// Real boot disk; replaces the virtual FAT ESP.
     pub boot_disk: Option<PathBuf>,
+    /// A sound card, QEMU's Intel HDA (ICH6) and its output codec, whose
+    /// sound QEMU writes to this WAV file; none without it.
+    pub sound: Option<PathBuf>,
 }
 
 impl Machine {
@@ -242,6 +245,10 @@ impl Machine {
                 cmd.args(["-device", "ide-hd,drive=system,bus=ide.1"]);
             }
             (None, None) => {}
+        }
+        if let Some(wav) = &self.sound {
+            cmd.arg("-audiodev").arg(format!("wav,id=sound,path={}", wav.display().to_string().replace(',', ",,")));
+            cmd.args(["-device", "intel-hda", "-device", "hda-output,audiodev=sound"]);
         }
         cmd.args(["-m", &format!("{}M", self.memory_mb), "-no-reboot"]);
         Ok(cmd)
@@ -338,8 +345,24 @@ pub fn boot_and_watch(
         earlier.push_str(&read_lossy(&serial_log));
     }
     let serial_log = run_dir.join("serial.log");
-    let outcome =
-        boot_once(machine_of(scenario.boots), opts, scenario, timeout, run_dir, &serial_log, &earlier, End::Markers)?;
+    let last = machine_of(scenario.boots);
+    let outcome = boot_once(last, opts, scenario, timeout, run_dir, &serial_log, &earlier, End::Markers)?;
+    // What the guest played, once QEMU has ended (its file is complete; each
+    // boot writes it anew, the last boot's is kept).
+    if outcome.passed && !scenario.sound.is_empty() {
+        let wav = last.sound.as_deref().expect("`sound` needs `audio`, checked with the scenario");
+        match crate::wav::check_file(wav, &scenario.sound) {
+            Ok(found) => {
+                for tone in found {
+                    println!(
+                        "xtask: {}: sound.wav: {:.1} Hz for {} ms at {} ms",
+                        scenario.name, tone.hertz, tone.milliseconds, tone.start_ms
+                    );
+                }
+            }
+            Err(why) => return Ok(Outcome { passed: false, reason: why, elapsed: start.elapsed(), ..outcome }),
+        }
+    }
     Ok(Outcome { elapsed: start.elapsed(), ..outcome })
 }
 
@@ -587,6 +610,7 @@ mod tests {
             data_dir: None,
             system_disk: None,
             boot_disk: None,
+            sound: None,
         };
         let command = machine.command(&options).expect("a command");
         command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()

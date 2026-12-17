@@ -8,7 +8,9 @@
 # (`cargo xtask fetch-userland`, its archive cached by its pinned SHA-256),
 # with the native test programs of tests/native/ compiled by MinGW and clang;
 # and two boots on an ATA system disk, a file and a registry value kept,
-# checked by fsck.vfat.
+# checked by fsck.vfat; and the sound of a session (M8): the services that
+# start, the kernel's sound filter, and waveOut, whose tones xtask finds in
+# the sound.wav of QEMU's HD Audio card.
 name: CI
 
 on:
@@ -87,6 +89,8 @@ jobs:
             args: --scenario smoke --cpu default
           - name: smoke, Intel CPU, SYSENTER
             args: --scenario smoke --cpu intel
+          - name: the clock against the RTC, the timer calibrated on three clocks (M8)
+            args: --scenario clock-rtc
           - name: kernel stack overflow, STOP screen
             args: --scenario stack-overflow
           - name: event ping-pong between two kernel threads (M1)
@@ -112,6 +116,10 @@ jobs:
             userland: true
           - name: native programs linked to ntdll, MinGW and SEH (M3, S1)
             args: --scenario native
+            userland: true
+            native: true
+          - name: named pipes, NPFS and TransactNamedPipe (M5, AMD + Intel)
+            args: --scenario pipes
             userland: true
             native: true
           - name: a COM local server activated by CoGetClassObject, RpcSs in the session (M8)
@@ -143,6 +151,21 @@ jobs:
           - name: a registry value on C after a reboot, the SYSTEM hive flushed; fsck.vfat (M4)
             args: --scenario registry-persistence
             userland: true
+            fsck: true
+          - name: the services of a session, PlugPlay answers by RPC (M8, sound)
+            args: --scenario session-services
+            userland: true
+            native: true
+            fsck: true
+          - name: the kernel's sound filter, a waveOut output and a mixer for winmm (M8, sound)
+            args: --scenario sound-devices
+            userland: true
+            native: true
+            fsck: true
+          - name: two tones played by waveOut, found in QEMU's sound.wav (M8, sound)
+            args: --scenario wave-out
+            userland: true
+            native: true
             fsck: true
     steps:
       - uses: actions/checkout@v4

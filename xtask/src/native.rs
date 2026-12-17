@@ -143,6 +143,8 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["dinput1.c"], "DINPUT1.EXE", Toolchain::MinGwWin32),
     (&["cwphook1.c"], "CWPHOOK1.EXE", Toolchain::MinGwWin32),
     (&["pnp1.c"], "PNP1.EXE", Toolchain::MinGwWin32),
+    (&["sound1.c"], "SOUND1.EXE", Toolchain::MinGwWin32),
+    (&["wave1.c"], "WAVE1.EXE", Toolchain::MinGwWin32),
     (&["comsrv1.c"], "COMSRV1.EXE", Toolchain::MinGwWin32),
     (&["minoinit.c"], "MINOINIT.EXE", Toolchain::MinGwWin32),
 ];
