@@ -1057,6 +1057,26 @@ pub(crate) fn try_current_tid() -> Option<usize> {
 /// Commutations effectuées depuis le démarrage (statistiques, auto-tests).
 static CONTEXT_SWITCHES: AtomicU64 = AtomicU64::new(0);
 
+/// Les fins de quantum de deux threads de même priorité qui calculent sans
+/// attendre, seuls (ADR-028), quand `charged` interruptions d'horloge ont
+/// fini au moins un tick (`hal::timer::tick_interrupts`) et que le temps a
+/// passé `ticks` ticks de 10 ms.
+/// - Chacune de ces interruptions impute au quantum au moins un de ses
+///   [`QUANTUM_TICKS`] ticks : au moins une fin toutes les `QUANTUM_TICKS`.
+/// - Chaque fin demande un quantum entier, sauf celle du quantum entamé du
+///   premier : au plus une tous les `QUANTUM_TICKS` ticks, plus une.
+///
+/// Un hôte qui arrête le processeur, ou qui lève l'interruption en retard,
+/// fait finir plusieurs ticks à une seule interruption : moins de fins par
+/// tick, jamais par interruption (l'auto-test du quantum de `smoke`).
+///
+/// # IRQL
+/// Tout niveau.
+pub fn spinning_quantum_ends(charged: u64, ticks: u64) -> core::ops::RangeInclusive<u64> {
+    let quantum = u64::from(QUANTUM_TICKS);
+    charged / quantum..=ticks / quantum + 1
+}
+
 /// Nombre de commutations depuis le démarrage.
 ///
 /// # IRQL
@@ -2524,6 +2544,60 @@ mod tests {
         assert_eq!(s.dispatch(0, 1), None, "one tick of the quantum left");
         assert_eq!(s.dispatch(0, 1), Some(peer));
         assert_eq!(s.dispatch(0, 2), Some(boot), "round robin");
+    }
+
+    /// Two threads of one priority that spin, the current one with
+    /// `quantum` units left, each clock interrupt charging `charges[i]`
+    /// ticks: the switches.
+    fn spinning_switches(quantum: i32, charges: &[u32]) -> u64 {
+        let (mut s, boot) = scheduler();
+        ready(&mut s, thread(NORMAL_PRIORITY), false);
+        // SAFETY: test thread, valid.
+        unsafe { (*boot).quantum = quantum };
+        charges.iter().filter(|&&ticks| s.dispatch(0, ticks).is_some()).count() as u64
+    }
+
+    fn ticks(charges: &[u32]) -> u64 {
+        charges.iter().map(|&t| u64::from(t)).sum()
+    }
+
+    /// 200 ms (20 ticks) between two threads that spin: ten switches when
+    /// each tick comes on time. A loaded host that raises the clock
+    /// interrupt 90 ms late, twice (or stops the processor), leaves two:
+    /// one interrupt then completes nine ticks, and ends one quantum. Judged on the 200 ms, as `smoke` did, 4 to 40
+    /// failed ("2 switches in 200 ms" under 16 busy processes); judged
+    /// on the interrupts that charged the quantum, it is right. Charged at
+    /// each interrupt of 1 ms, the quantum makes a hundred.
+    #[test]
+    fn the_quantum_ends_follow_the_interrupts_that_charged_it() {
+        let on_time = [1; 20];
+        assert_eq!(spinning_switches(QUANTUM, &on_time), 10);
+        assert_eq!(spinning_quantum_ends(20, 20), 10..=11);
+        let stopped = [1, 9, 1, 9];
+        let switches = spinning_switches(QUANTUM, &stopped);
+        assert_eq!((switches, ticks(&stopped)), (2, 20), "one quantum end per interrupt, at most");
+        assert!(!(4..=40).contains(&switches), "the old judgement");
+        assert!(spinning_quantum_ends(4, 20).contains(&switches));
+        let per_interrupt = spinning_switches(QUANTUM, &[1; 200]);
+        assert_eq!(per_interrupt, 100);
+        assert!(!spinning_quantum_ends(20, 20).contains(&per_interrupt));
+    }
+
+    /// The bounds hold whatever the interrupts charged and whatever the
+    /// current thread had left of its quantum: every sequence of up to six
+    /// interrupts charging one to four ticks each.
+    #[test]
+    fn the_quantum_end_bounds_hold_for_any_charges() {
+        for len in 0..=6u32 {
+            for code in 0..4u32.pow(len) {
+                let charges: Vec<u32> = (0..len).map(|i| code / 4u32.pow(i) % 4 + 1).collect();
+                let expected = spinning_quantum_ends(u64::from(len), ticks(&charges));
+                for quantum in 1..=QUANTUM {
+                    let switches = spinning_switches(quantum, &charges);
+                    assert!(expected.contains(&switches), "{charges:?}, quantum {quantum}: {switches}");
+                }
+            }
+        }
     }
 
     #[test]

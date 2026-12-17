@@ -131,6 +131,7 @@ const APIC_TIMER_LVT: u64 = 0x320; // Timer Local Vector Table entry
 const APIC_TIMER_INIT: u64 = 0x380; // Initial count register
 const APIC_TIMER_CURRENT: u64 = 0x390; // Current count register (read-only)
 const APIC_TIMER_DIVIDE: u64 = 0x3E0; // Divide configuration register
+const APIC_IRR: u64 = 0x200; // Interrupt Request Registers (8 of 32 bits)
 
 /// Vector of the clock interrupt (APIC timer). Its priority class, 13, is
 /// CLOCK_LEVEL (`hal::irql`): the clock still ticks at DISPATCH_LEVEL.
@@ -233,6 +234,14 @@ static SHARED_DATA_ALIAS: AtomicU64 = AtomicU64::new(0);
 static CLOCK_HOOK: AtomicUsize = AtomicUsize::new(0);
 /// [`set_processor_clock_hook`].
 static PROCESSOR_CLOCK_HOOK: AtomicUsize = AtomicUsize::new(0);
+
+/// The clock interrupts that completed at least one scheduler tick
+/// ([`tick`]): Ke charged the quantum after each.
+static TICK_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
+
+/// Periods of the timer [`watch_clock_interrupt`] waits for the clock
+/// interrupt to be raised before it gives up: 5 s at 1 ms.
+const RAISE_LIMIT_PERIODS: u32 = 5_000;
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
@@ -557,6 +566,7 @@ pub fn tick() -> u32 {
     }
     let ticks = ticks_completed(previous, interrupt_time_100ns);
     if ticks > 0 {
+        TICK_INTERRUPTS.fetch_add(1, Ordering::Relaxed);
         // The splash screen's beat stays the scheduler's tick.
         crate::splash::tick();
     }
@@ -566,7 +576,10 @@ pub fn tick() -> u32 {
 /// The scheduler ticks ([`TICK_INTERVAL_MS`]) completed when the interrupt
 /// time goes from `previous` to `now` (in 100 ns, `now >= previous`): the
 /// multiples of the tick passed. Ke charges them to the quantum.
-fn ticks_completed(previous: u64, now: u64) -> u32 {
+///
+/// # IRQL
+/// Any level.
+pub fn ticks_completed(previous: u64, now: u64) -> u32 {
     const TICK: u64 = TICK_INTERVAL_MS * 10_000;
     u32::try_from(now / TICK - previous / TICK).unwrap_or(u32::MAX)
 }
@@ -694,8 +707,108 @@ pub fn set_resolution(hundred_ns: u32) {
     log::info!("timer::set_resolution: {}ms interval ({}×100ns request)", ms, hundred_ns);
 }
 
+/// The clock interrupts since the start that completed at least one
+/// scheduler tick ([`TICK_INTERVAL_MS`]): Ke charged the quantum after each
+/// (ADR-028). One of them completes several ticks when it came late: the
+/// host of a virtual machine stopped the processor, or raised the
+/// interrupt late.
+///
+/// # IRQL
+/// Any level.
+pub fn tick_interrupts() -> u64 {
+    TICK_INTERRUPTS.load(Ordering::Relaxed)
+}
+
+/// Whether the local APIC holds the clock interrupt pending: raised by its
+/// timer, not yet taken by the processor (its bit in the IRR).
+///
+/// # IRQL
+/// Any level, once the timer is running (`init`).
+pub fn clock_interrupt_pending() -> bool {
+    let register = APIC_IRR + 0x10 * u64::from(CLOCK_VECTOR / 32);
+    // SAFETY: the APIC is mapped, or in x2APIC mode, once `init` has run;
+    // the IRR is read-only.
+    let bits = unsafe { apic_read(register) };
+    bits & (1 << (CLOCK_VECTOR % 32)) != 0
+}
+
+/// What [`watch_clock_interrupt`] saw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClockWatch {
+    /// The processor took the clock interrupt: the interrupt time moved.
+    Taken,
+    /// The clock interrupt stayed pending over the periods watched.
+    Masked,
+    /// The timer did not raise it in [`RAISE_LIMIT_PERIODS`] periods.
+    NotRaised,
+}
+
+/// Watches the clock interrupt at the current IRQL: until the processor
+/// takes it, or until it has stayed pending at the APIC over `periods` ends
+/// of the timer's period. The self-tests check with it what the IRQL masks.
+///
+/// Only the periods where the APIC holds the interrupt pending count. Under
+/// TCG, the timer's count follows the host's clock, but QEMU raises its
+/// interrupt from another thread, which a loaded host can leave waiting:
+/// with 16 busy processes on 12 cores, `smoke` saw one interrupt raised in
+/// 37 ms of counting, none in the next 38 (docs/compat/m8-timers.md).
+///
+/// # IRQL
+/// Any level, once the timer is running (`init`).
+pub fn watch_clock_interrupt(periods: u32) -> ClockWatch {
+    // SAFETY: the APIC is mapped, or in x2APIC mode, once `init` has run;
+    // the current-count register is read-only.
+    let count = || unsafe { apic_read(APIC_TIMER_CURRENT) };
+    let mut last = count();
+    let period_ended = move || {
+        let now = count();
+        // Counted down to 0, then reloaded.
+        let ended = now > last;
+        last = now;
+        ended
+    };
+    let start = interrupt_time();
+    watch(periods, RAISE_LIMIT_PERIODS, period_ended, clock_interrupt_pending, || interrupt_time() != start)
+}
+
+/// [`watch_clock_interrupt`] on its clocks: `period_ended` says whether a
+/// period of the timer ended since its last call, `pending` whether the
+/// APIC holds the interrupt, `taken` whether the processor took it. Gives
+/// up after `limit` periods without the interrupt.
+fn watch(
+    periods: u32,
+    limit: u32,
+    mut period_ended: impl FnMut() -> bool,
+    mut pending: impl FnMut() -> bool,
+    mut taken: impl FnMut() -> bool,
+) -> ClockWatch {
+    let (mut held, mut quiet) = (0, 0);
+    loop {
+        if taken() {
+            return ClockWatch::Taken;
+        }
+        let is_pending = pending();
+        if period_ended() {
+            if is_pending {
+                held += 1;
+                if held >= periods {
+                    return ClockWatch::Masked;
+                }
+            } else {
+                quiet += 1;
+                if quiet >= limit {
+                    return ClockWatch::NotRaised;
+                }
+            }
+        }
+        core::hint::spin_loop();
+    }
+}
+
 /// Waits for `periods` periods of the APIC timer by watching its count reload,
-/// without its interrupt: the self-tests check with it what the IRQL masks.
+/// without its interrupt: `clock_self_test` masks the clock that long. Under
+/// emulation, the interrupt of a period seen to end may come later
+/// ([`watch_clock_interrupt`]).
 ///
 /// # IRQL
 /// Any level, once the timer is running (`init`).
@@ -1054,6 +1167,7 @@ mod tests {
         assert_eq!(x2apic_msr(APIC_TIMER_INIT), 0x838);
         assert_eq!(x2apic_msr(APIC_TIMER_CURRENT), 0x839);
         assert_eq!(x2apic_msr(APIC_TIMER_DIVIDE), 0x83E);
+        assert_eq!(x2apic_msr(APIC_IRR + 0x10 * u64::from(CLOCK_VECTOR / 32)), 0x826);
     }
 
     /// A Raptor Lake laptop (i7-1355U: 38.4 MHz crystal, TSC ratio 136/2),
@@ -1098,6 +1212,36 @@ mod tests {
         assert_eq!(ticks_completed(100_037, 110_041), 0, "10 to 11 ms");
         assert_eq!(ticks_completed(5 * tick + 3, 8 * tick + 1), 3, "three ticks late");
         assert_eq!(ticks_completed(7 * tick, 7 * tick), 0, "the time did not move");
+    }
+
+    /// An APIC whose timer raises the clock interrupt `raised_at` periods
+    /// after the watch starts, and a processor that takes it unless
+    /// `masked`, watched over `periods`: what the watch saw, after how many
+    /// periods.
+    fn watched(periods: u32, raised_at: u32, masked: bool) -> (ClockWatch, u32) {
+        use core::cell::Cell;
+        let elapsed = Cell::new(0);
+        let raised = || elapsed.get() >= raised_at;
+        let period_ended = || {
+            elapsed.set(elapsed.get() + 1);
+            true
+        };
+        let seen = watch(periods, 100, period_ended, raised, || raised() && !masked);
+        (seen, elapsed.get())
+    }
+
+    /// The clock interrupt raised late by a loaded host (`smoke` under TCG:
+    /// none raised in 38 ms of the timer's count). Spinning 30 periods and
+    /// looking, as `tpr_self_test` did, saw no interrupt at DISPATCH_LEVEL
+    /// and none pending at HIGH_LEVEL. Counting only the periods where it
+    /// is pending, the watch sees it taken, or masked over 30 periods.
+    #[test]
+    fn a_clock_interrupt_raised_late_is_still_watched() {
+        assert_eq!(watched(30, 0, false), (ClockWatch::Taken, 0));
+        assert_eq!(watched(30, 38, false), (ClockWatch::Taken, 38), "raised late, taken");
+        assert_eq!(watched(30, 0, true), (ClockWatch::Masked, 30));
+        assert_eq!(watched(30, 38, true), (ClockWatch::Masked, 68), "30 periods pending, after 38 without");
+        assert_eq!(watched(30, 500, false), (ClockWatch::NotRaised, 100), "never raised");
     }
 
     /// Three clock interrupts lost (merged by the APIC while masked, or late
