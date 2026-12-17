@@ -58,67 +58,39 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [245](https://github.com/pentest30/mini-nt-os/pull/245) | 3 | 1 | 2 | 0 | 0 | 0 | 2 |
 | [249](https://github.com/pentest30/mini-nt-os/pull/249) | 8 | 1 | 3 | 2 | 2 | 0 | 0 |
 | [251](https://github.com/pentest30/mini-nt-os/pull/251) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| **Total** | **161** | **86** | **27** | **11** | **9** | **28** | **10** |
-
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251 et 256 ; sur les PR 173, 175, 178, 212, 215 et
-220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR
-256 (`ccd0965` et `926bf6e`, le 2026-12-13 : des tests de FSCTL_PIPE_TRANSCEIVE et le scénario `pipes` dans la CI),
-Vortex n'avait rien à corriger et Codex, qui a relu `ccd0965`, aucune remarque. Sur la PR 242 (`9c97f05`, le
-| [253](https://github.com/pentest30/mini-nt-os/pull/253) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| **Total** | **162** | **86** | **28** | **11** | **9** | **28** | **10** |
-
-Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251 et 253 ; sur les PR 173, 175, 178, 212, 215 et 220, Vortex n'avait rien
-à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242 (`9c97f05`, le
-2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220 (`cf954bf`, le
-2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture
-a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console prennent des verrous qui masquent les
-interruptions) et les lectures hors du disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant
-ne lit au-delà de la fin à dessein). Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore
-dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois
-totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en avaient laissé deux ; puis le 2026-12-13 : celles des
-PR 249 et 251 en avaient laissé deux.
-
-Ce qui ressort :
-
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (86 sur 161). Le bot est bon sur les
-  bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
-  sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 161. Le bot juge d'après la documentation de Win32 ou Wine, alors que
-ne lit au-delà de la fin à dessein).
-Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été
-recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois tables et trois totaux ; puis le 2026-12-11 :
-les fusions des PR 232 et 233 y en avaient laissé deux ; et le 2026-12-13, celles des PR 249 et 251.
-
-Ce qui ressort :
-
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (86 sur 162). Le bot est bon sur les
-  bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
-  sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 28 sur 162. Le bot juge d'après la documentation de Win32 ou Wine, alors que
 | [252](https://github.com/pentest30/mini-nt-os/pull/252) | 5 | 2 | 0 | 0 | 1 | 2 | 0 |
+| [253](https://github.com/pentest30/mini-nt-os/pull/253) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
 | [254](https://github.com/pentest30/mini-nt-os/pull/254) | 8 | 6 | 0 | 1 | 0 | 1 | 0 |
-| **Total** | **174** | **94** | **27** | **12** | **10** | **31** | **10** |
+| **Total** | **175** | **94** | **28** | **12** | **10** | **31** | **10** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251, 252 et 254 ; sur les PR 173, 175, 178, 212, 215 et 220,
-Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à corriger. Sur la PR 242
-(`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). Sur la PR 220
-(`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242,
-cette relecture a regardé l'IRQL du journal sur le chemin d'erreur (le port série et la console prennent des verrous qui
-masquent les interruptions) et les lectures hors du disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et
-aucun appelant ne lit au-delà de la fin à dessein). Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne
-sont pas encore dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois
-tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en avaient laissé deux ; puis le 2026-12-13 : les fusions
-des PR 249 et 251 y en avaient laissé deux.
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251 à 254, 256 et 261 ; sur les PR 173, 175, 178,
+212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à
+corriger. Sur la PR 256 (`ccd0965` et `926bf6e`, le 2026-12-13 : des tests de FSCTL_PIPE_TRANSCEIVE et le scénario
+`pipes` dans la CI), Vortex n'avait rien à corriger et Codex, qui a relu `ccd0965`, aucune remarque. Sur la PR 242
+(`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). De même sur
+la PR 261 (`e40bf36` et `efd64dd`, le 2026-12-13) ; Vortex n'a pas relu les fusions de sa base qui ont suivi, à partir
+de `1f91e28` (son quota du mois, épuisé jusqu'au 11 janvier). Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR
+242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture a regardé l'IRQL du
+journal sur le chemin d'erreur (le port série et la console prennent des verrous qui masquent les interruptions) et les
+lectures hors du disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la
+fin à dessein). Sur la PR 261, la relecture des auto-tests de l'horloge n'a pas trouvé de défaut manqué. Elle a regardé
+le registre de l'IRR en x2APIC (le MSR 0x826 pour le vecteur 0xD0, qu'un test hôte vérifie) et l'ordre de la boucle de
+`hal::timer::watch` : une interruption prise entre ses deux lectures n'est comptée qu'une fois. Elle a aussi regardé
+l'IRQL des fonctions nouvelles, et les bornes de `ke::sched::spinning_quantum_ends`, qu'un test hôte essaie sur toutes
+les suites d'au plus six interruptions qui finissent de 1 à 4 ticks. Les remarques de Vortex sur la PR 160 à `f623515`
+et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions de `main` y
+avaient laissé trois tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en avaient laissé
+deux ; puis le 2026-12-13 : celles des PR 249 et 251 y en avaient laissé deux, la seconde coupant le texte de la
+première, et le même jour celles des PR 252 à 254 et 256 en avaient laissé trois. Le lint de la PR 253 ne lit que le
+tableau sous l'en-tête du bilan : les deux autres, sans en-tête, lui échappaient.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (94 sur 174). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (94 sur 175). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 31 sur 174. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 31 sur 175. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
