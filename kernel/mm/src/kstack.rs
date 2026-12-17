@@ -147,12 +147,14 @@ pub unsafe fn free(stack: KernelStack) {
     );
     // SAFETY: as in `allocate`.
     let mut pt = unsafe { MmPageTables::new(crate::HHDM_OFFSET.load(Ordering::Acquire)) };
+    let mut batch = crate::TlbBatch::new();
     for page in (stack.bottom..stack.top).step_by(4096) {
         // SAFETY: `allocate` and `grow` mapped every page of the stack, and
         // nothing uses them any more (contract).
-        let frame = unsafe { pt.unmap_page(VirtAddr::new(page)) };
-        crate::pfn::free_page(crate::Pfn(frame.start_address().as_u64() / 4096));
+        unsafe { pt.unmap_page_batched(VirtAddr::new(page), &mut batch, true) };
     }
+    // The slot is reused once no TLB holds its pages.
+    batch.flush();
     FREE_SLOTS.lock().push(slot);
 }
 
@@ -181,10 +183,10 @@ pub fn grow(stack: &mut KernelStack, bottom: u64) -> Result<(), NtStatus> {
     while page > new.start {
         page -= 4096;
         let Some(pfn) = crate::pfn::allocate_page(PageUsage::KernelStack) else {
+            let mut batch = crate::TlbBatch::new();
             for mapped in (page + 4096..new.end).step_by(4096) {
                 // SAFETY: mapped just below, by this call; not in use yet.
-                let frame = unsafe { pt.unmap_page(VirtAddr::new(mapped)) };
-                crate::pfn::free_page(crate::Pfn(frame.start_address().as_u64() / 4096));
+                unsafe { pt.unmap_page_batched(VirtAddr::new(mapped), &mut batch, true) };
             }
             return Err(STATUS_NO_MEMORY);
         };

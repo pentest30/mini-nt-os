@@ -162,10 +162,13 @@ pub fn map(section: &Arc<Section>, offset: u64, size: u64) -> Result<SystemView,
         let page = match section.page(offset / PAGE + index).and_then(|page| page.ok_or(STATUS_INVALID_PARAMETER)) {
             Ok(page) => page,
             Err(status) => {
+                let mut batch = crate::TlbBatch::new();
                 for mapped in 0..index {
-                    // SAFETY: mapped just below, by this call; nothing uses it yet.
-                    unsafe { tables.unmap_page(VirtAddr::new(base + mapped * PAGE)) };
+                    // SAFETY: mapped just below, by this call; nothing uses it
+                    // yet; the page stays the section's.
+                    unsafe { tables.unmap_page_batched(VirtAddr::new(base + mapped * PAGE), &mut batch, false) };
                 }
+                batch.flush();
                 RANGES.lock().give_back(first, pages + 1);
                 return Err(status);
             }
@@ -187,11 +190,16 @@ impl Drop for SystemView {
     fn drop(&mut self) {
         // SAFETY: as in `map`.
         let mut tables = unsafe { MmPageTables::new(crate::HHDM_OFFSET.load(Ordering::Acquire)) };
+        let mut batch = crate::TlbBatch::new();
         for page in (self.base..self.base + self.size).step_by(PAGE as usize) {
             // SAFETY: `map` mapped every page of the view, and the view is
-            // going: whoever reached its pages did so through it.
-            unsafe { tables.unmap_page(VirtAddr::new(page)) };
+            // going: whoever reached its pages did so through it; they stay
+            // the section's.
+            unsafe { tables.unmap_page_batched(VirtAddr::new(page), &mut batch, false) };
         }
+        // The addresses go back to the region, and the section may go with
+        // the view, once no TLB holds them.
+        batch.flush();
         let first = (self.base - REGION_BASE) / PAGE;
         RANGES.lock().give_back(first, self.size / PAGE + 1);
     }
