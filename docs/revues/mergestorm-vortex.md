@@ -64,20 +64,21 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | **Total** | **175** | **94** | **28** | **12** | **10** | **31** | **10** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251 à 254, 256, 261 et 262 ; sur les PR 173, 175,
-178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à
-corriger. Sur la PR 256 (`ccd0965` et `926bf6e`, le 2026-12-13 : des tests de FSCTL_PIPE_TRANSCEIVE et le scénario
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251 à 254, 256, 261, 262 et 264 ; sur les PR 173,
+175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien
+à corriger. Sur la PR 256 (`ccd0965` et `926bf6e`, le 2026-12-13 : des tests de FSCTL_PIPE_TRANSCEIVE et le scénario
 `pipes` dans la CI), Vortex n'avait rien à corriger et Codex, qui a relu `ccd0965`, aucune remarque. Sur la PR 242
 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). De même sur
 la PR 261 (`e40bf36` et `efd64dd`, le 2026-12-13) ; Vortex n'a pas relu les fusions de sa base qui ont suivi, à partir
-de `1f91e28` (son quota du mois, épuisé jusqu'au 11 janvier). Sur la PR 262 (`f013c9e`, le 2026-12-13 : les privilèges
-lus dans le jeton qu'emprunte le thread), Vortex n'avait rien à corriger et Codex aucune remarque ; Vortex n'a pas relu
-les commits suivants (sa limite d'usage, jusqu'au 11 janvier). Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR
-242, la relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture a regardé l'IRQL du
-journal sur le chemin d'erreur (le port série et la console prennent des verrous qui masquent les interruptions) et les
-lectures hors du disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la
-fin à dessein). Sur la PR 261, la relecture des auto-tests de l'horloge n'a pas trouvé de défaut manqué. Elle a regardé
-le registre de l'IRR en x2APIC (le MSR 0x826 pour le vecteur 0xD0, qu'un test hôte vérifie) et l'ordre de la boucle de
+de `1f91e28` (son quota du mois, épuisé jusqu'au 11 janvier). Sur la PR 264 (`e5a91be`, le 2026-12-13) aussi, Vortex
+n'avait rien à corriger et Codex ne l'a pas relue. Sur la PR 262 (`f013c9e`, le 2026-12-13 : les privilèges lus dans le
+jeton qu'emprunte le thread), Vortex n'avait rien à corriger et Codex aucune remarque ; Vortex n'a pas relu les commits
+suivants (sa limite d'usage, jusqu'au 11 janvier). Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la
+relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur
+le chemin d'erreur (le port série et la console prennent des verrous qui masquent les interruptions) et les lectures
+hors du disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à
+dessein). Sur la PR 261, la relecture des auto-tests de l'horloge n'a pas trouvé de défaut manqué. Elle a regardé le
+registre de l'IRR en x2APIC (le MSR 0x826 pour le vecteur 0xD0, qu'un test hôte vérifie) et l'ordre de la boucle de
 `hal::timer::watch` : une interruption prise entre ses deux lectures n'est comptée qu'une fois. Elle a aussi regardé
 l'IRQL des fonctions nouvelles, et les bornes de `ke::sched::spinning_quantum_ends`, qu'un test hôte essaie sur toutes
 les suites d'au plus six interruptions qui finissent de 1 à 4 ticks. Les remarques de Vortex sur la PR 160 à `f623515`
