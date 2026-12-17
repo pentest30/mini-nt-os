@@ -14,6 +14,13 @@
  *   with the client's close (ERROR_BROKEN_PIPE); then a disconnect, a
  *   cancelled listen (CancelIo), the instance limit, a busy pipe and a
  *   timed-out wait, and the pipe gone with its last instance;
+ * - a control pipe, \\.\pipe\mino\transact, used as services.exe starts a
+ *   service (TransactNamedPipe: FSCTL_PIPE_TRANSCEIVE, overlapped): the
+ *   service's end, read in message mode, waits in a read; the transaction
+ *   writes the request, then waits for the reply, longer than its buffer
+ *   (ERROR_MORE_DATA, the rest read after); refused while a message waits
+ *   to be read (ERROR_PIPE_BUSY) and on a pipe read in byte mode
+ *   (ERROR_BAD_PIPE);
  * - an anonymous pipe (CreatePipe: byte mode, synchronous), with a 16-byte
  *   quota: reads across writes, a write past the quota that waits for
  *   reads, a read that waits for a write, and a broken pipe.
@@ -50,6 +57,7 @@ typedef DWORD(__stdcall *THREAD_START)(void *parameter);
 #define FILE_FLAG_OVERLAPPED 0x40000000
 #define PIPE_TYPE_MESSAGE 0x00000004
 #define PIPE_READMODE_MESSAGE 0x00000002
+#define PIPE_READMODE_BYTE 0x00000000
 #define PIPE_WAIT 0x00000000
 #define NMPWAIT_WAIT_FOREVER 0xFFFFFFFF
 #define WAIT_OBJECT_0 0
@@ -92,9 +100,12 @@ __declspec(dllimport) BOOL __stdcall SetNamedPipeHandleState(HANDLE pipe, DWORD 
 __declspec(dllimport) BOOL __stdcall GetNamedPipeInfo(HANDLE pipe, DWORD *flags, DWORD *out_size, DWORD *in_size,
                                                       DWORD *instances);
 __declspec(dllimport) BOOL __stdcall CreatePipe(HANDLE *read, HANDLE *write, void *attributes, DWORD size);
+__declspec(dllimport) BOOL __stdcall TransactNamedPipe(HANDLE pipe, void *in, DWORD in_size, void *out, DWORD out_size,
+                                                       DWORD *read, OVERLAPPED *overlapped);
 
 static const WCHAR NAME[] = L"\\\\.\\pipe\\mino\\test";
 static const WCHAR MISSING[] = L"\\\\.\\pipe\\nothing";
+static const WCHAR TRANSACT[] = L"\\\\.\\pipe\\mino\\transact";
 
 /* The client of the message pipe tells the server it wrote its messages. */
 static HANDLE written_event;
@@ -258,6 +269,88 @@ static void message_pipe(void)
              GetLastError());
 }
 
+/* The service's end of the control pipe. */
+static HANDLE service_end;
+
+/* The service, like advapi32's dispatcher: a read that waits for its
+   request, then the reply. */
+static DWORD __stdcall service(void *parameter)
+{
+    char buffer[64], shown[65];
+    DWORD done = 0;
+    BOOL ok;
+    (void)parameter;
+    ok = ReadFile(service_end, buffer, sizeof(buffer), &done, 0);
+    DbgPrint("[pipe-service] ReadFile: %d, %lu bytes, %s\n", ok, done, text(buffer, done, shown));
+    ok = WriteFile(service_end, "started, and more", 17, &done, 0);
+    DbgPrint("[pipe-service] WriteFile of the reply: %d, %lu bytes\n", ok, done);
+    return 0;
+}
+
+/* An overlapped transaction on `pipe`, a reply of `size` bytes at most,
+   ended or waited for. */
+static void transaction(HANDLE pipe, DWORD size, const char *what)
+{
+    char reply[64], shown[65];
+    OVERLAPPED overlapped;
+    DWORD done = 0, error = 0;
+    BOOL ok;
+    zero(&overlapped, sizeof(overlapped));
+    overlapped.hEvent = CreateEventW(0, 1, 0, 0);
+    ok = TransactNamedPipe(pipe, "start", 5, reply, size, &done, &overlapped);
+    if (!ok) {
+        error = GetLastError();
+        if (error == ERROR_IO_PENDING) {
+            ok = GetOverlappedResult(pipe, &overlapped, &done, 1);
+            error = ok ? 0 : GetLastError();
+        }
+    }
+    DbgPrint("[pipe] TransactNamedPipe %s: %d, error %lu, %lu bytes, %s\n", what, ok, error, done,
+             text(reply, done, shown));
+    CloseHandle(overlapped.hEvent);
+}
+
+static void transaction_pipe(void)
+{
+    OVERLAPPED listen;
+    DWORD mode = PIPE_READMODE_MESSAGE, done = 0, connected;
+    HANDLE server, thread;
+    BOOL ok;
+
+    server = CreateNamedPipeW(TRANSACT, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                              PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1, 256, 256, 0, 0);
+    zero(&listen, sizeof(listen));
+    listen.hEvent = CreateEventW(0, 1, 0, 0);
+    ConnectNamedPipe(server, &listen);
+    service_end = CreateFileW(TRANSACT, GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+    ok = SetNamedPipeHandleState(service_end, &mode, 0, 0);
+    connected = WaitForSingleObject(listen.hEvent, 5000);
+    DbgPrint("[pipe] a control pipe: %d, its service connected: wait %lu\n",
+             server != INVALID_HANDLE_VALUE && service_end != INVALID_HANDLE_VALUE && ok, connected);
+
+    /* The service's read waits when the request comes. */
+    thread = CreateThread(0, 0, service, 0, 0, 0);
+    Sleep(200);
+    transaction(server, 7, "to a waiting service");
+    WaitForSingleObject(thread, 5000);
+    CloseHandle(thread);
+    overlapped_read(server, 64, "of the rest of the reply");
+
+    /* Refused while a message waits to be read. */
+    WriteFile(service_end, "early", 5, &done, 0);
+    transaction(server, 64, "with a message to read");
+    overlapped_read(server, 64, "of that message");
+
+    /* Refused on a pipe read in byte mode. */
+    mode = PIPE_READMODE_BYTE;
+    SetNamedPipeHandleState(server, &mode, 0, 0);
+    transaction(server, 64, "in byte mode");
+
+    CloseHandle(service_end);
+    CloseHandle(server);
+    CloseHandle(listen.hEvent);
+}
+
 static HANDLE anonymous_read, anonymous_write;
 
 static DWORD __stdcall stalled_writer(void *parameter)
@@ -337,6 +430,7 @@ DWORD __stdcall GuiStartup(void)
 {
     DbgPrint("[pipe] started\n");
     message_pipe();
+    transaction_pipe();
     anonymous_pipe();
     DbgPrint("[pipe] done\n");
     ExitProcess(EXIT_STATUS);

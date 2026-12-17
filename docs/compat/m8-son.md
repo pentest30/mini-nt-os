@@ -13,8 +13,9 @@ Cette page rassemble les faits sur lesquels l'ADR s'appuie. Ils viennent des sou
 - `dll/win32/setupapi`, `base/services/umpnpmgr` ;
 - `dll/win32/sndblst`, `dll/win32/mmdrv`.
 
-Le code noyau de ReactOS (`ks`, `portcls`, `sysaudio`, `kmixer`, `wdmaud.sys`) n'a pas été lu. Rien de ce qui suit
-n'a encore tourné sous Mino.
+Le code noyau de ReactOS (`ks`, `portcls`, `sysaudio`, `kmixer`, `wdmaud.sys`) n'a pas été lu. Les sections
+jusqu'à « Les autres pilotes de l'espace utilisateur épinglé » décrivent l'espace utilisateur de ReactOS ; les
+suivantes, ce que Mino en fait, pas à pas.
 
 ## Comment `winmm` trouve un pilote
 
@@ -139,15 +140,17 @@ Deux pilotes de `winmm` des binaires épinglés parlent l'interface des pilotes 
 
 - NtDeviceIoControlFile ne connaît que les contrôles privés de l'installateur (`IOCTL_MINO_SETUP_*`,
   `sys::file`), synchrones : un événement ou un APC rendent `STATUS_NOT_IMPLEMENTED`. Il ne transmet rien à un
-  périphérique.
+  périphérique. *Fait depuis pour les fichiers d'un pilote : [le deuxième pas](#le-filtre-du-noyau-et-ses-interfaces-le-deuxième-pas).*
 - Il n'y a pas de gestionnaire PnP : ni clés `Enum` pour les périphériques, ni interfaces de périphériques.
-  NtPlugPlayControl et NtGetPlugPlayEvent n'ont pas de handler.
+  NtPlugPlayControl et NtGetPlugPlayEvent n'ont pas de handler. *Les clés et les interfaces de la carte son :
+  le deuxième pas.*
 - NPFS achève déjà des demandes asynchrones (`io::request` : `STATUS_PENDING`, puis le bloc d'état, l'événement et
   l'APC de fin dans le processus du demandeur).
 - `svchost.exe` tourne sur le disque des scénarios `app-*` (tout l'arbre de ReactOS). Le journal série d'`app-7zip`
   montre que `services.exe` ne parle pas au groupe `DcomLaunch` (« TransactNamedPipe(DcomLaunch, 80) failed
   (Error 1) »). Que le service PlugPlay réponde n'est pas vérifié. *Fait depuis : la section suivante.*
-- Le PCI se lit (`hal::pci` : configuration, barres). Il n'y a pas de pilote de son.
+- Le PCI se lit (`hal::pci` : configuration, barres). Il n'y a pas de pilote de son. *Son début : le deuxième
+  pas.*
 
 ## Le service PlugPlay sous Mino (le premier pas)
 
@@ -163,8 +166,8 @@ donc, sur aucun disque. C'est fait (`io::npfs::PipeFile::transceive`, d'après N
 
 Le service PlugPlay (`umpnpmgr.dll`) est à la demande dans les ruches. L'installation de ReactOS le passe en
 démarrage automatique et le démarre (CommonInstall de `syssetup`, EnableUserModePnpManager) : `minoinit` le fait au
-premier démarrage, avant les comptes. `svchost.exe`, `dcomlaunch.dll` et `umpnpmgr.dll` vont sur le disque des
-scénarios `session` (`userland::files_with`).
+premier démarrage, avant les comptes. `svchost.exe`, `dcomlaunch.dll` et `umpnpmgr.dll` vont sur les disques
+de l'espace utilisateur (`userland::files_with`).
 
 À son démarrage, `umpnpmgr` installe chaque instance d'`Enum` qui n'a ni `Class` ni `CONFIGFLAG_FAILEDINSTALL` : il
 lance `rundll32 newdev.dll,ClientSideInstall`, puis attend qu'il se connecte à son tube. La racine des périphériques
@@ -181,6 +184,145 @@ rend `HTREE\ROOT\0` ; il interdit l'installation au démarrage d'`umpnpmgr` et l
 NtGetPlugPlayEvent n'a pas de handler : le thread d'événements de `umpnpmgr` s'arrête à son premier appel
 (« NtGetPlugPlayEvent() failed »), sans autre effet. Les périphériques qui arrivent après le démarrage attendront
 ces événements.
+
+## Le filtre du noyau et ses interfaces (le deuxième pas)
+
+Le contrôleur HD Audio de QEMU (`intel-hda`, l'ICH6, `8086:2668` ; l'ICH9, `8086:293E`, aussi) est trouvé sur le
+PCI au démarrage (`hda::Controller::probe`), après le montage de la ruche SYSTEM (`ntoskrnl::sound`). Rien sans
+lui : les scénarios sans carte son n'en voient pas trace.
+
+Le noyau sert un sous-ensemble de KS (crate `kernel/ks`) :
+- un filtre (`ks::Filter`) : ses pins (nom, catégorie, sens, communication, formats, instances), ses nœuds (type,
+  nom, contrôle : volume par canal ou sourdine) et leurs connexions, ses catégories ;
+- ses réponses à IOCTL_KS_PROPERTY (`Filter::property`) : une taille demandée par un tampon vide rend
+  `STATUS_BUFFER_OVERFLOW` et la taille ; une liste (KSMULTIPLE_ITEM) se donne aussi en un ULONG, sa taille seule ;
+  un tampon trop petit rend `STATUS_BUFFER_TOO_SMALL` ; ce que le filtre n'a pas, `STATUS_NOT_FOUND` ; un pin, un
+  nœud ou un canal qui n'existe pas, `STATUS_INVALID_PARAMETER` ;
+- le filtre de rendu d'un pilote de son (`ks::audio::render_filter`), dans la forme que `mmixer` lit sur un seul
+  filtre (ci-dessous).
+
+`mmixer` lit la topologie sur un seul filtre si aucun pin n'a de connexion physique. Il lui faut alors, en aval du
+DAC, un pin de pont qui mène lui-même à un autre pin par des nœuds. Le filtre de Mino :
+
+```text
+pin 0 (flux, puits, KSCATEGORY_AUDIO) → DAC → pin 1 (pont « Wave », entrée, KSCATEGORY_AUDIO)
+pin 1 → volume « Wave » → somme → volume « Master Volume » → sourdine « Master Mute » → pin 2 (« Speakers », sortie)
+```
+
+`mmixer` en tire une sortie `waveOut` (les formats du pin 0 : stéréo, 16 bits, 44,1 et 48 kHz pour l'instant, une
+plage par fréquence, les seules que le flux sait jouer ; `mmixer` ne lit que la première) et un mixer : la destination
+« Speakers » avec son volume et sa sourdine, une source « Wave » avec son volume (le pin 1, une entrée de catégorie
+KSCATEGORY_AUDIO : la ligne de la sortie wave). Un pin 0 → DAC → volume → sourdine → pin 1, sans pin de pont, ferait
+écrire `mmixer` hors de son tableau de pins (`TopologyPins[-1]`, `controls.c`).
+Les volumes vont de −96 à 0 dB par demi-décibel (le support de base : un KSPROPERTY_STEPPING_LONG par canal),
+deux canaux ; ils sont gardés, pas encore appliqués aux données.
+
+Le pilote (`drivers/audio/hda`) est le périphérique `\Device\HdAudio0` (`io::Device::with_driver`). Io lui donne
+la suite du nom à ouvrir (`io::device_file::Driver::create` : la chaîne de référence `\Wave` ouvre le filtre) et
+ses contrôles (`DeviceControl::control`) ; NtCreateFile rend son handle, NtDeviceIoControlFile lui passe les
+tampons copiés (`sys::device`, METHOD_NEITHER : la valeur d'un SET est le tampon de sortie). Comme
+IopCompleteRequest, une erreur n'écrit rien ; un succès ou un avertissement écrit les données, le bloc d'état,
+signale l'événement de l'appelant et celui du fichier, et met l'APC de fin en file. Les contrôles finissent tous
+tout de suite.
+
+Ce que le noyau écrit (`ntoskrnl::pnp`, volatil, refait à chaque démarrage) :
+- `Enum\PCI\VEN_8086&DEV_2668&SUBSYS_…&REV_…\0&20` : `Class` = `MEDIA` (sans elle, `umpnpmgr` l'installerait par
+  `newdev.dll`), `ClassGUID`, `HardwareID`, `DeviceDesc`, `Mfg`, `ConfigFlags` = 0 ;
+- pour KSCATEGORY_AUDIO et KSCATEGORY_RENDER, `Control\DeviceClasses\{classe}\##?#<instance>#{classe}` et sa
+  valeur `DeviceInstance`, sa sous-clé `#Wave` (`SymbolicLink`, `FriendlyName` « Mino HD Audio », que montre
+  waveOutGetDevCaps ; `Device Parameters` ; `Control\Linked` = 1) ;
+- le lien `\GLOBAL??\<instance>#{classe}` vers `\Device\HdAudio0`.
+
+`tools/mkhive/mino.inf` donne à `winmm` son pilote : `Drivers32`, `wave` = `wdmaud.drv` (une seule valeur : le
+même pilote sous `mixer` compterait chaque périphérique deux fois). `wdmaud.drv` va sur les disques de l'espace
+utilisateur, avec ce qu'il importe (`ksuser.dll`) : la fermeture des imports de `xtask` (`userland::import_closure`)
+suit aussi les `.drv`, qu'elle laissait de côté (`winmm` ne chargeait pas son pilote, faute de `ksuser.dll`). Les
+mappeurs que nomment les ruches (`wavemapper` = `msacm32.drv`, `midimapper` = `midimap.dll`) et `beepmidi.dll`
+ne sont pas sur le disque : `winmm` le dit (LoadLibraryExW, `c0000135`) et compte sans eux. Le mappeur de
+`waveOut` (WAVE_MAPPER) viendra avec le premier son joué. `winmm` charge ses pilotes à DLL_PROCESS_ATTACH : tout
+processus qui le charge charge donc `wdmaud.drv`, dont `mmixer` cherche les interfaces de son (sans carte, il n'en
+trouve aucune ; `timer-resolution` le vérifie sans PlugPlay).
+
+Le scénario `sound-devices` (`audio = hda` : QEMU a la carte, `tests/native/sound1.c` comme shell
+d'Administrator) vérifie l'interface que rend SetupDiGetClassDevs, le filtre ouvert par son chemin et ses
+propriétés, puis ce que `winmm` en montre : une sortie, un mixer, la destination « Speakers ».
+
+Pas encore : le contrôleur lui-même (CORB et RIRB, le codec, le flux de sortie), les pins (KsCreatePin, un nom
+relatif au handle du filtre rend `STATUS_OBJECT_NAME_INVALID`), les données (IOCTL_KS_WRITE_STREAM), les contrôles
+qui attendent. *Fait depuis : [le troisième pas](#le-pilote-hd-audio-et-la-lecture-le-troisième-pas).*
+
+## Le pilote HD Audio et la lecture (le troisième pas)
+
+Le chemin d'un son de `waveOut`, tel que `wdmaud.drv`, `mmixer` et `mmebuddy` le font (lus comme spécification) :
+1. waveOutOpen : KsCreatePin, un NtCreateFile relatif au handle du filtre, `GENERIC_WRITE`, sans option (un fichier
+   asynchrone) ; son nom : `{146F1A80-4791-11D0-A5D6-28DB04C10000}\` puis KSPIN_CONNECT (64 octets) et
+   KSDATAFORMAT_WAVEFORMATEX (88 : 64 et 18, arrondis à 8), en binaire, avec des zéros. Puis `KSPROPERTY_CONNECTION_STATE` à ACQUIRE, PAUSE,
+   RUN (le flux tourne dès l'ouverture, et joue du silence).
+2. waveOutWrite : le thread de son de `mmebuddy` coupe chaque tampon en écritures de 16 Kio au plus, dix en cours au
+   plus (`IOCTL_KS_WRITE_STREAM`, un KSSTREAM_HEADER de 48 octets en tampon de sortie, un APC de fin sans
+   événement). Il compte les octets joués par le `DataUsed` de l'en-tête quand l'APC arrive, et rend le tampon
+   (WOM_DONE) quand toutes ses écritures sont finies. Une écriture qui échoue dans l'appel le fait tourner sans fin.
+3. waveOutGetPosition : `KSPROPERTY_AUDIO_POSITION` (KSAUDIO_POSITION, 16 octets ; `PlayOffset` en `TIME_BYTES`).
+4. waveOutReset : `IOCTL_KS_RESET_STATE` (`KSRESET_BEGIN`), puis le thread attend, alertable, que toutes ses
+   écritures soient finies, puis `KSRESET_END`.
+5. waveOutClose : PAUSE, ACQUIRE, STOP, puis la fermeture du handle.
+
+Ce que fait le noyau :
+- **Le pin.** Io donne au fichier du filtre un nom ouvert relativement à son handle, ses octets tels quels
+  (`DeviceControl::create`, `sys::device::open_relative`). Le filtre vérifie la demande comme
+  KsValidateConnectRequest (`ks::Filter::connect` : le pin existe, c'est un puits de données, `PinToHandle` est nul,
+  le format est dans ses plages, sinon `STATUS_NO_MATCH` ; une seule instance, sinon
+  `STATUS_INSUFFICIENT_RESOURCES`). Les structures sont dans `abi::ks` (`PinConnect`, `WaveFormat`,
+  `KsStreamHeader`).
+- **Le flux** (`hda::stream::Playback`). Les données d'une écriture sont copiées du processus pendant l'appel
+  (`io::device_file::UserMemory`), mises en file, et la demande attend (`io::request::Io::Pending`). Le temps du flux
+  se compte en octets lus par le DMA (la position de lecture, LPIB) ; les données vont dans l'anneau à la suite les
+  unes des autres, 12 Kio devant la lecture après un trou ; ce que le DMA a lu redevient du silence. Une écriture
+  finit quand son dernier octet est joué (`STATUS_SUCCESS`, 48), sans que l'en-tête soit réécrit. RUN lance le DMA ;
+  PAUSE, ACQUIRE et STOP l'arrêtent en gardant la file et la position (ce qui était copié sans être joué revient en
+  file). `KSRESET_BEGIN` et la fermeture finissent les écritures en file (`STATUS_CANCELLED`) ; NtCancelIoFile finit
+  celles du thread qui l'appelle, les autres se jouent à leur suite. La remise à zéro remet aussi la position à 0,
+  comme le dit waveOutReset (ReactOS ne le fait pas). Une écriture pendant la remise à zéro finit avec
+  `STATUS_DEVICE_NOT_READY`.
+- **La fin d'une E/S** est commune aux tubes et aux fichiers d'un pilote (`sys::io_call`, IopCompleteRequest) : le
+  thread qui la finit écrit le bloc d'état dans le processus du demandeur, signale son événement et celui du fichier,
+  et met son APC de fin en file. Un demandeur qui se termine ne reçoit plus rien dans son processus, mais les deux
+  événements sont signalés, comme IopCompleteRequest le fait pour un IRP qu'IoCancelThreadIo annule ; une lecture d'un
+  tube ainsi abandonnée finit annulée (`STATUS_CANCELLED`).
+- **Le contrôleur** (`hda::controller`) : remis à zéro (GCTL), ses anneaux de commandes (CORB et RIRB de 256
+  entrées), tout par interrogation (INTCTL à 0). Le codec (`hda::codec`) : la première sortie trouvée en parcourant
+  ses nœuds (un convertisseur et la broche qui le liste) ; au démarrage du flux, le format, le tag du flux,
+  l'amplificateur à 0 dB, la broche en sortie. Une commande attend sa réponse un peu plus d'une seconde ; ce que le
+  RIRB tient avant elle (la réponse tardive d'une commande expirée) est sauté. Le flux de sortie (`hda::output::HdaOutput`) : un anneau de 128 Kio
+  (743 ms à 44,1 kHz en stéréo) en quatre descripteurs de 32 Kio, le tag 1.
+- **La mise en route** (`ntoskrnl::sound`) : les registres par la projection directe de la barre 0, la maîtrise du
+  bus (`hal::pci::enable_bus_master`), l'anneau et les anneaux de commandes pris à Mm sous 4 Gio. Le thread du son
+  (priorité temps réel) fait avancer le flux toutes les 5 ms tant que le DMA tourne, et attend sinon.
+
+Ce que demande le contrôleur de QEMU 11.1.0 (`intel-hda`, `hda-output` ; sources lues comme spécification, et
+essais directs) :
+- RINTCNT vaut 0 au départ : aucune commande n'est traitée. Et sans le bit d'interruption de RIRBCTL, le contrôleur
+  s'arrête pour de bon après RINTCNT réponses : il n'efface le compte que quand le bit d'état de la réponse est
+  effacé, et ne le met que si l'interruption est permise. Mino met RINTCNT à 1, RIRBCTL à DMA et interruption (sans
+  interruption du processeur : INTCTL reste à 0), et efface l'état après chaque réponse.
+- Le format du convertisseur ne se change que flux arrêté : changé pendant qu'il tourne, le DMA s'arrête pour de bon.
+- Le tag du convertisseur doit être celui du descripteur de flux. Les descripteurs doivent faire 8 Kio au moins, et
+  leur somme la longueur de l'anneau (CBL).
+- QEMU lit l'anneau en temps réel, chaque milliseconde, environ 6 Kio dès le démarrage, sans attendre le système :
+  des données en retard jouent ce qui est dans l'anneau.
+- `sound.wav` : 44 100 Hz, stéréo, 16 bits ; il ne grandit que pendant qu'un flux tourne ; ses tailles d'en-tête
+  restent à 0 ; il est vidé à chaque lancement de QEMU.
+
+Le scénario `wave-out` (`tests/native/wave1.c` comme shell d'Administrator) joue 440 Hz pendant 1 s, 300 ms de
+silence, puis 660 Hz pendant 500 ms, en tampons de 50 ms ; il vérifie que le dernier tampon revient quand le son
+finit (au moins les trois quarts de sa durée après la première écriture : finies à l'acceptation, les écritures
+reviendraient en quelques millisecondes ; à la copie dans l'anneau, vers 1,1 s), et la position en octets ; puis il écrit 2 s de silence et remet la sortie à zéro 300 ms plus
+tard : le tampon revient aussitôt, la position est 0. `xtask` retrouve ensuite les deux tons dans `sound.wav`
+(`sound = HZ MS` : fréquence à 2 % près, durée à 10 % près, dans l'ordre ; `xtask/src/wav.rs`).
+
+Pas encore : le mélange de plusieurs flux (un pin à la fois), les formats que le codec ne prend pas (8 bits, autres
+fréquences : refusés à l'ouverture), le volume du mixer appliqué aux données, les registres projetés sans cache,
+les interruptions du contrôleur, DirectSound (le pas suivant).
 
 ## QEMU
 

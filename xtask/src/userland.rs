@@ -111,6 +111,9 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         "svchost.exe",
         "dcomlaunch.dll",
         "umpnpmgr.dll",
+        // winmm's driver (Drivers32 `wave`, from the Mino layer), loaded by
+        // name: its mmixer talks to the kernel's KS filters (ADR-030).
+        "wdmaud.drv",
         // Loaded by name, out of the import closure: lsasrv's authentication
         // package (Lsa\Authentication Packages), winlogon's GINA.
         "msv1_0.dll",
@@ -290,8 +293,8 @@ fn fonts_file(ws: &Workspace, name: &str) -> Option<PathBuf> {
     file.is_file().then_some(file)
 }
 
-/// The DLLs that the programs and DLLs among `files` (`.exe`, `.dll`)
-/// import, directly or not, and that are not among them, in the order they
+/// The DLLs that the programs and DLLs among `files` (`.exe`, `.dll`, and
+/// `.cpl` and `.drv`, DLLs too: a control panel, a driver of winmm) import, directly or not, and that are not among them, in the order they
 /// are found; then those of them `imports_of` cannot read (missing). Names
 /// compare without case; `imports_of(name)` gives the imports of a file of
 /// `system32`. Delay-load imports are not followed: the loader maps them
@@ -300,7 +303,7 @@ pub fn import_closure(
     files: &[String],
     imports_of: impl Fn(&str) -> Option<Vec<String>>,
 ) -> (Vec<String>, Vec<String>) {
-    let is_image = |file: &str| file.ends_with(".exe") || file.ends_with(".dll") || file.ends_with(".cpl");
+    let is_image = |file: &str| [".exe", ".dll", ".cpl", ".drv"].iter().any(|extension| file.ends_with(extension));
     let mut known: std::collections::BTreeSet<String> = files.iter().map(|file| file.to_ascii_lowercase()).collect();
     let mut pending: Vec<String> = files.iter().filter(|file| is_image(file)).cloned().collect();
     let (mut added, mut missing) = (Vec::new(), Vec::new());
@@ -503,6 +506,19 @@ mod closure_tests {
         let (added, missing) = import_closure(&files, imports);
         assert_eq!(added, ["advapi32.dll", "gdi32.dll", "rpcrt4.dll", "advapi32_vista.dll", "ws2_32.dll"]);
         assert_eq!(missing, ["gone.dll"], "imported but not in system32");
+    }
+
+    #[test]
+    fn a_driver_of_winmm_is_followed() {
+        // wdmaud.drv imports ksuser.dll, which no other file of the disk
+        // imports: without it, winmm cannot load its driver.
+        let imports = |file: &str| match file {
+            "wdmaud.drv" => Some(vec!["ksuser.dll".to_string()]),
+            _ => Some(Vec::new()),
+        };
+        let (added, missing) = import_closure(&["wdmaud.drv".to_string()], imports);
+        assert_eq!(added, ["ksuser.dll"]);
+        assert!(missing.is_empty());
     }
 
     #[test]

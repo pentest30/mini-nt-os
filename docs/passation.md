@@ -101,6 +101,145 @@
   - **Pas encore** : Ke sur N processeurs (files prêtes communes, IPI de réordonnancement, affinités,
     `claude/m8-smp-ke`), le nombre de processeurs annoncé, et les mesures de Quake.
 
+- **Les attentes d'ATA bornées par le temps** (`claude/ata-flush-timeout`, HAL ; le second échec de `persistence` en
+  CI, [`compat/m8-timers.md`](compat/m8-timers.md#le-second-échec--un-vidage-plus-long-que-la-borne-2026-12-13)).
+  - **Avant.** `hal::ata` bornait chaque attente du disque à dix millions de lectures de l'état (`SPINS`), environ
+    10 s sur une machine réelle mais 1,2 s sous TCG. Le 2026-12-13, en CI (PR 264, job 151073884131),
+    `registry-persistence` a échoué au premier démarrage : « FLUSH CACHE: timeout (status 0xC0) », puis la ruche
+    SYSTEM non vidée (0xc0000185). Le `fsync` de l'image par QEMU, de 8 à 17 ms d'habitude, a dépassé 1,2 s sur le
+    runner chargé.
+  - **Ce qui change.** Les attentes sont bornées par le compteur de performance (le TSC) : 10 s chacune
+    (`READY_TIMEOUT_MS`), 30 s pour la fin de FLUSH CACHE (`FLUSH_TIMEOUT_MS` : « peut prendre plus de 30 secondes »,
+    dit l'`atapi` de ReactOS 0.4.16). Sans le TSC, une attente cesse aussi après dix millions de lectures sans que
+    le compteur avance (`FROZEN_CLOCK_READS`). Un vidage lent tient le processeur à DISPATCH_LEVEL, 30 s au plus.
+  - **Vérifié** : trois tests hôte de `hal::ata` (`poll_not_busy`, un disque et un compteur factices) ; remettre la
+    borne de dix millions de lectures fait échouer celui du vidage. Tests de `hal` (`cargo test --release`), clippy de
+    `hal`, `cargo check` du noyau.
+  - **Pas encore** : un disque servi par interruption, qui laisserait le processeur aux autres threads pendant un
+    vidage.
+
+- **La calibration du timer sous un hôte chargé** (`claude/timer-calibration`, M8, HAL ;
+  [`compat/m8-timers.md`](compat/m8-timers.md#la-calibration-sous-un-hôte-chargé-2026-12-13)).
+  - **Avant** : `hal::timer::init` mesurait l'APIC et le TSC sur 10 ms de PIT, une fenêtre close quand le
+    processeur voyait le compte s'épuiser. Un arrêt du processeur par l'hôte à ce moment allongeait la fenêtre.
+    Sur six `smoke`, l'APIC sortait de 63 466 à 102 487 ticks/ms (62 500 en vrai) et le TSC de 2,606 à 4,248 GHz
+    (2,6112), même au repos ; GetTickCount allait jusqu'à 39 % trop lentement.
+  - **Ce qui change** : `hal::timer::calibrate`.
+    - Des lectures du PIT verrouillé, de l'APIC et du TSC prises ensemble, la plus étroite de cinq à chaque bout
+      d'une fenêtre de 25 ms.
+    - Les rythmes tirés des seules lectures, trois fenêtres et leurs médianes.
+    - Une fenêtre où le compte s'est épuisé recommence.
+    - `hal::rtc::next_second` et `drift_ppm`, le scénario `clock-rtc` (feature `test-clock-rtc`), des tests hôte
+      qui simulent un arrêt.
+  - **Vérifié** :
+    - six `smoke`, au repos et sous 16 processus de calcul : APIC de 62 499 à 62 513, TSC de 2,61117 à 2,61146 GHz ;
+    - `clock-rtc` de 0 à −72 ppm sous TCG et WHPX, sur AMD et Intel ;
+    - la mutation d'un TSC 0,4 % trop haut échoue à −3 997 ppm ;
+    - `cargo xtask lint`, 1 411 tests hôte ;
+    - `clock-rtc`, `smoke`, `timer-resolution` (Sleep(1) en 1,8 ms en moyenne), `timers` et `ke-starvation`
+      passent sur AMD et Intel ;
+    - `d3d9-fps` est sauté : l'ICD des sources épinglées n'est pas construit dans ce worktree.
+  - **À surveiller** : sous 16 processus de calcul, `smoke` échoue encore une fois sur trois, avant comme après.
+    Les causes : `tpr_self_test` sur `main`, `quantum_self_test` (« 2 switches in 200 ms ») ici, et un run au-delà
+    des 120 s. Ces auto-tests comptent du temps d'horloge pendant que l'hôte arrête le processeur. Le diagnostic
+    est à faire, à part.
+  - **Pas encore** : VirtualBox (de 0,4 à 3,3 % d'erreur sur l'ancienne fenêtre) n'a pas été remesuré.
+- **Le son, troisième pas : le pilote HD Audio et la lecture** (`claude/hda-playback`, M8, ADR-030, au-dessus de la
+  PR 252 ; [`compat/m8-son.md`](compat/m8-son.md#le-pilote-hd-audio-et-la-lecture-le-troisième-pas)).
+  - **Avant.** `winmm` voyait une sortie et un mixer, mais waveOutOpen échouait : un nom relatif au handle du filtre
+    (KsCreatePin) rendait `STATUS_OBJECT_NAME_INVALID`, le contrôleur n'était pas mis en route, et
+    NtDeviceIoControlFile finissait tout tout de suite.
+  - **Ce qui change.**
+    - `abi::ks` : KSPIN_CONNECT, KSDATAFORMAT_WAVEFORMATEX, KSSTREAM_HEADER, les états et KSRESET ;
+      `STATUS_NO_MATCH`.
+    - `ks::Filter::connect` et `release` : la demande d'un pin vérifiée (puits, format dans les plages, une
+      instance).
+    - Io : un nom ouvert relativement au handle d'un fichier de pilote va à ce fichier
+      (`DeviceControl::create`, `sys::device::open_relative`) ; les contrôles d'un pilote peuvent attendre
+      (`io::request::Io::Pending`), lire la mémoire du processus pendant l'appel (`io::device_file::UserMemory`) et
+      être annulés ; la fin d'une E/S est commune aux tubes et aux pilotes (`sys::io_call`).
+    - `drivers/audio/hda` : le contrôleur (`controller` : remise à zéro, CORB et RIRB, le flux de sortie, avec un
+      faux contrôleur pour les tests hôte), le codec (`codec` : la première sortie, son format, ses commandes),
+      l'anneau de 128 Kio (`output`), le flux du pin (`stream::Playback` : écritures en file, finies une fois
+      jouées ; états, position, remise à zéro, annulation) ; le pin (`PinFile`).
+    - `ntoskrnl::sound` : la mise en route au démarrage (la barre 0 par la projection directe, la maîtrise du bus,
+      la mémoire du DMA sous 4 Gio) et le thread du son.
+    - `xtask` : `sound = HZ MS` (`xtask/src/wav.rs` : les tons de `sound.wav`, fréquence à 2 % et durée à 10 %) ;
+      scénario `wave-out` (`tests/native/wave1.c`) ; `waveOut*` dans `tests/native/winmm.def`.
+  - **Vérifié** (2026-12-12) : `wave-out` passe sur AMD (75,7 s) et Intel (68,3 s) : la position vaut 317 520
+    octets, waveOutReset rend le tampon aussitôt, et `sound.wav` contient 440,0 Hz pendant 1 010 ms puis 660,0 Hz
+    pendant 510 ms (une fenêtre de 10 ms de plus que le ton). Mutation : un anneau laissé silencieux
+    (`HdaOutput::write` sans copie) fait passer tous les marqueurs du programme, et `xtask` échoue (« sound.wav:
+    2 tone(s) expected, 0 found »). La fréquence se comptait d'abord sur la durée des fenêtres bruyantes : 647,1 Hz
+    pour 660, à la limite des 2 % ; elle se tire maintenant des périodes (test
+    `a_tone_off_the_windows_keeps_its_frequency`). `sound-devices` (137,7 s), `pipes` (36,5 s) et
+    `timer-resolution` (34,0 s) passent ; `cargo xtask lint` ; `cargo test --release --workspace` (1 446 tests).
+  - **À surveiller** : le thread du son doit passer au moins toutes les 743 ms (la longueur de l'anneau), sinon la
+    lecture fait un tour sans qu'il le voie et des écritures finissent trop tard ; il est à la priorité 24. QEMU lit
+    l'anneau en temps réel même quand le système est en retard : un hôte très chargé peut faire entendre du
+    silence entre deux écritures, sans faire échouer `waveOut` (la position suit le DMA). Un seul pin à la fois :
+    un second waveOutOpen échoue (`STATUS_INSUFFICIENT_RESOURCES`, MMSYSERR_ALLOCATED pour `winmm`). Un démarrage
+    sur un hôte chargé (`cargo xtask lint` en même temps) a calibré le timer de l'APIC 7,7 % trop haut et le TSC
+    2,2 % trop haut (68 771 ticks par ms et 2 684 MHz, contre 63 876 et 2 626 au repos) : le temps du système
+    retardait de 8 %, et 1 800 ms de son revenaient en 1 646 ms de GetTickCount. `wave1.c` demande donc les trois
+    quarts de la durée. La calibration sous charge est un défaut à part (`hal::timer`), pas encore suivi. Sur cinq
+    runs, les 36 tampons sont revenus en 1 796 à 1 907 ms, une fois en 2 335 ms, son `sound.wav` à l'heure : le
+    retard est dans le retour du tampon (la fin de l'écriture, l'APC de `mmebuddy`, le thread du programme), pas
+    dans le son ; à mesurer avec DirectSound, dont les notifications en dépendent.
+  - **Pas encore** : DirectSound (le `dsound` de Wine joue par `waveOut` : la PR suivante, avec son scénario), le
+    mélange de plusieurs flux, le volume du mixer appliqué aux données, les registres du contrôleur projetés sans
+    cache, ses interruptions.
+
+- **Les docs qu'une fusion abîme sans conflit, vérifiées par `cargo xtask lint`** (`claude/lint-docs` ;
+  `xtask/src/docs.rs`).
+  - **Avant** : des PR parallèles qui ajoutaient au même tableau ou au même paragraphe fusionnaient sans conflit,
+    et `main` gardait les deux copies : deux lignes **Total** au bilan de Vortex (les PR 232 et 233), deux ADR-027
+    proposées en même temps (les PR 238 et 239), l'ADR-030 avant l'ADR-029 (les PR 243 et 244), une fin de phrase
+    copiée devant deux autres dans CLAUDE.md. Rien ne le vérifiait. Le 2026-12-13 encore, les PR 249 et 251 ont
+    laissé deux bilans dans `main` (totaux 160 et 147), recomposés à la fusion de `main` dans cette branche (162).
+  - **Fait** : `cargo xtask lint` commence par trois contrôles. Le bilan de
+    [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md) : une ligne par PR, dans l'ordre, dont les
+    remarques sont la somme des cinq verdicts, une seule ligne **Total**, la somme de chaque colonne. Les ADR de
+    [`03-decisions.md`](03-decisions.md) : l'index et les sections donnent les mêmes numéros, une fois chacun,
+    dans l'ordre. CLAUDE.md : aucune suite de 8 mots n'y paraît deux fois (la fin de phrase copiée en avait 9).
+    Toute ligne du bilan qui n'est ni une PR ni le total est signalée (la remarque de Vortex sur la PR 253).
+    L'ADR-029 remise avant l'ADR-030 (index et sections, texte inchangé) ; une phrase de CLAUDE.md, qui annonçait
+    dans les mêmes mots ce qu'en dit l'étape 25, reformulée.
+  - **Vérifié** : 14 tests de `xtask` (`docs::tests`), dont un par dégât vu dans `main` ; le contrôle signale les
+    deux défauts de `main` du 2026-12-12, le bilan doublé de `f1ca52b7` et la fin de phrase copiée de `3987c3ab` ;
+    `cargo xtask lint`, `cargo test --release --workspace`.
+- **Le son, deuxième pas : le filtre du noyau et ses interfaces** (`claude/ks-audio-devices`, M8, ADR-030, au-dessus
+  de la PR 247 ; [`compat/m8-son.md`](compat/m8-son.md#le-filtre-du-noyau-et-ses-interfaces-le-deuxième-pas)).
+  - **Avant.** PlugPlay répondait, mais aucun périphérique de son n'existait : ni pilote, ni clés, ni interface, et
+    NtDeviceIoControlFile ne servait que l'installateur.
+  - **Ce qui change.**
+    - `kernel/ks` : un filtre (`ks::Filter`) et ses réponses à IOCTL_KS_PROPERTY (pins, topologie, nœuds, volume
+      par canal et sourdine, support de base ; tailles par `STATUS_BUFFER_OVERFLOW`) ; le filtre de rendu que
+      `mmixer` lit sur un seul filtre (`ks::audio`). Sept tests rejouent les requêtes de `mmixer`.
+    - `drivers/audio/hda` : le contrôleur trouvé sur le PCI (ICH6, ICH9), ses identifiants, son filtre ouvert par
+      la référence `\Wave`.
+    - Io : les fichiers d'un pilote (`io::device_file`, `Device::with_driver`) ; `sys::device` : NtCreateFile,
+      NtDeviceIoControlFile (tampons copiés ; une erreur n'écrit rien ; un succès ou un avertissement écrit les
+      données, le bloc d'état, les événements, l'APC) ; l'attente sur un tel fichier (`sys::wait`).
+    - `ntoskrnl::pnp` et `ntoskrnl::sound` : l'instance sous `Enum` (avec sa `Class`), les interfaces de
+      KSCATEGORY_AUDIO et KSCATEGORY_RENDER sous `DeviceClasses`, leurs liens dans `\GLOBAL??`, volatils.
+    - `mino.inf` : `Drivers32`, `wave` = `wdmaud.drv` ; `wdmaud.drv` sur les disques de l'espace utilisateur, avec
+      `ksuser.dll` : la fermeture des imports de `xtask` suit les `.drv` (test `a_driver_of_winmm_is_followed`).
+    - `xtask` : `audio = hda` (la carte de QEMU, `sound.wav` du run) ; scénario `sound-devices`
+      (`tests/native/sound1.c`).
+  - **Vérifié** (2026-12-12) : `sound-devices` passe sur AMD (138,3 s) et Intel (253,0 s) ; sans `audio = hda`
+    (mutation), il échoue : ni ligne `[boot] sound`, ni interface, ni sortie, ni mixer. Avant que la fermeture des
+    imports suive les `.drv`, l'interface et le filtre répondaient, mais `winmm` ne voyait aucune sortie
+    (`ksuser.dll` absent, `wdmaud.drv` pas chargé). `timer-resolution` (41,7 s : `winmm` charge `wdmaud.drv` sans
+    carte ni PlugPlay, Sleep(1) de 2,0 ms en moyenne comme avant) et `logon` (119,4 s) passent ; `cargo xtask
+    lint` ; `cargo test --release --workspace` (1 420 tests).
+  - **À surveiller** : tout processus qui charge `winmm` charge `wdmaud.drv` (à DLL_PROCESS_ATTACH), qui cherche
+    les interfaces de son (rien sans carte). Les disques grandissent de 1,8 Mo (`wdmaud.drv`, `ksuser.dll`) :
+    l'ESP de `logon` fait 64,5 Mo, et le chargeur lit un disque RAM de 64 Mio au plus (environ 5 Mio de marge).
+  - **Pas encore** : le contrôleur (CORB et RIRB, le codec, le flux de sortie), les pins (KsCreatePin), les données
+    (IOCTL_KS_WRITE_STREAM, asynchrone), les scénarios qui jouent un WAV (waveOut, puis DirectSound), vérifiés
+    dans le `sound.wav` de QEMU.
+
 - **La revue de la PR 245 : ce que montrent les relevés des fautes à zéro** (`claude/m8-quake-review-240`, M8, des
   docs seules ;
   [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-245--les-fautes-de-pages-à-zéro-du-thread-de-wined3d)).
@@ -217,7 +356,7 @@
     - `io::npfs::PipeFile::transceive` (NpTransceive) et sa branche dans `sys::pipe` (METHOD_NEITHER : le message
       est le tampon d'entrée, la réponse va au tampon de sortie) ; deux tests de NPFS.
     - `minoinit` passe PlugPlay en démarrage automatique et le démarre, en premier (CommonInstall de `syssetup`) ;
-      `svchost.exe`, `dcomlaunch.dll` et `umpnpmgr.dll` vont sur le disque des scénarios `session`.
+      `svchost.exe`, `dcomlaunch.dll` et `umpnpmgr.dll` vont sur les disques de l'espace utilisateur.
     - `mino.inf` : `ConfigFlags` = `CONFIGFLAG_FAILEDINSTALL` sur `Enum\HTREE\ROOT\0`. Sans lui, `umpnpmgr`
       installait la racine à chaque démarrage par `rundll32 newdev.dll`, absent, qui restait sur une boîte d'erreur.
     - Scénario `session-services` (`tests/native/pnp1.c`) : DcomLaunch et PlugPlay tournent, CM_Locate_DevNodeW

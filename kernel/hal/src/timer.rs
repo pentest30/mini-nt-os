@@ -2,12 +2,22 @@
 //!
 //! Calibration procedure:
 //!   1. Software-enable local APIC (SVR bit 8 + spurious vector 0xFF).
-//!   2. Set APIC timer divisor = 16.
-//!   3. Program PIT channel 2 for a 10 ms one-shot delay.
-//!   4. Read remaining APIC count → derive `ticks_per_ms`.
-//!   5. Set APIC timer to periodic mode, initial count = ticks_per_ms ×
+//!   2. Set APIC timer divisor = 16, and let it count down from its maximum.
+//!   3. Measure the APIC timer's and the time-stamp counter's rates against
+//!      the PIT's channel 2 ([`calibrate`]): windows of 25 ms, each between
+//!      two readings of the three clocks at once.
+//!   4. Set APIC timer to periodic mode, initial count = ticks_per_ms ×
 //!      [`CLOCK_INTERVAL_MS`].
-//!   6. Enable interrupts — ISR at vector [`CLOCK_VECTOR`] calls `tick()` + EOI.
+//!   5. Enable interrupts — ISR at vector [`CLOCK_VECTOR`] calls `tick()` + EOI.
+//!
+//! The rates come from the readings alone, not from the moment the PIT's
+//! count runs out: the host of a virtual machine may stop its processor
+//! for milliseconds at any time, while every clock of the machine keeps
+//! counting the host's time. Ending a 10 ms window when the processor saw
+//! the PIT's terminal count measured such a stop too: under TCG on a
+//! Windows host, the APIC timer came out up to 64 % fast and the TSC 63 %,
+//! even with the host at rest (docs/compat/m8-timers.md); GetTickCount ran
+//! that much slower.
 //!
 //! The clock interrupts every millisecond, the finest resolution, from the
 //! start (ADR-028): an XP clock once a program has called `timeBeginPeriod(1)`.
@@ -141,9 +151,9 @@ const LVT_EXTINT: u32 = 0b111 << 8;
 /// LVT delivery mode NMI.
 const LVT_NMI: u32 = 0b100 << 8;
 
-/// Port 0x61 reads before giving up on the PIT (about 10 s on real hardware,
-/// where a port read takes about a microsecond).
-const PIT_POLL_LIMIT: u32 = 10_000_000;
+/// Readings of the PIT before giving up on it (about 10 s on real hardware,
+/// where a reading, three port accesses, takes about 3 microseconds).
+const PIT_POLL_LIMIT: u32 = 3_000_000;
 
 /// The rates of the core crystal clock, from CPUID leaf 0x15
 /// (`denominator` EAX, `numerator` EBX, `crystal_hz` ECX): APIC timer ticks
@@ -176,8 +186,17 @@ const PIT_CMD: u16 = 0x43; // PIT mode/command register
 const PIT_CH2: u16 = 0x42; // PIT channel 2 data port
 const PCSPKR: u16 = 0x61; // PC speaker / system control port
 
-/// PIT ticks that represent 10 ms at 1.193182 MHz: ⌊1_193_182 × 10 / 1000⌋.
-const PIT_10MS: u16 = 11_931;
+/// The PIT's input clock, in Hz.
+const PIT_HZ: u64 = 1_193_182;
+/// A calibration window in PIT ticks: 25 ms, ⌊1_193_182 × 25 / 1000⌋. The
+/// count, 16 bits, runs out after 54.9 ms.
+const WINDOW_PIT_TICKS: u16 = 29_829;
+/// The calibration windows whose median rates are kept.
+const WINDOWS: usize = 3;
+/// Windows tried at most: one whose count ran out is tried again.
+const WINDOW_ATTEMPTS: usize = 12;
+/// Readings of the clocks at each end of a window; the narrowest is kept.
+const READINGS: usize = 5;
 
 // ── Counters ──────────────────────────────────────────────────────────────────
 
@@ -307,63 +326,41 @@ pub unsafe fn init() {
         apic_write(APIC_TIMER_INIT, 0xFFFF_FFFF);
     }
 
-    // ── 4. PIT channel 2 calibration: 10 ms one-shot ─────────────────────────
-    // SAFETY: I/O ports 0x42, 0x43, 0x61 are always accessible at CPL 0.
+    // ── 4. Calibration against the PIT's channel 2 ───────────────────────────
+    // SAFETY: I/O ports 0x42, 0x43, 0x61 are always accessible at CPL 0, and
+    // channel 2 is the calibration's; the APIC registers are reachable (mode
+    // chosen above) and its timer counts down from its maximum (step 3);
+    // interrupts are still disabled.
     let ticks_per_ms = unsafe {
-        let mut pit_cmd = Port::<u8>::new(PIT_CMD);
-        let mut pit_ch2 = Port::<u8>::new(PIT_CH2);
         let mut pcspkr = Port::<u8>::new(PCSPKR);
-
         // Enable channel 2 gate (bit 0), disable speaker (clear bit 1).
         let ctrl = pcspkr.read();
         pcspkr.write((ctrl & !0x02) | 0x01);
-
-        // Channel 2: lobyte/hibyte access, mode 0 (interrupt on terminal count).
-        // Command byte 0xB0 = 1011_0000b:
-        //   [7:6] = 10 → channel 2
-        //   [5:4] = 11 → lobyte then hibyte
-        //   [3:1] = 000 → mode 0
-        //   [0]   = 0  → binary
-        pit_cmd.write(0xB0);
-        pit_ch2.write((PIT_10MS & 0xFF) as u8); // lobyte
-        pit_ch2.write((PIT_10MS >> 8) as u8); // hibyte
-
-        // Poll until PIT channel 2 output goes high (port 0x61 bit 5).
-        // Output in mode 0 transitions LOW→HIGH when the counter reaches 0.
-        // A clock-gated PIT never gets there: give up after PIT_POLL_LIMIT
-        // reads, or after a second when CPUID gives the TSC's frequency.
+        // A clock-gated PIT never counts: give up after PIT_POLL_LIMIT
+        // readings, or after a second when CPUID gives the TSC's frequency.
         let tsc_limit = cpu_crystal_rates().map_or(u64::MAX, |(_, tsc_hz)| tsc_hz);
-        let tsc_before = core::arch::x86_64::_rdtsc();
-        let mut i = 0u32;
-        while pcspkr.read() & 0x20 == 0
-            && i < PIT_POLL_LIMIT
-            && core::arch::x86_64::_rdtsc().wrapping_sub(tsc_before) < tsc_limit
-        {
-            i += 1;
-        }
-        let pit_counted = pcspkr.read() & 0x20 != 0;
-
-        // Read remaining APIC count; compute elapsed ticks.
-        let apic_after = apic_read(APIC_TIMER_CURRENT);
-        let tsc_after = core::arch::x86_64::_rdtsc();
-        let ticks_10ms = 0xFFFF_FFFFu32.wrapping_sub(apic_after);
-        // The same 10 ms in time-stamp counter ticks: × 100 per second.
-        TSC_FREQUENCY.store(tsc_after.wrapping_sub(tsc_before).saturating_mul(100), Ordering::Relaxed);
-        TSC_BASE.store(tsc_after, Ordering::Relaxed);
-
+        let measured = calibrate(tsc_limit);
+        TSC_BASE.store(core::arch::x86_64::_rdtsc(), Ordering::Relaxed);
         // Restore PC speaker control register.
         pcspkr.write(ctrl);
 
-        if pit_counted {
-            // Round to nearest millisecond.
-            (ticks_10ms as u64 + 5) / 10
-        } else if let Some((ticks_per_ms, tsc_hz)) = cpu_crystal_rates() {
-            log::warn!("HAL timer: the PIT does not count (clock-gated?): rates of the CPUID 0x15 crystal");
-            TSC_FREQUENCY.store(tsc_hz, Ordering::Relaxed);
-            ticks_per_ms
-        } else {
-            log::warn!("HAL timer: the PIT does not count and CPUID gives no crystal: the clock rate is wrong");
-            (ticks_10ms as u64 + 5) / 10
+        match measured {
+            Ok(rates) => {
+                TSC_FREQUENCY.store(rates.tsc_hz, Ordering::Relaxed);
+                rates.apic_ticks_per_ms
+            }
+            Err(waited) => {
+                if let Some((ticks_per_ms, tsc_hz)) = cpu_crystal_rates() {
+                    log::warn!("HAL timer: no rate from the PIT (clock-gated?): rates of the CPUID 0x15 crystal");
+                    TSC_FREQUENCY.store(tsc_hz, Ordering::Relaxed);
+                    ticks_per_ms
+                } else {
+                    // Without the TSC's rate, the interrupt time counts the
+                    // interrupts (`next_interrupt_time`).
+                    log::warn!("HAL timer: no rate from the PIT and CPUID gives no crystal: the clock rate is wrong");
+                    (waited + 5) / 10
+                }
+            }
         }
     };
 
@@ -800,6 +797,210 @@ pub unsafe fn set_shared_data_alias(alias: u64) {
     SHARED_DATA_ALIAS.store(alias, Ordering::Release);
 }
 
+// ── Calibration ───────────────────────────────────────────────────────────────
+
+/// One reading of the clocks the calibration compares: the count of the
+/// PIT's channel 2 and the APIC timer's current count, which both count
+/// down, between two reads of the time-stamp counter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ClockReading {
+    pit: u16,
+    apic: u32,
+    tsc_before: u64,
+    tsc_after: u64,
+}
+
+impl ClockReading {
+    /// How long the reading took, in TSC ticks: long when the host (or a
+    /// system management interrupt) stopped the processor in the middle.
+    fn width(&self) -> u64 {
+        self.tsc_after.wrapping_sub(self.tsc_before)
+    }
+
+    /// The TSC at the reading: the middle of its two reads.
+    fn tsc(&self) -> u64 {
+        self.tsc_before.wrapping_add(self.width() / 2)
+    }
+}
+
+/// The rates of the APIC timer (ticks per millisecond at divide-by-16) and of
+/// the time-stamp counter (ticks per second).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Rates {
+    apic_ticks_per_ms: u64,
+    tsc_hz: u64,
+}
+
+/// The narrowest of `readings`: the one least likely to have been stopped.
+fn narrowest(readings: &[ClockReading]) -> Option<ClockReading> {
+    readings.iter().copied().min_by_key(ClockReading::width)
+}
+
+/// The rates of one window, from the readings at its ends, against the PIT
+/// ticks between them. Whatever happened between the two readings costs
+/// nothing: each clock counted the same time. `None` when the PIT did not
+/// count, or when the last count is not below the first: the count wrapped,
+/// or the first reading came before the PIT loaded its count (an 8254 loads
+/// it at the clock pulse after the write, and is read until then as it was).
+/// A count that ran out and went round once more is seen by the PIT's output.
+fn window_rates(first: ClockReading, last: ClockReading) -> Option<Rates> {
+    let pit = u64::from(first.pit.checked_sub(last.pit).filter(|&ticks| ticks > 0)?);
+    let apic = u64::from(first.apic.wrapping_sub(last.apic));
+    let tsc = u128::from(last.tsc().wrapping_sub(first.tsc()));
+    Some(Rates {
+        apic_ticks_per_ms: (apic * PIT_HZ + pit * 500) / (pit * 1000),
+        tsc_hz: u64::try_from(tsc * u128::from(PIT_HZ) / u128::from(pit)).unwrap_or(u64::MAX),
+    })
+}
+
+/// The median of `values` (not empty), which it sorts.
+fn median(values: &mut [u64]) -> u64 {
+    values.sort_unstable();
+    values[values.len() / 2]
+}
+
+/// The medians of the windows' rates (not empty), each rate on its own: a
+/// window measured wrong is left out when the others agree.
+fn median_rates(windows: &[Rates]) -> Rates {
+    let mut apic = [0; WINDOWS];
+    let mut tsc = [0; WINDOWS];
+    let count = windows.len().min(WINDOWS);
+    for (i, window) in windows.iter().take(count).enumerate() {
+        apic[i] = window.apic_ticks_per_ms;
+        tsc[i] = window.tsc_hz;
+    }
+    Rates { apic_ticks_per_ms: median(&mut apic[..count]), tsc_hz: median(&mut tsc[..count]) }
+}
+
+/// Reads the clocks once.
+///
+/// # Safety
+/// I/O ports 0x42 and 0x43 at CPL 0, channel 2 the calibration's; the APIC
+/// registers reachable.
+unsafe fn read_clocks() -> ClockReading {
+    let mut command = Port::<u8>::new(PIT_CMD);
+    let mut channel2 = Port::<u8>::new(PIT_CH2);
+    // SAFETY: RDTSC only reads the counter.
+    let tsc_before = unsafe { core::arch::x86_64::_rdtsc() };
+    // SAFETY: the caller's ports: the counter latch command of channel 2
+    // (0b10_00_0000), then the latched count, low byte first.
+    let (low, high) = unsafe {
+        command.write(0x80);
+        (channel2.read(), channel2.read())
+    };
+    // SAFETY: the caller's APIC registers.
+    let apic = unsafe { apic_read(APIC_TIMER_CURRENT) };
+    // SAFETY: as above.
+    let tsc_after = unsafe { core::arch::x86_64::_rdtsc() };
+    ClockReading { pit: u16::from_le_bytes([low, high]), apic, tsc_before, tsc_after }
+}
+
+/// The narrowest of [`READINGS`] readings.
+///
+/// # Safety
+/// See [`read_clocks`].
+unsafe fn best_reading() -> ClockReading {
+    // SAFETY: the caller's contract.
+    let readings: [ClockReading; READINGS] = core::array::from_fn(|_| unsafe { read_clocks() });
+    narrowest(&readings).expect("READINGS is not 0")
+}
+
+/// What became of one calibration window.
+enum Window {
+    Measured(Rates),
+    /// The count ran out before the last reading: the PIT wrapped, and the
+    /// window may be 54.9 ms longer than its ticks say.
+    RanOut,
+    /// The PIT did not count (`tsc_limit`, [`PIT_POLL_LIMIT`]): the APIC timer
+    /// ticks counted while waiting.
+    Stalled(u64),
+}
+
+/// One window: channel 2 counts down from 0xFFFF, read at the start and
+/// once it has counted [`WINDOW_PIT_TICKS`].
+///
+/// # Safety
+/// See [`calibrate`].
+unsafe fn measure_window(tsc_limit: u64) -> Window {
+    let mut command = Port::<u8>::new(PIT_CMD);
+    let mut channel2 = Port::<u8>::new(PIT_CH2);
+    let mut pcspkr = Port::<u8>::new(PCSPKR);
+    // SAFETY: the caller's ports. Channel 2, low byte then high byte, mode 0
+    // (its output goes high when the count runs out, and stays so), binary;
+    // writing the count sets the output low.
+    unsafe {
+        command.write(0xB0);
+        channel2.write(0xFF);
+        channel2.write(0xFF);
+    }
+    // SAFETY: the caller's contract.
+    let first = unsafe { best_reading() };
+    let mut polls = 0u32;
+    loop {
+        // SAFETY: as above.
+        let now = unsafe { read_clocks() };
+        if first.pit.wrapping_sub(now.pit) >= WINDOW_PIT_TICKS {
+            break;
+        }
+        polls += 1;
+        if polls >= PIT_POLL_LIMIT || now.tsc_after.wrapping_sub(first.tsc_before) >= tsc_limit {
+            return Window::Stalled(u64::from(first.apic.wrapping_sub(now.apic)));
+        }
+    }
+    // SAFETY: as above.
+    let last = unsafe { best_reading() };
+    // SAFETY: the caller's port 0x61; bit 5 is channel 2's output.
+    if unsafe { pcspkr.read() } & 0x20 != 0 {
+        return Window::RanOut;
+    }
+    window_rates(first, last).map_or(Window::RanOut, Window::Measured)
+}
+
+/// The APIC timer's and the time-stamp counter's rates, against the PIT's
+/// channel 2: the medians of [`WINDOWS`] windows of 25 ms, each between the
+/// narrowest of [`READINGS`] readings at its ends. A window whose count ran
+/// out is tried again, [`WINDOW_ATTEMPTS`] windows at most. `Err` with the
+/// APIC timer ticks counted while waiting when the PIT does not count, or
+/// when no window could be measured.
+///
+/// # Safety
+/// I/O ports 0x42, 0x43 and 0x61 at CPL 0, channel 2 the calibration's and
+/// its gate open; the APIC registers reachable, its timer counting down from
+/// its maximum; interrupts disabled.
+unsafe fn calibrate(tsc_limit: u64) -> Result<Rates, u64> {
+    let mut windows = [Rates::default(); WINDOWS];
+    let (mut measured, mut attempts) = (0, 0);
+    while measured < WINDOWS && attempts < WINDOW_ATTEMPTS {
+        attempts += 1;
+        // SAFETY: the caller's contract.
+        match unsafe { measure_window(tsc_limit) } {
+            Window::Measured(rates) => {
+                windows[measured] = rates;
+                measured += 1;
+            }
+            Window::RanOut => {}
+            Window::Stalled(waited) => return Err(waited),
+        }
+    }
+    let windows = &windows[..measured];
+    let spread = |rate: fn(&Rates) -> u64| {
+        let values = windows.iter().map(rate);
+        (values.clone().min().unwrap_or(0), values.max().unwrap_or(0))
+    };
+    let (apic, tsc) = (spread(|r| r.apic_ticks_per_ms), spread(|r| r.tsc_hz));
+    log::info!(
+        "HAL timer: {measured} PIT windows of 25 ms in {attempts}: APIC {}..{} ticks/ms, TSC {}..{} Hz",
+        apic.0,
+        apic.1,
+        tsc.0,
+        tsc.1
+    );
+    if measured == 0 {
+        return Err(0);
+    }
+    Ok(median_rates(windows))
+}
+
 // ── APIC MMIO helpers ─────────────────────────────────────────────────────────
 
 /// Read a 32-bit APIC register at `offset`: its MSR in x2APIC mode, its
@@ -912,6 +1113,79 @@ mod tests {
         // Never back, never stuck without the counter.
         assert_eq!(next_interrupt_time(10 * interval, interval, Some(9 * interval)), 10 * interval);
         assert_eq!(next_interrupt_time(10 * interval, interval, None), 11 * interval);
+    }
+
+    /// The clocks of a virtual machine, which all count the host's time: the
+    /// PIT at 1.193182 MHz from 0xFFFF, the APIC timer at 62.5 MHz (QEMU's
+    /// 1 GHz divided by 16) from its maximum, the TSC at 2.6 GHz. A reading
+    /// at `ns` lasting `width_ns`, the PIT and APIC read in its middle.
+    fn reading_at(ns: u64, width_ns: u64) -> ClockReading {
+        let middle = ns + width_ns / 2;
+        ClockReading {
+            pit: 0xFFFF - (middle * PIT_HZ / 1_000_000_000) as u16,
+            apic: u32::MAX - (middle / 16) as u32,
+            tsc_before: ns * 26 / 10,
+            tsc_after: (ns + width_ns) * 26 / 10,
+        }
+    }
+
+    const MS: u64 = 1_000_000;
+
+    /// A window of 25 ms gives the rates of the clocks: 62 500 APIC ticks
+    /// per millisecond, a 2.6 GHz TSC (to the PIT's tick: 0.004 %, 2 APIC
+    /// ticks).
+    #[test]
+    fn a_window_gives_the_rates_of_its_clocks() {
+        let rates = window_rates(reading_at(MS, 2_000), reading_at(26 * MS, 2_000)).unwrap();
+        assert!(rates.apic_ticks_per_ms.abs_diff(62_500) <= 2, "{rates:?}");
+        assert!(rates.tsc_hz.abs_diff(2_600_000_000) < 2_600_000_000 / 20_000, "{rates:?}");
+        assert_eq!(window_rates(reading_at(MS, 0), reading_at(MS, 0)), None, "the PIT did not count");
+        // The first reading before the count was loaded: the end of the
+        // previous window, 35 706. Read against it, the count loaded from
+        // 0xFFFF seems to have counted a window already: the last reading
+        // comes at once, above the first.
+        let stale = ClockReading { pit: 0xFFFF - WINDOW_PIT_TICKS, ..reading_at(MS, 2_000) };
+        let next = reading_at(MS + 20_000, 2_000);
+        assert!(stale.pit.wrapping_sub(next.pit) >= WINDOW_PIT_TICKS, "the poll ends at once");
+        assert_eq!(window_rates(stale, next), None, "a count from before the load");
+    }
+
+    /// The host stops the processor for 1 ms just as the count runs out:
+    /// the last reading comes 1 ms late, and the rates do not change. Ending
+    /// the window when the processor saw the count run out, as before,
+    /// counted the stop: 10 % fast over 10 ms (up to 64 % seen under TCG).
+    #[test]
+    fn a_stop_of_the_host_costs_nothing() {
+        let first = reading_at(MS, 2_000);
+        let on_time = window_rates(first, reading_at(26 * MS, 2_000)).unwrap();
+        let late = window_rates(first, reading_at(27 * MS, 2_000)).unwrap();
+        assert!(late.apic_ticks_per_ms.abs_diff(on_time.apic_ticks_per_ms) <= 2, "{late:?} {on_time:?}");
+        assert!(late.tsc_hz.abs_diff(on_time.tsc_hz) < on_time.tsc_hz / 20_000, "{late:?} {on_time:?}");
+        // The terminal count of a 10 ms one-shot, seen 1 ms late.
+        let seen = reading_at(11 * MS, 0);
+        let counted_until_seen = u64::from(u32::MAX - seen.apic);
+        assert_eq!((counted_until_seen + 5) / 10, 68_750, "the old calibration, 10 % fast");
+    }
+
+    /// The narrowest reading is kept: the host stopped the processor in the
+    /// middle of the wide one.
+    #[test]
+    fn the_narrowest_reading_is_kept() {
+        let readings = [reading_at(MS, 3_000), reading_at(MS + 5_000, 800), reading_at(MS + 9_000, 4 * MS)];
+        assert_eq!(narrowest(&readings), Some(readings[1]));
+        assert_eq!(narrowest(&[]), None);
+    }
+
+    /// The medians leave out a window measured wrong, each rate on its own.
+    #[test]
+    fn the_medians_leave_out_an_odd_window() {
+        let windows = [
+            Rates { apic_ticks_per_ms: 62_501, tsc_hz: 2_600_100_000 },
+            Rates { apic_ticks_per_ms: 70_489, tsc_hz: 2_886_901_600 },
+            Rates { apic_ticks_per_ms: 62_499, tsc_hz: 2_599_900_000 },
+        ];
+        assert_eq!(median_rates(&windows), Rates { apic_ticks_per_ms: 62_501, tsc_hz: 2_600_100_000 });
+        assert_eq!(median_rates(&windows[..1]), windows[0]);
     }
 
     /// The counter's time in 100 ns, exact and without overflow: a 2.6112 GHz
