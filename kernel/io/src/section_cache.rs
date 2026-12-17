@@ -22,14 +22,15 @@
 //! et son premier cluster au moment où sa section est créée. Le cache ne
 //! retient rien lui-même ([`Weak`]) : un segment ou des octets partent avec
 //! la dernière section qui les tient. Toute écriture, tout changement de
-//! taille et tout effacement d'un fichier ([`invalidate`], par
-//! `Volume::write`, `Volume::set_size` et l'effacement) retire ses entrées ;
-//! ce qui a été fait pendant qu'un fichier du même volume changeait n'est pas
+//! taille, tout effacement et tout renommage d'un fichier ([`invalidate`],
+//! par `Volume::write`, `Volume::set_size`, l'effacement et
+//! `Volume::rename`, où son entrée change de place) retire ses entrées ; ce
+//! qui a été fait pendant qu'un fichier du même volume changeait n'est pas
 //! gardé (la génération des écritures de chaque volume, [`Cache::generation`]).
 //! Un segment retiré reste à ses sections : les pages qu'il n'a pas encore
-//! lues se lisent du fichier tel qu'il est à leur faute (`mm::section`).
-//!
-//! Pas encore : le renommage de fichiers, que les volumes ne font pas.
+//! lues se lisent du fichier tel qu'il est à leur faute (`mm::section`) ; un
+//! fichier ne se renomme pas tant qu'un autre objet fichier, celui d'un
+//! segment compris, le désigne.
 
 use alloc::collections::BTreeMap;
 use alloc::sync::{Arc, Weak};

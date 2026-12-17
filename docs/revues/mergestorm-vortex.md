@@ -66,12 +66,13 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [254](https://github.com/pentest30/mini-nt-os/pull/254) | 8 | 6 | 0 | 1 | 0 | 1 | 0 |
 | [255](https://github.com/pentest30/mini-nt-os/pull/255) | 3 | 1 | 0 | 1 | 0 | 1 | 1 |
 | [257](https://github.com/pentest30/mini-nt-os/pull/257) | 1 | 1 | 0 | 0 | 0 | 0 | 1 |
+| [259](https://github.com/pentest30/mini-nt-os/pull/259) | 5 | 1 | 0 | 0 | 2 | 2 | 0 |
 | [260](https://github.com/pentest30/mini-nt-os/pull/260) | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
 | [263](https://github.com/pentest30/mini-nt-os/pull/263) | 3 | 1 | 0 | 2 | 0 | 0 | 0 |
-| **Total** | **200** | **110** | **30** | **18** | **10** | **32** | **14** |
+| **Total** | **205** | **111** | **30** | **18** | **12** | **34** | **14** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248 à 257 et 260 à 264 ; sur les PR 173, 175, 178,
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248 à 257 et 259 à 264 ; sur les PR 173, 175, 178,
 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à
 corriger. Sur la PR 256 (`ccd0965` et `926bf6e`, le 2026-12-13 : des tests de FSCTL_PIPE_TRANSCEIVE et le scénario
 `pipes` dans la CI), Vortex n'avait rien à corriger et Codex, qui a relu `ccd0965`, aucune remarque. Sur la PR 242
@@ -99,10 +100,10 @@ du bilan : les deux autres, sans en-tête, lui échappaient.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (110 sur 200). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (111 sur 205). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 32 sur 200. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 34 sur 205. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -955,6 +956,23 @@ tour sur AMD, du deuxième au quatrième sur Intel. Puis `722f8b0`, que ni Vorte
 vérification, et un thread fini n'est plus du processus et garde son masque (KeSetAffinityProcess de ReactOS ne parcourt
 que les threads encore dans le processus) ; ils attendent maintenant la vérification du dernier tour. Et sur un hôte de
 CI chargé, la sonde de `smss` terminait le programme à ses 10 s, vers le 110e tour : 50 tours au lieu de 300.
+
+## PR 259 : le renommage des fichiers (FileRenameInformation)
+
+Commits relus par Vortex : `1cfa2b7` (la PR entière), puis `47db886` (hors des lignes changées). Évalué le 2026-12-13.
+Cinq remarques, dont deux redites de la seconde passe ; Codex n'a pas relu la PR (limite d'usage de son compte). Vortex
+n'a pas relu les commits suivants, `5ec62fa`, `608a616` et les fusions de `main` à partir de `7b3e4df` (sa limite
+d'usage, jusqu'au 11 janvier).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/io/src/file.rs:417` | La place de l'objet fichier est changée après que `Volume::rename` a rendu le verrou des FCB, et l'entrée lue avant lui : un autre thread qui passe par le même handle peut partir de l'ancienne entrée, un second renommage par exemple. | Fondé | Deux renommages par le même objet fichier se croisaient : la place donnée par le premier pouvait écraser celle du second, et un renommage parti de l'ancienne entrée, effacée (0xE5) mais qui garde son cluster et sa taille, la déplaçait encore (`FatVolume::rename`, `move_entry` ne regarde pas si l'entrée est vivante) en une seconde entrée sur les mêmes clusters. | `47db8864` : `Volume::rename` lit l'entrée et donne la nouvelle sous le verrou des FCB ; test `two_renames_by_one_file_object_at_once_leave_it_one_entry` (deux threads ; avec l'ancien ordre, il échoue cinq fois sur cinq). |
+| `kernel/io/src/volume.rs:518` | `fat.delete(&target)` vient avant `fat.rename` : si le déplacement échoue ensuite, le fichier remplacé est perdu et la source garde son nom. | Sans suite | `vfatfs` de ReactOS épinglé fait de même : `vfatPrepareTargetForRename` efface la cible (`VfatDelEntry`) avant `vfatRenameEntry`, sans la rendre si celui-ci échoue (`drivers/filesystems/vfatfs/finfo.c`). Après l'effacement, le déplacement n'échoue que sur une erreur du disque, où FAT n'est atomique nulle part (une erreur entre l'écriture de la nouvelle entrée et l'effacement de l'ancienne en laisse deux), ou faute de place, que l'effacement rend presque impossible : il libère les entrées de la cible dans le répertoire même du nouveau nom, et ses clusters. | Rien ; réponse dans le fil. |
+| idem (sur `47db886`, hors des lignes changées) | La même. | Sans suite | Redite ; le code n'a pas changé. | Rien ; réponse dans le fil. |
+| `kernel/ntoskrnl/src/sys/file.rs:829` | Un tube donné en RootDirectory rend STATUS_OBJECT_TYPE_MISMATCH (le handle est référencé avec le type `File`), et non le STATUS_NOT_SAME_DEVICE que disent le commentaire et la PR. | Faux | Les objets fichiers des tubes sont du type `File` : NPFS les crée par `create_object(&FILE_TYPE, …)` (`kernel/io/src/npfs/mod.rs:378`). La référence réussit, puis `ob::downcast::<File>` échoue et rend STATUS_NOT_SAME_DEVICE. Seul le handle d'un objet d'un autre type rend STATUS_OBJECT_TYPE_MISMATCH, comme ObReferenceObjectByHandle avec IoFileObjectType. | Rien ; réponse dans le fil. |
+| idem (sur `47db886`, hors des lignes changées) | La même. | Faux | Redite ; le code n'a pas changé. | Rien ; réponse dans le fil. |
+
+Aucun défaut manqué vérifié.
 
 ## PR 260 : DirectSound, un tampon secondaire rempli à chaque notification
 

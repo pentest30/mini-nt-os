@@ -59,9 +59,9 @@ use abi::file::{
 use abi::ntstatus::{
     NtStatus, STATUS_ACCESS_DENIED, STATUS_BUFFER_OVERFLOW, STATUS_CANNOT_DELETE, STATUS_DELETE_PENDING,
     STATUS_DISK_FULL, STATUS_FILE_CORRUPT_ERROR, STATUS_FILE_IS_A_DIRECTORY, STATUS_INVALID_DEVICE_REQUEST,
-    STATUS_INVALID_PARAMETER, STATUS_MEDIA_WRITE_PROTECTED, STATUS_NOT_A_DIRECTORY, STATUS_NO_MORE_FILES,
-    STATUS_NO_SUCH_FILE, STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_INVALID, STATUS_OBJECT_TYPE_MISMATCH,
-    STATUS_SUCCESS,
+    STATUS_INVALID_PARAMETER, STATUS_MEDIA_WRITE_PROTECTED, STATUS_NOT_A_DIRECTORY, STATUS_NOT_SAME_DEVICE,
+    STATUS_NO_MORE_FILES, STATUS_NO_SUCH_FILE, STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_INVALID,
+    STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OBJECT_TYPE_MISMATCH, STATUS_SUCCESS,
 };
 use hal::sync::KSpinLock;
 use ob::{create_object, downcast, AccessMask, GenericMapping, Object, ObjectRef, ObjectType, Parsed};
@@ -101,11 +101,8 @@ pub static FILE_TYPE: ObjectType =
 /// Le corps d'un objet `File` ouvert sur un volume.
 pub struct File {
     volume: Arc<Volume>,
-    /// Son chemin depuis la racine du volume : `\` pour la racine,
-    /// `\WINDOWS\system32` pour un répertoire, sans `\` final.
-    path: String,
-    /// Ce que son entrée disait à l'ouverture, et où elle est.
-    opened: Node,
+    /// Son nom et son entrée, qu'un renommage change ([`File::rename`]).
+    place: KSpinLock<Place>,
     /// FO_SYNCHRONOUS_IO.
     synchronous: AtomicBool,
     /// CurrentByteOffset.
@@ -118,6 +115,22 @@ pub struct File {
     /// FILE_DELETE_ON_CLOSE (CCB_DELETE_ON_CLOSE) : l'effacement du fichier
     /// est mis en attente à la fermeture de son dernier handle.
     delete_on_close: AtomicBool,
+}
+
+impl Drop for File {
+    fn drop(&mut self) {
+        self.volume.object_closed(&self.opened());
+    }
+}
+
+/// Le nom d'un fichier ouvert et son entrée.
+struct Place {
+    /// Son chemin depuis la racine du volume : `\` pour la racine,
+    /// `\WINDOWS\system32` pour un répertoire, sans `\` final.
+    path: Arc<str>,
+    /// Ce que son entrée disait à l'ouverture (ou au renommage), et où elle
+    /// est.
+    opened: Node,
 }
 
 /// Où en est l'énumération d'un répertoire ouvert (ce que le CCB d'un pilote
@@ -175,16 +188,17 @@ impl File {
     /// # IRQL
     /// PASSIVE_LEVEL.
     pub fn open_relative(&self, name: &str) -> Result<Arc<Object<File>>, NtStatus> {
-        let node = self.volume.lookup(&self.opened, name)?;
+        let node = self.volume.lookup(&self.opened(), name)?;
         Ok(Self::create(self.volume.clone(), self.child_path(name), node))
     }
 
     fn child_path(&self, name: &str) -> String {
         let name = name.trim_end_matches('\\');
-        if self.path == "\\" {
+        let path = self.path();
+        if &*path == "\\" {
             format!("\\{name}")
         } else {
-            format!("{}\\{name}", self.path)
+            format!("{path}\\{name}")
         }
     }
 
@@ -195,27 +209,36 @@ impl File {
     /// # IRQL
     /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
     pub fn create_child(&self, name: &str, as_directory: bool, attributes: u32) -> Result<Arc<Object<File>>, NtStatus> {
-        let node = self.volume.create(&self.opened, name, as_directory, attributes)?;
+        let node = self.volume.create(&self.opened(), name, as_directory, attributes)?;
         Ok(Self::create(self.volume.clone(), self.child_path(name), node))
     }
 
     fn create(volume: Arc<Volume>, path: String, opened: Node) -> Arc<Object<File>> {
         let file = File {
             volume,
-            path,
-            opened,
+            place: KSpinLock::new(Place { path: Arc::from(path), opened }),
             synchronous: AtomicBool::new(false),
             position: AtomicU64::new(0),
             search: KSpinLock::new(Search::default()),
             counted: AtomicBool::new(false),
             delete_on_close: AtomicBool::new(false),
         };
+        file.volume.object_opened(&opened);
         create_object(&FILE_TYPE, file)
     }
 
     /// Son chemin depuis la racine de son volume.
-    pub fn path(&self) -> &str {
-        &self.path
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn path(&self) -> Arc<str> {
+        self.place.lock().path.clone()
+    }
+
+    /// Ce que son entrée disait à l'ouverture (ou au renommage), et où elle
+    /// est.
+    fn opened(&self) -> Node {
+        self.place.lock().opened
     }
 
     /// Ce qu'il désigne, tel que son entrée le dit maintenant.
@@ -223,11 +246,11 @@ impl File {
     /// # IRQL
     /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
     pub fn node(&self) -> Result<Node, NtStatus> {
-        self.volume.current(&self.opened)
+        self.volume.current(&self.opened())
     }
 
     pub fn is_directory(&self) -> bool {
-        self.opened.directory
+        self.opened().directory
     }
 
     /// Ses E/S sont synchrones (FO_SYNCHRONOUS_IO).
@@ -291,7 +314,7 @@ impl File {
     /// # IRQL
     /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
     pub fn set_basic_information(&self, basic: &FileBasicInformation) -> Result<(), NtStatus> {
-        self.volume.set_basic(&self.opened, basic).map(|_| ())
+        self.volume.set_basic(&self.opened(), basic).map(|_| ())
     }
 
     /// La place que `node` occupe : sa taille, au cluster supérieur.
@@ -306,7 +329,7 @@ impl File {
             allocation_size: self.allocation_size(&node),
             end_of_file: node.size,
             number_of_links: 1,
-            delete_pending: u8::from(self.volume.delete_pending(&self.opened)),
+            delete_pending: u8::from(self.volume.delete_pending(&self.opened())),
             directory: u8::from(node.directory),
         })
     }
@@ -335,7 +358,7 @@ impl File {
         if self.counted.load(Ordering::Acquire) {
             return Ok(());
         }
-        self.volume.begin_open(&self.opened)?;
+        self.volume.begin_open(&self.opened())?;
         self.delete_on_close.store(options & FILE_DELETE_ON_CLOSE != 0, Ordering::Relaxed);
         self.counted.store(true, Ordering::Release);
         Ok(())
@@ -349,8 +372,57 @@ impl File {
     /// PASSIVE_LEVEL; may write the device.
     pub fn abandon_open(&self) {
         if self.counted.swap(false, Ordering::AcqRel) {
-            let _ = self.volume.cleanup(&self.opened, false);
+            let _ = self.volume.cleanup(&self.opened(), false);
         }
+    }
+
+    /// NtSetInformationFile(FileRenameInformation) : le fichier prend le nom
+    /// `name` (un composant, sans `\`) dans le répertoire ouvert
+    /// `directory`, ou, sans lui, dans le sien ; il le remplace s'il existe
+    /// et que `replace` le permet. Son chemin et son entrée suivent. Voir
+    /// `Volume::rename` ; `STATUS_NOT_SAME_DEVICE` pour un répertoire d'un
+    /// autre volume, `STATUS_OBJECT_PATH_NOT_FOUND` pour un fichier.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL; may read and write the device.
+    pub fn rename(&self, directory: Option<&File>, name: &str, replace: bool) -> Result<(), NtStatus> {
+        let (parent_path, parent) = match directory {
+            Some(directory) => {
+                if !Arc::ptr_eq(&self.volume, &directory.volume) {
+                    return Err(STATUS_NOT_SAME_DEVICE);
+                }
+                if !directory.is_directory() {
+                    return Err(STATUS_OBJECT_PATH_NOT_FOUND);
+                }
+                (directory.path(), directory.opened())
+            }
+            None => {
+                let path = self.path();
+                let parent_path: Arc<str> = match path.rfind('\\') {
+                    Some(0) if path.len() > 1 => Arc::from("\\"),
+                    Some(at) if at > 0 => Arc::from(&path[..at]),
+                    // The root.
+                    _ => return Err(STATUS_INVALID_PARAMETER),
+                };
+                let root = self.volume.root();
+                let parent = match &parent_path[1..] {
+                    "" => root,
+                    below => self.volume.lookup(&root, below)?,
+                };
+                (parent_path, parent)
+            }
+        };
+        let path: Arc<str> =
+            Arc::from(if &*parent_path == "\\" { format!("\\{name}") } else { format!("{parent_path}\\{name}") });
+        // Its entry read, and its new one given, under the FCB lock: a second
+        // rename by this file object waits, then starts from the new entry.
+        self.volume.rename(
+            || self.opened(),
+            &parent,
+            name,
+            replace,
+            |renamed| *self.place.lock() = Place { path, opened: renamed },
+        )
     }
 
     /// NtSetInformationFile(FileDispositionInformation) : met l'effacement
@@ -364,7 +436,7 @@ impl File {
         if delete && self.image_held() {
             return Err(STATUS_CANNOT_DELETE);
         }
-        self.volume.set_delete_pending(&self.opened, delete)
+        self.volume.set_delete_pending(&self.opened(), delete)
     }
 
     /// Son dernier handle est fermé (IRP_MJ_CLEANUP) : il ne compte plus
@@ -376,9 +448,9 @@ impl File {
     /// # IRQL
     /// PASSIVE_LEVEL; may write the device.
     fn cleanup(&self) {
-        self.volume.unlock_all(&self.opened, self.object_id());
+        self.volume.unlock_all(&self.opened(), self.object_id());
         if self.counted.swap(false, Ordering::AcqRel) {
-            let _ = self.volume.cleanup(&self.opened, self.delete_on_close.load(Ordering::Relaxed));
+            let _ = self.volume.cleanup(&self.opened(), self.delete_on_close.load(Ordering::Relaxed));
         }
     }
 
@@ -401,10 +473,10 @@ impl File {
     /// # IRQL
     /// <= DISPATCH_LEVEL; allocates from the non-paged pool.
     pub fn lock(&self, offset: u64, length: u64, exclusive: bool, owner: LockOwner) -> Result<(), NtStatus> {
-        if self.opened.directory {
+        if self.opened().directory {
             return Err(STATUS_INVALID_PARAMETER);
         }
-        self.volume.lock(&self.opened, offset, length, exclusive, owner)
+        self.volume.lock(&self.opened(), offset, length, exclusive, owner)
     }
 
     /// NtUnlockFile : retire le verrou de `owner` sur exactement cette plage.
@@ -412,10 +484,10 @@ impl File {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn unlock(&self, offset: u64, length: u64, owner: LockOwner) -> Result<(), NtStatus> {
-        if self.opened.directory {
+        if self.opened().directory {
             return Err(STATUS_INVALID_PARAMETER);
         }
-        self.volume.unlock(&self.opened, offset, length, owner)
+        self.volume.unlock(&self.opened(), offset, length, owner)
     }
 
     /// Une lecture de `length` octets en `offset` par `owner` : les verrous
@@ -424,7 +496,7 @@ impl File {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn check_read(&self, offset: u64, length: u64, owner: LockOwner) -> Result<(), NtStatus> {
-        self.volume.check_read(&self.opened, offset, length, owner)
+        self.volume.check_read(&self.opened(), offset, length, owner)
     }
 
     /// Une écriture de `length` octets en `offset` par `owner` : les verrous
@@ -433,7 +505,7 @@ impl File {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn check_write(&self, offset: u64, length: u64, owner: LockOwner) -> Result<(), NtStatus> {
-        self.volume.check_write(&self.opened, offset, length, owner)
+        self.volume.check_write(&self.opened(), offset, length, owner)
     }
 
     /// FILE_ATTRIBUTE_TAG_INFORMATION : ses attributs, et l'étiquette 0 :
@@ -465,10 +537,10 @@ impl File {
     /// # IRQL
     /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
     pub fn read(&self, offset: u64, out: &mut [u8]) -> Result<usize, NtStatus> {
-        if self.opened.directory {
+        if self.opened().directory {
             return Err(STATUS_INVALID_DEVICE_REQUEST);
         }
-        self.volume.read(&self.opened, offset, out)
+        self.volume.read(&self.opened(), offset, out)
     }
 
     /// Les noms de ce que tient ce répertoire (`Volume::list`) ;
@@ -477,7 +549,7 @@ impl File {
     /// # IRQL
     /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
     pub fn list(&self) -> Result<Vec<String>, NtStatus> {
-        self.volume.list(&self.opened)
+        self.volume.list(&self.opened())
     }
 
     /// Énumère ce répertoire (NtQueryDirectoryFile) : les entrées suivantes
@@ -504,7 +576,7 @@ impl File {
         expression: Option<&[u16]>,
         restart: bool,
     ) -> Result<(Vec<u8>, NtStatus), NtStatus> {
-        if !self.opened.directory {
+        if !self.opened().directory {
             return Err(STATUS_INVALID_PARAMETER);
         }
         let (expression, resume, first) = {
@@ -522,7 +594,7 @@ impl File {
             (search.expression.clone().unwrap_or_default(), search.resume, first)
         };
         let cluster = u64::from(self.volume.cluster_bytes());
-        let entries = self.volume.entries(&self.opened)?;
+        let entries = self.volume.entries(&self.opened())?;
         let matching: Vec<(&Listed, Vec<u16>, Vec<u16>)> = entries
             .iter()
             .filter(|listed| listed.offset >= resume)
@@ -633,7 +705,7 @@ impl File {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn image_held(&self) -> bool {
-        self.opened
+        self.opened()
             .identity()
             .is_some_and(|identity| crate::section_cache::image_held(self.volume.cache_id(), identity))
     }
@@ -656,7 +728,7 @@ impl File {
     /// # IRQL
     /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
     pub fn write(&self, offset: u64, data: &[u8]) -> Result<(), NtStatus> {
-        self.volume.write(&self.opened, offset, data).map(|_| ())
+        self.volume.write(&self.opened(), offset, data).map(|_| ())
     }
 
     /// Fait atteindre le support à ce qui est écrit sur son volume.
@@ -672,7 +744,7 @@ impl File {
     /// # IRQL
     /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
     pub fn set_size(&self, size: u32) -> Result<(), NtStatus> {
-        self.volume.set_size(&self.opened, size).map(|_| ())
+        self.volume.set_size(&self.opened(), size).map(|_| ())
     }
 
     /// Change la place réservée au fichier (NtSetInformationFile,
@@ -694,7 +766,7 @@ impl File {
     /// # IRQL
     /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
     pub fn set_allocation_size(&self, allocation: u64) -> Result<(), NtStatus> {
-        if self.opened.directory {
+        if self.opened().directory {
             return Err(STATUS_INVALID_PARAMETER);
         }
         if self.volume.is_read_only() {
@@ -814,7 +886,7 @@ pub fn check_disposition(disposition: u32, options: u32) -> Result<(), NtStatus>
 /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
 pub fn check_open(file: &File, disposition: u32, options: u32, granted: AccessMask) -> Result<u32, NtStatus> {
     check_disposition(disposition, options)?;
-    if file.volume.delete_pending(&file.opened) {
+    if file.volume.delete_pending(&file.opened()) {
         return Err(STATUS_DELETE_PENDING);
     }
     if disposition == FILE_CREATE {
@@ -836,7 +908,7 @@ pub fn check_open(file: &File, disposition: u32, options: u32, granted: AccessMa
         return Err(STATUS_ACCESS_DENIED);
     }
     if options & FILE_DELETE_ON_CLOSE != 0 {
-        let root = file.opened.identity().is_none();
+        let root = file.opened().identity().is_none();
         delete_on_close_allowed(file.volume.is_read_only(), root, file.node()?.attributes)?;
     }
     // MmFlushImageSection of NT (MmFlushForWrite, MmFlushForDelete): the

@@ -574,6 +574,8 @@ fn build_demo_fat32_disk() -> Vec<u8> {
 }
 
 #[cfg(test)]
+mod rename_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod write_tests;

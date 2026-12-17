@@ -137,6 +137,9 @@ pub const STATUS_PIPE_CONNECTED: NtStatus = NtStatus(0xC000_00B2);
 pub const STATUS_PIPE_LISTENING: NtStatus = NtStatus(0xC000_00B3);
 /// A nonblocking read found nothing.
 pub const STATUS_PIPE_EMPTY: NtStatus = NtStatus(0xC000_00D9);
+/// FileRenameInformation: the new name is on another volume (MoveFileEx then
+/// copies the file if MOVEFILE_COPY_ALLOWED).
+pub const STATUS_NOT_SAME_DEVICE: NtStatus = NtStatus(0xC000_00D4);
 /// The other end is closed and nothing is left to read.
 pub const STATUS_PIPE_BROKEN: NtStatus = NtStatus(0xC000_014B);
 /// An operation cancelled (NtCancelIoFile).
