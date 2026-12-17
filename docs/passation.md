@@ -1,5 +1,22 @@
 # Notes de passation
 
+- **Les attentes d'ATA bornées par le temps** (`claude/ata-flush-timeout`, HAL ; le second échec de `persistence` en
+  CI, [`compat/m8-timers.md`](compat/m8-timers.md#le-second-échec--un-vidage-plus-long-que-la-borne-2026-12-13)).
+  - **Avant.** `hal::ata` bornait chaque attente du disque à dix millions de lectures de l'état (`SPINS`), environ
+    10 s sur une machine réelle mais 1,2 s sous TCG. Le 2026-12-13, en CI (PR 264, job 151073884131),
+    `registry-persistence` a échoué au premier démarrage : « FLUSH CACHE: timeout (status 0xC0) », puis la ruche
+    SYSTEM non vidée (0xc0000185). Le `fsync` de l'image par QEMU, de 8 à 17 ms d'habitude, a dépassé 1,2 s sur le
+    runner chargé.
+  - **Ce qui change.** Les attentes sont bornées par le compteur de performance (le TSC) : 10 s chacune
+    (`READY_TIMEOUT_MS`), 30 s pour la fin de FLUSH CACHE (`FLUSH_TIMEOUT_MS` : « peut prendre plus de 30 secondes »,
+    dit l'`atapi` de ReactOS 0.4.16). Sans le TSC, une attente cesse aussi après dix millions de lectures sans que
+    le compteur avance (`FROZEN_CLOCK_READS`). Un vidage lent tient le processeur à DISPATCH_LEVEL, 30 s au plus.
+  - **Vérifié** : trois tests hôte de `hal::ata` (`poll_not_busy`, un disque et un compteur factices) ; remettre la
+    borne de dix millions de lectures fait échouer celui du vidage. Tests de `hal` (`cargo test --release`), clippy de
+    `hal`, `cargo check` du noyau.
+  - **Pas encore** : un disque servi par interruption, qui laisserait le processeur aux autres threads pendant un
+    vidage.
+
 - **La calibration du timer sous un hôte chargé** (`claude/timer-calibration`, M8, HAL ;
   [`compat/m8-timers.md`](compat/m8-timers.md#la-calibration-sous-un-hôte-chargé-2026-12-13)).
   - **Avant** : `hal::timer::init` mesurait l'APIC et le TSC sur 10 ms de PIT, une fenêtre close quand le
