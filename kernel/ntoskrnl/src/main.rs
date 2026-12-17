@@ -16,8 +16,10 @@ mod hardware;
 mod input;
 mod launcher;
 mod lazy_writer;
+mod pnp;
 mod shared_data;
 mod smp;
+mod sound;
 mod srm;
 mod sys;
 mod syscall;
@@ -466,6 +468,9 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     if cfg!(feature = "test-fpu") {
         fpu_parallel_test();
     }
+    if cfg!(feature = "test-clock-rtc") {
+        clock_rtc_test();
+    }
     if cfg!(feature = "test-ke-starvation") {
         starvation_test();
     }
@@ -504,6 +509,9 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     userland::mount_machine_hives();
     // The display mode the registry keeps, before win32k draws.
     sys::display::apply_registry_mode();
+    // The sound card, its filter and its interfaces (ADR-030), once the
+    // SYSTEM hive is there.
+    sound::start();
     userland::install_fonts();
     if cfg!(feature = "test-persistence") {
         persistence_test();
@@ -922,29 +930,37 @@ fn symbols_self_test() {
 
 /// The clock periods in `ms` milliseconds. The self-tests that check what the
 /// IRQL masks wait in periods, which last 1 ms since ADR-028; their windows
-/// keep the length they had with the 10 ms clock. Three periods of 1 ms were
-/// too short on a loaded host: `tpr_self_test` got no clock interrupt in them
-/// (`minmax` on Intel, 2026-12-10).
+/// keep the length they had with the 10 ms clock.
 const fn clock_periods(ms: u64) -> u32 {
     (ms / hal::timer::CLOCK_INTERVAL_MS) as u32
 }
 
+/// The IRQL is the APIC's TPR (`hal::irql`): the clock interrupt is taken at
+/// DISPATCH_LEVEL, held pending at HIGH_LEVEL, and taken when the IRQL
+/// drops. Each watch counts only the periods where the APIC holds the
+/// interrupt pending (`hal::timer::watch_clock_interrupt`). Under TCG, a
+/// loaded host can leave the timer's interrupt unraised for more than 30
+/// periods: spinning 30 periods and looking failed, or would have failed,
+/// seven `smoke` runs of twelve under 16 busy processes on 12 cores
+/// (docs/compat/m8-timers.md), and `minmax` on Intel on 2026-12-10, when the
+/// window was 3 periods.
 fn tpr_self_test() {
     use hal::irql::{Irql, IrqlGuard};
+    use hal::timer::ClockWatch;
 
     const PERIODS: u32 = clock_periods(30);
     assert!(x86_64::instructions::interrupts::are_enabled());
     {
         let _dispatch = IrqlGuard::raise(Irql::Dispatch);
-        let start = hal::timer::interrupt_time();
-        hal::timer::spin_periods(PERIODS);
-        assert!(hal::timer::interrupt_time() > start, "no clock interrupt at DISPATCH_LEVEL");
+        let seen = hal::timer::watch_clock_interrupt(PERIODS);
+        assert_eq!(seen, ClockWatch::Taken, "no clock interrupt at DISPATCH_LEVEL");
     }
     let masked_at;
     {
         let _high = IrqlGuard::raise(Irql::High);
         masked_at = hal::timer::interrupt_time();
-        hal::timer::spin_periods(PERIODS);
+        let seen = hal::timer::watch_clock_interrupt(PERIODS);
+        assert_eq!(seen, ClockWatch::Masked, "clock interrupt not held pending at HIGH_LEVEL");
         assert_eq!(hal::timer::interrupt_time(), masked_at, "clock interrupt delivered at HIGH_LEVEL");
     }
     assert!(hal::timer::interrupt_time() > masked_at, "pending clock interrupt not delivered on IRQL drop");
@@ -955,10 +971,12 @@ fn tpr_self_test() {
 /// keeps one interrupt pending, and the interrupt time catches up with the
 /// TSC when it runs; counted by interrupts, the clock lost all the others
 /// (here, 51 to 64 % of the TSC under TCG on a Windows host that throttled
-/// QEMU's timers, docs/compat/m8-direct3d.md).
+/// QEMU's timers, docs/compat/m8-direct3d.md). The interrupt is pending when
+/// the IRQL drops: a loaded host can raise it late (`tpr_self_test`).
 fn clock_self_test() {
     use core::sync::atomic::Ordering;
     use hal::irql::{Irql, IrqlGuard};
+    use hal::timer::ClockWatch;
 
     const PERIODS: u32 = clock_periods(100);
     let interval = hal::timer::CLOCK_INTERVAL_100NS.load(Ordering::Relaxed);
@@ -967,6 +985,8 @@ fn clock_self_test() {
         let _high = IrqlGuard::raise(Irql::High);
         before = hal::timer::interrupt_time();
         hal::timer::spin_periods(1 + PERIODS);
+        let seen = hal::timer::watch_clock_interrupt(1);
+        assert_eq!(seen, ClockWatch::Masked, "clock interrupt not held pending at HIGH_LEVEL");
     }
     // The last tick before the masking, then more than PERIODS + 1 periods:
     // more than PERIODS intervals, the period being the interval to the
@@ -1052,9 +1072,16 @@ fn deferred_preemption_self_test() {
 
 /// Checks the quantum's length (ADR-028, `ke::clock`): two ticks of 10 ms,
 /// whatever the clock's interval. The boot thread and a kernel thread of its
-/// priority both spin for 200 ms and take turns at each quantum end: about ten
-/// switches. Charged at each clock interrupt (every millisecond), the quantum
-/// would last 2 ms: about a hundred.
+/// priority both spin and take turns at each quantum end: about ten switches
+/// in 200 ms. Charged at each clock interrupt (every millisecond), the
+/// quantum would last 2 ms: about a hundred.
+///
+/// The switches are judged against the clock interrupts that charged the
+/// quantum (`hal::timer::tick_interrupts`, `ke::sched::spinning_quantum_ends`),
+/// not against the time alone: a host that stops the processor, or raises
+/// the timer's interrupt late, makes one interrupt complete several ticks,
+/// and end one quantum where the time had room for several. The test spins
+/// until 20 such interrupts, 200 ms at least and 2 s at most.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, interrupts enabled, scheduler and dispatch hook ready.
@@ -1064,7 +1091,14 @@ fn quantum_self_test() {
     use ke::dispatcher::{ke_wait_for_single_object, ProcessorMode};
     use ke::sched::KePlatform;
 
-    const RUN_MS: u64 = 200;
+    const MIN_MS: u64 = 200;
+    const MAX_MS: u64 = 2_000;
+    const CHARGES: u64 = 20;
+    // Other threads woken meanwhile add two switches each, up to WAKES of
+    // them; a clock interrupt that comes while one runs charges its quantum,
+    // which costs the spinning ones up to LOST quantum ends.
+    const WAKES: u64 = 10;
+    const LOST: u64 = 2;
     const MS: i64 = 10_000;
     static STOP: AtomicBool = AtomicBool::new(false);
     fn peer(_: *mut core::ffi::c_void) {
@@ -1075,24 +1109,38 @@ fn quantum_self_test() {
     let tid = spawn_kernel_thread(ke::sched::NORMAL_PRIORITY, peer, core::ptr::null_mut());
 
     let switches = ke::sched::context_switches();
+    let charged = hal::timer::tick_interrupts();
     let start = hal::timer::interrupt_time();
-    while hal::timer::interrupt_time() - start < RUN_MS * MS as u64 {
+    loop {
+        let elapsed = hal::timer::interrupt_time() - start;
+        let enough = hal::timer::tick_interrupts() - charged >= CHARGES;
+        if elapsed >= MAX_MS * MS as u64 || (elapsed >= MIN_MS * MS as u64 && enough) {
+            break;
+        }
         core::hint::spin_loop();
     }
+    let finish = hal::timer::interrupt_time();
     let switches = ke::sched::context_switches() - switches;
+    let charged = hal::timer::tick_interrupts() - charged;
+    let ticks = u64::from(hal::timer::ticks_completed(start, finish));
+    let run_ms = (finish - start) / MS as u64;
     STOP.store(true, Ordering::Release);
     let thread = ke::sched::thread_object(tid).expect("thread object");
     // SAFETY: on the boot thread; the thread object is never freed.
     let end =
         unsafe { ke_wait_for_single_object::<KePlatform>(thread, ProcessorMode::Kernel, false, Some(-1000 * MS)) };
     assert_eq!(end, STATUS_WAIT_0, "the spinning peer did not end");
-    // A quantum of 20 ms: 10 switches in 200 ms, a few more for the system's
-    // threads that wake meanwhile.
+    let expected = ke::sched::spinning_quantum_ends(charged, ticks);
+    let (least, most) = (expected.start().saturating_sub(LOST), expected.end() + 2 * WAKES);
     assert!(
-        (4..=40).contains(&switches),
-        "{switches} switches in {RUN_MS} ms between two spinning threads of one priority: the quantum is not 20 ms"
+        (least..=most).contains(&switches),
+        "{switches} switches in {run_ms} ms ({ticks} ticks, {charged} clock interrupts charged the quantum, \
+         {least} to {most} expected) between two spinning threads of one priority: the quantum is not 20 ms"
     );
-    log::info!("[smoke] Ke: quantum of 20 ms with a clock at 1 ms: {switches} switches in {RUN_MS} ms");
+    log::info!(
+        "[smoke] Ke: quantum of 20 ms with a clock at 1 ms: {switches} switches in {run_ms} ms, \
+         {charged} clock interrupts charged it"
+    );
 }
 
 /// Checks the scheduler and the dispatcher on real threads (M1, `ke::sched`): a
@@ -9743,7 +9791,8 @@ fn event_ping_pong_test(pinger_priority: u8, label: &str) {
 
 /// Starvation (M1, boosts): a thread of priority 4 is ready while one of
 /// priority 9 spins. The balance set manager raises the starved thread to 15
-/// once it has been ready for 4 s, at its next pass (one per second); the
+/// once it has been ready for 4 s, give or take a 10 ms tick
+/// (`ke::sched::STARVATION_TICKS`), at its next pass (one per second); the
 /// starved thread then runs, and the spinning thread, which watches for it,
 /// stops. Without that raise, the starved thread runs only once the other
 /// gives up, 10 s later, after the boot thread has seen it had not run.
@@ -9783,9 +9832,67 @@ fn starvation_test() {
     assert_eq!(status, STATUS_WAIT_0, "the spinning thread did not end");
     let ran_at = RAN_AT.load(Ordering::Acquire);
     assert_ne!(ran_at, 0, "the starved thread never ran while the other spun");
-    let after_ms = (ran_at - START.load(Ordering::Relaxed)) / MS;
-    assert!((4000..6000).contains(&after_ms), "the starved thread ran after {after_ms} ms, not after 4 to 5 s");
-    log::info!("[ke-starvation] the starved thread ran after {} ms, raised by the balance set manager", after_ms);
+    let start = START.load(Ordering::Relaxed);
+    let after_ms = (ran_at - start) / MS;
+    // The balance set manager counts 10 ms tick boundaries, as
+    // KiScanReadyQueues counts KeTickCount: the starved thread is dated from
+    // the start of the tick it was readied in (at or after the tick of
+    // START), and raised by the first pass after its 400th boundary, which
+    // the thread then sees passed: at least 400 boundaries from START to
+    // RAN_AT. With START anywhere in its tick (the interrupt time comes
+    // every millisecond, ADR-028), that is more than 3 990 ms, not 4 s: the
+    // scenario failed once in CI at 3 998 ms. The pass comes at most a
+    // second and a tick after the 400th boundary: under 6 s.
+    let ticks = u64::from(hal::timer::ticks_completed(start, ran_at));
+    assert!(
+        ticks >= ke::sched::STARVATION_TICKS && after_ms < 6000,
+        "the starved thread ran after {after_ms} ms ({ticks} ticks of 10 ms), not after {} ticks to 6 s",
+        ke::sched::STARVATION_TICKS,
+    );
+    log::info!(
+        "[ke-starvation] the starved thread ran after {} ms ({} ticks), raised by the balance set manager",
+        after_ms,
+        ticks,
+    );
+}
+
+/// The performance counter keeps time with the real-time clock (scenario
+/// `tests/boot/clock-rtc`): between two starts of a second of the RTC about
+/// 5 s apart, each seen within 3 ms, the counter's time is the RTC's to
+/// 0.1 %. The interrupt time, GetTickCount and the system time follow the
+/// counter (ADR-026). QEMU's RTC follows the host's clock and owes nothing to
+/// the calibration (`hal::timer::calibrate`), which measured the TSC up to
+/// 63 % fast on a loaded host when it ended its window as the processor saw
+/// the PIT run out (docs/compat/m8-timers.md). Called only with the
+/// `test-clock-rtc` feature.
+///
+/// # IRQL
+/// PASSIVE_LEVEL; spins for about 6 s.
+fn clock_rtc_test() {
+    const SECONDS: u64 = 5;
+    const TOLERANCE_PPM: u64 = 1_000;
+    let (_, frequency) = hal::timer::performance_counter();
+    let max_width = frequency * 3 / 1000;
+    // SAFETY: after the boot, only this test reads the CMOS.
+    let edge = || unsafe { hal::rtc::next_second(max_width, 5 * frequency) };
+    let first = edge().expect("no start of a second of the RTC seen within 3 ms in 5 s");
+    while hal::timer::performance_counter().0 < first.counter + SECONDS * frequency - frequency / 2 {
+        core::hint::spin_loop();
+    }
+    let last = edge().expect("no start of a second of the RTC seen within 3 ms in 5 s");
+    let (drift, uncertainty) = hal::rtc::drift_ppm(&first, &last, frequency).expect("the RTC went back");
+    let microseconds = |ticks: u64| ticks * 1_000_000 / frequency;
+    log::info!(
+        "[clock] {} s of the RTC: the performance counter at {frequency} Hz drifts by {drift} ppm (edges seen within {} and {} us)",
+        (last.time - first.time) / 10_000_000,
+        microseconds(first.width),
+        microseconds(last.width),
+    );
+    assert!(
+        drift.unsigned_abs() <= TOLERANCE_PPM + uncertainty,
+        "the performance counter drifts from the RTC by {drift} ppm: the TSC's rate is wrong"
+    );
+    log::info!("[clock] the performance counter keeps time with the RTC");
 }
 
 /// M1 exit criterion (05): four kernel threads compute in floating point at

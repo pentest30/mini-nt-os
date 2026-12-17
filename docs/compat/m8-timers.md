@@ -181,6 +181,193 @@ rendait un délai dépassé (une injection temporaire, jamais commitée) donne :
 Une erreur signalée par le disque se lit « device error (status 0x51, error 0x04) », un vidage « FLUSH CACHE: … ».
 La borne `SPINS` ne change pas. Le diagnostic reste à faire, au prochain échec (passation).
 
+### Le second échec : un vidage plus long que la borne (2026-12-13)
+
+Dans la CI de la PR 264 (le run de `31f4d208`, job 151073884131, un commit qui ne touche pas Io), `registry-persistence`
+a échoué au premier démarrage, et le journal dit cette fois la commande :
+
+```
+[WARN] io: ATA secondary master: FLUSH CACHE: timeout (status 0xC0)
+[ERROR] [m4] persistence: failed: first boot: the SYSTEM hive: 0xc0000185
+```
+
+L'état 0xC0 (BSY et DRDY) : le disque vidait encore son cache. QEMU vide l'image du disque par un `fsync` de l'hôte.
+Ici, la plus longue attente de `persistence` faisait de 72 000 à 139 000 lectures de l'état, de 8 à 17 ms ; sur le
+runner chargé, le vidage en a dépassé dix millions. Cette borne visait 10 s sur une machine réelle, où une lecture d'un
+port prend une microseconde ; sous TCG une lecture en prend 0,12, et la borne tombait à 1,2 s. Le premier échec, celui
+de la PR 239, ne disait pas sa commande : c'était sans doute le même vidage.
+
+**Ce qui change.** `hal::ata` borne ses attentes par le temps, au compteur de performance : le TSC, qui avance à tout
+IRQL, interruptions masquées comprises.
+
+- Chaque attente a 10 s (`READY_TIMEOUT_MS`), ce que visait l'ancienne borne.
+- La fin de FLUSH CACHE a 30 s (`FLUSH_TIMEOUT_MS`). La commande « peut prendre plus de 30 secondes », dit l'`atapi`
+  de ReactOS 0.4.16 (AtaReqScsiSynchronizeCache) ; `uniata` attend 3 s celle de l'arrêt (30 000 fois 100 µs).
+- Sans le TSC, le compteur est le temps d'interruption, figé quand les interruptions sont masquées. Une attente cesse
+  donc aussi après dix millions de lectures sans que le compteur avance (`FROZEN_CLOCK_READS`).
+
+Le disque est servi sous le verrou de son canal, à DISPATCH_LEVEL : un vidage lent y tient le processeur, 30 s au
+plus, au lieu d'échouer au bout de 1,2 s avec STATUS_IO_DEVICE_ERROR, une ruche non vidée.
+
+Les tests hôte de `hal::ata` (`poll_not_busy`, avec un disque et un compteur factices) :
+
+- `a_flush_busy_for_more_than_ten_million_reads_ends_once_the_drive_is_ready` : un disque occupé quinze millions de
+  lectures, 1,8 s à 0,12 µs la lecture, finit prêt. L'ancienne borne de dix millions de lectures, remise par une
+  mutation, le fait échouer.
+- `a_drive_busy_past_the_limit_times_out_by_time` : un disque qui reste occupé est abandonné une fois le temps passé,
+  quel que soit le nombre de lectures.
+- `a_frozen_clock_does_not_make_the_wait_endless` : le compteur figé, l'attente cesse quand même.
+
+## La calibration sous un hôte chargé (2026-12-13)
+
+**Avant.** `hal::timer::init` programmait le canal 2 du PIT pour 10 ms en un coup et sondait le port 0x61 jusqu'à
+la fin du compte. Le timer de l'APIC comptait depuis avant la programmation du PIT, et le TSC était lu après elle,
+puis après le sondage : les deux rythmes venaient de cette fenêtre. Sous TCG, le PIT, l'APIC et le TSC suivent tous
+l'heure de l'hôte. Si l'hôte arrête le processeur de la machine au moment où le compte s'épuise, le processeur voit
+la fin en retard : la fenêtre s'allonge, et les deux rythmes sortent trop hauts.
+
+Six `smoke` sur AMD, trois au repos, puis trois pendant que 16 processus Python tournent sur les 12 cœurs de l'hôte.
+Les vraies valeurs sont 62 500 ticks par milliseconde pour l'APIC (le 1 GHz de QEMU divisé par 16) et 2,6112 GHz
+pour le TSC (celui de l'hôte) :
+
+| Calibration | Au repos : APIC (ticks/ms), TSC (GHz) | Sous charge : APIC, TSC |
+|---|---|---|
+| Sur 10 ms de PIT (`main`) | 90 636 et 3,7349 ; 64 649 et 2,6748 ; 63 466 et 2,6223 | 64 971 et 2,6064 ; 87 927 et 3,6537 ; 102 487 et 4,2479 |
+| Par lectures des trois horloges | 62 500 et 2,6112 ; 62 513 et 2,6115 ; 62 499 et 2,6112 | 62 499 et 2,6112 ; 62 502 et 2,6112 ; 62 501 et 2,6112 |
+
+Un TSC mesuré 63 % trop vite fait avancer GetTickCount, le temps système et les attentes 39 % trop lentement
+(ADR-026). Un rythme de l'APIC 64 % trop haut fait durer chaque période de l'horloge 1,64 ms au lieu d'une. Au
+repos aussi, une calibration sur trois est fausse de 43 % : l'hôte est un portable où tournent d'autres sessions.
+
+**Maintenant** (`hal::timer::calibrate`) :
+- Une lecture des trois horloges : le TSC, le compte du canal 2 verrouillé (commande 0x80), le compte courant de
+  l'APIC, puis le TSC encore. La différence des deux TSC est sa largeur : l'hôte a arrêté le processeur pendant
+  une lecture large.
+- Une fenêtre : le canal 2 compte en mode 0 depuis 0xFFFF. À chaque bout, la plus étroite de cinq lectures ; le
+  dernier bout vient quand le PIT a compté 29 829 ticks (25 ms). Les rythmes de l'APIC et du TSC viennent des seules
+  lectures, rapportées aux ticks du PIT entre elles. Un arrêt entre deux lectures ne coûte donc rien : chaque
+  horloge a compté le même temps.
+- Si le compte s'est épuisé en route (la sortie du canal 2, bit 5 du port 0x61, est haute), le PIT a pu boucler,
+  et la fenêtre recommence. Il faut un arrêt de plus de 30 ms pendant la fenêtre ; sous charge, une calibration en
+  a recommencé quatre (« 3 PIT windows of 25 ms in 7 »). Elle recommence aussi si le dernier compte n'est pas sous
+  le premier : un 8254 charge son compte à l'impulsion d'horloge qui suit l'écriture, et se lit comme avant
+  jusque-là. QEMU charge le compte tout de suite.
+- Trois fenêtres mesurées, et la médiane de chaque rythme. Le journal donne l'écart des fenêtres : au plus
+  0,05 % pour l'APIC, 0,03 % pour le TSC, sous TCG.
+- Sans PIT qui compte (un PIT dont l'horloge est coupée), les rythmes du cristal de CPUID 0x15, comme avant ; on
+  abandonne après une seconde de TSC si CPUID la donne, sinon après 3 millions de lectures.
+
+Avec WHPX, chaque lecture du PIT et de l'APIC sort vers l'hôte. L'APIC compte à 12 500 ticks par milliseconde
+(200 MHz divisés par 16), et deux démarrages le calibrent à 12 502 et 12 498. Une fenêtre sur trois s'écartait de
+0,7 % pour l'APIC et de 0,3 % pour le TSC, et la médiane l'écarte.
+
+**Le scénario `clock-rtc`** (feature `test-clock-rtc`, `clock_rtc_test` de `kernel/ntoskrnl/src/main.rs`) attend
+deux débuts de seconde du RTC à 5 s l'un de l'autre (`hal::rtc::next_second`). Chacun est vu entre deux lectures du
+compteur de performance, à 3 ms près ; une seconde vue plus largement laisse attendre la suivante. Le temps du
+compteur doit être celui du RTC à 0,1 % près, plus l'incertitude des deux débuts (`hal::rtc::drift_ppm`). Le RTC de
+QEMU suit l'horloge de l'hôte et ne doit rien à la calibration. Le temps d'interruption suit le compteur, et avec
+lui GetTickCount et le temps système (ADR-026).
+- Sous TCG : −32 ppm sur AMD, 0 sur Intel, avec des débuts vus à 0,25 ou 0,6 ms près ; avec WHPX, −72 et −13 ppm.
+- La mutation qui donne au TSC un rythme 0,4 % trop haut (l'erreur de `main` au repos) le fait échouer à
+  −3 997 ppm. Les six anciennes calibrations auraient donné de −385 000 à +1 900 ppm.
+- Les tests hôte de `hal::timer` refont le calcul avec des horloges simulées : un arrêt d'1 ms quand le compte
+  s'épuise ne change pas les rythmes, alors que l'ancienne fenêtre les sortait 10 % trop hauts. De même pour la
+  lecture la plus étroite et les médianes, qui écartent une fenêtre fausse.
+
+Sous la même charge, deux autres auto-tests de `smoke` échouaient parfois, avant comme après :
+`tpr_self_test` (« no clock interrupt at DISPATCH_LEVEL », sur `main`) et `quantum_self_test` (« 2 switches in
+200 ms »). Un run a aussi dépassé les 120 s du scénario (sur `main`). Ce ne sont pas des erreurs de la calibration :
+voir la section suivante.
+
+## Les auto-tests de l'horloge sous un hôte chargé (2026-12-13)
+
+**Mesuré.** `smoke` sous TCG, sur AMD, pendant que 16 processus Python calculent sur les 12 cœurs de l'hôte. Une
+trace temporaire (jamais commitée) :
+- compte les interruptions d'horloge, celles qui finissent un tick de 10 ms, et le plus grand pas du temps
+  d'interruption en une seule ;
+- lit le bit du vecteur de l'horloge dans l'IRR de l'APIC ;
+- date au TSC les 30 périodes de `tpr_self_test`.
+
+Douze runs. Dans les six derniers, les assertions de `tpr_self_test` et la borne basse de `quantum_self_test` ne
+font que journaliser.
+- Sept runs ont échoué à `tpr_self_test`, ou l'auraient fait. Pendant les 30 périodes à HIGH_LEVEL, le TSC a compté
+  de 29,6 à 38 ms, mais l'interruption n'était pas en attente quand l'IRQL est retombé : « pending clock interrupt
+  not delivered on IRQL drop ».
+- Dans deux de ces runs, aucune interruption n'est venue non plus pendant les 30 périodes à DISPATCH_LEVEL (29,8
+  et 30,4 ms de TSC) : c'est l'échec vu sur `main`. Elle est venue 27 et 70 ms plus tard.
+- Dans quatre runs, `quantum_self_test` a vu de 2 à 83 interruptions en plus de 200 ms, au lieu de 200 environ, et
+  des pas de 76 à 113 ms : une interruption finissait alors jusqu'à 11 ticks. L'un a fait « 2 switches in 209 ms »
+  sur 2 interruptions : l'échec vu. Les cinq autres runs : 10 commutations, de 18 à 20 interruptions qui finissent un
+  tick, des pas de 2,6 à 17 ms.
+
+**La cause.** Sous TCG, le compte du timer de l'APIC suit l'horloge de l'hôte : le processeur le voit se recharger
+chaque milliseconde. Mais QEMU lève l'interruption quand ses minuteries tournent, dans un autre thread que celui du
+processeur. Un hôte chargé laisse ce thread attendre :
+- le TSC compte, donc le processeur virtuel tourne ;
+- l'interruption n'est levée que toutes les 30 à 110 ms.
+
+Le processeur virtuel peut aussi attendre, lui. Le même jour, la session du son a mesuré sous `dsound` (TCG,
+l'hôte chargé par un autre QEMU) des absences de 232 à 300 ms entre deux interruptions. Un thread
+`THREAD_PRIORITY_TIME_CRITICAL` en `Sleep(1)` était en retard d'autant, aux mêmes ticks. Pendant ce temps, le DMA
+de l'HDA, que mènent les minuteries de QEMU, continuait de lire. Dans les deux cas, une seule interruption finit
+d'un coup tous les ticks de l'absence. Les auto-tests décrits plus bas tiennent dans les deux cas : un
+processeur arrêté ne voit passer aucune période de l'APIC, et l'interruption qui suit l'absence ne compte
+qu'une fois.
+
+Les deux auto-tests prenaient ce retard pour une erreur du noyau :
+- `tpr_self_test` attendait 30 périodes du compte et regardait si l'interruption était venue. Un TPR qui masque
+  l'horloge à DISPATCH_LEVEL lui ressemble.
+- `quantum_self_test` comptait les commutations sur 200 ms d'horloge. Le quantum est de deux ticks de 10 ms tirés
+  du temps d'interruption (ADR-028). Une interruption levée 100 ms après la précédente finit dix ticks, que Ke
+  impute au thread courant : une fin de quantum, une commutation, là où le temps en permettait cinq.
+
+Ke fait ce que décide l'ADR-028, et ne change pas. Imputer moins à une interruption tardive (un tick au plus, comme
+XP impute un décrément par interruption) ne donnerait pas plus de commutations : une interruption en donne une au
+plus.
+
+**Maintenant.** Les auto-tests jugent sur ce que l'APIC et les interruptions ont fait, pas sur le temps seul.
+- `hal::timer::clock_interrupt_pending` lit le bit de l'horloge dans l'IRR. `hal::timer::watch_clock_interrupt`
+  surveille l'interruption jusqu'à ce que le processeur la prenne (`Taken`), ou qu'elle soit restée en attente
+  sur le nombre de périodes demandé (`Masked`). Seules comptent les périodes où l'APIC la tient. Sans elle pendant
+  5 000 périodes, la surveillance abandonne (`NotRaised`).
+- `tpr_self_test` : à DISPATCH_LEVEL, l'interruption est prise ; à HIGH_LEVEL, elle reste en attente 30 périodes,
+  puis elle est prise quand l'IRQL retombe. `clock_self_test` attend de même qu'elle soit en attente avant de
+  baisser l'IRQL.
+- `hal::timer::tick_interrupts` compte les interruptions qui ont fini au moins un tick, celles après lesquelles Ke
+  impute le quantum. `ke::sched::spinning_quantum_ends(charged, ticks)` donne les fins de quantum de deux threads
+  de même priorité qui calculent : au moins une toutes les deux de ces interruptions (chacune impute au moins un
+  des deux ticks), au plus une tous les deux ticks, plus une.
+- `quantum_self_test` calcule jusqu'à 20 de ces interruptions, pendant 200 ms au moins et 2 s au plus. Il juge les
+  commutations sur elles : la borne basse moins 2 (des interruptions imputées à un autre thread), la haute plus 20
+  (dix réveils d'autres threads).
+- Tests hôte :
+  - `a_clock_interrupt_raised_late_is_still_watched` (`hal::timer`) : une interruption levée 38 périodes en retard
+    est prise, ou en attente 30 périodes si elle est masquée. La mutation qui compte toutes les périodes, comme
+    avant, le fait échouer.
+  - `the_quantum_ends_follow_the_interrupts_that_charged_it` (`ke::sched`) rejoue « 2 switches in 200 ms » : 20
+    ticks en quatre interruptions (1, 9, 1, 9). L'ancien jugement (4 à 40) le rejette, la borne l'accepte. Le
+    quantum imputé à chaque interruption d'une milliseconde (100 commutations) reste rejeté.
+  - `the_quantum_end_bounds_hold_for_any_charges` : les bornes tiennent pour toutes les suites de 6 interruptions
+    qui finissent de 1 à 4 ticks, quel que soit le quantum entamé.
+
+**Vérifié** (`cargo xtask test --boot --scenario smoke`, sous TCG) :
+- Au repos, AMD réussit deux runs sur deux et Intel un sur deux. L'autre run Intel s'est arrêté sur un STOP
+  0x1E de Lpc, sans rapport : « replied once », la course de NtReplyPort que corrige la PR 251.
+  `quantum_self_test` y voit 10 commutations sur 20 interruptions imputées, en 200 à 202 ms. La CI fait tourner
+  `smoke` sur les deux CPU.
+- Sous 16 processus de calcul, AMD réussit six runs sur six et Intel cinq sur six. Refait seul sous la même
+  charge, sur le code final, le run Intel réussit en 44,5 s. Aucun auto-test de l'horloge n'a échoué.
+  `quantum_self_test` voit de 10 à 16 commutations sur 14 à 22 interruptions imputées, en 202 ms à 2,6 s.
+- Le run le plus affamé a vu 14 interruptions en 2 647 ms, soit une toutes les 190 ms en moyenne, et une
+  commutation par interruption. Sur 200 ms, l'ancien test n'en aurait compté qu'une ou deux.
+- Le run Intel qui échoue dépasse en phase 1 les 120 s de `smoke`. QEMU n'a eu que 24 % d'un cœur (28 s de
+  processeur en 117 s), alors qu'un run lui en demande de 40 à 50 s. Ses auto-tests de l'horloge passent.
+- La durée des runs chargés suit la part d'un cœur que l'hôte laisse à QEMU, de 57 à 111 %, pas une attente du
+  noyau. Le run AMD de 113 s n'en a eu que 57 %.
+
+Le temps limite reste de 120 s. Quand l'hôte affame QEMU, ce temps ne dit rien du noyau. L'allonger cacherait
+un noyau lent sur tous les autres hôtes.
+
 ## Écarts avec XP
 
 - L'horloge est à une milliseconde pour tous les processus, dès le démarrage (hors du timeBeginPeriod de l'ancien

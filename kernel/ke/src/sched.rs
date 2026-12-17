@@ -105,7 +105,13 @@ const QUANTUM_UNITS_PER_TICK: i32 = 3;
 /// Un quantum entier, en unités.
 const QUANTUM: i32 = QUANTUM_TICKS as i32 * QUANTUM_UNITS_PER_TICK;
 
-/// Un thread prêt depuis autant de ticks est affamé : 4 s.
+/// Un thread prêt depuis autant de ticks est affamé : 4 s, à un tick près.
+/// Comme KiScanReadyQueues, qui compare `KeTickCount` au `WaitTime` noté à la
+/// mise en file, l'horloge de l'ordonnanceur compte les frontières de tick
+/// passées (`hal::timer::ticks_completed`) : un thread mis en file à la fin
+/// d'un tick est daté du début de ce tick. Il est relevé une fois
+/// `STARVATION_TICKS` frontières passées : après plus de `STARVATION_TICKS - 1`
+/// ticks de temps d'interruption, parfois moins de 4 s.
 pub const STARVATION_TICKS: u64 = 4000 / hal::timer::TICK_INTERVAL_MS;
 
 /// Threads affamés relevés au plus par examen des files prêtes.
@@ -1056,6 +1062,26 @@ pub(crate) fn try_current_tid() -> Option<usize> {
 
 /// Commutations effectuées depuis le démarrage (statistiques, auto-tests).
 static CONTEXT_SWITCHES: AtomicU64 = AtomicU64::new(0);
+
+/// Les fins de quantum de deux threads de même priorité qui calculent sans
+/// attendre, seuls (ADR-028), quand `charged` interruptions d'horloge ont
+/// fini au moins un tick (`hal::timer::tick_interrupts`) et que le temps a
+/// passé `ticks` ticks de 10 ms.
+/// - Chacune de ces interruptions impute au quantum au moins un de ses
+///   [`QUANTUM_TICKS`] ticks : au moins une fin toutes les `QUANTUM_TICKS`.
+/// - Chaque fin demande un quantum entier, sauf celle du quantum entamé du
+///   premier : au plus une tous les `QUANTUM_TICKS` ticks, plus une.
+///
+/// Un hôte qui arrête le processeur, ou qui lève l'interruption en retard,
+/// fait finir plusieurs ticks à une seule interruption : moins de fins par
+/// tick, jamais par interruption (l'auto-test du quantum de `smoke`).
+///
+/// # IRQL
+/// Tout niveau.
+pub fn spinning_quantum_ends(charged: u64, ticks: u64) -> core::ops::RangeInclusive<u64> {
+    let quantum = u64::from(QUANTUM_TICKS);
+    charged / quantum..=ticks / quantum + 1
+}
 
 /// Nombre de commutations depuis le démarrage.
 ///
@@ -2526,6 +2552,60 @@ mod tests {
         assert_eq!(s.dispatch(0, 2), Some(boot), "round robin");
     }
 
+    /// Two threads of one priority that spin, the current one with
+    /// `quantum` units left, each clock interrupt charging `charges[i]`
+    /// ticks: the switches.
+    fn spinning_switches(quantum: i32, charges: &[u32]) -> u64 {
+        let (mut s, boot) = scheduler();
+        ready(&mut s, thread(NORMAL_PRIORITY), false);
+        // SAFETY: test thread, valid.
+        unsafe { (*boot).quantum = quantum };
+        charges.iter().filter(|&&ticks| s.dispatch(ticks).is_some()).count() as u64
+    }
+
+    fn ticks(charges: &[u32]) -> u64 {
+        charges.iter().map(|&t| u64::from(t)).sum()
+    }
+
+    /// 200 ms (20 ticks) between two threads that spin: ten switches when
+    /// each tick comes on time. A loaded host that raises the clock
+    /// interrupt 90 ms late, twice (or stops the processor), leaves two:
+    /// one interrupt then completes nine ticks, and ends one quantum. Judged on the 200 ms, as `smoke` did, 4 to 40
+    /// failed ("2 switches in 200 ms" under 16 busy processes); judged
+    /// on the interrupts that charged the quantum, it is right. Charged at
+    /// each interrupt of 1 ms, the quantum makes a hundred.
+    #[test]
+    fn the_quantum_ends_follow_the_interrupts_that_charged_it() {
+        let on_time = [1; 20];
+        assert_eq!(spinning_switches(QUANTUM, &on_time), 10);
+        assert_eq!(spinning_quantum_ends(20, 20), 10..=11);
+        let stopped = [1, 9, 1, 9];
+        let switches = spinning_switches(QUANTUM, &stopped);
+        assert_eq!((switches, ticks(&stopped)), (2, 20), "one quantum end per interrupt, at most");
+        assert!(!(4..=40).contains(&switches), "the old judgement");
+        assert!(spinning_quantum_ends(4, 20).contains(&switches));
+        let per_interrupt = spinning_switches(QUANTUM, &[1; 200]);
+        assert_eq!(per_interrupt, 100);
+        assert!(!spinning_quantum_ends(20, 20).contains(&per_interrupt));
+    }
+
+    /// The bounds hold whatever the interrupts charged and whatever the
+    /// current thread had left of its quantum: every sequence of up to six
+    /// interrupts charging one to four ticks each.
+    #[test]
+    fn the_quantum_end_bounds_hold_for_any_charges() {
+        for len in 0..=6u32 {
+            for code in 0..4u32.pow(len) {
+                let charges: Vec<u32> = (0..len).map(|i| code / 4u32.pow(i) % 4 + 1).collect();
+                let expected = spinning_quantum_ends(u64::from(len), ticks(&charges));
+                for quantum in 1..=QUANTUM {
+                    let switches = spinning_switches(quantum, &charges);
+                    assert!(expected.contains(&switches), "{charges:?}, quantum {quantum}: {switches}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_lower_priority_thread_waits_while_a_higher_one_runs() {
         let (mut s, boot) = scheduler();
@@ -2672,6 +2752,47 @@ mod tests {
         assert_eq!(s.dispatch(0, 2 * QUANTUM_TICKS - 1), None, "a double quantum");
         assert_eq!(s.dispatch(0, 1), Some(boot), "back at its base once it is over");
         assert_eq!(priority(low), 4);
+    }
+
+    /// The scheduler's clock counts tick boundaries, as KiScanReadyQueues
+    /// counts `KeTickCount`: a thread readied in the last millisecond of a
+    /// tick is raised by a scan right after its 400th boundary, 3 991 ms of
+    /// interrupt time later, never before. The `ke-starvation` scenario
+    /// asked for 4 s and failed once in CI at 3 998 ms; it now checks the
+    /// boundaries passed.
+    #[test]
+    fn a_starved_thread_is_raised_once_its_tick_boundaries_are_passed_not_after_four_seconds() {
+        const MS: u64 = 10_000;
+        const TICK: u64 = hal::timer::TICK_INTERVAL_MS * MS;
+        /// Clock interrupts, one per millisecond (ADR-028), until the
+        /// interrupt time `to`; the ticks they complete are charged as the
+        /// clock interrupt and the DISPATCH interrupt do (`ki_clock_interrupt`,
+        /// `schedule`).
+        fn run_to(s: &mut Scheduler, now: &mut u64, to: u64) {
+            while *now < to {
+                let next = *now + hal::timer::CLOCK_INTERVAL_MS * MS;
+                let ticks = hal::timer::ticks_completed(*now, next);
+                if ticks > 0 {
+                    s.dispatch(ticks);
+                }
+                *now = next;
+            }
+        }
+        let (mut s, _) = scheduler();
+        let mut now = 0;
+        run_to(&mut s, &mut now, 7 * TICK + 9 * MS);
+        let ready_at = now;
+        let low = thread(4);
+        ready(&mut s, low, false);
+        let boundary = (ready_at / TICK + STARVATION_TICKS) * TICK;
+        run_to(&mut s, &mut now, boundary - MS);
+        assert!(!s.scan_starved(STARVATION_TICKS), "a boundary short, 3 990 ms later");
+        assert_eq!(priority(low), 4);
+        run_to(&mut s, &mut now, boundary);
+        assert!(s.scan_starved(STARVATION_TICKS), "raised above the boot thread");
+        assert_eq!(priority(low), LOW_REALTIME_PRIORITY - 1);
+        assert_eq!(u64::from(hal::timer::ticks_completed(ready_at, now)), STARVATION_TICKS);
+        assert_eq!(now - ready_at, (STARVATION_TICKS - 1) * TICK + MS, "less than 4 s");
     }
 
     #[test]

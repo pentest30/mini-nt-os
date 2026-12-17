@@ -70,7 +70,9 @@ ResetEvent@4
 SetEvent@4
 SetLastError@4
 SetNamedPipeHandleState@16
+TransactNamedPipe@28
 Sleep@4
+VirtualAlloc@16
 VirtualQuery@12
 WaitForMultipleObjects@16
 WaitForSingleObject@8
@@ -109,3 +111,4 @@ Process32NextW@8
 SetEndOfFile@4
 lstrcpynA@12
 lstrlenA@4
+DeviceIoControl@32
