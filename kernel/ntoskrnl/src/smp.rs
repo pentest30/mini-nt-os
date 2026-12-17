@@ -3,12 +3,28 @@
 //! avec deux piles de `mm::kstack` (sa première pile et celle de ses doubles
 //! fautes), puis vérifie que l'horloge de chacun interrompt.
 //!
-//! Pour l'instant, un AP démarré reste inactif (`sti; hlt`) : son horloge
-//! compte ses interruptions (KPCR), sans le travail de Ke, qui n'ordonnance
-//! encore que sur le processeur de démarrage. Il ne touche qu'à ses piles,
-//! son KPCR, sa GDT, son TSS et son APIC : ni pool, ni espace d'adresses.
+//! Un AP démarré attend d'abord (`sti; hlt`), son horloge comptant ses
+//! interruptions (KPCR) : il ne touche qu'à ses piles, son KPCR, sa GDT, son
+//! TSS et son APIC, et fait le travail qu'on lui demande ([`run_on`]) : le
+//! test du TLB shootdown ([`check_shootdown`], [`check_batched_shootdown`]). Les vérifications faites,
+//! chacun entre dans l'ordonnancement de Ke (`ke::sched::run_processor`) : sa
+//! première pile devient celle de son thread idle, et il prend les threads
+//! prêts que leur affinité lui permet (ADR-029). Un thread noyau par AP, que
+//! son affinité y mène, vérifie qu'ils s'exécutent tous à la fois
+//! ([`check_scheduling`]).
+
+use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+
+use alloc::sync::Arc;
 
 use hal::smp::Start;
+use mm::address_space::AddressSpace;
+use mm::kstack::KernelStack;
+use mm::pfn::{self, PageUsage};
+use mm::{MmPageTables, Pfn};
+use x86_64::structures::paging::PageTableFlags;
+use x86_64::{PhysAddr, VirtAddr};
 
 /// Les interruptions d'horloge que [`start`] attend de chaque processeur.
 const CLOCK_CHECK_MINIMUM: u64 = 10;
@@ -82,7 +98,129 @@ pub fn start(rsdp: u64) {
         }
     }
     check_clocks();
+    check_shootdown();
+    check_batched_shootdown();
+    if hal::pcr::active_count() > 1 {
+        SCHEDULING.store(true, Ordering::Release);
+        check_scheduling();
+    }
 }
+
+/// Le temps qu'ont les AP pour ordonnancer, puis les threads de
+/// [`check_scheduling`] pour finir, en unités de 100 ns : deux secondes (QEMU
+/// sans accélérateur, sur un hôte chargé).
+const SCHEDULING_CHECK_TIMEOUT: u64 = 20_000_000;
+
+/// Les threads de [`check_scheduling`] arrivés sur leur processeur.
+static ARRIVED: AtomicU32 = AtomicU32::new(0);
+
+/// Ceux qui ont vu tous les autres arrivés, sans quitter leur processeur.
+static TOGETHER: AtomicU32 = AtomicU32::new(0);
+
+/// Ceux qui se sont trouvés ailleurs que sur leur processeur.
+static MISPLACED: AtomicU32 = AtomicU32::new(0);
+
+/// Attend `done` au plus [`SCHEDULING_CHECK_TIMEOUT`], par pas de 1 ms ;
+/// `true` s'il est vrai.
+fn wait_for(done: impl Fn() -> bool) -> bool {
+    let deadline = hal::timer::interrupt_time() + SCHEDULING_CHECK_TIMEOUT;
+    while !done() {
+        if hal::timer::interrupt_time() > deadline {
+            return false;
+        }
+        hal::timer::delay_microseconds(1_000);
+    }
+    true
+}
+
+/// Vérifie que les AP ordonnancent : chacun prend son thread idle, puis un
+/// thread noyau créé sur le processeur de démarrage, que son affinité mène à
+/// lui seul (`ke::sched::set_current_affinity`). Chaque thread attend sur son
+/// processeur, sans le céder, que tous soient arrivés : ils s'exécutent tous à
+/// la fois.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage.
+fn check_scheduling() {
+    let count = hal::pcr::active_count();
+    let all = u32::MAX >> (32 - count);
+    if !wait_for(|| ke::sched::scheduling_processors() == all) {
+        log::error!(
+            "[smp] scheduling failed: processors {:#b} schedule, not {all:#b}",
+            ke::sched::scheduling_processors()
+        );
+        return;
+    }
+    log::info!("[smp] {count} processors schedule");
+    let mut threads = [None; hal::pcr::MAX_PROCESSORS];
+    for number in 1..count {
+        let Some(stack) = mm::kstack::allocate() else {
+            log::error!("[smp] scheduling failed: no kernel stack for processor {number}'s thread");
+            break;
+        };
+        // SAFETY: the stack is this thread's alone until it is freed below,
+        // once the thread is deleted; the context is a number, not a pointer.
+        let tid = unsafe {
+            ke::sched::create_kernel_thread(stack.top, 9, check_scheduling_thread, number as usize as *mut c_void)
+        };
+        let Some(tid) = tid else {
+            // SAFETY: no thread got it.
+            unsafe { mm::kstack::free(stack) };
+            log::error!("[smp] scheduling failed: no thread for processor {number}");
+            break;
+        };
+        threads[number as usize] = Some((tid, stack));
+    }
+    let ended = wait_for(|| threads.iter().flatten().all(|&(tid, _)| !ke::sched::is_thread_running(tid)));
+    if !ended {
+        log::error!("[smp] scheduling failed: a thread did not end ({} arrived)", ARRIVED.load(Ordering::Acquire));
+        return;
+    }
+    for &(tid, stack) in threads.iter().flatten() {
+        // SAFETY: the thread has ended: nothing runs on its stack once its
+        // processor has left it; nothing else deletes it.
+        unsafe {
+            ke::sched::wait_until_switched_out(tid);
+            ke::sched::delete_thread(tid);
+            mm::kstack::free(stack);
+        }
+    }
+    let (together, misplaced) = (TOGETHER.load(Ordering::Acquire), MISPLACED.load(Ordering::Acquire));
+    if together == count - 1 && misplaced == 0 {
+        log::info!("[smp] {together} threads ran at once, each on its processor");
+    } else {
+        log::error!("[smp] scheduling failed: {together} of {} threads ran at once, {misplaced} misplaced", count - 1);
+    }
+}
+
+/// Un thread de [`check_scheduling`], pour le processeur `context`.
+fn check_scheduling_thread(context: *mut c_void) {
+    let number = context as usize as u32;
+    let _ = ke::sched::set_current_affinity(1 << number);
+    if hal::pcr::current_number() != number {
+        MISPLACED.fetch_add(1, Ordering::AcqRel);
+        return;
+    }
+    let expected = hal::pcr::active_count() - 1;
+    ARRIVED.fetch_add(1, Ordering::AcqRel);
+    let deadline = hal::timer::interrupt_time() + SCHEDULING_CHECK_TIMEOUT;
+    // Without giving up the processor: the others arrive meanwhile only if
+    // they run on theirs at the same time.
+    while ARRIVED.load(Ordering::Acquire) < expected {
+        if hal::timer::interrupt_time() > deadline {
+            return;
+        }
+        core::hint::spin_loop();
+    }
+    if hal::pcr::current_number() == number {
+        TOGETHER.fetch_add(1, Ordering::AcqRel);
+    } else {
+        MISPLACED.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// Les AP entrent dans l'ordonnancement ([`processor_main`]).
+static SCHEDULING: AtomicBool = AtomicBool::new(false);
 
 /// Vérifie que l'horloge de chaque processeur démarré interrompt : chacun en
 /// reçoit au moins [`CLOCK_CHECK_MINIMUM`] en [`CLOCK_CHECK_STEPS`] pas.
@@ -121,14 +259,371 @@ fn check_clocks() {
 }
 
 /// L'entrée du noyau sur un processeur démarré (`hal::smp::ProcessorMain`) :
-/// il le dit, puis reste inactif, son horloge interrompant.
+/// il le dit, fait le travail qu'on lui demande, son horloge interrompant,
+/// puis entre dans l'ordonnancement.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, interruptions masquées à l'entrée.
 fn processor_main(number: u32) -> ! {
     log::info!("[smp] processor {number} (APIC {}) running", hal::pcr::current().apic_id());
-    loop {
-        // `sti; hlt`: an interrupt between them still wakes the `hlt`.
+    while !SCHEDULING.load(Ordering::Acquire) {
+        // `sti; hlt`: an interrupt between them still wakes the `hlt`; the
+        // clock does every millisecond.
         x86_64::instructions::interrupts::enable_and_hlt();
+        do_work(number);
     }
+    x86_64::instructions::interrupts::disable();
+    // SAFETY: once, on this processor, its number; after `ke::init`; on its
+    // first stack, its own for good.
+    unsafe { ke::sched::run_processor(number) }
+}
+
+/// Le travail demandé à un processeur inactif ([`run_on`]) : une routine,
+/// son argument, puis son résultat. `abandoned` : le processeur a pris une
+/// routine, mais n'a pas répondu à temps ; la place reste à elle jusqu'à sa
+/// réponse.
+struct Work {
+    routine: AtomicUsize,
+    argument: AtomicU64,
+    result: AtomicU64,
+    done: AtomicBool,
+    abandoned: AtomicBool,
+}
+
+static WORK: [Work; hal::pcr::MAX_PROCESSORS] = [const {
+    Work {
+        routine: AtomicUsize::new(0),
+        argument: AtomicU64::new(0),
+        result: AtomicU64::new(0),
+        done: AtomicBool::new(false),
+        abandoned: AtomicBool::new(false),
+    }
+}; hal::pcr::MAX_PROCESSORS];
+
+/// Le temps qu'a un processeur inactif pour faire un travail ([`run_on`]),
+/// en millisecondes : il le prend au réveil de son horloge.
+const WORK_TIMEOUT_MS: u64 = 1_000;
+
+/// Fait exécuter `routine(argument)` par le processeur `number`, inactif,
+/// et rend son résultat ; `None` s'il ne l'a pas fait en
+/// [`WORK_TIMEOUT_MS`].
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage.
+fn run_on(number: u32, routine: fn(u64) -> u64, argument: u64) -> Option<u64> {
+    run_on_within(number, routine, argument, WORK_TIMEOUT_MS)
+}
+
+/// [`run_on`], avec `timeout_ms` millisecondes. Une routine que le
+/// processeur n'a pas prise à temps est retirée ; une qu'il a prise garde
+/// la place jusqu'à sa réponse, et la demande suivante rend `None` d'ici là
+/// : sans quoi elle prendrait cette réponse tardive pour la sienne (Vortex
+/// sur la PR 250).
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage.
+fn run_on_within(number: u32, routine: fn(u64) -> u64, argument: u64, timeout_ms: u64) -> Option<u64> {
+    let work = &WORK[number as usize];
+    if work.abandoned.load(Ordering::Acquire) {
+        if !work.done.load(Ordering::Acquire) {
+            return None;
+        }
+        work.abandoned.store(false, Ordering::Relaxed);
+    }
+    work.done.store(false, Ordering::Relaxed);
+    work.argument.store(argument, Ordering::Relaxed);
+    work.routine.store(routine as usize, Ordering::Release);
+    for _ in 0..timeout_ms {
+        if work.done.load(Ordering::Acquire) {
+            return Some(work.result.load(Ordering::Relaxed));
+        }
+        hal::timer::delay_microseconds(1_000);
+    }
+    // Still there: withdrawn, the processor will not take it. Gone: the
+    // processor took it, and answers later.
+    if work.routine.compare_exchange(routine as usize, 0, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        work.abandoned.store(true, Ordering::Release);
+    }
+    None
+}
+
+/// Ce que rend [`slow_routine`], la routine qui répond trop tard.
+const LATE_ANSWER: u64 = 0x4C41_5445_0000_0001;
+/// Ce que rend [`echo`] dans [`check_abandoned_work`].
+const ECHO: u64 = 0x4543_484F_0000_0002;
+/// [`slow_routine`] a commencé.
+static SLOW_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Sur le processeur de test : attend `milliseconds`, puis rend
+/// [`LATE_ANSWER`].
+fn slow_routine(milliseconds: u64) -> u64 {
+    SLOW_STARTED.store(true, Ordering::Release);
+    hal::timer::delay_microseconds(milliseconds * 1_000);
+    LATE_ANSWER
+}
+
+/// Sur le processeur de test : rend `value`.
+fn echo(value: u64) -> u64 {
+    value
+}
+
+/// Vérifie qu'une demande abandonnée par [`run_on_within`] (prise, mais pas
+/// finie à temps) garde sa place : le processeur `target` prend une routine
+/// de 200 ms, abandonnée après 20 ; la demande suivante doit rendre son
+/// propre résultat, pas la réponse tardive de la première.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage.
+fn check_abandoned_work(target: u32) {
+    // Withdrawn before the processor took it: once more.
+    for _ in 0..5 {
+        SLOW_STARTED.store(false, Ordering::Relaxed);
+        if let Some(answer) = run_on_within(target, slow_routine, 200, 20) {
+            log::error!("[smp] work given up on, failed: processor {target} answered {answer:#x} in 20 ms");
+            return;
+        }
+        if SLOW_STARTED.load(Ordering::Acquire) {
+            break;
+        }
+    }
+    if !SLOW_STARTED.load(Ordering::Acquire) {
+        log::error!("[smp] work given up on, not checked: processor {target} never took it");
+        return;
+    }
+    let mut answer = None;
+    for _ in 0..2 * WORK_TIMEOUT_MS {
+        answer = run_on(target, echo, ECHO);
+        if answer.is_some() {
+            break;
+        }
+        hal::timer::delay_microseconds(1_000);
+    }
+    match answer {
+        Some(ECHO) => {
+            log::info!("[smp] work given up on: the next request waits for its late answer, then gets its own")
+        }
+        other => log::error!("[smp] work given up on, failed: the next request got {other:x?}, expected {ECHO:#x}"),
+    }
+}
+
+/// Le travail demandé au processeur `number`, s'il y en a un, fait.
+fn do_work(number: u32) {
+    let work = &WORK[number as usize];
+    let routine = work.routine.swap(0, Ordering::Acquire);
+    if routine != 0 {
+        // SAFETY: `run_on` n'y range que des `fn(u64) -> u64`.
+        let routine = unsafe { core::mem::transmute::<usize, fn(u64) -> u64>(routine) };
+        work.result.store(routine(work.argument.load(Ordering::Relaxed)), Ordering::Relaxed);
+        work.done.store(true, Ordering::Release);
+    }
+}
+
+/// L'adresse de la page du test du TLB shootdown dans la moitié basse d'un
+/// espace neuf.
+const SHOOTDOWN_PAGE: u64 = 0x10_0000;
+/// Ce que le test écrit dans la première page, puis dans la seconde.
+const SHOOTDOWN_MARKS: [u64; 2] = [0x544C_4231_0000_0001, 0x544C_4232_0000_0002];
+
+/// Vérifie le TLB shootdown (`hal::tlb`), dans les deux moitiés de l'espace
+/// d'adresses. Le dernier processeur démarré lit une page, dont la
+/// traduction entre dans son TLB ; le processeur de démarrage projette une
+/// autre page physique à la même adresse ; le premier doit lire la nouvelle.
+/// Sans shootdown, son TLB garde l'ancienne traduction.
+///
+/// - Moitié basse : une page d'un espace neuf, où le processeur de test
+///   passe ; le shootdown ne vise que les processeurs de ce répertoire.
+/// - Moitié haute : la dernière page d'une pile de `mm::kstack`, partagée par
+///   tous les répertoires ; le shootdown les vise tous.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage.
+fn check_shootdown() {
+    let count = hal::pcr::active_count();
+    if count < 2 {
+        return;
+    }
+    let target = count - 1;
+    check_abandoned_work(target);
+    // What the test needs, first; what was allocated goes back if anything
+    // is missing (Vortex on PR 250: a stack that could not be allocated was
+    // reported as a failed shootdown, and the test's pages stayed taken).
+    let allocated = (
+        pfn::allocate_page(PageUsage::UserPrivate),
+        pfn::allocate_page(PageUsage::UserPrivate),
+        AddressSpace::new(),
+        mm::kstack::allocate(),
+    );
+    let (first, second, space, stack) = match allocated {
+        (Some(first), Some(second), Some(space), Some(stack)) => (first, second, space, stack),
+        (first, second, space, stack) => {
+            first.into_iter().chain(second).for_each(pfn::free_page);
+            if let Some(space) = space {
+                space.destroy();
+            }
+            if let Some(stack) = stack {
+                // SAFETY: allocated just above; nothing runs on it.
+                unsafe { mm::kstack::free(stack) };
+            }
+            log::error!("[smp] TLB shootdown not checked: no memory for the test");
+            return;
+        }
+    };
+    let hhdm = hal::HHDM_OFFSET.load(Ordering::Acquire);
+    for (page, mark) in [(first, SHOOTDOWN_MARKS[0]), (second, SHOOTDOWN_MARKS[1])] {
+        // SAFETY: two pages just allocated, reached through the HHDM.
+        unsafe { core::ptr::write_volatile((hhdm + page.to_phys()) as *mut u64, mark) };
+    }
+    let user = check_user_half(target, space, first, second);
+    let kernel = check_kernel_half(target, stack, first, second);
+    for (half, seen) in [("user", user), ("kernel", kernel)] {
+        match seen {
+            Some([before, after]) if [before, after] == SHOOTDOWN_MARKS => log::info!(
+                "[smp] TLB shootdown, {half} half: processor {target} reads the page mapped in place of the one it read"
+            ),
+            _ => log::error!(
+                "[smp] TLB shootdown failed, {half} half: processor {target} read {seen:x?}, expected {SHOOTDOWN_MARKS:x?}"
+            ),
+        }
+    }
+    // A processor that did not answer may still be in the test's space, or
+    // read the test's stack, where one of the pages stays mapped.
+    if user.is_some() && kernel.is_some() {
+        pfn::free_page(first);
+        pfn::free_page(second);
+    }
+}
+
+/// Le bloc du pool non paginé de [`check_batched_shootdown`] : bien plus
+/// que les pages libres que le pool garde (`mm::pool::GROW_PAGES`).
+const BATCH_CHECK_BYTES: usize = 4 << 20;
+
+/// Vérifie que des pages rendues ensemble ne coûtent qu'un shootdown par lot
+/// (`mm::TlbBatch`) et non un par page : un bloc de 4 Mio du pool non paginé,
+/// alloué puis libéré, que le pool rend presque en entier. Un shootdown
+/// réveille chaque processeur qui attend (`hlt`), ce qui coûte environ 250 µs
+/// sous WHPX : rendues une à une, les 469 pages d'un StretchDIBits de 800×600
+/// prenaient 120 ms.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage.
+fn check_batched_shootdown() {
+    if hal::pcr::active_count() < 2 {
+        return;
+    }
+    let pool = mm::pool::kernel_pool(mm::pool::PoolType::NonPaged);
+    let before = hal::tlb::shootdowns();
+    let block: alloc::vec::Vec<u8> = alloc::vec::Vec::with_capacity(BATCH_CHECK_BYTES);
+    core::hint::black_box(block.as_ptr());
+    let grown = pool.capacity();
+    drop(block);
+    let released = grown.saturating_sub(pool.capacity()) / 4096;
+    let shootdowns = hal::tlb::shootdowns() - before;
+    // A batch gives back 64 frames (`mm::paging`); two more for whatever
+    // else changes meanwhile.
+    let limit = released.div_ceil(64) as u64 + 2;
+    if released < BATCH_CHECK_BYTES / 4096 / 2 {
+        log::error!("[smp] TLB shootdown not checked, batched: the pool gave back {released} pages");
+    } else if shootdowns > limit {
+        log::error!(
+            "[smp] TLB shootdown failed, batched: {shootdowns} shootdowns for {released} pages the pool gave back, at most {limit}"
+        );
+    } else {
+        log::info!("[smp] TLB shootdown batched: {shootdowns} shootdowns for {released} pages the pool gave back");
+    }
+}
+
+/// Moitié basse de [`check_shootdown`] : ce que le processeur `target` lit
+/// avant et après le changement, `None` s'il n'a pas répondu (l'espace du
+/// test reste alors, sans être détruit).
+fn check_user_half(target: u32, space: Arc<AddressSpace>, first: Pfn, second: Pfn) -> Option<[u64; 2]> {
+    let directory = space.directory_table_base();
+    let hhdm = hal::HHDM_OFFSET.load(Ordering::Acquire);
+    let flags = PageTableFlags::PRESENT | PageTableFlags::USER_ACCESSIBLE | PageTableFlags::NO_EXECUTE;
+    // SAFETY: the space's PML4 lives as long as `space`, held here.
+    let mut tables = unsafe { MmPageTables::for_directory(hhdm, directory) };
+    let virt = VirtAddr::new(SHOOTDOWN_PAGE);
+    // SAFETY: the test page of a new space, not mapped yet; `first` is the
+    // test's.
+    unsafe { tables.map_page(virt, PhysAddr::new(first.to_phys()), flags) };
+    let before = run_on(target, attach_and_read, directory)?;
+    // SAFETY: mapped just above; `second` is the test's. The test's pages
+    // stay its own: neither goes back to the PFN database here.
+    unsafe {
+        tables.unmap_page(virt);
+        tables.map_page(virt, PhysAddr::new(second.to_phys()), flags);
+    }
+    let after = run_on(target, read_and_detach, mm::address_space::system_directory_table_base())?;
+    // SAFETY: mapped just above; the test's processor has left the space.
+    unsafe { tables.unmap_page(virt) };
+    space.destroy();
+    Some([before, after])
+}
+
+/// Moitié haute de [`check_shootdown`] : la dernière page d'une pile neuve
+/// remplacée par une page du test, puis l'autre, puis rendue.
+fn check_kernel_half(target: u32, stack: KernelStack, first: Pfn, second: Pfn) -> Option<[u64; 2]> {
+    let hhdm = hal::HHDM_OFFSET.load(Ordering::Acquire);
+    let virt = VirtAddr::new(stack.top - 4096);
+    let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE;
+    // SAFETY: the system's PML4 lives for good; its kernel half, filled at
+    // boot, is every directory's.
+    let mut tables = unsafe { MmPageTables::for_directory(hhdm, mm::address_space::system_directory_table_base()) };
+    // SAFETY: the top page of a stack just allocated, which nothing uses:
+    // the test's pages take its place, then its own page goes back before
+    // the stack is freed.
+    let own = unsafe { tables.unmap_page(virt) };
+    // SAFETY: as above.
+    unsafe { tables.map_page(virt, PhysAddr::new(first.to_phys()), flags) };
+    let before = run_on(target, read_kernel_page, virt.as_u64());
+    // SAFETY: as above. The change goes through a batch that starts one page
+    // lower, a page of the stack that does not change: the test page is the
+    // second of the range (`hal::tlb::Scope::Range`), which every processor
+    // must invalidate, not only its first page.
+    unsafe {
+        let mut batch = mm::TlbBatch::new();
+        batch.changed(&tables, VirtAddr::new(virt.as_u64() - 4096), None);
+        tables.unmap_page_batched(virt, &mut batch, false);
+        batch.flush();
+        tables.map_page(virt, PhysAddr::new(second.to_phys()), flags);
+    }
+    let after = run_on(target, read_kernel_page, virt.as_u64());
+    // A processor that did not answer may still read the page: the stack
+    // stays as it is, never freed.
+    let (Some(before), Some(after)) = (before, after) else {
+        return None;
+    };
+    // SAFETY: as above; the stack's own page is back, and the stack is this
+    // test's, freed once.
+    unsafe {
+        tables.unmap_page(virt);
+        tables.map_page(virt, own.start_address(), flags);
+        mm::kstack::free(stack);
+    }
+    Some([before, after])
+}
+
+/// Sur le processeur de test : passe dans le répertoire `directory`, puis
+/// lit la page du test.
+fn attach_and_read(directory: u64) -> u64 {
+    // SAFETY: the test's space lives until this processor leaves it
+    // (`read_and_detach`); its kernel half is the system's.
+    unsafe { hal::tlb::load_directory(directory) };
+    // SAFETY: the test page is mapped in the space this processor is in.
+    unsafe { core::ptr::read_volatile(SHOOTDOWN_PAGE as *const u64) }
+}
+
+/// Sur le processeur de test : relit la page du test, puis revient dans le
+/// répertoire du système, `system`.
+fn read_and_detach(system: u64) -> u64 {
+    // SAFETY: as in `attach_and_read`.
+    let value = unsafe { core::ptr::read_volatile(SHOOTDOWN_PAGE as *const u64) };
+    // SAFETY: the system's directory lives for good.
+    unsafe { hal::tlb::load_directory(system) };
+    value
+}
+
+/// Sur le processeur de test : la valeur à l'adresse noyau `address`.
+fn read_kernel_page(address: u64) -> u64 {
+    // SAFETY: a page of the test's stack, mapped in the kernel half.
+    unsafe { core::ptr::read_volatile(address as *const u64) }
 }

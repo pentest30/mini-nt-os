@@ -17,6 +17,12 @@ pub struct KContext {
     pub r14: u64,
     pub r15: u64,
     pub rip: u64,
+    /// Non nul pendant qu'un processeur quitte ce thread (SwapBusy de
+    /// ReactOS) : mis par l'ordonnanceur, verrou dispatcher tenu, avant de le
+    /// relâcher ; remis à 0 par [`context_switch_raw`] une fois la pile du
+    /// thread quittée. Un autre processeur ne le reprend, et sa pile ne se rend,
+    /// qu'à 0 (`ke::sched`).
+    pub swap_busy: u64,
 }
 
 impl KContext {
@@ -24,7 +30,7 @@ impl KContext {
     /// `entry`, en haut de la pile `stack_top`, avec l'alignement d'une fonction
     /// tout juste appelée (RSP ≡ 8 mod 16 à son entrée).
     pub const fn initial(stack_top: u64, entry: u64) -> Self {
-        Self { rsp: (stack_top - 8) & !0xF, rbx: 0, rbp: 0, r12: 0, r13: 0, r14: 0, r15: 0, rip: entry }
+        Self { rsp: (stack_top - 8) & !0xF, rbx: 0, rbp: 0, r12: 0, r13: 0, r14: 0, r15: 0, rip: entry, swap_busy: 0 }
     }
 }
 
@@ -32,8 +38,10 @@ unsafe extern "C" {
     fn ke_context_switch(old_ctx: *mut KContext, new_ctx: *const KContext);
 }
 
-/// Sauve le contexte courant dans `old_ctx` et reprend `new_ctx`. Revient quand
-/// un autre thread commute vers `old_ctx`.
+/// Sauve le contexte courant dans `old_ctx` et reprend `new_ctx`, puis remet à
+/// 0 `old_ctx.swap_busy`, sur la pile de `new_ctx` : plus rien ne touche alors
+/// à la pile ni au contexte de l'ancien thread. Revient quand un autre thread
+/// commute vers `old_ctx`.
 ///
 /// # Safety
 /// - `old_ctx` et `new_ctx` sont valides, distincts, et vivent pendant la
@@ -70,6 +78,8 @@ ke_context_switch:
     mov r15, [rsi + 0x30]
     mov rax, [rsi + 0x38]
     mov [rsp], rax
+    # The old thread's stack is left: another processor may now resume it.
+    mov qword ptr [rdi + 0x40], 0
     ret
     "#
 );
@@ -90,7 +100,8 @@ mod tests {
         assert_eq!(offset_of!(KContext, r14), 0x28);
         assert_eq!(offset_of!(KContext, r15), 0x30);
         assert_eq!(offset_of!(KContext, rip), 0x38);
-        assert_eq!(core::mem::size_of::<KContext>(), 64);
+        assert_eq!(offset_of!(KContext, swap_busy), 0x40);
+        assert_eq!(core::mem::size_of::<KContext>(), 72);
     }
 
     /// Après le `ret` de la commutation, RSP = `rsp + 8` : l'entrée voit RSP ≡ 8

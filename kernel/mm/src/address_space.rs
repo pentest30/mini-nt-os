@@ -40,7 +40,7 @@ use x86_64::structures::paging::{PageTable, PageTableFlags};
 use x86_64::{PhysAddr, VirtAddr};
 
 use crate::fault::{self, Access, Backing, PteState, Resolution};
-use crate::paging::{MmPageTables, PTE_RETAINED, PTE_SHARED};
+use crate::paging::{MmPageTables, TlbBatch, PTE_RETAINED, PTE_SHARED};
 use crate::pfn::{self, PageUsage};
 use crate::section::{view_protection, Section};
 use crate::vad::{PageProtect, PageState, VadKind, VadNode, VadTree, USER_VA_END};
@@ -233,18 +233,20 @@ impl AddressSpace {
         let vad = self.vad.lock();
         self.execute_enabled.store(enabled, Ordering::Release);
         let mut tables = self.tables();
+        let mut batch = TlbBatch::new();
         for node in vad.nodes() {
             let mut at = node.start;
             for run in node.runs() {
                 let end = at + run.pages * PAGE;
                 if run.state == PageState::Committed {
                     for page in (at..end).step_by(PAGE as usize) {
-                        set_rights(&mut tables, page, self.effective(run.protect));
+                        set_rights(&mut tables, &mut batch, page, self.effective(run.protect));
                     }
                 }
                 at = end;
             }
         }
+        batch.flush();
     }
 
     /// La protection qui donne les droits d'une page : celle de la VAD, qui
@@ -259,7 +261,7 @@ impl AddressSpace {
 
     /// Le `PageMapper` des opérations sur la VAD.
     fn mapper(&self) -> DemandMapper {
-        DemandMapper { tables: self.tables(), execute_enabled: self.execute_enabled() }
+        DemandMapper { tables: self.tables(), execute_enabled: self.execute_enabled(), batch: TlbBatch::new() }
     }
 
     /// Ses tables de pages.
@@ -466,10 +468,13 @@ impl AddressSpace {
             _ => return Err(STATUS_NOT_MAPPED_VIEW),
         };
         let mut tables = self.tables();
+        let mut batch = TlbBatch::new();
         for page in (start..end).step_by(PAGE as usize) {
-            release_page(&mut tables, page);
+            release_page(&mut tables, &mut batch, page);
         }
-        // Dropping the node may drop the section, and its pages with it.
+        // Dropping the node may drop the section, and its pages with it:
+        // once no TLB holds them.
+        batch.flush();
         vad.remove(start);
         Ok(())
     }
@@ -685,7 +690,7 @@ impl AddressSpace {
                 match tables.leaf_entry(VirtAddr::new(page)) {
                     Some(entry) if entry.flags().contains(PageTableFlags::PRESENT) => {
                         entry.set_addr(PhysAddr::new(copy.to_phys()), flags);
-                        x86_64::instructions::tlb::flush(VirtAddr::new(page));
+                        tables.invalidate(VirtAddr::new(page));
                     }
                     // SAFETY: the page has no physical page in this space; the
                     // copy belongs to the space from now on.
@@ -704,7 +709,7 @@ impl AddressSpace {
                 Ok(STATUS_SUCCESS)
             }
             Resolution::Remap(protect) => {
-                set_rights(tables, page, protect);
+                set_rights(tables, &mut TlbBatch::new(), page, protect);
                 Ok(STATUS_SUCCESS)
             }
             Resolution::Guard => {
@@ -712,6 +717,10 @@ impl AddressSpace {
                 let (_, run) = node.run_at(page).expect("a page of its VAD");
                 node.protect(page, page + PAGE, run.protect - PageProtect::GUARD);
                 Ok(STATUS_GUARD_PAGE_VIOLATION)
+            }
+            Resolution::Retry => {
+                hal::tlb::flush_local_page(page);
+                Ok(STATUS_SUCCESS)
             }
             Resolution::AccessViolation => Ok(STATUS_ACCESS_VIOLATION),
         }
@@ -779,7 +788,9 @@ impl AddressSpace {
     /// enfin sa VAD lâche les sections de ses vues.
     ///
     /// # Panics
-    /// S'il est actif sur ce processeur, ou encore tenu ailleurs.
+    /// S'il est actif sur un processeur, ou encore tenu ailleurs : un
+    /// processeur qui n'y est plus n'en garde aucune traduction (changer CR3
+    /// les a vidées).
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL. Aucun thread ne doit plus l'utiliser.
@@ -787,6 +798,9 @@ impl AddressSpace {
         let (frame, _) = x86_64::registers::control::Cr3::read();
         let directory = self.directory_table_base();
         assert_ne!(frame.start_address().as_u64(), directory, "destroying the active address space");
+        if let Some(number) = hal::tlb::processor_in(directory) {
+            panic!("destroying address space {directory:#x}, active on processor {number}");
+        }
         SPACES.lock().remove(&directory);
         let space = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("address space {directory:#x} still in use"));
         // SAFETY: cette PML4 et ses tables appartiennent à l'espace, que plus
@@ -810,6 +824,10 @@ struct DemandMapper {
     tables: MmPageTables,
     /// DEP coupé dans l'espace : les droits ajoutent l'exécution.
     execute_enabled: bool,
+    /// Les entrées changées par l'opération, invalidées ensemble quand le
+    /// mapper part, à la fin de l'opération (un seul shootdown pour une
+    /// plage), et leurs pages physiques rendues alors.
+    batch: TlbBatch,
 }
 
 impl PageMapper for DemandMapper {
@@ -818,18 +836,19 @@ impl PageMapper for DemandMapper {
     }
 
     fn decommit_page(&mut self, virt: u64) {
-        release_page(&mut self.tables, virt);
+        release_page(&mut self.tables, &mut self.batch, virt);
     }
 
     fn protect_page(&mut self, virt: u64, protect: PageProtect) {
         let protect = if self.execute_enabled { protect.with_execute() } else { protect };
-        set_rights(&mut self.tables, virt, protect);
+        set_rights(&mut self.tables, &mut self.batch, virt, protect);
     }
 }
 
 /// Retire de la table la page physique de `virt`, s'il y en a une, et la
-/// rend à la base PFN, sauf celle d'une section.
-fn release_page(tables: &mut MmPageTables, virt: u64) {
+/// rend à la base PFN, sauf celle d'une section, quand `batch` invalide sa
+/// traduction.
+fn release_page(tables: &mut MmPageTables, batch: &mut TlbBatch, virt: u64) {
     let Some(entry) = tables.leaf_entry(VirtAddr::new(virt)) else {
         return;
     };
@@ -837,12 +856,11 @@ fn release_page(tables: &mut MmPageTables, virt: u64) {
     if flags.intersects(PageTableFlags::PRESENT | PTE_RETAINED) {
         let phys = entry.addr().as_u64();
         entry.set_unused();
-        // Only meaningful if the space is active: switching CR3 flushes its
-        // user pages, never global.
-        x86_64::instructions::tlb::flush(VirtAddr::new(virt));
-        if !flags.contains(PTE_SHARED) {
-            pfn::free_page(Pfn(phys / PAGE));
-        }
+        // On the processors where the space is active, before the page goes
+        // back (`hal::tlb`): switching CR3 flushes its user pages, never
+        // global.
+        let frame = (!flags.contains(PTE_SHARED)).then_some(Pfn(phys / PAGE));
+        batch.changed(tables, VirtAddr::new(virt), frame);
     }
 }
 
@@ -862,7 +880,7 @@ fn pte_state(tables: &mut MmPageTables, virt: u64) -> PteState {
 /// Donne `protect` à la page `virt` si elle a une page physique : présente
 /// avec ses droits si la protection permet un accès, tenue non présente
 /// sinon ; une page de section le reste.
-fn set_rights(tables: &mut MmPageTables, virt: u64, protect: PageProtect) {
+fn set_rights(tables: &mut MmPageTables, batch: &mut TlbBatch, virt: u64, protect: PageProtect) {
     let Some(entry) = tables.leaf_entry(VirtAddr::new(virt)) else {
         return;
     };
@@ -877,7 +895,7 @@ fn set_rights(tables: &mut MmPageTables, virt: u64, protect: PageProtect) {
         PTE_RETAINED
     };
     entry.set_addr(entry.addr(), flags | shared);
-    x86_64::instructions::tlb::flush(VirtAddr::new(virt));
+    batch.changed(tables, VirtAddr::new(virt), None);
 }
 
 /// Libère les `entries` premières entrées de la table `phys` de niveau

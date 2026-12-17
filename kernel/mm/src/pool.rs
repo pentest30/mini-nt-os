@@ -347,6 +347,9 @@ impl<B: Backing> Pool<B> {
     fn with_lock<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
         let irq = irq_save();
         while self.locked.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            // Interrupts masked: the holder may wait for this processor's
+            // part of a TLB shootdown (a pool page given back).
+            hal::ipi::poll();
             core::hint::spin_loop();
         }
         // SAFETY: the lock is held, so this is the only live reference to inner.
@@ -757,10 +760,12 @@ impl Backing for KernelBacking {
     fn unmap(&self, addr: usize, pages: usize) {
         // SAFETY: as in `map`.
         let mut pt = unsafe { crate::MmPageTables::new(crate::HHDM_OFFSET.load(Ordering::Acquire)) };
+        // One shootdown per batch, not per page: a large block freed (the
+        // bits of a StretchDIBits) gives back hundreds of pages at once.
+        let mut batch = crate::TlbBatch::new();
         for i in 0..pages {
             // SAFETY: `map` projected these pages; the pool no longer uses them.
-            let frame = unsafe { pt.unmap_page(x86_64::VirtAddr::new((addr + i * PAGE) as u64)) };
-            crate::pfn::free_page(crate::Pfn(frame.start_address().as_u64() / PAGE as u64));
+            unsafe { pt.unmap_page_batched(x86_64::VirtAddr::new((addr + i * PAGE) as u64), &mut batch, true) };
         }
     }
 }

@@ -216,6 +216,10 @@ pub unsafe fn ke_insert_queue_apc<P: Platform>(
                     // Livré quand l'IRQL passera sous APC_LEVEL (au plus tard
                     // à la libération du verrou).
                     P::request_apc_interrupt();
+                } else if (*thread).state == ThreadState::Running {
+                    // Il s'exécute sur un autre processeur : livré par
+                    // l'interruption APC de celui-ci.
+                    P::request_remote_apc_interrupt(thread);
                 } else if (*thread).state == ThreadState::Waiting
                     && (*thread).wait_irql == Irql::Passive
                     && deliverable(thread, special)

@@ -96,7 +96,13 @@ fn reap(thread: Arc<Object<EThread>>) {
     let object = thread.dispatcher_object().expect("a terminated thread was never started");
     // SAFETY: l'objet thread vit tant que `thread` est tenu.
     unsafe { ke::dispatcher::ke_wait_for_single_object::<KePlatform>(object, ProcessorMode::Kernel, false, None) };
-    // Signalé quand il a quitté le processeur (un seul processeur, ADR-015).
+    // Signalé à sa fin, quand son processeur peut encore être sur sa pile
+    // (ADR-029) : rendue une fois quittée.
+    if let Some(tid) = thread.ke_tid() {
+        // SAFETY: son thread Ke n'est supprimé qu'avec l'objet, que `thread`
+        // tient.
+        unsafe { ke::sched::wait_until_switched_out(tid) };
+    }
     let stack = thread.kernel_stack.lock().take();
     if let Some(stack) = stack {
         // SAFETY: le thread est terminé et ne s'exécute plus ; rien ne pointe
@@ -165,7 +171,11 @@ fn win32_process_callout(process: &Arc<Object<EProcess>>) {
         // SAFETY: only `set_win32_callouts` stores here, the address of a
         // `fn(&Arc<Object<EProcess>>)`.
         let callout: fn(&Arc<Object<EProcess>>) = unsafe { core::mem::transmute::<usize, _>(callout) };
+        // win32k runs on the boot processor (ADR-029); the thread that ends
+        // the process may be any.
+        let affinity = ke::sched::set_current_affinity(ke::sched::BOOT_PROCESSOR);
         callout(process);
+        ke::sched::set_current_affinity(affinity);
     }
 }
 

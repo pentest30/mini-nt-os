@@ -491,8 +491,15 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     }
 
     // The other processors of the MADT (ADR-029), once the self-tests, tuned
-    // for one processor, have run: idle until Ke schedules on them.
+    // for one processor, have run: they schedule threads from then on.
     smp::start(boot_info.rsdp_phys);
+    let processors = hal::pcr::active_count();
+    if processors > 1 {
+        match hardware::add_processors(processors) {
+            Ok(()) => log::info!("[boot] HARDWARE hive: {processors} processors"),
+            Err(status) => log::error!("[boot] HARDWARE hive: the processors refused: {status}"),
+        }
+    }
 
     // ReactOS's ntdll, if the boot disk has it: the system DLL from now on,
     // and a native program under it (spike S1).
@@ -2708,7 +2715,11 @@ fn loader_services_self_test() {
     assert!(basic[3] > 0 && u64::from(basic[3]) <= pages.tracked, "NumberOfPhysicalPages {}", basic[3]);
     assert_eq!((basic[4], u64::from(basic[5])), (1, pages.tracked - 1), "lowest and highest physical pages");
     assert_eq!((basic[7], basic[8]), (0x1_0000, 0x7FFE_FFFF), "the user-mode address range");
-    assert_eq!((basic[9], basic[10] & 0xFF), (1, 1), "one processor");
+    assert_eq!(
+        (basic[9], basic[10] & 0xFF),
+        (hal::pcr::active_mask(), hal::pcr::active_count()),
+        "the processors that started"
+    );
     assert_eq!(
         (status(SHORT), read(SHORT_LENGTH), read(SCRATCH)),
         (STATUS_INFO_LENGTH_MISMATCH, 0x2C, 0),
@@ -5103,7 +5114,7 @@ fn thread_information_self_test() {
     assert_eq!((statuses[1], read(RETURNED)), (STATUS_SUCCESS, 28), "THREAD_BASIC_INFORMATION");
     assert_eq!(read(BASIC), abi::ntstatus::STATUS_PENDING.0, "alive");
     assert_eq!((read(BASIC + 4), read(BASIC + 8), read(BASIC + 12)), (thread.teb(), process.pid(), thread.tid()));
-    assert_eq!(read(BASIC + 16), 1, "one processor");
+    assert_eq!(read(BASIC + 16), hal::pcr::active_mask(), "its affinity: every processor");
     let base = u32::from(process.base_priority());
     assert!(read(BASIC + 20) >= base, "its priority, at least its process's");
     assert_eq!(read(BASIC + 24), 0, "its base, its process's");

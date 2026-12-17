@@ -55,46 +55,54 @@ traite l'une d'elles y ajoute la section de sa PR (voir « Ajouter une évaluati
 | [239](https://github.com/pentest30/mini-nt-os/pull/239) | 12 | 8 | 4 | 0 | 0 | 0 | 0 |
 | [240](https://github.com/pentest30/mini-nt-os/pull/240) | 3 | 1 | 2 | 0 | 0 | 0 | 0 |
 | [241](https://github.com/pentest30/mini-nt-os/pull/241) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
+| [243](https://github.com/pentest30/mini-nt-os/pull/243) | 3 | 2 | 1 | 0 | 0 | 0 | 0 |
 | [245](https://github.com/pentest30/mini-nt-os/pull/245) | 3 | 1 | 2 | 0 | 0 | 0 | 2 |
+| [248](https://github.com/pentest30/mini-nt-os/pull/248) | 3 | 2 | 1 | 0 | 0 | 0 | 1 |
 | [249](https://github.com/pentest30/mini-nt-os/pull/249) | 8 | 1 | 3 | 2 | 2 | 0 | 0 |
+| [250](https://github.com/pentest30/mini-nt-os/pull/250) | 12 | 9 | 0 | 3 | 0 | 0 | 0 |
 | [251](https://github.com/pentest30/mini-nt-os/pull/251) | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | [252](https://github.com/pentest30/mini-nt-os/pull/252) | 5 | 2 | 0 | 0 | 1 | 2 | 0 |
 | [253](https://github.com/pentest30/mini-nt-os/pull/253) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
 | [254](https://github.com/pentest30/mini-nt-os/pull/254) | 8 | 6 | 0 | 1 | 0 | 1 | 0 |
+| [255](https://github.com/pentest30/mini-nt-os/pull/255) | 3 | 1 | 0 | 1 | 0 | 1 | 1 |
+| [257](https://github.com/pentest30/mini-nt-os/pull/257) | 1 | 1 | 0 | 0 | 0 | 0 | 1 |
 | [260](https://github.com/pentest30/mini-nt-os/pull/260) | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **175** | **94** | **28** | **12** | **10** | **31** | **11** |
+| [263](https://github.com/pentest30/mini-nt-os/pull/263) | 3 | 1 | 0 | 2 | 0 | 0 | 0 |
+| **Total** | **200** | **110** | **30** | **18** | **10** | **32** | **14** |
 
 Toutes les remarques jusqu'à la PR 157 sont évaluées, puis celles des PR 158 à 164, 173 à 178, 206, 211, 215, 216, 218,
-220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 245, 249, 251 à 254, 256, 260 à 262 et 264 ; sur les PR 173,
-175, 178, 212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien
-à corriger. Sur la PR 256 (`ccd0965` et `926bf6e`, le 2026-12-13 : des tests de FSCTL_PIPE_TRANSCEIVE et le scénario
+220, 221, 224, 227, 231, 232, 235, 238, 239, 240, 241, 242, 243, 245, 248 à 257 et 260 à 264 ; sur les PR 173, 175, 178,
+212, 215 et 220, Vortex n'avait rien à corriger et Codex aucune remarque, et sur la PR 234 Vortex n'avait rien à
+corriger. Sur la PR 256 (`ccd0965` et `926bf6e`, le 2026-12-13 : des tests de FSCTL_PIPE_TRANSCEIVE et le scénario
 `pipes` dans la CI), Vortex n'avait rien à corriger et Codex, qui a relu `ccd0965`, aucune remarque. Sur la PR 242
 (`9c97f05`, le 2026-12-12), Vortex n'avait rien à corriger, et Codex ne l'a pas relue (sa limite d'usage). De même sur
 la PR 261 (`e40bf36` et `efd64dd`, le 2026-12-13) ; Vortex n'a pas relu les fusions de sa base qui ont suivi, à partir
 de `1f91e28` (son quota du mois, épuisé jusqu'au 11 janvier). Sur la PR 264 (`e5a91be`, le 2026-12-13) aussi, Vortex
 n'avait rien à corriger et Codex ne l'a pas relue. Sur la PR 262 (`f013c9e`, le 2026-12-13 : les privilèges lus dans le
 jeton qu'emprunte le thread), Vortex n'avait rien à corriger et Codex aucune remarque ; Vortex n'a pas relu les commits
-suivants (sa limite d'usage, jusqu'au 11 janvier). Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la
-relecture du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur
-le chemin d'erreur (le port série et la console prennent des verrous qui masquent les interruptions) et les lectures
-hors du disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à
-dessein). Sur la PR 261, la relecture des auto-tests de l'horloge n'a pas trouvé de défaut manqué. Elle a regardé le
-registre de l'IRR en x2APIC (le MSR 0x826 pour le vecteur 0xD0, qu'un test hôte vérifie) et l'ordre de la boucle de
-`hal::timer::watch` : une interruption prise entre ses deux lectures n'est comptée qu'une fois. Elle a aussi regardé
-l'IRQL des fonctions nouvelles, et les bornes de `ke::sched::spinning_quantum_ends`, qu'un test hôte essaie sur toutes
-les suites d'au plus six interruptions qui finissent de 1 à 4 ticks. Les remarques de Vortex sur la PR 160 à `f623515`
-et `dd65dcd` ne sont pas encore dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions de `main` y
-avaient laissé trois tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en avaient laissé
-deux ; puis le 2026-12-13 : celles des PR 249 et 251 y en avaient laissé deux, la seconde coupant le texte de la
-première, et le même jour celles des PR 252 à 254 et 256 en avaient laissé trois. Le lint de la PR 253 ne lit que le
-tableau sous l'en-tête du bilan : les deux autres, sans en-tête, lui échappaient.
+suivants (sa limite d'usage, jusqu'au 11 janvier). Sur la PR 265 (`01698ae`, le 2026-12-13), Vortex n'avait rien à
+corriger, et Codex ne l'a pas relue ; ni l'un ni l'autre n'a relu ce qui suit `ff9220e` sur la PR 255, `1df4aa2` sur la
+PR 257 et `01698ae` sur la PR 265, ni la PR 266. Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture
+du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur le chemin
+d'erreur (le port série et la console prennent des verrous qui masquent les interruptions) et les lectures hors du
+disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein). Sur
+la PR 261, la relecture des auto-tests de l'horloge n'a pas trouvé de défaut manqué. Elle a regardé le registre de l'IRR
+en x2APIC (le MSR 0x826 pour le vecteur 0xD0, qu'un test hôte vérifie) et l'ordre de la boucle de `hal::timer::watch` :
+une interruption prise entre ses deux lectures n'est comptée qu'une fois. Elle a aussi regardé l'IRQL des fonctions
+nouvelles, et les bornes de `ke::sched::spinning_quantum_ends`, qu'un test hôte essaie sur toutes les suites d'au plus
+six interruptions qui finissent de 1 à 4 ticks. Les remarques de Vortex sur la PR 160 à `f623515` et `dd65dcd` ne sont
+pas encore dans sa section. Le bilan a été recomposé le 2026-12-06 : trois fusions de `main` y avaient laissé trois
+tables et trois totaux ; puis le 2026-12-11 : les fusions des PR 232 et 233 y en avaient laissé deux ; puis le
+2026-12-13 : celles des PR 249 et 251 y en avaient laissé deux, la seconde coupant le texte de la première, et le même
+jour celles des PR 252 à 254 et 256 en avaient laissé trois. Le lint de la PR 253 ne lit que le tableau sous l'en-tête
+du bilan : les deux autres, sans en-tête, lui échappaient.
 
 Ce qui ressort :
 
-- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (94 sur 175). Le bot est bon sur les
+- **Ce qui a servi.** Plus de la moitié des remarques sont fondées (110 sur 200). Le bot est bon sur les
   bornes : allocation demandée par l'appelant, épaisseur d'une plume, nom long, profondeur des menus. Il l'est aussi
   sur les documents qui contredisent le code.
-- **Les remarques sans suite.** Elles sont 31 sur 175. Le bot juge d'après la documentation de Win32 ou Wine, alors que
+- **Les remarques sans suite.** Elles sont 32 sur 200. Le bot juge d'après la documentation de Win32 ou Wine, alors que
   Mino suit ReactOS. Avant d'agir sur une remarque, il faut regarder ce que fait ReactOS épinglé.
 - **Les redites.** Le bot répète une remarque d'une passe à l'autre ou d'une PR à l'autre. C'est le cas de S3 trois
   fois dans la PR 132, de l'alignement d'ACCEL dans les PR 125 et 126, et du paragraphe de `m6-logon.md` dans les PR
@@ -562,6 +570,7 @@ correction va dans la PR suivante, avec le choix du jeu D3D9 de référence.
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | `docs/05-feuille-de-route.md:154` | Le critère accepte KVM, mais la mesure liée ne donne que TCG et WHPX, et la passation dit qu'`icd-build` n'a pas encore d'hôte Linux : `d3d9-fps` (`requires = icd`) n'y tourne pas. Dire que KVM n'est pas mesuré, ou le retirer du critère. | Fondé | `icd-build` refuse tout hôte autre que Windows (`xtask/src/icd.rs:308`) ; sans l'ICD, les scénarios `requires = icd` sont sautés. Aucun run sous KVM. KVM reste dans le critère : c'est la décision du mainteneur. | `8e9cca5` : le critère et `compat/m8-direct3d.md` disent que KVM n'est pas encore mesuré, et pourquoi. |
+
 ## PR 232 : les secteurs en mémoire et le cluster libre (`app-devcpp` sur un hôte chargé)
 
 Commits relus par Vortex : `4f01f0d` (la PR entière), puis `a429aee`, `a773cea`, `5a52e8a` et `ba9a995` (cinq
@@ -638,7 +647,6 @@ documentation.
 | `docs/compat/m8-direct3d.md:581` | La description de `quake-timedemo` attend encore « locked by driver », c00000fd et « [quake] BLOCKED », et dit qu'il échouera une fois le filtrage anisotrope là, quand le paragraphe de Mark V dit la boucle passée ; `scenario.txt` affirme encore les anciens marqueurs. | Fondé | Le scénario échoue avec cet ICD : c'est dit sous « Pas encore » de la passation, pas dans sa description. | Une phrase dans la description (le cas est là, le plancher suivant vient avec la PR 240) ; la description et `scenario.txt` réécrits dans la PR 240, une PR par sujet. |
 
 Défauts manqués : aucun trouvé à la relecture des corrections.
-
 
 ## PR 239 : l'horloge à une milliseconde (ADR-028)
 
@@ -722,6 +730,20 @@ Commits relus par Vortex : `5e8bc38` et `7aa4412` (rien à corriger), puis `e370
 
 Aucun défaut manqué vérifié.
 
+## PR 243 : l'ADR-029, le SMP avancé au M8
+
+Commit relu par Vortex : `2d7a30b`. Évalué le 2026-12-13. Trois remarques ; Codex ne l'a pas relue (sa limite
+d'usage). La PR a été fusionnée sans leurs suites, qui viennent par la PR 248.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/03-decisions.md:918` | « Un vecteur au niveau IPI (14) » : le vecteur 14 est l'exception #PF, une IPI sur lui serait prise pour une faute de page sur chaque CPU. | Partiellement fondé | La phrase prête à confusion, mais 14 y est le niveau, pas le vecteur : l'IRQL de Mino est le TPR de l'APIC (CR8), dont la classe 14 couvre les vecteurs 0xE0 à 0xEF ; la PR 250 prend 0xE1 (`hal::ipi`). L'effet décrit n'arrive pas. | `f67a957` : la classe 14 de l'APIC, ses vecteurs, et que ce n'est pas le vecteur 14. |
+| `docs/03-decisions.md:927` | L'attente des accusés d'un shootdown n'a ni délai ni issue : un CPU qui ne répond pas bloque Mm, ou une page encore dans son TLB est rendue. | Fondé | L'ADR ne disait rien de ce cas. La PR 250 attend deux secondes au plus, puis un STOP (`hal::tlb::shoot_down`, `ANSWER_TIMEOUT_MS`). | `f67a957` : l'ADR dit le délai, le STOP, et pourquoi. |
+| `docs/compat/m8-direct3d.md:647` | « Les suites possibles, aucune choisie », au-dessus d'un premier point marqué « Choisi le 2026-12-12 », et encore étiqueté M10. | Fondé | Le point 1 dit le choix du mainteneur ; l'en-tête et l'étiquette dataient d'avant. | `f67a957` : l'en-tête dit le choix, le point 1 le M8. |
+
+Aucun défaut manqué vérifié. L'ADR disait aussi qu'un NMI arrête les autres CPU avant l'écran STOP ; la PR 255 les
+arrête par une IPI, et reporte l'écart dans l'ADR : un choix d'implémentation venu après, pas un défaut de la PR 243.
+
 ## PR 245 : les fautes de pages à zéro du thread de wined3d
 
 Commit relu par Vortex : `047968d` (la PR entière, avant la fusion de `main` dans sa branche). Évalué le 2026-12-12,
@@ -739,6 +761,27 @@ Défauts manqués, trouvés à la relecture :
   (`docs/compat/m8-direct3d.md:668`). Corrigé dans `9f0419c`.
 - Les pistes de Mm bornaient leur gain par les 7,5 % (`docs/compat/m8-direct3d.md:716`), vidage de la TLB compris,
   quand la section dit que le coût de ce vidage n'est pas dans ces 7,5 %. Corrigé dans `9f0419c`.
+
+## PR 248 : les AP démarrent
+
+Commit relu : `2cc7bc3`, par Vortex et Codex. Évalué le 2026-12-13. Deux remarques de Vortex, une de Codex.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/hal/src/smp.rs:328` | Dans `ap_entry`, la lecture Acquire de `main` vient après les lectures Relaxed des autres paramètres : le Release du BSP ne les ordonne pas, et le modèle mémoire de Rust ne garantit pas que l'AP les voie. | Partiellement fondé | Vrai du modèle : seules les lectures qui suivent l'Acquire sont ordonnées. Mais l'effet n'arrive pas : le BSP écrit les paramètres, puis `main`, puis envoie INIT et les SIPI par l'APIC (`start_processor`), et l'AP ne lit rien avant le SIPI ; x86 garde l'ordre des écritures. | `f67a957` : `main` lu d'abord. |
+| `kernel/ntoskrnl/src/smp.rs:55` | Si la première pile s'alloue et pas la seconde, la première est perdue : `KernelStack` est `Copy`, sans `Drop`, ses pages et sa place restent prises. | Fondé | `mm::kstack::allocate` rend un `KernelStack` que seul `free` rend. Le chemin n'est pris qu'à court de mémoire au démarrage. | `f67a957` : la première pile rendue (`mm::kstack::free`) avant de s'arrêter. |
+
+Manqué, trouvé par Codex sur le même commit :
+
+| Où | Défaut | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ntoskrnl/src/smp.rs:54` | Plus de 32 processeurs, et le BSP après les 32 premières entrées actives de la MADT : la liste le laisse dehors, la boucle démarre ses 32 AP, et le dernier prend le numéro 32, hors du tableau des KPCR. | Fondé | `hal::acpi::local_apics` garde les `MAX_PROCESSORS` premières entrées actives et compte les autres (`ignored`) ; la boucle ne regardait pas `active_count`, et `pcr::init_processor(32)` indexe hors du tableau. | `f67a957` : les processeurs à démarrer viennent de `hal::acpi::LocalApics::others`, 31 au plus quelle que soit la place du BSP ; un test hôte, qui échoue sans la borne. |
+
+Puis `f818b6f`, relu par Vortex le 2026-12-13 : une remarque, évaluée le même jour.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/hal/src/acpi.rs:165` | Une entrée x2APIC d'identifiant au-dessus de 255 est gardée sans condition ; en mode xAPIC, `send_ipi` écrit `apic_id << 24` dans la destination de 8 bits de l'ICR : 0x100 devient 0, et INIT et SIPI vont à l'APIC 0, le BSP. | Fondé | `hal::timer::send_ipi` écrit `apic_id << 24` dans ICR_HIGH hors du mode x2APIC, et `local_apics` garde tout identifiant d'une entrée x2APIC active. Un firmware qui annonce de tels identifiants démarre d'ordinaire en mode x2APIC, mais rien ne l'imposait ici. | `hal::acpi::LocalApics::others` laisse, hors du mode x2APIC (`hal::timer::x2apic`), les identifiants au-dessus de `MAX_XAPIC_ID`, et `ntoskrnl::smp::start` dit combien ; un test hôte, qui échoue sans le filtre. |
 
 ## PR 249 : les suites des revues des PR 240 et 245
 
@@ -770,6 +813,42 @@ Passe suivante : `c033a2f` (cette évaluation). Évaluée le 2026-12-13. Une rem
 | Où | Remarque | Verdict | Pourquoi | Suite |
 |---|---|---|---|---|
 | idem (`docs/passation.md:18`, hors des lignes changées, sur `c033a2f`) | La même, reprise : « jamais un PASS à tort ». | Faux | À `c033a2f`, la phrase n'est plus dans la passation : `9736190` l'a remplacée. Les « PASS à tort » qui restent, dans cette section, parlent d'échecs suivis et d'une fenêtre toute illisible. | Rien. |
+
+## PR 250 : IPI et TLB shootdown
+
+Commit relu par Vortex : `c79207e`. Évalué le 2026-12-13. Quatre remarques ; Codex n'en a fait aucune.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `CLAUDE.md:772` | « Une entrée qui devient présente n'invalide plus rien » (la passation aussi) : `try_map_page` invalide encore quand une entrée au-dessus des feuilles gagne des droits ou qu'une grande page est découpée. | Fondé | `MmPageTables::try_map_page` appelle `invalidate_all` dans ces deux cas. `compat/m8-smp.md` le disait ; CLAUDE.md et la passation l'abrégeaient à tort. | `7b0e70b` : « une feuille qui devient présente sous des entrées inchangées », et ce qui invalide encore. |
+| `kernel/hal/src/tlb.rs:113` | `shoot_down` compte les processeurs et calcule ses cibles avant de prendre le verrou : un AP que `exclusive` démarre entre-temps est oublié et garde une traduction périmée. | Inatteignable | Vrai de la fonction prise seule. Mais les AP démarrent à la fin de la phase 1, par le BSP, dans `exclusive` à DISPATCH_LEVEL : aucun autre code ne change alors de projection (les AP déjà démarrés sont inactifs dans cette PR, et n'ont encore rien à exécuter dans la PR 255). | `7b0e70b` : compté sous le verrou quand même, pour ne pas dépendre de ce moment. |
+| `kernel/mm/src/paging.rs:384` | `unmap_page` peut faire un shootdown sous le verrou du pool, interruptions masquées ; un AP qui attend ce verrou sans servir les IPI laisse le BSP aller au STOP. | Inatteignable | Dans cette PR, les AP n'exécutent que leur boucle inactive et les routines de vérification, qui n'allouent rien (le journal du port série formate sans allocation, `hal::serial`) : aucun AP ne prend le verrou du pool. Le défaut devient atteignable avec des threads sur les AP ; la PR 255 fait servir les IPI à cette attente. | `7b0e70b` : la même attente que dans la PR 255 (`hal::ipi::poll`), pour que la PR tienne seule. |
+| `kernel/ntoskrnl/src/smp.rs:300` | `check_kernel_half` rend la pile même si l'AP n'a pas répondu : un AP en retard lirait une page du noyau déprojetée. | Fondé | `run_on` rend `None` à l'expiration, l'AP pouvant encore exécuter la routine ; la pile était rendue quoi qu'il en soit, et les pages du test aussi par `check_shootdown`, qui ne regardait que la moitié basse. | `7b0e70b` : la pile et les pages gardées si une moitié n'a pas répondu, comme pour la moitié basse. |
+
+Aucune de ces suites n'a de test qui l'aurait vue : deux chemins qu'aucun appelant n'atteint dans cette PR, et un
+délai expiré dans le code de vérification lui-même. Aucun défaut manqué vérifié.
+
+Puis `f1169e4`, relu par Vortex le 2026-12-13 : deux remarques, évaluées le même jour.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ntoskrnl/src/smp.rs:178` | À l'expiration, `run_on` remet la routine à 0, ce qui n'arrête pas une routine que l'AP a déjà prise : finie plus tard, elle met `done` et son résultat, et la demande suivante à ce processeur, qui efface `done` avant de publier la sienne, peut rendre ce résultat tardif. | Fondé | `do_work` prend la routine par un `swap`, puis écrit le résultat et `done` ; `run_on` efface `done` avant de publier. Après l'expiration de la moitié basse, la moitié haute pouvait lire la réponse de la première : une seconde ligne fausse, après un échec déjà dit. L'exemple de Vortex (la moitié haute qui expire sur sa première lecture) rend `None` de toute façon. | `48477c9`, le champ `abandoned` : une routine prise et pas finie à temps garde la place jusqu'à sa réponse, une qui n'a pas été prise est retirée (`compare_exchange`). `check_abandoned_work` (une routine de 200 ms abandonnée après 20, puis une autre demande) le vérifie à chaque démarrage à plusieurs processeurs ; `tlb-shootdown` l'attend, et échoue sans le champ (la demande suivante rend la réponse tardive) : vérifié par mutation en CI le 2026-12-13, sur AMD et Intel. |
+| `kernel/ntoskrnl/src/smp.rs:300` | `mm::kstack::allocate()?` rend `None` sans délai expiré : `check_shootdown` dit « TLB shootdown failed, kernel half: read None » et ne rend pas les deux pages du test. | Fondé | `check_shootdown` ne rend les pages que si les deux moitiés ont répondu, et ne distinguait pas une allocation ratée d'un AP muet. `AddressSpace::new()?` dans la moitié basse avait le même défaut, et la première page restait prise quand la seconde manquait. | `48477c9` : les deux pages, l'espace et la pile alloués d'abord, rendus si l'un manque (« not checked »). Pas de test : il faudrait manquer de mémoire au bout de la phase 1. |
+
+Puis `791d90f` et `d92e9df`, deux fusions faites sur GitHub, relues par Vortex le 2026-12-13 : six remarques, évaluées
+le même jour. La PR 250 a ensuite été fusionnée dans `claude/m8-smp-boot`, après la PR 248 : la PR 265 porte son contenu
+dans `main`.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `docs/revues/mergestorm-vortex.md:735` | Le titre de la PR 250 est au-dessus du paragraphe « Puis `f818b6f` » de la PR 248, la table n'a pas de ligne pour la PR 250, et son total ne suit pas le texte. | Fondé | La fusion de `791d90f` a mis la section de la PR 250 entre le tableau de la PR 248 et sa seconde passe, et gardé le bilan de `claude/m8-smp-boot`. | `af2a09e` : le journal recomposé, chaque section à sa place, une table et son total recompté. |
+| `kernel/hal/src/timer.rs:517` | Sans TSC calibré, `deadline_ms` rend `None`, et `hal::tlb::invalidate` attend sans fin un processeur qui ne répond pas au lieu du STOP au bout de 2 s. | Inatteignable | `deadline_ms` ne rend `None` que si `TSC_FREQUENCY` vaut 0, ou sur l'hôte. `hal::timer::init`, dans `hal::init` au début de `kernel_main`, y écrit toujours la durée en ticks du TSC de la mesure de 10 ms, non nulle (ou la fréquence de CPUID 0x15). Les AP ne démarrent qu'à la fin de la phase 1, et sans eux `invalidate` n'attend personne ; l'hôte n'a pas d'autre processeur. | Aucune. |
+| `kernel/ntoskrnl/src/smp.rs:227` | Si la seconde page manque, la première n'est pas rendue. | Fondé | `let (Some(first), Some(second)) = … else { return }` gardait la page prise. | Déjà corrigé par `48477c9`, pas encore poussé quand Vortex a relu : `check_shootdown` rend tout ce qu'il a pris. |
+| `docs/revues/mergestorm-vortex.md:61` | La phrase de la liste des PR évaluées est en double, et la première copie s'arrête au milieu. | Fondé | La fusion de `d92e9df` a gardé les deux copies du paragraphe du bilan, celle de la PR 250 et celle de `main`. | `af2a09e` : un paragraphe. |
+| `docs/revues/mergestorm-vortex.md:75` | Deux puces « Ce qui a servi » aux comptes contraires (88 sur 155, 83 sur 147), et le total de la table dit 147. | Fondé | La même fusion. | `af2a09e` : une puce, ses comptes ceux de la table. |
+| `docs/revues/mergestorm-vortex.md:78` | La puce « Les remarques sans suite » s'arrête au milieu d'une phrase, suivie de son ancienne copie. | Fondé | La même fusion. | `af2a09e` : la puce entière, une fois. |
+
+Aucun défaut manqué vérifié dans ces fusions, en dehors de ceux-là.
 
 ## PR 251 : la course de NtReplyPort (`Waiting::Done`)
 
@@ -832,6 +911,51 @@ et la remarque de `minoinit.c` y est celle de la 252.
 
 Aucun défaut manqué vérifié.
 
+## PR 255 : Ke sur tous les processeurs
+
+Commit relu : `9495a42`, par Vortex et Codex. Évalué le 2026-12-13. Deux remarques de Vortex, une de Codex.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ke/src/dpc.rs:229` | `next_dpc` sort le DPC puis met son numéro de file à 0 sous le verrou de sa file, alors qu'une insertion sur un autre processeur le prend par un CAS sous le verrou de la sienne : entre les deux, l'insertion échoue et ses arguments sont perdus, la routine s'exécutant avec les anciens ; mettre 0 avant de le sortir. | Sans suite | Le fait est vrai : pendant cette fenêtre, l'insertion rend `false` (« déjà en file »). Mais la routine s'exécute après elle, avec les premiers arguments, ce que KeInsertQueueDpc promet d'un DPC déjà en file. KiRetireDpcList de ReactOS fait de même : il retire l'entrée, puis efface `DpcData`, sous le verrou de la file. La correction proposée serait le défaut que Codex signale plus bas : une insertion prendrait le DPC et récrirait ses liens pendant que `pop` les défait. | Rien. |
+| `kernel/ke/src/sched.rs:622` | `target` désigne le processeur occupé dont le thread courant est le moins prioritaire, mais `current` ne change qu'à sa commutation : des threads rendus prêts sous un même verrou (`scan_starved`, un événement qui réveille plusieurs attentes) désignent tous ce processeur, et les autres gardent des threads moins prioritaires. | Fondé | Deux threads de priorité 15 rendus prêts l'un après l'autre, des processeurs à 5 et 6 : les deux désignaient celui à 5, et celui à 6 gardait son thread jusqu'à sa prochaine commutation. Un processeur inactif désigné quittait `idle_set`, puis passait pour un processeur occupé de priorité 0 : le thread suivant le désignait encore. | `39a459e` : `Scheduler::preempting`, la priorité du plus urgent des threads qui ont désigné un processeur depuis qu'il a examiné sa commutation, que `target` compte ; test hôte `threads_readied_together_designate_different_processors`, qui échoue sans elle. |
+
+Manqué, trouvé par Codex sur le même commit :
+
+| Où | Défaut | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ke/src/dpc.rs:224` | `ke_remove_queue_dpc` met le numéro de file du DPC à 0 avant de le retirer : une insertion sur un autre processeur peut le prendre entre-temps, sous le verrou de sa propre file, et récrire ses liens pendant que `DpcQueue::remove` les défait, ce qui abîme l'une des deux files. | Inatteignable | Vrai de la fonction : le retrait et l'insertion prennent deux verrous différents, que seul le numéro de file accorde, et il disait le DPC libre avant que ses liens soient défaits. KeRemoveQueueDpc de ReactOS retire l'entrée, puis efface `DpcData`. Mais seul un autotest du démarrage (`ntoskrnl`, sur le processeur de démarrage) appelle `ke_remove_queue_dpc` aujourd'hui. | `39a459e` : le DPC retiré, puis son numéro de file à 0. Pas de test : la fenêtre tient entre deux instructions sous un verrou, qu'aucun test hôte n'atteint. |
+
+Puis `ff9220e`, relu par Vortex le 2026-12-13 : une remarque, évaluée le même jour.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ke/src/sched.rs:2091` | `terminate_user_threads` saute les threads en cours d'exécution : un thread utilisateur qui s'exécute sur un AP survit, alors que `kernel_main` compte sur cet appel pour que le shell du noyau lise seul le clavier et le port série. | Inatteignable | Vrai de la fonction : un thread de Ps peut s'exécuter sur un AP. Mais dans ce chemin, l'ancien lanceur (pris seulement si win32k n'a pas l'écran), ceux qui lisent la console sont les threads de l'ancien chargeur, que `create_user_thread` garde sur le processeur de démarrage (`owner` nul), là où s'exécute aussi cette fonction : aucun n'y est en cours d'exécution. Un thread de Ps ne lit ni le clavier ni le port série ; ses entrées passent par win32k. | Rien. |
+
+Cette passe redonne aussi la remarque de `next_dpc` comme encore ouverte, hors des lignes changées, et dit corrigée par
+`ff9220e` celle de `target`. La suivante (`4ac89b5`) n'a pas eu lieu : le quota mensuel de Vortex était épuisé.
+
+## PR 257 : les processeurs et les affinités annoncés aux programmes
+
+Commit relu : `1df4aa2`, par Vortex et Codex. Évalué le 2026-12-13. Une remarque de Vortex, une de Codex.
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ps/src/ethread.rs:588` | `EThread::set_affinity` vérifie l'affinité contre celle du processus, puis la donne sans verrou : un `EProcess::set_affinity` qui rétrécit le processus entre les deux et donne son masque au thread est écrasé, et le thread s'exécute hors des processeurs du processus. De même à la création d'un thread (`ethread.rs:1043`). | Fondé | La vérification lit `process.affinity()`, puis `apply_affinity` écrit sans rien tenir ; la création donnait aussi `process.affinity()` sans verrou. | `616ae2b` : un verrou par processus (`EProcess::lock_affinity`, un `KGuardedMutex` : le thread courant peut changer de processeur sous lui), sous lequel le thread vérifie et prend son affinité, et un thread créé celle du processus. `ncpu1.c` (scénario `smp-count`) : 300 tours de trois changements à la fois, puis l'affinité de chaque thread vérifiée. |
+
+Manqué, trouvé par Codex sur le même commit :
+
+| Où | Défaut | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `kernel/ps/src/eprocess.rs:593` | Deux SetProcessAffinityMask à la fois : l'écriture atomique du masque ne sérialise pas sa propagation aux threads ; A écrit 1, B écrit 2 et le donne à tous, A donne ensuite 1 : le processus dit 2, ses threads s'exécutent sur le processeur 0. | Fondé | `EProcess::set_affinity` écrivait le masque, puis le donnait à une copie de la liste des threads, sans verrou ; l'appelant se déplace lui-même pendant sa propagation, ce qui laisse l'autre la finir avant lui. KeSetAffinityProcess de ReactOS écrit et propage sous le verrou du processus. | `616ae2b` : le même verrou tient l'écriture et la propagation ; le même test. |
+
+La mutation qui retire le verrou (une branche jetable, en CI le 2026-12-13) fait échouer `smp-count` dès le deuxième
+tour sur AMD, du deuxième au quatrième sur Intel. Puis `722f8b0`, que ni Vortex ni Codex n'ont relu (leurs quotas
+épuisés) : le test échouait lui-même en CI. Au dernier tour, les threads qui changent les affinités finissaient avant la
+vérification, et un thread fini n'est plus du processus et garde son masque (KeSetAffinityProcess de ReactOS ne parcourt
+que les threads encore dans le processus) ; ils attendent maintenant la vérification du dernier tour. Et sur un hôte de
+CI chargé, la sonde de `smss` terminait le programme à ses 10 s, vers le 110e tour : 50 tours au lieu de 300.
+
 ## PR 260 : DirectSound, un tampon secondaire rempli à chaque notification
 
 Commit relu par Vortex : `78c62ec` (la PR entière, 13 fichiers), rien à corriger. Codex ne l'a pas relue (limite
@@ -850,3 +974,17 @@ Défaut manqué, trouvé à la relecture du diff :
   `sound-gap`, un silence de plus de 30 ms (`GAP_WINDOWS`) aurait déjà coupé le ton en deux : `sound-gap` laisse
   passer un retard de 30 à 50 ms à cet endroit, l'écart que la tolérance de durée laisse déjà partout ailleurs.
   Corrigé dans `f073e537` : les deux textes disent ce qu'une moitié en retard rejoue et l'exception.
+
+## PR 263 : les serveurs COM d'un autre processus (RpcSs, OLE Automation)
+
+Commit relu par Vortex : `c3d6719` (la PR entière). Évalué le 2026-12-13. Trois remarques ; Codex n'a pas relu la PR
+(limite d'usage de son compte). Vortex n'a pas relu les commits suivants, dont le correctif `0e318e1` (sa limite
+d'usage, jusqu'au 11 janvier).
+
+| Où | Remarque | Verdict | Pourquoi | Suite |
+|---|---|---|---|---|
+| `tests/native/comsrv1.c:231` | Le chemin que QueryPathOfRegTypeLib alloue (un BSTR) n'est jamais rendu par SysFreeString. | Fondé | L'appelant rend le BSTR ; chaque appel en perd un. La fuite est petite, le processus finit juste après. | `0e318e1` : SysFreeString après la copie du nom, `SysFreeString@4` dans `tests/native/oleaut32.def`. |
+| `tests/native/minoinit.c:822` | `n == 0` vaut aussi pour un script vide : `minoinit` journalise un E_OUTOFMEMORY qui n'en est pas un et arrête l'énumération avant les scripts suivants. | Inatteignable | C'est vrai de la fonction : `__wine_register_resources` de libwine, qu'elle suit, passe un script vide comme une chaîne vide et continue. Mais les quatre bibliothèques enregistrées (`riched20.dll`, `stdole2.tlb`, `stdole32.tlb`, `mshtml.tlb` de ReactOS épinglé) ont chacune une ressource WINE_REGISTRY, non vide (2 322, 1 326, 348 et 64 997 octets, `llvm-readobj --coff-resources`). | Corrigé quand même, à peu de frais (`0e318e1`) : un script vide passe comme une chaîne vide, un script illisible rend E_FAIL. |
+| `tests/native/minoinit.c:862` | Le retour d'EnumResourceNamesW est ignoré : une bibliothèque sans script WINE_REGISTRY est journalisée à 0. | Inatteignable | libwine l'ignore aussi (son DllRegisterServer rend alors S_OK). Ici le journal est le seul diagnostic, mais les quatre bibliothèques ont leur script (ligne précédente). | Corrigé quand même (`0e318e1`) : sans script qui ait échoué, l'échec de l'énumération donne l'HRESULT de son erreur (ERROR_RESOURCE_TYPE_NOT_FOUND pour une bibliothèque sans script). |
+
+Aucun défaut manqué vérifié.
