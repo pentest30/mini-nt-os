@@ -161,6 +161,9 @@ pub struct Scenario {
     /// The tones the guest must play, in order (`sound = HZ MS`), checked in
     /// `sound.wav` once QEMU has ended (`crate::wav`).
     pub sound: Vec<crate::wav::Tone>,
+    /// The longest silence, in ms, that may split one of the `sound` tones
+    /// (`sound-gap`): an underrun a loaded host causes (`crate::wav::join`).
+    pub sound_gap_ms: Option<u32>,
     /// Pixels the screen must show once the markers are found.
     pub screen: Vec<crate::screen::Pixel>,
     /// How long the screen may take to show them once the markers are found
@@ -348,6 +351,7 @@ impl Scenario {
             smp: None,
             audio: false,
             sound: Vec::new(),
+            sound_gap_ms: None,
             screen: Vec::new(),
             screen_wait: Duration::ZERO,
             screen_size: None,
@@ -468,6 +472,14 @@ impl Scenario {
                     _ => return Err(format!("{}: unknown audio `{value}`", at())),
                 },
                 "sound" => sc.sound.push(crate::wav::Tone::parse(value).map_err(|e| format!("{}: {e}", at()))?),
+                "sound-gap" => {
+                    let gap = value
+                        .parse()
+                        .ok()
+                        .filter(|&gap| gap >= 1)
+                        .ok_or_else(|| format!("{}: sound-gap `{value}` is not a number of ms from 1", at()))?;
+                    sc.sound_gap_ms = Some(gap);
+                }
                 "smp" => {
                     let processors = crate::qemu::parse_smp(value).map_err(|e| format!("{}: {e}", at()))?;
                     sc.smp = Some(processors);
@@ -517,6 +529,9 @@ impl Scenario {
         }
         if !sc.sound.is_empty() && !sc.audio {
             return Err(format!("{name}/{SCENARIO_FILE}: `sound` without `audio = hda`"));
+        }
+        if sc.sound_gap_ms.is_some() && sc.sound.is_empty() {
+            return Err(format!("{name}/{SCENARIO_FILE}: `sound-gap` without `sound` tones"));
         }
         if sc.screen_size.is_some() && sc.screen.is_empty() {
             return Err(format!("{name}/{SCENARIO_FILE}: `screen-size` without `screen` pixels"));
@@ -813,6 +828,16 @@ requires = userland
         assert!(Scenario::parse("x", "expect = a\nkeys = => a").is_err(), "no marker");
         assert!(Scenario::parse("x", "expect = a\nkeys = b => \"dir").is_err(), "an unended text");
         assert!(Scenario::parse("x", "expect = a\nkeys = b => \"é\"").is_err(), "a character without a key");
+    }
+
+    #[test]
+    fn a_sound_gap_needs_tones() {
+        let sound = "expect = a\naudio = hda\nsound = 440 1000\n";
+        assert_eq!(Scenario::parse("x", sound).unwrap().sound_gap_ms, None);
+        assert_eq!(Scenario::parse("x", &format!("{sound}sound-gap = 400")).unwrap().sound_gap_ms, Some(400));
+        assert!(Scenario::parse("x", &format!("{sound}sound-gap = 0")).is_err());
+        assert!(Scenario::parse("x", &format!("{sound}sound-gap = long")).is_err());
+        assert!(Scenario::parse("x", "expect = a\naudio = hda\nsound-gap = 400").is_err(), "no tone");
     }
 
     #[test]

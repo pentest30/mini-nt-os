@@ -37,6 +37,7 @@ use abi::process::{
 };
 use hal::sync::{KSpinLock, Once};
 use ke::dispatcher::{DispatcherHeader, ObjectType as KObjectType};
+use ke::{KGuardedMutex, KGuardedMutexGuard};
 use mm::address_space::AddressSpace;
 use mm::section::Section;
 use mm::vad::PageProtect;
@@ -215,6 +216,17 @@ pub struct EProcess {
     timer_resolution_set: AtomicBool,
     /// La priorité de base de ses threads (ProcessBasePriority).
     base_priority: AtomicU8,
+    /// Affinity de KPROCESS : les processeurs de ses threads
+    /// (ProcessAffinityMask), ceux de son créateur au départ ; tous pour
+    /// System, ceux qui démarrent après lui compris. Lue parmi ceux qui ont
+    /// démarré ([`Self::affinity`]).
+    affinity: AtomicU32,
+    /// Sérialise les changements d'affinité du processus et de ses threads,
+    /// et celle que prend un thread créé ([`Self::lock_affinity`]).
+    affinity_lock: KGuardedMutex<()>,
+    /// ThreadSeed : le processeur préféré du prochain de ses threads, au
+    /// tour de chacun.
+    thread_seed: AtomicU32,
     /// DefaultHardErrorProcessing : les `SEM_*` du processus, ceux de son
     /// créateur au départ.
     hard_error_mode: AtomicU32,
@@ -239,14 +251,15 @@ impl EProcess {
         peb: u32,
         image_base: u32,
     ) -> Result<Arc<Object<Self>>, NtStatus> {
-        let (parent_pid, session_id, token, hard_error_mode) = match parent {
+        let (parent_pid, session_id, token, hard_error_mode, affinity) = match parent {
             Some(parent) => (
                 parent.pid(),
                 parent.session_id(),
                 parent.primary_token().duplicate_primary(),
                 parent.hard_error_mode(),
+                parent.affinity.load(Ordering::Acquire),
             ),
-            None => (0, 0, Token::system(), SEM_FAILCRITICALERRORS),
+            None => (0, 0, Token::system(), SEM_FAILCRITICALERRORS, ke::sched::ALL_PROCESSORS),
         };
         let pid = CID_TABLE.lock().insert(CidEntry::Process(Weak::new())).ok_or(STATUS_INSUFFICIENT_RESOURCES)?;
         let directory_table_base = space
@@ -275,6 +288,9 @@ impl EProcess {
                 critical: AtomicBool::new(false),
                 timer_resolution_set: AtomicBool::new(false),
                 base_priority: AtomicU8::new(ke::sched::NORMAL_PRIORITY),
+                affinity: AtomicU32::new(affinity),
+                affinity_lock: KGuardedMutex::new(()),
+                thread_seed: AtomicU32::new(0),
                 hard_error_mode: AtomicU32::new(hard_error_mode),
                 win32_process: KSpinLock::new(None),
                 exception_port: KSpinLock::new(None),
@@ -555,6 +571,58 @@ impl EProcess {
         }
     }
 
+    /// Affinity : les processeurs de ses threads, parmi ceux qui ont démarré.
+    ///
+    /// # IRQL
+    /// Tout niveau.
+    pub fn affinity(&self) -> u32 {
+        self.affinity.load(Ordering::Acquire) & hal::pcr::active_mask()
+    }
+
+    /// NtSetInformationProcess(`ProcessAffinityMask`, KeSetAffinityProcess) :
+    /// ses threads, ceux qui vivent et ceux qui viendront, vont sur les
+    /// processeurs de `affinity`, non nulle et parmi ceux qui ont démarré
+    /// (`STATUS_INVALID_PARAMETER` sinon) ; chacun perd l'affinité qu'il
+    /// s'était donnée.
+    ///
+    /// # IRQL
+    /// < DISPATCH_LEVEL.
+    pub fn set_affinity(&self, affinity: u32) -> Result<(), NtStatus> {
+        if affinity == 0 || affinity & !hal::pcr::active_mask() != 0 {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        // One change at a time, given to every thread before the next: two
+        // calls whose stores and propagations crossed left threads outside
+        // the mask the process kept (Codex on PR 257).
+        let _serialized = self.lock_affinity();
+        self.affinity.store(affinity, Ordering::Release);
+        let threads = self.threads.lock().list.clone();
+        for thread in threads {
+            thread.apply_affinity(affinity);
+        }
+        Ok(())
+    }
+
+    /// Le verrou des changements d'affinité : ceux du processus
+    /// ([`Self::set_affinity`]), ceux d'un de ses threads
+    /// (`EThread::set_affinity`, vérifiée contre celle du processus puis
+    /// donnée sous lui), et celle que prend un thread créé.
+    ///
+    /// # IRQL
+    /// <= APC_LEVEL. Peut attendre.
+    pub(crate) fn lock_affinity(&self) -> KGuardedMutexGuard<'_, ()> {
+        self.affinity_lock.lock()
+    }
+
+    /// Le processeur préféré de son prochain thread : chacun à son tour
+    /// (ThreadSeed).
+    ///
+    /// # IRQL
+    /// Tout niveau.
+    pub(crate) fn next_ideal_processor(&self) -> u32 {
+        self.thread_seed.fetch_add(1, Ordering::Relaxed) % hal::pcr::active_count().max(1)
+    }
+
     /// DefaultHardErrorProcessing : ses `SEM_*`.
     ///
     /// # IRQL
@@ -773,6 +841,9 @@ fn build_address_space(
     peb.image_subsystem_major_version = u32::from(info.subsystem_version.0);
     peb.image_subsystem_minor_version = u32::from(info.subsystem_version.1);
     peb.session_id = session_id;
+    // The processors that started: ntdll spins in a critical section only on
+    // more than one.
+    peb.number_of_processors = hal::pcr::active_count().max(1);
     space.write_bytes(page, peb.as_bytes())?;
     Ok(image_base)
 }

@@ -17,6 +17,169 @@
   - **Pas encore** : un répertoire, un fichier qu'un autre objet fichier désigne, un fichier tenu par une section
     d'image (STATUS_NOT_IMPLEMENTED : `kernel32` copie comme avant).
 
+- **Une suite de pages en un seul shootdown** (`claude/m8-smp-tlb-batch`, M8, Mm, HAL ; ADR-029 proposée ; au-dessus
+  de la PR des processeurs annoncés ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-4--ipi-et-tlb-shootdown)).
+  - **Avant.** Chaque page retirée des tables demandait son shootdown. Sous WHPX, une IPI à un AP arrêté coûte
+    250 µs environ : le StretchDIBits de 800×600 de `d3d9-fps` prenait 120 ms à quatre processeurs, contre 7 à un
+    seul, le pool rendant une à une les pages de la copie de l'image.
+  - **Ce qui change.**
+    - `mm::TlbBatch`, comme la liste de vidage de NT : l'étendue touchée dans un répertoire et 64 pages physiques
+      au plus, rendues à la base PFN après l'invalidation (`MmPageTables::unmap_page_batched`). Le pool, les piles
+      noyau, les vues du système, le décommit, la libération et la protection d'une plage, le retrait d'une vue
+      passent par lui.
+    - `hal::tlb::Scope::Range` : une cible invalide la suite page par page jusqu'à 32 pages (`RANGE_PAGES`), tout
+      son TLB au-delà ; `hal::tlb::shootdowns` les compte.
+    - `ntoskrnl::smp::check_batched_shootdown` : 4 Mio du pool rendus, au plus un shootdown par lot ; la moitié
+      haute de `check_shootdown` change la seconde page d'une suite. Scénario `tlb-shootdown`.
+  - **Vérifié** (2026-12-12, TCG).
+    - `tlb-shootdown` : 16 shootdowns pour 1 009 pages rendues.
+    - Mutations : un lot d'une page (1 009 shootdowns, `tlb-shootdown` échoue) ; une cible qui n'invalide que la
+      première page de la suite (l'AP lit l'ancienne seconde page).
+    - Le 2026-12-13, après la fusion de la pile : `cargo fmt`, clippy du noyau, tests hôte de `hal` et `mm` ;
+      `tlb-shootdown` tourne dans la CI.
+  - **Pas encore** : les mesures de `quake-timedemo` et `d3d9-fps` à quatre processeurs avec WHPX.
+- **Les programmes voient les processeurs** (`claude/m8-smp-processors`, M8, Ps, Ke, Cm ; ADR-029 proposée ;
+  au-dessus de la PR de Ke sur tous les processeurs ;
+  [`compat/m8-smp.md`](compat/m8-smp.md#étape-6--le-nombre-annoncé)).
+  - **Avant.** Ke ordonnançait sur tous les processeurs, mais SystemBasicInformation et le PEB disaient 1 : le
+    `kernel32` de ReactOS rendait un processeur à GetSystemInfo et le masque 1, et llvmpipe ne prenait pas de
+    threads.
+  - **Ce qui change.**
+    - SystemBasicInformation et le PEB (`NumberOfProcessors`) disent les processeurs démarrés
+      (`hal::pcr::active_mask`) ; la ruche HARDWARE reçoit `CentralProcessor\N` et `FloatingPointProcessor\N`
+      des AP (`ntoskrnl::hardware::add_processors`, `processor_values`).
+    - Ps : l'affinité d'un processus (`EProcess::affinity`, `set_affinity`, héritée de son créateur) et d'un
+      thread (`EThread::affinity`, `set_affinity`, `apply_affinity`), le processeur préféré
+      (`set_ideal_processor`, `next_ideal_processor`) ; ProcessBasicInformation et ThreadBasicInformation les
+      rendent ; NtSetInformationProcess(`ProcessAffinityMask`), NtSetInformationThread(`ThreadAffinityMask`,
+      `ThreadIdealProcessor`) ; `abi::process` (classes 21, 4, 13, MAXIMUM_PROCESSORS).
+    - Ke : `set_thread_affinity` (un autre thread changé sous le verrou, le thread courant par
+      `set_current_affinity`), `pin_current_thread` (`Thread::pinned` : un thread GUI reste sur le processeur de
+      démarrage, son affinité gardée par Ps).
+    - Scénario `smp-count` (`tests/native/ncpu1.c`) ; l'autotest de SystemBasicInformation suit les processeurs
+      démarrés.
+  - **Vérifié** (2026-12-12, TCG, sur secteur).
+    - `smp-count` passe sur AMD et Intel (APIC IDs 0 1 2 3).
+    - Mutations : SystemBasicInformation qui dit 1, `smp-count` échoue (GetSystemInfo, GetProcessAffinityMask) ;
+      Ke qui ne suit pas l'affinité du thread courant, `smp-count` échoue (le même APIC ID sur chaque
+      processeur) ; un thread épinglé qui suivrait son affinité, le test hôte
+      `a_pinned_thread_keeps_the_boot_processor_whatever_its_affinity` échoue.
+    - `cargo xtask lint` ; `cargo test --release --workspace` (1 418 tests), puis les 126 de Ke avec le test du thread épinglé.
+  - **Pas encore** : les mesures de `quake-timedemo` et `d3d9-fps` à quatre processeurs avec WHPX.
+- **Ke ordonnance sur tous les processeurs** (`claude/m8-smp-ke`, M8, Ke, HAL, Mm ; ADR-029 proposée ; au-dessus de
+  la PR 250, IPI et TLB shootdown ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-5--ke-sur-n-processeurs)).
+  - **Avant.** Les AP démarrés restaient inactifs : seul le processeur de démarrage exécutait des threads.
+  - **Ce qui change.**
+    - `ke::sched` : files prêtes communes sous le verrou dispatcher, un thread courant et un thread idle par
+      processeur (`Scheduler::current`, `idle`, `idle_set`) ; `Scheduler::target` désigne le processeur d'un thread
+      prêt (inactif de son affinité, sinon le thread courant le moins prioritaire sous lui), qui reçoit une IPI de
+      réordonnancement (`pokes`, `send_pokes`, `hal::ipi::request_dispatch_on`). Affinités (`Thread::affinity`,
+      `set_current_affinity`, `scheduling_processors`) ; un thread courant que son affinité exclut part à l'examen
+      suivant. `run_processor` : un AP prend un thread idle et entre dans l'ordonnancement.
+    - Le thread courant, le TEB et le numéro du processeur dans le KPCR, lus en une instruction
+      (`hal::pcr::current_thread`, `current_teb`, `current_number`) ; un KPRCB par processeur (`ke::prcb::of`) ;
+      l'état de la faute de page en cours dans le KPCR (`in_page_fault`).
+    - SwapBusy (`KContext::swap_busy`, remis à 0 par `context_switch_raw` une fois la pile quittée) : attendu avant
+      de restaurer l'état FPU d'un thread repris, par `delete_thread` et par le reaper de Ps
+      (`wait_until_switched_out`) avant de rendre sa pile.
+    - L'horloge d'un AP impute ses ticks (`hal::timer::processor_ticks`, `set_processor_clock_hook`) ; DPC dans la
+      file du processeur qui les insère (`KDpc::queue`) ; APC noyau d'un thread qui s'exécute ailleurs par une IPI
+      (`Platform::request_remote_apc_interrupt`) ; STOP et extinction arrêtent les autres processeurs
+      (`hal::ipi::freeze_others`, un seul écran).
+    - Restent sur le processeur de démarrage : les threads noyau, l'ancien chargeur, les threads GUI (convertis :
+      `win32k::convert_current_thread`) et le rappel de fin d'un processus GUI (`ps::exit`) — `win32k` n'a pas de
+      verrou global de USER.
+    - Mm : `fault::Resolution::Retry` (une faute sur une page résolue entre-temps reprend, l'entrée du TLB local
+      invalidée, `hal::tlb::flush_local_page`) ; les tables de la moitié haute sous `paging::KERNEL_TABLES` ; le
+      verrou du pool sert les IPI. Ke : barrière complète à l'insertion d'un timer.
+    - `ntoskrnl::smp::check_scheduling` (un thread noyau par AP, que son affinité y mène, tous à la fois) dans
+      `smp-boot` ; scénario `smp-threads` (`tests/native/smpthr1.c`, `smp = 4` : une boucle sur un thread, puis sur
+      quatre lâchés ensemble ; l'accélération doit atteindre 1,5). Huit tests hôte de l'ordonnanceur à plusieurs
+      processeurs.
+  - **Vérifié** (2026-12-12, TCG, sur secteur, l'hôte chargé par d'autres sessions).
+    - `smoke` (un processeur), `smp-boot`, `tlb-shootdown` et `smp-threads` passent sur AMD et Intel.
+      `smp-threads` : accélération de 2,64 à 3,15 avec quatre threads.
+    - Mutations : les threads des processus tous sur le processeur de démarrage, `smp-threads` échoue (0,58 à
+      1,04) ; les AP qui n'entrent pas dans l'ordonnancement, `smp-boot` échoue (« processors 0b1 schedule »).
+    - `cargo xtask lint` ; `cargo test --release --workspace` (1 418 tests).
+    - La suite des scénarios à quatre processeurs (`--smp 4`), arrêtée après 39 runs (l'hôte chargé par une
+      installation sous WHPX d'une autre session) : 37 passent. `app-gimp` (AMD : `gimp-2.6.exe` meurt d'une
+      violation d'accès dans le `strchr` de `msvcrt`, appelé par GLib, juste après sa fenêtre principale, à
+      622 s) et `app-notepadpp` (AMD : le remplacement n'est pas fait) échouent. À un processeur, sur le même
+      code et l'hôte aussi chargé, `app-gimp` échoue aussi (pas de boîte à outils en 944 s, sans exception),
+      et `app-devcpp` (encore vivant 15 s après WM_CLOSE).
+  - **Pas encore** : le nombre de processeurs et les affinités annoncés aux programmes (SystemBasicInformation,
+    PEB, `CentralProcessor\N`, Get/SetProcessAffinityMask) : llvmpipe n'a ses threads qu'avec eux. Puis les
+    mesures de `quake-timedemo` et `d3d9-fps` à 4 processeurs avec WHPX. Un verrou global de USER libérerait les
+    threads GUI du processeur de démarrage (une tâche à part).
+
+- **IPI et TLB shootdown** (`claude/m8-smp-tlb`, M8, HAL, Mm ; ADR-029 proposée ; au-dessus de la PR 248, les AP
+  démarrés ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-4--ipi-et-tlb-shootdown)).
+  - **Avant.** Un processeur qui changeait une entrée présente des tables de pages n'invalidait que son propre
+    TLB : un autre processeur pouvait garder l'ancienne traduction, et lire une page rendue.
+  - **Ce qui change.**
+    - `hal::ipi` : le vecteur 0xE1 à IPI_LEVEL, des demandes en bits dans le KPCR (`ipi_requests`), servies par
+      l'ISR, et aussi par qui attend un verrou interruptions masquées (`hal::ipi::poll` dans `KSpinLock`, `IrqLock`
+      et le verrou dispatcher).
+    - `hal::tlb` : chaque KPCR tient le répertoire chargé (`load_directory`, enregistré avant CR3) ;
+      `invalidate(directory, scope)` invalide localement puis vise les processeurs du même répertoire (moitié
+      basse) ou tous (moitié haute), un shootdown à la fois, réponses attendues deux secondes au plus (au-delà,
+      STOP). Une feuille qui devient présente sous des entrées inchangées n'invalide rien (une entrée au-dessus
+      des feuilles qui gagne des droits, ou une grande page découpée, si).
+    - Mm : `MmPageTables::invalidate`, `invalidate_all` ; `unmap_page`, `update_flags` et l'élargissement d'une
+      table intermédiaire passent par lui ; `AddressSpace::destroy` vérifie qu'aucun processeur n'est dans
+      l'espace. Ke charge CR3 par `hal::tlb::load_directory`.
+    - `ntoskrnl::smp::check_shootdown` : un AP lit une page, le BSP en projette une autre à sa place, l'AP lit la
+      nouvelle, dans les deux moitiés. Scénario `tlb-shootdown` (`smp = 3`).
+  - **Vérifié** (2026-12-12, TCG, sur secteur, hôte chargé par d'autres sessions).
+    - `tlb-shootdown` passe sur AMD et Intel.
+    - Mutation : sans le shootdown vers les autres processeurs (`hal::tlb::invalidate`), il échoue (« TLB
+      shootdown failed » dans les deux moitiés : l'AP relit l'ancienne page).
+    - `cargo xtask lint` et les tests hôte passent.
+  - **Pas encore** : Ke sur N processeurs (files prêtes communes, IPI de réordonnancement, affinités,
+    `claude/m8-smp-ke`), le nombre de processeurs annoncé, et les mesures de Quake.
+
+- **Le son, quatrième pas : DirectSound** (`claude/dsound`, M8, ADR-030 ;
+  [`compat/m8-son.md`](compat/m8-son.md#directsound-le-quatrième-pas)).
+  - **Avant.** `waveOut` jouait, mais aucun programme n'avait essayé DirectSound : `dsound.dll` et le *wave mapper*
+    n'étaient pas sur le disque.
+  - **Ce qui change.**
+    - Aucun changement du noyau : le `dsound` de Wine mélange lui-même et joue par `waveOut`.
+    - `xtask` : `msacm32.drv` sur les disques de l'espace utilisateur (le *wave mapper*, chargé par son nom ;
+      `msacm32.dll` par ses imports ; le scénario n'en dépend pas, voir « Vérifié ») ; `tests/native/dsound.def` ; `sound-gap = MS` (`xtask::wav::join` : un ton
+      coupé par un silence de MS au plus compte pour un, ses durées ajoutées ; deux fréquences ne se joignent
+      jamais).
+    - Scénario `dsound` (`tests/native/dsound1.c` : un tampon secondaire en boucle, deux moitiés de 250 ms
+      remplies à chaque notification, 440 Hz puis 660 Hz).
+  - **Vérifié** (2026-12-13, sur ce PC, avant la consigne de tout passer en CI) : `dsound` passe sur Intel
+    (152,3 s : 440,5 Hz pendant 970 ms, 660,0 Hz pendant 510 ms, les huit notifications de 224 à 2 280 ms) et sur
+    AMD (225,3 s, avec la trace temporaire). Les disques de l'espace utilisateur et des programmes natifs font
+    58,1 Mio (le chargeur en prend 64). Tests de `xtask` (`join`, `sound-gap`). Deux mutations en CI, sur des
+    branches jetables (le 2026-12-13, AMD et Intel) :
+    - sans le remplissage à chaque notification, le scénario échoue : « 2 tone(s) expected, 1 found: 440.0 Hz for
+      1970 ms » ;
+    - sans `msacm32.drv`, il passe encore, les deux tons justes : sans mappeur chargé, `winmm` ouvre la sortie 0
+      lui-même (MMDRV_Open), et le format du tampon primaire est celui du pin. Le *wave mapper* ne sert qu'aux
+      formats que le pin refuse, un chemin qu'aucun scénario n'essaie.
+  - **À surveiller.**
+    - Deux runs sur AMD ont échoué avant `sound-gap` : un silence d'environ 220 ms dans le ton de 440 Hz. Le
+      processeur virtuel s'arrêtait 232 à 300 ms, sans interruption d'horloge, sous un hôte à 65 % : la cause est
+      la même que l'échec du quantum de `smoke` sous charge, une tâche de diagnostic à part.
+    - Le tout premier run a perdu du son : 440 Hz pendant 680 ms au lieu de 1 000, 660 Hz pendant 340 ms, sans
+      silence, et `sound.wav` plus court que le temps du programme (1,35 s pour 3,2 s). Il n'était pas tracé, et
+      la cause n'est pas connue : peut-être la boucle principale de QEMU arrêtée, qui saute du son quand elle
+      reprend. `sound-gap` ne le couvre pas : s'il revient, le scénario échoue.
+    - Les notifications viennent quand `dsound` mélange, environ 116 ms avant que le son soit joué.
+  - **La course de PlugPlay** (2026-12-17, CI de la PR 260 à `734de1c`, `dsound` sur Intel) : DirectSoundCreate a
+    rendu DSERR_NODRIVER, `wdmaud.drv` n'ayant trouvé aucun filtre. `services.exe` épinglé laisse ouvrir la session
+    avant de démarrer PlugPlay, et `setupapi` demande chaque périphérique à PlugPlay par RPC. Les programmes `sound1.c`,
+    `wave1.c` et `dsound1.c` attendent que PlugPlay réponde (`tests/native/plugplay.h`) avant de charger `winmm` ou
+    `dsound` ; `dsound.dll` va sur le disque par son nom. Les indices et ce qui confirmera la cause :
+    [`compat/m8-son.md`](compat/m8-son.md#le-service-plugplay-sous-mino-le-premier-pas).
+  - **Pas encore** : un `dsound` matériel (DRV_QUERYDSOUNDIFACE, que `wdmaud.drv` ignore) ; la capture
+    (DirectSoundCapture, `waveIn`) ; le son 3D ; le mélange de plusieurs flux dans le noyau (un pin à la fois :
+    `dsound` en ouvre un seul pour tous ses tampons).
+
 - **`ke-starvation` borne ce que le balance set manager garantit** (`claude/ke-starvation-ticks`, M1, un défaut du
   test).
   - **Avant.** Le scénario voulait que le thread affamé tourne 4 à 6 s après `START`. Il a échoué une fois en CI,
@@ -1184,7 +1347,6 @@
   parcours entier). Six parcours sur dix ; restent WinMerge, SumatraPDF, Dev-C++, OpenOffice. **Suite** : le
   parcours de WinMerge (comparer deux fichiers, fusionner — il a une ligne de commande pour les deux fichiers), ou
   celui de SumatraPDF (ouvrir un PDF fourni, page suivante, zoom).
-
 
 - **Les sections d'image paginées, leur fichier tenu** (`claude/image-read`, sur `main` ; M8, avant l'étape 3 du
   spike « ICD XP » ; [ADR-024](03-decisions.md#adr-024--sections-de-fichiers--les-pages-lues-à-la-faute-partagées-par-le-segment-du-fichier--le-fichier-dune-image-tenu)
@@ -2750,7 +2912,6 @@ revenait sur la fonction ; et les clics du scénario ne répètent plus le même
   la barre), MENU_SuspendPopup, Alt+F4 et Alt+Tab. Suite proposée : le menu de la fenêtre (GetSystemMenu), ou
   réduire et agrandir, ou un scénario du Bloc-notes.
 
-
 - **LineTo et des coordonnées absurdes** (`claude/new-session-696xfc`, vu sous VirtualBox : le gestionnaire des
   tâches figé, plus de curseur) : `Bitmap::draw_line` parcourait chaque point du trait, sous le verrou de la surface
   (DISPATCH_LEVEL) ; un trait de (0x56FBAE85, 0x28F81DE0) gelait tout le système. Ces coordonnées viennent du
@@ -3111,7 +3272,6 @@ revenait sur la fonction ; et les clics du scénario ne répètent plus le même
   à moitié écrit (corrigé : la région critique de l'entrée précédente).
 
 - **M9 NTFS, parcours des répertoires** (`feature/m9-ntfs-paths`) : lecture de `$I30` (INDEX_ROOT, INDEX_ALLOCATION, BITMAP), fixups INDX et parcours borné avec détection des cycles. Comparaison des entrées avec ntfsls sur images mkntfs ; résolution des chemins imbriqués avec références séquencées et `$UpCase`, normalisation bornée et refus des noms ambigus. 19 tests unitaires et comparaison de 162 fichiers par image ntfs-3g (clusters 512/4096/8192) passent. Limites et reprise : `docs/compat/ntfs.md`. Suite : ATTRIBUTE_LIST et extents, puis montage noyau séparé. PR #95.
-
 
 - **M9 anticipé, lecteur NTFS isolé** (`feature/m9-ntfs-readonly`) : `libs/ntfs`, interface de lecture seule bornée à une partition, validation du secteur de démarrage. Aucun branchement au noyau ou à M6. FILE et fixups, attributs résidents/non résidents et lecture par numéro MFT (MFT et fichiers fragmentés) sont implémentés ; Tests hôte de corruption et validation croisée mkntfs/ntfscat (clusters 512 et 4096) ; limites et reprise dans [compat/ntfs.md](compat/ntfs.md). PR #94 fusionnée ; les index et chemins sont traités dans le lot PR #95 ci-dessus, le montage noyau reste séparé.
 

@@ -49,6 +49,18 @@ pub const PROCESS_ACCESS_TOKEN: u32 = 9;
 pub const PROCESS_DEFAULT_HARD_ERROR_MODE: u32 = 12;
 /// ProcessSessionInformation: the process's session.
 pub const PROCESS_SESSION_INFORMATION: u32 = 24;
+/// ProcessAffinityMask (NtSetInformationProcess): a KAFFINITY, the
+/// processors of the process's threads, those that run and those to come.
+pub const PROCESS_AFFINITY_MASK: u32 = 21;
+/// ThreadAffinityMask (NtSetInformationThread): a KAFFINITY, the processors
+/// the thread may run on, among its process's.
+pub const THREAD_AFFINITY_MASK: u32 = 4;
+/// ThreadIdealProcessor (NtSetInformationThread): a ULONG, the processor the
+/// thread prefers; the status returned is the previous one, and
+/// [`MAXIMUM_PROCESSORS`] only asks for it.
+pub const THREAD_IDEAL_PROCESSOR: u32 = 13;
+/// MAXIMUM_PROCESSORS of i386: the bits of a KAFFINITY.
+pub const MAXIMUM_PROCESSORS: u32 = 32;
 /// ProcessBreakOnTermination: a ULONG, non-zero for a critical process,
 /// whose end stops the system.
 pub const PROCESS_BREAK_ON_TERMINATION: u32 = 29;

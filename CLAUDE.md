@@ -790,7 +790,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   sortie (`hda::output`, un anneau de 128 Kio), mis en route au démarrage (`ntoskrnl::sound` : la maîtrise du bus,
   `hal::pci::enable_bus_master`) avec le thread du son (toutes les 5 ms tant que le DMA tourne). Scénario
   `wave-out` (`tests/native/wave1.c` : deux tons par `waveOut`, retrouvés dans `sound.wav` par `sound = HZ MS`,
-  `xtask/src/wav.rs`).
+  `xtask/src/wav.rs`). Le quatrième pas : DirectSound, sans rien de plus du noyau (le `dsound` de Wine mélange
+  lui-même et joue par `waveOut` ; le *wave mapper* `msacm32.drv` est sur le disque) ; scénario `dsound`
+  (`tests/native/dsound1.c` : un tampon secondaire en boucle, rempli à chaque notification ; `sound-gap`, car le
+  noyau ne tient que 116 ms de son et le processeur virtuel s'arrête jusqu'à 300 ms sous un hôte chargé).
   Le multiprocesseur, avancé du M10 au M8 ([`docs/compat/m8-smp.md`](docs/compat/m8-smp.md), ADR-029 proposée) :
   les AP démarrent. Au bout de la phase 1, `ntoskrnl::smp::start` démarre ceux de la MADT (`hal::acpi::processors`)
   par INIT-SIPI-SIPI, un à la fois, sur un trampoline qui passe du mode réel au mode long d'un coup (`hal::smp`,
@@ -798,13 +801,46 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   a son KPCR (`hal::pcr`, un tableau statique), sa GDT et son TSS (`hal::gdt::init_processor`), ses MSR de SYSENTER
   et son APIC à 1 ms (`hal::timer::init_processor` : LINT0 masqué, les ExtINT du 8259 ne vont qu'au BSP) ; seule
   l'horloge du BSP fait avancer le temps. Les AP restent inactifs, leur horloge comptée : scénario `smp-boot`
-  (`smp = 4`).
+  (`smp = 4`). Les IPI (`hal::ipi` : le vecteur 0xE1 à IPI_LEVEL, des demandes en bits dans le KPCR, faites aussi
+  par qui attend un verrou interruptions masquées, `hal::ipi::poll`) et le TLB shootdown (`hal::tlb::invalidate` :
+  une entrée présente qui change quitte le TLB des processeurs de son répertoire, tous pour la moitié haute, avant que
+  la page soit rendue ; chaque KPCR tient son répertoire, `hal::tlb::load_directory` ; `MmPageTables::invalidate`) ;
+  une feuille qui devient présente sous des entrées inchangées n'invalide plus rien (une entrée au-dessus des
+  feuilles qui gagne des droits, ou une grande page découpée, si). Scénario `tlb-shootdown` (`smp = 3` : un AP lit une page,
+  le BSP en projette une autre à sa place, l'AP lit la nouvelle, dans les deux moitiés).
+  Ke ordonnance ensuite sur tous (`ke::sched::run_processor` : un thread idle par AP) : files prêtes communes sous
+  le verrou dispatcher, un thread courant par processeur ; un thread prêt désigne un processeur inactif de son
+  affinité, sinon celui du thread courant le moins prioritaire sous lui (`Scheduler::target`), qui reçoit une IPI
+  de réordonnancement ; le thread courant, son TEB et le numéro du processeur dans le KPCR, lus en une instruction
+  (`hal::pcr::current_thread`, `current_teb`, `current_number`) ; un KPRCB par processeur ; SwapBusy
+  (`KContext::swap_busy` : la pile d'un thread quittée avant qu'un autre processeur le reprenne, ou que le reaper la
+  rende) ; DPC dans la file du processeur qui les insère, APC noyau d'un thread qui s'exécute ailleurs par une IPI ;
+  STOP et extinction arrêtent les autres (`hal::ipi::freeze_others`). Les threads noyau restent sur le processeur de
+  démarrage, et un thread GUI y va à sa conversion (`ke::sched::set_current_affinity` : `win32k` n'a pas de verrou
+  global de USER) ; les autres threads des processus vont partout. Une faute sur une page qu'un autre processeur
+  vient de résoudre reprend (`mm::fault::Resolution::Retry`). Scénarios `smp-boot` (un thread noyau par AP, tous à
+  la fois : `ntoskrnl::smp::check_scheduling`) et `smp-threads` (`tests/native/smpthr1.c` : quatre threads calculent
+  à la fois). Les programmes voient les processeurs démarrés : SystemBasicInformation, le PEB
+  (`NumberOfProcessors`), `CentralProcessor\N` de la ruche HARDWARE (`ntoskrnl::hardware::add_processors`) ;
+  les affinités des processus et des threads (`EProcess::affinity`, `EThread::affinity` : ProcessAffinityMask,
+  ThreadAffinityMask, ThreadIdealProcessor), que Ke suit (`ke::sched::set_thread_affinity`), sauf pour un
+  thread GUI (`ke::sched::pin_current_thread`) ; scénario `smp-count` (`tests/native/ncpu1.c`). Une suite de pages retirées ne demande qu'un shootdown
+  (`mm::TlbBatch`, `hal::tlb::Scope::Range` : 64 pages rendues après l'invalidation, la suite invalidée page par
+  page jusqu'à 32) : sous WHPX, une IPI à un AP arrêté coûte 250 µs environ, et le pool rendait une à une les
+  pages d'un StretchDIBits. Pas encore : les mesures à quatre processeurs.
   Le renommage des fichiers ([`docs/compat/applications.md`](docs/compat/applications.md), les installeurs) :
   NtSetInformationFile(FileRenameInformation) (`sys::file::rename_file` : un nom seul, un chemin complet ou relatif
   à RootDirectory ; `io_manager::Volume::rename`, comme vfatfs : remplacement, collision, l'objet fichier, ses
   ouvertures et ses verrous qui suivent ; `FatVolume::move_entry`) ; un répertoire, ou un fichier qu'un autre objet
   fichier désigne (`Volume` compte les objets fichiers de chaque fichier), rend encore STATUS_NOT_IMPLEMENTED et
   `kernel32` les copie ; scénario `file-rename` (`tests/native/rename1.c`).
+  Les serveurs COM d'un autre processus ([`docs/compat/m5-csrss.md`](docs/compat/m5-csrss.md), le moteur
+  d'InstallShield de *Ghost Recon*) : RpcSs démarre sous NetworkService (les privilèges lus dans le jeton qu'emprunte
+  le thread) ; `minoinit` enregistre
+  `actxprxy` (le proxy d'IServiceProvider) et les bibliothèques de types d'OLE Automation (`stdole2.tlb`,
+  `stdole32.tlb` : RegisterTypeLibraries de `syssetup`, par le *registrar* d'`atl100`), que `xtask` met sur le disque
+  avec `rpcss.exe` ; scénario `com-local-server` (`tests/native/comsrv1.c` : CoGetClassObject(CLSCTX_LOCAL_SERVER)
+  lance le serveur, un objet créé par le proxy rend sa classe).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
@@ -882,6 +918,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   le son dans `sound.wav` du répertoire du run (ADR-030, scénario `sound-devices`).
 - `sound = HZ MS` (avec `audio = hda`) : une fois le run passé, `sound.wav` doit contenir ces tons, une ligne par ton,
   dans l'ordre (fréquence à 2 % près, durée à 10 % près ; `xtask/src/wav.rs`, scénario `wave-out`).
+- `sound-gap = MS` (avec `sound`) : un ton coupé par un silence de MS au plus compte pour un, ses durées ajoutées ;
+  deux fréquences ne se joignent jamais (scénario `dsound`, dont le flux se vide quand l'hôte arrête le processeur
+  virtuel).
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
   charge le chargeur au-dessus de 4 Gio.
 - `session = PROGRAMME.EXE` : le vrai `winlogon` installe le système (`minoinit`, premier démarrage), ouvre la

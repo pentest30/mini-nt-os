@@ -16,7 +16,7 @@
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::ptr;
-use core::sync::atomic::{compiler_fence, AtomicU64, Ordering};
+use core::sync::atomic::{fence, AtomicU64, Ordering};
 
 use hal::sync::Once;
 
@@ -100,9 +100,10 @@ impl TimerTable {
             (*timer).header.inserted = 1;
         }
         self.occupied[slot / 64].fetch_or(1 << (slot % 64), Ordering::Relaxed);
-        // L'ISR d'horloge, sur ce CPU, lit le bitmap : il est marqué avant la
-        // relecture de l'heure.
-        compiler_fence(Ordering::SeqCst);
+        // L'ISR d'horloge, sur le processeur de démarrage, lit le bitmap : il
+        // est marqué avant la relecture de l'heure, qu'elle avance (une
+        // barrière complète : l'ISR est peut-être sur un autre processeur).
+        fence(Ordering::SeqCst);
         if deadline <= clock() {
             // SAFETY: inséré juste au-dessus, verrou tenu.
             unsafe { self.remove(timer) };

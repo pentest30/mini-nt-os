@@ -32,7 +32,7 @@ pub mod vad;
 pub mod virtual_alloc;
 
 pub use buddy::{BuddyAllocator, Pfn};
-pub use paging::MmPageTables;
+pub use paging::{MmPageTables, TlbBatch};
 pub use virtual_alloc::PageMapper;
 
 use core::sync::atomic::{AtomicU64, Ordering};

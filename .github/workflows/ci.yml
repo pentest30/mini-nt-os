@@ -9,8 +9,8 @@
 # with the native test programs of tests/native/ compiled by MinGW and clang;
 # and two boots on an ATA system disk, a file and a registry value kept,
 # checked by fsck.vfat; and the sound of a session (M8): the services that
-# start, the kernel's sound filter, and waveOut, whose tones xtask finds in
-# the sound.wav of QEMU's HD Audio card.
+# start, the kernel's sound filter, waveOut and DirectSound, whose tones
+# xtask finds in the sound.wav of QEMU's HD Audio card.
 name: CI
 
 on:
@@ -111,6 +111,18 @@ jobs:
             args: --scenario critical-thread
           - name: four processors start, smp = 4 (M8, ADR-029)
             args: --scenario smp-boot
+          - name: TLB shootdown, both halves of the address space, smp = 3 (M8, ADR-029)
+            args: --scenario tlb-shootdown
+          - name: four threads computing at once on four processors (M8, ADR-029)
+            args: --scenario smp-threads
+            userland: true
+            native: true
+          - name: smoke with four processors, AMD and Intel (M8, ADR-029)
+            args: --scenario smoke --smp 4
+          - name: processors and affinities seen by a program, smp = 4 (M8, ADR-029)
+            args: --scenario smp-count
+            userland: true
+            native: true
           - name: ReactOS userland, NTDLL.DLL installed as the system DLL (M3)
             args: --scenario userland
             userland: true
@@ -126,6 +138,11 @@ jobs:
             args: --scenario file-rename
             userland: true
             native: true
+          - name: a COM local server activated by CoGetClassObject, RpcSs in the session (M8)
+            args: --scenario com-local-server
+            userland: true
+            native: true
+            fsck: true
           - name: Win32 apps, save and reopen, keyboard arithmetic and mouse (AMD + Intel)
             args: --scenario notepad-save --scenario calculator --scenario minesweeper --scenario desktop-launch --scenario desktop-notepad --scenario desktop-click
             userland: true
@@ -163,6 +180,11 @@ jobs:
             fsck: true
           - name: two tones played by waveOut, found in QEMU's sound.wav (M8, sound)
             args: --scenario wave-out
+            userland: true
+            native: true
+            fsck: true
+          - name: a DirectSound buffer refilled at each notification, its tones in sound.wav (M8, sound)
+            args: --scenario dsound
             userland: true
             native: true
             fsck: true

@@ -51,6 +51,11 @@ GetOverlappedResult@16
 GetProcAddress@8
 GetStdHandle@4
 GetTickCount@0
+GetProcessAffinityMask@12
+GetSystemInfo@4
+SetProcessAffinityMask@8
+SetThreadAffinityMask@8
+SetThreadIdealProcessor@8
 InitializeCriticalSection@4
 LeaveCriticalSection@4
 LoadLibraryW@4
@@ -61,6 +66,7 @@ MapViewOfFile@20
 QueryPerformanceCounter@4
 QueryPerformanceFrequency@4
 UnmapViewOfFile@4
+ResetEvent@4
 SetEvent@4
 SetLastError@4
 SetNamedPipeHandleState@16
@@ -96,6 +102,11 @@ LockFileEx@24
 UnlockFile@20
 FormatMessageW@28
 LocalAlloc@8
+GetModuleFileNameW@12
+FindResourceW@12
+LoadResource@8
+SizeofResource@8
+EnumResourceNamesW@16
 GetCurrentThread@0
 GetThreadPriority@4
 SetThreadPriority@8

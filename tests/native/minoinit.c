@@ -36,7 +36,9 @@
  *    then the DllRegisterServer of each one on the disk, which writes its
  *    classes under HKCR (browseui: the Start menu and the taskbar's band site,
  *    which explorer creates; shell32: the CLSIDs of the shell's folders and
- *    their icons, the user's shell folders); a failed registration is logged,
+ *    their icons, the user's shell folders); then syssetup.inf's
+ *    TypeLibraries (stdole32.tlb, stdole2.tlb: HKCR\TypeLib of OLE
+ *    Automation); a failed registration is logged,
  *    not fatal, as in syssetup. One of them leaves the Finalize of syssetup in
  *    RunOnceEx (« rundll32 setupapi.dll,InstallHinfSection Finalize ») : a
  *    finished install has consumed it (iernonce runs it at the first logon),
@@ -142,12 +144,40 @@ __declspec(dllimport) HANDLE __stdcall CreateFileW(const WCHAR *name, DWORD acce
 __declspec(dllimport) BOOL __stdcall ReadFile(HANDLE file, void *buffer, DWORD size, DWORD *read, void *overlapped);
 __declspec(dllimport) BOOL __stdcall CloseHandle(HANDLE handle);
 __declspec(dllimport) void *__stdcall LocalFree(void *memory);
+__declspec(dllimport) void *__stdcall LocalAlloc(UINT flags, DWORD size);
+__declspec(dllimport) DWORD __stdcall GetModuleFileNameW(HMODULE module, WCHAR *path, DWORD size);
+__declspec(dllimport) int __stdcall MultiByteToWideChar(UINT code_page, DWORD flags, const char *from, int from_size,
+                                                        WCHAR *to, int to_size);
+__declspec(dllimport) HANDLE __stdcall FindResourceW(HMODULE module, const WCHAR *name, const WCHAR *type);
+__declspec(dllimport) void *__stdcall LoadResource(HMODULE module, HANDLE resource);
+__declspec(dllimport) DWORD __stdcall SizeofResource(HMODULE module, HANDLE resource);
+typedef BOOL(__stdcall *EnumResNameProcW)(HMODULE module, const WCHAR *type, WCHAR *name, LONG parameter);
+__declspec(dllimport) BOOL __stdcall EnumResourceNamesW(HMODULE module, const WCHAR *type, EnumResNameProcW callback,
+                                                        LONG parameter);
 
 typedef BOOL(__stdcall *InitializeProfilesFn)(void);
 typedef BOOL(__stdcall *GetDefaultUserProfileDirectoryWFn)(WCHAR *path, DWORD *size);
 typedef LONG(__stdcall *CoInitializeFn)(void *reserved);
 typedef LONG(__stdcall *DllRegisterServerFn)(void);
 typedef LONG(__stdcall *SHDeleteKeyWFn)(void *key, const WCHAR *subkey);
+
+/* IRegistrar of atl100 (sdk/include/psdk/atliface.idl): IUnknown, then
+ * IRegistrarBase's AddReplacement and ClearReplacements, then IRegistrar's
+ * methods, StringRegister the fifth of them. */
+typedef struct Registrar Registrar;
+typedef struct {
+    LONG(__stdcall *QueryInterface)(Registrar *self, const void *iid, void **out);
+    DWORD(__stdcall *AddRef)(Registrar *self);
+    DWORD(__stdcall *Release)(Registrar *self);
+    LONG(__stdcall *AddReplacement)(Registrar *self, const WCHAR *key, const WCHAR *item);
+    LONG(__stdcall *ClearReplacements)(Registrar *self);
+    void *ResourceRegisterSz, *ResourceUnregisterSz, *FileRegister, *FileUnregister;
+    LONG(__stdcall *StringRegister)(Registrar *self, const WCHAR *data);
+} RegistrarVtbl;
+struct Registrar {
+    const RegistrarVtbl *lpVtbl;
+};
+typedef LONG(__stdcall *AtlCreateRegistrarFn)(Registrar **registrar);
 
 /* LSA_TRANSLATED_SID2: what LsaLookupNames2 gives for a name. */
 typedef struct {
@@ -731,7 +761,13 @@ static void make_the_profiles(WCHAR *profile, DWORD size)
  * (HKCR\Interface\{IID}\ProxyStubClsid32, its PSFactoryBuffer); without them
  * CoMarshalInterface of IDataObject fails with E_NOINTERFACE, and so does
  * OleSetClipboard, after it has emptied the clipboard (OpenOffice copied
- * nothing). The other two of EarlyRegisterDlls are not done: comctl32's
+ * nothing). actxprxy, first of the others (after atl, which the disk has
+ * not), registers the proxies and stubs of the ActiveX interfaces, among them
+ * IServiceProvider, which combase marshals for each class a process serves
+ * (CoRegisterClassObject with CLSCTX_LOCAL_SERVER: the object RpcSs hands to
+ * the clients); without them CoRegisterClassObject failed with E_NOINTERFACE,
+ * and InstallShield could not start its engine (IKernel.exe, Ghost Recon's
+ * setup). The other two of EarlyRegisterDlls are not done: comctl32's
  * DllInstall, netcfgx (the network's configuration). All of it is written
  * before the hive of Default User is saved
  * (shell32 also writes the user's shell folders). explorer needs them: the
@@ -747,7 +783,7 @@ static void register_the_dlls(void)
 {
     static const WCHAR *const dlls[] = {
         L"ole32.dll",
-        L"browseui.dll", L"cryptnet.dll", L"mscat32.dll", L"msisip.dll", L"oleaut32.dll", L"rpcrt4.dll", L"rsabase.dll",
+        L"actxprxy.dll", L"browseui.dll", L"cryptnet.dll", L"mscat32.dll", L"msisip.dll", L"oleaut32.dll", L"rpcrt4.dll", L"rsabase.dll",
         L"rsaenh.dll", L"shdocvw.dll", L"shell32.dll", L"softpub.dll", L"urlmon.dll", L"windowscodecs.dll",
         L"wininet.dll", L"wintrust.dll",
     };
@@ -766,6 +802,88 @@ static void register_the_dlls(void)
             continue;
         }
         DbgPrint("[minoinit] DllRegisterServer %s: %lx\n", ascii(dlls[i]), (DWORD)register_server());
+    }
+}
+
+/* 3, the type libraries of syssetup.inf's [TypeLibraries] that are on the
+ * disk, as syssetup's RegisterTypeLibraries does after the DLLs: each one
+ * loaded from system32, its WINE_REGISTRY scripts run through atl100's
+ * registrar with %MODULE% its path and %SystemRoot% (libwine's
+ * __wine_register_resources). stdole32.tlb and stdole2.tlb write
+ * HKCR\TypeLib\{00020430-...} (OLE Automation 1.0 and 2.0), where oleaut32
+ * finds a library that another one imports: without it, the type library of
+ * InstallShield's engine (IKernel.exe), which imports stdole32, did not load
+ * in the engine, whose interface oleaut32 could not marshal (0x80029c4a,
+ * TYPE_E_CANTLOADLIBRARY), and Ghost Recon's setup stopped. */
+typedef struct {
+    Registrar *registrar;
+    LONG result;
+} TYPELIB_REGISTRATION;
+
+static BOOL __stdcall register_script(HMODULE module, const WCHAR *type, WCHAR *name, LONG parameter)
+{
+    TYPELIB_REGISTRATION *registration = (TYPELIB_REGISTRATION *)parameter;
+    HANDLE resource = FindResourceW(module, name, type);
+    const char *script = resource ? LoadResource(module, resource) : 0;
+    int size = resource ? (int)SizeofResource(module, resource) : 0;
+    int n = script ? MultiByteToWideChar(65001 /* CP_UTF8 */, 0, script, size, 0, 0) : 0;
+    WCHAR *text;
+    if (!script) {
+        registration->result = (LONG)0x80004005; /* E_FAIL: the script not loaded */
+        return 0;
+    }
+    /* An empty script runs as an empty string, as in libwine. */
+    text = LocalAlloc(0, (n + 1) * sizeof(WCHAR));
+    if (!text) {
+        registration->result = (LONG)0x8007000E; /* E_OUTOFMEMORY */
+        return 0;
+    }
+    MultiByteToWideChar(65001, 0, script, size, text, n);
+    text[n] = 0;
+    registration->result = registration->registrar->lpVtbl->StringRegister(registration->registrar, text);
+    LocalFree(text);
+    return registration->result >= 0;
+}
+
+static void register_the_type_libraries(void)
+{
+    static const WCHAR *const libraries[] = {L"riched20.dll", L"stdole2.tlb", L"stdole32.tlb", L"mshtml.tlb"};
+    HMODULE atl100 = LoadLibraryW(L"atl100.dll");
+    AtlCreateRegistrarFn create_registrar =
+        atl100 ? (AtlCreateRegistrarFn)GetProcAddress(atl100, "AtlCreateRegistrar") : 0;
+    WCHAR system_root[260], path[260];
+    DWORD i;
+
+    if (!create_registrar || !ExpandEnvironmentStringsW(L"%SystemRoot%", system_root, 260)) {
+        DbgPrint("[minoinit] type libraries: no AtlCreateRegistrar (%lu)\n", GetLastError());
+        return;
+    }
+    for (i = 0; i < sizeof libraries / sizeof libraries[0]; ++i) {
+        TYPELIB_REGISTRATION registration = {0, 0};
+        HMODULE library;
+        path[0] = 0;
+        append(path, 260, system_root);
+        append(path, 260, L"\\system32\\");
+        append(path, 260, libraries[i]);
+        library = LoadLibraryW(path);
+        if (!library) {
+            DbgPrint("[minoinit] type library %s: not found (%lu)\n", ascii(libraries[i]), GetLastError());
+            continue;
+        }
+        registration.result = create_registrar(&registration.registrar);
+        if (registration.result >= 0) {
+            GetModuleFileNameW(library, path, 260);
+            registration.registrar->lpVtbl->AddReplacement(registration.registrar, L"MODULE", path);
+            registration.registrar->lpVtbl->AddReplacement(registration.registrar, L"SystemRoot", system_root);
+            /* No WINE_REGISTRY script (ERROR_RESOURCE_TYPE_NOT_FOUND): nothing
+               registered, which the result says; a script that fails stops the
+               enumeration with its own. */
+            if (!EnumResourceNamesW(library, L"WINE_REGISTRY", register_script, (LONG)&registration) &&
+                registration.result >= 0)
+                registration.result = (LONG)(0x80070000 | (GetLastError() & 0xFFFF)); /* HRESULT_FROM_WIN32 */
+            registration.registrar->lpVtbl->Release(registration.registrar);
+        }
+        DbgPrint("[minoinit] type library %s: %lx\n", ascii(libraries[i]), (DWORD)registration.result);
     }
 }
 
@@ -850,6 +968,7 @@ DWORD __stdcall GuiStartup(void)
     make_the_program_directories();
     make_the_profiles(profile, 260);
     register_the_dlls();
+    register_the_type_libraries();
     consume_the_run_once();
     save_the_default_user_hive(profile);
     finish();
