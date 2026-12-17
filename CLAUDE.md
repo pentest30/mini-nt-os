@@ -193,7 +193,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   NtOpenProcessToken(Ex), NtOpenThreadToken(Ex) (`STATUS_NO_TOKEN`), NtQueryInformationToken,
   NtAdjustPrivilegesToken, NtSetSecurityObject, NtQuerySecurityObject ; NtSetSystemInformation (session de `smss`,
   `ps::session` ; win32k « chargé », il fait partie du noyau) sous `SeLoadDriverPrivilege`. Contrôle d'accès
-  permissif, contrôle des privilèges appliqué. `csrss` protège son processus, puis s'arrête à sa section partagée.
+  permissif, contrôle des privilèges appliqué (au jeton qu'emprunte le thread, sinon au primaire :
+  `se::access::subject_has_privilege`). `csrss` protège son processus, puis s'arrête à sa section partagée.
   M5, étape 3 (Mm) : sections `SEC_RESERVE` (l'engagement est celui de la section, vu de toutes ses vues :
   `Section::commit`, `VadNode::page_state`, MEM_COMMIT dans une vue) et `SEC_BASED` (une adresse prise à la
   création sous `0x7F7F0000`, la même dans chaque processus) ; NtCreateSection et NtQuerySection les acceptent.

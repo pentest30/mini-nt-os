@@ -954,3 +954,23 @@ construites et sur les ruches épinglées ; `io` : les paquets d'un port de comp
 qu'il tient, vérifié par `fsck.vfat`) ; le scénario `logon` (deux démarrages sur le disque système : le premier va
 au bout de `minoinit`, avec `SystemDrive` ; le second s'arrête à NtCreateToken) ; `security_self_test`
 (NtAllocateLocallyUniqueId : deux LUID neufs) ; `object_manager_self_test` (le type `IoCompletion`).
+
+## Les privilèges du jeton qu'emprunte le thread : RpcSs sous NetworkService (M8, le 2026-12-12)
+
+Au premier démarrage (l'installation), RpcSs tourne sous LocalSystem, et son `setup.c` le reconfigure pour tourner
+sous NetworkService (ChangeServiceConfig) et donne SeImpersonatePrivilege au groupe Service. Au second démarrage,
+`services.exe` (ScmLogonService) ouvre la session du service (LogonUser), emprunte son identité, puis le lance par
+CreateProcessAsUser. `advapi32` (InsertTokenToProcessCommon) emprunte alors sa propre identité (RtlImpersonateSelf),
+active SeAssignPrimaryTokenPrivilege dans cette copie et donne le jeton au processus créé
+(NtSetInformationProcess(`ProcessAccessToken`)). Mino ne lisait les privilèges que dans le jeton primaire du
+processus, où celui-là est présent mais pas actif : `STATUS_PRIVILEGE_NOT_HELD`, « Starting 'Rpcss' failed with
+error 1314 » à chaque démarrage demandé, et aucun serveur COM d'un autre processus ne s'activait plus.
+
+Comme SePrivilegeCheck de ReactOS, `se::access::subject_has_privilege` lit le jeton du sujet : celui qu'emprunte le
+thread, sinon le jeton primaire de son processus ; un emprunt aux niveaux Anonymous ou Identification n'en donne
+aucun. Tous les contrôles de privilèges des services (`sys::security::privilege_enabled`) passent par lui.
+
+Test hôte (`se::access`, a_thread_that_impersonates_has_the_privileges_of_its_token : le privilège désactivé dans
+le jeton primaire et actif dans la copie empruntée, refusé au niveau Identification, et le jeton du client qui
+décide même quand le primaire l'a), vérifié par mutation (le jeton primaire seul, puis sans le niveau : il échoue).
+
