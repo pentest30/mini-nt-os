@@ -827,7 +827,14 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   thread GUI (`ke::sched::pin_current_thread`) ; scénario `smp-count` (`tests/native/ncpu1.c`). Une suite de pages retirées ne demande qu'un shootdown
   (`mm::TlbBatch`, `hal::tlb::Scope::Range` : 64 pages rendues après l'invalidation, la suite invalidée page par
   page jusqu'à 32) : sous WHPX, une IPI à un AP arrêté coûte 250 µs environ, et le pool rendait une à une les
-  pages d'un StretchDIBits. Pas encore : les mesures à quatre processeurs.
+  pages d'un StretchDIBits. Les mesures à quatre processeurs avec WHPX (2026-12-18,
+  [`docs/compat/m8-smp.md`](docs/compat/m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)) : la scène de `d3d9-fps`
+  passe de 5,4 à 40 images par seconde (StretchDIBits de 120 à 3–5 ms), un peu moins qu'à un processeur (44 à 51) ;
+  Quake fait 2,2 à 2,3 images par seconde, comme à un seul : le second critère n'est pas atteint. Le `DllMain` de
+  l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre (`stw_tls_data_create` de Mesa) ; chacun devient
+  un thread GUI, gardé sur le processeur de démarrage, les quatre threads de rastérisation de llvmpipe compris
+  (64,5 % de ce processeur ; les AP restent arrêtés). Une rastérisation répartie donnerait 4 à 5 images par seconde
+  (estimé) : la suite est au mainteneur.
   Le renommage des fichiers ([`docs/compat/applications.md`](docs/compat/applications.md), les installeurs) :
   NtSetInformationFile(FileRenameInformation) (`sys::file::rename_file` : un nom seul, un chemin complet ou relatif
   à RootDirectory ; `io_manager::Volume::rename`, comme vfatfs : remplacement, collision, l'objet fichier, ses

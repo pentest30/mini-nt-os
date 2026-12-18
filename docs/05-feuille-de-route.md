@@ -164,7 +164,8 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   verrou dispatcher global, IPI, *TLB shootdown*, l'horloge de chaque CPU, le nombre de processeurs et les
   affinités annoncés aux programmes ; `smp = N` dans les scénarios (fait : le démarrage des AP, les IPI et le
   *TLB shootdown*, Ke qui ordonnance sur tous les processeurs, le nombre de processeurs et les affinités
-  annoncés aux programmes ; pas encore : les mesures à quatre processeurs,
+  annoncés aux programmes ; mesuré à quatre processeurs le 2026-12-18 : Quake n'en tire rien, les threads de
+  llvmpipe étant des threads GUI, gardés sur le processeur de démarrage,
   [`compat/m8-smp.md`](compat/m8-smp.md)).
 
 **Critères de sortie**
@@ -178,6 +179,8 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   la pile épinglée ([une limite connue](compat/m8-direct3d.md#la-version-direct3d-9--le-compilateur-hlsl-une-limite-connue-de-la-pile-épinglée)) ;
   la version Direct3D 8 crée son device, puis meurt d'une récursion sans fin, le llvmpipe épinglé n'ayant pas de
   filtrage anisotrope ([le blocage](compat/m8-direct3d.md#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)).
+  Avec Mesa 21.3.9 (ADR-027), la démo passe ce blocage, mais à 2,2 à 2,3 images par seconde, à quatre processeurs
+  comme à un seul ([la mesure du 2026-12-18](compat/m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)).
 
 ## M9 — Matériel réel et réseau
 

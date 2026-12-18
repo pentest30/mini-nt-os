@@ -1,5 +1,31 @@
 # Notes de passation
 
+- **Les mesures à quatre processeurs** (`claude/m8-smp-measure`, M8, des docs ; ADR-029 proposée ;
+  [`compat/m8-smp.md`](compat/m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)).
+  - **Mesuré** les 2026-12-17 et 18 avec WHPX, sur `main` 68c0078d, sur secteur, sans autre QEMU. La charge des
+    autres processus était relevée, et un run chargé était refait.
+    - `d3d9-fps` : à quatre processeurs, la scène fait 39,6 et 40,5 images par seconde (5,2 et 5,5 avant le lot
+      de shootdowns) et StretchDIBits de 800×600 prend 3,4 et 4,9 ms (119 et 125 avant). À un seul processeur, la
+      scène fait 44 et 51 images par seconde.
+    - `quake-timedemo` : 2,2 à 2,3 images par seconde à quatre processeurs (trois runs), 2,3 à un seul. Un run à
+      quatre processeurs a fait 3,7, ce qu'on met sur le compte de l'hôte.
+  - **Le second critère du M8 n'est pas atteint.** Les threads de llvmpipe sont des threads GUI : le `DllMain` de
+    l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre (`stw_tls_data_create` de Mesa), et Mino
+    garde les threads GUI sur le processeur de démarrage. Les relevés du processeur 0 par le moniteur de QEMU, les
+    trois AP restant arrêtés :
+    - la rastérisation de llvmpipe, 64,5 % ;
+    - le thread de wined3d, 25,6 % ;
+    - les fautes de pages à zéro, environ 6 % ;
+    - StretchDIBits, moins de 1 % ;
+    - les traces, environ 8 %.
+  - **Vérifié** : les traces (`r_speeds` et `host_speeds` du moteur, la conversion de chaque thread GUI) étaient
+    temporaires et sont retirées ; la PR ne change que des docs.
+  - **Au mainteneur**, trois suites possibles :
+    - libérer les threads GUI, par un verrou global de USER, ou en ne menant un thread GUI au processeur de
+      démarrage que le temps d'un appel à win32k ;
+    - un correctif de l'ICD, qui serait un contournement ;
+    - revoir le critère : même répartie, la rastérisation ne donnerait que 4 à 5 images par seconde (estimé).
+
 - **Le renommage des fichiers** (`claude/io-fat-rename`, M8, Io ;
   [`compat/applications.md`](compat/applications.md#le-renommage-des-fichiers-filerenameinformation-le-2026-12-12)).
   - **Avant** : NtSetInformationFile(FileRenameInformation) rendait STATUS_NOT_IMPLEMENTED, et MoveFileEx de
@@ -37,7 +63,7 @@
       première page de la suite (l'AP lit l'ancienne seconde page).
     - Le 2026-12-13, après la fusion de la pile : `cargo fmt`, clippy du noyau, tests hôte de `hal` et `mm` ;
       `tlb-shootdown` tourne dans la CI.
-  - **Pas encore** : les mesures de `quake-timedemo` et `d3d9-fps` à quatre processeurs avec WHPX.
+  - **Depuis** : les mesures à quatre processeurs, faites le 2026-12-18 (plus haut).
 - **Les programmes voient les processeurs** (`claude/m8-smp-processors`, M8, Ps, Ke, Cm ; ADR-029 proposée ;
   au-dessus de la PR de Ke sur tous les processeurs ;
   [`compat/m8-smp.md`](compat/m8-smp.md#étape-6--le-nombre-annoncé)).
@@ -65,7 +91,7 @@
       processeur) ; un thread épinglé qui suivrait son affinité, le test hôte
       `a_pinned_thread_keeps_the_boot_processor_whatever_its_affinity` échoue.
     - `cargo xtask lint` ; `cargo test --release --workspace` (1 418 tests), puis les 126 de Ke avec le test du thread épinglé.
-  - **Pas encore** : les mesures de `quake-timedemo` et `d3d9-fps` à quatre processeurs avec WHPX.
+  - **Depuis** : les mesures à quatre processeurs, faites le 2026-12-18 (plus haut).
 - **Ke ordonnance sur tous les processeurs** (`claude/m8-smp-ke`, M8, Ke, HAL, Mm ; ADR-029 proposée ; au-dessus de
   la PR 250, IPI et TLB shootdown ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-5--ke-sur-n-processeurs)).
   - **Avant.** Les AP démarrés restaient inactifs : seul le processeur de démarrage exécutait des threads.
@@ -110,7 +136,7 @@
       et `app-devcpp` (encore vivant 15 s après WM_CLOSE).
   - **Pas encore** : le nombre de processeurs et les affinités annoncés aux programmes (SystemBasicInformation,
     PEB, `CentralProcessor\N`, Get/SetProcessAffinityMask) : llvmpipe n'a ses threads qu'avec eux. Puis les
-    mesures de `quake-timedemo` et `d3d9-fps` à 4 processeurs avec WHPX. Un verrou global de USER libérerait les
+    mesures à 4 processeurs avec WHPX (faites depuis, plus haut). Un verrou global de USER libérerait les
     threads GUI du processeur de démarrage (une tâche à part).
 
 - **IPI et TLB shootdown** (`claude/m8-smp-tlb`, M8, HAL, Mm ; ADR-029 proposée ; au-dessus de la PR 248, les AP
