@@ -21,6 +21,10 @@
  *   (ERROR_MORE_DATA, the rest read after); refused while a message waits
  *   to be read (ERROR_PIPE_BUSY) and on a pipe read in byte mode
  *   (ERROR_BAD_PIPE);
+ * - a thread that ends with an overlapped read pending on a pipe: the read
+ *   is cancelled at its end (IoCancelThreadIo), its event is set and its
+ *   OVERLAPPED says ERROR_OPERATION_ABORTED, and the pipe's next data goes
+ *   to the next read;
  * - an anonymous pipe (CreatePipe: byte mode, synchronous), with a 16-byte
  *   quota: reads across writes, a write past the quota that waits for
  *   reads, a read that waits for a write, and a broken pipe.
@@ -351,6 +355,53 @@ static void transaction_pipe(void)
     CloseHandle(listen.hEvent);
 }
 
+static const WCHAR ENDING[] = L"\\\\.\\pipe\\mino\\ending";
+
+/* The overlapped read of a thread that ends while it waits. */
+static HANDLE ending_server;
+static OVERLAPPED ending_read;
+static char ending_buffer[16];
+
+static DWORD __stdcall ending_reader(void *parameter)
+{
+    BOOL ok;
+    (void)parameter;
+    ok = ReadFile(ending_server, ending_buffer, sizeof(ending_buffer), 0, &ending_read);
+    DbgPrint("[pipe-ender] ReadFile: %d, error %lu\n", ok, GetLastError());
+    return 0; /* ExitThread, the read still waiting */
+}
+
+/* A thread ends with a read waiting: the read is cancelled at the thread's
+   end, so whoever waits for its event wakes, and the next data goes to the
+   next read. */
+static void ended_reader(void)
+{
+    DWORD done = 0, thread_wait, event_wait, error;
+    HANDLE client, thread;
+    BOOL ok;
+
+    /* Byte mode (PIPE_TYPE_BYTE, 0). */
+    ending_server = CreateNamedPipeW(ENDING, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, PIPE_WAIT, 1, 64, 64, 0, 0);
+    client = CreateFileW(ENDING, GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+    DbgPrint("[pipe] a pipe for a reader that ends: %d, a client: %d\n", ending_server != INVALID_HANDLE_VALUE,
+             client != INVALID_HANDLE_VALUE);
+    zero(&ending_read, sizeof(ending_read));
+    ending_read.hEvent = CreateEventW(0, 1, 0, 0);
+    thread = CreateThread(0, 0, ending_reader, 0, 0, 0);
+    thread_wait = WaitForSingleObject(thread, 5000);
+    event_wait = WaitForSingleObject(ending_read.hEvent, 2000);
+    ok = GetOverlappedResult(ending_server, &ending_read, &done, 0);
+    error = ok ? 0 : GetLastError();
+    DbgPrint("[pipe] the read of a thread that ended: thread %lu, event %lu, result %d, error %lu\n", thread_wait,
+             event_wait, ok, error);
+    WriteFile(client, "next", 4, &done, 0);
+    overlapped_read(ending_server, 16, "after the reader's end");
+    CloseHandle(thread);
+    CloseHandle(ending_read.hEvent);
+    CloseHandle(client);
+    CloseHandle(ending_server);
+}
+
 static HANDLE anonymous_read, anonymous_write;
 
 static DWORD __stdcall stalled_writer(void *parameter)
@@ -431,6 +482,7 @@ DWORD __stdcall GuiStartup(void)
     DbgPrint("[pipe] started\n");
     message_pipe();
     transaction_pipe();
+    ended_reader();
     anonymous_pipe();
     DbgPrint("[pipe] done\n");
     ExitProcess(EXIT_STATUS);
