@@ -8,15 +8,17 @@
       de shootdowns) et StretchDIBits de 800×600 prend 3,4 et 4,9 ms (119 et 125 avant). À un seul processeur, la
       scène fait 44 et 51 images par seconde.
     - `quake-timedemo` : 2,2 à 2,3 images par seconde à quatre processeurs (trois runs), 2,3 à un seul. Un run à
-      quatre processeurs a fait 3,7, ce qu'on met sur le compte de l'hôte.
+      quatre processeurs a fait 3,7. Deux lectures restent ouvertes : les cœurs de l'hôte, ou des threads sur les
+      AP. Un essai avec QEMU tenu sur les cœurs de performance, puis d'efficacité, doit trancher.
   - **Le second critère du M8 n'est pas atteint.** Les threads de llvmpipe sont des threads GUI : le `DllMain` de
     l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre (`stw_tls_data_create` de Mesa), et Mino
     garde les threads GUI sur le processeur de démarrage. Les relevés du processeur 0 par le moniteur de QEMU, les
     trois AP restant arrêtés :
-    - la rastérisation de llvmpipe, 64,5 % ;
-    - le thread de wined3d, 25,6 % ;
-    - les fautes de pages à zéro, environ 6 % ;
+    - la rastérisation de llvmpipe, 66 % ;
+    - le thread de wined3d, 24,8 % ;
+    - les fautes de pages à zéro, 5,3 % ;
     - StretchDIBits, moins de 1 % ;
+    - les vidages de la scène, aucun relevé ;
     - les traces, environ 8 %.
   - **Vérifié** : les traces (`r_speeds` et `host_speeds` du moteur, la conversion de chaque thread GUI) étaient
     temporaires et sont retirées ; la PR ne change que des docs.
@@ -24,7 +26,8 @@
     - libérer les threads GUI, par un verrou global de USER, ou en ne menant un thread GUI au processeur de
       démarrage que le temps d'un appel à win32k ;
     - un correctif de l'ICD, qui serait un contournement ;
-    - revoir le critère : même répartie, la rastérisation ne donnerait que 4 à 5 images par seconde (estimé).
+    - revoir le critère : même répartie, la rastérisation ne donnerait que 4,5 à 5,4 images par seconde (estimé,
+      dans les runs lents).
 
 - **Le renommage des fichiers** (`claude/io-fat-rename`, M8, Io ;
   [`compat/applications.md`](compat/applications.md#le-renommage-des-fichiers-filerenameinformation-le-2026-12-12)).
