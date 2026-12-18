@@ -250,9 +250,12 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
   à 17 ms, Clear et Present) ; le StretchDIBits de 800×600 en coûte 4,5 à 13 seul. Le reste n'est pas encore mesuré à part : la
   fin de trame de llvmpipe, la copie de son tampon arrondi à ses tuiles.
 - **Ce qui limite** :
-  - Mino est monoprocesseur (le SMP est au M10) : llvmpipe n'y crée pas de threads de rastérisation
+  - le 2026-12-06, Mino était monoprocesseur : llvmpipe n'y crée pas de threads de rastérisation
     (`num_threads` vaut 0 sur un seul processeur, `lp_screen.c`) et rastérise dans le thread de wined3d, qui
-    partage le processeur avec celui du jeu ; le critère parle de 4 cœurs de l'hôte ;
+    partage le processeur avec celui du jeu. Le SMP est fait depuis, au M8 (ADR-029). À quatre processeurs,
+    llvmpipe a ses quatre threads, mais ce sont des threads GUI : le `DllMain` de l'ICD pose un crochet sur chaque
+    thread, et Mino garde les threads GUI sur le processeur de démarrage. La scène y fait 39,6 à 40,5 images par
+    seconde, contre 44 à 51 à un seul processeur ([`m8-smp.md`](m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)) ;
   - la scène n'est pas celle d'un jeu (ni textures, ni shaders, ni sommets dans un tampon) ;
   - l'accélérateur de QEMU : le mainteneur l'a précisé le 2026-12-10, le critère se mesure avec WHPX ou KVM. KVM
     n'est pas encore mesuré : `icd-build` ne tourne que sous Windows (`xtask/src/icd.rs`), et sans l'ICD les
@@ -622,8 +625,8 @@ processus, d'après la base de FS (le TEB, que le descripteur suit à chaque com
 | La sonde, qui relaie le journal par le port série | 3,5 % |
 
 Le journal et son relais (environ 7 %) sont le prix des traces : sans elles, le moteur n'écrit rien pendant la démo.
-Le reste est le dessin d'une image par llvmpipe, dans un seul thread : Mino n'a qu'un processeur actif jusqu'au M10
-(02 §2), et llvmpipe n'a alors pas de threads de rastérisation. Le code de llvmpipe lui-même (43 %) prend environ
+Le reste est le dessin d'une image par llvmpipe, dans un seul thread : Mino n'avait alors qu'un processeur actif, et
+llvmpipe n'a pas de threads de rastérisation sur un seul processeur. Le code de llvmpipe lui-même (43 %) prend environ
 230 ms d'une image de 540, l'anisotropie à 1 : sans rien d'autre, la démo n'irait qu'à quatre images par seconde
 environ. Le critère
 (20 images par seconde) n'est pas à la portée d'un réglage.
@@ -651,11 +654,45 @@ finira à temps : PASS, avec les images par seconde.
 seul processeur, avec les réglages du jeu. Les suites possibles ; le mainteneur a pris la première :
 
 1. Le multiprocesseur avant le second critère, avancé du M10 au M8 : llvmpipe rastérise dans un thread par
-   processeur. Son gain
-   n'est pas mesuré sous Mino. **Choisi le 2026-12-12** : le mainteneur a avancé le SMP au M8 (ADR-029).
+   processeur. **Choisi le 2026-12-12** : le mainteneur a avancé le SMP au M8 (ADR-029). Mesuré le 2026-12-18 :
+   aucun gain, ce qui est expliqué dans la section suivante.
 2. Les fautes de pages à zéro (14 %) et les commutations (7 %) : un gain borné, un quart d'images en plus au
    mieux.
 3. Un autre jeu, ou d'autres réglages : ce que le critère mesure change.
+
+### À quatre processeurs (2026-12-18)
+
+Mesuré avec WHPX sur `main` 68c0078d, toute la pile du SMP (puis 89da71a6 pour les runs tenus sur une classe de
+cœurs), sur un hôte que d'autres sessions ne chargeaient pas
+(le détail est dans [`m8-smp.md`](m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)). Sur les deux premières
+minutes de la démo, avec l'anisotropie à 2 :
+
+- **à quatre processeurs**, Quake fait 2,2 à 2,3 images par seconde (trois runs, R_RenderView de 431 à 449 ms en
+  médiane) ;
+- **à un seul processeur**, il fait 2,3 images par seconde (429 ms), dans le haut des six runs du 2026-12-12 ;
+- **QEMU tenu sur les cœurs de performance de l'hôte** (il en a deux, et huit d'efficacité), Quake fait 5,4 images
+  par seconde à quatre processeurs (179 ms) et 5,0 à un seul (194 ms). Sur les cœurs d'efficacité, il en fait 2,5
+  (394 ms). Sans affinité, les runs ont le temps des cœurs d'efficacité.
+
+Le second critère n'est pas atteint, même sur les cœurs de performance.
+
+- **Pourquoi aucun gain.** Le `DllMain` de l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre
+  (`stw_init_thread`, `stw_tls_data_create`). Ce crochet fait de chaque thread, dont les quatre de rastérisation de
+  llvmpipe, un thread GUI, que Mino garde sur le processeur de démarrage (ADR-029). Les trois autres processeurs
+  sont arrêtés dans les 600 relevés de la machine virtuelle, pris pendant 63 s de la démo.
+- **Ce que montrent les relevés du processeur de démarrage.** Les quatre threads de rastérisation en prennent 66 %
+  et le thread de wined3d 24,8 %. Les fautes de pages à zéro prennent 5,3 %, la copie de StretchDIBits moins de 1 %
+  et les traces environ 8 %. Les vidages de la scène ne se voient pas : ni les fonctions qui vident, ni ce que les
+  threads de rastérisation font par scène (effacer les tuiles, parcourir la scène) n'ont de relevé, et le nombre de
+  scènes par image n'est pas compté.
+- **Ce qu'une rastérisation répartie donnerait.** Sur les quatre processeurs, on l'estime à 4,5 à 5,4 images par
+  seconde sur les cœurs d'efficacité, et le thread de wined3d bornerait le débit vers 9. Sur les cœurs de
+  performance, où le run relevé donne les mêmes parts, on l'estime à 11 à 13 images par seconde, et le thread de
+  wined3d borne vers 22. Un run à quatre processeurs sans affinité a fait 3,7 images par seconde : il a eu les cœurs
+  de performance pendant une partie du run. Dans les runs relevés, aucun thread ne tourne sur les AP.
+
+Les suites possibles sont dans [`m8-smp.md`](m8-smp.md#étape-7--les-mesures-à-quatre-processeurs) : libérer les
+threads GUI du processeur de démarrage, corriger l'ICD, ou revoir le critère.
 
 ### Les fautes de pages à zéro du thread de wined3d
 
