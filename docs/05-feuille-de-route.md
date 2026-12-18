@@ -180,7 +180,8 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   la version Direct3D 8 crée son device, puis meurt d'une récursion sans fin, le llvmpipe épinglé n'ayant pas de
   filtrage anisotrope ([le blocage](compat/m8-direct3d.md#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)).
   Avec Mesa 21.3.9 (ADR-027), la démo passe ce blocage, mais à 2,2 à 2,3 images par seconde, à quatre processeurs
-  comme à un seul ([la mesure du 2026-12-18](compat/m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)).
+  comme à un seul, et à 5,4 avec QEMU tenu sur les cœurs de performance de l'hôte
+  ([la mesure du 2026-12-18](compat/m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)).
 
 ## M9 — Matériel réel et réseau
 

@@ -8,8 +8,11 @@
       de shootdowns) et StretchDIBits de 800×600 prend 3,4 et 4,9 ms (119 et 125 avant). À un seul processeur, la
       scène fait 44 et 51 images par seconde.
     - `quake-timedemo` : 2,2 à 2,3 images par seconde à quatre processeurs (trois runs), 2,3 à un seul. Un run à
-      quatre processeurs a fait 3,7. Deux lectures restent ouvertes : les cœurs de l'hôte, ou des threads sur les
-      AP. Un essai avec QEMU tenu sur les cœurs de performance, puis d'efficacité, doit trancher.
+      quatre processeurs a fait 3,7.
+    - Les cœurs de l'hôte (2 de performance, 8 d'efficacité) : avec QEMU tenu sur les cœurs de performance, Quake
+      fait 5,4 images par seconde à quatre processeurs et 5,0 à un seul ; sur les cœurs d'efficacité, 2,5. Sans
+      affinité, les runs ont le temps des cœurs d'efficacité ; le run à 3,7 a eu les cœurs de performance pendant
+      une partie du run. Aucun thread ne tourne sur les AP (600 relevés).
   - **Le second critère du M8 n'est pas atteint.** Les threads de llvmpipe sont des threads GUI : le `DllMain` de
     l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre (`stw_tls_data_create` de Mesa), et Mino
     garde les threads GUI sur le processeur de démarrage. Les relevés du processeur 0 par le moniteur de QEMU, les
@@ -27,8 +30,8 @@
     - libérer les threads GUI, par un verrou global de USER, ou en ne menant un thread GUI au processeur de
       démarrage que le temps d'un appel à win32k ;
     - un correctif de l'ICD, qui serait un contournement ;
-    - revoir le critère : même répartie, la rastérisation ne donnerait que 4,5 à 5,4 images par seconde (estimé,
-      dans les runs lents).
+    - revoir le critère : même répartie, la rastérisation ne donnerait que 4,5 à 5,4 images par seconde sur les
+      cœurs d'efficacité, 11 à 13 sur les deux cœurs de performance (estimé).
 
 - **Le renommage des fichiers** (`claude/io-fat-rename`, M8, Io ;
   [`compat/applications.md`](compat/applications.md#le-renommage-des-fichiers-filerenameinformation-le-2026-12-12)).

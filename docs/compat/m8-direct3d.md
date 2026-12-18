@@ -668,9 +668,12 @@ minutes de la démo, avec l'anisotropie à 2 :
 
 - **à quatre processeurs**, Quake fait 2,2 à 2,3 images par seconde (trois runs, R_RenderView de 431 à 449 ms en
   médiane) ;
-- **à un seul processeur**, il fait 2,3 images par seconde (429 ms), dans le haut des six runs du 2026-12-12.
+- **à un seul processeur**, il fait 2,3 images par seconde (429 ms), dans le haut des six runs du 2026-12-12 ;
+- **QEMU tenu sur les cœurs de performance de l'hôte** (il en a deux, et huit d'efficacité), Quake fait 5,4 images
+  par seconde à quatre processeurs (179 ms) et 5,0 à un seul (194 ms). Sur les cœurs d'efficacité, il en fait 2,5
+  (394 ms). Sans affinité, les runs ont le temps des cœurs d'efficacité.
 
-Le second critère n'est pas atteint.
+Le second critère n'est pas atteint, même sur les cœurs de performance.
 
 - **Pourquoi aucun gain.** Le `DllMain` de l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre
   (`stw_init_thread`, `stw_tls_data_create`). Ce crochet fait de chaque thread, dont les quatre de rastérisation de
@@ -682,9 +685,10 @@ Le second critère n'est pas atteint.
   threads de rastérisation font par scène (effacer les tuiles, parcourir la scène) n'ont de relevé, et le nombre de
   scènes par image n'est pas compté.
 - **Ce qu'une rastérisation répartie donnerait.** Sur les quatre processeurs, on l'estime à 4,5 à 5,4 images par
-  seconde, et le thread de wined3d bornerait le débit vers 9. Ces chiffres valent pour ces runs. Un run à quatre
-  processeurs a fait 3,7 images par seconde, et deux lectures en restent ouvertes : les cœurs de l'hôte, qui
-  doubleraient ces chiffres sur les plus rapides, ou des threads qui auraient tourné sur les AP.
+  seconde sur les cœurs d'efficacité, et le thread de wined3d bornerait le débit vers 9. Sur les cœurs de
+  performance, où le run relevé donne les mêmes parts, on l'estime à 11 à 13 images par seconde, et le thread de
+  wined3d borne vers 22. Un run à quatre processeurs sans affinité a fait 3,7 images par seconde : il a eu les cœurs
+  de performance pendant une partie du run, et aucun thread n'a tourné sur les AP.
 
 Les suites possibles sont dans [`m8-smp.md`](m8-smp.md#étape-7--les-mesures-à-quatre-processeurs) : libérer les
 threads GUI du processeur de démarrage, corriger l'ICD, ou revoir le critère.

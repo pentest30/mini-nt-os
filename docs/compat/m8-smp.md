@@ -166,7 +166,10 @@ SetThreadAffinityMask pour lire son APIC ID.
 
 Mesurées les 2026-12-17 et 18 avec WHPX, sur `main` 68c0078d (la PR 265, toute la pile du SMP), sur secteur.
 L'hôte est un Core i7-1355U (2 cœurs de performance et 8 d'efficacité, 12 processeurs logiques), avec QEMU 11.1.
-Aucun autre QEMU ne tournait pendant les mesures.
+Aucun autre QEMU ne tournait pendant les mesures. Sauf mention, QEMU pouvait tourner sur tous les processeurs de
+l'hôte. Les runs du 2026-12-18 à partir de 2 h 46 le tiennent sur une classe de cœurs, par l'affinité de son
+processus posée juste après son démarrage : les cœurs de performance (processeurs logiques 0 à 3) ou d'efficacité
+(4 à 11).
 
 **La méthode.** Chaque run attendait qu'aucun QEMU ne tourne, que l'hôte soit sur secteur et occupé à 20 % au plus.
 Pendant le run, la charge des autres processus était relevée toutes les 15 s. C'est la somme de leurs temps de
@@ -185,6 +188,9 @@ l'écran. Les traces de Quake (`+r_speeds 1 +host_speeds 1`) sont temporaires, j
 | 4, le 2026-12-13, avant le lot | 119 et 125 ms | 6,7 et 7,4 | 25,6 et 25,7 | 5,2 et 5,5 |
 | 1, le 2026-12-17 | 1,6 et 3,3 ms | 137 et 165 | 70 et 84 | 44 et 51 |
 | 4, les 2026-12-17 et 18 | 3,4 et 4,9 ms | 77 et 92 | 66 et 84 | 39,6 et 40,5 |
+| 1, le 2026-12-18, sur les cœurs de performance | 1,1 et 1,4 ms | 222 et 256 | 129 et 150 | 90 et 93,5 |
+| 1, le 2026-12-18, sur les cœurs d'efficacité | 1,7 et 1,8 ms | 146 et 183 | 92 et 96 | 64,7 et 66,6 |
+| 1, le 2026-12-18, sans affinité | 1,7 et 2,6 ms | 158 et 176 | 68 et 77 | 42,5 et 45,4 |
 
 - Le lot de l'étape 4 a ôté ce qui coûtait à quatre processeurs. La copie passe de 120 ms à 3 à 5 ms, et la scène
   de 5,4 à 40 images par seconde, au-dessus de 20 pour cette scène simple. Un troisième run à quatre processeurs
@@ -201,6 +207,11 @@ l'écran. Les traces de Quake (`+r_speeds 1 +host_speeds 1`) sont temporaires, j
   - la sonde (`winlogon.exe` sur le disque de ce scénario) a dix threads GUI, dont neuf convertis par le crochet de
     Mesa ;
   - dans les 57 relevés pris pendant ses mesures, les trois AP sont arrêtés.
+- **Les cœurs de l'hôte comptent.** Sur les cœurs de performance, la scène va 1,4 fois plus vite que sur les cœurs
+  d'efficacité. Sans affinité, elle va moins vite que sur les uns et les autres, comme le 2026-12-17 : le processeur
+  virtuel reste sur les cœurs d'efficacité et passe de l'un à l'autre. La charge de chaque processeur logique,
+  relevée toutes les 15 s, le montre : 50 à 75 % sur l'un des cœurs d'efficacité, puis sur un autre. Les runs sans
+  affinité sont donc ceux des cœurs lents.
 
 **`quake-timedemo`** : images par seconde sur les deux premières minutes de la démo, d'après `r_speeds`. Le
 temps d'une image se mesure dans R_RenderView, avec `gl_texture_anisotropy` à 2, la valeur du `default.cfg` de
@@ -215,15 +226,22 @@ LibreQuake.
 | 4s, la machine virtuelle relevée par le moniteur de QEMU | 4 | 3 % | 2,28 | 431 ms |
 | 4d, avec la trace des conversions (plus bas) | 4 | 2 % | 2,19 | 449 ms |
 | 4a | 4 | 6 % en moyenne, jusqu'à 26 % par moments | 3,68 | 201 ms |
+| 1p, sur les cœurs de performance | 1 | 2 % | 5,03 | 194 ms |
+| 1e, sur les cœurs d'efficacité | 1 | 2 % | 2,48 | 394 ms |
+| 4p, sur les cœurs de performance, relevé par le moniteur de QEMU | 4 | 3 % | 5,41 | 179 ms |
 
 Par tranches de 30 s sur toute la démo, sans la dernière qui est incomplète :
 
 - à un processeur, de 1,8 à 2,5 images par seconde quand l'hôte est calme, et de 0,9 à 2,1 quand d'autres sessions
   le chargent ;
-- à quatre processeurs (4c, 4s et 4d), de 2,1 à 2,4.
+- à quatre processeurs (4c, 4s et 4d), de 2,1 à 2,4 ;
+- sur les cœurs de performance, de 5,0 à 5,1 à un processeur (1p) et de 5,1 à 5,5 à quatre (4p) ; sur les cœurs
+  d'efficacité (1e), de 2,4 à 2,6.
 
-**Le verdict : le second critère du M8 n'est pas atteint.** Quake fait 2,2 à 2,3 images par seconde à quatre
-processeurs, comme à un seul (2,3), soit un dixième des 20 demandées. Le run 4a est à part : voir plus bas.
+**Le verdict : le second critère du M8 n'est pas atteint.** Sans affinité, Quake fait 2,2 à 2,3 images par seconde
+à quatre processeurs, comme à un seul (2,3), soit un dixième des 20 demandées. Sur les cœurs de performance de
+l'hôte, il en fait 5,4 à quatre processeurs et 5,0 à un seul, environ un quart. Le run 4a, à 3,7, est expliqué plus
+bas.
 
 **Pourquoi quatre processeurs ne changent rien : les threads de llvmpipe sont des threads GUI.**
 
@@ -287,34 +305,31 @@ et 4d, à 2,2 et 2,3 images par seconde.
   environ 4,5 images par seconde, 5,4 sans les traces.
 - Même avec une rastérisation qui ne coûte rien, le thread de wined3d (25 %) bornerait le débit vers 9 images par
   seconde.
+- Sur les cœurs de performance, le run 4p donne les mêmes parts : 66 % aux threads de rastérisation et 24,5 % au
+  thread de wined3d, pour 185 ms par image. Le même calcul donne environ 11 images par seconde, 12 à 13 sans les
+  traces, et le thread de wined3d borne vers 22. C'est un plafond : l'hôte n'a que deux cœurs de performance, et
+  quatre processeurs virtuels s'y partageraient deux cœurs à deux threads chacun.
 
-Le critère demande une image toutes les 50 ms ; elle en prend 440 dans ces runs.
+Le critère demande une image toutes les 50 ms ; elle en prend 440 dans les runs sans affinité, 185 sur les cœurs de
+performance.
 
 **Le run 4a.** Le premier run à quatre processeurs, le 2026-12-18 à 0 h 12, a fait 3,7 images par seconde sur ses
 deux premières minutes : 2,1 dans ses 30 premières secondes, comme les autres, puis de 3,2 à 5,2, avec R_RenderView
 de 165 à 226 ms.
 
-Ce run n'a pas été relevé, et deux lectures restent ouvertes.
+Deux lectures étaient possibles : les cœurs de l'hôte, ou des threads qui auraient tourné sur les AP. L'essai du
+2026-12-18 à 3 h, QEMU tenu sur une classe de cœurs (les runs 1p, 1e et 4p du tableau), tranche pour les cœurs de
+l'hôte.
 
-- **L'hôte.** Le processeur virtuel 0 aurait tourné sur un cœur de performance de l'hôte, ou à une fréquence plus
-  haute. Plusieurs faits vont dans ce sens :
-  - le changement est venu au milieu du run, alors que les threads étaient placés avant la démo : les mêmes dix
-    threads y étaient convertis, donc gardés sur le processeur de démarrage ;
-  - l'accélération est venue pendant que d'autres sessions chargeaient l'hôte (leurs processus, de 4 à 15 %), ce
-    qui n'est arrivé dans aucun des runs 4c, 4d et 4s (2 à 3 %) ;
-  - les deux runs à un processeur de `d3d9-fps` du 2026-12-17, sur un hôte au repos, diffèrent aussi du simple au
-    double sur StretchDIBits (1,6 et 3,3 ms).
-
-  Si c'est le cas, les 2,2 à 2,3 images par seconde des autres runs et les estimations du dessus sont celles des
-  cœurs lents, et doubleraient sur les rapides.
-- **Des threads sur les AP.** Les 4,6 à 5,2 images par seconde de 4a sont aussi ce qu'on estime pour une
-  rastérisation répartie. La colonne de QEMU (la charge de l'hôte moins celle des autres processus) est montée
-  d'environ un processeur virtuel, de 12–15 % à 22–25 %, ce qu'un cœur plus rapide n'expliquerait pas. Mais les
-  processus courts des autres sessions tombent aussi dans cette colonne, et l'ordonnanceur ne donne aux threads GUI
-  que le processeur de démarrage.
-
-Un essai doit trancher : `d3d9-fps` et `quake-timedemo` avec QEMU tenu sur les cœurs de performance de l'hôte, puis
-sur ses cœurs d'efficacité.
+- **Sur les cœurs de performance, Quake va deux fois plus vite** : 5,0 images par seconde (194 ms) contre 2,5
+  (394 ms) sur les cœurs d'efficacité. Le run 1c sans affinité (2,3, 429 ms) a le temps des cœurs d'efficacité,
+  comme les runs sans affinité de `d3d9-fps`.
+- **Le run 4a a le temps des cœurs de performance pendant une partie du run** : après la première, ses tranches de
+  30 s vont de 165 à 226 ms, près de 4p (179 ms) et de 1p (194 ms), loin des 430 à 450 ms des runs sans affinité.
+  Le changement est venu au milieu du run, pendant que d'autres sessions
+  chargeaient l'hôte (leurs processus, de 4 à 15 %). Ce run n'a pas été relevé.
+- **Pas de threads sur les AP** : dans les 600 relevés du run 4p, les trois AP sont arrêtés, et quatre processeurs
+  n'y gagnent que 8 % sur un seul.
 
 **Ce qui reste au mainteneur.** Aucune de ces suites n'est faite ici.
 
@@ -328,8 +343,9 @@ sur ses cœurs d'efficacité.
 2. **Un correctif de l'ICD** (`icd::PATCHES`) qui ne pose pas le crochet sur les threads de llvmpipe. Ce serait le
    contournement d'une limite de Mino, à documenter comme tel (règle 9), pour le même gain.
 3. **Le critère lui-même.** Même avec la rastérisation répartie, Quake ferait environ 4,5 à 5,4 images par seconde
-   dans les runs lents, et le thread de wined3d le borne vers 9. Ces deux chiffres doubleraient sur les cœurs
-   rapides de l'hôte, si c'est eux qui expliquent le run 4a. Pour 20, une image devrait coûter encore deux à quatre
-   fois moins.
-   Les leviers possibles : d'autres réglages du jeu, une autre scène de référence, un hôte plus rapide, ou KVM
-   (pas encore mesuré). C'est à trancher.
+   sur les cœurs d'efficacité de cet hôte, et 11 à 13 sur ses deux cœurs de performance (estimé). Le thread de
+   wined3d le borne vers 9 sur les uns, 22 sur les autres. Pour 20, il faudrait la rastérisation répartie, des
+   cœurs rapides, et moins de travail par image (sans les traces, par exemple).
+   Les leviers possibles : d'autres réglages du jeu, une autre scène de référence, un hôte plus rapide ou KVM (pas
+   encore mesuré). Pour les mesures, QEMU tenu sur les cœurs de performance, ce que xtask ne fait pas. C'est à
+   trancher.
