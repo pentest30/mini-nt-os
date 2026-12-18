@@ -38,6 +38,7 @@ pub mod process_parameters;
 pub mod rundown;
 pub mod session;
 pub mod system_dll;
+pub mod thread_io;
 
 pub use eprocess::{create_process, lookup_process, set_create_process_notify, system_process, EProcess, PROCESS_TYPE};
 pub use ethread::{

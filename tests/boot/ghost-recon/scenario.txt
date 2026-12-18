@@ -1,0 +1,47 @@
+# M8: Ghost Recon (2001) from the maintainer's CD, protected by SafeDisc v2
+# (docs/compat/ghost-recon.md). Its files, but directx8\ and ubicom\ (the
+# redistributables of DirectX 8 and of the ubi.com client), go to C:\GRECON
+# (`requires = ghost-recon`: `cargo xtask fetch-ghost-recon --from DIR`;
+# without them, skipped). GRBENCH.EXE (tests/native/grbench.c), the shell of
+# the logged-on user, starts its InstallShield 6 Setup.exe, answers each
+# wizard page that waits by its default button (No to a dialog that speaks of
+# DirectX or ubi.com), then renames dbghelp.dll, starts the installed game
+# with -nointro and reports what stops it.
+#
+# A floor, where SafeDisc stops the game: GhostRecon.exe starts SafeDisc's
+# helper (~ef7194.tmp), then its drvmgt.dll creates the secdrv driver service
+# and reads the service's DACL; ReactOS's services.exe gives a driver service
+# no security descriptor, faults on the NULL one, and the call ends in an RPC
+# fault 0x3e6 (ERROR_NOACCESS). The game shows no window in 240 s, and the
+# bench terminates it. At that marker, an NMI makes the kernel report its
+# threads under TCG or KVM; under WHPX the NMI gives no report (run 9b), so
+# the floor does not expect it. The `keys` line also gives the run a
+# monitor: a run that hangs leaves hang.txt. When the game goes further,
+# the floor fails: move it to the new blocker.
+#
+# With WHPX (`--accel whpx`), the run took 3 h 17 min (the second boot 3 h
+# 14 min, the installation 6 668 s of the guest's clock): under TCG, it
+# would not end in time.
+features = test-smss, interactive
+requires = userland, native, ghost-recon
+session = GRBENCH.EXE
+boots = 2
+cpus = default
+memory = 512
+timeout = 14400
+keys = [grbench] BLOCKED: no window of the game => nmi
+expect = [grbench] the bench starts in the user's session
+expect = [grbench] C:\GRECON: 35 files
+expect = [grbench] setup started
+expect = [grbench] setup ended: exit code 0
+expect = [grbench] installed: C:\Program Files\Red Storm Entertainment\Ghost Recon\GhostRecon.exe
+expect = [grbench] dbghelp.dll in the game's directory: absent
+expect = [grbench] game started
+expect = [grbench] process: ~ef7194.tmp
+expect = we got fault packet with status 0x3e6
+expect = [grbench] BLOCKED: no window of the game
+expect = [grbench] report done
+forbid = [grbench] the game shows a window
+forbid = [grbench] game ended
+forbid = [grbench] FAIL
+forbid = *** STOP:

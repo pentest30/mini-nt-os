@@ -12,12 +12,15 @@
 //! faite ([`Request::wait`]), qui reprend lui-même le résultat
 //! ([`Request::take`]).
 //!
+//! La fin d'un thread annule ses demandes qui attendent encore
+//! (IoCancelThreadIo : la liste du thread, `ps::thread_io`, que tiennent les
+//! appels système). Entre le début de sa fin et cette annulation, une
+//! demande du thread est abandonnée ([`Requester::abandoned`]) : elle n'est
+//! plus servie (une lecture ne prend plus de données) et finit annulée.
+//!
 //! Pas encore : les routines d'annulation (IoSetCancelRoutine) ; un pilote
-//! annule lui-même (NtCancelIoFile, la fin d'une attente bornée), et une
-//! demande dont le thread se termine est abandonnée ([`Requester::abandoned`]) :
-//! elle n'est plus servie, et sa fin ne livre que ce qui ne touche pas au
-//! processus du demandeur (ses événements, comme IopCompleteRequest pour un
-//! IRP qu'IoCancelThreadIo annule).
+//! annule lui-même (NtCancelIoFile, la fin d'une attente bornée, la fin d'un
+//! thread).
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -126,13 +129,14 @@ pub trait Requester: Send + Sync {
     fn thread_id(&self) -> u32;
 
     /// Le thread demandeur se termine : la demande n'est plus servie (une
-    /// lecture ne prend plus de données) ; à sa fin, [`deliver`](Self::deliver)
-    /// ne livre que ce qui ne touche pas à son processus.
+    /// lecture ne prend plus de données, elle finit annulée), et sa fin
+    /// l'annulera (IoCancelThreadIo). [`deliver`](Self::deliver) écrit
+    /// encore son bloc d'état et signale ses événements, sans APC de fin.
     fn abandoned(&self) -> bool;
 
     /// La demande finit : livre `completed` au demandeur. Appelé une fois,
     /// hors des verrous du pilote, avant que la demande ne soit signalée,
-    /// le demandeur abandonné compris : ses événements sont signalés.
+    /// le demandeur abandonné compris.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL.

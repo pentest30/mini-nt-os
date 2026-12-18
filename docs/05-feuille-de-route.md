@@ -170,6 +170,12 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
 
 **Critères de sortie**
 - [ ] *Ghost Recon* (GOG) atteint le menu principal, puis une mission jouable (`docs/compat/ghost-recon.md`).
+  Le mainteneur n'a que le CD de 2001, protégé par SafeDisc v2 : il l'a fait essayer jusqu'au contrôle de SafeDisc
+  le 2026-12-12 ([le CD](compat/ghost-recon.md#le-cd-du-mainteneur-safedisc-v2-le-2026-12-12), sans contourner
+  SafeDisc). L'installation va au bout ; le jeu s'arrête au premier pas de SafeDisc, l'installation du pilote
+  `secdrv`, sur un défaut du `services.exe` de ReactOS ([le jeu](compat/ghost-recon.md#le-jeu-jusquau-contrôle-de-safedisc),
+  scénario plancher `ghost-recon`). Ce critère n'est pas atteignable ainsi : il attend toujours la version GOG 1.4,
+  sans DRM.
 - [ ] Un jeu libre de référence, en Direct3D 9 ou 8 ([Quake : LibreQuake sous Mark V en Direct3D 8](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10),
   choisi le 2026-12-10), affiche au moins 20 images par seconde en 800×600 sous QEMU avec un accélérateur
   (WHPX sous Windows, KVM sous Linux, ce dernier pas encore mesuré : sous TCG, le critère est hors de portée ;

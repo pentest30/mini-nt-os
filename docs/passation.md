@@ -33,6 +33,65 @@
     - un correctif de l'ICD, qui serait un contournement ;
     - revoir le critère : même répartie, la rastérisation ne donnerait que 4,5 à 5,4 images par seconde sur les
       cœurs d'efficacité, 11 à 13 sur les deux cœurs de performance (estimé).
+- ***Ghost Recon* depuis le CD du mainteneur, jusqu'au contrôle de SafeDisc** (`claude/m8-ghost-recon-safedisc`,
+  M8, `xtask` et un banc ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-cd-du-mainteneur-safedisc-v2-le-2026-12-12)).
+  - **Avant.** Le premier critère du M8 vise la version GOG 1.4. Le mainteneur n'a que le CD de 2001, protégé par
+    SafeDisc v2 : il a choisi le 2026-12-12 de l'essayer jusqu'au contrôle de SafeDisc, sans le contourner.
+  - **Ce qui change.**
+    - `cargo xtask fetch-ghost-recon --from DIR` (`xtask/src/ghost_recon.rs`) : 35 fichiers vérifiés (taille,
+      SHA-256) et copiés dans `third_party/ghost-recon/`, sans `directx8\` ni `ubicom\` ; `requires = ghost-recon`
+      les met dans `C:\GRECON`. `data2.cab` va tel quel (le choix du mainteneur, le précédent d'OpenOffice).
+    - Le banc `tests/native/grbench.c` : l'InstallShield 6 du CD au bout (le bouton par défaut ; No aux dialogues
+      de DirectX ou d'ubi.com), `dbghelp.dll` renommé puis vérifié absent, le jeu lancé avec `-nointro` et regardé
+      240 s.
+    - Le scénario `ghost-recon`, hors CI, est un plancher au blocage : la faute RPC 0x3e6 du gestionnaire des
+      services, aucune fenêtre en 240 s, puis la fin des deux processus du jeu, que le banc termine. Le NMI à ce
+      marqueur relève les threads sous TCG ou KVM, pas sous WHPX : le plancher ne l'attend pas.
+    - Les corrections de Mino que l'installation demandait sont dans leurs PR : 247 (ses tests dans la 256), 259,
+      262 et 263.
+  - **Ce qui reste.**
+    - Le blocage est un défaut du `services.exe` de ReactOS : un service de pilote n'a pas de descripteur de
+      sécurité, et QueryServiceObjectSecurity le passe NULL à `ntdll`. Rien à faire dans Mino. L'étape suivante
+      serait NtLoadDriver pour `secdrv.sys`, que Mino n'a pas.
+    - L'invité s'arrête plusieurs secondes au démarrage d'un processus sous WHPX (la boucle du banc muette pendant
+      4,4 s au run 8), d'où l'échec du run 6 : à diagnostiquer, dans une tâche à part.
+    - Le critère du M8 attend toujours la version GOG 1.4.
+  - **Vérifié** (WHPX).
+    - Le run 11 (2026-12-18, seul sur l'hôte, la tête de la branche : `main` avec les PR 259 et 263) : le scénario
+      tel qu'il est commité passe en 3 754 s. L'installation finit avec le code 0 en 3 279 s (l'horloge de
+      l'invité ; 955 Mio, 5 578 fichiers, aucune copie forcée), puis la faute 0x3e6 et aucune fenêtre du jeu en
+      240 s.
+    - Le run 10 (2026-12-17, 186d7f85, sans la PR 259, l'hôte chargé par d'autres sessions) a échoué sur le
+      temps : `Setup.exe` tournait encore à la limite du banc (11 000 s), avec 724 Mio et 4 168 fichiers
+      installés, 4 249 copies forcées. Le run 11 l'a refait sans rien changer au scénario.
+    - Le run 9b (2026-12-17, sans traces, la branche avec `main` et la PR 263, sans la PR 259, l'hôte chargé par
+      d'autres QEMU) : chaque marqueur du plancher, dans l'ordre ; l'installation finit avec le code 0 en 8 115 s,
+      avec 5 668 copies forcées faute de renommage, puis la faute 0x3e6 et aucune fenêtre en 240 s. Le NMI n'y a
+      rien relevé (WHPX), et le scénario l'attendait : il ne l'attend plus.
+    - Les runs 7 et 8 passaient la même route, le run 8 avec des traces temporaires (jamais commitées) qui ont
+      montré la faute dans `services.exe` et la course du run 6.
+- **La fin d'un thread annule ses E/S** (`claude/io-cancel-thread-end`, Io et Ps ; IoCancelThreadIo ;
+  [`compat/m5-csrss.md`](compat/m5-csrss.md), écarts des tubes nommés).
+  - **Avant.** Une demande en attente d'un thread qui se termine restait dans la file de son pilote. Une lecture de
+    tube ne finissait qu'à l'arrivée de données, qu'elle ne prenait pas, sans rien écrire dans le processus : un autre
+    thread qui attendait son événement ou son OVERLAPPED attendait jusque-là (`STATUS_PENDING`, ERROR_IO_INCOMPLETE).
+  - **Ce qui change.**
+    - Ps tient les E/S de chaque thread (`ps::thread_io::ThreadIo`, la IrpList) ; `exit_thread` les annule après le
+      rappel de win32k, comme PspExitThread (`ThreadIo::cancel_all`).
+    - `sys::io_call` inscrit chaque demande dans la liste de son thread (`ThreadRequest` : des références faibles,
+      la demande annulée par le `cancel` de son fichier, celui de NtCancelIoFile).
+    - Une demande finie après le début de la fin de son thread écrit encore son bloc d'état et signale ses
+      événements, sans APC de fin (ses APC sont déjà vidées). Un espace d'adresses rendu n'est pas touché : la
+      copie passe par le rundown du processus.
+    - Scénario `pipes` : un thread qui se termine pendant une lecture asynchrone ; l'événement est signalé, l'OVERLAPPED
+      dit ERROR_OPERATION_ABORTED (995), et l'écriture suivante va à la lecture suivante.
+  - **Vérifié** (2026-12-17) : `kernel/ps` (2 tests de `thread_io`), `io-manager` ; noyau construit. Le scénario
+    `pipes` tourne en CI (AMD et Intel), pas sur ce PC. Une mutation en CI (le 2026-12-17, sur une branche jetable :
+    `exit_thread` sans `cancel_all`) le fait échouer sur AMD et Intel : « thread 0, event 258, result 0, error 996 »,
+    l'écriture suivante allant quand même à la lecture suivante.
+  - **Pas encore** : l'attente d'IoCancelThreadIo que les pilotes finissent les demandes annulées (ceux de Mino les
+    finissent dans l'appel) ; les routines d'annulation (IoSetCancelRoutine).
 
 - **Le renommage des fichiers** (`claude/io-fat-rename`, M8, Io ;
   [`compat/applications.md`](compat/applications.md#le-renommage-des-fichiers-filerenameinformation-le-2026-12-12)).
@@ -4197,9 +4256,8 @@ aussi (étape 8). `NtOpenKey`, `NtQueryValueKey`, `NtOpenDirectoryObject`, `NtOp
   rien qui lise ces champs avant `services.exe`.
 - Tubes nommés (étape 24) : la sécurité des tubes (descripteur ignoré ; FSCTL_PIPE_IMPERSONATE,
   FSCTL_PIPE_TRANSCEIVE, les événements de tube : `STATUS_NOT_IMPLEMENTED`) ; FSCTL_PIPE_WAIT attend dans l'appel même
-  sur un fichier asynchrone ; une attente synchrone ne s'interrompt pas pour une APC ; pas de ports de complétion ; la
-  fin d'un thread n'annule pas ses demandes (IoCancelThreadIo), elles sont abandonnées ; les lectures en attente ne
-  prennent pas de quota ; ni énumération de la racine ni FileBasic/FileStandard d'un tube ; les E/S des volumes restent
+  sur un fichier asynchrone ; une attente synchrone ne s'interrompt pas pour une APC ; pas de ports de complétion ; les
+  lectures en attente ne prennent pas de quota ; ni énumération de la racine ni FileBasic/FileStandard d'un tube ; les E/S des volumes restent
   synchrones (un événement ou une APC : `STATUS_NOT_IMPLEMENTED`).
 - Files de messages : le masque de GetQueueStatus (`QS_ALLINPUT | QS_ALLPOSTMESSAGE | QS_SMRESULT`) ne filtre que des
   bits que la file ne produit pas encore (une mutation qui le retire survit).

@@ -812,8 +812,11 @@ NtIsProcessInJob manquent, tolérés.
   manquait aussi, est fait au M8 (`io::npfs::PipeFile::transceive`).
 - FSCTL_PIPE_WAIT attend dans l'appel, même sur un fichier asynchrone ; une attente synchrone ne s'interrompt pas pour
   une APC (`FILE_SYNCHRONOUS_IO_ALERT` vaut `NONALERT`) ; pas de ports de complétion.
-- La fin d'un thread n'annule pas ses demandes (IoCancelThreadIo) : une demande dont le thread se termine est
-  abandonnée (une lecture ne prend plus de données), finie sans rien livrer.
+- La fin d'un thread annule ses demandes qui attendent (IoCancelThreadIo, fait au M8 : `ps::thread_io`) : elles
+  finissent avec `STATUS_CANCELLED`, leur bloc d'état écrit et leurs événements signalés, sans APC de fin. Entre le
+  début de sa fin et l'annulation, une demande du thread n'est plus servie (une lecture ne prend plus de données) et
+  finit annulée. Écart avec NT : IoCancelThreadIo y attend que les pilotes finissent les IRP annulés, par tranches de
+  100 ms ; ceux de Mino les finissent dans l'appel qui les annule.
 - Les lectures en attente ne prennent pas de quota (NPFS les compte) ; ce qu'une extrémité peut écrire
   (`WriteQuotaAvailable`) est le quota libre du sens où elle écrit (ReactOS prend, pour le client, le quota de l'autre
   sens).

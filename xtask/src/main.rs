@@ -27,6 +27,7 @@ mod apps;
 mod docs;
 mod fat32;
 mod game;
+mod ghost_recon;
 mod icd;
 mod inflate;
 mod install;
@@ -130,6 +131,13 @@ commands:
           download the reference game of M8 (docs/compat/m8-direct3d.md):
           the Mark V engine and the LibreQuake data, check their size and
           SHA-256 and unpack what the disk needs into third_party/game/
+  fetch-ghost-recon
+          check the files of the maintainer's Ghost Recon CD (docs/compat/
+          ghost-recon.md) against their size and SHA-256 and copy them into
+          third_party/ghost-recon/, but directx8\\ and ubicom\\ (Microsoft's
+          redistributables); nothing is downloaded
+          --from DIR          the directory of the CD's files (or
+                              MINO_GHOST_RECON_CD)
 
 firmware and emulator (run, test):
   --ovmf FILE | --ovmf-code FILE [--ovmf-vars FILE] | --qemu FILE
@@ -185,6 +193,7 @@ fn dispatch(mut args: Args) -> Result<()> {
         }
         Some("icd-build") => icd::build(&ws, args),
         Some("fetch-game") => game::fetch(&ws, args),
+        Some("fetch-ghost-recon") => ghost_recon::fetch(&ws, args),
         Some("help") | Some("-h") | Some("--help") | None => {
             print!("{USAGE}");
             Ok(())
@@ -496,6 +505,22 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
         } else {
             Vec::new()
         };
+        // Ghost Recon's CD, in `C:\GRECON` of a disk of its own.
+        let ghost_recon_files = if sc.requires_ghost_recon {
+            match ghost_recon::disk_files(ws) {
+                Some(files) => files,
+                None => {
+                    println!(
+                        "xtask: SKIP {}: needs Ghost Recon's CD (cargo xtask fetch-ghost-recon --from DIR)",
+                        sc.name
+                    );
+                    skipped.push(sc.name.clone());
+                    continue;
+                }
+            }
+        } else {
+            Vec::new()
+        };
         if let Some(program) = &sc.initial_command {
             put_initial_command(&mut extra_files, program)?;
         }
@@ -567,6 +592,8 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     apps_disk(ws, &run_dir, image, &extra_files, &in_apps, app.free_mib)?;
                 } else if sc.requires_game {
                     game_disk(ws, &run_dir, image, &extra_files, &icd_files, &game_files)?;
+                } else if sc.requires_ghost_recon {
+                    ghost_recon_disk(ws, &run_dir, image, &extra_files, &ghost_recon_files)?;
                 } else if sc.requires_icd {
                     icd_disk(ws, &run_dir, image, &extra_files, &icd_files)?;
                 } else {
@@ -881,6 +908,39 @@ fn game_disk_lines(
     lines
 }
 
+/// The system disk `C:` of a scenario with Ghost Recon's CD (`requires =
+/// ghost-recon`): the ramdisk's files (`extra_files`), the rest of the
+/// ReactOS tree ([`userland::whole_tree`], as an installed system has it),
+/// the CD's files in `GRECON` (`cd_files`, from [`ghost_recon::disk_files`])
+/// and room for the installation ([`ghost_recon::FREE_MIB`]).
+fn ghost_recon_disk(
+    ws: &Workspace,
+    run_dir: &Path,
+    image: &Path,
+    extra_files: &[String],
+    cd_files: &[(PathBuf, String)],
+) -> Result<()> {
+    let have: Vec<(PathBuf, String)> = extra_files
+        .iter()
+        .filter_map(|file| file.rsplit_once(':').map(|(host, fat)| (PathBuf::from(host), fat.to_string())))
+        .collect();
+    let tree = userland::whole_tree(ws, &have)
+        .ok_or("ghost-recon: needs the ReactOS userland (cargo xtask fetch-userland)")?;
+    let lines = ghost_recon_disk_lines(extra_files, &tree, cd_files);
+    mkfat_disk(ws, &run_dir.join("ghost-recon-disk.lst"), image, &lines, ghost_recon::FREE_MIB)
+}
+
+/// The `HOST:FAT_PATH` lines of [`ghost_recon_disk`] for `mkfat`.
+fn ghost_recon_disk_lines(
+    extra_files: &[String],
+    tree: &[(PathBuf, String)],
+    cd_files: &[(PathBuf, String)],
+) -> Vec<String> {
+    let mut lines = extra_files.to_vec();
+    lines.extend(tree.iter().chain(cd_files).map(|(path, fat)| format!("{}:{fat}", path.display())));
+    lines
+}
+
 /// Writes the FAT32 `image` of `lines` (`HOST:FAT_PATH`) with `free_mib` of
 /// free room, through the file `list`: a whole tree does not fit a command
 /// line.
@@ -1085,6 +1145,21 @@ mod tests {
             format!("{}:QUAKE/id1/pak0.pak", PathBuf::from("/g/quake/id1/pak0.pak").display()),
         ];
         assert_eq!(lines, expected);
+    }
+
+    /// `C:` of a `requires = ghost-recon` scenario: the ramdisk's files, the
+    /// rest of the ReactOS tree, then the CD in `GRECON`.
+    #[test]
+    fn the_ghost_recon_disk_has_the_tree_and_the_cd() {
+        let files = ["/u/ntdll.dll:WINDOWS/SYSTEM32/NTDLL.DLL".to_string()];
+        let tree = [(PathBuf::from("/u/ole32.dll"), "WINDOWS/system32/ole32.dll".to_string())];
+        let cd = [(PathBuf::from("/g/cd/Setup.exe"), "GRECON/Setup.exe".to_string())];
+        let expected = [
+            "/u/ntdll.dll:WINDOWS/SYSTEM32/NTDLL.DLL".to_string(),
+            format!("{}:WINDOWS/system32/ole32.dll", PathBuf::from("/u/ole32.dll").display()),
+            format!("{}:GRECON/Setup.exe", PathBuf::from("/g/cd/Setup.exe").display()),
+        ];
+        assert_eq!(ghost_recon_disk_lines(&files, &tree, &cd), expected);
     }
 
     #[test]
