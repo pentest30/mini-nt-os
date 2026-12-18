@@ -842,6 +842,16 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `stdole32.tlb` : RegisterTypeLibraries de `syssetup`, par le *registrar* d'`atl100`), que `xtask` met sur le disque
   avec `rpcss.exe` ; scénario `com-local-server` (`tests/native/comsrv1.c` : CoGetClassObject(CLSCTX_LOCAL_SERVER)
   lance le serveur, un objet créé par le proxy rend sa classe).
+  *Ghost Recon* depuis le CD du mainteneur, jusqu'au contrôle de SafeDisc v2 (son choix du 2026-12-12 ;
+  [`docs/compat/ghost-recon.md`](docs/compat/ghost-recon.md)) : `cargo xtask fetch-ghost-recon --from DIR` vérifie
+  ses fichiers (taille, SHA-256) et les copie dans `third_party/ghost-recon/`, sauf `directx8\` et `ubicom\` ;
+  `requires = ghost-recon` les met dans `C:\GRECON`. Le banc `tests/native/grbench.c` installe le jeu par son
+  InstallShield 6 (No aux dialogues de DirectX ou d'ubi.com), renomme `dbghelp.dll`, puis le lance avec
+  `-nointro`. L'installation va au bout avec les PR 247, 259, 262 et 263 (WHPX : 3 279 s au run 11, seul sur l'hôte). Le jeu s'arrête là
+  où SafeDisc commence : son `drvmgt.dll` crée le service du pilote `secdrv` et lit le DACL du service, que le
+  `services.exe` de ReactOS laisse NULL pour un pilote (un défaut de ReactOS, documenté, pas contourné). L'appel
+  rend la faute RPC 0x3e6 et le jeu ne montre aucune fenêtre ; sans ce défaut, NtLoadDriver, que Mino n'a pas,
+  l'arrêterait. Le scénario `ghost-recon` (hors CI) est un plancher à ce blocage.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
@@ -866,6 +876,7 @@ cargo xtask fetch-userland [--archive FICHIER]       # ReactOS épinglé : archi
 cargo xtask icd-build [--toolchain DIR]              # ICD Mesa pour XP (ADR-027), construit et vérifié dans third_party/
 cargo xtask fetch-apps [--app ID]                    # installeurs du banc du M7, vérifiés, dans third_party/apps/
 cargo xtask fetch-game                               # jeu de référence du M8 (Mark V, LibreQuake), vérifié, dans third_party/game/
+cargo xtask fetch-ghost-recon --from DIR             # CD de Ghost Recon du mainteneur, vérifié, dans third_party/ghost-recon/
 cargo xtask help
 ```
 
@@ -897,6 +908,11 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   et les données de LibreQuake, épinglés, que `cargo xtask fetch-game` vérifie et déballe) va dans `C:\QUAKE` du
   disque de l'ICD, avec tout l'arbre de ReactOS (le moteur charge des DLL par leur nom) ; sans lui, le scénario est
   sauté (scénario `quake-timedemo`).
+- `requires = ghost-recon` (avec `requires = userland, native`) : les fichiers du CD de *Ghost Recon* du mainteneur, que
+  `cargo xtask fetch-ghost-recon --from DIR` (ou `MINO_GHOST_RECON_CD`) a vérifiés et copiés, vont dans `C:\GRECON` d'un
+  disque système à part, qui porte aussi l'arbre entier de ReactOS et laisse la place d'installer le jeu ; sans eux, le
+  scénario est sauté. Ces fichiers restent sur le PC du mainteneur : ni dans le dépôt, ni dans une image publiée, ni
+  dans la CI (scénario `ghost-recon`, avec WHPX).
 - `screen = X Y RRGGBB` : une fois les marqueurs trouvés, le moniteur de QEMU fait une capture de l'écran
   (`screen.ppm` dans le répertoire du run) où le pixel (X, Y) doit avoir cette couleur.
 - `screen-wait = SECONDES` : l'écran peut mettre ce temps à montrer les pixels de `screen` après les marqueurs

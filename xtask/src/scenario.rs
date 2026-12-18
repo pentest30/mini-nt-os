@@ -45,6 +45,11 @@
 //!     `cargo xtask fetch-game` checked and unpacked it, in `C:\QUAKE` of the
 //!     ICD's disk (with `requires = icd`), which also gets the rest of the
 //!     ReactOS tree: the engine loads DLLs by name.
+//!   - `ghost-recon`: the files of Ghost Recon's CD (`xtask/src/ghost_recon.rs`)
+//!     as `cargo xtask fetch-ghost-recon` checked and copied them, in
+//!     `C:\GRECON` of a system disk of their own, with the whole ReactOS
+//!     tree and room for the installation (with `requires = userland`; no
+//!     `icd`, no `app`, no other `disk`).
 //! - `apitests-floor = N` (with `requires = rostests`, and only then): at
 //!   least N apitests must pass, the count of the last measurement; the
 //!   share of passing tests is also compared to the M5 threshold, and only
@@ -134,6 +139,9 @@ pub struct Scenario {
     /// The reference game of M8 (`requires = game`) in `C:\QUAKE` of the
     /// ICD's disk.
     pub requires_game: bool,
+    /// Ghost Recon's CD (`requires = ghost-recon`) in `C:\GRECON` of a
+    /// system disk of its own.
+    pub requires_ghost_recon: bool,
     /// Les apitests qui doivent passer au moins (`apitests-floor`) : ceux
     /// qui passaient à la dernière mesure.
     pub apitests_floor: Option<u32>,
@@ -339,6 +347,7 @@ impl Scenario {
             requires_rostests: false,
             requires_icd: false,
             requires_game: false,
+            requires_ghost_recon: false,
             apitests_floor: None,
             system_disk: false,
             ntfs_disk: false,
@@ -495,6 +504,10 @@ impl Scenario {
                                 sc.system_disk = true;
                             }
                             "game" => sc.requires_game = true,
+                            "ghost-recon" => {
+                                sc.requires_ghost_recon = true;
+                                sc.system_disk = true;
+                            }
                             _ => return Err(format!("{}: unknown requirement `{requirement}`", at())),
                         }
                     }
@@ -552,6 +565,21 @@ impl Scenario {
         }
         if sc.requires_game && !sc.requires_icd {
             return Err(format!("{name}/{SCENARIO_FILE}: `requires = game` needs `requires = icd`, whose disk has it"));
+        }
+        if sc.requires_ghost_recon && !sc.requires_userland {
+            return Err(format!("{name}/{SCENARIO_FILE}: `requires = ghost-recon` needs `requires = userland`"));
+        }
+        if sc.requires_ghost_recon
+            && (sc.requires_icd
+                || sc.app.is_some()
+                || sc.gpt_disk
+                || sc.installed_disk
+                || sc.target_disk
+                || sc.ntfs_disk)
+        {
+            return Err(format!(
+                "{name}/{SCENARIO_FILE}: `requires = ghost-recon` brings its own system disk: no `icd`, no `app`, no other `disk`"
+            ));
         }
         if sc.requires_rostests != sc.apitests_floor.is_some() {
             return Err(format!("{name}/{SCENARIO_FILE}: `requires = rostests` goes with `apitests-floor`"));
@@ -756,6 +784,21 @@ requires = userland
         assert!(game.requires_game && game.requires_icd && game.system_disk, "the game goes on the ICD's disk");
         assert!(!icd.requires_game);
         assert!(Scenario::parse("x", "expect = a\nrequires = userland, game").is_err(), "a game without the ICD");
+        let ghost_recon = Scenario::parse("x", "expect = a\nrequires = userland, native, ghost-recon").unwrap();
+        assert!(ghost_recon.requires_ghost_recon && ghost_recon.system_disk, "the CD goes on a C: of its own");
+        assert!(!sc.requires_ghost_recon && !game.requires_ghost_recon);
+        assert!(Scenario::parse("x", "expect = a\nrequires = ghost-recon").is_err(), "the CD without the userland");
+        for other in [
+            "requires = icd",
+            "app = keepass",
+            "disk = system-gpt",
+            "disk = installed",
+            "disk = target",
+            "disk = ntfs-data",
+        ] {
+            let text = format!("expect = a\nrequires = userland, ghost-recon\n{other}");
+            assert!(Scenario::parse("x", &text).is_err(), "`{other}` makes another disk");
+        }
         assert!(Scenario::parse("x", "expect = a\napp = word").is_err(), "not an application of the bench");
     }
 
