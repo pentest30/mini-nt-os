@@ -829,7 +829,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   page jusqu'à 32) : sous WHPX, une IPI à un AP arrêté coûte 250 µs environ, et le pool rendait une à une les
   pages d'un StretchDIBits. Les mesures à quatre processeurs avec WHPX (2026-12-18,
   [`docs/compat/m8-smp.md`](docs/compat/m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)) : la scène de `d3d9-fps`
-  passe de 5,4 à 40 images par seconde (StretchDIBits de 120 à 3–5 ms), un peu moins qu'à un processeur (44 à 51) ;
+  passe de 5,4 à 40 images par seconde (StretchDIBits de 120 à 3–5 ms), pas plus qu'à un processeur (42,5 à 51) ;
   Quake fait 2,2 à 2,3 images par seconde, comme à un seul, et 5,4 avec QEMU tenu sur les cœurs de performance
   de l'hôte (les runs sans affinité ont le temps de ses cœurs d'efficacité) : le second critère n'est pas atteint.
   Le `DllMain` de l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre (`stw_tls_data_create` de Mesa) ; chacun devient

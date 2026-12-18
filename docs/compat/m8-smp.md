@@ -169,7 +169,8 @@ L'hôte est un Core i7-1355U (2 cœurs de performance et 8 d'efficacité, 12 pro
 Aucun autre QEMU ne tournait pendant les mesures. Sauf mention, QEMU pouvait tourner sur tous les processeurs de
 l'hôte. Les runs du 2026-12-18 à partir de 2 h 46 le tiennent sur une classe de cœurs, par l'affinité de son
 processus posée juste après son démarrage : les cœurs de performance (processeurs logiques 0 à 3) ou d'efficacité
-(4 à 11).
+(4 à 11). Ils sont faits sur `main` 89da71a6, qui ajoute la PR 259 (le renommage d'Io) ; deux runs de contrôle sans
+affinité y donnent les chiffres du 2026-12-17.
 
 **La méthode.** Chaque run attendait qu'aucun QEMU ne tourne, que l'hôte soit sur secteur et occupé à 20 % au plus.
 Pendant le run, la charge des autres processus était relevée toutes les 15 s. C'est la somme de leurs temps de
@@ -200,8 +201,9 @@ l'écran. Les traces de Quake (`+r_speeds 1 +host_speeds 1`) sont temporaires, j
 - Les runs à un processeur ont monté aussi, de 2,4 à 4 fois, ce que le lot n'explique pas : sans AP, il n'y a pas de
   shootdown. Le 2026-12-13, la charge de l'hôte n'était pas relevée par processus, et les appels de Direct3D de la
   sonde y prenaient 3 à 4 fois plus de temps qu'aujourd'hui. Seuls les runs d'un même jour se comparent.
-- Aujourd'hui, la scène va 10 à 20 % moins vite à quatre processeurs qu'à un seul. L'attente d'une trame y fait 8,7
-  tours de boucle, contre 1,1 et 1,3. Les quatre threads de rastérisation de llvmpipe restent en effet sur le
+- Sans affinité, la scène ne va pas plus vite à quatre processeurs (39,6 et 40,5 images par seconde) qu'à un seul
+  (42,5 à 51). L'attente d'une trame y fait 8,7 tours de boucle, contre 1,1 à 1,4. Les quatre threads de
+  rastérisation de llvmpipe restent en effet sur le
   processeur de démarrage avec le thread de wined3d (plus bas). Ils s'y partagent un seul processeur et doivent en
   plus se synchroniser. Le troisième run le montre :
   - la sonde (`winlogon.exe` sur le disque de ce scénario) a dix threads GUI, dont neuf convertis par le crochet de
@@ -318,7 +320,7 @@ deux premières minutes : 2,1 dans ses 30 premières secondes, comme les autres,
 de 165 à 226 ms.
 
 Deux lectures étaient possibles : les cœurs de l'hôte, ou des threads qui auraient tourné sur les AP. L'essai du
-2026-12-18 à 3 h, QEMU tenu sur une classe de cœurs (les runs 1p, 1e et 4p du tableau), tranche pour les cœurs de
+2026-12-18 à 3 h, QEMU tenu sur une classe de cœurs (les runs 1p, 1e et 4p du tableau), donne raison aux cœurs de
 l'hôte.
 
 - **Sur les cœurs de performance, Quake va deux fois plus vite** : 5,0 images par seconde (194 ms) contre 2,5
@@ -330,6 +332,12 @@ l'hôte.
   chargeaient l'hôte (leurs processus, de 4 à 15 %). Ce run n'a pas été relevé.
 - **Pas de threads sur les AP** : dans les 600 relevés du run 4p, les trois AP sont arrêtés, et quatre processeurs
   n'y gagnent que 8 % sur un seul.
+- **Ce qui reste inexpliqué.** Pendant 4a, la colonne de QEMU (la charge de l'hôte moins celle des autres
+  processus) est montée d'environ un processeur virtuel, à 23 % en moyenne contre 12 à 14 % dans les autres runs.
+  Ce n'est pas la vitesse du cœur : elle lit 12 et 12,5 % sur les deux classes de cœurs. Les processus courts des
+  autres sessions, qui y tombent, peuvent l'expliquer : les processus relevés de ces sessions prenaient 7 % pendant
+  4a, 2 à 3 % ailleurs. Comme 4a n'a pas été relevé, des threads sur les AP pendant ce seul run ne sont pas exclus
+  tout à fait.
 
 **Ce qui reste au mainteneur.** Aucune de ces suites n'est faite ici.
 

@@ -2,8 +2,9 @@
 
 - **Les mesures à quatre processeurs** (`claude/m8-smp-measure`, M8, des docs ; ADR-029 proposée ;
   [`compat/m8-smp.md`](compat/m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)).
-  - **Mesuré** les 2026-12-17 et 18 avec WHPX, sur `main` 68c0078d, sur secteur, sans autre QEMU. La charge des
-    autres processus était relevée, et un run chargé était refait.
+  - **Mesuré** les 2026-12-17 et 18 avec WHPX, sur `main` 68c0078d (puis 89da71a6 pour les runs tenus sur une
+    classe de cœurs), sur secteur, sans autre QEMU. La charge des autres processus était relevée, et un run chargé
+    était refait.
     - `d3d9-fps` : à quatre processeurs, la scène fait 39,6 et 40,5 images par seconde (5,2 et 5,5 avant le lot
       de shootdowns) et StretchDIBits de 800×600 prend 3,4 et 4,9 ms (119 et 125 avant). À un seul processeur, la
       scène fait 44 et 51 images par seconde.
@@ -12,7 +13,7 @@
     - Les cœurs de l'hôte (2 de performance, 8 d'efficacité) : avec QEMU tenu sur les cœurs de performance, Quake
       fait 5,4 images par seconde à quatre processeurs et 5,0 à un seul ; sur les cœurs d'efficacité, 2,5. Sans
       affinité, les runs ont le temps des cœurs d'efficacité ; le run à 3,7 a eu les cœurs de performance pendant
-      une partie du run. Aucun thread ne tourne sur les AP (600 relevés).
+      une partie du run. Aucun thread ne tourne sur les AP dans les runs relevés (600 relevés chacun).
   - **Le second critère du M8 n'est pas atteint.** Les threads de llvmpipe sont des threads GUI : le `DllMain` de
     l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre (`stw_tls_data_create` de Mesa), et Mino
     garde les threads GUI sur le processeur de démarrage. Les relevés du processeur 0 par le moniteur de QEMU, les

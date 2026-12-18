@@ -662,7 +662,8 @@ seul processeur, avec les réglages du jeu. Les suites possibles ; le mainteneur
 
 ### À quatre processeurs (2026-12-18)
 
-Mesuré avec WHPX sur `main` 68c0078d, toute la pile du SMP, sur un hôte que d'autres sessions ne chargeaient pas
+Mesuré avec WHPX sur `main` 68c0078d, toute la pile du SMP (puis 89da71a6 pour les runs tenus sur une classe de
+cœurs), sur un hôte que d'autres sessions ne chargeaient pas
 (le détail est dans [`m8-smp.md`](m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)). Sur les deux premières
 minutes de la démo, avec l'anisotropie à 2 :
 
@@ -688,7 +689,7 @@ Le second critère n'est pas atteint, même sur les cœurs de performance.
   seconde sur les cœurs d'efficacité, et le thread de wined3d bornerait le débit vers 9. Sur les cœurs de
   performance, où le run relevé donne les mêmes parts, on l'estime à 11 à 13 images par seconde, et le thread de
   wined3d borne vers 22. Un run à quatre processeurs sans affinité a fait 3,7 images par seconde : il a eu les cœurs
-  de performance pendant une partie du run, et aucun thread n'a tourné sur les AP.
+  de performance pendant une partie du run. Dans les runs relevés, aucun thread ne tourne sur les AP.
 
 Les suites possibles sont dans [`m8-smp.md`](m8-smp.md#étape-7--les-mesures-à-quatre-processeurs) : libérer les
 threads GUI du processeur de démarrage, corriger l'ICD, ou revoir le critère.
