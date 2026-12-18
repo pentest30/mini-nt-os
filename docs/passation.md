@@ -18,7 +18,8 @@
     - le thread de wined3d, 24,8 % ;
     - les fautes de pages à zéro, 5,3 % ;
     - StretchDIBits, moins de 1 % ;
-    - les vidages de la scène, aucun relevé ;
+    - les vidages de la scène, rien de visible (ni les fonctions qui vident, ni le travail par scène des threads de
+      rastérisation ; le nombre de scènes par image n'est pas compté) ;
     - les traces, environ 8 %.
   - **Vérifié** : les traces (`r_speeds` et `host_speeds` du moteur, la conversion de chaque thread GUI) étaient
     temporaires et sont retirées ; la PR ne change que des docs.

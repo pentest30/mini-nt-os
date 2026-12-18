@@ -675,14 +675,16 @@ Le second critère n'est pas atteint.
 - **Pourquoi aucun gain.** Le `DllMain` de l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre
   (`stw_init_thread`, `stw_tls_data_create`). Ce crochet fait de chaque thread, dont les quatre de rastérisation de
   llvmpipe, un thread GUI, que Mino garde sur le processeur de démarrage (ADR-029). Les trois autres processeurs
-  restent arrêtés pendant toute la démo.
+  sont arrêtés dans les 600 relevés de la machine virtuelle, pris pendant 63 s de la démo.
 - **Ce que montrent les relevés du processeur de démarrage.** Les quatre threads de rastérisation en prennent 66 %
   et le thread de wined3d 24,8 %. Les fautes de pages à zéro prennent 5,3 %, la copie de StretchDIBits moins de 1 %
-  et les traces environ 8 %. Aucun relevé ne tombe dans les vidages de la scène de llvmpipe.
+  et les traces environ 8 %. Les vidages de la scène ne se voient pas : ni les fonctions qui vident, ni ce que les
+  threads de rastérisation font par scène (effacer les tuiles, parcourir la scène) n'ont de relevé, et le nombre de
+  scènes par image n'est pas compté.
 - **Ce qu'une rastérisation répartie donnerait.** Sur les quatre processeurs, on l'estime à 4,5 à 5,4 images par
-  seconde, et le thread de wined3d bornerait le débit vers 9. Ces chiffres valent pour ces runs : un run à quatre
-  processeurs, à 3,7 images par seconde, laisse penser que les cœurs de l'hôte comptent du simple au double. Ce
-  n'est pas encore tranché.
+  seconde, et le thread de wined3d bornerait le débit vers 9. Ces chiffres valent pour ces runs. Un run à quatre
+  processeurs a fait 3,7 images par seconde, et deux lectures en restent ouvertes : les cœurs de l'hôte, qui
+  doubleraient ces chiffres sur les plus rapides, ou des threads qui auraient tourné sur les AP.
 
 Les suites possibles sont dans [`m8-smp.md`](m8-smp.md#étape-7--les-mesures-à-quatre-processeurs) : libérer les
 threads GUI du processeur de démarrage, corriger l'ICD, ou revoir le critère.

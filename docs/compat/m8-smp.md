@@ -263,9 +263,13 @@ Les pistes de [`m8-direct3d.md`](m8-direct3d.md), et aucune ne domine :
   à 4,9 ms, environ 1 % d'une image de 440 ms.
 - **Les fautes de pages à zéro**, avec le tas qui décommite (la VAD, la mise à zéro, les pages rendues, les entrées
   du TLB) : 5,3 % du processeur, dans le thread de wined3d.
-- **Les vidages de la scène** : aucun relevé dans les fonctions de llvmpipe qui vident une scène ou la passent aux
-  threads de rastérisation (`lp_setup_flush`, `lp_scene_end_rasterization`, `lp_rast_queue_scene`). Le temps de
-  Mesa dans le thread de wined3d se partage ainsi :
+- **Les vidages de la scène** : rien de visible. Un vidage passe la scène aux threads de rastérisation, si bien que
+  les fonctions qui vident (`lp_setup_flush`, `lp_rast_queue_scene`) ne montreraient rien, même nombreuses. Ce que
+  ces threads font par scène et non par pixel n'a pourtant aucun des 399 relevés de leurs quatre threads : effacer
+  les tuiles (`lp_rast_clear_color`, `lp_rast_clear_zstencil`), parcourir et rendre la scène (`rasterize_scene`,
+  `lp_scene_*`). Ils passent 63 % du processeur dans le code compilé à la volée (les shaders de pixels, avec leurs
+  lectures de textures) et 1,9 % à rastériser les triangles (`lp_rast_triangle_*`). Le nombre de scènes par image
+  n'est pas compté. Le temps de Mesa dans le thread de wined3d se partage ainsi :
   - la mise en place des triangles et leur répartition en tuiles (`do_triangle_ccw`, `lp_setup_bin_triangle`) :
     2,3 % ;
   - les variables locales des threads, émulées par GCC (`__emutls_get_address`, `pthread_getspecific`) : 1,5 % ;
