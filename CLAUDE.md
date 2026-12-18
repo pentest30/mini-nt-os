@@ -846,7 +846,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   ses fichiers (taille, SHA-256) et les copie dans `third_party/ghost-recon/`, sauf `directx8\` et `ubicom\` ;
   `requires = ghost-recon` les met dans `C:\GRECON`. Le banc `tests/native/grbench.c` installe le jeu par son
   InstallShield 6 (No aux dialogues de DirectX ou d'ubi.com), renomme `dbghelp.dll`, puis le lance avec
-  `-nointro`. L'installation va au bout avec les PR 247, 259, 262 et 263 (WHPX, plus de 6 600 s). Le jeu s'arrête là
+  `-nointro`. L'installation va au bout avec les PR 247, 259, 262 et 263 (WHPX : 3 279 s au run 11, seul sur l'hôte). Le jeu s'arrête là
   où SafeDisc commence : son `drvmgt.dll` crée le service du pilote `secdrv` et lit le DACL du service, que le
   `services.exe` de ReactOS laisse NULL pour un pilote (un défaut de ReactOS, documenté, pas contourné). L'appel
   rend la faute RPC 0x3e6 et le jeu ne montre aucune fenêtre ; sans ce défaut, NtLoadDriver, que Mino n'a pas,

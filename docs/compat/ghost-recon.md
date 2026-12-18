@@ -90,6 +90,8 @@ Les runs de l'installation :
 | 7 (2026-12-13) | le même | `Setup.exe` finit avec le code 0 après 8 617 s : 955 Mio dans `C:\Program Files\Red Storm Entertainment` (5 578 fichiers), 5 686 renommages, aucun refusé, aucune copie forcée |
 | 8 (2026-12-13) | le même, avec des traces temporaires (attentes de processus, tubes, ports, exceptions ; jamais commitées) | le même résultat après 6 668 s (l'horloge de l'invité ; 3 h 14 min de temps réel pour le second démarrage) |
 | 9b (2026-12-17) | le plancher, sans traces, sur la branche avec `main` et la PR 263, mais pas la PR 259 | `Setup.exe` finit avec le code 0 après 8 115 s, avec 5 668 copies forcées faute de renommage |
+| 10 (2026-12-17) | le plancher tel qu'il est commité (186d7f85, sans la PR 259), l'hôte chargé par d'autres sessions | échoue sur le temps : `Setup.exe` tourne encore à la limite du banc (11 000 s), avec 724 Mio et 4 168 fichiers installés, 4 249 copies forcées |
+| 11 (2026-12-18) | le même plancher sur la branche avec la PR 259, seul sur l'hôte | passe en 3 754 s : `Setup.exe` finit avec le code 0 après 3 279 s (955 Mio, 5 578 fichiers, aucune copie forcée), puis la faute 0x3e6 et aucune fenêtre en 240 s |
 
 L'assistant passe Welcome, License Agreement (Yes), Destination, « Verify Install Path » (Yes : 955 Mo demandés,
 1 380 disponibles), Setup Status, puis la question du moteur sur le client ubi.com (« Would you like to install the

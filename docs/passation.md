@@ -24,12 +24,18 @@
     - L'invité s'arrête plusieurs secondes au démarrage d'un processus sous WHPX (la boucle du banc muette pendant
       4,4 s au run 8), d'où l'échec du run 6 : à diagnostiquer, dans une tâche à part.
     - Le critère du M8 attend toujours la version GOG 1.4.
-  - **Vérifié** (WHPX, l'hôte chargé par d'autres QEMU).
-    - Le run 9b (2026-12-17, sans traces, la branche avec `main` et la PR 263, sans la PR 259) : chaque marqueur
-      du plancher, dans l'ordre ; l'installation finit avec le code 0 en 8 115 s, avec 5 668 copies forcées faute
-      de renommage, puis la faute 0x3e6 et aucune fenêtre en 240 s. Le NMI n'y a rien relevé (WHPX), et le
-      scénario l'attendait : il ne l'attend plus. Ses autres marqueurs sont vérifiés un par un contre le journal du
-      run 9b ; le scénario tel qu'il est commité n'a pas encore tourné en entier (le run 10, en cours).
+  - **Vérifié** (WHPX).
+    - Le run 11 (2026-12-18, seul sur l'hôte, la tête de la branche : `main` avec les PR 259 et 263) : le scénario
+      tel qu'il est commité passe en 3 754 s. L'installation finit avec le code 0 en 3 279 s (l'horloge de
+      l'invité ; 955 Mio, 5 578 fichiers, aucune copie forcée), puis la faute 0x3e6 et aucune fenêtre du jeu en
+      240 s.
+    - Le run 10 (2026-12-17, 186d7f85, sans la PR 259, l'hôte chargé par d'autres sessions) a échoué sur le
+      temps : `Setup.exe` tournait encore à la limite du banc (11 000 s), avec 724 Mio et 4 168 fichiers
+      installés, 4 249 copies forcées. Le run 11 l'a refait sans rien changer au scénario.
+    - Le run 9b (2026-12-17, sans traces, la branche avec `main` et la PR 263, sans la PR 259, l'hôte chargé par
+      d'autres QEMU) : chaque marqueur du plancher, dans l'ordre ; l'installation finit avec le code 0 en 8 115 s,
+      avec 5 668 copies forcées faute de renommage, puis la faute 0x3e6 et aucune fenêtre en 240 s. Le NMI n'y a
+      rien relevé (WHPX), et le scénario l'attendait : il ne l'attend plus.
     - Les runs 7 et 8 passaient la même route, le run 8 avec des traces temporaires (jamais commitées) qui ont
       montré la faute dans `services.exe` et la course du run 6.
 
