@@ -47,6 +47,7 @@ use ob::{create_object, AccessMask, GenericMapping, Object, ObjectRef, ObjectTyp
 use se::Token;
 
 use crate::eprocess::{EProcess, ProcessId};
+use crate::thread_io::ThreadIo;
 use crate::{CidEntry, DispatcherEvent, CID_TABLE};
 
 pub type ThreadId = u32;
@@ -170,6 +171,8 @@ pub struct EThread {
     /// ImpersonationInfo, tant que ActiveImpersonationInfo : le jeton dont
     /// il emprunte l'identité.
     impersonation: KSpinLock<Option<Impersonation>>,
+    /// IrpList : ses E/S qui peuvent attendre, annulées à sa fin.
+    io: ThreadIo,
 }
 
 /// L'emprunt d'identité d'un thread (PS_IMPERSONATION_INFORMATION) : il agit
@@ -511,6 +514,12 @@ impl EThread {
     /// Tout niveau.
     pub fn set_critical(&self, critical: bool) {
         self.critical.store(critical, Ordering::Release);
+    }
+
+    /// IrpList : ses E/S qui peuvent attendre ([`ThreadIo::track`]), que sa
+    /// fin annule ([`crate::exit_thread`]).
+    pub fn io(&self) -> &ThreadIo {
+        &self.io
     }
 
     /// PsGetThreadWin32Thread : ce que win32k garde de lui ; `None` tant qu'il
@@ -997,6 +1006,7 @@ fn start_thread(
             ideal_processor: AtomicU32::new(process.next_ideal_processor()),
             win32_thread: KSpinLock::new(None),
             impersonation: KSpinLock::new(None),
+            io: ThreadIo::new(),
         },
     );
     CID_TABLE.lock().set(tid, CidEntry::Thread(Arc::downgrade(&thread)));

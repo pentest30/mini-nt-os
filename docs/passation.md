@@ -1,5 +1,27 @@
 # Notes de passation
 
+- **La fin d'un thread annule ses E/S** (`claude/io-cancel-thread-end`, Io et Ps ; IoCancelThreadIo ;
+  [`compat/m5-csrss.md`](compat/m5-csrss.md), écarts des tubes nommés).
+  - **Avant.** Une demande en attente d'un thread qui se termine restait dans la file de son pilote. Une lecture de
+    tube ne finissait qu'à l'arrivée de données, qu'elle ne prenait pas, sans rien écrire dans le processus : un autre
+    thread qui attendait son événement ou son OVERLAPPED attendait jusque-là (`STATUS_PENDING`, ERROR_IO_INCOMPLETE).
+  - **Ce qui change.**
+    - Ps tient les E/S de chaque thread (`ps::thread_io::ThreadIo`, la IrpList) ; `exit_thread` les annule après le
+      rappel de win32k, comme PspExitThread (`ThreadIo::cancel_all`).
+    - `sys::io_call` inscrit chaque demande dans la liste de son thread (`ThreadRequest` : des références faibles,
+      la demande annulée par le `cancel` de son fichier, celui de NtCancelIoFile).
+    - Une demande finie après le début de la fin de son thread écrit encore son bloc d'état et signale ses
+      événements, sans APC de fin (ses APC sont déjà vidées). Un espace d'adresses rendu n'est pas touché : la
+      copie passe par le rundown du processus.
+    - Scénario `pipes` : un thread qui se termine pendant une lecture asynchrone ; l'événement est signalé, l'OVERLAPPED
+      dit ERROR_OPERATION_ABORTED (995), et l'écriture suivante va à la lecture suivante.
+  - **Vérifié** (2026-12-17) : `kernel/ps` (2 tests de `thread_io`), `io-manager` ; noyau construit. Le scénario
+    `pipes` tourne en CI (AMD et Intel), pas sur ce PC. Une mutation en CI (le 2026-12-17, sur une branche jetable :
+    `exit_thread` sans `cancel_all`) le fait échouer sur AMD et Intel : « thread 0, event 258, result 0, error 996 »,
+    l'écriture suivante allant quand même à la lecture suivante.
+  - **Pas encore** : l'attente d'IoCancelThreadIo que les pilotes finissent les demandes annulées (ceux de Mino les
+    finissent dans l'appel) ; les routines d'annulation (IoSetCancelRoutine).
+
 - **Le renommage des fichiers** (`claude/io-fat-rename`, M8, Io ;
   [`compat/applications.md`](compat/applications.md#le-renommage-des-fichiers-filerenameinformation-le-2026-12-12)).
   - **Avant** : NtSetInformationFile(FileRenameInformation) rendait STATUS_NOT_IMPLEMENTED, et MoveFileEx de
@@ -4163,9 +4185,8 @@ aussi (étape 8). `NtOpenKey`, `NtQueryValueKey`, `NtOpenDirectoryObject`, `NtOp
   rien qui lise ces champs avant `services.exe`.
 - Tubes nommés (étape 24) : la sécurité des tubes (descripteur ignoré ; FSCTL_PIPE_IMPERSONATE,
   FSCTL_PIPE_TRANSCEIVE, les événements de tube : `STATUS_NOT_IMPLEMENTED`) ; FSCTL_PIPE_WAIT attend dans l'appel même
-  sur un fichier asynchrone ; une attente synchrone ne s'interrompt pas pour une APC ; pas de ports de complétion ; la
-  fin d'un thread n'annule pas ses demandes (IoCancelThreadIo), elles sont abandonnées ; les lectures en attente ne
-  prennent pas de quota ; ni énumération de la racine ni FileBasic/FileStandard d'un tube ; les E/S des volumes restent
+  sur un fichier asynchrone ; une attente synchrone ne s'interrompt pas pour une APC ; pas de ports de complétion ; les
+  lectures en attente ne prennent pas de quota ; ni énumération de la racine ni FileBasic/FileStandard d'un tube ; les E/S des volumes restent
   synchrones (un événement ou une APC : `STATUS_NOT_IMPLEMENTED`).
 - Files de messages : le masque de GetQueueStatus (`QS_ALLINPUT | QS_ALLPOSTMESSAGE | QS_SMRESULT`) ne filtre que des
   bits que la file ne produit pas encore (une mutation qui le retire survit).
