@@ -29,7 +29,12 @@
  *    process's, and keeps the mask it had (KeSetAffinityProcess of ReactOS
  *    walks the threads still in the process). Unserialized, the masks went
  *    wrong by the fourth round; 50 rounds stay within the 10 s the
- *    scenario's program has, at 90 ms a round on a loaded CI host.
+ *    scenario's program has, at 90 ms a round on a loaded CI host. No round
+ *    lasts STALL_MS: the threads that spin on Sleep(0) had a boost, and a
+ *    yield gave them a fresh quantum without ending it, so they kept it and a
+ *    ready thread of their base (the main thread, waiting for the three)
+ *    waited 4 to 5 s for the starvation raise (2026-12-22: the program then
+ *    passed its 10 s). The OK line gives the longest round.
  * Each result goes to the debug port (DbgPrint), where the scenario looks
  * for it: "[ncpu] ok" lines, "[ncpu] FAIL" for any difference.
  *
@@ -106,6 +111,7 @@ __declspec(dllimport) BOOL __stdcall SetProcessAffinityMask(HANDLE process, DWOR
 __declspec(dllimport) DWORD __stdcall SetThreadAffinityMask(HANDLE thread, DWORD mask);
 __declspec(dllimport) DWORD __stdcall SetThreadIdealProcessor(HANDLE thread, DWORD processor);
 __declspec(dllimport) void __stdcall Sleep(DWORD milliseconds);
+__declspec(dllimport) DWORD __stdcall GetTickCount(void);
 __declspec(dllimport) DWORD __stdcall WaitForSingleObject(HANDLE handle, DWORD milliseconds);
 
 static int failures;
@@ -294,6 +300,8 @@ static void check_ideal_processor(void)
 /* 5. Affinity changes at the same moment. */
 #define SLEEPERS 8
 #define ROUNDS 50
+/* Far above a round (a few ms), below the starvation raise (4 s). */
+#define STALL_MS 2000
 #define CHANGERS 3
 
 static volatile long round_number, finished;
@@ -356,7 +364,7 @@ static void check_concurrent_changes(void)
 {
     HANDLE process = GetCurrentProcess();
     HANDLE threads[SLEEPERS + CHANGERS + 1];
-    DWORD process_mask, system_mask, mask;
+    DWORD process_mask, system_mask, mask, begun, took, longest = 0;
     long round;
     int i, count = 0, low = 0, bad = 0;
 
@@ -373,6 +381,7 @@ static void check_concurrent_changes(void)
         }
     threads[count++] = GetCurrentThread();
     for (round = 1; round <= ROUNDS && bad < 5; round++) {
+        begun = GetTickCount();
         if (!SetProcessAffinityMask(process, ALL))
             FAIL("SetProcessAffinityMask(%lx) fails (error %lu)", ALL, GetLastError());
         finished = 0;
@@ -390,6 +399,13 @@ static void check_concurrent_changes(void)
                 bad++;
             }
         }
+        took = GetTickCount() - begun;
+        if (took > longest)
+            longest = took;
+        if (took >= STALL_MS) {
+            FAIL("round %ld took %lu ms: a ready thread waited for the starvation raise", round, took);
+            bad++;
+        }
     }
     /* Released, then ended. */
     round_number = ROUNDS + 1;
@@ -401,8 +417,8 @@ static void check_concurrent_changes(void)
     SetProcessAffinityMask(process, ALL);
     if (!bad)
         DbgPrint("[ncpu] ok: concurrent affinity changes, %d rounds: every thread within its process's mask "
-                 "(the first two processors kept %d times)\n",
-                 ROUNDS, low);
+                 "(the first two processors kept %d times; the longest round %lu ms)\n",
+                 ROUNDS, low, longest);
 }
 
 DWORD __stdcall GuiStartup(void)
