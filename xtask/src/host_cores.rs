@@ -210,6 +210,11 @@ mod windows {
     mod tests {
         use super::{cores, parse};
 
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetActiveProcessorCount(group: u16) -> u32;
+        }
+
         /// One entry of a RelationProcessorCore buffer, of one group.
         fn entry(efficiency: u8, mask: u64, group: u16) -> Vec<u8> {
             let mut bytes = vec![0u8; 48];
@@ -239,8 +244,11 @@ mod windows {
                 assert_eq!(mask & core, 0, "a logical processor in two cores: {cores:x?}");
                 mask | core
             });
-            let processors = std::thread::available_parallelism().unwrap().get().min(64);
-            assert_eq!(all.count_ones() as usize, processors, "{cores:x?}");
+            // The logical processors of the first group, which `cores` reads,
+            // whatever the affinity this process inherited.
+            // SAFETY: no pointer; group 0 always exists.
+            let processors = unsafe { GetActiveProcessorCount(0) };
+            assert_eq!(all.count_ones(), processors, "{cores:x?}");
         }
     }
 }
