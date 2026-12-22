@@ -14,6 +14,10 @@
 # The markers stop at the installation until the first run shows the first
 # blocker: then the scenario becomes a floor at it, or expects the main menu.
 #
+# The HD Audio card (`audio = hda`): the game imports dsound, and a PC has a
+# sound card; QEMU writes what it plays in sound.wav of the run, which is
+# deleted with the run's images.
+#
 # Only with an accelerator (`--accel whpx`): the installer writes 932 MiB.
 # Never in CI: the installer stays on the maintainer's PC.
 features = test-smss, interactive
@@ -22,16 +26,17 @@ session = GRGOG.EXE
 boots = 2
 cpus = default
 memory = 512
+audio = hda
 timeout = 14400
 keys = [grgog] BLOCKED: no window of the game => nmi
 expect = [grgog] the bench starts in the user's session
 expect = [grgog] C:\GOG: 1 files, 504 MiB
-expect = [grgog] service secdrv before the installation: absent
+expect = [grgog] service secdrv before the installation: absent (error 1060)
 expect = [grgog] installer started
 expect = [grgog] installer ended: exit code 0
 expect = [grgog] installed: C:\GOG Games\Ghost Recon\GhostRecon.exe
 expect = [grgog] GhostRecon.exe has no stxt section
-expect = [grgog] service secdrv after the installation: absent
+expect = [grgog] service secdrv after the installation: absent (error 1060)
 expect = [grgog] report done
 forbid = [grgog] a redistributable of Microsoft's refused
 forbid = [grgog] STOP: SafeDisc's loader or its service

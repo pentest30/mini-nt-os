@@ -8,9 +8,9 @@ Le code correspondant disparaîtra, pas ces informations.
 ## Version visée
 
 - **Version GOG 1.4, sans DRM**, pour le premier critère du M8. La version disque utilise SafeDisc v2, hors périmètre
-  ([01 — Vision](../01-vision.md#ce-qui-nest-pas-dans-le-périmètre)) : le mainteneur, qui n'a que celle-ci, l'a fait
-  essayer jusqu'au contrôle de SafeDisc ([plus bas](#le-cd-du-mainteneur-safedisc-v2-le-2026-12-12)), et le critère
-  attend toujours la version GOG 1.4.
+  ([01 — Vision](../01-vision.md#ce-qui-nest-pas-dans-le-périmètre)) : le mainteneur, qui n'avait que celle-ci, l'a
+  fait essayer jusqu'au contrôle de SafeDisc ([plus bas](#le-cd-du-mainteneur-safedisc-v2-le-2026-12-12)). Il a
+  l'installeur GOG 1.4 depuis le 2026-12-22 ([plus bas](#la-version-gog-14-du-mainteneur-le-2026-12-22)).
 - Lancement avec `-nointro` pour sauter les vidéos d'introduction. Sous l'ancienne architecture, elles plantaient faute de `ddraw.dll`.
   À revérifier quand `ddraw` (Wine, via ReactOS) sera disponible (ADR-006).
 - Un `dbghelp.dll` présent dans le dossier du jeu entre en conflit : le renommer en `dbghelp.old.dll`.
@@ -183,17 +183,23 @@ et ses blocs de données, zlib et LZMA2). Il contient :
   `secdrv.sys`. Ce `GhostRecon.exe` ne les charge pas : il n'a ni le chargeur de SafeDisc ni ses chaînes
   (`drvmgt`, `secdrv`, `SafeDisc`), et `00000001.TMP` n'est pas dans l'installeur ;
 - les aides de l'installeur, posées dans `{tmp}` : `botva2.dll` (South.Tver, l'habillage de l'assistant),
-  `InnoCallback.dll` (Sherlock Software), `crcdll.dll` et `uninstall.dll` (GOG : sommes MD5, décompression) ;
+  `InnoCallback.dll` (Sherlock Software), `crcdll.dll` (GOG : sommes MD5) et `uninstall.dll` (GOG, « ISI Json
+  Parser », Delphi : la décompression) ;
 - `__redist\ISI\scriptInterpreter.exe` (GOG, 0.1.1.450), le seul programme que l'installation lance
-  (`/verysilent`). Il applique `goggame-1207658751.script`, qui écrit les clés du jeu : `App Paths\GhostRecon.exe`
-  et `Red Storm Entertainment\Ghost Recon\1.00.000`, `1.30.000`, `1.40.000` sous HKLM.
+  (`/verysilent`). C'est lui-même un Inno Setup 5.5.7, l'« installeur de support » de GOG, avec trois fichiers :
+  `uninstall.dll` dans `{commonappdata}\GOG.com\supportInstaller`, `gog.ico` et `support.ico` dans `{app}`. Il crée
+  les raccourcis, écrit les clés de `GOG.com\Games\1207658751` et applique `goggame-1207658751.script`, qui écrit
+  celles du jeu : `App Paths\GhostRecon.exe` et `Red Storm Entertainment\Ghost Recon\1.00.000`, `1.30.000`,
+  `1.40.000` sous HKLM. Il ne lance `sdbinst.exe`, l'outil du système pour les bases de compatibilité, que si le jeu
+  apporte un fichier `.sdb` (`checkSDBRun`) : celui-ci n'en a pas.
 
 Aucun redistribuable de Microsoft (DirectX, Visual C++, .NET) : le code de l'assistant nomme DirectX et les runtimes
-de Visual Studio dans ses textes, mais n'en porte ni n'en lance aucun. Il cite `GameuxInstallHelper.dll` (l'Explorateur
-de jeux de Vista) par un chemin sous `{app}\__redist`, où l'installeur n'en met pas. Il interroge WMI
-(`Win32_Process`, `Win32_QuickFixEngineering`) et `msi.dll` (MsiQueryProductStateW) sans rien installer. Le banc
-vérifie à l'exécution ce que l'index promet : il journalise chaque processus qui démarre, et termine un
-`DXSETUP`, `DSETUP`, `VCREDIST`, `VC_REDIST`, `DOTNETFX` ou `NDP` qui démarrerait (le scénario l'interdit).
+de Visual Studio dans ses textes, mais n'en porte ni n'en lance aucun. Il cite `\GameuxInstallHelper.dll`
+(l'Explorateur de jeux de Vista) à côté de `\gog.ico` et `\Support.ico`, mais aucun fichier de ce nom n'est dans
+l'installeur ni dans celui de support. Il interroge WMI (`Win32_Process`, `Win32_QuickFixEngineering`) et `msi.dll`
+(MsiQueryProductStateW) sans rien installer. Le banc vérifie à l'exécution ce que l'index promet : il journalise chaque
+processus qui démarre, et termine un `DXSETUP`, `DSETUP`, `VCREDIST`, `VC_REDIST`, `DOTNETFX` ou `NDP` qui
+démarrerait (le scénario l'interdit).
 
 **`drvmgt.dll` et `secdrv.sys` dans le répertoire du jeu** : la consigne était de s'arrêter s'ils y sont, ce que
 l'index dit d'avance. La question est au mainteneur (les laisser inertes, ou les renommer après l'installation) ;

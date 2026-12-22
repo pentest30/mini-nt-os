@@ -408,13 +408,16 @@ static void report_key(const WCHAR *path)
     if (!status) close_key(key);
 }
 
-/* The service secdrv, SafeDisc's driver: TRUE if the service manager has
-   it. */
+/* The service secdrv, SafeDisc's driver: SECDRV_ABSENT only when the
+   service manager says it has no such service (ERROR_SERVICE_DOES_NOT_EXIST);
+   SECDRV_UNKNOWN when it cannot tell. */
+enum secdrv { SECDRV_ABSENT, SECDRV_THERE, SECDRV_UNKNOWN };
+#define GRGOG_ERROR_SERVICE_DOES_NOT_EXIST 1060
 typedef SC_HANDLE(WINAPI *OpenSCManagerWFn)(LPCWSTR, LPCWSTR, DWORD);
 typedef SC_HANDLE(WINAPI *OpenServiceWFn)(SC_HANDLE, LPCWSTR, DWORD);
 typedef BOOL(WINAPI *QueryServiceStatusFn)(SC_HANDLE, LPSERVICE_STATUS);
 typedef BOOL(WINAPI *CloseServiceHandleFn)(SC_HANDLE);
-static BOOL secdrv_service(const char *when)
+static enum secdrv secdrv_service(const char *when)
 {
     HMODULE advapi32 = LoadLibraryW(L"advapi32.dll");
     OpenSCManagerWFn open_manager = (OpenSCManagerWFn)(void *)GetProcAddress(advapi32, "OpenSCManagerW");
@@ -423,21 +426,23 @@ static BOOL secdrv_service(const char *when)
     CloseServiceHandleFn close_handle = (CloseServiceHandleFn)(void *)GetProcAddress(advapi32, "CloseServiceHandle");
     SC_HANDLE manager = open_manager ? open_manager(0, 0, SC_MANAGER_CONNECT) : 0;
     if (!manager) {
-        DbgPrint(TAG "service secdrv %s: no service manager (error %lu)\n", when, GetLastError());
-        return FALSE;
+        DbgPrint(TAG "service secdrv %s: unknown, no service manager (error %lu)\n", when, GetLastError());
+        return SECDRV_UNKNOWN;
     }
     SC_HANDLE service = open_service(manager, L"secdrv", SERVICE_QUERY_STATUS);
     if (!service) {
-        DbgPrint(TAG "service secdrv %s: absent (error %lu)\n", when, GetLastError());
+        DWORD error = GetLastError();
+        BOOL absent = error == GRGOG_ERROR_SERVICE_DOES_NOT_EXIST;
+        DbgPrint(TAG "service secdrv %s: %s (error %lu)\n", when, absent ? "absent" : "unknown", error);
         close_handle(manager);
-        return FALSE;
+        return absent ? SECDRV_ABSENT : SECDRV_UNKNOWN;
     }
     SERVICE_STATUS status = {0};
     BOOL queried = query(service, &status);
     DbgPrint(TAG "service secdrv %s: there, state %lu (%d)\n", when, status.dwCurrentState, queried);
     close_handle(service);
     close_handle(manager);
-    return TRUE;
+    return SECDRV_THERE;
 }
 
 /* The section names of the PE image `path`, printed; FALSE if one starts
@@ -606,9 +611,9 @@ DWORD WINAPI GuiStartup(void)
         DbgPrint(TAG "installed: %s\n", narrow(GAME, line, sizeof(line)));
         BOOL clean = sections_without_stxt(GAME);
         DbgPrint(TAG "GhostRecon.exe %s\n", clean ? "has no stxt section" : "STOP: has an stxt section, or is unread");
-        BOOL service = secdrv_service("after the installation");
+        enum secdrv service = secdrv_service("after the installation");
         BOOL files = safedisc_files();
-        if (!clean || service) {
+        if (!clean || service != SECDRV_ABSENT) {
             DbgPrint(TAG "STOP: SafeDisc's loader or its service: the game is not started\n");
         } else if (files && !START_BESIDE_SAFEDISC_FILES) {
             DbgPrint(TAG "STOP: SafeDisc's files are in the game's directory: the game is not started\n");
