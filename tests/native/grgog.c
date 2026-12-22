@@ -675,9 +675,10 @@ static BOOL CALLBACK find_game_window(HWND window, LPARAM found)
 
 /* SafeDisc in use while the game runs: drvmgt.dll loaded in one of the
    processes the game started (its modules printed when their number
-   changes), or the service secdrv there or unknown (checked every 10 s).
-   Printed as the run's failure; TRUE if so. */
-static DWORD game_modules;
+   changes, and once if they cannot be read: the check would be blind), or
+   the service secdrv there or unknown (checked every 10 s). Printed as the
+   run's failure; TRUE if so. */
+static DWORD game_modules = (DWORD)-1;
 static BOOL safedisc_in_use(HANDLE game, DWORD seconds, BOOL check_service)
 {
     char a[80];
@@ -687,8 +688,8 @@ static BOOL safedisc_in_use(HANDLE game, DWORD seconds, BOOL check_service)
         loads_drvmgt(game, &count, TRUE);
         return TRUE;
     }
-    if (count != game_modules) {
-        DbgPrint(TAG "GhostRecon.exe has %lu modules after %lu s:\n", count, seconds);
+    if (count != game_modules && (count || game_modules == (DWORD)-1)) {
+        DbgPrint(TAG "the game's modules: %lu after %lu s%s\n", count, seconds, count ? ":" : ", none read");
         loads_drvmgt(game, &count, TRUE);
         game_modules = count;
     }
