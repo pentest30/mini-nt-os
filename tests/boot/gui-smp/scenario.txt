@@ -11,7 +11,9 @@
 # 3. Four threads change their window's text and send to each other's
 #    windows while two GUI threads compute: no wrong answer, no deadlock, on
 #    two processors at least.
-features = test-smss
+# `interactive`: the three parts take longer than the 10 s that the probe
+# gives a program.
+features = test-smss, interactive
 requires = userland, native
 initial-command = GUISMP1.EXE
 smp      = 4
