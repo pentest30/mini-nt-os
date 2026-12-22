@@ -5971,10 +5971,13 @@ fn desktop_self_test() {
         let at = (heap.server_address(desktop.window.wnd).wrapping_sub(delta)) + 0x20;
         read(at)
     };
-    win32k::window::show_desktop_window(&default, 0, 0);
-    assert_eq!(style(&default), not_shown | abi::user::WS_VISIBLE, "shown");
-    win32k::window::hide_desktop_window(&default);
-    assert_eq!(style(&default), not_shown, "hidden");
+    {
+        let _user = win32k::user_lock::enter();
+        win32k::window::show_desktop_window(&default, 0, 0);
+        assert_eq!(style(&default), not_shown | abi::user::WS_VISIBLE, "shown");
+        win32k::window::hide_desktop_window(&default);
+        assert_eq!(style(&default), not_shown, "hidden");
+    }
     let head = gui.shared_view + win32k::shared::HANDLE_TABLE;
     assert!(read(head + 8) > index, "nb_handles covers the entry (user32 checks it)");
     let window_entry = win32k::shared::HANDLE_ENTRIES + 12 * index;

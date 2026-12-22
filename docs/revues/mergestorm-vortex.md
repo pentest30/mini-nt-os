@@ -83,7 +83,9 @@ n'avait rien à corriger et Codex ne l'a pas relue. Sur la PR 262 (`f013c9e`, le
 jeton qu'emprunte le thread), Vortex n'avait rien à corriger et Codex aucune remarque ; Vortex n'a pas relu les commits
 suivants (sa limite d'usage, jusqu'au 11 janvier). Sur la PR 265 (`01698ae`, le 2026-12-13), Vortex n'avait rien à
 corriger, et Codex ne l'a pas relue ; ni l'un ni l'autre n'a relu ce qui suit `ff9220e` sur la PR 255, `1df4aa2` sur la
-PR 257 et `01698ae` sur la PR 265, ni la PR 266. Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture
+PR 257 et `01698ae` sur la PR 265, ni la PR 266. Sur la PR 273 (`0f878f1`, le 2026-12-22 : le verrou global de
+USER), Codex n'a fait aucune remarque ; il n'a pas relu les commits suivants (des docs, puis `ll-hooks` et `dinput`
+à quatre processeurs dans la CI), et Vortex ne l'a pas relue (sa limite d'usage, jusqu'au 11 janvier). Sur la PR 220 (`cf954bf`, le 2026-12-06) et sur la PR 242, la relecture
 du diff d'Io n'a pas trouvé de défaut manqué. Pour la PR 242, cette relecture a regardé l'IRQL du journal sur le chemin
 d'erreur (le port série et la console prennent des verrous qui masquent les interruptions) et les lectures hors du
 disque (la vue d'une partition borne ses LBA avant `AtaDisk`, et aucun appelant ne lit au-delà de la fin à dessein). Sur

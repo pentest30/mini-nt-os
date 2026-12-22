@@ -646,17 +646,13 @@ pub fn process_info(process: &Arc<Object<EProcess>>) -> Result<Arc<ProcessInfo>,
 /// conversion : l'appel suivant ne le refait pas.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, dans le thread, à son appel système. Rappelle le mode
-/// utilisateur à la conversion d'un thread client.
+/// PASSIVE_LEVEL, dans le thread, à son appel système, le verrou de USER
+/// tenu. Rappelle le mode utilisateur à la conversion d'un thread client.
 pub fn convert_current_thread() -> Result<Arc<ThreadInfo>, NtStatus> {
     let thread = ps::ethread::current_thread().ok_or(STATUS_INVALID_PARAMETER)?;
     if let Some(info) = thread.win32_thread() {
         return Ok(downcast(info));
     }
-    // win32k was written for one processor (no global USER lock): its
-    // threads run on the boot processor, whatever affinity the program gives
-    // them; the others where they like (ADR-029).
-    ke::sched::pin_current_thread();
     let process = thread.process().clone();
     let process_info = process_info(&process)?;
     let info = Arc::new(ThreadInfo::new(

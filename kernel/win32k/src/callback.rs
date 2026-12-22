@@ -12,8 +12,9 @@
 //!   procédure est dans le client (`window::send_message`).
 //!
 //! Chaque rappel est un appel en mode utilisateur du thread courant : son
-//! appelant ne tient ni verrou ni rien qu'il faille rendre si le thread se
-//! termine pendant le rappel (ses trames sont alors abandonnées).
+//! appelant ne tient ni verrou tournant ni rien qu'il faille rendre si le
+//! thread se termine pendant le rappel (ses trames sont alors abandonnées).
+//! Le verrou de USER est rendu le temps du rappel ([`user_mode_callback`]).
 
 use alloc::vec::Vec;
 use core::mem::{offset_of, size_of};
@@ -24,6 +25,19 @@ use abi::user::{
     USER32_CALLBACK_GETCHARSETINFO, USER32_CALLBACK_LOADMENU, USER32_CALLBACK_WINDOWPROC,
 };
 
+/// KeUserModeCallback, le verrou de USER rendu le temps du rappel (comme
+/// UserLeaveCo et UserEnterCo de ReactOS autour de chaque `co_` qui rappelle
+/// le client) : le rappel `index` de `user32`.
+///
+/// # Errors
+/// Celles de `ps::callback::user_mode_callback`.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans un service système, le verrou de USER tenu.
+pub(crate) fn user_mode_callback(index: u32, argument: &[u8], max_output: usize) -> Result<Vec<u8>, NtStatus> {
+    crate::user_lock::leave_for(|| ps::callback::user_mode_callback(index, argument, max_output))
+}
+
 /// co_IntClientThreadSetup : `user32` prépare le thread courant, qui vient
 /// de devenir un thread GUI (User32CallClientThreadSetupFromKernel).
 ///
@@ -31,9 +45,10 @@ use abi::user::{
 /// Celles du rappel (`ps::callback::user_mode_callback`).
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, dans un service système, sans rien tenir.
+/// PASSIVE_LEVEL, dans un service système, le verrou de USER tenu, aucun
+/// verrou tournant.
 pub fn client_thread_setup() -> Result<(), NtStatus> {
-    ps::callback::user_mode_callback(USER32_CALLBACK_CLIENTTHREADSTARTUP, &[], 0).map(drop)
+    user_mode_callback(USER32_CALLBACK_CLIENTTHREADSTARTUP, &[], 0).map(drop)
 }
 
 /// co_IntGetCharsetInfo : le jeu de caractères, la page de code ANSI et la
@@ -45,11 +60,12 @@ pub fn client_thread_setup() -> Result<(), NtStatus> {
 /// court.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, dans un service système, sans rien tenir.
+/// PASSIVE_LEVEL, dans un service système, le verrou de USER tenu, aucun
+/// verrou tournant.
 pub fn get_charset_info(locale: u32) -> Result<CharsetInfo32, NtStatus> {
     let argument = GetCharsetInfo32 { locale, ..GetCharsetInfo32::default() };
     let size = argument.as_bytes().len();
-    let output = ps::callback::user_mode_callback(USER32_CALLBACK_GETCHARSETINFO, argument.as_bytes(), size)?;
+    let output = user_mode_callback(USER32_CALLBACK_GETCHARSETINFO, argument.as_bytes(), size)?;
     GetCharsetInfo32::from_bytes(&output).map(|result| result.charset_info).ok_or(STATUS_INFO_LENGTH_MISMATCH)
 }
 
@@ -87,10 +103,11 @@ fn load_menu_argument(module: u32, resource: MenuResource<'_>) -> Vec<u8> {
 /// court.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, dans un service système, sans rien tenir.
+/// PASSIVE_LEVEL, dans un service système, le verrou de USER tenu, aucun
+/// verrou tournant.
 pub fn load_menu(module: u32, resource: MenuResource<'_>) -> Result<u32, NtStatus> {
     let argument = load_menu_argument(module, resource);
-    let output = ps::callback::user_mode_callback(USER32_CALLBACK_LOADMENU, &argument, size_of::<u32>())?;
+    let output = user_mode_callback(USER32_CALLBACK_LOADMENU, &argument, size_of::<u32>())?;
     match output[..] {
         [a, b, c, d, ..] => Ok(u32::from_le_bytes([a, b, c, d])),
         _ => Err(STATUS_INFO_LENGTH_MISMATCH),
@@ -106,14 +123,12 @@ pub fn load_menu(module: u32, resource: MenuResource<'_>) -> Result<u32, NtStatu
 /// Celles du rappel.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, dans un service système, sans rien tenir.
+/// PASSIVE_LEVEL, dans un service système, le verrou de USER tenu, aucun
+/// verrou tournant.
 pub fn load_default_cursors() -> Result<u32, NtStatus> {
     // L'argument : BOOL DefaultCursor, vrai.
-    let output = ps::callback::user_mode_callback(
-        abi::user::USER32_CALLBACK_LOADDEFAULTCURSORS,
-        &1u32.to_le_bytes(),
-        size_of::<u32>(),
-    )?;
+    let output =
+        user_mode_callback(abi::user::USER32_CALLBACK_LOADDEFAULTCURSORS, &1u32.to_le_bytes(), size_of::<u32>())?;
     Ok(match output[..] {
         [a, b, c, d, ..] => u32::from_le_bytes([a, b, c, d]),
         _ => 0,
@@ -130,10 +145,11 @@ pub fn load_default_cursors() -> Result<u32, NtStatus> {
 /// court.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, dans un service système, sans rien tenir.
+/// PASSIVE_LEVEL, dans un service système, le verrou de USER tenu, aucun
+/// verrou tournant.
 pub fn set_wnd_icons() -> Result<[u32; 7], NtStatus> {
     let argument = abi::user::SetWndIconsArguments32::default();
-    let output = ps::callback::user_mode_callback(
+    let output = user_mode_callback(
         abi::user::USER32_CALLBACK_SETWNDICONS,
         argument.as_bytes(),
         size_of::<abi::user::SetWndIconsArguments32>(),
@@ -157,7 +173,8 @@ pub fn set_wnd_icons() -> Result<[u32; 7], NtStatus> {
 /// courte.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, dans un service système, sans rien tenir.
+/// PASSIVE_LEVEL, dans un service système, le verrou de USER tenu, aucun
+/// verrou tournant.
 pub fn window_proc(
     mut arguments: WindowProcArguments32,
     buffer: Option<&mut [u8]>,
@@ -168,7 +185,7 @@ pub fn window_proc(
     if let Some(buffer) = &buffer {
         bytes.extend_from_slice(buffer);
     }
-    let output = ps::callback::user_mode_callback(USER32_CALLBACK_WINDOWPROC, &bytes, bytes.len())?;
+    let output = user_mode_callback(USER32_CALLBACK_WINDOWPROC, &bytes, bytes.len())?;
     let header = size_of::<WindowProcArguments32>();
     let at = offset_of!(WindowProcArguments32, result);
     if output.len() < header {

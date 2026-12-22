@@ -1,5 +1,23 @@
 # Notes de passation
 
+- **Le verrou de USER, les threads GUI libres** (`claude/m8-gui-smp`, M8, win32k et Ke ; ADR-031 proposée ;
+  [`compat/m8-smp.md`](compat/m8-smp.md#étape-8--le-verrou-de-user-les-threads-gui-libres-adr-031)).
+  - **Avant.** Un thread GUI restait sur le processeur de démarrage (ADR-029). Le `DllMain` de l'ICD fait de chaque
+    thread un thread GUI, et llvmpipe rastérisait donc sur le seul processeur 0.
+  - **Ce qui change.**
+    - `win32k::user_lock` : un `KGuardedMutex` qui retient son propriétaire, pris par `sys::dispatch` pour chaque
+      service de win32k, par les rappels de fin de thread et de processus, par le thread d'entrée brute et par le
+      vidage du lot de GDI après un rappel.
+    - Il est rendu le temps d'un rappel en mode utilisateur (`callback::user_mode_callback`) et des deux attentes
+      de win32k (`queue::wait`, la réponse d'un envoi dans `sent`).
+    - `ke::sched::pin_current_thread` et `Thread::pinned` sont retirés. Le rappel de fin d'un processus ne change
+      plus de processeur.
+  - **Vérifié** : le scénario `gui-smp` (dans la CI, avec quatre scénarios GUI à `--smp 4`) échoue sur `main`
+    (« not parallel ») ; les tests hôte de `ke`, `win32k` et `ps` passent. Sans le verrou à l'entrée des services
+    (une mutation jetable), chaque scénario s'arrête au premier service qui rend le verrou (STOP 0x1E). Le reste est
+    dans la CI.
+  - **Pas encore** : la mesure de Quake avec le verrou, à 1 et 4 processeurs, sur les cœurs de performance de
+    l'hôte et avec un modèle de CPU qui a SSSE3 et SSE4 ; l'attente du verrou y sera comptée.
 - **Le mélange de plusieurs flux** (`claude/hda-mixing`, M8, le son ; ADR-030 acceptée, sans nouvelle ADR ;
   [`compat/m8-son.md`](compat/m8-son.md#le-mélange-le-cinquième-pas)).
   - **Ce qui change.**

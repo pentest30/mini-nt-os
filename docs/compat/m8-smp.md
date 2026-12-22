@@ -16,6 +16,7 @@ par seconde sur un seul ([`m8-direct3d.md`](m8-direct3d.md)). L'ADR-029 fixe la 
 | 5. Ke sur N processeurs | Plus bas : les threads sur tous les processeurs, IPI de réordonnancement, affinités | `smp-boot`, `smp-threads` |
 | 6. Le nombre annoncé | Plus bas : le nombre de processeurs et les affinités annoncés aux programmes | `smp-count` |
 | 7. Mesures | Plus bas : `d3d9-fps` et `quake-timedemo` à 1 et 4 processeurs avec WHPX ; le second critère du M8 n'est pas atteint | `d3d9-fps`, `quake-timedemo` |
+| 8. Le verrou de USER | Plus bas : les threads GUI sur tous les processeurs, win32k sous un verrou global (ADR-031) | `gui-smp` |
 
 ## Étape 3 : les AP démarrent
 
@@ -117,11 +118,10 @@ que leur affinité lui permet.
   par une IPI (`Platform::request_remote_apc_interrupt`, `REQUEST_APC`).
 - **L'écran STOP et l'extinction** arrêtent les autres processeurs (`hal::ipi::freeze_others`, `REQUEST_FREEZE`) ;
   un seul processeur affiche l'écran.
-- **Ce qui reste au processeur de démarrage** : les threads noyau (leur code a été écrit pour un seul processeur),
-  l'ancien chargeur, et les threads GUI : `win32k` n'a pas de verrou global de USER, un thread converti y va
-  (`ke::sched::set_current_affinity`, au premier appel à win32k), et la fin d'un processus GUI y appelle le rappel de
-  win32k. Les autres threads des processus vont partout. Un verrou global de USER (UserEnterExclusive) libérerait
-  les threads GUI : une tâche à part.
+- **Ce qui reste au processeur de démarrage** : les threads noyau (leur code a été écrit pour un seul processeur) et
+  l'ancien chargeur. Les threads GUI y restaient aussi jusqu'à l'étape 8 : un thread converti y allait au premier
+  appel à win32k, et la fin d'un processus GUI y appelait le rappel de win32k. Depuis le verrou de USER (ADR-031),
+  les threads des processus vont tous partout.
 - **Mm** : une faute sur une page qu'un autre processeur vient de résoudre reprend (`fault::Resolution::Retry`,
   l'entrée du TLB de ce processeur invalidée) au lieu d'une violation d'accès ; les tables de la moitié haute,
   communes, se changent sous un verrou (`paging::KERNEL_TABLES`) ; le verrou du pool sert les IPI qu'on lui demande
@@ -154,8 +154,8 @@ SetThreadAffinityMask pour lire son APIC ID.
   (`ke::sched::set_thread_affinity`) : le thread courant quitte avant le retour un processeur qu'elle exclut
   (KeSetAffinityThread). `ThreadIdealProcessor` rend le processeur préféré et le change, une indication que
   l'ordonnanceur ne suit pas ; chaque nouveau thread d'un processus en a un, à tour de rôle (ThreadSeed).
-- **Un thread GUI** reste sur le processeur de démarrage (`ke::sched::pin_current_thread`, à sa conversion) :
-  l'affinité qu'on lui donne est gardée et rendue, mais Ke ne la suit pas.
+- **Un thread GUI** restait sur le processeur de démarrage jusqu'à l'étape 8 : l'affinité qu'on lui donnait était
+  gardée et rendue, mais Ke ne la suivait pas. Ke la suit depuis, comme pour tout thread.
 - **La vérification** : scénario `smp-count` (`tests/native/ncpu1.c`, `smp = 4`, AMD et Intel). GetSystemInfo
   (4 processeurs, masque `f`), GetProcessAffinityMask (`f`, `f`), le PEB, `CentralProcessor\3` ;
   SetThreadAffinityMask mène un thread sur chaque processeur (l'APIC ID de CPUID, distinct pour chacun, et le même
@@ -339,7 +339,8 @@ l'hôte.
   4a, 2 à 3 % ailleurs. Comme 4a n'a pas été relevé, des threads sur les AP pendant ce seul run ne sont pas exclus
   tout à fait.
 
-**Ce qui reste au mainteneur.** Aucune de ces suites n'est faite ici.
+**Ce qui reste au mainteneur.** Aucune de ces suites n'est faite ici. Le 2026-12-22, le mainteneur a demandé la suite
+du M8 et la première a été retenue : l'étape 8 la fait.
 
 1. **Libérer les threads GUI du processeur de démarrage**, de l'une de deux façons :
    - un verrou global de USER (UserEnterExclusive), la tâche à part de l'étape 5 ;
@@ -357,3 +358,67 @@ l'hôte.
    Les leviers possibles : d'autres réglages du jeu, une autre scène de référence, un hôte plus rapide ou KVM (pas
    encore mesuré). Pour les mesures, QEMU tenu sur les cœurs de performance, ce que xtask ne fait pas. C'est à
    trancher.
+
+## Étape 8 : le verrou de USER, les threads GUI libres (ADR-031)
+
+Le `DllMain` de l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre, ce qui en fait un thread GUI : à
+l'étape 7, les threads de rastérisation de llvmpipe restaient sur le processeur de démarrage. L'ADR-031 (proposée) les
+libère par un verrou global de USER, comme UserEnterExclusive et UserLeave de ReactOS.
+
+**Les entrées dans win32k**, relevées avant de choisir :
+- les services de sa table, par un seul passage (`sys::dispatch`) ;
+- les rappels en mode utilisateur (`win32k::callback`, `win32k::hook`), d'où NtCallbackReturn ramène le thread
+  dans win32k ;
+- les rappels de fin de thread et de processus (`win32k::destroy`) ;
+- le thread d'entrée brute (`ntoskrnl::input`), qui expire aussi les minuteries de win32k ;
+- hors de ces chemins : les atomes globaux (NtAddAtom et les trois autres services de la table de ntoskrnl), la
+  procédure *parse* des stations, le `Drop` des objets à leur dernière référence. Chacun ne tient qu'un verrou
+  tournant à la fois.
+
+win32k n'attend qu'en deux endroits : la file d'un thread (`queue::wait`) et la réponse à un message envoyé
+(`sent`). Il n'a ni DPC, ni APC, ni timer de Ke.
+
+**Ce qui est fait** (`win32k::user_lock`) :
+- **Le verrou** est un `KGuardedMutex` qui retient son propriétaire, le TID de Ke. Le prendre deux fois dans un
+  thread, ou le rendre sans le tenir, arrête le système.
+- **Il est pris** par `sys::dispatch` pour chaque service de la table de win32k, par les deux rappels de fin, par le
+  thread d'entrée brute pour chaque passage des minuteries et chaque entrée, et par le vidage des appels GDI en lot
+  qui suit un rappel.
+- **Il est rendu** (`user_lock::leave_for`) le temps d'un rappel (`callback::user_mode_callback`) et des deux
+  attentes.
+- **Plus d'épinglage** : `ke::sched::pin_current_thread` et la marque `pinned` de Ke sont partis, et le rappel de
+  fin d'un processus ne change plus de processeur (`ps::exit`). Ke suit l'affinité de tout thread d'un processus.
+- **Sans thread de Ke** (avant `ke::init`, tests hôte), le verrou ne fait rien, comme un `KGuardedMutex`, qui y
+  tourne sur place.
+
+**La vérification** : scénario `gui-smp` (`tests/native/guismp1.c`, `smp = 4`, AMD et Intel, dans la CI) :
+- **Les threads GUI calculent en même temps.** Comme le `DllMain` de l'ICD, quatre threads posent chacun un crochet
+  WH_CALLWNDPROC, puis calculent. L'accélération doit atteindre 1,5, comme pour `smp-threads`.
+- **L'affinité est suivie.** Un thread GUI tenu sur le processeur 2 y reste pendant 100 PeekMessage et
+  100 SendMessage à sa propre fenêtre. Le crochet fait passer ces messages par win32k, et la procédure de fenêtre,
+  rappelée par win32k, s'exécute sur le même processeur. Le crochet compte les messages qu'il voit.
+- **Les envois se croisent sans interblocage.** Quatre threads changent le texte de leur fenêtre, le relisent et
+  envoient 200 messages à la fenêtre du suivant, pendant que deux threads GUI calculent. Un thread qui attend sa
+  réponse traite les messages qu'on lui envoie : les envois en cercle passent. Aucune réponse ne doit être fausse,
+  et les envoyeurs doivent s'exécuter sur deux processeurs au moins.
+
+La CI fait aussi tourner `callwndproc`, `ll-hooks`, `dinput`, `clipboard`, `notepad-save` et `desktop-click` à
+quatre processeurs. `ll-hooks` et `dinput` y sont pour le thread d'entrée brute : il tient le verrou quand il envoie une
+entrée au thread d'un crochet de bas niveau, et l'attente de la réponse (`sent`) doit le rendre.
+
+**Les mutations** (CI) :
+- **Avec l'épinglage**, sur `main` : `gui-smp` échoue sur « not parallel », d'une accélération de 0,99 sous Intel.
+  Avec le CPU par défaut, il reste à 0,50 au premier tour, puis la sonde le termine au bout de ses 10 s ; le
+  scénario a depuis la feature `interactive`. Les parties 2 et 3 ne sont pas atteintes. Les quatre autres scénarios
+  passent à quatre processeurs avant le verrou.
+- **Sans le verrou à l'entrée des services** (branche jetable `claude/m8-gui-smp-mutation`) : chaque scénario de
+  démarrage échoue, `smoke` compris. Les auto-tests de win32k du démarrage s'arrêtent au premier service qui rend le
+  verrou : NtUserGetMessage attend sa file (`queue::wait`), et le STOP 0x1E dit « the USER lock given back by
+  thread 16, which does not hold it ». La mutation prouve l'assertion du verrou, pas que la troisième partie de
+  `gui-smp` verrait une course.
+
+**Écarts avec ReactOS** :
+- Le verrou est exclusif seulement : ReactOS a aussi UserEnterShared, que Mino n'a pas (pas d'ERESOURCE).
+- GDI est sous le même verrou : ReactOS met un verrou sur chaque objet de GDI et laisse GDI hors du verrou de USER.
+  À reprendre si une mesure montre l'attente.
+- Le verrou n'hérite pas de priorité : le thread d'entrée brute peut attendre un thread de priorité normale.

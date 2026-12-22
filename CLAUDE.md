@@ -823,15 +823,13 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`KContext::swap_busy` : la pile d'un thread quittée avant qu'un autre processeur le reprenne, ou que le reaper la
   rende) ; DPC dans la file du processeur qui les insère, APC noyau d'un thread qui s'exécute ailleurs par une IPI ;
   STOP et extinction arrêtent les autres (`hal::ipi::freeze_others`). Les threads noyau restent sur le processeur de
-  démarrage, et un thread GUI y va à sa conversion (`ke::sched::set_current_affinity` : `win32k` n'a pas de verrou
-  global de USER) ; les autres threads des processus vont partout. Une faute sur une page qu'un autre processeur
+  démarrage ; les threads des processus vont partout. Une faute sur une page qu'un autre processeur
   vient de résoudre reprend (`mm::fault::Resolution::Retry`). Scénarios `smp-boot` (un thread noyau par AP, tous à
   la fois : `ntoskrnl::smp::check_scheduling`) et `smp-threads` (`tests/native/smpthr1.c` : quatre threads calculent
   à la fois). Les programmes voient les processeurs démarrés : SystemBasicInformation, le PEB
   (`NumberOfProcessors`), `CentralProcessor\N` de la ruche HARDWARE (`ntoskrnl::hardware::add_processors`) ;
   les affinités des processus et des threads (`EProcess::affinity`, `EThread::affinity` : ProcessAffinityMask,
-  ThreadAffinityMask, ThreadIdealProcessor), que Ke suit (`ke::sched::set_thread_affinity`), sauf pour un
-  thread GUI (`ke::sched::pin_current_thread`) ; scénario `smp-count` (`tests/native/ncpu1.c`). Une suite de pages retirées ne demande qu'un shootdown
+  ThreadAffinityMask, ThreadIdealProcessor), que Ke suit (`ke::sched::set_thread_affinity`) ; scénario `smp-count` (`tests/native/ncpu1.c`). Une suite de pages retirées ne demande qu'un shootdown
   (`mm::TlbBatch`, `hal::tlb::Scope::Range` : 64 pages rendues après l'invalidation, la suite invalidée page par
   page jusqu'à 32) : sous WHPX, une IPI à un AP arrêté coûte 250 µs environ, et le pool rendait une à une les
   pages d'un StretchDIBits. Les mesures à quatre processeurs avec WHPX (2026-12-18,
@@ -840,9 +838,15 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   Quake fait 2,2 à 2,3 images par seconde, comme à un seul, et 5,4 avec QEMU tenu sur les cœurs de performance
   de l'hôte (les runs sans affinité ont le temps de ses cœurs d'efficacité) : le second critère n'est pas atteint.
   Le `DllMain` de l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre (`stw_tls_data_create` de Mesa) ; chacun devient
-  un thread GUI, gardé sur le processeur de démarrage, les quatre threads de rastérisation de llvmpipe compris
+  un thread GUI, alors gardé sur le processeur de démarrage, les quatre threads de rastérisation de llvmpipe compris
   (66 % de ce processeur ; les AP restent arrêtés). Une rastérisation répartie donnerait 4,5 à 5,4 images par
-  seconde sur les cœurs d'efficacité, 11 à 13 sur ceux de performance (estimé) : la suite est au mainteneur.
+  seconde sur les cœurs d'efficacité, 11 à 13 sur ceux de performance (estimé). Le verrou global de USER
+  (`win32k::user_lock`, ADR-031 proposée, comme UserEnterExclusive de ReactOS) libère les threads GUI : pris par
+  `sys::dispatch` pour chaque service de win32k, par les rappels de fin de thread et de processus, par le thread
+  d'entrée brute et le vidage du lot de GDI après un rappel ; rendu le temps d'un rappel en mode utilisateur et des
+  deux attentes de win32k (`user_lock::leave_for`) ; plus de `pin_current_thread`. Scénario `gui-smp`
+  (`tests/native/guismp1.c` : des threads GUI calculent en même temps, un thread GUI tenu sur un AP y reste, des
+  envois croisés pendant des calculs).
   Le renommage des fichiers ([`docs/compat/applications.md`](docs/compat/applications.md), les installeurs) :
   NtSetInformationFile(FileRenameInformation) (`sys::file::rename_file` : un nom seul, un chemin complet ou relatif
   à RootDirectory ; `io_manager::Volume::rename`, comme vfatfs : remplacement, collision, l'objet fichier, ses
