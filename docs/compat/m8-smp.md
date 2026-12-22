@@ -197,6 +197,9 @@ mais c'est un autre choix (M5, étape 3), que cette correction ne change pas.
   - un thread relevé contre la famine qui cède.
 - **`smp-count`** chronomètre chaque tour. Un tour de 2 s ou plus est un FAIL qui le nomme, au lieu d'un délai de
   300 s. La ligne OK donne le tour le plus long.
+- **Avec la correction, en CI** (une branche jetable, run 51148252447) : `smp-count` dans 12 jobs, 24 runs, AMD et
+  Intel. Aucun FAIL, et le tour le plus long dure 3 ms. Sans elle, 7 runs sur 24 avaient un tour de 4,3 à 5,0 s
+  (runs 51115820171 et 51116086953, sur les branches jetables du diagnostic).
 
 ## Étape 7 : les mesures à quatre processeurs
 
