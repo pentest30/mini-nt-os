@@ -840,18 +840,19 @@ pub fn wait_message(thread: &ThreadInfo) -> Result<(), NtStatus> {
     }
 }
 
-/// Attend l'événement de la file du thread courant `thread`.
+/// Attend l'événement de la file du thread courant `thread`, le verrou de
+/// USER rendu.
 fn wait(thread: &ThreadInfo) -> Result<(), NtStatus> {
     // SAFETY: the current Ps thread, at PASSIVE_LEVEL; `thread`, held by
     // the caller, keeps its queue and its event.
-    let status = unsafe {
+    let status = crate::user_lock::leave_for(|| unsafe {
         ke::dispatcher::ke_wait_for_single_object::<ke::sched::KePlatform>(
             thread.queue.event().dispatcher_object(),
             ke::dispatcher::ProcessorMode::User,
             false,
             None,
         )
-    };
+    });
     match status {
         abi::ntstatus::STATUS_WAIT_0 => Ok(()),
         other => Err(other),

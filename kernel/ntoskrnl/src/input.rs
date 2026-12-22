@@ -103,7 +103,9 @@ fn timer_timeout(due: Option<u64>, now: u64) -> Option<i64> {
     due.map(|due| -(due.saturating_sub(now).clamp(1, i64::MAX as u64) as i64))
 }
 
-/// Le thread d'entrée brute.
+/// Le thread d'entrée brute. Il prend le verrou de USER (ADR-031) pour
+/// chaque passage des minuteries et chaque entrée, comme le RawInputThread
+/// de ReactOS : un autre thread GUI peut entrer dans win32k entre deux.
 fn raw_input_thread(_context: *mut c_void) {
     let event = EVENT.load(Ordering::Acquire);
     let mut keyboard = i8042::Keyboard::new();
@@ -118,11 +120,15 @@ fn raw_input_thread(_context: *mut c_void) {
         let timeout = timer_timeout(win32k::timer::next_due(), hal::timer::interrupt_time());
         // SAFETY: as above.
         let _ = unsafe { ke_wait_for_single_object::<KePlatform>(header, ProcessorMode::Kernel, false, timeout) };
-        win32k::timer::expire();
+        {
+            let _user = win32k::user_lock::enter();
+            win32k::timer::expire();
+        }
         if !win32k::display::acquired() {
             continue;
         }
         while let Some(data) = keyboard.read() {
+            let _user = win32k::user_lock::enter();
             win32k::input::process_keyboard_input(&data);
             LAST_KEY.store(hal::timer::interrupt_time().max(1), Ordering::Relaxed);
         }
@@ -143,6 +149,7 @@ fn raw_input_thread(_context: *mut c_void) {
                     data.button_flags
                 );
             }
+            let _user = win32k::user_lock::enter();
             win32k::mouse::process_mouse_input(&data);
             LAST_KEY.store(hal::timer::interrupt_time().max(1), Ordering::Relaxed);
         }

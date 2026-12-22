@@ -171,11 +171,7 @@ fn win32_process_callout(process: &Arc<Object<EProcess>>) {
         // SAFETY: only `set_win32_callouts` stores here, the address of a
         // `fn(&Arc<Object<EProcess>>)`.
         let callout: fn(&Arc<Object<EProcess>>) = unsafe { core::mem::transmute::<usize, _>(callout) };
-        // win32k runs on the boot processor (ADR-029); the thread that ends
-        // the process may be any.
-        let affinity = ke::sched::set_current_affinity(ke::sched::BOOT_PROCESSOR);
         callout(process);
-        ke::sched::set_current_affinity(affinity);
     }
 }
 

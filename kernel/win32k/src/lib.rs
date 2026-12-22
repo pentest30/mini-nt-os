@@ -78,6 +78,7 @@ pub mod sizemove;
 pub mod startup;
 pub mod sysmenu;
 pub mod timer;
+pub mod user_lock;
 pub mod window;
 pub mod winpos;
 pub mod winsta;
@@ -159,10 +160,11 @@ pub fn set_last_error(error: u32) -> Result<(), NtStatus> {
     ke::usermem::copy_to_user(at, &error.to_le_bytes())
 }
 
-/// Crée la section partagée de USER, la table des handles GDI et ses
-/// objets de stock (les pinceaux, dont ceux des couleurs du système, dans
-/// le `SERVERINFO`), la police des menus ; Ps exécutera les lots de GDI d'un thread au retour de
-/// ses rappels (PsEstablishWin32Callouts, `BatchFlushRoutine`).
+/// Crée le verrou de USER ([`user_lock`]), la section partagée de USER, la
+/// table des handles GDI et ses objets de stock (les pinceaux, dont ceux des
+/// couleurs du système, dans le `SERVERINFO`), la police des menus ; Ps
+/// exécutera les lots de GDI d'un thread au retour de ses rappels
+/// (PsEstablishWin32Callouts, `BatchFlushRoutine`), sous le verrou de USER.
 ///
 /// # Panics
 /// Au second appel.
@@ -170,14 +172,22 @@ pub fn set_last_error(error: u32) -> Result<(), NtStatus> {
 /// # IRQL
 /// PASSIVE_LEVEL, au démarrage, Mm prêt.
 pub fn init() -> Result<(), NtStatus> {
+    user_lock::init();
     shared::init()?;
     // InitUserAtoms: the system's atoms come before any class's.
     cursor::init_atoms();
     gdi::handles::init()?;
     gdi::brush::init(&metrics::SYSTEM_COLORS)?;
     gdi::fontobj::init_menu_font(metrics::system_font(400))?;
-    ps::callback::set_gdi_batch_flush(gdi::batch::flush);
+    ps::callback::set_gdi_batch_flush(flush_after_callback);
     Ok(())
+}
+
+/// Les appels GDI en lot d'un thread, au retour d'un rappel : le verrou de
+/// USER, rendu pendant le rappel, n'est pas encore repris.
+fn flush_after_callback() {
+    let _user = user_lock::enter();
+    gdi::batch::flush();
 }
 
 #[cfg(test)]

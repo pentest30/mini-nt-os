@@ -588,7 +588,7 @@ fn call_proc(call: ProcCall, code: i32, w_param: u32, param: &mut HookParam<'_>)
     let bytes = arguments(&call, code, w_param, param);
     let id = call.id;
     drop(call);
-    let Ok(output) = ps::callback::user_mode_callback(USER32_CALLBACK_HOOKPROC, &bytes, bytes.len()) else {
+    let Ok(output) = crate::callback::user_mode_callback(USER32_CALLBACK_HOOKPROC, &bytes, bytes.len()) else {
         return 0;
     };
     let at = offset_of!(HookProcArguments32, result);
