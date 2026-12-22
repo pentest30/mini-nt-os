@@ -72,8 +72,14 @@ static DWORD compute(DWORD n)
     return x;
 }
 
+/* The WM_PROBE messages that the hook saw: sent through win32k (user32
+ * calls the procedure of its own thread's window itself, unless a
+ * WH_CALLWNDPROC hook is set). */
+static volatile LONG hook_probes;
+
 static LRESULT CALLBACK pass_on(int code, WPARAM wparam, LPARAM lparam)
 {
+    if (code == HC_ACTION && ((CWPSTRUCT *)lparam)->message == WM_PROBE) __sync_fetch_and_add(&hook_probes, 1);
     return CallNextHookEx(0, code, wparam, lparam);
 }
 
@@ -209,6 +215,7 @@ static DWORD WINAPI held(void *parameter)
                  held_on, apic_id(), i);
     }
     if (procedure_calls != CALLS) FAIL("the window procedure ran %ld times, not %d", procedure_calls, CALLS);
+    if (hook_probes != CALLS) FAIL("the WH_CALLWNDPROC hook saw %ld of the %d messages", hook_probes, CALLS);
     if (procedure_elsewhere)
         FAIL("the window procedure, called back by win32k, ran %ld times off processor %d (APIC ID %lu)",
              procedure_elsewhere, PINNED, procedure_seen);
