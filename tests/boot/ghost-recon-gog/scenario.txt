@@ -5,10 +5,13 @@
 # the Mesa ICD, skipped): the game draws in Direct3D 8 through wined3d and
 # llvmpipe. GRGOG.EXE (tests/native/grgog.c), the shell of the logged-on
 # user, installs the game silently by the installer's own Inno Setup, prints
-# its log, checks GhostRecon.exe for the stxt sections of SafeDisc's loader
-# and the service manager for secdrv, reports SafeDisc's files left in the
-# game's directory, renames dbghelp.dll, starts the game with -nointro and
-# reports what stops it.
+# its log, checks GhostRecon.exe for the stxt sections of SafeDisc's loader,
+# its size and MD5 against the installer's, and the service manager for
+# secdrv, reports SafeDisc's files left in the game's directory (drvmgt.dll,
+# secdrv.sys: left as GOG ships them), renames dbghelp.dll, starts the game
+# with -nointro and reports what stops it. While the game runs and at its
+# end, the secdrv service must stay absent and drvmgt.dll unloaded in the
+# game's processes: either is SafeDisc in use, and fails the run.
 #
 # Separate from the CD's floor (scenario ghost-recon), which stays as it is.
 # The markers stop at the installation until the first run shows the first
@@ -36,9 +39,10 @@ expect = [grgog] installer started
 expect = [grgog] installer ended: exit code 0
 expect = [grgog] installed: C:\GOG Games\Ghost Recon\GhostRecon.exe
 expect = [grgog] GhostRecon.exe has no stxt section
+expect = [grgog] GhostRecon.exe: 6402084 bytes, MD5 b520f5ae90916a45b27871a3cff20e8f: the installer's
 expect = [grgog] service secdrv after the installation: absent (error 1060)
 expect = [grgog] report done
 forbid = [grgog] a redistributable of Microsoft's refused
-forbid = [grgog] STOP: SafeDisc's loader or its service
+forbid = [grgog] STOP:
 forbid = [grgog] FAIL
 forbid = *** STOP:

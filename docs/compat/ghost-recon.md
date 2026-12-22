@@ -201,9 +201,25 @@ l'installeur ni dans celui de support. Il interroge WMI (`Win32_Process`, `Win32
 processus qui démarre, et termine un `DXSETUP`, `DSETUP`, `VCREDIST`, `VC_REDIST`, `DOTNETFX` ou `NDP` qui
 démarrerait (le scénario l'interdit).
 
-**`drvmgt.dll` et `secdrv.sys` dans le répertoire du jeu** : la consigne était de s'arrêter s'ils y sont, ce que
-l'index dit d'avance. La question est au mainteneur (les laisser inertes, ou les renommer après l'installation) ;
-d'ici là, le banc les signale et ne lance pas le jeu (`START_BESIDE_SAFEDISC_FILES`).
+**`drvmgt.dll` et `secdrv.sys` dans le répertoire du jeu.** Le paquet de GOG porte encore ces deux fichiers de
+SafeDisc, et l'installation les met à côté du jeu. Rien de ce que l'index et les fichiers montrent n'y renvoie :
+`GhostRecon.exe` n'a ni section `stxt` ni les chaînes de SafeDisc et n'importe pas `drvmgt.dll`, et le code de
+l'installeur ne les nomme pas ailleurs que dans sa liste de fichiers. C'est une lecture statique, jusqu'à ce qu'un run
+le confirme. La session qui mène le M8 a décidé le 2026-12-22 de les laisser tels que GOG les livre : les renommer
+changerait le jeu installé sans rien gagner, et tout laisser comme GOG le livre montre que rien n'est contourné. Le
+banc vérifie donc :
+- avant le premier lancement, que `GhostRecon.exe` n'a pas de section `stxt` et qu'il est le fichier de l'installeur
+  (6 402 084 octets, MD5 `b520f5ae90916a45b27871a3cff20e8f`, ceux de l'index et de ses données décompressées) ;
+- pendant le jeu et à sa fin, que le service `secdrv` n'existe pas (toutes les 10 s) et que `drvmgt.dll` n'est chargé
+  dans aucun des processus du jeu (chaque seconde, par la liste des modules de leur PEB).
+
+L'un ou l'autre serait SafeDisc à l'œuvre : le run échoue (« FAIL: SafeDisc in use »), le banc termine le jeu, et la
+règle du mainteneur s'applique (rien de contourné ni d'imité).
+
+**`dbghelp.dll`** est renommé, comme pour le CD. `GhostRecon.exe` l'importe statiquement (12 fonctions :
+`SymInitialize`, `StackWalk`, `SymGetSymFromAddr`, `UnDecorateSymbolName`…) ; le `dbghelp.dll` de ReactOS, dans
+`system32` du disque, les exporte toutes. Ses autres imports (`kernel32`, `user32`, `gdi32`, `winmm`, `advapi32`,
+`ole32`, `dinput8`, `d3d8`, et `dsound` et `wsock32` par ordinal) sont tous exportés par les DLL de ReactOS épinglé.
 
 ### Le banc et le scénario
 

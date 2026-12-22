@@ -10,10 +10,15 @@
    installer's own silent mode runs it (/VERYSILENT /SUPPRESSMSGBOXES, its
    log in C:\GOG\install.log, printed afterwards). Before the game's first
    start the bench checks what this release promises: a GhostRecon.exe
-   without the stxt sections of SafeDisc's loader, and no secdrv service. It
-   reports SafeDisc's files that the installation leaves in the game's
-   directory (drvmgt.dll, secdrv.sys, 00000001.TMP), and renames the
-   dbghelp.dll of Microsoft's that it puts there, as for the CD. It logs the
+   without the stxt sections of SafeDisc's loader, the very file of the
+   installer (its size and MD5, read in the installer's index), and no
+   secdrv service. It reports SafeDisc's files that the installation leaves
+   in the game's directory (drvmgt.dll, secdrv.sys, 00000001.TMP), left as
+   GOG ships them, and renames the dbghelp.dll of Microsoft's that it puts
+   there, as for the CD. While the game runs and at its end, the secdrv
+   service must stay absent and drvmgt.dll unloaded in the game's
+   processes: either would be SafeDisc in use, and the run fails there
+   (docs/compat/ghost-recon.md). It logs the
    processes that come and go (the installer's, GOG's scriptInterpreter,
    what the game starts), their exit codes, the windows on the screen and
    the texts of the dialogs. The kernel logs each service without a handler
@@ -33,10 +38,12 @@
    ends it. */
 #define INSTALL_SECONDS 11000
 #define GAME_SECONDS 600
-/* With SafeDisc's files in the game's directory, 0: the bench reports them
-   and does not start the game, the maintainer deciding what becomes of them
-   (docs/compat/ghost-recon.md). */
-#define START_BESIDE_SAFEDISC_FILES 0
+/* GhostRecon.exe as the installer carries it: its size and MD5, which the
+   installer's index gives (after_install) and its decompressed data has. */
+#define GAME_SIZE 6402084u
+static const BYTE game_md5[16] = {
+    0xb5, 0x20, 0xf5, 0xae, 0x90, 0x91, 0x6a, 0x45, 0xb2, 0x78, 0x71, 0xa3, 0xcf, 0xf2, 0x0e, 0x8f,
+};
 
 static unsigned int wlength(const WCHAR *s) { unsigned int n = 0; while (s[n]) ++n; return n; }
 
@@ -410,7 +417,8 @@ static void report_key(const WCHAR *path)
 
 /* The service secdrv, SafeDisc's driver: SECDRV_ABSENT only when the
    service manager says it has no such service (ERROR_SERVICE_DOES_NOT_EXIST);
-   SECDRV_UNKNOWN when it cannot tell. */
+   SECDRV_UNKNOWN when it cannot tell. Printed, but with a NULL `when` only if
+   it is not absent. */
 enum secdrv { SECDRV_ABSENT, SECDRV_THERE, SECDRV_UNKNOWN };
 #define GRGOG_ERROR_SERVICE_DOES_NOT_EXIST 1060
 typedef SC_HANDLE(WINAPI *OpenSCManagerWFn)(LPCWSTR, LPCWSTR, DWORD);
@@ -425,6 +433,8 @@ static enum secdrv secdrv_service(const char *when)
     QueryServiceStatusFn query = (QueryServiceStatusFn)(void *)GetProcAddress(advapi32, "QueryServiceStatus");
     CloseServiceHandleFn close_handle = (CloseServiceHandleFn)(void *)GetProcAddress(advapi32, "CloseServiceHandle");
     SC_HANDLE manager = open_manager ? open_manager(0, 0, SC_MANAGER_CONNECT) : 0;
+    BOOL quiet = !when;
+    if (quiet) when = "while the game runs";
     if (!manager) {
         DbgPrint(TAG "service secdrv %s: unknown, no service manager (error %lu)\n", when, GetLastError());
         return SECDRV_UNKNOWN;
@@ -433,7 +443,7 @@ static enum secdrv secdrv_service(const char *when)
     if (!service) {
         DWORD error = GetLastError();
         BOOL absent = error == GRGOG_ERROR_SERVICE_DOES_NOT_EXIST;
-        DbgPrint(TAG "service secdrv %s: %s (error %lu)\n", when, absent ? "absent" : "unknown", error);
+        if (!quiet || !absent) DbgPrint(TAG "service secdrv %s: %s (error %lu)\n", when, absent ? "absent" : "unknown", error);
         close_handle(manager);
         return absent ? SECDRV_ABSENT : SECDRV_UNKNOWN;
     }
@@ -477,6 +487,140 @@ static BOOL sections_without_stxt(const WCHAR *path)
     names[at] = 0;
     DbgPrint(TAG "%s: %lu bytes, %u sections: %s\n", narrow(path, line, sizeof(line)), size, count, names);
     return !stxt;
+}
+
+/* MD5 (RFC 1321), for the installer's hash of GhostRecon.exe. */
+struct md5 { DWORD state[4]; ULONGLONG bytes; BYTE block[64]; };
+static DWORD md5_rotate(DWORD x, int n) { return (x << n) | (x >> (32 - n)); }
+static void md5_block(DWORD state[4], const BYTE *block)
+{
+    static const DWORD k[64] = {
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+    };
+    static const BYTE r[16] = {7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21};
+    DWORD m[16], a = state[0], b = state[1], c = state[2], d = state[3];
+    for (int i = 0; i < 16; ++i)
+        m[i] = block[4 * i] | (DWORD)block[4 * i + 1] << 8 | (DWORD)block[4 * i + 2] << 16 | (DWORD)block[4 * i + 3] << 24;
+    for (int i = 0; i < 64; ++i) {
+        DWORD f;
+        int g;
+        if (i < 16) f = (b & c) | (~b & d), g = i;
+        else if (i < 32) f = (d & b) | (~d & c), g = (5 * i + 1) % 16;
+        else if (i < 48) f = b ^ c ^ d, g = (3 * i + 5) % 16;
+        else f = c ^ (b | ~d), g = (7 * i) % 16;
+        DWORD t = d;
+        d = c;
+        c = b;
+        b += md5_rotate(a + f + k[i] + m[g], r[(i / 16) * 4 + i % 4]);
+        a = t;
+    }
+    state[0] += a, state[1] += b, state[2] += c, state[3] += d;
+}
+static void md5_start(struct md5 *h)
+{
+    h->state[0] = 0x67452301, h->state[1] = 0xefcdab89, h->state[2] = 0x98badcfe, h->state[3] = 0x10325476;
+    h->bytes = 0;
+}
+static void md5_add(struct md5 *h, const BYTE *data, DWORD size)
+{
+    for (DWORD i = 0; i < size; ++i) {
+        h->block[h->bytes++ % 64] = data[i];
+        if (h->bytes % 64 == 0) md5_block(h->state, h->block);
+    }
+}
+static void md5_end(struct md5 *h, BYTE out[16])
+{
+    ULONGLONG bits = h->bytes * 8;
+    static const BYTE one = 0x80, zero = 0;
+    md5_add(h, &one, 1);
+    while (h->bytes % 64 != 56) md5_add(h, &zero, 1);
+    for (int i = 0; i < 8; ++i) {
+        BYTE b = (BYTE)(bits >> (8 * i));
+        md5_add(h, &b, 1);
+    }
+    for (int i = 0; i < 16; ++i) out[i] = (BYTE)(h->state[i / 4] >> (8 * (i % 4)));
+}
+
+/* The size and MD5 of `path` against the installer's (`GAME_SIZE`,
+   `game_md5`): printed; TRUE if both are the same. */
+static BOOL the_installers_game(const WCHAR *path)
+{
+    static BYTE buffer[65536];
+    char line[200], hex[33];
+    struct md5 hash;
+    BYTE digest[16];
+    DWORD got = 0, size = 0;
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    if (file == INVALID_HANDLE_VALUE) {
+        DbgPrint(TAG "%s: unread (error %lu)\n", narrow(path, line, sizeof(line)), GetLastError());
+        return FALSE;
+    }
+    md5_start(&hash);
+    while (ReadFile(file, buffer, sizeof(buffer), &got, 0) && got) {
+        md5_add(&hash, buffer, got);
+        size += got;
+    }
+    CloseHandle(file);
+    md5_end(&hash, digest);
+    BOOL same = size == GAME_SIZE;
+    for (int i = 0; i < 16; ++i) {
+        static const char digits[] = "0123456789abcdef";
+        hex[2 * i] = digits[digest[i] >> 4], hex[2 * i + 1] = digits[digest[i] & 15];
+        same &= digest[i] == game_md5[i];
+    }
+    hex[32] = 0;
+    DbgPrint(TAG "GhostRecon.exe: %lu bytes, MD5 %s: %s\n", size, hex, same ? "the installer's" : "NOT the installer's");
+    return same;
+}
+
+/* The modules of the process `process` (its PEB's loader list, read from
+   this process): `*count` set to their number; TRUE if one is drvmgt.dll,
+   SafeDisc's. With `print`, their names are printed. */
+__declspec(dllimport) LONG __stdcall NtQueryInformationProcess(HANDLE process, DWORD class, void *information,
+                                                               DWORD length, DWORD *result_length);
+typedef BOOL(WINAPI *ReadProcessMemoryFn)(HANDLE, LPCVOID, LPVOID, SIZE_T, SIZE_T *);
+static BOOL loads_drvmgt(HANDLE process, DWORD *count, BOOL print)
+{
+    static ReadProcessMemoryFn read_memory;
+    if (!read_memory)
+        read_memory = (ReadProcessMemoryFn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "ReadProcessMemory");
+    struct { LONG status; DWORD peb, affinity, priority, pid, parent; } basic = {0};
+    DWORD ldr = 0, link = 0, head, entry[13];
+    WCHAR name[64];
+    char a[80];
+    BOOL drvmgt = FALSE;
+    *count = 0;
+    if (!read_memory || NtQueryInformationProcess(process, 0 /* ProcessBasicInformation */, &basic, sizeof basic, 0) < 0 ||
+        !basic.peb || !read_memory(process, (void *)(basic.peb + 0x0C), &ldr, 4, 0) || !ldr ||
+        !read_memory(process, (void *)(ldr + 0x0C), &link, 4, 0))
+        return FALSE;
+    head = ldr + 0x0C;
+    /* LDR_DATA_TABLE_ENTRY: BaseDllName (a UNICODE_STRING) at 0x2C. */
+    for (unsigned int n = 0; link && link != head && n < 512; ++n) {
+        if (!read_memory(process, (void *)link, entry, sizeof entry, 0)) break;
+        WORD length = (WORD)(entry[11] & 0xFFFF);
+        if (length > sizeof name - 2) length = sizeof name - 2;
+        if (!read_memory(process, (void *)entry[12], name, length, 0)) break;
+        name[length / 2] = 0;
+        static const WCHAR target[] = L"drvmgt.dll";
+        BOOL same = length / 2 == sizeof target / 2 - 1;
+        for (unsigned int i = 0; same && target[i]; ++i) {
+            WCHAR c = name[i] >= 'A' && name[i] <= 'Z' ? (WCHAR)(name[i] + 32) : name[i];
+            same = c == target[i];
+        }
+        drvmgt |= same;
+        if (print) DbgPrint(TAG "  module %s at %lx\n", narrow(name, a, sizeof(a)), entry[6]);
+        ++*count;
+        link = entry[0];
+    }
+    return drvmgt;
 }
 
 /* SafeDisc's files in the game's directory and the system's drivers:
@@ -529,9 +673,47 @@ static BOOL CALLBACK find_game_window(HWND window, LPARAM found)
     return TRUE;
 }
 
+/* SafeDisc in use while the game runs: drvmgt.dll loaded in one of the
+   processes the game started (its modules printed when their number
+   changes), or the service secdrv there or unknown (checked every 10 s).
+   Printed as the run's failure; TRUE if so. */
+static DWORD game_modules;
+static BOOL safedisc_in_use(HANDLE game, DWORD seconds, BOOL check_service)
+{
+    char a[80];
+    DWORD count = 0;
+    if (loads_drvmgt(game, &count, FALSE)) {
+        DbgPrint(TAG "FAIL: SafeDisc in use: drvmgt.dll loaded in GhostRecon.exe after %lu s\n", seconds);
+        loads_drvmgt(game, &count, TRUE);
+        return TRUE;
+    }
+    if (count != game_modules) {
+        DbgPrint(TAG "GhostRecon.exe has %lu modules after %lu s:\n", count, seconds);
+        loads_drvmgt(game, &count, TRUE);
+        game_modules = count;
+    }
+    for (unsigned int i = game_first; i < watched_count; ++i) {
+        if (watched[i].ended) continue;
+        HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, watched[i].pid);
+        BOOL drvmgt = process && loads_drvmgt(process, &count, FALSE);
+        if (process) CloseHandle(process);
+        if (drvmgt) {
+            DbgPrint(TAG "FAIL: SafeDisc in use: drvmgt.dll loaded in %s, PID %lu, after %lu s\n",
+                     narrow(watched[i].name, a, sizeof(a)), watched[i].pid, seconds);
+            return TRUE;
+        }
+    }
+    if (check_service && secdrv_service(0) != SECDRV_ABSENT) {
+        DbgPrint(TAG "FAIL: SafeDisc in use: the service secdrv while the game runs, after %lu s\n", seconds);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 /* Starts the game as its shortcut would, in its directory, with -nointro
    (`docs/compat/ghost-recon.md`), and watches it for `limit` seconds: its
-   processes, its windows, its dialogs, unanswered. */
+   processes, its windows, its dialogs, unanswered, and SafeDisc
+   (`safedisc_in_use`), which ends the run. */
 static void run_game(DWORD limit)
 {
     static WCHAR command[] = L"\"" GAME L"\" -nointro";
@@ -545,10 +727,16 @@ static void run_game(DWORD limit)
         return;
     }
     DbgPrint(TAG "game started: PID %lu\n", process.dwProcessId);
-    BOOL ended = FALSE;
+    BOOL ended = FALSE, safedisc = FALSE;
     HWND shown = 0;
+    DWORD next_service = 0;
     for (DWORD seconds = 0; seconds < limit; seconds = (GetTickCount() - started) / 1000) {
         watch_processes();
+        if (safedisc_in_use(process.hProcess, seconds, seconds >= next_service)) {
+            safedisc = TRUE;
+            break;
+        }
+        if (seconds >= next_service) next_service = seconds + 10;
         if (windows_changed()) {
             DbgPrint(TAG "the windows after %lu s:\n", seconds);
             print_windows();
@@ -572,11 +760,13 @@ static void run_game(DWORD limit)
             break;
         }
     }
-    DWORD code = 0;
+    DWORD code = 0, seconds = (GetTickCount() - started) / 1000;
     GetExitCodeProcess(process.hProcess, &code);
-    if (ended) DbgPrint(TAG "game ended: exit code %lx after %lu s\n", code, (GetTickCount() - started) / 1000);
+    if (!safedisc) safedisc = safedisc_in_use(process.hProcess, seconds, TRUE);
+    if (safedisc) DbgPrint(TAG "the game is ended: SafeDisc in use (docs/compat/ghost-recon.md)\n");
+    else if (ended) DbgPrint(TAG "game ended: exit code %lx after %lu s\n", code, seconds);
     else DbgPrint(TAG "game still running after %lu s\n", limit);
-    if (!shown) DbgPrint(TAG "BLOCKED: no window of the game in %lu s\n", (GetTickCount() - started) / 1000);
+    if (!shown && !safedisc) DbgPrint(TAG "BLOCKED: no window of the game in %lu s\n", seconds);
     for (int i = 0; i < 10; ++i) {
         watch_processes();
         Sleep(1000);
@@ -611,17 +801,19 @@ DWORD WINAPI GuiStartup(void)
         DbgPrint(TAG "installed: %s\n", narrow(GAME, line, sizeof(line)));
         BOOL clean = sections_without_stxt(GAME);
         DbgPrint(TAG "GhostRecon.exe %s\n", clean ? "has no stxt section" : "STOP: has an stxt section, or is unread");
+        BOOL same = the_installers_game(GAME);
         enum secdrv service = secdrv_service("after the installation");
-        BOOL files = safedisc_files();
+        if (safedisc_files()) DbgPrint(TAG "SafeDisc's files left as GOG ships them\n");
         if (!clean || service != SECDRV_ABSENT) {
             DbgPrint(TAG "STOP: SafeDisc's loader or its service: the game is not started\n");
-        } else if (files && !START_BESIDE_SAFEDISC_FILES) {
-            DbgPrint(TAG "STOP: SafeDisc's files are in the game's directory: the game is not started\n");
+        } else if (!same) {
+            DbgPrint(TAG "STOP: GhostRecon.exe is not the installer's: the game is not started\n");
         } else if (!put_away_dbghelp()) {
             DbgPrint(TAG "FAIL: dbghelp.dll is still in the game's directory: the game is not started\n");
         } else {
             run_game(GAME_SECONDS);
-            secdrv_service("after the game");
+            if (secdrv_service("after the game") != SECDRV_ABSENT)
+                DbgPrint(TAG "FAIL: SafeDisc in use: the service secdrv after the game\n");
         }
     }
     DbgPrint(TAG "report done\n");
