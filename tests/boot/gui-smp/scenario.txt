@@ -1,0 +1,30 @@
+# GUI threads on several processors (M8, ADR-031; tests/native/guismp1.c,
+# MinGW, linked to ReactOS's kernel32 and user32): GUISMP1.EXE takes the
+# place of winlogon.exe, on four processors. A thread that has called win32k
+# runs on every processor, like any other; win32k's entries take turns under
+# the USER lock (win32k::user_lock), which waits and callbacks give back.
+# 1. Like the DllMain of the Mesa ICD, four threads each set a WH_CALLWNDPROC
+#    hook on themselves (GUI threads), then compute: speedup of 1.5 at least,
+#    as `smp-threads`.
+# 2. A GUI thread held on processor 2 stays there through its calls to win32k
+#    and the window procedure that win32k calls back.
+# 3. Four threads change their window's text and send to each other's
+#    windows while two GUI threads compute: no wrong answer, no deadlock, on
+#    two processors at least.
+features = test-smss
+requires = userland, native
+initial-command = GUISMP1.EXE
+smp      = 4
+cpus     = default, intel
+timeout  = 300
+
+expect = [smp] 4 processors schedule
+expect = [guismp] on WinSta0\Default
+expect = [guismp] parallel: 4 GUI threads computed at once
+expect = [guismp] affinity: a GUI thread held on processor 2 stayed there through 200 calls to win32k and 100 callbacks
+expect = [guismp] senders: 4 threads each changed their window's text and sent to the next one 200 times, while 2 GUI threads computed
+expect = [guismp] done
+
+forbid = *** STOP:
+forbid = [guismp] FAIL
+forbid = scheduling failed
