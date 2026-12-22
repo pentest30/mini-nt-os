@@ -795,6 +795,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   lui-même et joue par `waveOut` ; le *wave mapper* `msacm32.drv` est sur le disque) ; scénario `dsound`
   (`tests/native/dsound1.c` : un tampon secondaire en boucle, rempli à chaque notification ; `sound-gap`, car le
   noyau ne tient que 116 ms de son et le processeur virtuel s'arrête jusqu'à 300 ms sous un hôte chargé).
+  Le cinquième pas : le mélange (le rôle de `kmixer`, permis par l'ADR-030) ; le pin du flux a huit instances
+  (`hda::STREAMS`), chacune une voix de `hda::stream::Playback` (sa file, son état, ses positions, sa remise à zéro,
+  ses annulations), sommées en 32 bits par échantillon et tenues aux bornes de 16 bits dans l'anneau, 16 bits stéréo
+  à la fréquence du premier pin ouvert (une autre refusée à la création, le mono joué sur les deux canaux) ; la part
+  non jouée d'une voix qui s'arrête est retirée exactement ; scénario `sound-mix` (`tests/native/mix1.c` : deux
+  processus jouent ensemble, `voice = HZ MS`).
   Le multiprocesseur, avancé du M10 au M8 ([`docs/compat/m8-smp.md`](docs/compat/m8-smp.md), ADR-029 proposée) :
   les AP démarrent. Au bout de la phase 1, `ntoskrnl::smp::start` démarre ceux de la MADT (`hal::acpi::processors`)
   par INIT-SIPI-SIPI, un à la fois, sur un trampoline qui passe du mode réel au mode long d'un coup (`hal::smp`,
@@ -957,6 +963,10 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - `sound-gap = MS` (avec `sound`) : un ton coupé par un silence de MS au plus compte pour un, ses durées ajoutées ;
   deux fréquences ne se joignent jamais (scénario `dsound`, dont le flux se vide quand l'hôte arrête le processeur
   virtuel).
+- `voice = HZ MS` ou `voice = HZ MIN-MAX` (avec `audio = hda`) : des tons qui jouent en même temps (des flux que le
+  noyau mélange), chacun retrouvé d'un seul tenant dans `sound.wav`, avec les tolérances de `sound` (la durée peut
+  aussi être bornée par MIN et MAX), les voix suivantes pendant la première, aucune somme qui fait le tour
+  (`xtask::wav::voices`, scénario `sound-mix`).
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
   charge le chargeur au-dessus de 4 Gio.
 - `session = PROGRAMME.EXE` : le vrai `winlogon` installe le système (`minoinit`, premier démarrage), ouvre la

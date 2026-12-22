@@ -100,7 +100,7 @@ Une sortie (`MMixerInitializeFilter`) :
 | `IOCTL_KS_RESET_STATE` (`KSRESET_BEGIN`, puis `KSRESET_END`) | pin | waveOutReset : les tampons en cours sont rendus |
 
 Un pin n'a qu'un flux. Deux programmes qui jouent en même temps ouvrent deux instances du pin : sous XP, `kmixer`
-les mélange. Ici, ce serait au filtre de le faire.
+les mélange. Ici, ce serait au filtre de le faire. *Fait : [le cinquième pas](#le-mélange-le-cinquième-pas).*
 
 ## `dsound` : une émulation sur `waveOut`
 
@@ -295,7 +295,7 @@ Ce que fait le noyau :
   (`DeviceControl::create`, `sys::device::open_relative`). Le filtre vérifie la demande comme
   KsValidateConnectRequest (`ks::Filter::connect` : le pin existe, c'est un puits de données, `PinToHandle` est nul,
   le format est dans ses plages, sinon `STATUS_NO_MATCH` ; une seule instance, sinon
-  `STATUS_INSUFFICIENT_RESOURCES`). Les structures sont dans `abi::ks` (`PinConnect`, `WaveFormat`,
+  `STATUS_INSUFFICIENT_RESOURCES` ; huit depuis [le cinquième pas](#le-mélange-le-cinquième-pas)). Les structures sont dans `abi::ks` (`PinConnect`, `WaveFormat`,
   `KsStreamHeader`).
 - **Le flux** (`hda::stream::Playback`). Les données d'une écriture sont copiées du processus pendant l'appel
   (`io::device_file::UserMemory`), mises en file, et la demande attend (`io::request::Io::Pending`). Le temps du flux
@@ -346,7 +346,8 @@ tard : le tampon revient aussitôt, la position est 0. `xtask` retrouve ensuite 
 
 Pas encore : le mélange de plusieurs flux (un pin à la fois), les formats que le codec ne prend pas (8 bits, autres
 fréquences : refusés à l'ouverture), le volume du mixer appliqué aux données, les registres projetés sans cache,
-les interruptions du contrôleur. *DirectSound : [le quatrième pas](#directsound-le-quatrième-pas).*
+les interruptions du contrôleur. *DirectSound : [le quatrième pas](#directsound-le-quatrième-pas) ; le mélange :
+[le cinquième](#le-mélange-le-cinquième-pas).*
 
 ## DirectSound (le quatrième pas)
 
@@ -402,6 +403,69 @@ carte de QEMU lit l'anneau, qui se vide. Le scénario donne donc `sound-gap = 50
 Ces arrêts du processeur virtuel sont ceux qui font échouer l'auto-test du quantum de `smoke` sous un hôte chargé
 (« 2 switches in 200 ms ») ; le diagnostic est une tâche à part. Un logiciel qui tient plus de son d'avance
 (`waveOut` en tampons de 50 ms, scénario `wave-out`) ne les entend pas.
+
+## Le mélange (le cinquième pas)
+
+Deux programmes qui jouent en même temps doivent s'entendre tous les deux. Sous XP, c'est `kmixer` ; ici, le
+pilote le fait, comme le permet l'ADR-030 (sa conséquence « plusieurs programmes qui jouent ensemble » : le filtre
+offre plusieurs instances de son pin et les mélange). Aucune nouvelle ADR : le choix est dans cette section et dans
+l'en-tête de `hda::stream`.
+
+Ce que l'espace utilisateur épinglé demande (lu comme spécification, le 2026-12-22) :
+- chaque waveOutOpen crée un pin (MMixerOpenWave, puis MMixerOpenWavePin : KsCreatePin sur le handle du filtre que
+  le processus a ouvert à l'énumération) ; deux sorties ouvertes, d'un processus ou de deux, font deux instances du
+  pin du flux ;
+- `mmixer` ne lit pas `KSPROPERTY_PIN_CINSTANCES` et `wdmaud.drv` n'a pas de limite d'instances à lui : une
+  instance refusée rend MMSYSERR_ERROR à waveOutOpen, sans autre format essayé ;
+- après la création, `wdmaud.drv` met le pin à ACQUIRE, PAUSE puis RUN sans lire le résultat : un état refusé
+  laisserait les écritures en attente pour toujours. Tout refus se fait donc à la création du pin.
+
+Ce que fait le noyau :
+- **Les instances.** Le pin du flux en a huit (`hda::STREAMS`, `ks::audio::render_filter`) ; la neuvième est
+  refusée (`STATUS_INSUFFICIENT_RESOURCES`), et une instance fermée se rend.
+- **Les voix** (`hda::stream::Playback`). Chaque pin ouvert est une voix, avec sa file d'écritures, son état KS, ses
+  positions (`KSAUDIO_POSITION` : les octets de ses données, joués et acceptés) et sa remise à zéro. NtCancelIoFile
+  sur un pin ne touche que les écritures de sa voix.
+- **Le bus.** L'anneau joue en 16 bits stéréo, à la fréquence du premier pin ouvert, gardée tant qu'un pin reste
+  ouvert : QEMU ne change le format du convertisseur que flux arrêté. Un pin d'une autre fréquence est refusé à sa
+  création (`STATUS_NO_MATCH`, l'instance rendue) ; un pin mono est joué sur les deux canaux. Le DMA tourne tant
+  qu'une voix est à RUN ; une seconde voix qui passe à RUN ne le relance pas (ce qui remettrait l'anneau à zéro).
+- **La somme.** Chaque échantillon de l'anneau a sa somme en 32 bits, et l'anneau en reçoit la valeur tenue aux
+  bornes de 16 bits (la saturation, pas un retour à l'autre bout). Une voix va dans l'anneau comme le flux seul y
+  allait : à la suite de ce qu'elle a déjà copié, 12 Kio devant la lecture après un trou, jusqu'à un tour d'anneau
+  devant elle. Quand une voix s'arrête (PAUSE, ACQUIRE, STOP), est remise à zéro, annulée ou fermée, sa part non
+  encore jouée est retirée de la somme (ses données sont encore dans sa file) et l'anneau réécrit : les autres voix
+  restent aux mêmes instants, échantillon pour échantillon. Une saturation se défait donc aussi.
+- **Les trames.** Une écriture qui finit au milieu d'une trame est complétée de silence, et ses positions comptent
+  ces octets : l'écriture suivante commence sur une trame, et les canaux restent à leur place.
+
+Les formats : 16 bits, mono ou stéréo, à 44,1 ou 48 kHz, ceux des plages du filtre. Pas encore : deux fréquences à
+la fois (il faudrait rééchantillonner : le second pin est refusé, et le *wave mapper* de `msacm32.drv` ne convertit
+pas la fréquence d'un pin refusé, chemin non essayé), 8 bits (hors des plages, refusé), le volume du mixer appliqué
+aux données.
+
+Le scénario `sound-mix` (`tests/native/mix1.c` comme shell d'Administrator) lance un second processus de lui-même.
+Le premier (le fond) ouvre la sortie 0 en stéréo et met en file 440 Hz pendant 3 s ; le second (la voix) l'ouvre en
+mono et, prévenu quand le fond a tout mis en file, met 660 Hz pendant 1 s puis 770 Hz pendant 2 s, plus fort : la
+somme dépasse les 16 bits. Quand 200 ms du 770 Hz sont jouées (sa position), la voix remet sa sortie à zéro : ses
+tampons reviennent aussitôt, sa position est 0 ; puis elle la ferme, pendant que le fond joue encore. Le fond
+vérifie que ses tampons reviennent quand son son finit et sa propre position (529 200 octets), que l'autre flux n'a
+pas changée. `xtask` retrouve ensuite les trois voix dans `sound.wav` (`voice = HZ MS`, ou `HZ MIN-MAX` pour une voix
+dont la fin dépend du run ; `xtask::wav::voices`) :
+- une fenêtre de 10 ms tient une voix quand l'amplitude de sa fréquence, sur 30 ms autour d'elle (une DFT à cette
+  fréquence, fenêtre de Hann), dépasse 2 000 ; les fenêtres proches font sa suite, qui doit être une seule ;
+- sa fréquence est le pic de cette amplitude à 5 % près de l'attendue, sur 200 ms au milieu de sa suite (2 % de
+  tolérance, comme `sound`) ;
+- les voix après la première doivent jouer pendant elle ;
+- aucun saut de plus de la moitié de l'étendue entre deux échantillons voisins : les voix sont des sinus, et une
+  somme qui fait le tour au lieu de saturer saute de près de 65 536.
+
+Le 440 Hz doit donc tenir 3 s d'un seul tenant (à 10 % près), malgré la voix qui le rejoint, sature avec lui, se
+remet à zéro et se ferme ; le 660 Hz dure 1 s ; le 770 Hz, de 100 à 800 ms (la remise à zéro vient quand la voix voit
+ses 200 ms jouées, plus tard sous un hôte chargé, mais bien avant ses 2 s). Les fréquences évitent les multiples de
+220 Hz que la saturation de 440 et 660 Hz produit. Une somme qui écrase au lieu d'ajouter coupe le 440 Hz ; un retrait
+faux d'une voix laisse son reste ou abîme l'autre : les tests unitaires de `hda::stream` (une mutation de chaque, en
+local le 2026-12-22 : 9 et 7 tests échouent) le vérifient échantillon par échantillon, le scénario de bout en bout.
 
 ## QEMU
 

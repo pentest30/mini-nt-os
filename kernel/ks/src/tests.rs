@@ -22,14 +22,20 @@ use crate::audio::{self, MASTER_MUTE_NODE, MASTER_VOLUME_NODE, SPEAKERS_PIN, STR
 use crate::Filter;
 
 fn filter() -> Filter {
-    audio::render_filter(vec![KsDataRangeAudio {
-        maximum_channels: 2,
-        minimum_bits_per_sample: 16,
-        maximum_bits_per_sample: 16,
-        minimum_sample_frequency: 44100,
-        maximum_sample_frequency: 48000,
-    }])
+    audio::render_filter(
+        vec![KsDataRangeAudio {
+            maximum_channels: 2,
+            minimum_bits_per_sample: 16,
+            maximum_bits_per_sample: 16,
+            minimum_sample_frequency: 44100,
+            maximum_sample_frequency: 48000,
+        }],
+        STREAMS,
+    )
 }
+
+/// The instances of the stream pin.
+const STREAMS: u32 = 3;
 
 /// KSPROPERTY.
 fn property(set: Guid, id: u32, flags: u32) -> Vec<u8> {
@@ -152,7 +158,7 @@ fn pins_and_nodes_have_names_with_their_null() {
     let instances = filter
         .property(&on(KSPROPSETID_PIN, KSPROPERTY_PIN_CINSTANCES, KSPROPERTY_TYPE_GET, STREAM_PIN as u32), &[], 8)
         .unwrap();
-    assert_eq!(instances.data, [1, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(instances.data, [STREAMS as u8, 0, 0, 0, 0, 0, 0, 0]);
 }
 
 #[test]
@@ -226,7 +232,7 @@ fn what_the_filter_does_not_have_is_not_found() {
 }
 
 #[test]
-fn the_stream_pin_is_created_once_in_a_format_of_its_ranges() {
+fn the_stream_pin_is_created_as_many_times_as_it_has_instances() {
     use abi::ks::{PinConnect, WaveFormat, WAVE_FORMAT_PCM};
     use abi::ntstatus::{STATUS_INSUFFICIENT_RESOURCES, STATUS_NO_MATCH};
     let filter = filter();
@@ -239,14 +245,20 @@ fn the_stream_pin_is_created_once_in_a_format_of_its_ranges() {
         bits_per_sample: bits,
     };
     let stereo = wave(2, 44100, 16);
-    assert_eq!(filter.connect(&PinConnect::audio(STREAM_PIN as u32, &stereo)), Ok((STREAM_PIN, stereo)));
-    assert_eq!(filter.pin(STREAM_PIN).unwrap().current_instances(), 1);
+    for open in 1..=STREAMS {
+        assert_eq!(filter.connect(&PinConnect::audio(STREAM_PIN as u32, &stereo)), Ok((STREAM_PIN, stereo)));
+        assert_eq!(filter.pin(STREAM_PIN).unwrap().current_instances(), open);
+    }
     assert_eq!(
         filter.connect(&PinConnect::audio(STREAM_PIN as u32, &stereo)),
         Err(STATUS_INSUFFICIENT_RESOURCES),
-        "one instance"
+        "all its instances open"
     );
     filter.release(STREAM_PIN);
+    assert_eq!(filter.connect(&PinConnect::audio(STREAM_PIN as u32, &stereo)).map(|c| c.0), Ok(STREAM_PIN));
+    for _ in 0..STREAMS {
+        filter.release(STREAM_PIN);
+    }
     assert_eq!(filter.pin(STREAM_PIN).unwrap().current_instances(), 0);
     for refused in [wave(2, 22050, 16), wave(2, 44100, 8), wave(4, 48000, 16)] {
         assert_eq!(filter.connect(&PinConnect::audio(STREAM_PIN as u32, &refused)), Err(STATUS_NO_MATCH));

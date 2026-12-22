@@ -1,5 +1,25 @@
 # Notes de passation
 
+- **Le mélange de plusieurs flux** (`claude/hda-mixing`, M8, le son ; ADR-030 acceptée, sans nouvelle ADR ;
+  [`compat/m8-son.md`](compat/m8-son.md#le-mélange-le-cinquième-pas)).
+  - **Ce qui change.**
+    - Le pin du flux a huit instances (`hda::STREAMS`, `ks::audio::render_filter`) ; chacune est une voix de
+      `hda::stream::Playback`, avec sa file, son état KS, ses positions, sa remise à zéro et ses annulations.
+    - Le bus : 16 bits stéréo à la fréquence du premier pin ouvert ; un pin d'une autre fréquence est refusé à sa
+      création (`STATUS_NO_MATCH`), un pin mono est joué sur les deux canaux. Le DMA tourne tant qu'une voix est à
+      RUN, sans redémarrer pour la seconde.
+    - La somme en 32 bits par échantillon, l'anneau tenu aux bornes de 16 bits ; la part non jouée d'une voix qui
+      s'arrête, se remet à zéro, est annulée ou se ferme est retirée exactement, les autres voix intactes.
+    - Une écriture qui finit au milieu d'une trame est complétée de silence (les positions comptent ces octets).
+    - `xtask` : la clé `voice = HZ MS` (ou `HZ MIN-MAX`), des tons superposés retrouvés par une DFT de Hann par
+      fenêtre (`xtask::wav::voices`), les voix suivantes pendant la première, aucune somme qui fait le tour. Deux
+      lignes de `xtask/src/qemu.rs` (la session SMP prévenue).
+    - Le scénario `sound-mix` (`tests/native/mix1.c`, deux processus), dans la matrice de la CI.
+  - **Vérifié** en local : fmt, le noyau sans warning, les tests de `hda`, `ks` et `xtask` (wav, scenario) ; deux
+    mutations du mélange (une somme qui écrase, un retrait qui ne retire rien) font échouer 9 et 7 tests de
+    `hda::stream`. Le scénario tourne en CI seulement.
+  - **Ce qui reste.** La capture (`waveIn`, la PR suivante) ; deux fréquences à la fois (le rééchantillonnage) ;
+    le volume du mixer appliqué aux données.
 - ***Ghost Recon* 1.4 de GOG, le premier critère du M8** (`claude/m8-ghost-recon-gog`, M8, `xtask` et un banc ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#la-version-gog-14-du-mainteneur-le-2026-12-22)).
   - **Avant.** Le mainteneur a l'installeur GOG 1.4 depuis le 2026-12-22 (Inno Setup 5.5.7, signé par GOG) et a

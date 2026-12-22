@@ -1,0 +1,50 @@
+# M8, two programs playing at once (ADR-030, docs/compat/m8-son.md, "Le
+# mélange").
+#
+# `audio = hda`: QEMU's Intel HDA controller and its output codec, whose
+# sound goes to sound.wav of the run directory.
+#
+# The session's shell is MIX1.EXE (tests/native/mix1.c), the bed: it starts
+# a second process of itself, the voice; each opens waveOut 0, which gives
+# each its own instance of the stream pin of the kernel's filter, a voice of
+# the driver's output (drivers/audio/hda, `stream`), summed with the others
+# in the ring the DMA reads and held at the 16-bit bounds. The bed plays
+# 440 Hz for 3 s in stereo; the voice, in mono, 660 Hz for 1 s then 770 Hz,
+# louder, so the sum clips. Once 200 ms of 770 Hz are played, the voice
+# resets its output (its buffers back at once, its position 0) and closes
+# it; the bed plays on, and its own position is that of its sound.
+#
+# Then xtask finds the three voices in sound.wav (`voice`): each frequency
+# within 2 %, 440 Hz in one piece for 3 s within 10 %, 660 Hz for 1 s and
+# 770 Hz for 100 to 800 ms (the reset comes when the voice sees it played,
+# later on a loaded host), the two during the first, and no sum wrapped
+# around.
+features = test-smss, interactive
+requires = userland, native
+session = MIX1.EXE
+audio = hda
+disk = system
+boots = 2
+cpus = default, intel
+timeout = 600
+
+voice = 440 3000
+voice = 660 1000
+voice = 770 100-800
+
+expect = [boot] sound: HD Audio ICH6 at
+expect = [boot] sound: codec 0 output: converter 2, pin 3
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [mix] voice: waveOutOpen, 1 channel, ready
+expect = [mix] bed: waveOutOpen, 2 channels
+expect = [mix] voice: reset at
+expect = [mix] voice: done
+expect = [mix] bed: played 30 buffers in
+expect = [mix] bed: position: 529200 bytes
+expect = [mix] done
+forbid = [mix] FAIL
+forbid = [minoinit] stopped:
+forbid = sound: HD Audio ICH6 not
+forbid = LoadLibrary failed to load
+forbid = *** STOP:
