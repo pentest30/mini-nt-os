@@ -949,9 +949,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   disque système à part, qui porte aussi l'arbre entier de ReactOS et laisse la place d'installer le jeu ; sans eux, le
   scénario est sauté. Ces fichiers restent sur le PC du mainteneur : ni dans le dépôt, ni dans une image publiée, ni
   dans la CI (scénario `ghost-recon`, avec WHPX).
-- `requires = ghost-recon-gog` (avec `requires = icd`) : l'installeur GOG 1.4 de *Ghost Recon* du mainteneur, que
-  `cargo xtask fetch-ghost-recon-gog --from FICHIER` (ou `MINO_GHOST_RECON_GOG`) a vérifié et copié, va dans `C:\GOG`
-  du disque de l'ICD, avec tout l'arbre de ReactOS et la place d'installer le jeu (1 400 Mio) ; sans lui, le scénario
+- `requires = ghost-recon-gog` (avec `requires = icd`) : l'installeur GOG 1.4 de *Ghost Recon*, celui du mainteneur, que
+  `cargo xtask fetch-ghost-recon-gog --from FICHIER` (ou `MINO_GHOST_RECON_GOG`) vérifie et copie, va dans `C:\GOG` sur
+  le disque de l'ICD, avec tous les fichiers de ReactOS et 1 400 Mio libres pour l'installation ; sans lui, le scénario
   est sauté. Comme le CD : sur le PC du mainteneur seulement (scénario `ghost-recon-gog`, avec WHPX).
 - `screen = X Y RRGGBB` : une fois les marqueurs trouvés, le moniteur de QEMU fait une capture de l'écran
   (`screen.ppm` dans le répertoire du run) où le pixel (X, Y) doit avoir cette couleur.
