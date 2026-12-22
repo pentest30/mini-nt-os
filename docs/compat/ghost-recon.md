@@ -155,6 +155,65 @@ l'attend pas. Il donne aussi au run un moniteur : un run qui expire laisse `hang
 Une fenêtre du jeu, sa fin, un FAIL du banc ou un écran STOP le font échouer : le plancher se déplace alors vers le
 nouveau blocage. Le scénario n'est pas dans la CI, puisque les fichiers du CD restent sur le PC du mainteneur.
 
+## La version GOG 1.4 du mainteneur, le 2026-12-22
+
+Le mainteneur a l'installeur GOG de la version 1.4 depuis le 2026-12-22, et a demandé de lancer ce qui reste du M8
+(« lance stp ce qui reste de m8 ») : le premier critère, le menu principal puis une mission jouable. Les règles du
+CD restent : rien du jeu ni de l'installeur dans le dépôt, la CI, une image publiée ou une PR (captures d'écran du jeu
+comprises), aucun exécutable du jeu modifié, rien de contourné, aucun redistribuable de Microsoft lancé, et
+`dbghelp.dll` renommé avant le premier lancement.
+
+### L'installeur
+
+`setup_tom_clancys_ghost_recon_1.4.0.0_(19232).exe`, 528 591 248 octets, SHA-256
+`7338f5ea2a04dd1bf2e2a7a5a7b8022585a2eb0f8b38a2db8cc24bf41c19b9f9`, signé (Authenticode) par GOG Sp. z o.o. : Inno
+Setup 5.5.7 (Unicode), un seul fichier. `GOG_Galaxy_Tom_Clancys_Ghost_Recon.exe`, à côté, est l'installeur web de
+Galaxy et ne sert pas. `cargo xtask fetch-ghost-recon-gog --from FICHIER` (ou `MINO_GHOST_RECON_GOG=FICHIER`) vérifie
+sa taille et son SHA-256 (`xtask/src/ghost_recon_gog.rs`), puis le copie dans `third_party/ghost-recon/gog/`, ignoré
+par Git, avec un tampon `gog.sha256`. Rien ne se télécharge.
+
+Un installeur d'un seul fichier ne permet pas de laisser un répertoire hors du disque, comme `directx8\` pour le CD :
+son contenu a donc été lu d'avance, sur l'hôte et sans rien exécuter, dans son propre index (l'en-tête `setup-0`, LZMA,
+et ses blocs de données, zlib et LZMA2). Il contient :
+- les 5 653 fichiers du jeu, 932 Mio une fois décompressés. Inno Setup les pose dans `{tmp}`, compressés, et le code
+  Pascal de GOG les décompresse à leur place (`after_install`, `unzlib_file` de son `uninstall.dll`), puis efface la
+  partie compressée. Parmi eux : `GhostRecon.exe` (6 402 084 octets, sections `.text`, `.rdata`, `.data`, `.rsrc`,
+  sans `stxt`), `igor.exe` et `ScriptEd.dll` (l'éditeur de Red Storm), `eax.dll` (Creative, 2.06), `dbghelp.dll`
+  (de Microsoft, 5.00.2195, renommé avant le premier lancement), et deux fichiers de SafeDisc : `drvmgt.dll` et
+  `secdrv.sys`. Ce `GhostRecon.exe` ne les charge pas : il n'a ni le chargeur de SafeDisc ni ses chaînes
+  (`drvmgt`, `secdrv`, `SafeDisc`), et `00000001.TMP` n'est pas dans l'installeur ;
+- les aides de l'installeur, posées dans `{tmp}` : `botva2.dll` (South.Tver, l'habillage de l'assistant),
+  `InnoCallback.dll` (Sherlock Software), `crcdll.dll` et `uninstall.dll` (GOG : sommes MD5, décompression) ;
+- `__redist\ISI\scriptInterpreter.exe` (GOG, 0.1.1.450), le seul programme que l'installation lance
+  (`/verysilent`). Il applique `goggame-1207658751.script`, qui écrit les clés du jeu : `App Paths\GhostRecon.exe`
+  et `Red Storm Entertainment\Ghost Recon\1.00.000`, `1.30.000`, `1.40.000` sous HKLM.
+
+Aucun redistribuable de Microsoft (DirectX, Visual C++, .NET) : le code de l'assistant nomme DirectX et les runtimes
+de Visual Studio dans ses textes, mais n'en porte ni n'en lance aucun. Il cite `GameuxInstallHelper.dll` (l'Explorateur
+de jeux de Vista) par un chemin sous `{app}\__redist`, où l'installeur n'en met pas. Il interroge WMI
+(`Win32_Process`, `Win32_QuickFixEngineering`) et `msi.dll` (MsiQueryProductStateW) sans rien installer. Le banc
+vérifie à l'exécution ce que l'index promet : il journalise chaque processus qui démarre, et termine un
+`DXSETUP`, `DSETUP`, `VCREDIST`, `VC_REDIST`, `DOTNETFX` ou `NDP` qui démarrerait (le scénario l'interdit).
+
+**`drvmgt.dll` et `secdrv.sys` dans le répertoire du jeu** : la consigne était de s'arrêter s'ils y sont, ce que
+l'index dit d'avance. La question est au mainteneur (les laisser inertes, ou les renommer après l'installation) ;
+d'ici là, le banc les signale et ne lance pas le jeu (`START_BESIDE_SAFEDISC_FILES`).
+
+### Le banc et le scénario
+
+Le scénario `ghost-recon-gog` (`requires = userland, native, icd, ghost-recon-gog`), à part du plancher du CD, met
+l'installeur dans `C:\GOG` du disque de l'ICD : le jeu dessine en Direct3D 8 par wined3d et llvmpipe. Ce disque porte
+aussi tout l'arbre de ReactOS et 1 400 Mio libres. `tests/native/grgog.c` (`GRGOG.EXE`), le shell de la session
+d'Administrator :
+- installe le jeu dans `C:\GOG Games\Ghost Recon` par l'installeur lui-même, en silence
+  (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`), et imprime son journal (`/LOG`) : ses lignes d'erreur et ses
+  60 dernières lignes ;
+- vérifie les sections de `GhostRecon.exe` (aucune `stxt`), l'absence du service `secdrv` avant et après
+  l'installation, puis après le jeu, et signale les fichiers de SafeDisc ;
+- renomme `dbghelp.dll`, lance le jeu avec `-nointro` dans son répertoire et le regarde 600 s.
+
+Les runs se font sur le PC du mainteneur, avec WHPX, jamais dans la CI.
+
 ## Ce que le jeu attend du système
 
 | Point | Attente | Composant concerné |

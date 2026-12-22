@@ -1,0 +1,39 @@
+# M8, criterion 1: Ghost Recon 1.4 from the maintainer's GOG installer
+# (docs/compat/ghost-recon.md), whose GhostRecon.exe carries no SafeDisc. The
+# installer goes to C:\GOG of the ICD's disk (`requires = ghost-recon-gog`:
+# `cargo xtask fetch-ghost-recon-gog --from FILE`; without it, or without
+# the Mesa ICD, skipped): the game draws in Direct3D 8 through wined3d and
+# llvmpipe. GRGOG.EXE (tests/native/grgog.c), the shell of the logged-on
+# user, installs the game silently by the installer's own Inno Setup, prints
+# its log, checks GhostRecon.exe for the stxt sections of SafeDisc's loader
+# and the service manager for secdrv, reports SafeDisc's files left in the
+# game's directory, renames dbghelp.dll, starts the game with -nointro and
+# reports what stops it.
+#
+# Separate from the CD's floor (scenario ghost-recon), which stays as it is.
+# The markers stop at the installation until the first run shows the first
+# blocker: then the scenario becomes a floor at it, or expects the main menu.
+#
+# Only with an accelerator (`--accel whpx`): the installer writes 932 MiB.
+# Never in CI: the installer stays on the maintainer's PC.
+features = test-smss, interactive
+requires = userland, native, icd, ghost-recon-gog
+session = GRGOG.EXE
+boots = 2
+cpus = default
+memory = 512
+timeout = 14400
+keys = [grgog] BLOCKED: no window of the game => nmi
+expect = [grgog] the bench starts in the user's session
+expect = [grgog] C:\GOG: 1 files, 504 MiB
+expect = [grgog] service secdrv before the installation: absent
+expect = [grgog] installer started
+expect = [grgog] installer ended: exit code 0
+expect = [grgog] installed: C:\GOG Games\Ghost Recon\GhostRecon.exe
+expect = [grgog] GhostRecon.exe has no stxt section
+expect = [grgog] service secdrv after the installation: absent
+expect = [grgog] report done
+forbid = [grgog] a redistributable of Microsoft's refused
+forbid = [grgog] STOP: SafeDisc's loader or its service
+forbid = [grgog] FAIL
+forbid = *** STOP:

@@ -145,7 +145,7 @@ fn disk_files_in(dir: &Path) -> Option<Vec<(PathBuf, String)>> {
 
 /// The SHA-256 of `reader`'s bytes, each also written to `sink`; and their
 /// count.
-fn digest_copy(mut reader: impl Read, mut sink: impl Write) -> std::io::Result<(u64, String)> {
+pub(crate) fn digest_copy(mut reader: impl Read, mut sink: impl Write) -> std::io::Result<(u64, String)> {
     let mut hash = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
     let mut count = 0u64;
