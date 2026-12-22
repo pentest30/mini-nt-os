@@ -1,5 +1,36 @@
 # Notes de passation
 
+- ***Ghost Recon* 1.4 de GOG, le premier critère du M8** (`claude/m8-ghost-recon-gog`, M8, `xtask` et un banc ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#la-version-gog-14-du-mainteneur-le-2026-12-22)).
+  - **Avant.** Le mainteneur a l'installeur GOG 1.4 depuis le 2026-12-22 (Inno Setup 5.5.7, signé par GOG) et a
+    demandé de lancer ce qui reste du M8 : le menu principal, puis une mission jouable.
+  - **Ce qui change.**
+    - `cargo xtask fetch-ghost-recon-gog --from FICHIER` (`xtask/src/ghost_recon_gog.rs`) : l'installeur vérifié
+      (taille, SHA-256) et copié dans `third_party/ghost-recon/gog/` ; `requires = ghost-recon-gog` (avec `icd`)
+      le met dans `C:\GOG` du disque de l'ICD, avec tout l'arbre de ReactOS et 1 400 Mio libres.
+    - Le banc `tests/native/grgog.c` : l'installation en silence (`/VERYSILENT`), son journal imprimé, les sections
+      de `GhostRecon.exe` (aucune `stxt`), le service `secdrv` (absent seulement sur l'erreur 1060), les fichiers
+      de SafeDisc signalés et laissés, `GhostRecon.exe` comparé à celui de l'installeur (taille, MD5),
+      `dbghelp.dll` renommé, puis le jeu avec `-nointro`, regardé 600 s ; `secdrv` et `drvmgt.dll` surveillés
+      pendant le jeu.
+    - Le scénario `ghost-recon-gog`, hors CI, à part du plancher du CD ; la carte son (`audio = hda`), le jeu
+      important `dsound`. Ses marqueurs s'arrêtent à l'installation jusqu'au premier run.
+    - Le contenu de l'installeur, lu dans son index sans rien exécuter (`compat/ghost-recon.md`) : aucun
+      redistribuable de Microsoft ; `drvmgt.dll` et `secdrv.sys` vont dans le répertoire du jeu.
+  - **Ce qui reste.**
+    - `drvmgt.dll` et `secdrv.sys` restent dans le répertoire du jeu, tels que GOG les livre (la décision de la
+      session du M8, le 2026-12-22) ; le banc vérifie que `GhostRecon.exe` est celui de l'installeur (taille, MD5),
+      puis, pendant le jeu, que `secdrv` reste absent et `drvmgt.dll` non chargé : sinon, le run échoue.
+    - Une lecture du disque a échoué sous WHPX dans un run de Quake (« io: ATA … device error ») : le scénario
+      interdit ces lignes (le run se refait, et la session du multiprocesseur en est avertie), et le banc compare
+      aussi aux hachages de l'installeur ses quatre plus gros fichiers et une carte.
+    - Le premier run (WHPX), quand l'hôte est libre ; puis les blocages un à un, chacun dans sa PR avec son test.
+  - **Vérifié.** Les tests de `xtask` (116) et son clippy ; trois mutations (la taille du fichier copié, `icd`
+    exigé, un seul jeu sur le disque de l'ICD) font échouer les tests ; `grgog.c` compile sous `-Werror` (GCC 16 de
+    MSYS2). Sur l'hôte, un harnais hors du dépôt a passé au MD5 du banc les vecteurs de la RFC 1321, un fichier de
+    200 000 octets (comme `hashlib`) et le `GhostRecon.exe` décompressé de l'installeur, et a vu un `DRVMGT.DLL`
+    factice chargé ; trois mutations (une constante, le bourrage, la comparaison du nom) le font échouer. Les imports
+    de `GhostRecon.exe` sont tous exportés par les DLL de ReactOS. Aucun run encore.
 - **Les mesures à quatre processeurs** (`claude/m8-smp-measure`, M8, des docs ; ADR-029 proposée ;
   [`compat/m8-smp.md`](compat/m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)).
   - **Mesuré** les 2026-12-17 et 18 avec WHPX, sur `main` 68c0078d (puis 89da71a6 pour les runs tenus sur une
