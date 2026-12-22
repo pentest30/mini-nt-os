@@ -30,6 +30,7 @@ mod fat32;
 mod game;
 mod ghost_recon;
 mod host_cores;
+mod ghost_recon_gog;
 mod icd;
 mod inflate;
 mod install;
@@ -140,6 +141,11 @@ commands:
           redistributables); nothing is downloaded
           --from DIR          the directory of the CD's files (or
                               MINO_GHOST_RECON_CD)
+  fetch-ghost-recon-gog
+          check the maintainer's GOG installer of Ghost Recon 1.4 (docs/
+          compat/ghost-recon.md) against its size and SHA-256 and copy it
+          into third_party/ghost-recon/gog/; nothing is downloaded
+          --from FILE         the installer (or MINO_GHOST_RECON_GOG)
 
 firmware and emulator (run, test):
   --ovmf FILE | --ovmf-code FILE [--ovmf-vars FILE] | --qemu FILE
@@ -199,6 +205,7 @@ fn dispatch(mut args: Args) -> Result<()> {
         Some("icd-build") => icd::build(&ws, args),
         Some("fetch-game") => game::fetch(&ws, args),
         Some("fetch-ghost-recon") => ghost_recon::fetch(&ws, args),
+        Some("fetch-ghost-recon-gog") => ghost_recon_gog::fetch(&ws, args),
         Some("help") | Some("-h") | Some("--help") | None => {
             print!("{USAGE}");
             Ok(())
@@ -498,18 +505,31 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
         } else {
             Vec::new()
         };
-        // The reference game of M8, in `C:\QUAKE` of the ICD's disk.
-        let game_files = if sc.requires_game {
+        // The reference game of M8, in `C:\QUAKE` of the ICD's disk; or Ghost
+        // Recon's GOG installer, in `C:\GOG`, with room to install the game.
+        let (game_files, game_free_mib) = if sc.requires_game {
             match game::disk_files(ws) {
-                Some(files) => files,
+                Some(files) => (files, GAME_DISK_FREE_MIB),
                 None => {
                     println!("xtask: SKIP {}: needs the reference game (cargo xtask fetch-game)", sc.name);
                     skipped.push(sc.name.clone());
                     continue;
                 }
             }
+        } else if sc.requires_ghost_recon_gog {
+            match ghost_recon_gog::disk_files(ws) {
+                Some(files) => (files, ghost_recon_gog::FREE_MIB),
+                None => {
+                    println!(
+                        "xtask: SKIP {}: needs Ghost Recon's GOG installer (cargo xtask fetch-ghost-recon-gog --from FILE)",
+                        sc.name
+                    );
+                    skipped.push(sc.name.clone());
+                    continue;
+                }
+            }
         } else {
-            Vec::new()
+            (Vec::new(), 0)
         };
         // Ghost Recon's CD, in `C:\GRECON` of a disk of its own.
         let ghost_recon_files = if sc.requires_ghost_recon {
@@ -596,8 +616,8 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     }
                     println!("xtask: {}: {} MiB free on C: for {}", app.id, app.free_mib, app.name);
                     apps_disk(ws, &run_dir, image, &extra_files, &in_apps, app.free_mib)?;
-                } else if sc.requires_game {
-                    game_disk(ws, &run_dir, image, &extra_files, &icd_files, &game_files)?;
+                } else if sc.requires_game || sc.requires_ghost_recon_gog {
+                    game_disk(ws, &run_dir, image, &extra_files, &icd_files, &game_files, game_free_mib)?;
                 } else if sc.requires_ghost_recon {
                     ghost_recon_disk(ws, &run_dir, image, &extra_files, &ghost_recon_files)?;
                 } else if sc.requires_icd {
@@ -878,11 +898,14 @@ fn icd_disk_lines(extra_files: &[String], icd_files: &[(PathBuf, String)]) -> Ve
 /// (its configuration, `qconsole.log`), beside the system's own writes.
 const GAME_DISK_FREE_MIB: u32 = 64;
 
-/// The system disk `C:` of a scenario with the reference game of M8
-/// (`requires = game`): the ICD's ([`icd_disk`]), the rest of the ReactOS
-/// tree ([`userland::whole_tree`]: the engine loads `d3dx9_NN`,
-/// `d3dcompiler_NN` and `dsound` by name, out of any import closure), and
-/// the game in `QUAKE` (`game_files`, from [`game::disk_files`]).
+/// The system disk `C:` of a scenario with a game on the ICD's disk: the
+/// ICD's ([`icd_disk`]), the rest of the ReactOS tree
+/// ([`userland::whole_tree`]: Quake's engine loads `d3dx9_NN`,
+/// `d3dcompiler_NN` and `dsound` by name, out of any import closure), the
+/// game's files (`game_files`) and `free_mib` of room: the reference game
+/// of M8 in `QUAKE` (`requires = game`, [`game::disk_files`]), or Ghost
+/// Recon's GOG installer in `GOG` and the room to install it (`requires =
+/// ghost-recon-gog`, [`ghost_recon_gog::disk_files`]).
 fn game_disk(
     ws: &Workspace,
     run_dir: &Path,
@@ -890,6 +913,7 @@ fn game_disk(
     extra_files: &[String],
     icd_files: &[(PathBuf, String)],
     game_files: &[(PathBuf, String)],
+    free_mib: u32,
 ) -> Result<()> {
     let have: Vec<(PathBuf, String)> = extra_files
         .iter()
@@ -899,7 +923,7 @@ fn game_disk(
     let tree =
         userland::whole_tree(ws, &have).ok_or("game: needs the ReactOS userland (cargo xtask fetch-userland)")?;
     let lines = game_disk_lines(extra_files, icd_files, &tree, game_files);
-    mkfat_disk(ws, &run_dir.join("game-disk.lst"), image, &lines, GAME_DISK_FREE_MIB)
+    mkfat_disk(ws, &run_dir.join("game-disk.lst"), image, &lines, free_mib)
 }
 
 /// The `HOST:FAT_PATH` lines of [`game_disk`] for `mkfat`.

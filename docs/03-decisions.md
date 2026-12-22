@@ -45,6 +45,7 @@ renumérote la sienne.
 | 028 | Horloge : une interruption par milliseconde dès le démarrage, le quantum compté en ticks de 10 ms | **Proposée** (scénarios `timer-resolution` et `smoke`) |
 | 029 | SMP au M8 : les processeurs de la MADT démarrés par INIT-SIPI-SIPI, files prêtes communes sous le verrou dispatcher global | **Proposée** (scénarios `smp-boot`, `smp-threads`, `tlb-shootdown`, `quake-timedemo` à 4 CPU) |
 | 030 | Son : le noyau sert à `mmixer` un sous-ensemble de *kernel streaming* | Acceptée |
+| 031 | win32k sur plusieurs processeurs : un verrou global de USER, les threads GUI libres | **Proposée** (scénario `gui-smp`, `quake-timedemo` à 4 CPU) |
 
 ---
 
@@ -1092,3 +1093,119 @@ sources de ReactOS 0.4.16, lues comme spécification le 2026-12-12 ; leur détai
 scénarios dont QEMU écrit le son dans un fichier WAV : une sinusoïde jouée par `waveOut`, puis par un tampon
 secondaire de DirectSound. Le banc vérifie la fréquence et la durée dans le WAV, et une mutation (un flux muet, ou à
 une autre fréquence) le fait échouer.
+
+---
+
+## ADR-031 — win32k sur plusieurs processeurs : un verrou global de USER, les threads GUI libres
+
+**Statut.** Proposée le 2026-12-22, à confirmer par le scénario `gui-smp` et par la mesure de `quake-timedemo` à 4
+CPU. Elle précise l'[ADR-029](#adr-029--smp-au-m8--les-processeurs-de-la-madt-démarrés-par-init-sipi-sipi-files-prêtes-communes-sous-le-verrou-dispatcher-global)
+(proposée), qui gardait les threads GUI sur le processeur de démarrage.
+
+**Contexte.** Avec l'ADR-029, un thread converti en thread GUI reste sur le processeur de démarrage
+(`ke::sched::pin_current_thread`) : win32k a été écrit pour un seul processeur. Or le `DllMain` de l'ICD Mesa
+(ADR-027) pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre (`stw_tls_data_create`), et ce premier appel à
+win32k en fait un thread GUI. Les threads de rastérisation de llvmpipe restent donc sur le processeur 0, les AP
+s'arrêtent, et Quake fait 2,2 à 2,3 images par seconde à 4 CPU comme à 1 (2026-12-18,
+[`compat/m8-smp.md`](compat/m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)). Un correctif de l'ICD ne ferait que
+contourner une limite de Mino (règle 9).
+
+Ce que veut dire « écrit pour un seul processeur ». Le noyau se préempte à PASSIVE_LEVEL : des threads GUI
+s'entrelacent déjà dans win32k à chaque préemption. L'état partagé de win32k est sous des `KSpinLock`, de vrais verrous
+tournants entre processeurs. Un seul processeur donne encore deux garanties :
+- deux threads ne s'exécutent jamais dans win32k au même instant ; une suite d'opérations sous des verrous distincts
+  n'est coupée que par une préemption, rare ;
+- une inversion d'ordre entre deux `KSpinLock` n'interbloque jamais : le détenteur garde DISPATCH_LEVEL jusqu'à la
+  libération.
+
+Les entrées dans win32k (relevées le 2026-12-22) :
+1. **Les services de la table de win32k** : un seul passage, `sys::dispatch`. Il fait la conversion
+   (PsConvertToGuiThread), vide le lot de GDI du TEB, puis appelle le handler.
+2. **Les rappels en mode utilisateur** (`ps::callback::user_mode_callback`, appelé depuis `win32k::callback` et
+   `win32k::hook`) : au milieu d'un service, le thread exécute du code utilisateur, puis NtCallbackReturn le ramène
+   dans win32k. Ps vide le lot de GDI après le rappel (`gdi::batch::flush`, par un crochet).
+3. **Les rappels de fin de thread et de processus** (`ps::exit` : `win32k::destroy::thread_exit`, `process_exit`) :
+   dans le thread qui se termine, ou dans celui qui termine un processus sans thread.
+4. **Le thread d'entrée brute** (`ntoskrnl::input`), un thread noyau : clavier, souris, crochets de bas niveau
+   (`sent::send_hook`), minuteries de win32k (`timer::expire`).
+5. **Hors de ces chemins**, sur n'importe quel processeur depuis l'ADR-029 :
+   - les services des atomes globaux de la table de ntoskrnl (NtAddAtom, NtFindAtom, NtDeleteAtom,
+     NtQueryInformationAtom, sur `win32k::atom`) ;
+   - la procédure *parse* du type `WindowStation` (`desktop::parse_station`) ;
+   - le `Drop` des objets de win32k à leur dernière référence (fenêtres, classes, crochets, presse-papiers, tas de
+     bureau ; le `ThreadInfo` d'un ETHREAD, le `ProcessInfo` d'un EPROCESS) : NtClose, le rundown des handles d'un
+     processus (après son rappel de fin), le *reaper*.
+
+   Chacun ne prend qu'un `KSpinLock` à la fois.
+6. **Au démarrage**, le thread de démarrage, avant tout processus : polices, affichage, auto-tests.
+
+win32k n'attend qu'en deux endroits : la file d'un thread (`queue::wait` : GetMessage, WaitMessage) et la réponse à
+un message envoyé (`sent.rs` : SendMessage, `send_hook`, les diffusions). Il n'a ni DPC, ni APC, ni timer de Ke.
+
+**Décision.**
+- **Un verrou global de USER** (`win32k::user_lock`), comme UserEnterExclusive et UserLeave de ReactOS. C'est un
+  `KGuardedMutex` exclusif, non récursif, qui retient son propriétaire (le TID de Ke). Le thread qui le tient est en
+  région gardée.
+- **Il est pris :**
+  - par `sys::dispatch` pour tout service de la table de win32k, USER et GDI, de la conversion à la fin du handler ;
+  - par les rappels de fin de thread et de processus ;
+  - par le thread d'entrée brute, pour chaque passage des minuteries et chaque entrée du clavier ou de la souris ;
+  - par le vidage des appels GDI en lot qui suit un rappel.
+- **Il est rendu (`user_lock::leave_for`) :**
+  - le temps d'un rappel en mode utilisateur ; le vidage du lot de GDI après le rappel le reprend ;
+  - le temps des deux attentes de win32k.
+- **Les entrées du point 5 ne le prennent pas.** Elles ne prennent qu'un verrou tournant à la fois, et rien ne les
+  menait au processeur 0 jusqu'ici.
+- **Les threads GUI vont partout.** `ke::sched::pin_current_thread` et la marque `pinned` disparaissent : Ke suit
+  l'affinité de chaque thread d'un processus. Les threads noyau restent sur le processeur de démarrage (ADR-029).
+- **Prendre le verrou deux fois dans un thread, ou le rendre sans le tenir, est un invariant violé** : écran STOP.
+  Un rappel lancé sans rendre le verrou se voit ainsi dès qu'un lot de GDI le suit, car son vidage le reprend.
+
+**Conséquences.**
+- ✅ Les threads de llvmpipe, et tout thread qu'un crochet a converti, calculent sur tous les processeurs.
+- ✅ Deux threads ne sont jamais dans win32k en même temps, hors des attentes et des rappels. C'est plus strict
+  qu'un seul processeur, où une préemption les entrelace n'importe où. L'ordre des verrous tournants de win32k peut
+  rester tel quel.
+- ✅ Un thread qui tient le verrou ne se termine pas au milieu de win32k (région gardée) : sa fin vient à sa
+  prochaine attente ou à son prochain rappel.
+- ✅ Ke n'a plus rien de propre aux threads GUI.
+- ❌ USER et GDI se sérialisent. Le StretchDIBits du thread de wined3d (1 à 5 ms en 800×600 avec WHPX) tient le
+  verrou pendant que le PeekMessage du moteur attend. ReactOS laisse GDI hors du verrou de USER, avec un verrou par
+  objet de GDI : à faire si une mesure montre l'attente.
+- ❌ La région gardée retient tout APC noyau, spéciaux compris, d'un thread qui est dans win32k hors de ses
+  attentes et de ses rappels. Les E/S faites sous le verrou sont synchrones et n'attendent pas d'APC : le fichier
+  d'une disposition de clavier lu par NtUserLoadKeyboardLayoutEx (FAT), le registre en mémoire.
+- ❌ Inversion de priorité : le thread d'entrée brute (LOW_REALTIME_PRIORITY + 3) attend un thread de priorité
+  normale qui tient le verrou. Le `KGuardedMutex` n'hérite pas de priorité ; l'ERESOURCE de NT rehausse son
+  propriétaire.
+- ⚠️ Une attente ajoutée à win32k sans `leave_for` interbloque les autres threads GUI, sans écran STOP.
+- ⚠️ Les entrées du point 5 s'exécutent en même temps que le détenteur du verrou, comme elles le faisaient déjà
+  entre deux préemptions. Un nouveau chemin de ce genre qui imbrique deux verrous doit garder leur ordre.
+- ⚠️ `user32` lit le tas du bureau et la section partagée sans verrou, depuis un autre processeur que celui où
+  win32k les écrit, comme sous XP multiprocesseur.
+
+**Alternatives écartées.**
+- *Garder les threads GUI sur le processeur de démarrage (ADR-029)* : c'est le blocage mesuré.
+- *Mener un thread au processeur de démarrage le temps de chaque entrée dans win32k* : la sémantique d'un seul
+  processeur resterait exacte, mais Ke devrait changer d'affinité à chaque entrée. Chaque appel depuis un AP coûterait
+  une migration : une IPI et deux commutations, ou bien l'attente du thread courant du processeur 0 jusqu'à la fin de
+  son quantum s'il est de même priorité. Or les threads de wined3d et du moteur appellent win32k plusieurs fois par
+  image. Le code utilisateur des rappels s'exécuterait aussi sur le processeur 0. Les entrées à couvrir sont les
+  mêmes que pour le verrou : on peut changer de choix au même endroit.
+- *Un correctif de l'ICD qui ne pose pas le crochet sur les threads de llvmpipe* : il contourne une limite de Mino
+  (règle 9), pour Mesa seulement. Tout autre programme dont un thread de calcul touche une fois à USER resterait
+  sur le processeur 0.
+- *Un verrou partagé ou exclusif (ERESOURCE, UserEnterShared de ReactOS)* : Mino n'a pas d'ERESOURCE, et l'exclusif
+  suffit tant qu'aucune mesure ne montre d'attente.
+- *Un verrou pour USER et un par objet pour GDI, comme ReactOS* : dans win32k, l'état de GDI (DC, surfaces, régions,
+  cache des DC) est partagé avec USER. À reprendre si une mesure le demande.
+
+**À valider.**
+- `gui-smp` (`smp = 4`) :
+  - des threads qui posent un crochet WH_CALLWNDPROC puis calculent le font en même temps (accélération de 1,5 au
+    moins) ;
+  - un thread GUI tenu sur un AP y reste pendant ses appels à win32k et ses rappels ;
+  - quatre threads s'envoient des messages et changent le texte de leurs fenêtres pendant que deux autres calculent,
+    sans erreur, interblocage ni écran STOP.
+- Des scénarios GUI existants avec 4 CPU, dans la CI.
+- `quake-timedemo` à 4 CPU avec WHPX : les threads de rastérisation sur les AP ; les attentes du verrou comptées.

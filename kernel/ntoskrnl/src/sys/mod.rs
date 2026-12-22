@@ -642,9 +642,11 @@ pub fn dispatch(number: u32, arguments: u32, frame: &mut KTrapFrame) -> Completi
     let bit = if table == Table::Ntoskrnl { index } else { NTOSKRNL.len() + index };
     let first = count_call(bit);
     let words = &words[..count];
-    // A first call to win32k makes a GUI thread (PsConvertToGuiThread);
-    // GDI calls batched in the TEB run before any call to win32k
-    // (KeGdiFlushUserBatch).
+    // A service of win32k runs under the USER lock (ADR-031), which its
+    // waits and callbacks give back. A first call to win32k makes a GUI
+    // thread (PsConvertToGuiThread); GDI calls batched in the TEB run before
+    // any call to win32k (KeGdiFlushUserBatch).
+    let _user = (table == Table::Win32k).then(win32k::user_lock::enter);
     let converted = match table {
         Table::Win32k => win32k::convert_current_thread().map(|_| win32k::gdi::batch::flush()),
         Table::Ntoskrnl => Ok(()),

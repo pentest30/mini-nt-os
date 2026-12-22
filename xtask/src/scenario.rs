@@ -50,6 +50,12 @@
 //!     `C:\GRECON` of a system disk of their own, with the whole ReactOS
 //!     tree and room for the installation (with `requires = userland`; no
 //!     `icd`, no `app`, no other `disk`).
+//!   - `ghost-recon-gog`: Ghost Recon's GOG installer
+//!     (`xtask/src/ghost_recon_gog.rs`) as `cargo xtask fetch-ghost-recon-gog`
+//!     checked and copied it, in `C:\GOG` of the ICD's disk (with
+//!     `requires = icd`: the game draws through wined3d), which also gets
+//!     the rest of the ReactOS tree and room for the installation (no
+//!     `game`).
 //! - `apitests-floor = N` (with `requires = rostests`, and only then): at
 //!   least N apitests must pass, the count of the last measurement; the
 //!   share of passing tests is also compared to the M5 threshold, and only
@@ -142,6 +148,9 @@ pub struct Scenario {
     /// Ghost Recon's CD (`requires = ghost-recon`) in `C:\GRECON` of a
     /// system disk of its own.
     pub requires_ghost_recon: bool,
+    /// Ghost Recon's GOG installer (`requires = ghost-recon-gog`) in
+    /// `C:\GOG` of the ICD's disk.
+    pub requires_ghost_recon_gog: bool,
     /// Les apitests qui doivent passer au moins (`apitests-floor`) : ceux
     /// qui passaient à la dernière mesure.
     pub apitests_floor: Option<u32>,
@@ -172,6 +181,11 @@ pub struct Scenario {
     /// The longest silence, in ms, that may split one of the `sound` tones
     /// (`sound-gap`): an underrun a loaded host causes (`crate::wav::join`).
     pub sound_gap_ms: Option<u32>,
+    /// The voices the guest must play at once, mixed by the kernel
+    /// (`voice = HZ MS` or `voice = HZ MIN-MAX`), found among each other in
+    /// `sound.wav` (`crate::wav::voices`), the first lasting through the
+    /// others.
+    pub voices: Vec<crate::wav::Voice>,
     /// Pixels the screen must show once the markers are found.
     pub screen: Vec<crate::screen::Pixel>,
     /// How long the screen may take to show them once the markers are found
@@ -348,6 +362,7 @@ impl Scenario {
             requires_icd: false,
             requires_game: false,
             requires_ghost_recon: false,
+            requires_ghost_recon_gog: false,
             apitests_floor: None,
             system_disk: false,
             ntfs_disk: false,
@@ -361,6 +376,7 @@ impl Scenario {
             audio: false,
             sound: Vec::new(),
             sound_gap_ms: None,
+            voices: Vec::new(),
             screen: Vec::new(),
             screen_wait: Duration::ZERO,
             screen_size: None,
@@ -481,6 +497,7 @@ impl Scenario {
                     _ => return Err(format!("{}: unknown audio `{value}`", at())),
                 },
                 "sound" => sc.sound.push(crate::wav::Tone::parse(value).map_err(|e| format!("{}: {e}", at()))?),
+                "voice" => sc.voices.push(crate::wav::Voice::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "sound-gap" => {
                     let gap = value
                         .parse()
@@ -508,6 +525,7 @@ impl Scenario {
                                 sc.requires_ghost_recon = true;
                                 sc.system_disk = true;
                             }
+                            "ghost-recon-gog" => sc.requires_ghost_recon_gog = true,
                             _ => return Err(format!("{}: unknown requirement `{requirement}`", at())),
                         }
                     }
@@ -540,8 +558,8 @@ impl Scenario {
                 ));
             }
         }
-        if !sc.sound.is_empty() && !sc.audio {
-            return Err(format!("{name}/{SCENARIO_FILE}: `sound` without `audio = hda`"));
+        if (!sc.sound.is_empty() || !sc.voices.is_empty()) && !sc.audio {
+            return Err(format!("{name}/{SCENARIO_FILE}: `sound` or `voice` without `audio = hda`"));
         }
         if sc.sound_gap_ms.is_some() && sc.sound.is_empty() {
             return Err(format!("{name}/{SCENARIO_FILE}: `sound-gap` without `sound` tones"));
@@ -565,6 +583,16 @@ impl Scenario {
         }
         if sc.requires_game && !sc.requires_icd {
             return Err(format!("{name}/{SCENARIO_FILE}: `requires = game` needs `requires = icd`, whose disk has it"));
+        }
+        if sc.requires_ghost_recon_gog && !sc.requires_icd {
+            return Err(format!(
+                "{name}/{SCENARIO_FILE}: `requires = ghost-recon-gog` needs `requires = icd`, whose disk has it"
+            ));
+        }
+        if sc.requires_ghost_recon_gog && sc.requires_game {
+            return Err(format!(
+                "{name}/{SCENARIO_FILE}: `requires = ghost-recon-gog` and `game` would share the ICD's disk: one game"
+            ));
         }
         if sc.requires_ghost_recon && !sc.requires_userland {
             return Err(format!("{name}/{SCENARIO_FILE}: `requires = ghost-recon` needs `requires = userland`"));
@@ -799,6 +827,21 @@ requires = userland
             let text = format!("expect = a\nrequires = userland, ghost-recon\n{other}");
             assert!(Scenario::parse("x", &text).is_err(), "`{other}` makes another disk");
         }
+        let gog = Scenario::parse("x", "expect = a\nrequires = userland, native, icd, ghost-recon-gog").unwrap();
+        assert!(
+            gog.requires_ghost_recon_gog && gog.requires_icd && gog.system_disk && !gog.requires_game,
+            "the GOG installer goes on the ICD's disk"
+        );
+        assert!(!gog.requires_ghost_recon, "not the CD");
+        assert!(
+            !sc.requires_ghost_recon_gog && !game.requires_ghost_recon_gog && !ghost_recon.requires_ghost_recon_gog
+        );
+        let without_icd = "expect = a\nrequires = userland, native, ghost-recon-gog";
+        assert!(Scenario::parse("x", without_icd).is_err(), "the GOG installer without the ICD's disk");
+        let with_quake = "expect = a\nrequires = userland, icd, game, ghost-recon-gog";
+        assert!(Scenario::parse("x", with_quake).is_err(), "two games on the ICD's disk");
+        let with_cd = "expect = a\nrequires = userland, icd, ghost-recon, ghost-recon-gog";
+        assert!(Scenario::parse("x", with_cd).is_err(), "the CD has a disk of its own");
         assert!(Scenario::parse("x", "expect = a\napp = word").is_err(), "not an application of the bench");
     }
 
@@ -871,6 +914,16 @@ requires = userland
         assert!(Scenario::parse("x", "expect = a\nkeys = => a").is_err(), "no marker");
         assert!(Scenario::parse("x", "expect = a\nkeys = b => \"dir").is_err(), "an unended text");
         assert!(Scenario::parse("x", "expect = a\nkeys = b => \"é\"").is_err(), "a character without a key");
+    }
+
+    #[test]
+    fn voices_need_the_sound_card() {
+        let voices = "expect = a\nvoice = 440 3000\nvoice = 770 100-800\n";
+        let scenario = Scenario::parse("x", &format!("{voices}audio = hda")).unwrap();
+        assert_eq!(scenario.voices.len(), 2);
+        assert_eq!(scenario.voices[1], crate::wav::Voice { hertz: 770.0, min_ms: 100, max_ms: 800 });
+        assert!(Scenario::parse("x", voices).is_err(), "no `audio`");
+        assert!(Scenario::parse("x", "expect = a\naudio = hda\nvoice = 440").is_err());
     }
 
     #[test]

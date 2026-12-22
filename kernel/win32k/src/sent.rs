@@ -431,7 +431,8 @@ pub fn send_buffer(
 /// Met `sent` parmi les messages envoyés de `target` et attend sa réponse,
 /// au plus `timeout_ms` ms s'il est donné, en traitant les messages envoyés
 /// à `current` ; sans `current` (un thread du système sans file), l'attente
-/// est celle du noyau, sur la réponse seule.
+/// est celle du noyau, sur la réponse seule. Le verrou de USER est rendu
+/// pendant l'attente.
 fn wait_reply(
     current: Option<&ThreadInfo>,
     target: &Arc<ThreadInfo>,
@@ -472,9 +473,11 @@ fn wait_reply(
             Some(both) => (both, ke::dispatcher::ProcessorMode::User),
             None => (&alone, ke::dispatcher::ProcessorMode::Kernel),
         };
+        // The USER lock is given back for the wait: the recipient needs it
+        // to answer.
         // SAFETY: the current thread, at PASSIVE_LEVEL; `done` and
         // `current`, held here, keep their events for the whole wait.
-        let status = unsafe {
+        let status = crate::user_lock::leave_for(|| unsafe {
             ke::dispatcher::ke_wait_for_multiple_objects::<ke::sched::KePlatform>(
                 objects,
                 ke::dispatcher::WaitType::WaitAny,
@@ -483,7 +486,7 @@ fn wait_reply(
                 Some(-(wait as i64)),
                 None,
             )
-        };
+        });
         match status {
             // The reply, or a deadline: looked at above.
             STATUS_WAIT_0 | STATUS_TIMEOUT => {}

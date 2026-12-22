@@ -291,10 +291,11 @@ fn finish(window: &Arc<Window>, thread: Option<&Arc<ThreadInfo>>) {
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans le thread qui se termine (rappel de Ps : ses APC
-/// faits, rattaché à l'espace du système). Aucun rappel du mode
-/// utilisateur.
+/// faits, rattaché à l'espace du système), sans le verrou de USER, qu'il
+/// prend. Aucun rappel du mode utilisateur.
 pub fn thread_exit(thread: &Arc<Object<EThread>>) {
     let Some(slot) = thread.win32_thread() else { return };
+    let _user = crate::user_lock::enter();
     let info = crate::gui::thread_info(slot);
     // Nothing reaches it any more: activating another window must not
     // announce it to this thread (WM_ACTIVATEAPP).
@@ -347,11 +348,13 @@ pub fn thread_exit(thread: &Arc<Object<EThread>>) {
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans son dernier thread (rappel de Ps ; pour un processus
-/// sans thread, dans celui qui le termine), avant que ses handles soient
-/// fermés et son espace d'adresses rendu. Aucun rappel du mode utilisateur,
-/// rien n'y est lu ni écrit dans sa mémoire.
+/// sans thread, dans celui qui le termine, sur n'importe quel processeur),
+/// avant que ses handles soient fermés et son espace d'adresses rendu ; sans
+/// le verrou de USER, qu'il prend. Aucun rappel du mode utilisateur, rien
+/// n'y est lu ni écrit dans sa mémoire.
 pub fn process_exit(process: &Arc<Object<EProcess>>) {
     let Some(info) = crate::existing_process_info(process) else { return };
+    let _user = crate::user_lock::enter();
     let pid = process.pid();
     let (mut windows, mut menus, mut cursors, mut accelerators) = (0, 0, 0, 0);
     for (handle, kind) in crate::handles::taken_by_process(pid) {

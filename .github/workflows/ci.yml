@@ -123,6 +123,14 @@ jobs:
             args: --scenario smp-count
             userland: true
             native: true
+          - name: GUI threads on four processors, the USER lock (M8, ADR-031)
+            args: --scenario gui-smp
+            userland: true
+            native: true
+          - name: hooks, clipboard and Win32 apps with four processors, the USER lock (M8, ADR-031)
+            args: --scenario callwndproc --scenario ll-hooks --scenario dinput --scenario clipboard --scenario notepad-save --scenario desktop-click --smp 4
+            userland: true
+            native: true
           - name: ReactOS userland, NTDLL.DLL installed as the system DLL (M3)
             args: --scenario userland
             userland: true
@@ -185,6 +193,11 @@ jobs:
             fsck: true
           - name: a DirectSound buffer refilled at each notification, its tones in sound.wav (M8, sound)
             args: --scenario dsound
+            userland: true
+            native: true
+            fsck: true
+          - name: two processes play at once, both heard in sound.wav (M8, sound mixing)
+            args: --scenario sound-mix
             userland: true
             native: true
             fsck: true

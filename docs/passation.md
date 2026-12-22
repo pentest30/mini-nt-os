@@ -11,6 +11,75 @@
     l'option est refusée.
   - **Vérifié** : les tests de `xtask` (la classe la plus haute et la plus basse, les plages, le tampon de Windows, les
     processeurs de cet hôte comptés une fois) ; deux `smoke` avec WHPX, tenus sur l'une et l'autre classe.
+- **Le verrou de USER, les threads GUI libres** (`claude/m8-gui-smp`, M8, win32k et Ke ; ADR-031 proposée ;
+  [`compat/m8-smp.md`](compat/m8-smp.md#étape-8--le-verrou-de-user-les-threads-gui-libres-adr-031)).
+  - **Avant.** Un thread GUI restait sur le processeur de démarrage (ADR-029). Le `DllMain` de l'ICD fait de chaque
+    thread un thread GUI, et llvmpipe rastérisait donc sur le seul processeur 0.
+  - **Ce qui change.**
+    - `win32k::user_lock` : un `KGuardedMutex` qui retient son propriétaire, pris par `sys::dispatch` pour chaque
+      service de win32k, par les rappels de fin de thread et de processus, par le thread d'entrée brute et par le
+      vidage du lot de GDI après un rappel.
+    - Il est rendu le temps d'un rappel en mode utilisateur (`callback::user_mode_callback`) et des deux attentes
+      de win32k (`queue::wait`, la réponse d'un envoi dans `sent`).
+    - `ke::sched::pin_current_thread` et `Thread::pinned` sont retirés. Le rappel de fin d'un processus ne change
+      plus de processeur.
+  - **Vérifié** : le scénario `gui-smp` (dans la CI, avec quatre scénarios GUI à `--smp 4`) échoue sur `main`
+    (« not parallel ») ; les tests hôte de `ke`, `win32k` et `ps` passent. Sans le verrou à l'entrée des services
+    (une mutation jetable), chaque scénario s'arrête au premier service qui rend le verrou (STOP 0x1E). Le reste est
+    dans la CI.
+  - **Pas encore** : la mesure de Quake avec le verrou, à 1 et 4 processeurs, sur les cœurs de performance de
+    l'hôte et avec un modèle de CPU qui a SSSE3 et SSE4 ; l'attente du verrou y sera comptée.
+- **Le mélange de plusieurs flux** (`claude/hda-mixing`, M8, le son ; ADR-030 acceptée, sans nouvelle ADR ;
+  [`compat/m8-son.md`](compat/m8-son.md#le-mélange-le-cinquième-pas)).
+  - **Ce qui change.**
+    - Le pin du flux a huit instances (`hda::STREAMS`, `ks::audio::render_filter`) ; chacune est une voix de
+      `hda::stream::Playback`, avec sa file, son état KS, ses positions, sa remise à zéro et ses annulations.
+    - Le bus : 16 bits stéréo à la fréquence du premier pin ouvert ; un pin d'une autre fréquence est refusé à sa
+      création (`STATUS_NO_MATCH`), un pin mono est joué sur les deux canaux. Le DMA tourne tant qu'une voix est à
+      RUN, sans redémarrer pour la seconde.
+    - La somme en 32 bits par échantillon, l'anneau tenu aux bornes de 16 bits ; la part non jouée d'une voix qui
+      s'arrête, se remet à zéro, est annulée ou se ferme est retirée exactement, les autres voix intactes.
+    - Une écriture qui finit au milieu d'une trame est complétée de silence (les positions comptent ces octets).
+    - `xtask` : la clé `voice = HZ MS` (ou `HZ MIN-MAX`), des tons superposés retrouvés par une DFT de Hann par
+      fenêtre (`xtask::wav::voices`), les voix suivantes pendant la première, aucune somme qui fait le tour. Deux
+      lignes de `xtask/src/qemu.rs` (la session SMP prévenue).
+    - Le scénario `sound-mix` (`tests/native/mix1.c`, deux processus), dans la matrice de la CI.
+  - **Vérifié** en local : fmt, le noyau sans warning, les tests de `hda`, `ks` et `xtask` (wav, scenario) ; deux
+    mutations du mélange (une somme qui écrase, un retrait qui ne retire rien) font échouer 9 et 7 tests de
+    `hda::stream`. Le scénario tourne en CI seulement.
+  - **Ce qui reste.** La capture (`waveIn`, la PR suivante) ; deux fréquences à la fois (le rééchantillonnage) ;
+    le volume du mixer appliqué aux données.
+- ***Ghost Recon* 1.4 de GOG, le premier critère du M8** (`claude/m8-ghost-recon-gog`, M8, `xtask` et un banc ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#la-version-gog-14-du-mainteneur-le-2026-12-22)).
+  - **Avant.** Le mainteneur a l'installeur GOG 1.4 depuis le 2026-12-22 (Inno Setup 5.5.7, signé par GOG) et a
+    demandé de lancer ce qui reste du M8 : le menu principal, puis une mission jouable.
+  - **Ce qui change.**
+    - `cargo xtask fetch-ghost-recon-gog --from FICHIER` (`xtask/src/ghost_recon_gog.rs`) : l'installeur vérifié
+      (taille, SHA-256) et copié dans `third_party/ghost-recon/gog/` ; `requires = ghost-recon-gog` (avec `icd`)
+      le met dans `C:\GOG` du disque de l'ICD, avec tout l'arbre de ReactOS et 1 400 Mio libres.
+    - Le banc `tests/native/grgog.c` : l'installation en silence (`/VERYSILENT`), son journal imprimé, les sections
+      de `GhostRecon.exe` (aucune `stxt`), le service `secdrv` (absent seulement sur l'erreur 1060), les fichiers
+      de SafeDisc signalés et laissés, `GhostRecon.exe` comparé à celui de l'installeur (taille, MD5),
+      `dbghelp.dll` renommé, puis le jeu avec `-nointro`, regardé 600 s ; `secdrv` et `drvmgt.dll` surveillés
+      pendant le jeu.
+    - Le scénario `ghost-recon-gog`, hors CI, à part du plancher du CD ; la carte son (`audio = hda`), le jeu
+      important `dsound`. Ses marqueurs s'arrêtent à l'installation jusqu'au premier run.
+    - Le contenu de l'installeur, lu dans son index sans rien exécuter (`compat/ghost-recon.md`) : aucun
+      redistribuable de Microsoft ; `drvmgt.dll` et `secdrv.sys` vont dans le répertoire du jeu.
+  - **Ce qui reste.**
+    - `drvmgt.dll` et `secdrv.sys` restent dans le répertoire du jeu, tels que GOG les livre (la décision de la
+      session du M8, le 2026-12-22) ; le banc vérifie que `GhostRecon.exe` est celui de l'installeur (taille, MD5),
+      puis, pendant le jeu, que `secdrv` reste absent et `drvmgt.dll` non chargé : sinon, le run échoue.
+    - Une lecture du disque a échoué sous WHPX dans un run de Quake (« io: ATA … device error ») : le scénario
+      interdit ces lignes (le run se refait, et la session du multiprocesseur en est avertie), et le banc compare
+      aussi aux hachages de l'installeur ses quatre plus gros fichiers et une carte.
+    - Le premier run (WHPX), quand l'hôte est libre ; puis les blocages un à un, chacun dans sa PR avec son test.
+  - **Vérifié.** Les tests de `xtask` (116) et son clippy ; trois mutations (la taille du fichier copié, `icd`
+    exigé, un seul jeu sur le disque de l'ICD) font échouer les tests ; `grgog.c` compile sous `-Werror` (GCC 16 de
+    MSYS2). Sur l'hôte, un harnais hors du dépôt a passé au MD5 du banc les vecteurs de la RFC 1321, un fichier de
+    200 000 octets (comme `hashlib`) et le `GhostRecon.exe` décompressé de l'installeur, et a vu un `DRVMGT.DLL`
+    factice chargé ; trois mutations (une constante, le bourrage, la comparaison du nom) le font échouer. Les imports
+    de `GhostRecon.exe` sont tous exportés par les DLL de ReactOS. Aucun run encore.
 - **Les mesures à quatre processeurs** (`claude/m8-smp-measure`, M8, des docs ; ADR-029 proposée ;
   [`compat/m8-smp.md`](compat/m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)).
   - **Mesuré** les 2026-12-17 et 18 avec WHPX, sur `main` 68c0078d (puis 89da71a6 pour les runs tenus sur une
