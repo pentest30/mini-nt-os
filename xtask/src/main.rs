@@ -623,7 +623,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     data_dir: None,
                     boot_disk: attached_disk.clone(),
                     system_disk: None,
-                    sound: sc.audio.then(|| run_dir.join("sound.wav")),
+                    sound: sc.audio.map(|audio| audio.card(&run_dir)),
                 })
             } else {
                 None
@@ -643,7 +643,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     None => None,
                 },
                 system_disk: if sc.installed_disk && boot_image.is_none() { None } else { attached_disk.clone() },
-                sound: sc.audio.then(|| run_dir.join("sound.wav")),
+                sound: sc.audio.map(|audio| audio.card(&run_dir)),
             };
             let ntfs_hash =
                 if sc.ntfs_disk { Some(ntfs_disk::digest(attached_disk.as_ref().expect("NTFS disk"))?) } else { None };

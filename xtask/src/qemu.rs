@@ -195,9 +195,19 @@ pub struct Machine {
     pub system_disk: Option<PathBuf>,
     /// Real boot disk; replaces the virtual FAT ESP.
     pub boot_disk: Option<PathBuf>,
-    /// A sound card, QEMU's Intel HDA (ICH6) and its output codec, whose
-    /// sound QEMU writes to this WAV file; none without it.
-    pub sound: Option<PathBuf>,
+    /// A sound card, QEMU's Intel HDA (ICH6) and a codec; none without it.
+    pub sound: Option<SoundCard>,
+}
+
+/// The codec of the sound card, and where its sound goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SoundCard {
+    /// `hda-output`, whose sound QEMU writes to this WAV file.
+    Output(PathBuf),
+    /// `hda-duplex` on the `none` audio backend: its input captures silence
+    /// at the stream's rate (the `wav` backend has no input), its output is
+    /// dropped.
+    Duplex,
 }
 
 impl Machine {
@@ -246,9 +256,22 @@ impl Machine {
             }
             (None, None) => {}
         }
-        if let Some(wav) = &self.sound {
-            cmd.arg("-audiodev").arg(format!("wav,id=sound,path={}", wav.display().to_string().replace(',', ",,")));
-            cmd.args(["-device", "intel-hda", "-device", "hda-output,audiodev=sound"]);
+        match &self.sound {
+            Some(SoundCard::Output(wav)) => {
+                cmd.arg("-audiodev").arg(format!("wav,id=sound,path={}", wav.display().to_string().replace(',', ",,")));
+                cmd.args(["-device", "intel-hda", "-device", "hda-output,audiodev=sound"]);
+            }
+            Some(SoundCard::Duplex) => {
+                cmd.args([
+                    "-audiodev",
+                    "none,id=sound",
+                    "-device",
+                    "intel-hda",
+                    "-device",
+                    "hda-duplex,audiodev=sound",
+                ]);
+            }
+            None => {}
         }
         cmd.args(["-m", &format!("{}M", self.memory_mb), "-no-reboot"]);
         Ok(cmd)
@@ -350,7 +373,9 @@ pub fn boot_and_watch(
     // What the guest played, once QEMU has ended (its file is complete; each
     // boot writes it anew, the last boot's is kept).
     if outcome.passed && !(scenario.sound.is_empty() && scenario.voices.is_empty()) {
-        let wav = last.sound.as_deref().expect("`sound` needs `audio`, checked with the scenario");
+        let Some(SoundCard::Output(wav)) = &last.sound else {
+            unreachable!("`sound` needs `audio = hda`, checked with the scenario")
+        };
         match crate::wav::check_file(wav, &scenario.sound, scenario.sound_gap_ms, &scenario.voices) {
             Ok(found) => {
                 for tone in found {

@@ -467,6 +467,112 @@ ses 200 ms jouées, plus tard sous un hôte chargé, mais bien avant ses 2 s). L
 faux d'une voix laisse son reste ou abîme l'autre : les tests unitaires de `hda::stream` (une mutation de chaque, en
 local le 2026-12-22 : 9 et 7 tests échouent) le vérifient échantillon par échantillon, le scénario de bout en bout.
 
+## La capture (le sixième pas)
+
+`waveIn` : un programme enregistre ce qu'entend la carte. Cette section dit d'abord ce que l'espace utilisateur
+épinglé demande et ce que QEMU peut donner, puis ce que fait le noyau et ce que la CI en vérifie.
+
+### Ce que l'espace utilisateur épinglé demande
+
+Lu comme spécification le 2026-12-22 (`wdmaud.drv`, `mmixer`, `mmebuddy`) :
+- **Le périphérique.** `wdmaud.drv` n'énumère que les interfaces KSCATEGORY_AUDIO. `mmixer` fait une entrée
+  (`waveIn`) de tout filtre dont la topologie a un nœud KSNODETYPE_ADC (MMixerSetupFilter), comme il fait une sortie
+  d'un nœud DAC. Un même filtre peut avoir les deux : le mixer est alors commun, avec une destination de plus.
+  - Le pin en aval de l'ADC est le flux de capture : waveInOpen y fait KsCreatePin, avec GENERIC_READ. Ses plages
+    donnent les formats de la capture (MMixerCheckFormat).
+  - L'unique pin en amont de l'ADC est un pont, qui doit lui-même venir de nœuds : depuis lui, en remontant, les
+    nœuds jusqu'au premier qui somme (KSNODETYPE_SUM ou MUX, ou un nœud à plusieurs entrées) sont les contrôles de
+    la destination, ce dernier compris ; les pins en amont de ce nœud sont ses sources (MMixerHandleTopologyFilter,
+    MMixerCountMixerControls). La destination prend le nom du pin du flux. C'est la forme du rendu, à l'envers.
+- **L'ouverture.** Contrairement à `waveOut`, waveInOpen ne change pas l'état du pin : il reste à STOP.
+- **Les tampons.** waveInAddBuffer donne les WAVEHDR au thread de `mmebuddy`, qui en fait des lectures
+  IOCTL_KS_READ_STREAM tout de suite, avant waveInStart. Le tampon de sortie de chaque lecture est un
+  KSSTREAM_HEADER : `Data` et `FrameExtent` donnés, `DataUsed` à 0. Les lectures attendent donc que le pin tourne.
+- **La fin d'une lecture.** L'APC de fin (CommitWaveBufferApc) passe à `mmebuddy` le `DataUsed` de l'en-tête, que le
+  noyau écrit dans le processus, et ignore le statut. `mmebuddy` ne rend un WAVEHDR que quand ses lectures font sa
+  longueur entière (CompleteIO). Une lecture ne finit donc que pleine, sauf à la remise à zéro.
+- **Les états.** waveInStart met le pin à ACQUIRE, PAUSE puis RUN ; waveInStop à PAUSE, ACQUIRE puis STOP ; la
+  fermeture aussi, avant le handle fermé.
+- **La remise à zéro.** waveInReset (StopStreamingInSoundThread) demande KSRESET_BEGIN, puis attend, par des
+  SleepEx alertables de 10 ms, que toutes ses lectures soient revenues. Il rend ensuite chaque WAVEHDR avec ce qu'il
+  a reçu (`dwBytesRecorded`), puis demande KSRESET_END. KSRESET_BEGIN doit donc finir toute lecture en attente, avec
+  ce qu'elle a déjà reçu dans `DataUsed`.
+- **La position.** Le `mmebuddy` épinglé ne sert pas waveInGetPosition : WIDM_GETPOS n'est pas dans son
+  répartiteur, qui rend MMSYSERR_NOTSUPPORTED (WODM_GETPOS l'est, pour la sortie). Le pin répond quand même à
+  KSPROPERTY_AUDIO_POSITION : `PlayOffset`, les octets captés.
+
+### Ce que QEMU peut donner en entrée
+
+Lu dans les sources de QEMU le 2026-12-22 (branche principale : `audio/wavaudio.c`, `audio/noaudio.c`,
+`hw/audio/hda-codec.c`, `hw/audio/intel-hda.c`) :
+- **Le pilote `wav` n'a pas d'entrée** (`max_voices_in = 0`). Le convertisseur d'entrée d'un codec ne peut ouvrir sa
+  voix (« Can not open `adc' »). Son flux d'entrée ne reçoit alors rien : la minuterie de QEMU ne transfère que ce
+  que la voix a lu, le DMA n'avance pas et la position (LPIB) reste à 0. `audio = hda` ne peut donc pas capter.
+- **Le pilote `none` a des entrées.** Sa lecture rend du silence (des zéros), au rythme du flux, mesuré sur
+  l'horloge virtuelle.
+- **Aucun pilote ne lit un fichier ou un ton en entrée.** `dbus` et `spice` ne prennent l'entrée que d'un client.
+- **Le codec.** `hda-duplex` a une sortie et une entrée ligne, `hda-micro` un haut-parleur et un micro. Plusieurs
+  codecs peuvent aller sur un même contrôleur, chacun avec son `audiodev` et son adresse (`cad`). Les flux d'entrée
+  sont les premiers descripteurs du contrôleur (quatre sur l'ICH6), avant ceux de sortie.
+
+D'où la clé `audio = hda-duplex` : `-audiodev none` et le codec `hda-duplex` sur le même `intel-hda`. Sa sortie ne
+va nulle part : `sound` et `voice` demandent `audio = hda`.
+
+### Ce que fait le noyau
+
+- **Le codec.** `hda::codec::find_input` cherche, après la sortie, un convertisseur d'entrée (ADC) et le pin dont il
+  prend le son : le premier pin d'entrée de sa liste de connexions (choisi par le sélecteur si la liste en a
+  plusieurs), ou le premier pin d'entrée pour un convertisseur sans liste. `configure_input` les allume, donne au
+  convertisseur le format et l'étiquette du flux, met son amplificateur d'entrée à 0 dB sans sourdine (QEMU le met
+  au gain 0 au démarrage), choisit le pin et met celui-ci en entrée. Avec `hda-duplex` : le convertisseur 4 et le
+  pin 5, que le journal donne au démarrage (`[boot] sound: codec 0 input: converter 4, pin 5`).
+- **Le contrôleur.** Les flux d'entrée sont les premiers descripteurs (`hda::controller::Direction::Input`) ; le
+  premier reçoit un anneau de 128 Kio en quatre parts (`hda::device`), comme la sortie, et l'étiquette 2. Le
+  contrôleur est commun aux deux flux (`hda::device::bring_up` : un verrou pour les deux).
+- **Le filtre.** Avec une entrée, le filtre devient celui de `ks::audio::duplex_filter` : le rendu inchangé, puis
+  le pin 3 « Capture » (le flux, une instance), le pin 4 « Line In » (le pont, KSNODETYPE_LINE_CONNECTOR) et le
+  nœud 5, l'ADC (`Line In → ADC → Capture`). L'interface est aussi inscrite sous KSCATEGORY_CAPTURE.
+- **Le mixer.** Sur un seul filtre, `mmixer` ne fait pas de lignes de source pour l'enregistrement : la destination
+  « Capture » n'a ni contrôle ni source (MMixerCountMixerControls échoue, faute de nœud en amont du pont, et le dit
+  dans le journal de `wdmaud.drv`), et « Line In » devient une destination de plus, vide
+  (MMixerHandleAlternativeMixers). L'entrée (`waveIn`) n'en dépend pas. Pas encore : un MUX et des sources
+  d'enregistrement.
+- **Le pin de capture** (`hda::capture`, `hda::CapturePinFile`). KsCreatePin sur le pin 3 l'ouvre ; seuls les
+  formats de ses plages sont pris (16 bits, mono ou stéréo, 44,1 ou 48 kHz : le convertisseur produit le format du
+  pin, sans conversion), un pin à la fois. IOCTL_KS_READ_STREAM met une lecture en file, quel que soit l'état :
+  son KSSTREAM_HEADER est vérifié (taille, `FrameExtent` d'au plus 1 Mio, `Data` dans l'espace utilisateur). Le
+  thread du son, toutes les 5 ms tant que le DMA tourne, donne aux lectures, par trames entières, ce que le DMA a
+  écrit depuis son passage précédent (jusqu'à LPIB). Une lecture pleine finit : ses données vont à son adresse
+  `Data`, dans le processus du demandeur, et l'en-tête avec son `DataUsed` dans le tampon de sortie. Pour cela, Io
+  a appris à écrire une fin à une autre adresse que le tampon de sortie (`io::request::Completed::writes`, copiées
+  par `sys::io_call`).
+- **Les états.** Seul RUN fait tourner le DMA, depuis le début de l'anneau, rempli de 0xA5. PAUSE, ACQUIRE et STOP
+  l'arrêtent et gardent les lectures. KSRESET_BEGIN finit les lectures avec ce qu'elles ont (`STATUS_CANCELLED`,
+  leur `DataUsed` écrit), oublie ce que l'anneau tient encore et remet la position à 0. NtCancelIoFile, la fin du
+  thread demandeur et la fermeture du pin finissent les siennes de même.
+
+Le scénario `wave-in` (`tests/native/wavein1.c` comme shell d'Administrator, `audio = hda-duplex`) vérifie une
+entrée et ses capacités, un mixer à deux destinations au moins, des tampons donnés avant waveInStart qui attendent
+(300 ms), dix tampons de 100 ms qui reviennent pleins et à zéro, pas avant les trois quarts de leur durée, puis
+waveInReset 500 ms après trois tampons d'une seconde : le premier revient en partie rempli, par trames entières, les
+suivants vides, en moins de 1,5 s. Les tests unitaires de `hda::capture` (un anneau factice, numéroté) vérifient le
+reste : l'ordre et le contenu des octets, le tour de l'anneau, la pause, la remise à zéro, l'annulation d'un thread,
+la fermeture, les formats refusés, les trames entières.
+
+### Ce que la CI peut vérifier
+
+Pas le contenu du son capté : QEMU ne donne que du silence. Elle vérifie le reste :
+- **Le rythme.** N tampons de 100 ms reviennent en N × 100 ms environ : ni plus tôt (le noyau ne rend pas un
+  tampon avant que le DMA l'ait rempli), ni beaucoup plus tard.
+- **Les tailles.** Chaque tampon revient plein (`dwBytesRecorded` égal à sa longueur). La position, que
+  `mmebuddy` ne demande pas, est vérifiée par les tests unitaires.
+- **La copie.** L'anneau est rempli de 0xA5 avant que le flux tourne (`hda::device::UNWRITTEN`), chaque tampon
+  de 0x55 avant d'être donné : il revient avec ses octets à zéro sur toute sa longueur, donc écrits par le DMA puis
+  copiés. Le contenu d'un son qui ne serait pas du silence est vérifié par les tests unitaires du pilote, avec un
+  anneau factice.
+- **La fin des tampons.** waveInReset pendant la capture rend le tampon en cours avec une partie de sa longueur et
+  les suivants vides ; waveInStop et la fermeture laissent le pin à STOP.
+
 ## QEMU
 
 QEMU 11.1.0 (celui de l'hôte, le 2026-12-12) offre :
@@ -478,4 +584,5 @@ QEMU 11.1.0 (celui de l'hôte, le 2026-12-12) offre :
 `-audiodev wav,id=snd0,path=FICHIER` écrit le son produit dans un fichier WAV : 44 100 Hz, 16 bits, stéréo par
 défaut (vérifié : l'en-tête écrit par `-device intel-hda -device hda-duplex,audiodev=snd0`). Avec `hda-duplex`,
 QEMU prévient qu'il ne peut ouvrir l'entrée (« Can not open `adc' (no host audio driver) ») : un scénario prendra
-`hda-output`.
+`hda-output`. *La capture prend `hda-duplex` sur `-audiodev none`, dont l'entrée s'ouvre :
+[le sixième pas](#la-capture-le-sixième-pas).*

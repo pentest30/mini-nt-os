@@ -154,8 +154,11 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   `waveOut` joue deux tons, retrouvés dans le `sound.wav` de QEMU (scénario `wave-out`) ; DirectSound joue un
   tampon secondaire en boucle, rempli à chaque notification (scénario `dsound`) ; le mélange : huit pins du flux à
   la fois, d'un processus ou de plusieurs, sommés par le pilote et tenus aux bornes de 16 bits (deux processus
-  jouent ensemble, leurs trois tons retrouvés dans `sound.wav` : scénario `sound-mix`). Pas encore : la capture, deux
-  fréquences à la fois (le rééchantillonnage).
+  jouent ensemble, leurs trois tons retrouvés dans `sound.wav` : scénario `sound-mix`) ; la capture : l'entrée du
+  codec sur le premier flux d'entrée, un pin de capture au filtre, ses lectures finies pleines (`waveIn` capte
+  l'entrée muette de QEMU au rythme du flux, ses tampons pleins, puis waveInReset : scénario `wave-in` ; le contenu
+  d'un son qui ne serait pas du silence, seulement en tests unitaires). Pas encore : deux fréquences à la fois (le
+  rééchantillonnage), le volume du mixer appliqué aux données, les sources d'enregistrement du mixer.
 - DirectInput (les crochets de bas niveau dont le `dinput` de Wine tire ses données :
   [`compat/m8-directinput.md`](compat/m8-directinput.md)), timers haute résolution (`timeBeginPeriod(1)` réel ; fait : l'horloge interrompt toutes les millisecondes
   dès le démarrage, ADR-028, [`compat/m8-timers.md`](compat/m8-timers.md) ; calibrée sur des lectures du PIT, de
