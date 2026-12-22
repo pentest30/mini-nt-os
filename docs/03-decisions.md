@@ -1149,7 +1149,8 @@ un message envoyé (`sent.rs` : SendMessage, `send_hook`, les diffusions). Il n'
 - **Il est pris :**
   - par `sys::dispatch` pour tout service de la table de win32k, USER et GDI, de la conversion à la fin du handler ;
   - par les rappels de fin de thread et de processus ;
-  - par le thread d'entrée brute autour de son traitement (minuteries, clavier, souris).
+  - par le thread d'entrée brute, pour chaque passage des minuteries et chaque entrée du clavier ou de la souris ;
+  - par le vidage des appels GDI en lot qui suit un rappel.
 - **Il est rendu (`user_lock::leave_for`) :**
   - le temps d'un rappel en mode utilisateur ; le vidage du lot de GDI après le rappel le reprend ;
   - le temps des deux attentes de win32k.
@@ -1158,7 +1159,7 @@ un message envoyé (`sent.rs` : SendMessage, `send_hook`, les diffusions). Il n'
 - **Les threads GUI vont partout.** `ke::sched::pin_current_thread` et la marque `pinned` disparaissent : Ke suit
   l'affinité de chaque thread d'un processus. Les threads noyau restent sur le processeur de démarrage (ADR-029).
 - **Prendre le verrou deux fois dans un thread, ou le rendre sans le tenir, est un invariant violé** : écran STOP.
-  Un rappel lancé en tenant le verrou se voit ainsi, car le vidage du lot de GDI qui le suit reprend le verrou.
+  Un rappel lancé sans rendre le verrou se voit ainsi dès qu'un lot de GDI le suit, car son vidage le reprend.
 
 **Conséquences.**
 - ✅ Les threads de llvmpipe, et tout thread qu'un crochet a converti, calculent sur tous les processeurs.
@@ -1172,7 +1173,8 @@ un message envoyé (`sent.rs` : SendMessage, `send_hook`, les diffusions). Il n'
   verrou pendant que le PeekMessage du moteur attend. ReactOS laisse GDI hors du verrou de USER, avec un verrou par
   objet de GDI : à faire si une mesure montre l'attente.
 - ❌ La région gardée retient tout APC noyau, spéciaux compris, d'un thread qui est dans win32k hors de ses
-  attentes et de ses rappels. win32k ne fait pas d'E/S.
+  attentes et de ses rappels. Les E/S faites sous le verrou sont synchrones et n'attendent pas d'APC : le fichier
+  d'une disposition de clavier lu par NtUserLoadKeyboardLayoutEx (FAT), le registre en mémoire.
 - ❌ Inversion de priorité : le thread d'entrée brute (LOW_REALTIME_PRIORITY + 3) attend un thread de priorité
   normale qui tient le verrou. Le `KGuardedMutex` n'hérite pas de priorité ; l'ERESOURCE de NT rehausse son
   propriétaire.
