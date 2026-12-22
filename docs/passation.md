@@ -13,7 +13,9 @@
     - `ke::sched::pin_current_thread` et `Thread::pinned` sont retirés. Le rappel de fin d'un processus ne change
       plus de processeur.
   - **Vérifié** : le scénario `gui-smp` (dans la CI, avec quatre scénarios GUI à `--smp 4`) échoue sur `main`
-    (« not parallel ») ; les tests hôte de `ke`, `win32k` et `ps` passent. Le reste est dans la CI.
+    (« not parallel ») ; les tests hôte de `ke`, `win32k` et `ps` passent. Sans le verrou à l'entrée des services
+    (une mutation jetable), chaque scénario s'arrête au premier service qui rend le verrou (STOP 0x1E). Le reste est
+    dans la CI.
   - **Pas encore** : la mesure de Quake avec le verrou, à 1 et 4 processeurs, sur les cœurs de performance de
     l'hôte et avec un modèle de CPU qui a SSSE3 et SSE4 ; l'attente du verrou y sera comptée.
 - **Les mesures à quatre processeurs** (`claude/m8-smp-measure`, M8, des docs ; ADR-029 proposée ;

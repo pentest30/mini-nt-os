@@ -409,8 +409,11 @@ La CI fait aussi tourner `callwndproc`, `clipboard`, `notepad-save` et `desktop-
   Avec le CPU par défaut, il reste à 0,50 au premier tour, puis la sonde le termine au bout de ses 10 s ; le
   scénario a depuis la feature `interactive`. Les parties 2 et 3 ne sont pas atteintes. Les quatre autres scénarios
   passent à quatre processeurs avant le verrou.
-- **Sans le verrou à l'entrée des services** (branche jetable `claude/m8-gui-smp-mutation`) : le résultat est
-  attendu de la CI.
+- **Sans le verrou à l'entrée des services** (branche jetable `claude/m8-gui-smp-mutation`) : chaque scénario de
+  démarrage échoue, `smoke` compris. Les auto-tests de win32k du démarrage s'arrêtent au premier service qui rend le
+  verrou : NtUserGetMessage attend sa file (`queue::wait`), et le STOP 0x1E dit « the USER lock given back by
+  thread 16, which does not hold it ». La mutation prouve l'assertion du verrou, pas que la troisième partie de
+  `gui-smp` verrait une course.
 
 **Écarts avec ReactOS** :
 - Le verrou est exclusif seulement : ReactOS a aussi UserEnterShared, que Mino n'a pas (pas d'ERESOURCE).
