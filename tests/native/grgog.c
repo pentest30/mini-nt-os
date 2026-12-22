@@ -38,11 +38,18 @@
    ends it. */
 #define INSTALL_SECONDS 11000
 #define GAME_SECONDS 600
-/* GhostRecon.exe as the installer carries it: its size and MD5, which the
-   installer's index gives (after_install) and its decompressed data has. */
-#define GAME_SIZE 6402084u
-static const BYTE game_md5[16] = {
-    0xb5, 0x20, 0xf5, 0xae, 0x90, 0x91, 0x6a, 0x45, 0xb2, 0x78, 0x71, 0xa3, 0xcf, 0xf2, 0x0e, 0x8f,
+/* Installed files as the installer carries them: their size and MD5, which
+   the installer's index gives (after_install, or before_install for a file
+   GOG's code joins from its parts) and its decompressed data has.
+   GhostRecon.exe first, then the largest files and a mission's map: a file
+   that is not the installer's says the game's executable changed, or the
+   disk read or wrote it wrong (docs/compat/ghost-recon.md). */
+static const struct { const WCHAR *path; DWORD size; const char *md5; } installed[] = {
+    {L"GhostRecon.exe", 6402084, "b520f5ae90916a45b27871a3cff20e8f"},
+    {L"Data\\Video\\outro.avi", 81957354, "f858d92f222ccad3ad3fa0839c1bdc1a"},
+    {L"Data\\Video\\intro.avi", 17981414, "970c878abc1a08ae5f8d4b869d1a2156"},
+    {L"Mods\\Origmiss\\Sound\\Music\\kitmusic.wav", 16315460, "31791a33e778d30bc136e3edacd631ee"},
+    {L"Mods\\Origmiss\\Map\\m13_Airbase\\m13_airbase.map", 6656018, "758e83ad3fb47ffb831fb8e6e463a513"},
 };
 
 static unsigned int wlength(const WCHAR *s) { unsigned int n = 0; while (s[n]) ++n; return n; }
@@ -548,15 +555,17 @@ static void md5_end(struct md5 *h, BYTE out[16])
     for (int i = 0; i < 16; ++i) out[i] = (BYTE)(h->state[i / 4] >> (8 * (i % 4)));
 }
 
-/* The size and MD5 of `path` against the installer's (`GAME_SIZE`,
-   `game_md5`): printed; TRUE if both are the same. */
-static BOOL the_installers_game(const WCHAR *path)
+/* The size and MD5 of the installed file `installed[which]` against the
+   installer's: printed; TRUE if both are the same. */
+static BOOL the_installers_file(unsigned int which)
 {
     static BYTE buffer[65536];
     char line[200], hex[33];
     struct md5 hash;
     BYTE digest[16];
-    DWORD got = 0, size = 0;
+    WCHAR path[MAX_PATH];
+    DWORD got = 0, size = 0, started = GetTickCount();
+    if (!join(path, GAME_DIR, installed[which].path)) return FALSE;
     HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
     if (file == INVALID_HANDLE_VALUE) {
         DbgPrint(TAG "%s: unread (error %lu)\n", narrow(path, line, sizeof(line)), GetLastError());
@@ -569,14 +578,15 @@ static BOOL the_installers_game(const WCHAR *path)
     }
     CloseHandle(file);
     md5_end(&hash, digest);
-    BOOL same = size == GAME_SIZE;
+    BOOL same = size == installed[which].size;
     for (int i = 0; i < 16; ++i) {
         static const char digits[] = "0123456789abcdef";
         hex[2 * i] = digits[digest[i] >> 4], hex[2 * i + 1] = digits[digest[i] & 15];
-        same &= digest[i] == game_md5[i];
+        same &= hex[2 * i] == installed[which].md5[2 * i] && hex[2 * i + 1] == installed[which].md5[2 * i + 1];
     }
     hex[32] = 0;
-    DbgPrint(TAG "GhostRecon.exe: %lu bytes, MD5 %s: %s\n", size, hex, same ? "the installer's" : "NOT the installer's");
+    DbgPrint(TAG "%s: %lu bytes, MD5 %s: %s (read in %lu ms)\n", narrow(installed[which].path, line, sizeof(line)), size,
+             hex, same ? "the installer's" : "NOT the installer's", GetTickCount() - started);
     return same;
 }
 
@@ -802,13 +812,16 @@ DWORD WINAPI GuiStartup(void)
         DbgPrint(TAG "installed: %s\n", narrow(GAME, line, sizeof(line)));
         BOOL clean = sections_without_stxt(GAME);
         DbgPrint(TAG "GhostRecon.exe %s\n", clean ? "has no stxt section" : "STOP: has an stxt section, or is unread");
-        BOOL same = the_installers_game(GAME);
+        BOOL same = the_installers_file(0), intact = TRUE;
+        for (unsigned int i = 1; i < sizeof installed / sizeof installed[0]; ++i) intact &= the_installers_file(i);
         enum secdrv service = secdrv_service("after the installation");
         if (safedisc_files()) DbgPrint(TAG "SafeDisc's files left as GOG ships them\n");
         if (!clean || service != SECDRV_ABSENT) {
             DbgPrint(TAG "STOP: SafeDisc's loader or its service: the game is not started\n");
         } else if (!same) {
             DbgPrint(TAG "STOP: GhostRecon.exe is not the installer's: the game is not started\n");
+        } else if (!intact) {
+            DbgPrint(TAG "STOP: an installed file is not the installer's, the disk is suspect: the game is not started\n");
         } else if (!put_away_dbghelp()) {
             DbgPrint(TAG "FAIL: dbghelp.dll is still in the game's directory: the game is not started\n");
         } else {

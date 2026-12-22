@@ -216,6 +216,18 @@ banc vérifie donc :
 L'un ou l'autre serait SafeDisc à l'œuvre : le run échoue (« FAIL: SafeDisc in use »), le banc termine le jeu, et la
 règle du mainteneur s'applique (rien de contourné ni d'imité).
 
+**Le disque.** Le 2026-12-22, sous WHPX, une lecture du disque système a échoué dans un run de Quake (« io: ATA
+secondary master: READ SECTORS … device error ») : le disque avait fini la commande avant que le pilote ait reçu ses
+secteurs, et une page de l'ICD manquait (c0000006). La session du multiprocesseur le diagnostique. Une installation qui
+écrit 932 Mio y est exposée : le scénario interdit toute ligne « io: ATA » (un tel run ne prouve rien sur le jeu, il se
+refait), et le banc compare aux hachages de l'installeur, outre `GhostRecon.exe`, ses plus gros fichiers et la carte
+d'une mission : `Data\Video\outro.avi` (81 957 354 octets, que le code de GOG rejoint à partir de 7 parties),
+`Data\Video\intro.avi`, `Mods\Origmiss\Sound\Music\kitmusic.wav` et
+`Mods\Origmiss\Map\m13_Airbase\m13_airbase.map`. Leurs tailles et MD5 viennent de l'index et ont été vérifiés
+sur les données décompressées de l'installeur (les 7 parties d'`outro.avi` mises bout à bout). Un fichier qui n'est pas
+celui de l'installeur arrête le banc avant le jeu. Un plantage étrange, un CRC qui échoue dans l'installeur ou un
+c0000006 font soupçonner le disque avant le jeu.
+
 **`dbghelp.dll`** est renommé, comme pour le CD. `GhostRecon.exe` l'importe statiquement (12 fonctions :
 `SymInitialize`, `StackWalk`, `SymGetSymFromAddr`, `UnDecorateSymbolName`…) ; le `dbghelp.dll` de ReactOS, dans
 `system32` du disque, les exporte toutes. Ses autres imports (`kernel32`, `user32`, `gdi32`, `winmm`, `advapi32`,

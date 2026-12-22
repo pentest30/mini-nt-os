@@ -6,7 +6,8 @@
 # llvmpipe. GRGOG.EXE (tests/native/grgog.c), the shell of the logged-on
 # user, installs the game silently by the installer's own Inno Setup, prints
 # its log, checks GhostRecon.exe for the stxt sections of SafeDisc's loader,
-# its size and MD5 against the installer's, and the service manager for
+# its size and MD5 and those of the largest installed files against the
+# installer's (the disk read under WHPX once failed), and the service manager for
 # secdrv, reports SafeDisc's files left in the game's directory (drvmgt.dll,
 # secdrv.sys: left as GOG ships them), renames dbghelp.dll, starts the game
 # with -nointro and reports what stops it. While the game runs and at its
@@ -40,9 +41,15 @@ expect = [grgog] installer ended: exit code 0
 expect = [grgog] installed: C:\GOG Games\Ghost Recon\GhostRecon.exe
 expect = [grgog] GhostRecon.exe has no stxt section
 expect = [grgog] GhostRecon.exe: 6402084 bytes, MD5 b520f5ae90916a45b27871a3cff20e8f: the installer's
+expect = [grgog] Data\Video\outro.avi: 81957354 bytes, MD5 f858d92f222ccad3ad3fa0839c1bdc1a: the installer's
+expect = [grgog] Data\Video\intro.avi: 17981414 bytes, MD5 970c878abc1a08ae5f8d4b869d1a2156: the installer's
+expect = [grgog] Mods\Origmiss\Sound\Music\kitmusic.wav: 16315460 bytes, MD5 31791a33e778d30bc136e3edacd631ee: the installer's
+expect = [grgog] Mods\Origmiss\Map\m13_Airbase\m13_airbase.map: 6656018 bytes, MD5 758e83ad3fb47ffb831fb8e6e463a513: the installer's
 expect = [grgog] service secdrv after the installation: absent (error 1060)
 expect = [grgog] report done
 forbid = [grgog] a redistributable of Microsoft's refused
 forbid = [grgog] STOP:
 forbid = [grgog] FAIL
 forbid = *** STOP:
+# A disk error proves nothing about the game: the run is made again.
+forbid = io: ATA

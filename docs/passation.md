@@ -21,6 +21,9 @@
     - `drvmgt.dll` et `secdrv.sys` restent dans le répertoire du jeu, tels que GOG les livre (la décision de la
       session du M8, le 2026-12-22) ; le banc vérifie que `GhostRecon.exe` est celui de l'installeur (taille, MD5),
       puis, pendant le jeu, que `secdrv` reste absent et `drvmgt.dll` non chargé : sinon, le run échoue.
+    - Une lecture du disque a échoué sous WHPX dans un run de Quake (« io: ATA … device error ») : le scénario
+      interdit ces lignes (le run se refait, et la session du multiprocesseur en est avertie), et le banc compare
+      aussi aux hachages de l'installeur ses quatre plus gros fichiers et une carte.
     - Le premier run (WHPX), quand l'hôte est libre ; puis les blocages un à un, chacun dans sa PR avec son test.
   - **Vérifié.** Les tests de `xtask` (116) et son clippy ; trois mutations (la taille du fichier copié, `icd`
     exigé, un seul jeu sur le disque de l'ICD) font échouer les tests ; `grgog.c` compile sous `-Werror` (GCC 16 de
