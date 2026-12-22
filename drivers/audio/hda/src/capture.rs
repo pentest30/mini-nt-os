@@ -318,7 +318,11 @@ impl<R: InputRing> Capture<R> {
         {
             let mut engine = self.engine.lock();
             if engine.running {
-                engine.seen = engine.ring.position() % engine.ring.bytes();
+                // The DMA writes whole frames from the start of the ring:
+                // the rest of the frame it is in goes to the next read.
+                let position = engine.ring.position() % engine.ring.bytes();
+                let frame = engine.pin.as_ref().map_or(1, |pin| usize::from(pin.format.block_align));
+                engine.seen = position - position % frame;
             }
             if let Some(pin) = engine.pin.as_mut() {
                 pin.resetting = begin;
@@ -635,6 +639,25 @@ mod tests {
         capture.pump();
         let end = after.lock();
         assert_eq!(end.data, numbered(51, 10), "what the ring held at the reset is dropped");
+    }
+
+    #[test]
+    fn a_reset_in_the_middle_of_a_frame_keeps_the_channels_in_place() {
+        let capture = capture();
+        capture.open(stereo()).unwrap();
+        capture.set_state(KSSTATE_RUN).unwrap();
+        record(&capture, 6);
+        capture.reset(true);
+        capture.reset(false);
+        let read = read(&capture, 8);
+        record(&capture, 6);
+        capture.pump();
+        let end = read.lock();
+        assert_eq!(
+            (end.status, &end.data),
+            (Some(STATUS_SUCCESS), &numbered(5, 8)),
+            "the frame cut by the reset comes whole"
+        );
     }
 
     #[test]

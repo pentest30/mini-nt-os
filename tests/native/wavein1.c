@@ -36,6 +36,7 @@
 #define LONG_BYTES (RATE * LONG_MS / 1000 * FRAME)
 #define LONGS 3
 #define RESET_AFTER_MS 500
+#define READ_BYTES 16384 /* a read of mmebuddy, at most */
 #define UNWRITTEN 0xA5
 #define UNCOPIED 0x55
 
@@ -224,7 +225,10 @@ void WINAPI GuiStartup(void)
     check_silence(&longs[0], first, "the reset buffer");
     for (i = 1; i < LONGS; i++)
         if (longs[i].dwBytesRecorded) fail("a buffer after the reset not empty", longs[i].dwBytesRecorded);
-    DbgPrint(TAG "reset: the first buffer back with %lu bytes, the others empty\n", first);
+    /* mmebuddy reads 16 KiB at a time: the rest is the read the reset cut,
+       ended with STATUS_CANCELLED and what it had (0 only by chance). */
+    DbgPrint(TAG "reset: the first buffer back with %lu bytes (%lu in the cut read), the others empty\n", first,
+             first % READ_BYTES);
 
     result = wave.Stop(in);
     if (result != MMSYSERR_NOERROR) fail("waveInStop", result);

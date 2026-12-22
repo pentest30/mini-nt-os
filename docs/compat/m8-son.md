@@ -562,16 +562,19 @@ la fermeture, les formats refusés, les trames entières.
 ### Ce que la CI peut vérifier
 
 Pas le contenu du son capté : QEMU ne donne que du silence. Elle vérifie le reste :
-- **Le rythme.** N tampons de 100 ms reviennent en N × 100 ms environ : ni plus tôt (le noyau ne rend pas un
-  tampon avant que le DMA l'ait rempli), ni beaucoup plus tard.
+- **Le rythme.** Dix tampons de 100 ms ne reviennent pas avant les trois quarts de leur durée (le noyau ne rend
+  pas un tampon avant que le DMA l'ait rempli), ni plus de 10 s après elle (un hôte chargé ralentit le processeur
+  virtuel). Des tampons donnés avant waveInStart ne reviennent pas tant que le pin est arrêté.
 - **Les tailles.** Chaque tampon revient plein (`dwBytesRecorded` égal à sa longueur). La position, que
   `mmebuddy` ne demande pas, est vérifiée par les tests unitaires.
 - **La copie.** L'anneau est rempli de 0xA5 avant que le flux tourne (`hda::device::UNWRITTEN`), chaque tampon
   de 0x55 avant d'être donné : il revient avec ses octets à zéro sur toute sa longueur, donc écrits par le DMA puis
   copiés. Le contenu d'un son qui ne serait pas du silence est vérifié par les tests unitaires du pilote, avec un
   anneau factice.
-- **La fin des tampons.** waveInReset pendant la capture rend le tampon en cours avec une partie de sa longueur et
-  les suivants vides ; waveInStop et la fermeture laissent le pin à STOP.
+- **La fin des tampons.** waveInReset pendant la capture rend le tampon en cours avec une partie de sa longueur,
+  en trames entières, et les suivants vides, en moins de 1,5 s ; waveInStop et waveInClose réussissent. Le journal
+  donne la part de la lecture coupée par la remise à zéro (les lectures de `mmebuddy` font 16 Kio), sans la
+  vérifier : elle n'est nulle que par hasard.
 
 ## QEMU
 
