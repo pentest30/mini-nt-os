@@ -11,10 +11,15 @@
 //! ne tourne qu'à l'état RUN, et démarre au début de l'anneau. À chaque
 //! passage du thread du son, ce que le DMA a écrit depuis le passage
 //! précédent (de la dernière position lue à LPIB) va aux lectures en file,
-//! dans l'ordre, par trames entières (le reste d'une trame attend le passage
-//! suivant). Une lecture ne finit que pleine : `mmebuddy` ne rend un WAVEHDR
-//! qu'une fois ses lectures égales à sa longueur. Ce qui arrive sans lecture
-//! en file est perdu, comme une capture qui déborde.
+//! dans l'ordre. L'anneau ne donne que des trames entières (le reste d'une
+//! trame attend le passage suivant), et les lectures en sont des tranches
+//! qui se suivent : une lecture dont la longueur n'est pas faite de trames
+//! entières (un WAVEHDR d'une longueur pareille) finit au milieu d'une
+//! trame, que la suivante continue. La refuser bloquerait le programme :
+//! `mmebuddy` refait la lecture refusée à chaque passage et ne rend jamais
+//! son WAVEHDR. Une lecture ne finit que pleine : `mmebuddy` ne rend un
+//! WAVEHDR qu'une fois ses lectures égales à sa longueur. Ce qui arrive sans
+//! lecture en file est perdu, comme une capture qui déborde.
 //!
 //! **La fin d'une lecture** écrit ses données à l'adresse `Data` de son
 //! en-tête, dans le processus du demandeur, et l'en-tête avec son `DataUsed`
@@ -589,6 +594,27 @@ mod tests {
         capture.pump();
         let end = read.lock();
         assert_eq!((end.status, &end.data), (Some(STATUS_SUCCESS), &numbered(1, 8)));
+    }
+
+    #[test]
+    fn reads_that_cut_a_frame_keep_the_stream_whole() {
+        let capture = capture();
+        capture.open(stereo()).unwrap();
+        let first = read(&capture, 6);
+        let second = read(&capture, 6);
+        capture.set_state(KSSTATE_RUN).unwrap();
+        record(&capture, 12);
+        capture.pump();
+        {
+            let end = first.lock();
+            assert_eq!((end.status, &end.data), (Some(STATUS_SUCCESS), &numbered(1, 6)));
+        }
+        let end = second.lock();
+        assert_eq!(
+            (end.status, &end.data),
+            (Some(STATUS_SUCCESS), &numbered(7, 6)),
+            "the second read goes on with the frame the first one cut"
+        );
     }
 
     #[test]

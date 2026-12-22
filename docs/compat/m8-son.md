@@ -541,8 +541,10 @@ va nulle part : `sound` et `voice` demandent `audio = hda`.
   formats de ses plages sont pris (16 bits, mono ou stéréo, 44,1 ou 48 kHz : le convertisseur produit le format du
   pin, sans conversion), un pin à la fois. IOCTL_KS_READ_STREAM met une lecture en file, quel que soit l'état :
   son KSSTREAM_HEADER est vérifié (taille, `FrameExtent` d'au plus 1 Mio, `Data` dans l'espace utilisateur). Le
-  thread du son, toutes les 5 ms tant que le DMA tourne, donne aux lectures, par trames entières, ce que le DMA a
-  écrit depuis son passage précédent (jusqu'à LPIB). Une lecture pleine finit : ses données vont à son adresse
+  thread du son, toutes les 5 ms tant que le DMA tourne, donne aux lectures ce que le DMA a écrit depuis son
+  passage précédent, par trames entières (jusqu'à LPIB). Les lectures en sont des tranches qui se suivent : une
+  lecture dont la longueur n'est pas faite de trames entières finit au milieu d'une trame, que la suivante continue.
+  Elle n'est pas refusée : `mmebuddy` refait une lecture refusée à chaque passage et ne rend jamais son WAVEHDR. Une lecture pleine finit : ses données vont à son adresse
   `Data`, dans le processus du demandeur, et l'en-tête avec son `DataUsed` dans le tampon de sortie. Pour cela, Io
   a appris à écrire une fin à une autre adresse que le tampon de sortie (`io::request::Completed::writes`, copiées
   par `sys::io_call`).
