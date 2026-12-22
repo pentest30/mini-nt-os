@@ -422,3 +422,121 @@ entrée au thread d'un crochet de bas niveau, et l'attente de la réponse (`sent
 - GDI est sous le même verrou : ReactOS met un verrou sur chaque objet de GDI et laisse GDI hors du verrou de USER.
   À reprendre si une mesure montre l'attente.
 - Le verrou n'hérite pas de priorité : le thread d'entrée brute peut attendre un thread de priorité normale.
+
+## Une lecture du disque qui échoue sous WHPX (2026-12-22, ouvert)
+
+**L'échec.** Le run `p1q-sse-b-r2` de la mesure du modèle de CPU (`quake-timedemo`, WHPX, un processeur, le modèle
+`qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt`, QEMU tenu sur les cœurs de performance, 30 % de l'hôte pris par d'autres
+sessions) a échoué sur une lecture du disque système, une page de l'ICD faute de données :
+
+```
+[WARN] io: ATA secondary master: READ SECTORS at LBA 196279, 128 sectors: device error (status 0x50, error 0x00)
+[WARN] sys: page at 0x2580000 of '\WINDOWS\System32\mesaicd.dll' not read for its section: 0xc0000185
+```
+
+Le moteur meurt ensuite d'un c0000006, et le banc dit `BLOCKED`. C'est la seule erreur du disque de ce démarrage
+(Io journalise les 16 premières). Le pilote ne disait ni le secteur où il en était, ni ce que le disque en disait.
+
+**Ce que dit QEMU.** Le binaire de l'hôte se dit QEMU 11.1.0 (`v11.1.0-12130-ge470268ff4`). Les sources sont lues
+au commit `e470268ff4`, la fusion de l'étiquette `v11.1.0`.
+- `hw/ide/core.c`, `ide_sector_read` : l'état 0x50 (`READY_STAT | SEEK_STAT`, `hw/ide/ide-internal.h`) avec le
+  registre d'erreur à 0 n'est posé, sans DRQ, que quand il ne reste aucun secteur (`ide_transfer_stop`).
+- Une remise à zéro laisse le registre d'erreur à 1, une erreur de lecture de l'hôte l'état 0x41.
+- Le disque avait donc fini la commande alors que le pilote attendait encore un secteur, le 128e ou un autre.
+- `ide_sector_read_cb` avance le LBA et décompte les secteurs avant d'offrir chaque secteur : une commande finie
+  laisse le compte à 0 et le LBA après son dernier secteur.
+
+**Les explications, et ce qu'il en reste.**
+- *Une instruction `rep insw` rejouée.* Sous WHPX, une sortie d'E/S sur une chaîne passe par l'émulateur x86 de
+  QEMU (`target/i386/whpx/whpx-all.c` : `whpx_handle_portio`, `emulate_instruction` ;
+  `target/i386/emulate/x86_emu.c` : `string_rep`, `exec_ins_single`).
+  - Si l'écriture des registres échoue ensuite (`whpx_set_registers`), QEMU écrit « WHPX: Failed to set virtual
+    processor context » et continue : l'invité rejoue toute la chaîne, dont le disque a déjà donné les mots.
+  - **Écarté pour ce run.** Son `qemu.log` a été écrasé par le run suivant du même scénario, mais `xtask` avait
+    mis la sortie de QEMU dans le rapport de l'échec : les deux avertissements habituels, rien d'autre.
+  - La sortie d'erreur de QEMU n'est pas mise en tampon : les deux avertissements du démarrage, écrits de la même
+    façon (`util/error-report.c`, sans `fflush`), sont dans le fichier, alors que QEMU est arrêté par
+    TerminateProcess, qui ne vide rien.
+- *Un mot perdu par l'émulateur.* Il lit le port avant d'écrire la mémoire de l'invité. Une écriture qui échoue
+  perd donc le mot, et la chaîne reprend au suivant.
+  - Écarté ici : ce serait un mot, pas un secteur.
+  - Le tampon de la lecture d'une page, `vec![0u8; 64 Kio]` (`mm::section::FileSegment::read_in`), est dans le pool
+    non paginé : présent et inscriptible dès que le pool grandit (`mm::pool::KernelBacking::map`), et déjà touché
+    par la mise à zéro.
+- *Une commande ignorée.* QEMU ignore sans rien dire une commande écrite pendant que BSY ou DRQ est levé
+  (`ide_bus_exec_cmd`), et les registres de la commande avec elle (`ide_ioport_write`).
+  - Si une commande précédente avait laissé DRQ levé, le pilote lirait la fin de celle-ci comme les données de la
+    nouvelle. Ces données seraient fausses, sans erreur.
+  - Puis il trouverait 0x50, à n'importe quel secteur. Le LBA du disque serait alors à la fin de la commande
+    précédente.
+  - Rien de connu ne laisse DRQ levé, et ce démarrage n'avait pas d'erreur avant. **Ouvert.**
+- *Un compte plus court* : le disque finirait là où en est le pilote. **Ouvert.**
+- *Une lecture de l'état trop tôt* : QEMU lève BSY dans l'écriture même de la commande (`ide_bus_exec_cmd`), et entre
+  deux secteurs dans la lecture du dernier mot. Une lecture trop tôt verrait BSY, pas 0x50. Peu probable.
+- *Le canal servi par autre chose* : seul `hal::ata` touche aux ports 0x170 et 0x376, sous le verrou du canal, et
+  le run avait un seul processeur. Peu probable.
+
+**Des données fausses sans erreur** sont possibles d'après le code de QEMU (un mot perdu, la fin d'une commande
+précédente, un rejeu dont le secteur suivant n'est pas encore lu), mais **n'ont pas été vues**.
+
+**Deux runs de reproduction**, puis arrêtés.
+- Une boucle temporaire, jamais commitée, lit en READ SECTORS de 128 secteurs les 16 premiers Mio du disque système,
+  par `hal::ata` directement, et compare chaque passe à la première.
+- Elle vérifiait aussi, après chaque commande, le compte, le LBA et DRQ du disque.
+- WHPX, un processeur, le même modèle de CPU, les cœurs de performance de l'hôte.
+
+| Run | Hôte | Lu | Comparé | Vu |
+|---|---|---|---|---|
+| 1 | occupé à 64 % (29 % par d'autres) | 144 Mio | 128 Mio, 2 048 commandes | rien |
+| 2 | quatre boucles à moi sur les cœurs 0 à 3 (97 %) | 48 Mio | 32 Mio, 512 commandes | rien |
+
+- Aucune donnée décalée ou fausse, aucune erreur ; compte et LBA justes après chacune des 3 174 commandes,
+  démarrage compris.
+- La lecture en PIO sous WHPX fait 1,15 Mio/s sur un hôte calme, 0,25 Mio/s sous charge. 192 Mio, c'est un ou
+  deux runs de Quake, et l'erreur est venue une fois en neuf runs environ.
+- Ces runs écartent seulement une panne fréquente (plusieurs fois en 3 000 commandes) au démarrage, avec un seul
+  tampon de longue durée et aucun processus. Ils ne disent rien d'une panne rare pendant un jeu.
+
+**Ce qui change** : le journal d'un échec.
+- Une commande READ SECTORS ou WRITE SECTORS arrêtée en route rend `AtaError::Transfer` (`hal::ata::TransferError`)
+  avec :
+  - le secteur que le pilote attendait ;
+  - le compte et le LBA du disque, lus après l'échec ;
+  - son état relu huit fois en 1 ms ;
+  - la commande de données précédente du canal.
+- `TransferError::reading` en tire une lecture d'après le disque de QEMU : `DriveAhead` (le disque a fini des
+  secteurs avant le pilote, ce que ferait un rejeu), `ShortCount`, `PreviousCommand` (la commande a été ignorée),
+  `LateData` (DRQ venu après la lecture de l'état), `StillBusy`, `DriveError`, `Unexplained`.
+- Io l'écrit dans sa ligne. Pour l'échec du 2026-12-22, si le disque avait fini un secteur avant le pilote après
+  une lecture des 128 secteurs précédents, elle dirait :
+
+```
+[WARN] io: ATA secondary master: READ SECTORS at LBA 196279, 128 sectors: device error (status 0x50, error 0x00)
+waiting for sector 127; the drive: count 0, LBA 196407 (start +128), status then 50 50 50 50 50 50 50 50;
+previous: READ SECTORS at LBA 196151, 128 sectors: the drive finished 1 sector ahead of the driver: data passed
+that the driver did not count
+```
+
+- Un mot perdu, moins d'un secteur, ne fait pas échouer la commande : les mots qui manquent au pilote à la fin se
+  lisent 0. Ce journal ne le voit pas.
+- Rien de plus sur le chemin du succès que l'inscription de chaque commande comme la précédente du canal (un mot
+  atomique, sous son verrou), et aucune relance. Le chemin d'erreur attend 1 ms de plus, à DISPATCH_LEVEL.
+
+**Les tests hôte** de `hal::ata` posent les registres que chaque explication laisserait à la commande de l'échec
+(LBA 196279, 128 secteurs) :
+- le disque en avance d'un secteur, et la ligne entière ;
+- un compte plus court ;
+- une commande ignorée, avec et sans commande précédente ;
+- DRQ venu après coup ;
+- délai dépassé, erreur signalée ;
+- des registres qui ne disent rien ;
+- la commande gardée dans un mot.
+
+Ils ne testent que la lecture, pas la cause. Deux mutations les font échouer : sans le disque en avance, sans la
+commande précédente. Le test d'Io vérifie la ligne journalisée.
+
+**Pas encore.**
+- La cause : au prochain échec, la ligne dit laquelle des explications tient.
+- Le banc de *Ghost Recon* interdit les lignes « io: ATA » et compare des fichiers installés à leurs hachages.
+- La question de la lecture par DMA, qui éviterait l'émulation des chaînes sous WHPX et lirait plus vite que
+  1,15 Mio/s, est posée au mainteneur : elle dépasse la liste du M8.
