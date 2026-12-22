@@ -6,13 +6,17 @@
 //! filtre de rendu s'ouvre par la chaîne de référence de son interface
 //! ([`REFERENCE`]) et répond aux propriétés de `mmixer` ([`HdaDriver`]). Le
 //! noyau l'inscrit comme périphérique et déclare ses interfaces
-//! (`ntoskrnl::sound`), puis le met en route ([`output::HdaOutput`] : ses
-//! anneaux de commandes, la première sortie de son codec, un flux de sortie).
+//! (`ntoskrnl::sound`), puis le met en route ([`device::bring_up`] : ses
+//! anneaux de commandes, la première sortie de son codec, un flux de sortie,
+//! et l'entrée d'un codec qui en a une, sur un flux d'entrée).
 //! Un pin du flux se crée sous le filtre (KsCreatePin), [`STREAMS`] fois au
 //! plus à la fois, de n'importe quels processus : chacun est une voix de la
 //! sortie ([`stream::Playback`]), qui mélange leurs données (le rôle de
 //! `kmixer` sous XP ; ADR-030), et ses écritures finissent une fois jouées
-//! (`docs/compat/m8-son.md`, le troisième et le cinquième pas).
+//! (`docs/compat/m8-son.md`, le troisième et le cinquième pas). Avec une
+//! entrée, le filtre a aussi un pin de capture ([`ks::audio::duplex_filter`]),
+//! une instance à la fois, dont les lectures se remplissent de ce que capte
+//! l'entrée ([`capture::Capture`], le sixième pas).
 //!
 //! Pas encore : le volume du mixer appliqué aux données, les interruptions
 //! du contrôleur, plusieurs fréquences à la fois (le rééchantillonnage). Les
@@ -24,9 +28,10 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 extern crate alloc;
 
+pub mod capture;
 pub mod codec;
 pub mod controller;
-pub mod output;
+pub mod device;
 pub mod stream;
 
 use alloc::boxed::Box;
@@ -38,15 +43,16 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::ks::{
-    create_parameters, KsDataRangeAudio, KsProperty, KsStreamHeader, IOCTL_KS_PROPERTY, IOCTL_KS_RESET_STATE,
-    IOCTL_KS_WRITE_STREAM, KSAUDIO_POSITION_SIZE, KSPROPERTY_AUDIO_POSITION, KSPROPERTY_CONNECTION_STATE,
-    KSPROPERTY_TYPE_GET, KSPROPERTY_TYPE_SET, KSPROPSETID_AUDIO, KSPROPSETID_CONNECTION, KSRESET_BEGIN, KSRESET_END,
-    KSSTREAM_HEADER_SIZE, KSSTRING_PIN,
+    create_parameters, KsDataRangeAudio, KsProperty, KsStreamHeader, IOCTL_KS_PROPERTY, IOCTL_KS_READ_STREAM,
+    IOCTL_KS_RESET_STATE, IOCTL_KS_WRITE_STREAM, KSAUDIO_POSITION_SIZE, KSPROPERTY_AUDIO_POSITION,
+    KSPROPERTY_CONNECTION_STATE, KSPROPERTY_TYPE_GET, KSPROPERTY_TYPE_SET, KSPROPSETID_AUDIO, KSPROPSETID_CONNECTION,
+    KSRESET_BEGIN, KSRESET_END, KSSTREAM_HEADER_SIZE, KSSTRING_PIN,
 };
 use abi::ntstatus::{
     NtStatus, STATUS_BUFFER_TOO_SMALL, STATUS_DEVICE_NOT_READY, STATUS_INVALID_DEVICE_REQUEST,
     STATUS_INVALID_PARAMETER, STATUS_NOT_FOUND, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_SUCCESS,
 };
+use abi::system_information::MAXIMUM_USER_MODE_ADDRESS;
 use hal::pci::{self, Function};
 use io_manager::device_file::{Control, DeviceControl, Driver};
 use io_manager::request::{Completed, Io, Request};
@@ -140,17 +146,27 @@ pub const STREAMS: u32 = 8;
 /// Le flux de sortie d'un contrôleur, sur son anneau.
 pub type SoundStream = stream::Playback<Box<dyn stream::Ring>>;
 
-/// Le pilote d'un contrôleur : son filtre de rendu, et son flux s'il a pu
-/// être démarré.
+/// La capture d'un contrôleur, sur l'anneau de son entrée.
+pub type SoundCapture = capture::Capture<Box<dyn capture::InputRing>>;
+
+/// Le pilote d'un contrôleur : son filtre, son flux s'il a pu être démarré,
+/// et sa capture s'il a une entrée.
 pub struct HdaDriver {
     controller: Controller,
     filter: Arc<Filter>,
     playback: Option<Arc<SoundStream>>,
+    capture: Option<Arc<SoundCapture>>,
 }
 
 impl HdaDriver {
-    pub fn new(controller: Controller, playback: Option<Arc<SoundStream>>) -> Self {
-        Self { controller, filter: Arc::new(ks::audio::render_filter(ranges(), STREAMS)), playback }
+    /// Le filtre a un pin de capture si `capture` est donnée.
+    pub fn new(controller: Controller, playback: Option<Arc<SoundStream>>, capture: Option<Arc<SoundCapture>>) -> Self {
+        let filter = if capture.is_some() {
+            ks::audio::duplex_filter(ranges(), STREAMS, ranges())
+        } else {
+            ks::audio::render_filter(ranges(), STREAMS)
+        };
+        Self { controller, filter: Arc::new(filter), playback, capture }
     }
 
     pub fn controller(&self) -> &Controller {
@@ -171,7 +187,11 @@ impl Driver for HdaDriver {
         if !reference.eq_ignore_ascii_case(REFERENCE) {
             return Err(STATUS_OBJECT_NAME_NOT_FOUND);
         }
-        Ok(Arc::new(FilterFile { filter: self.filter.clone(), playback: self.playback.clone() }))
+        Ok(Arc::new(FilterFile {
+            filter: self.filter.clone(),
+            playback: self.playback.clone(),
+            capture: self.capture.clone(),
+        }))
     }
 }
 
@@ -179,10 +199,11 @@ impl Driver for HdaDriver {
 struct FilterFile {
     filter: Arc<Filter>,
     playback: Option<Arc<SoundStream>>,
+    capture: Option<Arc<SoundCapture>>,
 }
 
 fn done(status: NtStatus, data: Vec<u8>) -> Result<Io, NtStatus> {
-    Ok(Io::Done(Completed { status, information: data.len() as u32, data }))
+    Ok(Io::Done(Completed::new(status, data.len() as u32, data)))
 }
 
 impl DeviceControl for FilterFile {
@@ -190,7 +211,7 @@ impl DeviceControl for FilterFile {
         match control.code {
             IOCTL_KS_PROPERTY => {
                 let answer = self.filter.property(control.input, control.output, control.output.len())?;
-                Ok(Io::Done(Completed { status: answer.status, information: answer.information, data: answer.data }))
+                Ok(Io::Done(Completed::new(answer.status, answer.information, answer.data)))
             }
             _ => Err(STATUS_INVALID_DEVICE_REQUEST),
         }
@@ -198,14 +219,84 @@ impl DeviceControl for FilterFile {
 
     /// KsCreatePin : une instance du pin du flux, au format demandé, et sa
     /// voix ; une autre fréquence que celle des voix ouvertes est refusée
-    /// (`STATUS_NO_MATCH`), l'instance rendue.
+    /// (`STATUS_NO_MATCH`), l'instance rendue. Ou le pin de capture, et
+    /// l'entrée.
     fn create(&self, name: &[u8]) -> Result<Arc<dyn DeviceControl>, NtStatus> {
         let parameters = create_parameters(name, KSSTRING_PIN).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
-        let playback = self.playback.clone().ok_or(STATUS_DEVICE_NOT_READY)?;
         let (pin, format) = self.filter.connect(parameters)?;
+        if pin == ks::audio::CAPTURE_PIN && self.capture.is_some() {
+            let capture = self.capture.clone().expect("a capture");
+            capture.open(format).inspect_err(|_| self.filter.release(pin))?;
+            return Ok(Arc::new(CapturePinFile {
+                filter: self.filter.clone(),
+                pin,
+                capture,
+                closed: AtomicBool::new(false),
+            }));
+        }
+        let Some(playback) = self.playback.clone() else {
+            self.filter.release(pin);
+            return Err(STATUS_DEVICE_NOT_READY);
+        };
         let voice = playback.open(format).inspect_err(|_| self.filter.release(pin))?;
         Ok(Arc::new(PinFile { filter: self.filter.clone(), pin, playback, voice, closed: AtomicBool::new(false) }))
     }
+}
+
+/// La valeur ULONG du début d'un tampon.
+fn ulong(bytes: &[u8]) -> Result<u32, NtStatus> {
+    let value = bytes.get(..4).ok_or(STATUS_BUFFER_TOO_SMALL)?;
+    Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
+}
+
+/// KSRESET_BEGIN (`true`) ou KSRESET_END (`false`), d'IOCTL_KS_RESET_STATE.
+fn reset_begins(control: &Control) -> Result<bool, NtStatus> {
+    match ulong(control.input).map_err(|_| STATUS_INVALID_PARAMETER)? {
+        KSRESET_BEGIN => Ok(true),
+        KSRESET_END => Ok(false),
+        _ => Err(STATUS_INVALID_PARAMETER),
+    }
+}
+
+/// Une propriété d'un pin ouvert : KSPROPERTY_CONNECTION_STATE (GET, SET) ou
+/// KSPROPERTY_AUDIO_POSITION (GET).
+enum PinProperty {
+    SetState(u32),
+    GetState,
+    GetPosition,
+}
+
+impl PinProperty {
+    fn parse(control: &Control) -> Result<Self, NtStatus> {
+        let property = KsProperty::parse(control.input).ok_or(STATUS_INVALID_PARAMETER)?;
+        let get = property.flags & KSPROPERTY_TYPE_GET != 0;
+        let set = property.flags & KSPROPERTY_TYPE_SET != 0;
+        if property.set == KSPROPSETID_CONNECTION && property.id == KSPROPERTY_CONNECTION_STATE {
+            if set {
+                return Ok(Self::SetState(ulong(control.output)?));
+            }
+            if get {
+                if control.output.len() < 4 {
+                    return Err(STATUS_BUFFER_TOO_SMALL);
+                }
+                return Ok(Self::GetState);
+            }
+        }
+        if property.set == KSPROPSETID_AUDIO && property.id == KSPROPERTY_AUDIO_POSITION && get {
+            if control.output.len() < KSAUDIO_POSITION_SIZE {
+                return Err(STATUS_BUFFER_TOO_SMALL);
+            }
+            return Ok(Self::GetPosition);
+        }
+        Err(STATUS_NOT_FOUND)
+    }
+}
+
+/// KSAUDIO_POSITION.
+fn position(play: u64, write: u64) -> Result<Io, NtStatus> {
+    let mut data = play.to_le_bytes().to_vec();
+    data.extend_from_slice(&write.to_le_bytes());
+    done(STATUS_SUCCESS, data)
 }
 
 /// La plus grande écriture d'un flux (`mmebuddy` en fait de 16 Kio).
@@ -223,32 +314,17 @@ struct PinFile {
 impl PinFile {
     /// KSPROPERTY_CONNECTION_STATE et KSPROPERTY_AUDIO_POSITION.
     fn property(&self, control: &Control) -> Result<Io, NtStatus> {
-        let property = KsProperty::parse(control.input).ok_or(STATUS_INVALID_PARAMETER)?;
-        let get = property.flags & KSPROPERTY_TYPE_GET != 0;
-        let set = property.flags & KSPROPERTY_TYPE_SET != 0;
-        if property.set == KSPROPSETID_CONNECTION && property.id == KSPROPERTY_CONNECTION_STATE {
-            if set {
-                let value = control.output.get(..4).ok_or(STATUS_BUFFER_TOO_SMALL)?;
-                self.playback.set_state(self.voice, u32::from_le_bytes([value[0], value[1], value[2], value[3]]))?;
-                return done(STATUS_SUCCESS, Vec::new());
+        match PinProperty::parse(control)? {
+            PinProperty::SetState(state) => {
+                self.playback.set_state(self.voice, state)?;
+                done(STATUS_SUCCESS, Vec::new())
             }
-            if get {
-                if control.output.len() < 4 {
-                    return Err(STATUS_BUFFER_TOO_SMALL);
-                }
-                return done(STATUS_SUCCESS, self.playback.state(self.voice).to_le_bytes().to_vec());
+            PinProperty::GetState => done(STATUS_SUCCESS, self.playback.state(self.voice).to_le_bytes().to_vec()),
+            PinProperty::GetPosition => {
+                let (played, written) = self.playback.position(self.voice);
+                position(played, written)
             }
         }
-        if property.set == KSPROPSETID_AUDIO && property.id == KSPROPERTY_AUDIO_POSITION && get {
-            if control.output.len() < KSAUDIO_POSITION_SIZE {
-                return Err(STATUS_BUFFER_TOO_SMALL);
-            }
-            let (played, written) = self.playback.position(self.voice);
-            let mut data = played.to_le_bytes().to_vec();
-            data.extend_from_slice(&written.to_le_bytes());
-            return done(STATUS_SUCCESS, data);
-        }
-        Err(STATUS_NOT_FOUND)
     }
 
     /// IOCTL_KS_WRITE_STREAM : les en-têtes du tampon de sortie, leurs
@@ -279,13 +355,7 @@ impl PinFile {
 
     /// IOCTL_KS_RESET_STATE.
     fn reset(&self, control: &Control) -> Result<Io, NtStatus> {
-        let value = control.input.get(..4).ok_or(STATUS_INVALID_PARAMETER)?;
-        let begin = match u32::from_le_bytes([value[0], value[1], value[2], value[3]]) {
-            KSRESET_BEGIN => true,
-            KSRESET_END => false,
-            _ => return Err(STATUS_INVALID_PARAMETER),
-        };
-        self.playback.reset(self.voice, begin);
+        self.playback.reset(self.voice, reset_begins(control)?);
         done(STATUS_SUCCESS, Vec::new())
     }
 
@@ -318,6 +388,91 @@ impl DeviceControl for PinFile {
 }
 
 impl Drop for PinFile {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// La plus grande lecture d'une capture (`mmebuddy` en fait de 16 Kio).
+const LARGEST_READ: usize = 1024 * 1024;
+
+/// Le pin de capture ouvert.
+struct CapturePinFile {
+    filter: Arc<Filter>,
+    pin: usize,
+    capture: Arc<SoundCapture>,
+    closed: AtomicBool,
+}
+
+impl CapturePinFile {
+    /// KSPROPERTY_CONNECTION_STATE et KSPROPERTY_AUDIO_POSITION (les octets
+    /// captés, aux deux places).
+    fn property(&self, control: &Control) -> Result<Io, NtStatus> {
+        match PinProperty::parse(control)? {
+            PinProperty::SetState(state) => {
+                self.capture.set_state(state)?;
+                done(STATUS_SUCCESS, Vec::new())
+            }
+            PinProperty::GetState => done(STATUS_SUCCESS, self.capture.state().to_le_bytes().to_vec()),
+            PinProperty::GetPosition => {
+                let captured = self.capture.position();
+                position(captured, captured)
+            }
+        }
+    }
+
+    /// IOCTL_KS_READ_STREAM : un en-tête dans le tampon de sortie, dont
+    /// `Data` et `FrameExtent` disent où et combien lire ; la demande finit
+    /// quand la lecture est pleine, l'en-tête rendu avec son `DataUsed`.
+    fn read(&self, control: &Control, request: &Arc<Request>) -> Result<Io, NtStatus> {
+        let header = KsStreamHeader::parse(control.output).ok_or(STATUS_INVALID_PARAMETER)?;
+        let size = header.size as usize;
+        let extent = header.frame_extent as usize;
+        let user_end = u64::from(header.data) + extent as u64;
+        if size < KSSTREAM_HEADER_SIZE
+            || size > control.output.len()
+            || extent > LARGEST_READ
+            || (extent > 0 && (header.data == 0 || user_end > u64::from(MAXIMUM_USER_MODE_ADDRESS) + 1))
+        {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        let returned = control.output[..KSSTREAM_HEADER_SIZE].to_vec();
+        self.capture.read(request.clone(), returned, header.data, extent);
+        Ok(Io::Pending)
+    }
+
+    /// La fermeture : la capture s'arrête, l'instance du pin est rendue.
+    fn close(&self) {
+        if !self.closed.swap(true, Ordering::AcqRel) {
+            self.capture.close();
+            self.filter.release(self.pin);
+        }
+    }
+}
+
+impl DeviceControl for CapturePinFile {
+    fn control(&self, control: &Control, request: &Arc<Request>) -> Result<Io, NtStatus> {
+        match control.code {
+            IOCTL_KS_PROPERTY => self.property(control),
+            IOCTL_KS_READ_STREAM => self.read(control, request),
+            IOCTL_KS_RESET_STATE => {
+                self.capture.reset(reset_begins(control)?);
+                done(STATUS_SUCCESS, Vec::new())
+            }
+            _ => Err(STATUS_INVALID_DEVICE_REQUEST),
+        }
+    }
+
+    fn cancel(&self, thread: u32) {
+        self.capture.cancel(thread);
+    }
+
+    fn cleanup(&self) {
+        self.close();
+    }
+}
+
+impl Drop for CapturePinFile {
     fn drop(&mut self) {
         self.close();
     }
@@ -383,7 +538,7 @@ mod tests {
 
     #[test]
     fn the_filter_opens_by_its_reference_and_answers_properties() {
-        let driver = HdaDriver::new(controller(), None);
+        let driver = HdaDriver::new(controller(), None, None);
         assert_eq!(driver.create("\\Nope").err(), Some(STATUS_OBJECT_NAME_NOT_FOUND));
         assert!(driver.create("").is_err());
         let file = driver.create("\\wave").unwrap();

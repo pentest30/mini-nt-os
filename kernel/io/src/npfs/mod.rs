@@ -625,7 +625,7 @@ impl PipeFile {
             let queue = &mut ccb.queues[end.read_queue()];
             if queue.state() == QueueState::WriteEntries {
                 let (data, status) = queue.read(size, read_mode, false, deferred);
-                return Ok(Io::Done(Completed { status, information: data.len() as u32, data }));
+                return Ok(Io::Done(Completed::new(status, data.len() as u32, data)));
             }
             if closing {
                 return Err(STATUS_PIPE_BROKEN);

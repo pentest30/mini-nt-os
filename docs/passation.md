@@ -1,5 +1,31 @@
 # Notes de passation
 
+- **La capture** (`claude/hda-capture`, sur `claude/hda-mixing`, M8, le son ; ADR-030 acceptée, sans nouvelle ADR ;
+  [`compat/m8-son.md`](compat/m8-son.md#la-capture-le-sixième-pas)).
+  - **Ce qui change.**
+    - Ce que l'espace utilisateur épinglé demande (`wdmaud.drv`, `mmixer`, `mmebuddy`) et ce que QEMU donne en
+      entrée (le pilote `wav` n'en a pas, `none` donne du silence au rythme du flux) écrits d'abord, dans
+      `compat/m8-son.md`.
+    - `hda::codec::find_input`, `configure_input` ; `hda::controller::Direction` (les flux d'entrée sont les
+      premiers descripteurs) ; `hda::device` (ancien `hda::output`) amène la sortie et l'entrée, sur un contrôleur
+      commun ; l'anneau d'entrée rempli de 0xA5 avant chaque départ (`UNWRITTEN`).
+    - `hda::capture` : le pin de capture (une instance), ses lectures IOCTL_KS_READ_STREAM finies pleines, par trames
+      entières ; états, KSRESET, annulation, fermeture ; `hda::CapturePinFile`.
+    - `ks::audio::duplex_filter` (pins 3 et 4, nœud ADC), `abi::ks` (KSCATEGORY_CAPTURE, KSNODETYPE_ADC,
+      KSNODETYPE_LINE_CONNECTOR) ; `ntoskrnl::sound` inscrit l'interface de capture et pompe les deux flux.
+    - Io : `io::request::Completed::writes`, des octets écrits à une autre adresse que le tampon de sortie (le `Data`
+      d'un KSSTREAM_HEADER), par `sys::io_call` ; les fins existantes passent par `Completed::new`.
+    - `xtask` : `audio = hda-duplex` (`-audiodev none`, le codec `hda-duplex`) ; `xtask/src/qemu.rs` touché pour la
+      carte son seulement (la session SMP prévenue).
+    - Le scénario `wave-in` (`tests/native/wavein1.c`), dans la matrice de la CI.
+  - **Vérifié** en local : fmt, le noyau et son clippy sans warning, les tests et le clippy de `hda`, `ks`,
+    `io-manager`, `abi` et `xtask` ; `wavein1.c` compilé par MinGW avec `-Werror`. Le scénario tourne en CI
+    seulement.
+  - **Limites dites.** La CI ne vérifie pas le contenu d'un son capté (QEMU ne donne que du silence sans l'hôte) :
+    le rythme, les tailles, la copie et la fin des tampons, oui. waveInGetPosition n'est pas servi par le
+    `mmebuddy` épinglé. Le mixer n'a pas de sources d'enregistrement (une limite de `mmixer` sur un seul filtre).
+  - **Ce qui reste.** Deux fréquences à la fois (le rééchantillonnage) ; le volume du mixer appliqué aux données ;
+    un MUX et des sources d'enregistrement.
 - **Le mélange de plusieurs flux** (`claude/hda-mixing`, M8, le son ; ADR-030 acceptée, sans nouvelle ADR ;
   [`compat/m8-son.md`](compat/m8-son.md#le-mélange-le-cinquième-pas)).
   - **Ce qui change.**
