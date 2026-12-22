@@ -1,0 +1,55 @@
+# M8, criterion 1: Ghost Recon 1.4 from the maintainer's GOG installer
+# (docs/compat/ghost-recon.md), whose GhostRecon.exe carries no SafeDisc. The
+# installer goes to C:\GOG of the ICD's disk (`requires = ghost-recon-gog`:
+# `cargo xtask fetch-ghost-recon-gog --from FILE`; without it, or without
+# the Mesa ICD, skipped): the game draws in Direct3D 8 through wined3d and
+# llvmpipe. GRGOG.EXE (tests/native/grgog.c), the shell of the logged-on
+# user, installs the game silently by the installer's own Inno Setup, prints
+# its log, checks GhostRecon.exe for the stxt sections of SafeDisc's loader,
+# its size and MD5 and those of the largest installed files against the
+# installer's (the disk read under WHPX once failed), and the service manager for
+# secdrv, reports SafeDisc's files left in the game's directory (drvmgt.dll,
+# secdrv.sys: left as GOG ships them), renames dbghelp.dll, starts the game
+# with -nointro and reports what stops it. While the game runs and at its
+# end, the secdrv service must stay absent and drvmgt.dll unloaded in the
+# game's processes: either is SafeDisc in use, and fails the run.
+#
+# Separate from the CD's floor (scenario ghost-recon), which stays as it is.
+# The markers stop at the installation until the first run shows the first
+# blocker: then the scenario becomes a floor at it, or expects the main menu.
+#
+# The HD Audio card (`audio = hda`): the game imports dsound, and a PC has a
+# sound card; QEMU writes what it plays in sound.wav of the run, which is
+# deleted with the run's images.
+#
+# Only with an accelerator (`--accel whpx`): the installer writes 932 MiB.
+# Never in CI: the installer stays on the maintainer's PC.
+features = test-smss, interactive
+requires = userland, native, icd, ghost-recon-gog
+session = GRGOG.EXE
+boots = 2
+cpus = default
+memory = 512
+audio = hda
+timeout = 14400
+keys = [grgog] BLOCKED: no window of the game => nmi
+expect = [grgog] the bench starts in the user's session
+expect = [grgog] C:\GOG: 1 files, 504 MiB
+expect = [grgog] service secdrv before the installation: absent (error 1060)
+expect = [grgog] installer started
+expect = [grgog] installer ended: exit code 0
+expect = [grgog] installed: C:\GOG Games\Ghost Recon\GhostRecon.exe
+expect = [grgog] GhostRecon.exe has no stxt section
+expect = [grgog] GhostRecon.exe: 6402084 bytes, MD5 b520f5ae90916a45b27871a3cff20e8f: the installer's
+expect = [grgog] Data\Video\outro.avi: 81957354 bytes, MD5 f858d92f222ccad3ad3fa0839c1bdc1a: the installer's
+expect = [grgog] Data\Video\intro.avi: 17981414 bytes, MD5 970c878abc1a08ae5f8d4b869d1a2156: the installer's
+expect = [grgog] Mods\Origmiss\Sound\Music\kitmusic.wav: 16315460 bytes, MD5 31791a33e778d30bc136e3edacd631ee: the installer's
+expect = [grgog] Mods\Origmiss\Map\m13_Airbase\m13_airbase.map: 6656018 bytes, MD5 758e83ad3fb47ffb831fb8e6e463a513: the installer's
+expect = [grgog] service secdrv after the installation: absent (error 1060)
+expect = [grgog] report done
+forbid = [grgog] a redistributable of Microsoft's refused
+forbid = [grgog] STOP:
+forbid = [grgog] FAIL
+forbid = *** STOP:
+# A disk error proves nothing about the game: the run is made again.
+forbid = io: ATA
