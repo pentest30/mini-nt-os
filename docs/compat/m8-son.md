@@ -453,7 +453,9 @@ vérifie que ses tampons reviennent quand son son finit et sa propre position (5
 pas changée. `xtask` retrouve ensuite les trois voix dans `sound.wav` (`voice = HZ MS`, ou `HZ MIN-MAX` pour une voix
 dont la fin dépend du run ; `xtask::wav::voices`) :
 - une fenêtre de 10 ms tient une voix quand l'amplitude de sa fréquence, sur 30 ms autour d'elle (une DFT à cette
-  fréquence, fenêtre de Hann), dépasse 2 000 ; les fenêtres proches font sa suite, qui doit être une seule ;
+  fréquence, fenêtre de Hann), dépasse 2 000 et celle des fréquences à 66,7 Hz de part et d'autre (les premiers zéros
+  de la fenêtre de Hann) : un son plus fort coupé dans ces 30 ms (une remise à zéro) s'étale autour de sa fréquence,
+  en montant vers elle, et ce flanc n'est pas une voix ; les fenêtres proches font sa suite, qui doit être une seule ;
 - sa fréquence est le pic de cette amplitude à 5 % près de l'attendue, sur 200 ms au milieu de sa suite (2 % de
   tolérance, comme `sound`) ;
 - les voix après la première doivent jouer pendant elle ;
@@ -466,6 +468,16 @@ ses 200 ms jouées, plus tard sous un hôte chargé, mais bien avant ses 2 s). L
 220 Hz que la saturation de 440 et 660 Hz produit. Une somme qui écrase au lieu d'ajouter coupe le 440 Hz ; un retrait
 faux d'une voix laisse son reste ou abîme l'autre : les tests unitaires de `hda::stream` (une mutation de chaque, en
 local le 2026-12-22 : 9 et 7 tests échouent) le vérifient échantillon par échantillon, le scénario de bout en bout.
+
+Un run de la CI (le 2026-12-22, Intel, une PR qui ne touchait pas au son) a vu le 660 Hz revenir 10 ms, de 1 290 à
+1 300 ms : la fenêtre de la remise à zéro (la voix s'est remise à zéro à 106 490 octets, 207 ms dans son 770 Hz,
+1 287 ms dans le fichier). Le détecteur ne demandait alors qu'une amplitude au-dessus de 2 000. Le 770 Hz coupé dans
+la fenêtre s'étale, en montant vers 770 Hz, et passait 2 000 à 660 Hz : un son juste, synthétisé (la somme saturée,
+la voix coupée comme le fait le retrait), en donne autant à 216 coupures sur 1 323, de 200 à 230 ms dans le 770 Hz.
+Depuis, une voix doit être un pic (la règle plus haut). Le son de ce run n'était pas gardé ; la place de la fenêtre,
+à la remise à zéro, l'écarte d'un morceau d'anneau rejoué, qui n'aurait pas de raison de tomber là. Une reprise de
+10 ms du 660 Hz, à la remise à zéro ou 100 ms après, reste une seconde suite (`xtask::wav`, test
+`a_replay_after_a_voice_reset_is_found`). La CI garde maintenant `sound.wav` avec les journaux.
 
 ## QEMU
 
