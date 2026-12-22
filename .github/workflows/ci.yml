@@ -235,7 +235,9 @@ jobs:
         run: sudo apt-get install -y -qq ntfs-3g
       - name: Boot and check serial markers
         run: cargo xtask test --boot ${{ matrix.args }}
-      - name: Upload serial and QEMU logs
+      # The sound QEMU wrote (`audio = hda`) too: what a voice or a tone
+      # that fails holds is read there.
+      - name: Upload serial and QEMU logs, and sound.wav
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -243,4 +245,5 @@ jobs:
           path: |
             target/xtask/boot/*/serial*.log
             target/xtask/boot/*/qemu.log
+            target/xtask/boot/*/sound.wav
           if-no-files-found: ignore
