@@ -18,11 +18,22 @@
 //! Sous QEMU, le canal primaire tient l'ESP ; le disque système `C:` est le
 //! maître du canal secondaire.
 //!
+//! Une commande de données qui échoue en route rend [`AtaError::Transfer`] :
+//! le secteur que le pilote attendait, les registres du disque relus après
+//! l'échec (son compte, son LBA, son état pendant 1 ms) et la commande de
+//! données précédente du canal. [`TransferError::reading`] en tire ce qui
+//! s'est passé, d'après le disque IDE de QEMU (docs/compat/m8-smp.md, la
+//! lecture qui échoue sous WHPX). Rien de cela sur le chemin du succès, sinon
+//! l'inscription de chaque commande comme la précédente du canal.
+//!
 //! [`probe`] et [`read_sector`] (le maître du canal secondaire) servent
 //! l'ancien chargeur (`io_manager::open_game_file`) : ne pas les étendre.
 //!
 //! Pas encore : LBA 48 bits, DMA, interruptions, plus d'un disque à la fois
 //! sur un canal.
+
+use core::fmt;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use x86_64::instructions::port::Port;
 
@@ -43,11 +54,24 @@ pub const SECONDARY: Channel = Channel { base: 0x170, control: 0x376 };
 static PRIMARY_COMMAND: KSpinLock<()> = KSpinLock::new(());
 static SECONDARY_COMMAND: KSpinLock<()> = KSpinLock::new(());
 
+// The last data command issued on each channel ([`Issued::pack`]), written
+// under the channel's lock: what a failure says came before it.
+static PRIMARY_PREVIOUS: AtomicU64 = AtomicU64::new(0);
+static SECONDARY_PREVIOUS: AtomicU64 = AtomicU64::new(0);
+
 impl Channel {
     fn command_lock(self) -> &'static KSpinLock<()> {
         match self {
             PRIMARY => &PRIMARY_COMMAND,
             SECONDARY => &SECONDARY_COMMAND,
+            _ => unreachable!("only the two legacy IDE channels can be constructed"),
+        }
+    }
+
+    fn previous(self) -> &'static AtomicU64 {
+        match self {
+            PRIMARY => &PRIMARY_PREVIOUS,
+            SECONDARY => &SECONDARY_PREVIOUS,
             _ => unreachable!("only the two legacy IDE channels can be constructed"),
         }
     }
@@ -80,11 +104,235 @@ pub enum AtaError {
     /// Au-delà de 28 bits de LBA, ou plus de 256 secteurs, ou un tampon qui
     /// n'est pas fait de secteurs.
     OutOfRange,
+    /// Une commande READ SECTORS ou WRITE SECTORS arrêtée en route, avec ce
+    /// que le disque en dit.
+    Transfer(TransferError),
+}
+
+/// Ce qui arrête une commande de données.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// Le disque est resté occupé (BSY) tout le délai : son dernier état.
+    Busy(u8),
+    /// Le disque signale une erreur (ERR ou DF) : son état et son registre
+    /// d'erreur.
+    Error(u8, u8),
+    /// Le disque est prêt, sans erreur, mais n'offre pas de données (pas de
+    /// DRQ) : son état et son registre d'erreur.
+    NoData(u8, u8),
+}
+
+impl Cause {
+    /// L'état du disque qui a arrêté la commande.
+    pub fn status(self) -> u8 {
+        match self {
+            Cause::Busy(status) | Cause::Error(status, _) | Cause::NoData(status, _) => status,
+        }
+    }
+}
+
+/// Comme les autres erreurs dans le journal d'Io : « timeout (status 0xD0) »,
+/// « device error (status 0x50, error 0x00) ».
+impl fmt::Display for Cause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Cause::Busy(status) => write!(f, "timeout (status {status:#04X})"),
+            Cause::Error(status, error) | Cause::NoData(status, error) => {
+                write!(f, "device error (status {status:#04X}, error {error:#04X})")
+            }
+        }
+    }
+}
+
+/// Une commande READ SECTORS ou WRITE SECTORS lancée.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Issued {
+    /// L'octet de commande.
+    pub command: u8,
+    /// Son premier LBA (28 bits).
+    pub lba: u32,
+    /// Son nombre de secteurs, de 1 à 256.
+    pub sectors: u16,
+}
+
+const PACKED_VALID: u64 = 1 << 63;
+
+impl Issued {
+    /// Le LBA qui suit son dernier secteur, sur 28 bits comme le disque le
+    /// tient.
+    fn end(self) -> u32 {
+        (self.lba + u32::from(self.sectors)) & LBA28_MASK
+    }
+
+    /// En un mot : LBA aux bits 0 à 27, secteurs aux bits 28 à 36, commande
+    /// aux bits 40 à 47, le bit 63 pour dire qu'il y en a une.
+    fn pack(self) -> u64 {
+        PACKED_VALID | u64::from(self.command) << 40 | u64::from(self.sectors) << 28 | u64::from(self.lba & LBA28_MASK)
+    }
+
+    fn unpack(word: u64) -> Option<Self> {
+        (word & PACKED_VALID != 0).then_some(Self {
+            command: (word >> 40) as u8,
+            lba: word as u32 & LBA28_MASK,
+            sectors: (word >> 28) as u16 & 0x1FF,
+        })
+    }
+}
+
+/// « READ SECTORS at LBA 196151, 128 sectors ».
+impl fmt::Display for Issued {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.command {
+            COMMAND_READ_SECTORS => f.write_str("READ SECTORS")?,
+            COMMAND_WRITE_SECTORS => f.write_str("WRITE SECTORS")?,
+            command => write!(f, "command {command:#04X}")?,
+        }
+        let plural = if self.sectors == 1 { "" } else { "s" };
+        write!(f, " at LBA {}, {} sector{plural}", self.lba, self.sectors)
+    }
+}
+
+/// Une commande de données arrêtée avant sa fin, et ce que le disque en dit :
+/// le chemin d'erreur seul la remplit ([`AtaDrive::read_sectors`],
+/// [`AtaDrive::write_sectors`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransferError {
+    /// La commande.
+    pub issued: Issued,
+    /// Les secteurs que le pilote a transférés : l'attente qui a échoué
+    /// précédait le suivant (`issued.sectors` : l'attente de la fin).
+    pub done: u16,
+    /// Ce qui l'a arrêtée.
+    pub cause: Cause,
+    /// Le registre de compte du disque, lu après l'échec.
+    pub count: u8,
+    /// Le LBA de 28 bits du disque, lu après l'échec.
+    pub drive_lba: u32,
+    /// L'état du disque relu ensuite, toutes les 125 µs pendant 1 ms.
+    pub later: [u8; 8],
+    /// La commande de données lancée avant elle sur ce canal, s'il y en a eu.
+    pub previous: Option<Issued>,
+}
+
+/// Ce que les registres d'un disque disent d'une commande arrêtée
+/// ([`TransferError::reading`]), lus comme le disque IDE de QEMU 11.1 les
+/// tient (`hw/ide/core.c`) : il avance son LBA et décompte ses secteurs à
+/// chaque secteur ; une commande finie laisse le compte à 0, le LBA après son
+/// dernier secteur et l'état 0x50 (DRDY, DSC) ; une commande écrite pendant
+/// que DRQ est levé est ignorée, ses registres aussi. Un vrai disque peut les
+/// tenir autrement (ATA ne les définit qu'après une erreur) : le journal
+/// donne aussi leurs valeurs.
+///
+/// Un mot de données perdu entre le disque et le pilote (moins d'un secteur)
+/// ne fait pas échouer la commande : les mots qui manquent au pilote à la fin
+/// se lisent 0. Seul un secteur entier se voit, [`Reading::DriveAhead`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// Le disque est resté occupé.
+    StillBusy,
+    /// Le disque signale une erreur ; son LBA dit où (ATA).
+    DriveError,
+    /// DRQ est venu après la lecture de l'état : le disque n'était pas encore
+    /// prêt quand le pilote a lu son état.
+    LateData,
+    /// Le disque a fini la commande, ce nombre de secteurs avant le pilote :
+    /// des données sont passées que le pilote n'a pas comptées (une chaîne
+    /// `rep insw` rejouée, par exemple, en ferait un).
+    DriveAhead(u16),
+    /// Le disque a fini au secteur où en est le pilote : il comptait moins de
+    /// secteurs.
+    ShortCount,
+    /// Les registres du disque sont ceux de la fin de la commande précédente :
+    /// celle-ci a été ignorée (le disque avait DRQ levé), et le pilote a lu la
+    /// fin de la précédente à sa place.
+    PreviousCommand,
+    /// Les registres du disque ne disent rien de cette commande.
+    Unexplained,
+}
+
+impl fmt::Display for Reading {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Reading::StillBusy => f.write_str("the drive still busy"),
+            Reading::DriveError => f.write_str("the drive reports an error"),
+            Reading::LateData => f.write_str("DRQ came after the status read: the drive was not ready yet"),
+            Reading::DriveAhead(sectors) => {
+                let plural = if sectors == 1 { "" } else { "s" };
+                write!(
+                    f,
+                    "the drive finished {sectors} sector{plural} ahead of the driver: data passed that the driver did not count"
+                )
+            }
+            Reading::ShortCount => f.write_str("the drive finished where the driver is: it counted fewer sectors"),
+            Reading::PreviousCommand => f.write_str(
+                "the drive's registers end the previous command: this one was ignored (DRQ still set), and the driver \
+                 read the end of the previous one instead",
+            ),
+            Reading::Unexplained => f.write_str("the drive's registers do not match this command"),
+        }
+    }
+}
+
+impl TransferError {
+    /// Ce que disent les registres du disque ([`Reading`]).
+    pub fn reading(&self) -> Reading {
+        match self.cause {
+            Cause::Busy(_) => return Reading::StillBusy,
+            Cause::Error(..) => return Reading::DriveError,
+            Cause::NoData(..) => {}
+        }
+        if self.later.iter().any(|&status| status & (STATUS_BSY | STATUS_DRQ) == STATUS_DRQ) {
+            return Reading::LateData;
+        }
+        if self.count != 0 {
+            return Reading::Unexplained;
+        }
+        let at = |sectors: u16| (self.issued.lba + u32::from(sectors)) & LBA28_MASK;
+        if self.drive_lba == self.issued.end() && self.done < self.issued.sectors {
+            Reading::DriveAhead(self.issued.sectors - self.done)
+        } else if self.drive_lba == at(self.done) {
+            Reading::ShortCount
+        } else if self.previous.is_some_and(|previous| self.drive_lba == previous.end()) {
+            Reading::PreviousCommand
+        } else {
+            Reading::Unexplained
+        }
+    }
+}
+
+/// « device error (status 0x50, error 0x00) waiting for sector 127; the
+/// drive: count 0, LBA 196407 (start + 128), status then 50 50 50 50 50 50 50
+/// 50; previous: READ SECTORS at LBA 196151, 128 sectors: » et sa lecture.
+impl fmt::Display for TransferError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.cause)?;
+        if self.done < self.issued.sectors {
+            write!(f, " waiting for sector {}", self.done)?;
+        } else {
+            f.write_str(" waiting for the end")?;
+        }
+        let offset = i64::from(self.drive_lba) - i64::from(self.issued.lba);
+        write!(f, "; the drive: count {}, LBA {} (start {offset:+}), status then", self.count, self.drive_lba)?;
+        for status in self.later {
+            write!(f, " {status:02X}")?;
+        }
+        match self.previous {
+            Some(previous) => write!(f, "; previous: {previous}")?,
+            None => f.write_str("; no previous command")?,
+        }
+        write!(f, ": {}", self.reading())
+    }
 }
 
 const SECTOR: usize = 512;
 /// Le dernier secteur qu'atteint le LBA 28 bits, plus un.
 const LBA28_LIMIT: u64 = 1 << 28;
+const LBA28_MASK: u32 = (1 << 28) - 1;
+
+/// Les lectures du compteur de performance au plus entre deux relectures de
+/// l'état d'un disque en échec : un compteur figé (sans TSC, interruptions
+/// masquées) ne retient pas l'erreur.
+const PAUSE_READS: u32 = 100_000;
 
 const STATUS_ERR: u8 = 0x01;
 const STATUS_DRQ: u8 = 0x08;
@@ -246,11 +494,14 @@ impl AtaDrive {
         Ok(())
     }
 
-    /// Lance la commande `command` sur `count` secteurs depuis `lba`.
-    fn command(&self, command: u8, lba: u64, count: usize) -> Result<(), AtaError> {
+    /// Lance la commande `command` sur `count` secteurs depuis `lba` ; rend
+    /// la commande lancée et la commande de données qui la précédait sur le
+    /// canal.
+    fn command(&self, command: u8, lba: u64, count: usize) -> Result<(Issued, Option<Issued>), AtaError> {
         if count == 0 || count > 256 || lba.checked_add(count as u64).is_none_or(|end| end > LBA28_LIMIT) {
             return Err(AtaError::OutOfRange);
         }
+        let issued = Issued { command, lba: lba as u32, sectors: count as u16 };
         // SAFETY: as in `outb`: the control register of this channel.
         unsafe { Port::<u8>::new(self.channel.control).write(CONTROL_NIEN) };
         self.select((lba >> 24) as u8);
@@ -260,7 +511,40 @@ impl AtaDrive {
         self.outb(4, (lba >> 8) as u8);
         self.outb(5, (lba >> 16) as u8);
         self.outb(7, command);
-        Ok(())
+        let previous = self.channel.previous().swap(issued.pack(), Ordering::Relaxed);
+        Ok((issued, Issued::unpack(previous)))
+    }
+
+    /// `error`, rendue en attendant le secteur `done` de `issued` (ou sa fin),
+    /// avec ce que le disque dit alors : son compte, son LBA, son état relu
+    /// 8 fois en 1 ms. Le chemin d'erreur seul ; les erreurs d'avant la
+    /// commande passent telles quelles.
+    fn stopped(&self, issued: Issued, previous: Option<Issued>, done: usize, error: AtaError) -> AtaError {
+        let cause = match error {
+            AtaError::Timeout(status) => Cause::Busy(status),
+            AtaError::Device(status, error) if status & (STATUS_ERR | STATUS_DF) != 0 => Cause::Error(status, error),
+            AtaError::Device(status, error) => Cause::NoData(status, error),
+            other => return other,
+        };
+        let count = self.inb(2);
+        let drive_lba = u32::from(self.inb(3))
+            | u32::from(self.inb(4)) << 8
+            | u32::from(self.inb(5)) << 16
+            | (u32::from(self.inb(6)) & 0x0F) << 24;
+        let (_, frequency) = crate::timer::performance_counter();
+        let step = (frequency / 8000).max(1);
+        let mut later = [0u8; 8];
+        for state in &mut later {
+            let start = crate::timer::performance_counter().0;
+            for _ in 0..PAUSE_READS {
+                if crate::timer::performance_counter().0.wrapping_sub(start) >= step {
+                    break;
+                }
+                core::hint::spin_loop();
+            }
+            *state = self.alternate_status();
+        }
+        AtaError::Transfer(TransferError { issued, done: done as u16, cause, count, drive_lba, later, previous })
     }
 
     /// IDENTIFY DEVICE : le nombre de secteurs du disque ; `NoDevice` sans
@@ -304,42 +588,46 @@ impl AtaDrive {
     }
 
     /// Lit `out.len() / 512` secteurs (256 au plus) depuis `lba`.
-    /// Le tampon doit résider en mémoire pendant toute la commande.
+    /// Le tampon doit résider en mémoire pendant toute la commande. Arrêtée en
+    /// route, la commande rend [`AtaError::Transfer`].
     ///
     /// # IRQL
-    /// <= DISPATCH_LEVEL (attente active).
+    /// <= DISPATCH_LEVEL (attente active ; 1 ms de plus sur une erreur).
     pub fn read_sectors(&self, lba: u64, out: &mut [u8]) -> Result<(), AtaError> {
         if out.is_empty() || !out.len().is_multiple_of(SECTOR) {
             return Err(AtaError::OutOfRange);
         }
         let _command = self.channel.command_lock().lock();
-        self.command(COMMAND_READ_SECTORS, lba, out.len() / SECTOR)?;
-        for sector in out.chunks_exact_mut(SECTOR) {
-            self.wait_data()?;
+        let sectors = out.len() / SECTOR;
+        let (issued, previous) = self.command(COMMAND_READ_SECTORS, lba, sectors)?;
+        for (done, sector) in out.chunks_exact_mut(SECTOR).enumerate() {
+            self.wait_data().map_err(|error| self.stopped(issued, previous, done, error))?;
             self.read_data(sector);
         }
-        self.wait_ready().map(drop)
+        self.wait_ready().map(drop).map_err(|error| self.stopped(issued, previous, sectors, error))
     }
 
     /// Écrit les `data.len() / 512` secteurs de `data` (256 au plus) depuis
     /// `lba`. Ils peuvent rester dans le cache du disque jusqu'à [`flush`].
-    /// Le tampon doit résider en mémoire pendant toute la commande.
+    /// Le tampon doit résider en mémoire pendant toute la commande. Arrêtée en
+    /// route, la commande rend [`AtaError::Transfer`].
     ///
     /// [`flush`]: Self::flush
     ///
     /// # IRQL
-    /// <= DISPATCH_LEVEL (attente active).
+    /// <= DISPATCH_LEVEL (attente active ; 1 ms de plus sur une erreur).
     pub fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<(), AtaError> {
         if data.is_empty() || !data.len().is_multiple_of(SECTOR) {
             return Err(AtaError::OutOfRange);
         }
         let _command = self.channel.command_lock().lock();
-        self.command(COMMAND_WRITE_SECTORS, lba, data.len() / SECTOR)?;
-        for sector in data.chunks_exact(SECTOR) {
-            self.wait_data()?;
+        let sectors = data.len() / SECTOR;
+        let (issued, previous) = self.command(COMMAND_WRITE_SECTORS, lba, sectors)?;
+        for (done, sector) in data.chunks_exact(SECTOR).enumerate() {
+            self.wait_data().map_err(|error| self.stopped(issued, previous, done, error))?;
             self.write_data(sector);
         }
-        self.wait_ready().map(drop)
+        self.wait_ready().map(drop).map_err(|error| self.stopped(issued, previous, sectors, error))
     }
 
     /// FLUSH CACHE : ce qui est écrit atteint le support. Le disque a
@@ -388,6 +676,7 @@ pub fn read_sector(lba: u32, buf: &mut [u8]) -> Result<(), u8> {
     }
     LEGACY.read_sectors(u64::from(lba), buf).map_err(|error| match error {
         AtaError::Timeout(status) | AtaError::Device(status, _) => status,
+        AtaError::Transfer(transfer) => transfer.cause.status(),
         AtaError::NoDevice | AtaError::OutOfRange => 0xFF,
     })
 }
@@ -491,6 +780,106 @@ mod tests {
         // A clock that moves, even slowly, keeps the wait going.
         let (end, _) = wait_for(2 * u64::from(FROZEN_CLOCK_READS), 1, u64::MAX);
         assert_eq!(end, Ok(0x50));
+    }
+
+    /// The read that failed under WHPX on 2026-12-22 (`p1q-sse-b-r2`, docs/
+    /// compat/m8-smp.md): READ SECTORS at LBA 196279, 128 sectors, stopped
+    /// waiting for its last sector by status 0x50, error 0, after a READ of
+    /// the 128 sectors before it. Its registers were not read then; here, the
+    /// ones each explanation would leave.
+    fn failed_read(drive_lba: u32, done: u16) -> TransferError {
+        TransferError {
+            issued: Issued { command: COMMAND_READ_SECTORS, lba: 196_279, sectors: 128 },
+            done,
+            cause: Cause::NoData(0x50, 0x00),
+            count: 0,
+            drive_lba,
+            later: [0x50; 8],
+            previous: Some(Issued { command: COMMAND_READ_SECTORS, lba: 196_151, sectors: 128 }),
+        }
+    }
+
+    /// A whole sector that passed without the driver counting it (a replayed
+    /// `rep insw`): the drive ended the command, its LBA after the last
+    /// sector, while the driver waited for the last one.
+    #[test]
+    fn a_drive_that_ended_ahead_of_the_driver_is_told_apart() {
+        let ahead = failed_read(196_279 + 128, 127);
+        assert_eq!(ahead.reading(), Reading::DriveAhead(1));
+        assert_eq!(
+            std::format!("{}", ahead),
+            "device error (status 0x50, error 0x00) waiting for sector 127; the drive: count 0, LBA 196407 (start \
+             +128), status then 50 50 50 50 50 50 50 50; previous: READ SECTORS at LBA 196151, 128 sectors: the \
+             drive finished 1 sector ahead of the driver: data passed that the driver did not count"
+        );
+        assert_eq!(failed_read(196_279 + 128, 100).reading(), Reading::DriveAhead(28));
+    }
+
+    /// A drive told fewer sectors ends where the driver is: its LBA after the
+    /// sectors the driver has, not after the command.
+    #[test]
+    fn a_drive_given_a_shorter_count_ends_where_the_driver_is() {
+        assert_eq!(failed_read(196_279 + 127, 127).reading(), Reading::ShortCount);
+        assert_eq!(failed_read(196_279 + 40, 40).reading(), Reading::ShortCount);
+    }
+
+    /// A command written while DRQ is still set is ignored with its
+    /// registers: the driver reads the end of the previous command, and the
+    /// drive's LBA ends that one.
+    #[test]
+    fn an_ignored_command_shows_the_end_of_the_previous_one() {
+        let ignored = TransferError {
+            previous: Some(Issued { command: COMMAND_READ_SECTORS, lba: 5_000, sectors: 64 }),
+            ..failed_read(5_064, 37)
+        };
+        assert_eq!(ignored.reading(), Reading::PreviousCommand);
+        // Without a previous command, the same registers say nothing.
+        assert_eq!(TransferError { previous: None, ..ignored }.reading(), Reading::Unexplained);
+    }
+
+    /// DRQ seen once the driver has given up: the status was read too early.
+    #[test]
+    fn data_offered_after_the_status_read_is_seen_in_the_later_states() {
+        let late = TransferError { later: [0x50, 0x50, 0x58, 0x58, 0x58, 0x58, 0x58, 0x58], ..failed_read(196_279, 0) };
+        assert_eq!(late.reading(), Reading::LateData);
+        // Busy then ready with data: the same.
+        let busy = TransferError { later: [0xD0, 0x58, 0x58, 0x58, 0x58, 0x58, 0x58, 0x58], ..late };
+        assert_eq!(busy.reading(), Reading::LateData);
+    }
+
+    /// A timeout and a reported error keep their reading, whatever the
+    /// registers; their line starts as Io's other errors do.
+    #[test]
+    fn a_busy_drive_and_a_drive_error_are_read_as_such() {
+        let busy = TransferError { cause: Cause::Busy(0xD0), ..failed_read(196_279 + 128, 127) };
+        assert_eq!(busy.reading(), Reading::StillBusy);
+        assert!(std::format!("{}", busy).starts_with("timeout (status 0xD0) waiting for sector 127;"));
+        let error = TransferError { cause: Cause::Error(0x51, 0x40), done: 128, ..failed_read(196_300, 0) };
+        assert_eq!(error.reading(), Reading::DriveError);
+        assert!(std::format!("{}", error).starts_with(
+            "device error (status 0x51, error 0x40) waiting for the end; the drive: count 0, LBA 196300 (start +21)"
+        ));
+    }
+
+    /// Registers that fit no explanation: a count left, or an LBA elsewhere.
+    #[test]
+    fn registers_that_match_nothing_are_unexplained() {
+        assert_eq!(TransferError { count: 3, ..failed_read(196_279 + 128, 127) }.reading(), Reading::Unexplained);
+        assert_eq!(failed_read(12, 127).reading(), Reading::Unexplained);
+    }
+
+    #[test]
+    fn an_issued_command_is_kept_whole_in_a_word() {
+        for issued in [
+            Issued { command: COMMAND_READ_SECTORS, lba: 0, sectors: 1 },
+            Issued { command: COMMAND_WRITE_SECTORS, lba: (1 << 28) - 1, sectors: 256 },
+            Issued { command: COMMAND_READ_SECTORS, lba: 196_279, sectors: 128 },
+        ] {
+            assert_eq!(Issued::unpack(issued.pack()), Some(issued));
+        }
+        assert_eq!(Issued::unpack(0), None, "no command yet");
+        // The end wraps at 28 bits, as the drive's LBA does.
+        assert_eq!(Issued { command: COMMAND_READ_SECTORS, lba: (1 << 28) - 2, sectors: 4 }.end(), 2);
     }
 
     #[test]
