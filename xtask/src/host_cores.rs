@@ -46,6 +46,7 @@ impl CoreClass {
 /// The logical processors of `class`, as an affinity mask, from the host's
 /// cores: the efficiency class of each and the mask of its logical
 /// processors.
+#[cfg_attr(all(not(windows), not(test)), expect(dead_code, reason = "only the Windows implementation holds QEMU"))]
 pub fn class_mask(cores: &[(u8, u64)], class: CoreClass) -> Result<u64> {
     let classes = cores.iter().map(|&(efficiency, _)| efficiency);
     let (Some(lowest), Some(highest)) = (classes.clone().min(), classes.max()) else {
@@ -65,6 +66,7 @@ pub fn class_mask(cores: &[(u8, u64)], class: CoreClass) -> Result<u64> {
 }
 
 /// The logical processors of `mask`, as ranges: `0-3`, `0, 2, 4-11`.
+#[cfg_attr(all(not(windows), not(test)), expect(dead_code, reason = "only the Windows implementation holds QEMU"))]
 pub fn ranges(mask: u64) -> String {
     let mut parts = Vec::new();
     let mut bit = 0;
