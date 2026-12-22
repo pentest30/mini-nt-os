@@ -801,6 +801,17 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   à la fréquence du premier pin ouvert (une autre refusée à la création, le mono joué sur les deux canaux) ; la part
   non jouée d'une voix qui s'arrête est retirée exactement ; scénario `sound-mix` (`tests/native/mix1.c` : deux
   processus jouent ensemble, `voice = HZ MS`).
+  Le sixième pas : la capture (`waveIn`). L'entrée du codec (`hda::codec::find_input` : un ADC et son pin) sur le
+  premier flux d'entrée (`hda::controller::Direction`, `hda::device` : sortie et entrée sur un contrôleur commun,
+  l'anneau d'entrée rempli de 0xA5 à chaque départ) ; le filtre duplex (`ks::audio::duplex_filter` : le pin 3 de
+  capture, le pont « Line In », le nœud ADC ; l'interface aussi sous KSCATEGORY_CAPTURE) ; le pin de capture
+  (`hda::capture` : une instance, les lectures IOCTL_KS_READ_STREAM en file dès waveInAddBuffer, remplies par
+  trames entières de ce que le DMA écrit et finies pleines, leurs données écrites à l'adresse `Data` de leur en-tête
+  par `io::request::Completed::writes` ; KSRESET_BEGIN, l'annulation et la fermeture les finissent avec ce qu'elles
+  ont). Le `mmebuddy` épinglé ne sert pas waveInGetPosition ; le mixer n'a pas de sources d'enregistrement (une
+  limite de `mmixer` sur un seul filtre). Scénario `wave-in` (`tests/native/wavein1.c`, `audio = hda-duplex` :
+  l'entrée muette de QEMU captée au rythme du flux, tampons pleins et à zéro, puis waveInReset) ; le contenu d'un son
+  qui ne serait pas du silence n'est vérifié qu'en tests unitaires.
   Le multiprocesseur, avancé du M10 au M8 ([`docs/compat/m8-smp.md`](docs/compat/m8-smp.md), ADR-029 proposée) :
   les AP démarrent. Au bout de la phase 1, `ntoskrnl::smp::start` démarre ceux de la MADT (`hal::acpi::processors`)
   par INIT-SIPI-SIPI, un à la fois, sur un trampoline qui passe du mode réel au mode long d'un coup (`hal::smp`,
@@ -962,6 +973,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   sinon un. La clé `cpus` nomme les modèles de CPU (`default`, `intel`), pas un nombre.
 - `audio = hda` : la carte son HD Audio de QEMU (`intel-hda`, l'ICH6, et le codec `hda-output`), dont QEMU écrit
   le son dans `sound.wav` du répertoire du run (ADR-030, scénario `sound-devices`).
+- `audio = hda-duplex` : la même carte avec le codec `hda-duplex` sur le pilote audio `none`, dont l'entrée donne du
+  silence au rythme du flux (le pilote `wav` n'a pas d'entrée) ; rien n'est écrit, `sound` et `voice` demandent
+  `audio = hda` (scénario `wave-in`).
 - `sound = HZ MS` (avec `audio = hda`) : une fois le run passé, `sound.wav` doit contenir ces tons, une ligne par ton,
   dans l'ordre (fréquence à 2 % près, durée à 10 % près ; `xtask/src/wav.rs`, scénario `wave-out`).
 - `sound-gap = MS` (avec `sound`) : un ton coupé par un silence de MS au plus compte pour un, ses durées ajoutées ;
