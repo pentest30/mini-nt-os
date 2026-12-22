@@ -323,7 +323,9 @@ fn amplitude(pcm: &Pcm, center: usize, span: usize, hertz: f64) -> f64 {
 /// steady tone puts nothing there, a burst of 10 ms under half its
 /// amplitude; a louder tone that stops in the span (a stream reset) spreads
 /// over the frequencies around it, rising towards its own, and its skirt
-/// is higher there, on its side, than at `hertz`: it is not a voice.
+/// is higher there, on its side, than at `hertz`: it is not a voice. The
+/// cost: a voice that plays with a louder one 110 Hz away (inside the main
+/// lobe of the other, there) counts only above about 30 % of it.
 fn holds(pcm: &Pcm, center: usize, span: usize, hertz: f64) -> bool {
     let level = amplitude(pcm, center, span, hertz);
     let spread = 2.0 * f64::from(pcm.rate) / span as f64;
@@ -735,13 +737,17 @@ mod tests {
     #[test]
     fn a_replay_after_a_voice_reset_is_found() {
         // 10 ms of 660 Hz heard again (a piece of the ring played twice), at
-        // the reset or 100 ms after it, makes a second run (its runs alone:
-        // at the reset, the step from 770 to 660 Hz may pass for a sum that
-        // wrapped around).
+        // the reset or 100 ms after it, makes a run of its own where it plays
+        // (its runs alone: at the reset, the step from 770 to 660 Hz may
+        // pass for a sum that wrapped around).
         for cut in (9052..9110).step_by(4) {
             for replay in [(0, 441), (4410, 441)] {
                 let runs = runs(&reset_mix(cut, Some(replay)), 660.0);
-                assert_eq!(runs.len(), 2, "cut {cut}, {replay:?}: {runs:?}");
+                let at_ms = (3528 + 44100 + cut + replay.0) * 10 / 441;
+                assert!(
+                    runs[1..].iter().any(|&(first, _, _)| (first * 10).abs_diff(at_ms) <= 20),
+                    "cut {cut}, {replay:?}: a run at {at_ms} ms expected: {runs:?}"
+                );
             }
         }
     }

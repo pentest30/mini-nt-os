@@ -462,22 +462,24 @@ dont la fin dépend du run ; `xtask::wav::voices`) :
 - aucun saut de plus de la moitié de l'étendue entre deux échantillons voisins : les voix sont des sinus, et une
   somme qui fait le tour au lieu de saturer saute de près de 65 536.
 
+Pourquoi un pic : un run de la CI (le 2026-12-22, Intel, une PR qui ne touchait pas au son) a vu le 660 Hz revenir
+10 ms, de 1 290 à 1 300 ms : la fenêtre de la remise à zéro (la voix s'est remise à zéro à 106 490 octets, 207 ms dans
+son 770 Hz, 1 287 ms dans le fichier). Le détecteur ne demandait alors qu'une amplitude au-dessus de 2 000. Le 770 Hz
+coupé dans la fenêtre s'étale, en montant vers 770 Hz, et passait 2 000 à 660 Hz : un son juste, synthétisé (la somme
+saturée, la voix coupée comme le fait le retrait), en donne autant à 216 coupures sur 1 323, de 200 à 230 ms dans le
+770 Hz. Depuis, une voix doit être un pic (la règle plus haut). Le son de ce run n'était pas gardé ; la place de la
+fenêtre, à la remise à zéro, l'écarte d'un morceau d'anneau rejoué, qui n'aurait pas de raison de tomber là. Une
+reprise de 10 ms du 660 Hz, à la remise à zéro ou 100 ms après, reste une seconde suite (`xtask::wav`, test
+`a_replay_after_a_voice_reset_is_found`). La CI garde maintenant `sound.wav` avec les journaux. Ce que la règle
+coûte : une voix qui joue avec une plus forte à 110 Hz d'elle (dans le lobe principal de l'autre, à 66,7 Hz) ne
+compte qu'au-dessus de 30 % environ de celle-ci ; dans `sound-mix`, 660 et 770 Hz se suivent.
+
 Le 440 Hz doit donc tenir 3 s d'un seul tenant (à 10 % près), malgré la voix qui le rejoint, sature avec lui, se
 remet à zéro et se ferme ; le 660 Hz dure 1 s ; le 770 Hz, de 100 à 800 ms (la remise à zéro vient quand la voix voit
 ses 200 ms jouées, plus tard sous un hôte chargé, mais bien avant ses 2 s). Les fréquences évitent les multiples de
 220 Hz que la saturation de 440 et 660 Hz produit. Une somme qui écrase au lieu d'ajouter coupe le 440 Hz ; un retrait
 faux d'une voix laisse son reste ou abîme l'autre : les tests unitaires de `hda::stream` (une mutation de chaque, en
 local le 2026-12-22 : 9 et 7 tests échouent) le vérifient échantillon par échantillon, le scénario de bout en bout.
-
-Un run de la CI (le 2026-12-22, Intel, une PR qui ne touchait pas au son) a vu le 660 Hz revenir 10 ms, de 1 290 à
-1 300 ms : la fenêtre de la remise à zéro (la voix s'est remise à zéro à 106 490 octets, 207 ms dans son 770 Hz,
-1 287 ms dans le fichier). Le détecteur ne demandait alors qu'une amplitude au-dessus de 2 000. Le 770 Hz coupé dans
-la fenêtre s'étale, en montant vers 770 Hz, et passait 2 000 à 660 Hz : un son juste, synthétisé (la somme saturée,
-la voix coupée comme le fait le retrait), en donne autant à 216 coupures sur 1 323, de 200 à 230 ms dans le 770 Hz.
-Depuis, une voix doit être un pic (la règle plus haut). Le son de ce run n'était pas gardé ; la place de la fenêtre,
-à la remise à zéro, l'écarte d'un morceau d'anneau rejoué, qui n'aurait pas de raison de tomber là. Une reprise de
-10 ms du 660 Hz, à la remise à zéro ou 100 ms après, reste une seconde suite (`xtask::wav`, test
-`a_replay_after_a_voice_reset_is_found`). La CI garde maintenant `sound.wav` avec les journaux.
 
 ## QEMU
 
