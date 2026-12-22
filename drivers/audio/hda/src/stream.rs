@@ -580,9 +580,10 @@ impl<R: Ring> Playback<R> {
     }
 
     /// IOCTL_KS_WRITE_STREAM de la voix `id` : `data` (copié du processus)
-    /// attend son tour ; `request` finit quand il est joué, tout de suite
-    /// avec `STATUS_DEVICE_NOT_READY` pendant une remise à zéro ou si la
-    /// voix est fermée.
+    /// attend son tour ; `request` finit quand il est joué (une écriture
+    /// vide, quand ce qui est devant elle l'est : tout de suite s'il n'y a
+    /// rien), tout de suite avec `STATUS_DEVICE_NOT_READY` pendant une remise
+    /// à zéro ou si la voix est fermée.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
@@ -601,6 +602,10 @@ impl<R: Ring> Playback<R> {
                     voice.accepted += data.len() as u64;
                     voice.writes.push_back(Write { request, data, start });
                     engine.bus.fill(voice, &mut engine.scratch);
+                    // An empty write with nothing left to play ahead of it
+                    // ends now: with the DMA stopped, no pass of the sound
+                    // thread would end it.
+                    voice.account(engine.bus.played, &mut done);
                 }
                 _ => done.finish_status(request, STATUS_DEVICE_NOT_READY, KSSTREAM_HEADER_SIZE as u32),
             }
@@ -981,6 +986,32 @@ mod tests {
         let expected: Vec<u8> = tone(16384, 3).into_iter().chain(tone(16384, 5)).collect();
         assert_eq!(sound(&playback), expected, "the other thread's writes, whole and in order");
         assert_eq!(playback.position(voice), (2 * 16384, 2 * 16384));
+    }
+
+    #[test]
+    fn an_empty_write_ends_once_what_is_ahead_of_it_is_played() {
+        let (playback, voice) = playback();
+        // Stopped, nothing ahead: no pass of the sound thread will come.
+        let empty = send(&playback, voice, Vec::new());
+        assert_eq!(empty.ended(), Some(STATUS_SUCCESS));
+        playback.set_state(voice, KSSTATE_RUN).unwrap();
+        let write = send(&playback, voice, tone(4000, 2));
+        for _ in 0..10 {
+            play(&playback, 2000);
+        }
+        assert_eq!(write.ended(), Some(STATUS_SUCCESS));
+        playback.set_state(voice, KSSTATE_PAUSE).unwrap();
+        let empty = send(&playback, voice, Vec::new());
+        assert_eq!(empty.ended(), Some(STATUS_SUCCESS), "all was played: at once, the DMA stopped");
+        // Behind a write not yet played, it waits its turn.
+        let pending = send(&playback, voice, tone(100, 3));
+        let after = send(&playback, voice, Vec::new());
+        assert_eq!((pending.ended(), after.ended()), (None, None));
+        playback.set_state(voice, KSSTATE_RUN).unwrap();
+        for _ in 0..10 {
+            play(&playback, 2000);
+        }
+        assert_eq!((pending.ended(), after.ended()), (Some(STATUS_SUCCESS), Some(STATUS_SUCCESS)));
     }
 
     #[test]
