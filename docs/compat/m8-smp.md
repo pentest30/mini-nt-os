@@ -402,7 +402,9 @@ win32k n'attend qu'en deux endroits : la file d'un thread (`queue::wait`) et la 
   réponse traite les messages qu'on lui envoie : les envois en cercle passent. Aucune réponse ne doit être fausse,
   et les envoyeurs doivent s'exécuter sur deux processeurs au moins.
 
-La CI fait aussi tourner `callwndproc`, `clipboard`, `notepad-save` et `desktop-click` à quatre processeurs.
+La CI fait aussi tourner `callwndproc`, `ll-hooks`, `dinput`, `clipboard`, `notepad-save` et `desktop-click` à
+quatre processeurs. `ll-hooks` et `dinput` y sont pour le thread d'entrée brute : il tient le verrou quand il envoie une
+entrée au thread d'un crochet de bas niveau, et l'attente de la réponse (`sent`) doit le rendre.
 
 **Les mutations** (CI) :
 - **Avec l'épinglage**, sur `main` : `gui-smp` échoue sur « not parallel », d'une accélération de 0,99 sous Intel.

@@ -128,7 +128,7 @@ jobs:
             userland: true
             native: true
           - name: hooks, clipboard and Win32 apps with four processors, the USER lock (M8, ADR-031)
-            args: --scenario callwndproc --scenario clipboard --scenario notepad-save --scenario desktop-click --smp 4
+            args: --scenario callwndproc --scenario ll-hooks --scenario dinput --scenario clipboard --scenario notepad-save --scenario desktop-click --smp 4
             userland: true
             native: true
           - name: ReactOS userland, NTDLL.DLL installed as the system DLL (M3)
