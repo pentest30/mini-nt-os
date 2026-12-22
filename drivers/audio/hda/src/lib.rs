@@ -8,14 +8,17 @@
 //! noyau l'inscrit comme périphérique et déclare ses interfaces
 //! (`ntoskrnl::sound`), puis le met en route ([`output::HdaOutput`] : ses
 //! anneaux de commandes, la première sortie de son codec, un flux de sortie).
-//! Un pin du flux se crée sous le filtre (KsCreatePin) ; ses écritures vont
-//! au flux ([`stream::Playback`]), et finissent une fois jouées
-//! (`docs/compat/m8-son.md`, le troisième pas).
+//! Un pin du flux se crée sous le filtre (KsCreatePin), [`STREAMS`] fois au
+//! plus à la fois, de n'importe quels processus : chacun est une voix de la
+//! sortie ([`stream::Playback`]), qui mélange leurs données (le rôle de
+//! `kmixer` sous XP ; ADR-030), et ses écritures finissent une fois jouées
+//! (`docs/compat/m8-son.md`, le troisième et le cinquième pas).
 //!
-//! Pas encore : plusieurs pins à la fois (le mélange), le volume du mixer
-//! appliqué aux données, les interruptions du contrôleur. Les formats du
-//! filtre sont ceux qu'un codec HDA prend presque toujours (16 bits, stéréo,
-//! 44,1 et 48 kHz) : le codec les donnera (AC_PAR_PCM).
+//! Pas encore : le volume du mixer appliqué aux données, les interruptions
+//! du contrôleur, plusieurs fréquences à la fois (le rééchantillonnage). Les
+//! formats du filtre sont ceux qu'un codec HDA prend presque toujours
+//! (16 bits, mono ou stéréo, 44,1 et 48 kHz) : le codec les donnera
+//! (AC_PAR_PCM).
 
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -131,6 +134,9 @@ fn ranges() -> Vec<KsDataRangeAudio> {
         .collect()
 }
 
+/// Les pins du flux ouverts à la fois : autant de voix mélangées.
+pub const STREAMS: u32 = 8;
+
 /// Le flux de sortie d'un contrôleur, sur son anneau.
 pub type SoundStream = stream::Playback<Box<dyn stream::Ring>>;
 
@@ -144,7 +150,7 @@ pub struct HdaDriver {
 
 impl HdaDriver {
     pub fn new(controller: Controller, playback: Option<Arc<SoundStream>>) -> Self {
-        Self { controller, filter: Arc::new(ks::audio::render_filter(ranges())), playback }
+        Self { controller, filter: Arc::new(ks::audio::render_filter(ranges(), STREAMS)), playback }
     }
 
     pub fn controller(&self) -> &Controller {
@@ -190,25 +196,27 @@ impl DeviceControl for FilterFile {
         }
     }
 
-    /// KsCreatePin : le pin du flux, au format demandé, une instance à la
-    /// fois.
+    /// KsCreatePin : une instance du pin du flux, au format demandé, et sa
+    /// voix ; une autre fréquence que celle des voix ouvertes est refusée
+    /// (`STATUS_NO_MATCH`), l'instance rendue.
     fn create(&self, name: &[u8]) -> Result<Arc<dyn DeviceControl>, NtStatus> {
         let parameters = create_parameters(name, KSSTRING_PIN).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
         let playback = self.playback.clone().ok_or(STATUS_DEVICE_NOT_READY)?;
         let (pin, format) = self.filter.connect(parameters)?;
-        playback.open(format);
-        Ok(Arc::new(PinFile { filter: self.filter.clone(), pin, playback, closed: AtomicBool::new(false) }))
+        let voice = playback.open(format).inspect_err(|_| self.filter.release(pin))?;
+        Ok(Arc::new(PinFile { filter: self.filter.clone(), pin, playback, voice, closed: AtomicBool::new(false) }))
     }
 }
 
 /// La plus grande écriture d'un flux (`mmebuddy` en fait de 16 Kio).
 const LARGEST_WRITE: usize = 1024 * 1024;
 
-/// Un pin ouvert : le flux du contrôleur.
+/// Un pin ouvert : une voix de la sortie du contrôleur.
 struct PinFile {
     filter: Arc<Filter>,
     pin: usize,
     playback: Arc<SoundStream>,
+    voice: stream::VoiceId,
     closed: AtomicBool,
 }
 
@@ -221,21 +229,21 @@ impl PinFile {
         if property.set == KSPROPSETID_CONNECTION && property.id == KSPROPERTY_CONNECTION_STATE {
             if set {
                 let value = control.output.get(..4).ok_or(STATUS_BUFFER_TOO_SMALL)?;
-                self.playback.set_state(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))?;
+                self.playback.set_state(self.voice, u32::from_le_bytes([value[0], value[1], value[2], value[3]]))?;
                 return done(STATUS_SUCCESS, Vec::new());
             }
             if get {
                 if control.output.len() < 4 {
                     return Err(STATUS_BUFFER_TOO_SMALL);
                 }
-                return done(STATUS_SUCCESS, self.playback.state().to_le_bytes().to_vec());
+                return done(STATUS_SUCCESS, self.playback.state(self.voice).to_le_bytes().to_vec());
             }
         }
         if property.set == KSPROPSETID_AUDIO && property.id == KSPROPERTY_AUDIO_POSITION && get {
             if control.output.len() < KSAUDIO_POSITION_SIZE {
                 return Err(STATUS_BUFFER_TOO_SMALL);
             }
-            let (played, written) = self.playback.position();
+            let (played, written) = self.playback.position(self.voice);
             let mut data = played.to_le_bytes().to_vec();
             data.extend_from_slice(&written.to_le_bytes());
             return done(STATUS_SUCCESS, data);
@@ -265,7 +273,7 @@ impl PinFile {
             }
             at += size;
         }
-        self.playback.write(request.clone(), data);
+        self.playback.write(self.voice, request.clone(), data);
         Ok(Io::Pending)
     }
 
@@ -277,14 +285,14 @@ impl PinFile {
             KSRESET_END => false,
             _ => return Err(STATUS_INVALID_PARAMETER),
         };
-        self.playback.reset(begin);
+        self.playback.reset(self.voice, begin);
         done(STATUS_SUCCESS, Vec::new())
     }
 
-    /// La fermeture : le flux s'arrête, l'instance du pin est rendue.
+    /// La fermeture : la voix s'arrête, l'instance du pin est rendue.
     fn close(&self) {
         if !self.closed.swap(true, Ordering::AcqRel) {
-            self.playback.close();
+            self.playback.close(self.voice);
             self.filter.release(self.pin);
         }
     }
@@ -301,7 +309,7 @@ impl DeviceControl for PinFile {
     }
 
     fn cancel(&self, thread: u32) {
-        self.playback.cancel(thread);
+        self.playback.cancel(self.voice, thread);
     }
 
     fn cleanup(&self) {

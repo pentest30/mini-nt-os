@@ -19,6 +19,10 @@
 //! `mmixer` en tire une sortie (`waveOut`, les formats du pin 0) et un mixer :
 //! la destination « Speakers » avec son volume et sa sourdine, et une source
 //! « Wave » avec son volume.
+//!
+//! Le pin du flux s'ouvre plusieurs fois : chaque `waveOut` ouvert, de
+//! n'importe quel processus, en est une instance, et le pilote mélange leurs
+//! données (le rôle de `kmixer` sous XP ; ADR-030, `docs/compat/m8-son.md`).
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -51,11 +55,12 @@ pub const VOLUME_MINIMUM: i32 = -96 * 65536;
 pub const VOLUME_MAXIMUM: i32 = 0;
 pub const VOLUME_STEP: u32 = 32768;
 
-/// Le filtre de rendu dont le pin du flux prend les formats `ranges`, un
-/// flux à la fois.
-pub fn render_filter(ranges: Vec<KsDataRangeAudio>) -> Filter {
+/// Le filtre de rendu dont le pin du flux prend les formats `ranges`,
+/// `instances` flux à la fois.
+pub fn render_filter(ranges: Vec<KsDataRangeAudio>, instances: u32) -> Filter {
     let pins = vec![
-        Pin::new("Wave Out", KSCATEGORY_AUDIO, KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_SINK).with_ranges(ranges, 1),
+        Pin::new("Wave Out", KSCATEGORY_AUDIO, KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_SINK)
+            .with_ranges(ranges, instances),
         // Seen from the mixer, the bridge is the source the wave data comes
         // from: `mmixer` types a line of an input pin of category
         // KSCATEGORY_AUDIO as the wave output's.

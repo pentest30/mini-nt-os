@@ -172,6 +172,11 @@ pub struct Scenario {
     /// The longest silence, in ms, that may split one of the `sound` tones
     /// (`sound-gap`): an underrun a loaded host causes (`crate::wav::join`).
     pub sound_gap_ms: Option<u32>,
+    /// The voices the guest must play at once, mixed by the kernel
+    /// (`voice = HZ MS` or `voice = HZ MIN-MAX`), found among each other in
+    /// `sound.wav` (`crate::wav::voices`), the first lasting through the
+    /// others.
+    pub voices: Vec<crate::wav::Voice>,
     /// Pixels the screen must show once the markers are found.
     pub screen: Vec<crate::screen::Pixel>,
     /// How long the screen may take to show them once the markers are found
@@ -361,6 +366,7 @@ impl Scenario {
             audio: false,
             sound: Vec::new(),
             sound_gap_ms: None,
+            voices: Vec::new(),
             screen: Vec::new(),
             screen_wait: Duration::ZERO,
             screen_size: None,
@@ -481,6 +487,7 @@ impl Scenario {
                     _ => return Err(format!("{}: unknown audio `{value}`", at())),
                 },
                 "sound" => sc.sound.push(crate::wav::Tone::parse(value).map_err(|e| format!("{}: {e}", at()))?),
+                "voice" => sc.voices.push(crate::wav::Voice::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "sound-gap" => {
                     let gap = value
                         .parse()
@@ -540,8 +547,8 @@ impl Scenario {
                 ));
             }
         }
-        if !sc.sound.is_empty() && !sc.audio {
-            return Err(format!("{name}/{SCENARIO_FILE}: `sound` without `audio = hda`"));
+        if (!sc.sound.is_empty() || !sc.voices.is_empty()) && !sc.audio {
+            return Err(format!("{name}/{SCENARIO_FILE}: `sound` or `voice` without `audio = hda`"));
         }
         if sc.sound_gap_ms.is_some() && sc.sound.is_empty() {
             return Err(format!("{name}/{SCENARIO_FILE}: `sound-gap` without `sound` tones"));
@@ -871,6 +878,16 @@ requires = userland
         assert!(Scenario::parse("x", "expect = a\nkeys = => a").is_err(), "no marker");
         assert!(Scenario::parse("x", "expect = a\nkeys = b => \"dir").is_err(), "an unended text");
         assert!(Scenario::parse("x", "expect = a\nkeys = b => \"é\"").is_err(), "a character without a key");
+    }
+
+    #[test]
+    fn voices_need_the_sound_card() {
+        let voices = "expect = a\nvoice = 440 3000\nvoice = 770 100-800\n";
+        let scenario = Scenario::parse("x", &format!("{voices}audio = hda")).unwrap();
+        assert_eq!(scenario.voices.len(), 2);
+        assert_eq!(scenario.voices[1], crate::wav::Voice { hertz: 770.0, min_ms: 100, max_ms: 800 });
+        assert!(Scenario::parse("x", voices).is_err(), "no `audio`");
+        assert!(Scenario::parse("x", "expect = a\naudio = hda\nvoice = 440").is_err());
     }
 
     #[test]
