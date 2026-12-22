@@ -967,9 +967,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   deux fréquences ne se joignent jamais (scénario `dsound`, dont le flux se vide quand l'hôte arrête le processeur
   virtuel).
 - `voice = HZ MS` ou `voice = HZ MIN-MAX` (avec `audio = hda`) : des tons qui jouent en même temps (des flux que le
-  noyau mélange), chacun retrouvé d'un seul tenant dans `sound.wav` (fréquence à 2 % près, durée à 10 % près ou entre
-  MIN et MAX), les voix suivantes pendant la première, aucune somme qui fait le tour (`xtask::wav::voices`, scénario
-  `sound-mix`).
+  noyau mélange), chacun retrouvé d'un seul tenant dans `sound.wav`, avec les tolérances de `sound` (la durée peut
+  aussi être bornée par MIN et MAX), les voix suivantes pendant la première, aucune somme qui fait le tour
+  (`xtask::wav::voices`, scénario `sound-mix`).
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
   charge le chargeur au-dessus de 4 Gio.
 - `session = PROGRAMME.EXE` : le vrai `winlogon` installe le système (`minoinit`, premier démarrage), ouvre la
