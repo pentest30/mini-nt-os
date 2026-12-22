@@ -795,6 +795,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   lui-même et joue par `waveOut` ; le *wave mapper* `msacm32.drv` est sur le disque) ; scénario `dsound`
   (`tests/native/dsound1.c` : un tampon secondaire en boucle, rempli à chaque notification ; `sound-gap`, car le
   noyau ne tient que 116 ms de son et le processeur virtuel s'arrête jusqu'à 300 ms sous un hôte chargé).
+  Le cinquième pas : le mélange (le rôle de `kmixer`, permis par l'ADR-030) ; le pin du flux a huit instances
+  (`hda::STREAMS`), chacune une voix de `hda::stream::Playback` (sa file, son état, ses positions, sa remise à zéro,
+  ses annulations), sommées en 32 bits par échantillon et tenues aux bornes de 16 bits dans l'anneau, 16 bits stéréo
+  à la fréquence du premier pin ouvert (une autre refusée à la création, le mono joué sur les deux canaux) ; la part
+  non jouée d'une voix qui s'arrête est retirée exactement ; scénario `sound-mix` (`tests/native/mix1.c` : deux
+  processus jouent ensemble, `voice = HZ MS`).
   Le multiprocesseur, avancé du M10 au M8 ([`docs/compat/m8-smp.md`](docs/compat/m8-smp.md), ADR-029 proposée) :
   les AP démarrent. Au bout de la phase 1, `ntoskrnl::smp::start` démarre ceux de la MADT (`hal::acpi::processors`)
   par INIT-SIPI-SIPI, un à la fois, sur un trampoline qui passe du mode réel au mode long d'un coup (`hal::smp`,
@@ -864,6 +870,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `services.exe` de ReactOS laisse NULL pour un pilote (un défaut de ReactOS, documenté, pas contourné). L'appel
   rend la faute RPC 0x3e6 et le jeu ne montre aucune fenêtre ; sans ce défaut, NtLoadDriver, que Mino n'a pas,
   l'arrêterait. Le scénario `ghost-recon` (hors CI) est un plancher à ce blocage.
+  *Ghost Recon* 1.4 de GOG, sans SafeDisc, pour le premier critère (l'installeur du mainteneur, le 2026-12-22) :
+  `cargo xtask fetch-ghost-recon-gog --from FICHIER` (`xtask/src/ghost_recon_gog.rs`) le vérifie ;
+  `requires = ghost-recon-gog` le met dans `C:\GOG` du disque de l'ICD. Le banc `tests/native/grgog.c` l'installe
+  en silence, vérifie que `GhostRecon.exe` n'a pas de section `stxt` et qu'il n'y a pas de service `secdrv`, signale
+  les fichiers de SafeDisc que l'installation laisse, renomme `dbghelp.dll` puis lance le jeu ; scénario
+  `ghost-recon-gog` (hors CI). Son contenu, lu dans son index, ne porte aucun redistribuable de Microsoft.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
@@ -889,6 +901,7 @@ cargo xtask icd-build [--toolchain DIR]              # ICD Mesa pour XP (ADR-027
 cargo xtask fetch-apps [--app ID]                    # installeurs du banc du M7, vérifiés, dans third_party/apps/
 cargo xtask fetch-game                               # jeu de référence du M8 (Mark V, LibreQuake), vérifié, dans third_party/game/
 cargo xtask fetch-ghost-recon --from DIR             # CD de Ghost Recon du mainteneur, vérifié, dans third_party/ghost-recon/
+cargo xtask fetch-ghost-recon-gog --from FICHIER     # installeur GOG 1.4 du mainteneur, vérifié, dans third_party/ghost-recon/gog/
 cargo xtask help
 ```
 
@@ -925,6 +938,10 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   disque système à part, qui porte aussi l'arbre entier de ReactOS et laisse la place d'installer le jeu ; sans eux, le
   scénario est sauté. Ces fichiers restent sur le PC du mainteneur : ni dans le dépôt, ni dans une image publiée, ni
   dans la CI (scénario `ghost-recon`, avec WHPX).
+- `requires = ghost-recon-gog` (avec `requires = icd`) : l'installeur GOG 1.4 de *Ghost Recon* du mainteneur, que
+  `cargo xtask fetch-ghost-recon-gog --from FICHIER` (ou `MINO_GHOST_RECON_GOG`) a vérifié et copié, va dans `C:\GOG`
+  du disque de l'ICD, avec tout l'arbre de ReactOS et la place d'installer le jeu (1 400 Mio) ; sans lui, le scénario
+  est sauté. Comme le CD : sur le PC du mainteneur seulement (scénario `ghost-recon-gog`, avec WHPX).
 - `screen = X Y RRGGBB` : une fois les marqueurs trouvés, le moniteur de QEMU fait une capture de l'écran
   (`screen.ppm` dans le répertoire du run) où le pixel (X, Y) doit avoir cette couleur.
 - `screen-wait = SECONDES` : l'écran peut mettre ce temps à montrer les pixels de `screen` après les marqueurs
@@ -950,6 +967,10 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - `sound-gap = MS` (avec `sound`) : un ton coupé par un silence de MS au plus compte pour un, ses durées ajoutées ;
   deux fréquences ne se joignent jamais (scénario `dsound`, dont le flux se vide quand l'hôte arrête le processeur
   virtuel).
+- `voice = HZ MS` ou `voice = HZ MIN-MAX` (avec `audio = hda`) : des tons qui jouent en même temps (des flux que le
+  noyau mélange), chacun retrouvé d'un seul tenant dans `sound.wav`, avec les tolérances de `sound` (la durée peut
+  aussi être bornée par MIN et MAX), les voix suivantes pendant la première, aucune somme qui fait le tour
+  (`xtask::wav::voices`, scénario `sound-mix`).
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
   charge le chargeur au-dessus de 4 Gio.
 - `session = PROGRAMME.EXE` : le vrai `winlogon` installe le système (`minoinit`, premier démarrage), ouvre la

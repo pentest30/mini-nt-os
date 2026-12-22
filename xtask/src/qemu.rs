@@ -349,9 +349,9 @@ pub fn boot_and_watch(
     let outcome = boot_once(last, opts, scenario, timeout, run_dir, &serial_log, &earlier, End::Markers)?;
     // What the guest played, once QEMU has ended (its file is complete; each
     // boot writes it anew, the last boot's is kept).
-    if outcome.passed && !scenario.sound.is_empty() {
+    if outcome.passed && !(scenario.sound.is_empty() && scenario.voices.is_empty()) {
         let wav = last.sound.as_deref().expect("`sound` needs `audio`, checked with the scenario");
-        match crate::wav::check_file(wav, &scenario.sound, scenario.sound_gap_ms) {
+        match crate::wav::check_file(wav, &scenario.sound, scenario.sound_gap_ms, &scenario.voices) {
             Ok(found) => {
                 for tone in found {
                     println!(

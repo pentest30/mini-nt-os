@@ -152,8 +152,10 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   SetupDiGetClassDevs rend et dont `winmm` fait une sortie et un mixer (scénario `sound-devices`) ; le pilote HDA
   (le contrôleur, le codec, le flux de sortie) et le pin du flux, dont les écritures finissent une fois jouées :
   `waveOut` joue deux tons, retrouvés dans le `sound.wav` de QEMU (scénario `wave-out`) ; DirectSound joue un
-  tampon secondaire en boucle, rempli à chaque notification (scénario `dsound`). Pas encore : le mélange de
-  plusieurs flux, la capture.
+  tampon secondaire en boucle, rempli à chaque notification (scénario `dsound`) ; le mélange : huit pins du flux à
+  la fois, d'un processus ou de plusieurs, sommés par le pilote et tenus aux bornes de 16 bits (deux processus
+  jouent ensemble, leurs trois tons retrouvés dans `sound.wav` : scénario `sound-mix`). Pas encore : la capture, deux
+  fréquences à la fois (le rééchantillonnage).
 - DirectInput (les crochets de bas niveau dont le `dinput` de Wine tire ses données :
   [`compat/m8-directinput.md`](compat/m8-directinput.md)), timers haute résolution (`timeBeginPeriod(1)` réel ; fait : l'horloge interrompt toutes les millisecondes
   dès le démarrage, ADR-028, [`compat/m8-timers.md`](compat/m8-timers.md) ; calibrée sur des lectures du PIT, de
@@ -174,8 +176,9 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   le 2026-12-12 ([le CD](compat/ghost-recon.md#le-cd-du-mainteneur-safedisc-v2-le-2026-12-12), sans contourner
   SafeDisc). L'installation va au bout ; le jeu s'arrête au premier pas de SafeDisc, l'installation du pilote
   `secdrv`, sur un défaut du `services.exe` de ReactOS ([le jeu](compat/ghost-recon.md#le-jeu-jusquau-contrôle-de-safedisc),
-  scénario plancher `ghost-recon`). Ce critère n'est pas atteignable ainsi : il attend toujours la version GOG 1.4,
-  sans DRM.
+  scénario plancher `ghost-recon`). Ce critère n'était pas atteignable ainsi. Le mainteneur a l'installeur GOG 1.4,
+  sans DRM, depuis le 2026-12-22 ([la version GOG](compat/ghost-recon.md#la-version-gog-14-du-mainteneur-le-2026-12-22),
+  scénario `ghost-recon-gog`) : son `GhostRecon.exe` n'a pas SafeDisc ; l'installation et le jeu restent à essayer.
 - [ ] Un jeu libre de référence, en Direct3D 9 ou 8 ([Quake : LibreQuake sous Mark V en Direct3D 8](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10),
   choisi le 2026-12-10), affiche au moins 20 images par seconde en 800×600 sous QEMU avec un accélérateur
   (WHPX sous Windows, KVM sous Linux, ce dernier pas encore mesuré : sous TCG, le critère est hors de portée ;

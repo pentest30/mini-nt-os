@@ -18,6 +18,19 @@
 //! host while QEMU's card reads on) gets silence inserted in a tone, but loses
 //! none of it (`docs/compat/m8-son.md`, "DirectSound").
 //!
+//! With `voice = HZ MS` (or `voice = HZ MIN-MAX`), tones that play at the
+//! same time, from several streams the kernel mixes, are found one by one
+//! ([`voices`]): a window holds a voice when the amplitude of its frequency,
+//! over [`SPAN_MS`] around the window (a DFT at that frequency, Hann
+//! window), is above [`PRESENT_AMPLITUDE`]. Its windows close together make
+//! its run, which must be one; its frequency is the peak of that amplitude
+//! within 5 % of the expected one, over [`MEASURE_MS`] in the middle of the
+//! run. The voices after the first must play during the first: it is the
+//! one the others are mixed with. The voices are sines, whose consecutive
+//! samples never differ by more than half the 16-bit range: a jump larger
+//! than that is a sum that wrapped around instead of being held at its bound
+//! (`docs/compat/m8-son.md`, "Le mélange").
+//!
 //! QEMU writes the sizes of the RIFF header when it closes the file; a QEMU
 //! that was killed leaves them at 0, so the data runs to the end of the file.
 
@@ -35,6 +48,16 @@ const FREQUENCY_TOLERANCE: f64 = 0.02;
 /// How far a tone's duration may be from the expected one: 10 %, and at
 /// least two windows.
 const DURATION_TOLERANCE: f64 = 0.10;
+/// The span of a voice's amplitude around each window: 30 ms, whose Hann
+/// window keeps two voices 220 Hz apart from each other.
+const SPAN_MS: u32 = 30;
+/// A window holds a voice above this amplitude (of 32767): about −24 dBFS.
+const PRESENT_AMPLITUDE: f64 = 2000.0;
+/// The span over which a voice's frequency is measured, in the middle of
+/// its run.
+const MEASURE_MS: u32 = 200;
+/// Two consecutive samples of sines differ by less than this.
+const LARGEST_STEP: i32 = 32768;
 
 /// A tone a scenario expects (`sound = HZ MS`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,6 +79,40 @@ impl Tone {
             return Err(format!("`{value}`: a frequency and a duration above 0"));
         }
         Ok(Self { hertz, milliseconds })
+    }
+}
+
+/// A voice a scenario expects among tones that play at once: `voice = HZ MS`
+/// (within the tolerance of a tone), or `voice = HZ MIN-MAX` for a voice
+/// whose end depends on the run (a stream reset as it plays).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Voice {
+    pub hertz: f64,
+    pub min_ms: u32,
+    pub max_ms: u32,
+}
+
+impl Voice {
+    /// `HZ MS` or `HZ MIN-MAX`.
+    pub fn parse(value: &str) -> Result<Self, String> {
+        let mut words = value.split_whitespace();
+        let (Some(hertz), Some(duration), None) = (words.next(), words.next(), words.next()) else {
+            return Err(format!("`{value}`: expected `HZ MS` or `HZ MIN-MAX`"));
+        };
+        let hertz: f64 = hertz.parse().map_err(|_| format!("`{hertz}`: not a frequency"))?;
+        let number = |word: &str| word.parse::<u32>().map_err(|_| format!("`{word}`: not a duration"));
+        let (min_ms, max_ms) = match duration.split_once('-') {
+            Some((min, max)) => (number(min)?, number(max)?),
+            None => {
+                let milliseconds = number(duration)?;
+                let slack = (f64::from(milliseconds) * DURATION_TOLERANCE).max(f64::from(2 * WINDOW_MS)) as u32;
+                (milliseconds.saturating_sub(slack), milliseconds + slack)
+            }
+        };
+        if hertz <= 0.0 || max_ms == 0 || min_ms > max_ms {
+            return Err(format!("`{value}`: a frequency above 0 and durations in order"));
+        }
+        Ok(Self { hertz, min_ms, max_ms })
     }
 }
 
@@ -229,6 +286,144 @@ pub fn check(found: &[Found], expected: &[Tone]) -> Result<(), String> {
     Ok(())
 }
 
+/// The amplitude of the frequency `hertz` in the first channel of `pcm`,
+/// over `span` frames around the frame `center` (a DFT at that frequency,
+/// Hann window).
+fn amplitude(pcm: &Pcm, center: usize, span: usize, hertz: f64) -> f64 {
+    let channels = usize::from(pcm.channels);
+    let frames = pcm.samples.len() / channels;
+    let first = center.saturating_sub(span / 2).min(frames);
+    let count = span.min(frames - first);
+    if count < 2 {
+        return 0.0;
+    }
+    let step = 2.0 * std::f64::consts::PI * hertz / f64::from(pcm.rate);
+    let (turn_cos, turn_sin) = (step.cos(), step.sin());
+    // The phasor turns by `step` each frame, without a sine per sample.
+    let (mut cos, mut sin) = (1.0f64, 0.0f64);
+    let (mut real, mut imaginary, mut gain) = (0.0, 0.0, 0.0);
+    for k in 0..count {
+        let hann = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * k as f64 / (count - 1) as f64).cos();
+        let sample = f64::from(pcm.samples[(first + k) * channels]) * hann;
+        real += sample * cos;
+        imaginary -= sample * sin;
+        gain += hann;
+        (cos, sin) = (cos * turn_cos - sin * turn_sin, sin * turn_cos + cos * turn_sin);
+    }
+    2.0 * (real * real + imaginary * imaginary).sqrt() / gain
+}
+
+/// The runs of the frequency `hertz` in `pcm`: its windows, those that a
+/// silence of at most [`GAP_WINDOWS`] separates in one run, as (first
+/// window, window after the last, windows that hold it).
+fn runs(pcm: &Pcm, hertz: f64) -> Vec<(usize, usize, usize)> {
+    let frames_per_window = (pcm.rate * WINDOW_MS / 1000) as usize;
+    let span = (pcm.rate * SPAN_MS / 1000) as usize;
+    let channels = usize::from(pcm.channels);
+    let windows = pcm.samples.len() / channels / frames_per_window.max(1);
+    let mut runs: Vec<(usize, usize, usize)> = Vec::new();
+    for w in 0..windows {
+        let first = w * frames_per_window;
+        let samples = &pcm.samples[first * channels..(first + frames_per_window) * channels];
+        let energy: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+        // A silent window holds no voice: most of the file, not measured.
+        if (energy / samples.len() as f64).sqrt() <= LOUD_RMS
+            || amplitude(pcm, first + frames_per_window / 2, span, hertz) <= PRESENT_AMPLITUDE
+        {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(run) if w - run.1 <= GAP_WINDOWS => {
+                run.1 = w + 1;
+                run.2 += 1;
+            }
+            _ => runs.push((w, w + 1, 1)),
+        }
+    }
+    runs
+}
+
+/// The frequency within 5 % of `hertz` whose amplitude peaks over
+/// [`MEASURE_MS`] in the middle of the windows `first..end`.
+fn peak_frequency(pcm: &Pcm, first: usize, end: usize, hertz: f64) -> f64 {
+    let frames_per_window = (pcm.rate * WINDOW_MS / 1000) as usize;
+    let length = (end - first) * frames_per_window;
+    let span = length.min((pcm.rate * MEASURE_MS / 1000) as usize);
+    let center = first * frames_per_window + length / 2;
+    (-20..=20)
+        .map(|step| hertz * (1.0 + f64::from(step) * 0.0025))
+        .max_by(|a, b| amplitude(pcm, center, span, *a).total_cmp(&amplitude(pcm, center, span, *b)))
+        .expect("candidates")
+}
+
+/// The `expected` voices in `pcm`, each as one run of its frequency, within
+/// the tolerances, the voices after the first during the first, and no sum
+/// wrapped around; `Err` says what differs.
+pub fn voices(pcm: &Pcm, expected: &[Voice]) -> Result<Vec<Found>, String> {
+    let channels = usize::from(pcm.channels);
+    for channel in 0..channels {
+        let mut previous = None;
+        for (frame, sample) in pcm.samples.iter().skip(channel).step_by(channels).enumerate() {
+            if let Some(previous) = previous {
+                let step = (i32::from(*sample) - i32::from(previous)).abs();
+                if step > LARGEST_STEP {
+                    return Err(format!(
+                        "sound.wav: a jump of {step} at {} ms (channel {channel}): a sum wrapped around",
+                        u64::try_from(frame).unwrap_or(u64::MAX) * 1000 / u64::from(pcm.rate)
+                    ));
+                }
+            }
+            previous = Some(*sample);
+        }
+    }
+    let mut found = Vec::new();
+    let mut bed = None;
+    for want in expected {
+        let runs = runs(pcm, want.hertz);
+        let [(first, end, held)] = runs[..] else {
+            let described: Vec<String> = runs
+                .iter()
+                .map(|&(first, end, _)| format!("{}–{} ms", first as u32 * WINDOW_MS, end as u32 * WINDOW_MS))
+                .collect();
+            return Err(format!(
+                "sound.wav: voice {} Hz: one run expected, {} found{}{}",
+                want.hertz,
+                runs.len(),
+                if runs.is_empty() { "" } else { ": " },
+                described.join(", ")
+            ));
+        };
+        let voice = Found {
+            start_ms: first as u32 * WINDOW_MS,
+            milliseconds: held as u32 * WINDOW_MS,
+            hertz: peak_frequency(pcm, first, end, want.hertz),
+        };
+        let describe = format!("{:.1} Hz for {} ms at {} ms", voice.hertz, voice.milliseconds, voice.start_ms);
+        if (voice.hertz - want.hertz).abs() > want.hertz * FREQUENCY_TOLERANCE
+            || !(want.min_ms..=want.max_ms).contains(&voice.milliseconds)
+        {
+            return Err(format!(
+                "sound.wav: voice {} Hz for {}–{} ms expected, found {describe}",
+                want.hertz, want.min_ms, want.max_ms
+            ));
+        }
+        match bed {
+            None => bed = Some((first, end)),
+            Some((bed_first, bed_end)) if first < bed_first || end > bed_end => {
+                return Err(format!(
+                    "sound.wav: voice {} Hz ({describe}) does not play during the first voice ({}–{} ms)",
+                    want.hertz,
+                    bed_first as u32 * WINDOW_MS,
+                    bed_end as u32 * WINDOW_MS
+                ));
+            }
+            Some(_) => {}
+        }
+        found.push(voice);
+    }
+    Ok(found)
+}
+
 /// Joins the consecutive tones of one frequency (within
 /// [`FREQUENCY_TOLERANCE`]) that only a silence of at most `gap_ms`
 /// separates: one tone, from the first one's start, its durations added, its
@@ -255,17 +450,23 @@ pub fn join(found: &[Found], gap_ms: u32) -> Vec<Found> {
     joined
 }
 
-/// Checks the tones of the WAV file `path` against `expected`; with
-/// `gap_ms`, after joining the tones that a silence of at most `gap_ms`
-/// splits ([`join`]).
-pub fn check_file(path: &Path, expected: &[Tone], gap_ms: Option<u32>) -> Result<Vec<Found>, String> {
+/// Checks the tones of the WAV file `path` against `expected`, with
+/// `gap_ms` after joining the tones that a silence of at most `gap_ms`
+/// splits ([`join`]), and its `voices` ([`voices`]); returns what it found.
+pub fn check_file(path: &Path, expected: &[Tone], gap_ms: Option<u32>, voices: &[Voice]) -> Result<Vec<Found>, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let pcm = parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    let found = match gap_ms {
-        Some(gap_ms) => join(&tones(&pcm), gap_ms),
-        None => tones(&pcm),
-    };
-    check(&found, expected)?;
+    let mut found = Vec::new();
+    if !expected.is_empty() {
+        found = match gap_ms {
+            Some(gap_ms) => join(&tones(&pcm), gap_ms),
+            None => tones(&pcm),
+        };
+        check(&found, expected)?;
+    }
+    if !voices.is_empty() {
+        found.extend(self::voices(&pcm, voices)?);
+    }
     Ok(found)
 }
 
@@ -394,6 +595,92 @@ mod tests {
         assert!(Tone::parse("440").is_err());
         assert!(Tone::parse("0 1000").is_err());
         assert!(Tone::parse("440 1000 2").is_err());
+    }
+
+    /// A WAV file of stereo 16-bit PCM at 44.1 kHz, `total_ms` long, where
+    /// voices play at once: each is (frequency, start ms, ms, amplitude); the
+    /// sum is held at the 16-bit bounds, or wraps around with `wrap`.
+    fn mixed(total_ms: u32, voices: &[(f64, u32, u32, f64)], wrap: bool) -> Pcm {
+        let rate = 44100;
+        let frames = (rate * total_ms / 1000) as usize;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            let mut sum = 0i32;
+            for &(hertz, start, ms, amplitude) in voices {
+                let first = (rate * start / 1000) as usize;
+                if (first..first + (rate * ms / 1000) as usize).contains(&frame) {
+                    let phase = 2.0 * std::f64::consts::PI * hertz * (frame - first) as f64 / f64::from(rate);
+                    sum += (phase.sin() * amplitude) as i32;
+                }
+            }
+            let value = if wrap { sum as i16 } else { sum.clamp(-32768, 32767) as i16 };
+            samples.extend_from_slice(&[value, value]);
+        }
+        Pcm { rate, channels: 2, samples }
+    }
+
+    /// The mixing scenario's voices: 440 Hz for 3 s; 660 Hz for 1 s and
+    /// 770 Hz for 250 ms (a stream reset) during it, loud enough to clip.
+    const MIX: [(f64, u32, u32, f64); 3] =
+        [(440.0, 200, 3000, 16000.0), (660.0, 500, 1000, 20000.0), (770.0, 1500, 250, 20000.0)];
+
+    fn mix_voices() -> [Voice; 3] {
+        [Voice::parse("440 3000").unwrap(), Voice::parse("660 1000").unwrap(), Voice::parse("770 100-800").unwrap()]
+    }
+
+    #[test]
+    fn voices_that_play_at_once_are_found_each() {
+        let pcm = mixed(4000, &MIX, false);
+        assert!(pcm.samples.contains(&32767), "the sum clips");
+        let found = voices(&pcm, &mix_voices()).unwrap();
+        for (voice, (hertz, start, ms, _)) in found.iter().zip(MIX) {
+            assert!((voice.hertz - hertz).abs() < hertz * 0.005, "{found:?}");
+            assert!((voice.milliseconds as i32 - ms as i32).abs() <= 40, "{found:?}");
+            assert!((voice.start_ms as i32 - start as i32).abs() <= 20, "{found:?}");
+        }
+        // The tones of `sound` do not tell them apart.
+        assert!(check(&tones(&pcm), &[Tone { hertz: 440.0, milliseconds: 3000 }]).is_err());
+    }
+
+    #[test]
+    fn a_voice_broken_or_overwritten_fails() {
+        // The bed stops for 100 ms while the second voice joins it.
+        let broken = [(440.0, 200, 400, 16000.0), (440.0, 700, 2500, 16000.0), MIX[1], MIX[2]];
+        let error = voices(&mixed(4000, &broken, false), &mix_voices()).unwrap_err();
+        assert!(error.contains("440 Hz: one run expected, 2 found"), "{error}");
+        // A stream that overwrites the other instead of adding to it.
+        let overwritten = [(440.0, 200, 300, 16000.0), MIX[1], (440.0, 1500, 1700, 16000.0)];
+        assert!(voices(&mixed(4000, &overwritten, false), &mix_voices()[..2]).is_err());
+    }
+
+    #[test]
+    fn a_sum_that_wraps_around_fails() {
+        let error = voices(&mixed(4000, &MIX, true), &mix_voices()).unwrap_err();
+        assert!(error.contains("wrapped around"), "{error}");
+    }
+
+    #[test]
+    fn a_voice_out_of_the_first_off_pitch_or_long_fails() {
+        let after = [MIX[0], (660.0, 3000, 1000, 20000.0)];
+        let error = voices(&mixed(4500, &after, false), &mix_voices()[..2]).unwrap_err();
+        assert!(error.contains("does not play during the first voice"), "{error}");
+        let off = [MIX[0], (676.5, 500, 1000, 20000.0)]; // 2.5 % high
+        assert!(voices(&mixed(4000, &off, false), &mix_voices()[..2]).is_err());
+        let long = [MIX[0], MIX[1], (770.0, 1500, 1200, 20000.0)]; // a reset that cut nothing
+        let error = voices(&mixed(4000, &long, false), &mix_voices()).unwrap_err();
+        assert!(error.contains("770 Hz for 100–800 ms expected"), "{error}");
+        assert!(voices(&mixed(4000, &MIX[..2], false), &mix_voices()).is_err(), "a voice missing");
+    }
+
+    #[test]
+    fn a_voice_parses_from_its_value() {
+        assert_eq!(Voice::parse("440 3000"), Ok(Voice { hertz: 440.0, min_ms: 2700, max_ms: 3300 }));
+        assert_eq!(Voice::parse("770 100-800"), Ok(Voice { hertz: 770.0, min_ms: 100, max_ms: 800 }));
+        assert_eq!(Voice::parse("440 100"), Ok(Voice { hertz: 440.0, min_ms: 80, max_ms: 120 }));
+        assert!(Voice::parse("440").is_err());
+        assert!(Voice::parse("440 800-100").is_err());
+        assert!(Voice::parse("0 100").is_err());
+        assert!(Voice::parse("440 a-b").is_err());
     }
 
     #[test]

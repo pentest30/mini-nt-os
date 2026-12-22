@@ -196,6 +196,11 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: two processes play at once, both heard in sound.wav (M8, sound mixing)
+            args: --scenario sound-mix
+            userland: true
+            native: true
+            fsck: true
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain (rust-toolchain.toml)
