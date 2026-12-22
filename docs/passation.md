@@ -11,8 +11,9 @@
     le chemin du succès que l'inscription de la commande précédente ; aucune relance.
   - **Vérifié.** Les tests hôte de `hal::ata` (13) et d'Io ; deux mutations de la lecture les font échouer ; le noyau
     se construit sans avertissement. Deux runs d'une boucle de lecture sous WHPX (192 Mio) n'ont rien reproduit.
-  - **Ce qui reste.** La cause, au prochain échec : un rejeu de `rep insw` est écarté pour ce run (la sortie de QEMU
-    n'a pas l'erreur qu'il laisserait) ; une commande ignorée derrière un DRQ laissé levé, ou un compte plus court,
+  - **Ce qui reste.** La cause, au prochain échec : le rejeu de `rep insw` que le code de QEMU permet, après l'échec
+    de l'écriture des registres, est écarté pour ce run (la sortie de QEMU n'a pas l'erreur qu'il laisserait) ; un
+    disque en avance pour une autre cause, une commande ignorée derrière un DRQ laissé levé, ou un compte plus court,
     restent ouverts. Des données fausses sans erreur sont possibles d'après QEMU, pas vues. La lecture par DMA est
     une question au mainteneur.
 

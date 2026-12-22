@@ -437,11 +437,16 @@ sessions) a échoué sur une lecture du disque système, une page de l'ICD faute
 Le moteur meurt ensuite d'un c0000006, et le banc dit `BLOCKED`. C'est la seule erreur du disque de ce démarrage
 (Io journalise les 16 premières). Le pilote ne disait ni le secteur où il en était, ni ce que le disque en disait.
 
-**Ce que dit QEMU.** Le binaire de l'hôte se dit QEMU 11.1.0 (`v11.1.0-12130-ge470268ff4`). Les sources sont lues
-au commit `e470268ff4`, la fusion de l'étiquette `v11.1.0`.
-- `hw/ide/core.c`, `ide_sector_read` : l'état 0x50 (`READY_STAT | SEEK_STAT`, `hw/ide/ide-internal.h`) avec le
-  registre d'erreur à 0 n'est posé, sans DRQ, que quand il ne reste aucun secteur (`ide_transfer_stop`).
-- Une remise à zéro laisse le registre d'erreur à 1, une erreur de lecture de l'hôte l'état 0x41.
+**Ce que dit QEMU.** Le binaire de l'hôte se dit QEMU 11.1.0 (`v11.1.0-12130-ge470268ff4`, la forme de
+`git describe`). Les sources sont lues à ce commit, « Merge tag 'v11.1.0' » de Stefan Weil, qui construit QEMU pour
+Windows : la fusion de l'étiquette `v11.1.0` (`84f0721`), que GitHub sert sous
+<https://github.com/qemu/qemu/commit/e470268ff4>.
+- `hw/ide/core.c`, `ide_sector_read` : chaque secteur commence par l'état 0x50 (`READY_STAT | SEEK_STAT`,
+  `hw/ide/ide-internal.h`) et le registre d'erreur à 0. Quand il ne reste aucun secteur, `ide_transfer_stop` efface
+  DRQ et l'état reste 0x50 ; sinon BSY puis DRQ suivent.
+- Les autres états d'une commande en route ne sont pas 0x50 avec 0 : une erreur de lecture de l'hôte donne 0x41 et
+  l'erreur 0x04 (`ide_abort_command`) ; SRST laisse l'erreur à 1 (`cmd_exec_dev_diagnostic`). Seule une remise à zéro
+  de la machine (`ide_reset`) laisse aussi 0x50 et 0.
 - Le disque avait donc fini la commande alors que le pilote attendait encore un secteur, le 128e ou un autre.
 - `ide_sector_read_cb` avance le LBA et décompte les secteurs avant d'offrir chaque secteur : une commande finie
   laisse le compte à 0 et le LBA après son dernier secteur.
@@ -452,8 +457,9 @@ au commit `e470268ff4`, la fusion de l'étiquette `v11.1.0`.
   `target/i386/emulate/x86_emu.c` : `string_rep`, `exec_ins_single`).
   - Si l'écriture des registres échoue ensuite (`whpx_set_registers`), QEMU écrit « WHPX: Failed to set virtual
     processor context » et continue : l'invité rejoue toute la chaîne, dont le disque a déjà donné les mots.
-  - **Écarté pour ce run.** Son `qemu.log` a été écrasé par le run suivant du même scénario, mais `xtask` avait
-    mis la sortie de QEMU dans le rapport de l'échec : les deux avertissements habituels, rien d'autre.
+  - **Ce rejeu est écarté pour ce run.** Son `qemu.log` a été écrasé par le run suivant du même scénario, mais
+    `xtask` avait mis la sortie de QEMU dans le rapport de l'échec : les deux avertissements habituels, rien d'autre.
+  - C'est le seul rejeu que montre le code lu. Un disque en avance du pilote pour une autre cause reste ouvert.
   - La sortie d'erreur de QEMU n'est pas mise en tampon : les deux avertissements du démarrage, écrits de la même
     façon (`util/error-report.c`, sans `fflush`), sont dans le fichier, alors que QEMU est arrêté par
     TerminateProcess, qui ne vide rien.
