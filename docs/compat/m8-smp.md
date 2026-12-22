@@ -162,6 +162,42 @@ SetThreadAffinityMask pour lire son APIC ID.
   après un Sleep) ; SetProcessAffinityMask(4) mène sur le troisième les threads du processus, un nouveau compris ;
   les masques hors des processeurs refusés (ERROR_INVALID_PARAMETER) ; SetThreadIdealProcessor.
 
+### Un thread qui cède le processeur gardait son relèvement (2026-12-22, corrigé)
+
+**Le symptôme.** Après la PR 273, `smp-count` a expiré deux fois en CI (300 s, Intel dans un run, AMD dans
+l'autre), sur la partie des changements d'affinité simultanés : la sonde de `smss` avait terminé le programme
+au bout de ses 10 s. Les deux runs s'étaient arrêtés au même pas d'un tour, à 8 tours d'écart, et les threads
+tournaient sur Sleep(0) (5,5 et 8,6 millions de NtDelayExecution).
+
+**Ce n'est pas la PR 273.** Deux branches jetables ont chronométré chaque tour, 12 runs chacune : l'une sur `main`
+avec la PR 273, l'autre sur le dernier commit sans elle (`6b54f903`). Un tour dure 0 à 2 ms, mais certains durent
+4,3 à 5,0 s. C'est arrivé dans 5 runs sur 12 sans la PR 273 (3 avec deux tels tours) et dans 2 sur 12 avec elle (deux
+tours chacun). Deux tels tours font passer au programme ses 10 s. Ces 4 à 5 s sont exactement le délai du relèvement
+contre la famine : un thread prêt depuis 4 s, vu par le balance set manager, qui passe chaque seconde.
+
+**Le mécanisme.** Pendant un tour, le processus est sur deux processeurs. Les trois threads qui changent l'affinité
+attendent le tour suivant en tournant sur Sleep(0), et le thread principal attend la fin des trois en tournant de
+même. Un de ces threads réveillé avec un relèvement (priorité 9 pour une base de 8) a un quantum neuf. Quand
+`Scheduler::yield_to_equal` le faisait céder à un pair de même priorité, il repartait avec un quantum neuf et sa
+priorité de 9. Trois pairs à 9 sur deux processeurs se cédaient sans cesse le processeur, sans finir un seul
+quantum : le relèvement ne décroissait jamais. Le thread principal, prêt à 8, attendait le relèvement contre la
+famine. Le relevé de l'ordonnanceur pris au moment où la sonde termine le programme le montre : deux threads qui
+changent l'affinité prêts à 9/8 sur le masque `0xc`, le thread principal à 15/8, juste relevé contre la famine.
+
+**La correction.** Le thread qui cède finit son quantum (`end_quantum`) : il reçoit un quantum neuf, et sa
+priorité perd un niveau, ou revient à sa base après un relèvement contre la famine. C'est ce que fait
+NtYieldExecution de ReactOS (`Thread->Priority = KiComputeNewPriority(Thread, 1)`). Sleep(0) ne cède toujours qu'à
+un thread de même priorité. NtYieldExecution de ReactOS cède à tout thread prêt (`KiSelectReadyThread(1, Prcb)`),
+mais c'est un autre choix (M5, étape 3), que cette correction ne change pas.
+
+**La vérification.**
+- **Trois tests hôte de `ke::sched`, qui échouent sans la correction :**
+  - deux pairs relevés sur un processeur ;
+  - trois pairs relevés sur deux processeurs, avec un thread de leur base, qui ne passait pas en 400 ticks (4 s) ;
+  - un thread relevé contre la famine qui cède.
+- **`smp-count`** chronomètre chaque tour. Un tour de 2 s ou plus est un FAIL qui le nomme, au lieu d'un délai de
+  300 s. La ligne OK donne le tour le plus long.
+
 ## Étape 7 : les mesures à quatre processeurs
 
 Mesurées les 2026-12-17 et 18 avec WHPX, sur `main` 68c0078d (la PR 265, toute la pile du SMP), sur secteur.
