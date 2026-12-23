@@ -40,7 +40,7 @@
 - **Les suites de pages d'une réservation cherchées, plus parcourues** (`claude/mm-vad-runs-lookup`, M8, `mm::vad`).
   - **Avant.** Chaque faute de page, chaque commit et chaque décommit parcourait les suites de la réservation depuis
     la première. En mission dans *Ghost Recon* (VirtualBox, 3 612 relevés en 195 s), ce parcours prenait environ
-    18 % du processeur, pour 7 à 19 images par seconde.
+    17 % du processeur, pour 7 à 19 images par seconde.
   - **Ce qui change.** Les suites sont dans un `BTreeMap` clé sur leur début.
   - **Vérifié.** Les 190 tests de `mm` ; à part, sur l'hôte, un décommit, un commit et une recherche parmi 4 000 suites
     passent de 67 à 2,3 µs.
