@@ -1,6 +1,6 @@
 # Notes de passation
 
-- **Un son sans trou** (`claude/hda-steady-stream`, au-dessus de `claude/hda-sample-rates` ; M8, `hda`, Io, Ke, Ps).
+- **Un son sans trou** (`claude/hda-steady-stream`, M8, `hda`, Io, Ke, Ps).
   - **Avant.** Le son de *Ghost Recon* était haché sous VirtualBox : 107 silences en 19 s.
   - **Ce qui change.** Une voix continue tant qu'il reste 1 Kio devant la lecture ; 32 descripteurs de 4 Kio ; la
     position lue en mémoire (*DMA position buffer*) ; `Requester::deliver`, `Request::finish` et
@@ -13,8 +13,8 @@
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-jeu-gog-installé-au-menu-puis-en-mission-le-2026-12-23)).
   - **Fait.** Le 2026-12-23, sous VirtualBox : installé (1 772 s), menu principal, une mission jouée par le
     mainteneur, avec le son. SafeDisc n'intervient pas.
-  - **Ce qui reste avant de cocher le critère.** Fusionner les PR 289, 290, 300 et 301 ; ne plus demander 1 000
-    interruptions d'horloge par seconde quand rien ne l'exige (ADR-028) ; rejouer avec le noyau de `main`.
+  - **Ce qui reste avant de cocher le critère.** Ne plus demander 1 000 interruptions d'horloge par
+    seconde quand rien ne l'exige (ADR-028), puis rejouer avec le noyau de `main`.
   - **Ensuite.** Le banc `grgog.c` : l'installation visible, le mode silencieux étant refusé par l'installeur.
 - **Le son dans tous les formats** (`claude/hda-sample-rates`, M8, pilote `hda`).
   - **Avant.** Le pin de rendu ne prenait que 44,1 et 48 kHz en 16 bits. *Ghost Recon* demande 22 050 Hz : le
