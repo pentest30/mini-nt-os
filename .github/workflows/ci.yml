@@ -68,7 +68,7 @@ jobs:
             mutation: none
             userland: true
             native: true
-          - name: the fallback, no transfer starts: must pass by PIO
+          - name: the fallback, no transfer starts, must pass by PIO
             args: --scenario persistence
             mutation: never-starts
             fsck: true
