@@ -11,8 +11,8 @@ pub const TIMERR_NOCANDO: u32 = 97;
 /// timeBeginPeriod — request minimum timer resolution in milliseconds.
 /// Must return TIMERR_NOERROR and actually achieve ~1 ms resolution.
 #[no_mangle]
-pub extern "C" fn timeBeginPeriod(u_period: u32) -> u32 {
-    hal::timer::set_resolution(u_period * 10_000);
+pub extern "C" fn timeBeginPeriod(_u_period: u32) -> u32 {
+    // The timers' resolution is 1 ms from the start (ADR-028).
     TIMERR_NOERROR
 }
 

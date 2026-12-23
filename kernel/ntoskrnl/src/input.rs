@@ -117,7 +117,7 @@ fn raw_input_thread(_context: *mut c_void) {
         // SAFETY: an event initialised by `start`, never freed; this kernel
         // thread waits at PASSIVE_LEVEL.
         let header = unsafe { ptr::addr_of_mut!((*event).header) };
-        let timeout = timer_timeout(win32k::timer::next_due(), hal::timer::interrupt_time());
+        let timeout = timer_timeout(win32k::timer::next_due(), hal::timer::precise_time());
         // SAFETY: as above.
         let _ = unsafe { ke_wait_for_single_object::<KePlatform>(header, ProcessorMode::Kernel, false, timeout) };
         {

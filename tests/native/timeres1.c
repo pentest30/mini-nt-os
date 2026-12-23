@@ -49,13 +49,14 @@ typedef union {
 
 #define TAG "[timer-res] "
 #define ROUNDS 200
-/* The mean of Sleep(1) and of a wait of 1 ms: one or two periods of a clock
- * at 1 ms, ten with a clock at 10 ms. */
+/* The mean of Sleep(1) and of a wait of 1 ms: a little more than 1 ms with a
+ * clock armed for each timer due (ADR-028), one or two with a clock that
+ * interrupts every millisecond, ten with a clock at 10 ms. */
 #define MEAN_LIMIT_US 3000
 /* Callbacks of a timer of 1 ms in one second, and the gaps between two
  * callbacks longer than LONG_GAP_US, half the period of a clock at 10 ms
- * (with a clock at 1 ms, winmm's thread often wakes at the second or third
- * interrupt: gaps of 2 to 4 ms). */
+ * (on a busy host, winmm's thread often wakes one or two milliseconds late:
+ * gaps of 2 to 4 ms). */
 #define MIN_CALLBACKS 500
 #define LONG_GAP_US 5000
 #define MAX_LONG_GAPS 25

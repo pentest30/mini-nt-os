@@ -58,8 +58,8 @@ pub struct Kpcr {
     /// Ce processeur traite une faute de page (`idt`) : une autre, pendant
     /// celle-ci, est une faute emboîtée.
     pub(crate) in_page_fault: AtomicBool,
-    /// Le temps d'interruption à la dernière interruption d'horloge de ce
-    /// processeur, s'il n'est pas le BSP (`timer::processor_ticks`).
+    /// L'heure (`timer::precise_time`) à la dernière interruption d'horloge de
+    /// ce processeur, s'il n'est pas le BSP (`timer::processor_clock`).
     pub(crate) last_interrupt_time: AtomicU64,
 }
 

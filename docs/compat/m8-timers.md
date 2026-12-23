@@ -3,7 +3,11 @@
 Le jalon M8 ([05 — Feuille de route](../05-feuille-de-route.md#m8--multimédia-et-jeux)) demande des timers de haute
 résolution : un jeu qui appelle timeBeginPeriod(1) attend ensuite qu'un Sleep(1), une attente d'une milliseconde et
 une minuterie multimédia d'une milliseconde durent à peu près une milliseconde
-([`ghost-recon.md`](ghost-recon.md#ce-que-le-jeu-attend-du-système)). La décision est l'[ADR-028](../03-decisions.md#adr-028--horloge--une-interruption-par-milliseconde-dès-le-démarrage-le-quantum-compté-en-ticks-de-10-ms).
+([`ghost-recon.md`](ghost-recon.md#ce-que-le-jeu-attend-du-système)). La décision est l'[ADR-028](../03-decisions.md#adr-028--horloge--une-résolution-dune-milliseconde-une-interruption-seulement-quand-il-le-faut-le-quantum-compté-en-ticks-de-10-ms).
+
+Du 2026-12-09 au 2026-12-23, l'horloge interrompait toutes les millisecondes : les sections datées d'avant le
+décrivent. Depuis, elle n'interrompt que quand il le faut
+([l'horloge à la demande](#lhorloge-à-la-demande-2026-12-23)).
 
 ## Le `winmm` de ReactOS n'appelle pas le noyau (2026-12-09)
 
@@ -81,11 +85,12 @@ Chacune est faite à la main, puis retirée ; aucune n'est commitée.
 
 ## Les auto-tests qui attendent des périodes
 
-`tpr_self_test` attend que l'horloge interrompe à DISPATCH_LEVEL, et `clock_self_test` que l'interruption gardée
-à HIGH_LEVEL arrive à la baisse de l'IRQL ; tous deux comptaient leur attente en périodes de l'horloge
-(depuis le 2026-12-23, `clock_self_test` masque l'horloge pendant 100 ms du TSC : [vbox.md](vbox.md)). À 1 ms, trois périodes ne duraient plus que 3 ms : sur un hôte chargé, `minmax`
-s'est arrêté sur Intel (« no clock interrupt at DISPATCH_LEVEL », 2026-12-10). Leurs fenêtres gardent donc la
-durée qu'elles avaient à 10 ms, 30 et 100 ms (`clock_periods` de `kernel/ntoskrnl/src/main.rs`).
+`tpr_self_test` attend que l'horloge interrompe à DISPATCH_LEVEL, et `clock_self_test` que l'interruption gardée à
+HIGH_LEVEL arrive à la baisse de l'IRQL ; tous deux comptaient leur attente en périodes de l'horloge (depuis le
+2026-12-23, en millisecondes du TSC : [vbox.md](vbox.md) et [l'horloge à la
+demande](#lhorloge-à-la-demande-2026-12-23)). À 1 ms, trois périodes ne duraient plus que 3 ms : sur un hôte chargé,
+`minmax` s'est arrêté sur Intel (« no clock interrupt at DISPATCH_LEVEL », 2026-12-10). Leurs fenêtres gardent donc la
+durée qu'elles avaient à 10 ms, 30 et 100 ms (`kernel/ntoskrnl/src/main.rs`).
 
 ## Le scénario `timers` mesure depuis SetTimer
 
@@ -368,20 +373,94 @@ plus.
 Le temps limite reste de 120 s. Quand l'hôte affame QEMU, ce temps ne dit rien du noyau. L'allonger cacherait
 un noyau lent sur tous les autres hôtes.
 
+## L'horloge à la demande (2026-12-23)
+
+**Mesuré.** *Ghost Recon* sous VirtualBox à travers Hyper-V, un processeur, le thread des minuteries de la machine
+virtuelle à 1 ms :
+
+| Noyau | Interruptions livrées par seconde, en jeu | Retard de l'horloge virtuelle | Vitesse de la carte HD Audio |
+|---|---|---|---|
+| 1 000 interruptions par seconde (`main`) | 780 | 28 s en 97 s | 78 % |
+| 100 interruptions par seconde (`CLOCK_INTERVAL_MS = 10`) | (pas relevé) | moins de 0,6 s | 97 à 101 % |
+
+À 10 ms, le son est juste, mais Sleep(1) dure de nouveau 10 ms.
+
+**Ce qui change.** Le minuteur de l'APIC ne compte plus qu'une fois (*one-shot*), et chaque interruption arme la
+suivante. Le choix est un module sans matériel, `hal::clock` :
+- la cible est le prochain tick de 10 ms, ou la première échéance de la roue de Ke avant lui ;
+- deux cibles sont à une milliseconde l'une de l'autre au moins, comptée de cible à cible ;
+- une interruption venue avant sa cible (l'APIC en avance sur le TSC) arme la même de nouveau.
+
+La roue garde pour chaque emplacement sa première échéance, lue sans verrou (`TimerTable::next_due`), au lieu d'un bit
+« occupé ». L'ISR ne demande le DPC d'expiration que si une échéance est atteinte.
+
+**La course entre l'insertion et l'armement.** Un processeur écrit l'échéance de son timer, puis lit la cible. L'horloge
+écrit sa cible, puis relit les échéances (`NextInterrupt::choose`). L'un des deux voit toujours l'autre.
+
+**Les échéances.** Une attente partait de la dernière interruption, donc jusqu'à une période trop tôt : 420 µs pour un
+Sleep(1), dans la table plus haut. Elle part maintenant de l'heure du TSC (`hal::timer::precise_time`), comme les
+minuteries de USER, l'attente du thread d'entrée brute et la borne des messages envoyés.
+
+**Mesures** (CI, sous TCG ; pour `timer-resolution`, un run sur AMD et un sur Intel) :
+
+| | avant (les tables plus haut, un autre hôte) | à la demande |
+|---|---|---|
+| Interruptions au repos, un processeur | 1 000 par seconde demandées | 31 en 300 ms |
+| Interruptions au repos, par processeur, à quatre | 1 000 par seconde demandées | 30 à 33 en 300 ms |
+| Sleep(1), moyenne | 1 834 et 1 856 µs | 1 162 et 1 170 µs |
+| Sleep(1), le plus court et le plus long | 420 à 15 753 µs | 1 033 à 2 376 µs |
+| Attente d'une milliseconde, moyenne | 1 768 et 1 833 µs | 1 156 et 1 170 µs |
+| Minuterie d'une ms : rappels en 1 s | 1 005 et 1 001 | 1 001 et 1 002 |
+| Écarts de plus de 5 ms | 2 et 8 | 0 |
+| Pas de GetTickCount | 1 à 14 ms | 1 à 10 ms |
+
+Les hôtes diffèrent : seul le compte des interruptions se compare sans réserve. Le jeu n'a pas encore été rejoué.
+
+**Les auto-tests** (`ntoskrnl::clock_check`) :
+- *au repos* : le thread de démarrage attend 300 ms ; chaque processeur doit prendre au plus 250 interruptions par
+  seconde (`smoke`, et `smp-boot` sur les quatre) ;
+- *les attentes d'une milliseconde* : 21, qui commencent de 0 à 3 ms après une interruption. Une attente trop courte
+  arrête le système. Une médiane de plus de 5 ms est une ligne d'erreur, que les scénarios interdisent. `smp-boot`
+  les mesure aussi sur le dernier processeur, dont les timers passent par l'IPI ;
+- *un timer périodique d'une milliseconde*, réarmé par le DPC d'expiration ;
+- `quantum_self_test` tourne pendant qu'un tel timer interrompt toutes les millisecondes : 20 des 200 interruptions
+  imputent le quantum.
+
+`tpr_self_test` et `clock_self_test` comptent maintenant des millisecondes du TSC (`watch_clock_interrupt`) : un
+minuteur *one-shot* reste à zéro après son interruption, il n'a plus de période à compter.
+
+**Les défauts plantés** (en CI, sur une branche effacée depuis ; aucun n'est resté sans être vu) :
+
+| Le défaut | Ce qui le voit |
+|---|---|
+| L'horloge arme chaque milliseconde | `smoke` : 301 interruptions en 300 ms au repos |
+| Les autres processeurs aussi | `smp-boot` : jusqu'à 290 interruptions en 300 ms au repos |
+| Les timers ignorés, le tick seul | `smoke` : une attente d'une milliseconde en dure 9,0 ; `timer-resolution` : « the clock is not at 1 ms » |
+| Un timer inséré ne réarme pas | `smoke` : 8,1 ms |
+| Pas d'IPI depuis un autre processeur | `smp-boot` : 8,1 ms sur le processeur 3 |
+| L'échéance comptée depuis la dernière interruption | `smoke` : une attente d'une milliseconde finie après 0 µs |
+| Le DPC d'expiration ne réarme pas | `smoke` : le timer périodique d'une milliseconde expire toutes les 10 ms |
+| Un tick imputé à chaque interruption | `smoke` : 100 commutations en 200 ms, 8 à 31 attendues |
+
+Dix-huit autres, dans `hal::clock`, `ke::timer` et `hal::timer`, font chacun échouer au moins un test hôte, et chaque
+nouveau test hôte échoue sur au moins un d'eux. La simulation de `ke::timer` rejoue l'horloge sur la roue en temps
+virtuel : le repos, une boucle de Sleep(1), sept dormeurs désaccordés (jamais plus de 1 001 interruptions en une
+seconde), un timer périodique sans dérive.
+
 ## Écarts avec XP
 
-- L'horloge est à une milliseconde pour tous les processus, dès le démarrage (hors du timeBeginPeriod de l'ancien
-  chargeur, qu'aucun programme n'appelle : ADR-028). Sous XP, elle n'y est que tant qu'un processus l'a demandé, et
-  l'ordonnanceur garde son quantum.
-- GetTickCount avance à chaque interruption d'horloge, au temps d'interruption (ADR-026) : par pas d'une
-  milliseconde quand les interruptions arrivent à l'heure (avec WHPX). Sous TCG, elles arrivent en retard ou
-  fusionnées, et les pas mesurés vont jusqu'à 14 ms sur AMD, 2 ms sur Intel (la table plus haut). Sous XP, ses pas
-  restent ceux de KeMaximumIncrement (10 à 15,6 ms), même à 1 ms.
-- NtSetTimerResolution ne change pas la période : il rend la résolution courante et tient l'état du processus
+- Les timers ont une résolution d'une milliseconde pour tous les processus, dès le démarrage (ADR-028). Sous XP, ils
+  ne l'ont que tant qu'un processus l'a demandée.
+- L'horloge n'a pas de période fixe : 10 ms au repos, moins quand un timer échoit. Celle d'XP garde la sienne.
+- GetTickCount avance à chaque interruption d'horloge, au temps d'interruption (ADR-026) : par pas de 10 ms au repos,
+  comme sous XP, plus fins quand des timers échoient. Sous XP, ses pas restent ceux de KeMaximumIncrement (10 à
+  15,6 ms), même à 1 ms.
+- NtSetTimerResolution ne change rien à l'horloge : il rend la résolution courante et tient l'état du processus
   (`STATUS_TIMER_RESOLUTION_NOT_SET`, que vérifie l'apitest `TimerResolution` de ReactOS).
 
 ## Pas encore
 
-- Mesurer ce que coûte au processeur de l'hôte une machine virtuelle au repos, à 1 ms et à 10 ms.
-- Un jeu réel (*Ghost Recon*) : ce qu'il demande, et ce qu'il voit.
-- Une horloge sans tick (l'APIC en un coup, programmé à la prochaine échéance), si le repos coûte trop.
+- Rejouer *Ghost Recon* sous VirtualBox avec l'horloge à la demande : les interruptions qu'il demande en jouant, le
+  retard de l'horloge virtuelle, la vitesse de la carte son.
+- Un programme qui dort une milliseconde en boucle demande encore près de 1 000 interruptions par seconde. VirtualBox
+  peut prendre du retard avec lui.

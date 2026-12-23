@@ -13,9 +13,12 @@ expect = [smoke] symbols: kernel functions found by address
 expect = [smoke] TPR: clock ticks at DISPATCH_LEVEL
 expect = [smoke] clock: 100 ms masked at HIGH_LEVEL cost no time
 expect = [smoke] dispatch deferred
-expect = [smoke] Ke: quantum of 20 ms with a clock at 1 ms
+expect = [smoke] Ke: quantum of 20 ms with a timer of 1 ms
 expect = [smoke] DPC: run at once
 expect = [smoke] Ke: priority preemption
+expect = [smoke] clock at rest:
+expect = [smoke] waits of 1 ms on processor 0:
+expect = [smoke] periodic timer of 1 ms: every
 expect = [smoke] Ke: wait boost preempts the waker
 expect = [smoke] Ke: kernel APCs run at APC_LEVEL
 expect = [smoke] Mm: address spaces:
@@ -77,6 +80,11 @@ expect = [smoke] SYSENTER path hit | [smoke] SYSENTER path skipped
 # test opens an existing one as the logon process).
 forbid = win32k: the interactive window station
 forbid = *** STOP:
+
+# The clock interrupts only when something is due (ADR-028).
+forbid = clock too busy at rest
+forbid = waits of 1 ms too long
+forbid = periodic timer of 1 ms too slow
 
 # The system call trace belongs to the trace-syscalls feature only (06 §5).
 forbid-line-start = [sys]

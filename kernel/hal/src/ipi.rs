@@ -10,6 +10,8 @@
 //!   ready threads (a thread readied for it, a priority changed).
 //! - [`request_apc_on`]: the APC interrupt, for the kernel APCs of the
 //!   thread that runs there.
+//! - [`request_clock`]: the boot processor's clock armed again, for a timer
+//!   another processor inserted (`timer::timer_due`).
 //! - [`freeze_others`]: stop, for good (a STOP screen).
 //!
 //! A processor that waits for another with interrupts masked (an `IrqLock`,
@@ -36,6 +38,8 @@ const REQUEST_DISPATCH: u32 = 1 << 1;
 const REQUEST_APC: u32 = 1 << 2;
 /// Request: stop.
 const REQUEST_FREEZE: u32 = 1 << 3;
+/// Request: arm the clock again, on the boot processor.
+const REQUEST_CLOCK: u32 = 1 << 4;
 
 /// The ICR command of a fixed interrupt: [`IPI_VECTOR`], delivery mode fixed,
 /// level asserted, physical destination.
@@ -69,6 +73,9 @@ pub(crate) fn service() {
     }
     if requests & REQUEST_TLB != 0 {
         crate::tlb::service();
+    }
+    if requests & REQUEST_CLOCK != 0 {
+        crate::timer::arm_clock();
     }
     // Interrupts masked: both stay pending until the IRQL allows them (the
     // epilogue of the ISR, or the IRQL dropping).
@@ -104,6 +111,15 @@ pub fn request_apc_on(number: u32) {
     } else {
         request(number, REQUEST_APC);
     }
+}
+
+/// Has the boot processor arm its clock again: this processor, another one,
+/// has inserted a timer due before the interrupt it is armed for.
+///
+/// # IRQL
+/// Any level, not on the boot processor.
+pub(crate) fn request_clock() {
+    request(0, REQUEST_CLOCK);
 }
 
 /// Stops the other processors for good, as far as they take interrupts: a

@@ -33,10 +33,11 @@ const CLOCK_CHECK_MINIMUM: u64 = 10;
 const CLOCK_CHECK_STEP_MICROSECONDS: u64 = 10_000;
 
 /// Le temps qu'a chaque horloge pour en compter [`CLOCK_CHECK_MINIMUM`], en
-/// pas de [`CLOCK_CHECK_STEP_MICROSECONDS`] : deux secondes. Il en faut dix
-/// millisecondes à 1 ms, mais QEMU sans accélérateur, sur un hôte chargé,
-/// fond les interruptions d'un vCPU qui attend l'hôte : 4 en 100 ms, sur les
-/// trois processeurs à la fois, quand deux noyaux se compilaient à côté.
+/// pas de [`CLOCK_CHECK_STEP_MICROSECONDS`] : deux secondes. Il en faut un
+/// dixième, une par tick de 10 ms, mais QEMU sans accélérateur, sur un hôte
+/// chargé, livre en retard celles d'un vCPU qui attend l'hôte : 4 en 100 ms,
+/// sur les trois processeurs à la fois, quand deux noyaux se compilaient à
+/// côté et que l'horloge interrompait toutes les millisecondes.
 const CLOCK_CHECK_STEPS: u64 = 200;
 
 /// Démarre les processeurs de la MADT des tables ACPI de `rsdp`, puis
@@ -103,6 +104,8 @@ pub fn start(rsdp: u64) {
     if hal::pcr::active_count() > 1 {
         SCHEDULING.store(true, Ordering::Release);
         check_scheduling();
+        crate::clock_check::at_rest("smp");
+        check_short_waits();
     }
 }
 
@@ -193,6 +196,57 @@ fn check_scheduling() {
     }
 }
 
+/// Ce que [`short_waits_thread`] a mesuré : la plus courte attente et la
+/// médiane, en microsecondes ; 0 avant.
+static SHORT_WAITS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Vérifie que l'horloge du processeur de démarrage, qui seule fait expirer
+/// les timers, est réarmée pour ceux d'un autre processeur
+/// (`hal::timer::timer_due`, une IPI) : un thread noyau que son affinité mène
+/// au dernier y attend une milliseconde, plusieurs fois. Sans IPI, chaque
+/// attente finirait au tick suivant.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage.
+fn check_short_waits() {
+    let number = hal::pcr::active_count() - 1;
+    let Some(stack) = mm::kstack::allocate() else {
+        log::error!("[smp] waits of 1 ms not checked: no kernel stack for the thread");
+        return;
+    };
+    // SAFETY: the stack is this thread's alone until it is freed below, once
+    // the thread is deleted; the context is a number, not a pointer.
+    let tid =
+        unsafe { ke::sched::create_kernel_thread(stack.top, 9, short_waits_thread, number as usize as *mut c_void) };
+    let Some(tid) = tid else {
+        // SAFETY: no thread got it.
+        unsafe { mm::kstack::free(stack) };
+        log::error!("[smp] waits of 1 ms not checked: no thread");
+        return;
+    };
+    if !wait_for(|| !ke::sched::is_thread_running(tid)) {
+        log::error!("[smp] waits of 1 ms too long on processor {number}: not over after 2 s");
+        return;
+    }
+    // SAFETY: the thread has ended: nothing runs on its stack once its
+    // processor has left it; nothing else deletes it.
+    unsafe {
+        ke::sched::wait_until_switched_out(tid);
+        ke::sched::delete_thread(tid);
+        mm::kstack::free(stack);
+    }
+    let [shortest, median] = [0, 1].map(|i: usize| SHORT_WAITS[i].load(Ordering::Acquire));
+    crate::clock_check::check_short_waits("smp", number, (shortest, median));
+}
+
+/// Le thread de [`check_short_waits`], pour le processeur `context`.
+fn short_waits_thread(context: *mut c_void) {
+    let _ = ke::sched::set_current_affinity(1 << (context as usize as u32));
+    let (shortest, median) = crate::clock_check::measure_short_waits();
+    SHORT_WAITS[0].store(shortest, Ordering::Release);
+    SHORT_WAITS[1].store(median, Ordering::Release);
+}
+
 /// Un thread de [`check_scheduling`], pour le processeur `context`.
 fn check_scheduling_thread(context: *mut c_void) {
     let number = context as usize as u32;
@@ -268,7 +322,7 @@ fn processor_main(number: u32) -> ! {
     log::info!("[smp] processor {number} (APIC {}) running", hal::pcr::current().apic_id());
     while !SCHEDULING.load(Ordering::Acquire) {
         // `sti; hlt`: an interrupt between them still wakes the `hlt`; the
-        // clock does every millisecond.
+        // clock does at every tick of 10 ms.
         x86_64::instructions::interrupts::enable_and_hlt();
         do_work(number);
     }

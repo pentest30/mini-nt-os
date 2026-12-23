@@ -169,7 +169,7 @@ fn table() -> &'static TimerTable {
 /// Le DPC d'expiration s'exécute à l'heure `now`.
 fn expire_at(now: i64) {
     // SAFETY: verrou tenu par `locked` ; la roue est celle de `Sim::insert_timer`.
-    locked(|| unsafe { ki_expire_timers::<Sim>(table(), || now as u64) });
+    locked(|| unsafe { ki_expire_timers::<Sim>(table(), now as u64, || now as u64) });
 }
 
 fn armed(t: *mut KTimer) -> bool {

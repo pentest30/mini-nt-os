@@ -2167,11 +2167,11 @@ fn win32_strlen(args_ptr: u32) -> u32 {
 }
 
 fn win32_time_begin_period(args_ptr: u32) -> u32 {
-    let period_ms = match read_arg_u32(args_ptr, 0) {
-        Ok(v) => v,
-        Err(_) => return 1,
-    };
-    hal::timer::set_resolution(period_ms.saturating_mul(10_000)); // ms → 100-ns units
+    // Les timers ont la résolution d'une milliseconde dès le démarrage
+    // (ADR-028) : rien à changer.
+    if read_arg_u32(args_ptr, 0).is_err() {
+        return 1;
+    }
     0 // TIMERR_NOERROR
 }
 
