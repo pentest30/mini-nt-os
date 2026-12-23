@@ -567,9 +567,15 @@ fn boot_once(
     let _ = child.wait();
 
     let qemu_output = read_lossy(&qemu_log);
-    if !passed && !qemu_output.trim().is_empty() {
-        reason.push_str("\nQEMU output:\n");
-        reason.push_str(qemu_output.trim_end());
+    let whpx = whpx_failures(&qemu_output);
+    if !passed {
+        reason.push_str(&whpx);
+        if !qemu_output.trim().is_empty() {
+            reason.push_str("\nQEMU output:\n");
+            reason.push_str(qemu_output.trim_end());
+        }
+    } else if !whpx.is_empty() {
+        eprintln!("xtask: warning: {} passed{whpx} (in {})", scenario.name, qemu_log.display());
     }
     Ok(Outcome { passed, reason, elapsed, serial_log: serial_log.to_path_buf() })
 }
@@ -598,6 +604,21 @@ fn outside_end(windows: bool, code: Option<i32>, qemu_output: &str) -> Option<St
          such as `taskkill /IM qemu-system-x86_64.exe /F` run for another checkout; rerun the scenario"
             .to_string()
     })
+}
+
+/// What QEMU says of WHPX failing in `qemu_output`, empty if nothing: the
+/// count and the first of its `WHPX: Failed …` lines. QEMU logs a failed
+/// read or write of the virtual processor's registers and goes on
+/// (`target/i386/whpx/whpx-all.c` of QEMU 11.1.0); an instruction it was
+/// emulating may then run again, such as a `rep insw` whose data the disk
+/// has already given (docs/compat/m8-smp.md, the disk read that fails under
+/// WHPX).
+fn whpx_failures(qemu_output: &str) -> String {
+    let mut lines = qemu_output.lines().map(str::trim).filter(|line| line.contains("WHPX: Failed"));
+    let Some(first) = lines.next() else { return String::new() };
+    let count = 1 + lines.count();
+    let plural = if count == 1 { "" } else { "s" };
+    format!("; QEMU reports {count} WHPX failure{plural}, the first: `{first}`")
 }
 
 /// `fsck.vfat -n` on the disk image `image`: `None` without dosfstools,
@@ -637,7 +658,7 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 
 #[cfg(test)]
 mod tests {
-    use super::{accelerator, outside_end, parse_smp, CoreClass, Cpu, Firmware, Machine, Options};
+    use super::{accelerator, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, Firmware, Machine, Options};
     use std::path::PathBuf;
 
     /// QEMU's arguments for a machine booting the `esp` directory, with
@@ -727,5 +748,25 @@ mod tests {
         assert_eq!(outside_end(true, Some(0), ""), None, "a guest reset under -no-reboot, or quit");
         assert_eq!(outside_end(true, None, ""), None);
         assert_eq!(outside_end(false, Some(1), ""), None, "elsewhere, the status names the signal");
+    }
+
+    #[test]
+    fn whpx_failures_are_counted_and_the_first_one_quoted() {
+        let usual = "qemu-system-x86_64.exe: warning: host doesn't support requested feature: \
+                     CPUID[eax=80000001h].ECX.svm [bit 2]\r\nIgnoring request for interrupt vector 0\r\n";
+        assert_eq!(whpx_failures(usual), "", "the two warnings of every run");
+        assert_eq!(whpx_failures(""), "");
+        let failed = std::format!(
+            "{usual}WHPX: Failed to set virtual processor context, hr=c0350005\r\n\
+             WHPX: Failed to get virtual processor context, hr=c0350005\r\n"
+        );
+        assert_eq!(
+            whpx_failures(&failed),
+            "; QEMU reports 2 WHPX failures, the first: `WHPX: Failed to set virtual processor context, hr=c0350005`"
+        );
+        assert_eq!(
+            whpx_failures("WHPX: Failed to get virtual processor context, hr=c0350005\n"),
+            "; QEMU reports 1 WHPX failure, the first: `WHPX: Failed to get virtual processor context, hr=c0350005`"
+        );
     }
 }
