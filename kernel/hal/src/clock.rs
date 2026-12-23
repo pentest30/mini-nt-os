@@ -54,7 +54,7 @@ pub const fn next_tick(now: u64) -> u64 {
 /// Any level (pure computation).
 pub fn countdown(delay: u64, ticks_per_ms: u64) -> u32 {
     let delay = delay.max(SHORTEST_COUNTDOWN);
-    let ticks = ((delay + delay / 512) * ticks_per_ms).div_ceil(10_000);
+    let ticks = delay.saturating_add(delay / 512).saturating_mul(ticks_per_ms).div_ceil(10_000);
     u32::try_from(ticks).unwrap_or(u32::MAX).max(1)
 }
 
@@ -262,6 +262,7 @@ mod tests {
         assert_eq!(countdown(0, RATE), 625, "a target already passed: 10 microseconds");
         assert_eq!(countdown(1, 1), 1, "never 0, which stops the timer");
         assert_eq!(countdown(u64::MAX / 100_000, 100_000), u32::MAX, "no overflow");
+        assert_eq!(countdown(u64::MAX, RATE), u32::MAX);
         for delay in [MS / 3, MS, 7 * MS + 1, 10 * MS] {
             assert!(u64::from(countdown(delay, RATE)) * 10_000 >= delay * RATE, "{delay}");
         }
