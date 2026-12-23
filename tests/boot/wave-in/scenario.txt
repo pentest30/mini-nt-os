@@ -1,0 +1,43 @@
+# M8, sound captured by waveIn (ADR-030, docs/compat/m8-son.md, "La
+# capture").
+#
+# `audio = hda-duplex`: QEMU's Intel HDA controller and its duplex codec on
+# the `none` audio backend, whose input is silence at the stream's rate (the
+# `wav` backend has no input). The kernel finds the codec's input (an ADC,
+# node 4, and the line-in pin it takes from, 5), runs it on the first input
+# stream, and adds a capture pin to its filter (ks::audio::duplex_filter).
+#
+# The session's shell is WAVEIN1.EXE (tests/native/wavein1.c): one wave
+# input; buffers added before waveInStart stay; ten of 100 ms come back full,
+# no sooner than three quarters of their sound, every byte zero (the ring
+# starts at 0xA5 and the buffers at 0x55: the DMA wrote the bytes, and they
+# were copied); then waveInReset gives back a buffer in part filled, in whole
+# frames, and the next ones empty. The content of the sound is not checked
+# beyond silence: QEMU has no input of another sound without the host's.
+features = test-smss, interactive
+requires = userland, native
+session = WAVEIN1.EXE
+audio = hda-duplex
+disk = system
+boots = 2
+cpus = default, intel
+timeout = 600
+
+expect = [boot] sound: HD Audio ICH6 at
+expect = [boot] sound: codec 0 output: converter 2, pin 3
+expect = [boot] sound: codec 0 input: converter 4, pin 5
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [wavein] waveInGetDevCaps: Mino HD Audio, 2 channels
+expect = [wavein] mixer:
+expect = [wavein] waveInOpen: 44100 Hz, 2 channels
+expect = [wavein] stopped: nothing captured
+expect = [wavein] captured 10 buffers in
+expect = [wavein] silence: 176400 bytes
+expect = [wavein] reset: the first buffer back with
+expect = [wavein] done
+forbid = [wavein] FAIL
+forbid = [minoinit] stopped:
+forbid = sound: HD Audio ICH6 not
+forbid = LoadLibrary failed to load
+forbid = *** STOP:

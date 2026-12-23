@@ -188,12 +188,34 @@ impl Dma {
         unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), self.address.add(offset), bytes.len()) }
     }
 
+    /// Copies `out.len()` bytes of the block at `offset` into `out`.
+    pub fn copy_out(&self, offset: usize, out: &mut [u8]) {
+        assert!(offset + out.len() <= self.bytes, "a DMA copy outside its block");
+        // SAFETY: inside the block (asserted), which the driver owns; the
+        // controller writes it (an input stream): the bytes read are those
+        // of some moment, as any DMA buffer's.
+        unsafe { core::ptr::copy_nonoverlapping(self.address.add(offset), out.as_mut_ptr(), out.len()) }
+    }
+
     /// Fills `count` bytes at `offset` with zeros.
     pub fn zero(&self, offset: usize, count: usize) {
+        self.fill(offset, count, 0);
+    }
+
+    /// Fills `count` bytes at `offset` with `value`.
+    pub fn fill(&self, offset: usize, count: usize, value: u8) {
         assert!(offset + count <= self.bytes, "a DMA fill outside its block");
         // SAFETY: as `copy_in`.
-        unsafe { core::ptr::write_bytes(self.address.add(offset), 0, count) }
+        unsafe { core::ptr::write_bytes(self.address.add(offset), value, count) }
     }
+}
+
+/// Which stream descriptor: the first input stream, or the first output
+/// stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Input,
+    Output,
 }
 
 /// A controller out of reset, its command rings running.
@@ -288,16 +310,30 @@ impl<R: Registers> Controller<R> {
         }
     }
 
-    /// The register offset of output stream `index` (0: the first).
-    fn output_stream(&self, index: u8) -> usize {
-        STREAMS + 0x20 * usize::from(self.input_streams + index)
+    /// The controller has an input stream (GCAP.ISS).
+    pub fn has_input_stream(&self) -> bool {
+        self.input_streams > 0
     }
 
-    /// Sets up output stream 0 to read `ring` cyclically by the buffer
-    /// descriptor list in `bdl` (`parts` entries, 128-byte aligned), with
-    /// stream `tag` (1 to 15) and `format`; stopped.
-    pub fn setup_output(
+    /// The register offset of the first stream of `direction`: the input
+    /// streams come first.
+    fn stream(&self, direction: Direction) -> usize {
+        match direction {
+            Direction::Input => {
+                assert!(self.has_input_stream(), "no input stream");
+                STREAMS
+            }
+            Direction::Output => STREAMS + 0x20 * usize::from(self.input_streams),
+        }
+    }
+
+    /// Sets up the first stream of `direction` to read (output) or write
+    /// (input) `ring` cyclically by the buffer descriptor list in `bdl`
+    /// (`parts` entries, 128-byte aligned), with stream `tag` (1 to 15) and
+    /// `format`; stopped, its position at 0.
+    pub fn setup_stream(
         &mut self,
+        direction: Direction,
         ring: &Dma,
         bdl: &Dma,
         parts: usize,
@@ -305,7 +341,7 @@ impl<R: Registers> Controller<R> {
         format: u16,
     ) -> Result<(), ControllerError> {
         assert!(parts >= 2 && bdl.bytes >= parts * BDL_ENTRY_BYTES && ring.bytes.is_multiple_of(parts));
-        let sd = self.output_stream(0);
+        let sd = self.stream(direction);
         let registers = &self.registers;
         registers.write8(sd + SD_CTL, registers.read8(sd + SD_CTL) & !SD_CTL_RUN);
         registers.write8(sd + SD_CTL, SD_CTL_SRST);
@@ -333,17 +369,18 @@ impl<R: Registers> Controller<R> {
         Ok(())
     }
 
-    /// Runs or stops output stream 0.
-    pub fn run_output(&mut self, run: bool) {
-        let sd = self.output_stream(0);
+    /// Runs or stops the first stream of `direction`.
+    pub fn run_stream(&mut self, direction: Direction, run: bool) {
+        let sd = self.stream(direction);
         let control = self.registers.read8(sd + SD_CTL);
         let control = if run { control | SD_CTL_RUN } else { control & !SD_CTL_RUN };
         self.registers.write8(sd + SD_CTL, control);
     }
 
-    /// Where output stream 0 reads in its ring (LPIB), in bytes.
-    pub fn output_position(&self) -> u32 {
-        self.registers.read32(self.output_stream(0) + SD_LPIB)
+    /// Where the first stream of `direction` reads or writes in its ring
+    /// (LPIB), in bytes.
+    pub fn position(&self, direction: Direction) -> u32 {
+        self.registers.read32(self.stream(direction) + SD_LPIB)
     }
 }
 
@@ -438,11 +475,30 @@ pub(crate) mod tests {
         }
     }
 
+    /// The answers of a duplex codec of the shape of QEMU's `hda-duplex`:
+    /// `hda-output`'s nodes (a DAC, 2, and its line-out pin, 3), then an
+    /// ADC (4) with an input amplifier that lists a line-in pin (5).
+    fn qemu_duplex_codec(command: u32) -> u32 {
+        let node = (command >> 20) & 0xFF;
+        match (node, (command >> 8) & 0xFFF, command & 0xFF) {
+            (1, 0xF00, 0x04) => 0x0002_0004,
+            (4, 0xF00, 0x09) => 0x0010_011B,
+            (4, 0xF00, 0x0D) => 0x8003_4A4A,
+            (4, 0xF00, 0x0E) => 0x0000_0001,
+            (4, 0xF02, 0) => 0x0000_0005,
+            (5, 0xF00, 0x09) => 0x0040_0001,
+            (5, 0xF00, 0x0C) => 0x0000_0020,
+            _ => qemu_output_codec(command),
+        }
+    }
+
     struct State {
         registers: [u8; 0x200],
         commands: Vec<u32>,
         /// The codec does not answer yet: the commands wait in the CORB.
         held: bool,
+        /// The codec has an input (`set_duplex`).
+        duplex: bool,
     }
 
     impl State {
@@ -500,7 +556,8 @@ pub(crate) mod tests {
                 let entry = (rirb + u64::from(written) * 8) as *mut u32;
                 // SAFETY: as above.
                 unsafe {
-                    core::ptr::write_volatile(entry, qemu_output_codec(command));
+                    let response = if self.duplex { qemu_duplex_codec(command) } else { qemu_output_codec(command) };
+                    core::ptr::write_volatile(entry, response);
                     core::ptr::write_volatile(entry.add(1), command >> 28);
                 }
                 self.set(RIRBWP, 2, written);
@@ -517,7 +574,7 @@ pub(crate) mod tests {
 
     impl FakeHda {
         pub fn new(_memory: &Memory) -> Self {
-            let mut state = State { registers: [0; 0x200], commands: Vec::new(), held: false };
+            let mut state = State { registers: [0; 0x200], commands: Vec::new(), held: false, duplex: false };
             state.set(GCAP, 2, 0x4401);
             Self { state: Arc::new(KSpinLock::new(state)) }
         }
@@ -541,6 +598,22 @@ pub(crate) mod tests {
         /// The first output stream's descriptor (after 4 input streams).
         pub fn output_stream(&self) -> usize {
             STREAMS + 4 * 0x20
+        }
+
+        /// The first input stream's descriptor.
+        pub fn input_stream(&self) -> usize {
+            STREAMS
+        }
+
+        /// The codec of the fake: QEMU's `hda-output` (`false`), or a duplex
+        /// codec with an input (`true`).
+        pub fn set_duplex(&self, duplex: bool) {
+            self.state.lock().duplex = duplex;
+        }
+
+        /// The DMA of a stream moves: its LPIB becomes `position`.
+        pub fn set_position(&self, stream: usize, position: u32) {
+            self.state.lock().set(stream + SD_LPIB, 4, position);
         }
     }
 

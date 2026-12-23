@@ -10,7 +10,10 @@
 //! les anneaux de commandes pris à Mm sous 4 Gio), puis le thread du son
 //! ([`sound_thread`]) fait avancer le flux tant que le DMA tourne : toutes
 //! les 5 ms, le temps du flux suit la position de lecture, les écritures
-//! jouées finissent, la suite va dans l'anneau (`hda::stream`). Sans flux
+//! jouées finissent, la suite va dans l'anneau (`hda::stream`). Un codec qui
+//! a une entrée a aussi sa capture, sur un second anneau : au même passage,
+//! ce que le DMA d'entrée a écrit va aux lectures (`hda::capture`), et le
+//! filtre a son pin de capture et l'interface KSCATEGORY_CAPTURE. Sans flux
 //! (pas de codec, plus de mémoire), le filtre s'inscrit quand même, et un pin
 //! ne s'ouvre pas.
 //!
@@ -23,11 +26,13 @@ use alloc::sync::Arc;
 use core::ffi::c_void;
 use core::sync::atomic::Ordering;
 
-use abi::ks::{GUID_DEVCLASS_MEDIA, KSCATEGORY_AUDIO, KSCATEGORY_RENDER};
+use abi::ks::{GUID_DEVCLASS_MEDIA, KSCATEGORY_AUDIO, KSCATEGORY_CAPTURE, KSCATEGORY_RENDER};
 use abi::ntstatus::NtStatus;
 use hda::controller::{Dma, Mmio, REGISTER_BYTES};
-use hda::output::{HdaOutput, COMMAND_BYTES, RING_BYTES};
-use ke::dispatcher::{ke_delay_execution_thread, ke_wait_for_single_object, ProcessorMode};
+use hda::device::{COMMAND_BYTES, RING_BYTES};
+use ke::dispatcher::{
+    ke_delay_execution_thread, ke_wait_for_multiple_objects, ke_wait_for_single_object, ProcessorMode, WaitType,
+};
 use ke::sched::KePlatform;
 use mm::pfn::{self, PageUsage};
 
@@ -51,14 +56,14 @@ const PAGE_SIZE: usize = 4096;
 pub fn start() {
     let Some(controller) = hda::Controller::probe() else { return };
     let f = controller.function;
-    let playback = match bring_up(&controller) {
-        Ok(playback) => Some(playback),
+    let (playback, capture) = match bring_up(&controller) {
+        Ok(Streams { playback, capture }) => (Some(playback), capture),
         Err(reason) => {
             log::error!("[boot] sound: HD Audio {} not started: {reason}", controller.model);
-            None
+            (None, None)
         }
     };
-    match register(controller, playback) {
+    match register(controller, playback, capture) {
         Ok(link) => log::info!(
             "[boot] sound: HD Audio {} at {:02x}:{:02x}.{}, {}, filter {link}",
             controller.model,
@@ -76,8 +81,10 @@ pub fn start() {
 fn register(
     controller: hda::Controller,
     playback: Option<Arc<hda::SoundStream>>,
+    capture: Option<Arc<hda::SoundCapture>>,
 ) -> Result<alloc::string::String, NtStatus> {
-    let driver = Arc::new(hda::HdaDriver::new(controller, playback));
+    let captures = capture.is_some();
+    let driver = Arc::new(hda::HdaDriver::new(controller, playback, capture));
     let device: ob::ObjectRef = io_manager::Device::with_driver(driver);
     ob::namespace().insert(&device, hda::DEVICE_NAME, None, abi::object::OBJ_PERMANENT)?;
     let instance_id = controller.instance_id();
@@ -93,6 +100,15 @@ fn register(
     let link =
         pnp::register_interface(&instance_id, KSCATEGORY_AUDIO, hda::REFERENCE, hda::FRIENDLY_NAME, hda::DEVICE_NAME)?;
     pnp::register_interface(&instance_id, KSCATEGORY_RENDER, hda::REFERENCE, hda::FRIENDLY_NAME, hda::DEVICE_NAME)?;
+    if captures {
+        pnp::register_interface(
+            &instance_id,
+            KSCATEGORY_CAPTURE,
+            hda::REFERENCE,
+            hda::FRIENDLY_NAME,
+            hda::DEVICE_NAME,
+        )?;
+    }
     Ok(link)
 }
 
@@ -113,8 +129,14 @@ fn dma_block(order: usize) -> Result<Dma, &'static str> {
     Ok(Dma { physical, address, bytes })
 }
 
-/// Le contrôleur mis en route, son flux, et le thread qui le fait avancer.
-fn bring_up(controller: &hda::Controller) -> Result<Arc<hda::SoundStream>, &'static str> {
+/// Le flux d'un contrôleur mis en route, et sa capture s'il a une entrée.
+struct Streams {
+    playback: Arc<hda::SoundStream>,
+    capture: Option<Arc<hda::SoundCapture>>,
+}
+
+/// Le contrôleur mis en route, ses flux, et le thread qui les fait avancer.
+fn bring_up(controller: &hda::Controller) -> Result<Streams, &'static str> {
     let bar = hal::pci::memory_bar(controller.function, 0).ok_or("no memory BAR")?;
     if bar + REGISTER_BYTES as u64 > 1 << 32 {
         return Err("its registers above 4 GiB");
@@ -126,32 +148,63 @@ fn bring_up(controller: &hda::Controller) -> Result<Arc<hda::SoundStream>, &'sta
     let commands = dma_block(0)?;
     debug_assert!(commands.bytes >= COMMAND_BYTES);
     let ring = dma_block(RING_ORDER)?.slice(0, RING_BYTES);
-    let output = HdaOutput::bring_up(registers, commands, ring).map_err(|_| "no codec output")?;
+    // The input ring is taken before the codecs are known: 128 KiB that a
+    // controller without input never uses.
+    let input_ring = dma_block(RING_ORDER)?.slice(0, RING_BYTES);
+    let (output, input) =
+        hda::device::bring_up(registers, commands, ring, input_ring).map_err(|_| "no codec output")?;
     let found = *output.output();
     log::info!("[boot] sound: codec {} output: converter {}, pin {}", found.codec, found.converter, found.pin);
+    let capture = input.map(|input| {
+        let found = *input.input();
+        log::info!("[boot] sound: codec {} input: converter {}, pin {}", found.codec, found.converter, found.pin);
+        Arc::new(hda::capture::Capture::new(Box::new(input) as Box<dyn hda::capture::InputRing>))
+    });
     let playback = Arc::new(hda::stream::Playback::new(Box::new(output) as Box<dyn hda::stream::Ring>));
-    // The thread holds its reference for good.
-    let context = Arc::into_raw(playback.clone()).cast_mut().cast::<c_void>();
-    crate::spawn_kernel_thread(PRIORITY, sound_thread, context);
-    Ok(playback)
+    let streams = Streams { playback, capture };
+    // The thread holds its references for good.
+    let held = Box::new(Streams { playback: streams.playback.clone(), capture: streams.capture.clone() });
+    crate::spawn_kernel_thread(PRIORITY, sound_thread, Box::into_raw(held).cast::<c_void>());
+    Ok(streams)
 }
 
-/// Le thread du son : tant que le DMA tourne, un passage toutes les
-/// [`PERIOD`] ; sinon, il attend que le flux démarre.
+/// Le thread du son : tant qu'un DMA tourne, un passage toutes les
+/// [`PERIOD`] ; sinon, il attend que le flux ou la capture démarre.
 fn sound_thread(context: *mut c_void) {
-    // SAFETY: `bring_up` gave this thread a reference of its own, never
-    // released.
-    let playback = unsafe { &*context.cast_const().cast::<hda::SoundStream>() };
+    // SAFETY: `bring_up` gave this thread its own `Streams`, never freed.
+    let streams = unsafe { &*context.cast_const().cast::<Streams>() };
     loop {
-        if playback.pump() {
+        // Both pass, whatever the first says.
+        let playing = streams.playback.pump();
+        let capturing = streams.capture.as_ref().is_some_and(|capture| capture.pump());
+        if playing || capturing {
             // SAFETY: a kernel thread of Ke, at PASSIVE_LEVEL; it waits for
             // nothing but the interval.
             let _ = unsafe { ke_delay_execution_thread::<KePlatform>(ProcessorMode::Kernel, false, PERIOD) };
+        } else if let Some(capture) = &streams.capture {
+            let events = [streams.playback.active().header(), capture.active().header()];
+            // SAFETY: the events live as long as the streams, which this
+            // thread holds; two objects fit the thread's own wait blocks.
+            let _ = unsafe {
+                ke_wait_for_multiple_objects::<KePlatform>(
+                    &events,
+                    WaitType::WaitAny,
+                    ProcessorMode::Kernel,
+                    false,
+                    None,
+                    None,
+                )
+            };
         } else {
             // SAFETY: the event lives as long as the stream, which this
             // thread holds.
             let _ = unsafe {
-                ke_wait_for_single_object::<KePlatform>(playback.active().header(), ProcessorMode::Kernel, false, None)
+                ke_wait_for_single_object::<KePlatform>(
+                    streams.playback.active().header(),
+                    ProcessorMode::Kernel,
+                    false,
+                    None,
+                )
             };
         }
     }

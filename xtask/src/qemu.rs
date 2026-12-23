@@ -4,9 +4,10 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::host_cores::{self, CoreClass};
 use crate::scenario::{Scenario, Sequence, Verdict};
 use crate::{cargo, Args, Artifacts, Result, Workspace};
 
@@ -68,6 +69,9 @@ pub struct Options {
     /// without it, QEMU emulates the processor (TCG). The frame rate of
     /// Direct3D is measured with one (scenario `d3d9-fps`).
     accel: Option<String>,
+    /// The class of the host's cores QEMU is held on (`--host-cores`), for
+    /// measurements that repeat; any core without it.
+    host_cores: Option<CoreClass>,
 }
 
 impl Options {
@@ -81,7 +85,28 @@ impl Options {
             ovmf_vars: pick(args.value("--ovmf-vars")?, "OVMF_VARS"),
             qemu: pick(args.value("--qemu")?, "QEMU"),
             accel: accelerator(args.value("--accel")?, std::env::var("QEMU_ACCEL").ok()),
+            host_cores: args.value("--host-cores")?.map(|class| CoreClass::parse(&class)).transpose()?,
         })
+    }
+
+    /// Holds a QEMU just started on the host's cores of `--host-cores`, and
+    /// says so; without the option, nothing. A QEMU that could not be held
+    /// is ended: the run would not measure what it claims.
+    pub fn hold_on_host_cores(&self, child: &mut Child) -> Result<()> {
+        let Some(class) = self.host_cores else {
+            return Ok(());
+        };
+        match host_cores::hold(child, class) {
+            Ok(held) => {
+                println!("xtask: QEMU held on the host's {} cores: {held}", class.name());
+                Ok(())
+            }
+            Err(why) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(format!("QEMU not held on the host's {} cores: {why}", class.name()))
+            }
+        }
     }
 }
 
@@ -195,9 +220,19 @@ pub struct Machine {
     pub system_disk: Option<PathBuf>,
     /// Real boot disk; replaces the virtual FAT ESP.
     pub boot_disk: Option<PathBuf>,
-    /// A sound card, QEMU's Intel HDA (ICH6) and its output codec, whose
-    /// sound QEMU writes to this WAV file; none without it.
-    pub sound: Option<PathBuf>,
+    /// A sound card, QEMU's Intel HDA (ICH6) and a codec; none without it.
+    pub sound: Option<SoundCard>,
+}
+
+/// The codec of the sound card, and where its sound goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SoundCard {
+    /// `hda-output`, whose sound QEMU writes to this WAV file.
+    Output(PathBuf),
+    /// `hda-duplex` on the `none` audio backend: its input captures silence
+    /// at the stream's rate (the `wav` backend has no input), its output is
+    /// dropped.
+    Duplex,
 }
 
 impl Machine {
@@ -246,9 +281,22 @@ impl Machine {
             }
             (None, None) => {}
         }
-        if let Some(wav) = &self.sound {
-            cmd.arg("-audiodev").arg(format!("wav,id=sound,path={}", wav.display().to_string().replace(',', ",,")));
-            cmd.args(["-device", "intel-hda", "-device", "hda-output,audiodev=sound"]);
+        match &self.sound {
+            Some(SoundCard::Output(wav)) => {
+                cmd.arg("-audiodev").arg(format!("wav,id=sound,path={}", wav.display().to_string().replace(',', ",,")));
+                cmd.args(["-device", "intel-hda", "-device", "hda-output,audiodev=sound"]);
+            }
+            Some(SoundCard::Duplex) => {
+                cmd.args([
+                    "-audiodev",
+                    "none,id=sound",
+                    "-device",
+                    "intel-hda",
+                    "-device",
+                    "hda-duplex,audiodev=sound",
+                ]);
+            }
+            None => {}
         }
         cmd.args(["-m", &format!("{}M", self.memory_mb), "-no-reboot"]);
         Ok(cmd)
@@ -350,7 +398,9 @@ pub fn boot_and_watch(
     // What the guest played, once QEMU has ended (its file is complete; each
     // boot writes it anew, the last boot's is kept).
     if outcome.passed && !(scenario.sound.is_empty() && scenario.voices.is_empty()) {
-        let wav = last.sound.as_deref().expect("`sound` needs `audio`, checked with the scenario");
+        let Some(SoundCard::Output(wav)) = &last.sound else {
+            unreachable!("`sound` needs `audio = hda`, checked with the scenario")
+        };
         match crate::wav::check_file(wav, &scenario.sound, scenario.sound_gap_ms, &scenario.voices) {
             Ok(found) => {
                 for tone in found {
@@ -420,6 +470,7 @@ fn boot_once(
     if let Err(why) = crate::job::contain(&child) {
         eprintln!("xtask: QEMU may outlive this run: {why}");
     }
+    opts.hold_on_host_cores(&mut child)?;
     #[cfg(windows)]
     if let Err(why) = crate::timer_resolution::keep(&child) {
         eprintln!("xtask: QEMU's clocks may tick every 15.6 ms: {why}");
@@ -607,7 +658,7 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 
 #[cfg(test)]
 mod tests {
-    use super::{accelerator, outside_end, parse_smp, whpx_failures, Cpu, Firmware, Machine, Options};
+    use super::{accelerator, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, Firmware, Machine, Options};
     use std::path::PathBuf;
 
     /// QEMU's arguments for a machine booting the `esp` directory, with
@@ -620,8 +671,14 @@ mod tests {
     fn arguments_with(accel: Option<&str>, processors: u32) -> Vec<String> {
         // Any existing file stands for QEMU: the command is not run.
         let qemu = std::env::current_exe().expect("the test's executable");
-        let options =
-            Options { ovmf: None, ovmf_code: None, ovmf_vars: None, qemu: Some(qemu), accel: accel.map(String::from) };
+        let options = Options {
+            ovmf: None,
+            ovmf_code: None,
+            ovmf_vars: None,
+            qemu: Some(qemu),
+            accel: accel.map(String::from),
+            host_cores: None,
+        };
         let machine = Machine {
             firmware: Firmware::Bios(PathBuf::from("ovmf.fd")),
             esp: PathBuf::from("esp"),
@@ -664,6 +721,18 @@ mod tests {
         assert_eq!(accelerator(None, some("")), None, "QEMU_ACCEL= keeps TCG");
         assert_eq!(accelerator(some(""), some("kvm")), some("kvm"), "--accel '' is no flag");
         assert_eq!(accelerator(None, None), None);
+    }
+
+    #[test]
+    fn the_host_cores_flag_names_a_class() {
+        let parse = |args: &[&str]| {
+            Options::from_args(&mut crate::Args(args.iter().map(|arg| arg.to_string()).collect()))
+                .map(|options| options.host_cores)
+        };
+        assert_eq!(parse(&["--host-cores", "performance"]).unwrap(), Some(CoreClass::Performance));
+        assert_eq!(parse(&["--host-cores", "efficiency"]).unwrap(), Some(CoreClass::Efficiency));
+        assert_eq!(parse(&[]).unwrap(), None, "any core without it");
+        assert!(parse(&["--host-cores", "fast"]).is_err());
     }
 
     #[test]
