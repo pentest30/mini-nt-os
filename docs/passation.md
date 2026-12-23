@@ -13,11 +13,11 @@
       délai**.
     - Les autres processeurs interrompent à chaque tick de 10 ms. `set_resolution` et `CLOCK_INTERVAL_MS` n'existent
       plus.
-  - **Vérifié** : les tests hôte de `hal` et `ke`, dont une simulation de l'horloge sur la roue ; seize défauts
-    plantés y sont tous trouvés, huit autres au démarrage. En CI, `smoke` et `smp-boot` comptent les interruptions au
-    repos (31 en 300 ms au lieu de 300) et mesurent des attentes d'une milliseconde. `timer-resolution`, qui entre
-    dans la matrice, voit Sleep(1) en 1,2 ms. `clock-rtc`, `smp-threads`, `wave-out` et `dsound` passent. Rien n'a
-    été mesuré sous VirtualBox.
+  - **Vérifié** : les tests hôte de `hal` et `ke`, dont une simulation de l'horloge sur la roue ; dix-huit
+    défauts plantés y sont tous trouvés, huit autres au démarrage. En CI, `smoke` et `smp-boot` comptent les
+    interruptions au repos (31 en 300 ms au lieu de 300) et mesurent des attentes d'une milliseconde.
+    `timer-resolution`, qui entre dans la matrice, voit Sleep(1) en 1,2 ms. `clock-rtc`, `smp-threads`, `wave-out` et
+    `dsound` passent. Rien n'a été mesuré sous VirtualBox ni avec WHPX.
   - **Ce qui reste.** Rejouer *Ghost Recon* sous VirtualBox et relever la vitesse de la carte son. Un programme qui
     dort une milliseconde en boucle demande encore près de 1 000 interruptions par seconde.
 - **Un son sans trou** (`claude/hda-steady-stream`, M8, `hda`, Io, Ke, Ps).

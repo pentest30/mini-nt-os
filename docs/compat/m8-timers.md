@@ -442,9 +442,10 @@ minuteur *one-shot* reste à zéro après son interruption, il n'a plus de péri
 | Le DPC d'expiration ne réarme pas | `smoke` : le timer périodique d'une milliseconde expire toutes les 10 ms |
 | Un tick imputé à chaque interruption | `smoke` : 100 commutations en 200 ms, 8 à 31 attendues |
 
-Seize autres, dans `hal::clock`, `ke::timer` et `hal::timer`, font chacun échouer au moins un test hôte. La
-simulation de `ke::timer` rejoue l'horloge sur la roue en temps virtuel : le repos, une boucle de Sleep(1), sept
-dormeurs désaccordés (jamais plus de 1 001 interruptions en une seconde), un timer périodique sans dérive.
+Dix-huit autres, dans `hal::clock`, `ke::timer` et `hal::timer`, font chacun échouer au moins un test hôte, et chaque
+nouveau test hôte échoue sur au moins un d'eux. La simulation de `ke::timer` rejoue l'horloge sur la roue en temps
+virtuel : le repos, une boucle de Sleep(1), sept dormeurs désaccordés (jamais plus de 1 001 interruptions en une
+seconde), un timer périodique sans dérive.
 
 ## Écarts avec XP
 

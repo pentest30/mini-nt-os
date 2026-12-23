@@ -481,7 +481,8 @@ processeur). `dsound` n'a que 116 ms de son en file. Quatre causes, chacune mesu
 
 Après les quatre : aucun silence au menu, la souris immobile ou en mouvement, avec un réglage de VirtualBox en plus
 (`VBoxInternal/TM/TimerMillies` à 1). Le ralentissement du son pendant une mission a une autre cause, l'horloge à
-1 000 Hz ([`m8-timers.md`](m8-timers.md)).
+1 000 Hz de ce noyau. Elle n'interrompt plus que quand il le faut
+([`m8-timers.md`](m8-timers.md#lhorloge-à-la-demande-2026-12-23)) ; la mission est à rejouer.
 
 Les tests unitaires de `hda` jouent la file de `dsound` devant un contrôleur qui lit 16 Kio d'un coup, et vérifient
 que la position ne lit aucun registre. Le scénario `sound-busy` (`tests/native/sndbusy1.c`) joue 25 tampons de 20 ms

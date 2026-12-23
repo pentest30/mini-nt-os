@@ -37,9 +37,9 @@ démarre les autres processeurs un à un.
   dans le même ordre, donc les mêmes sélecteurs ; RSP0, la pile de double faute et le descripteur du TEB à chacun),
   l'IDT commune, les MSR de SYSENTER, l'état FPU, CR0 et CR4 du BSP, CR8 à PASSIVE_LEVEL, et l'APIC local
   (`hal::timer::init_processor`). Deux piles de `mm::kstack` par AP : la première, puis celle de ses doubles fautes.
-- **L'APIC d'un AP** : le mode x2APIC si le BSP y est, LINT0 masqué, LINT1 pour les NMI, son horloge à chaque tick de 10 ms
-  (ADR-028) d'après l'étalonnage du BSP. QEMU remet les interruptions ExtINT du 8259 (le clavier, la souris) à chaque APIC qui accepte
-  LINT0 : elles ne vont qu'au BSP.
+- **L'APIC d'un AP** : le mode x2APIC si le BSP y est, LINT0 masqué, LINT1 pour les NMI, son horloge à chaque tick de
+  10 ms (ADR-028) d'après l'étalonnage du BSP. QEMU remet les interruptions ExtINT du 8259 (le clavier, la souris) à
+  chaque APIC qui accepte LINT0 : elles ne vont qu'au BSP.
 - **L'horloge** : seule l'interruption du BSP fait avancer le temps et appelle Ke (`hal::idt::boot_processor_clock`).
   Celle d'un AP compte ses interruptions dans son KPCR.
 - **Un AP démarré** le dit (« [smp] processor N (APIC N) running ») et reste inactif (`sti; hlt`). Le BSP vérifie
@@ -111,8 +111,8 @@ que leur affinité lui permet.
   de restaurer son état FPU ; `delete_thread` et le reaper de Ps (`ke::sched::wait_until_switched_out`) l'attendent
   avant de rendre sa mémoire et sa pile. Pas d'interblocage : chaque processeur remet l'ancien thread en file et
   prend le nouveau d'un seul tenant, sous le verrou.
-- **L'horloge d'un AP** impute ses ticks au quantum de son thread courant (`hal::timer::processor_ticks` : l'écart du
-  temps d'interruption global depuis sa dernière interruption, que QEMU sans accélérateur fond parfois).
+- **L'horloge d'un AP** impute ses ticks au quantum de son thread courant (`hal::timer::processor_clock` : l'écart de
+  l'heure du TSC depuis sa dernière interruption, que QEMU sans accélérateur fond parfois).
 - **Les DPC** vont dans la file du processeur qui les insère ; un DPC retient sa file (`KDpc::queue`), et son retrait
   prend le verrou de celle-ci. **Les APC noyau** d'un thread qui s'exécute ailleurs y demandent l'interruption APC
   par une IPI (`Platform::request_remote_apc_interrupt`, `REQUEST_APC`).

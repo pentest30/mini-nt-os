@@ -80,6 +80,10 @@ impl Default for NextInterrupt {
 }
 
 impl NextInterrupt {
+    /// A clock not armed yet: any deadline is before its target.
+    ///
+    /// # IRQL
+    /// Any level.
     pub const fn new() -> Self {
         Self { target: AtomicU64::new(u64::MAX), not_before: AtomicU64::new(0) }
     }

@@ -1698,11 +1698,11 @@ fn demand_paging_self_test() {
 /// A copy from outside a space (`AddressSpace::read_bytes`, MmCopyVirtualMemory)
 /// against another thread that resolves the same page: the boot thread reads
 /// committed pages never touched, one after the other, while a thread above it,
-/// woken at each clock interrupt (every millisecond), writes the page being
-/// read. An interrupt that lands as the copy finds its page absent switches to
-/// that thread, which maps the page; the copy must then read it, not take the
-/// page now present for an access violation (the STOP 0x1E once seen in
-/// `process_round`).
+/// woken every millisecond by the clock interrupt its wait asks for, writes the
+/// page being read. An interrupt that lands as the copy finds its page absent
+/// switches to that thread, which maps the page; the copy must then read it,
+/// not take the page now present for an access violation (the STOP 0x1E once
+/// seen in `process_round`).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, interrupts enabled.

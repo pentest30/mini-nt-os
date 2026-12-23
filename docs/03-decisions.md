@@ -971,7 +971,8 @@ Mm garde déjà la mémoire sous 1 Mio hors de la base PFN pour le trampoline de
 - **L'horloge.** Chaque CPU programme son minuteur de l'APIC, avec l'étalonnage du BSP : le BSP pour la prochaine
   échéance, les autres pour le prochain tick de 10 ms (ADR-028). Seul le BSP avance le temps d'interruption (ADR-026),
   écrit `KUSER_SHARED_DATA` et expire les timers ; un autre CPU lui demande par une IPI de réarmer son horloge pour un
-  timer plus proche. Chaque CPU tire ses ticks de 10 ms de l'heure du TSC et les impute au quantum de son thread.
+  timer plus proche. Le BSP tire ses ticks de 10 ms du temps d'interruption, les autres de l'heure du TSC ; chacun
+  les impute au quantum de son thread.
 - **Ce que voient les programmes.**
   - Le nombre de processeurs : SystemBasicInformation (NumberOfProcessors, ActiveProcessorsAffinityMask), le PEB,
     la variable NUMBER_OF_PROCESSORS, une clé `CentralProcessor\n` par CPU.
