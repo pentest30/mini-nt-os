@@ -1,7 +1,7 @@
 # Notes de passation
 
-- **L'horloge n'interrompt que quand il le faut** (`claude/clock-one-shot`, M8, HAL et Ke ; ADR-028, toujours
-  proposée ; [`compat/m8-timers.md`](compat/m8-timers.md#lhorloge-à-la-demande-2026-12-23)).
+- **L'horloge n'interrompt que quand il le faut** (`claude/clock-one-shot`, M8, HAL et Ke ; ADR-028,
+  acceptée le 2026-12-23 ; [`compat/m8-timers.md`](compat/m8-timers.md#lhorloge-à-la-demande-2026-12-23)).
   - **Avant.** 1 000 interruptions par seconde, même au repos. Pendant *Ghost Recon*, VirtualBox n'en livrait que 780 :
     son horloge prenait 28 s de retard en 97 s, et le son jouait à 78 % de sa vitesse.
   - **Ce qui change.**
@@ -37,8 +37,10 @@
   - **Fait.** Le 2026-12-23, sous VirtualBox : installé (1 772 s), menu principal, une mission jouée par le
     mainteneur, avec le son. SafeDisc n'intervient pas.
   - **Le premier critère du M8 est coché.** Le même jour, le mainteneur a rejoué une mission avec l'horloge à la demande
-    (ADR-028) et la confirme jouable, au son normal : la carte son à 100 %, aucun retard de l'horloge
-    ([la partie](compat/ghost-recon.md#la-mission-rejouée-avec-lhorloge-à-la-demande-le-2026-12-23)).
+    (ADR-028), au son normal : la carte son à 100 %, aucun retard de l'horloge
+    ([la partie](compat/ghost-recon.md#la-mission-rejouée-avec-lhorloge-à-la-demande-le-2026-12-23)). Il a ensuite
+    fini la première mission, la souris corrigée
+    ([le récit](compat/ghost-recon.md#la-première-mission-finie-la-souris-corrigée-le-2026-12-23)).
   - **Ce qui reste.** Le second critère du M8 (Quake à 20 images par seconde). Le banc `grgog.c` : l'installation
     visible, le mode silencieux étant refusé par l'installeur.
 - **La souris de DirectInput au-delà du bord de l'écran** (`claude/win32k-mouse-past-edge`, M8, win32k).
@@ -66,7 +68,8 @@
     VirtualBox capture la souris au premier clic
     ([`compat/vbox.md`](compat/vbox.md#résolu--le-curseur-qui-bute-avant-le-haut-de-lécran-la-souris-absolue)).
   - **Vérifié.** Les tests hôte ; le jeu, sur une copie de la VM VirtualBox : `IMouse.AbsoluteSupported` passe à 0 avec
-    son mode de 640×480, et revient à 1 quand il se ferme. La capture au clic dans la fenêtre, pas encore. La CI n'a pas de VMMDev.
+    son mode de 640×480, et revient à 1 quand il se ferme. Puis dans la fenêtre du mainteneur, une mission entière.
+    La CI n'a pas de VMMDev.
   - **Ce qui reste.** Un programme en plein écran au mode du bureau n'est pas reconnu.
 - **Les défauts de ReactOS corrigés sur une copie, `user32` d'abord** (`claude/xtask-reactos-fixes`, M8, xtask ;
   ADR-032 acceptée ; [`compat/corrections-reactos.md`](compat/corrections-reactos.md)).

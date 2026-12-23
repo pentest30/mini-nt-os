@@ -175,8 +175,9 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
 
 **Critères de sortie**
 - [x] *Ghost Recon* (GOG) atteint le menu principal, puis une mission jouable (`docs/compat/ghost-recon.md`).
-  Coché le 2026-12-23 : le mainteneur a joué une mission sous VirtualBox et la confirme jouable, avec un son normal
-  ([la partie](compat/ghost-recon.md#la-mission-rejouée-avec-lhorloge-à-la-demande-le-2026-12-23)). Le chemin jusque-là :
+  Coché le 2026-12-23 : le mainteneur a fini la première mission sous VirtualBox, avec un son normal et la souris
+  corrigée ([la partie](compat/ghost-recon.md#la-première-mission-finie-la-souris-corrigée-le-2026-12-23)). Le chemin
+  jusque-là :
   Le mainteneur n'a que le CD de 2001, protégé par SafeDisc v2 : il l'a fait essayer jusqu'au contrôle de SafeDisc
   le 2026-12-12 ([le CD](compat/ghost-recon.md#le-cd-du-mainteneur-safedisc-v2-le-2026-12-12), sans contourner
   SafeDisc). L'installation va au bout ; le jeu s'arrête au premier pas de SafeDisc, l'installation du pilote

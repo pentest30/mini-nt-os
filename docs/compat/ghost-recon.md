@@ -409,6 +409,28 @@ les fichiers du jeu et calcule leur MD5 avant de le lancer ; les temps, en ms :
 À horloge égale, le DMA lit donc environ deux fois plus vite. L'horloge semble en gagner encore, ce qu'un seul essai
 de `main` ne suffit pas à établir.
 
+## La première mission finie, la souris corrigée, le 2026-12-23
+
+**La souris.** En tournant assez d'un côté, la vue s'arrêtait. Deux bords la bloquaient :
+- celui de la fenêtre de VirtualBox : avec l'intégration de la souris, Mino recevait la place du pointeur de l'hôte.
+  Un jeu en plein écran a maintenant toute la souris (PR 307, [`vbox.md`](vbox.md)) ;
+- celui de l'écran de Mino : le jeu prend sa souris sans exclusivité, et les crochets d'où `dinput` tire ses
+  mouvements recevaient un point borné à l'écran (PR 306, [`m8-directinput.md`](m8-directinput.md)).
+
+Sur une copie de la machine virtuelle, la souris poussée 24 fois de 60 pixels vers la droite, dans la même mission
+(MP06), tournait la vue 2 fois avant ces corrections, et 23 fois après.
+
+**La partie du mainteneur.** De 23 h 03 à 23 h 25, avec un noyau qui réunit les PR 305, 306 et 307, il a fini la première
+mission (la carte `m01_caves`). Il dit la souris « not bad at all » et note quelques arrêts brefs, « not too bad ». Ni
+STOP, ni ligne « io: ATA ».
+
+**Les arrêts brefs.** Pendant quatre minutes de cette partie, l'image et la place du processeur ont été relevées toutes
+les 54 ms :
+- le jeu affiche de 7 à 19 images par seconde (cette mesure n'en voit pas plus de 18,5) ;
+- sur les 200 dernières secondes, trois arrêts de 280 à 440 ms ;
+- 17 % du processeur vont aux suites de pages de `mm::vad`, parcourues depuis la première à chaque faute de page et à
+  chaque commit. La PR 308 les cherche directement ; son gain dans le jeu n'est pas encore mesuré.
+
 ## Ce qu'a montré l'ancienne architecture
 
 Observé entre les commits `bc5bdd4` et `6d3e235`, avec des stubs Win32 dans le noyau.

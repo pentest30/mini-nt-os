@@ -42,7 +42,7 @@ renumérote la sienne.
 | 025 | Direct3D : un ICD OpenGL Mesa llvmpipe construit pour XP depuis des sources épinglées, annoncé par le pilote d'affichage | Remplacée par l'ADR-027 |
 | 026 | Horloge : le temps d'interruption suit le TSC, pas le compte des interruptions | Acceptée |
 | 027 | Direct3D : l'ICD Mesa de l'ADR-025 en Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope | Acceptée |
-| 028 | Horloge : une résolution d'une milliseconde, une interruption seulement quand il le faut, le quantum compté en ticks de 10 ms | **Proposée** (scénarios `timer-resolution` et `smoke`) |
+| 028 | Horloge : une résolution d'une milliseconde, une interruption seulement quand il le faut, le quantum compté en ticks de 10 ms | Acceptée |
 | 029 | SMP au M8 : les processeurs de la MADT démarrés par INIT-SIPI-SIPI, files prêtes communes sous le verrou dispatcher global | Acceptée |
 | 030 | Son : le noyau sert à `mmixer` un sous-ensemble de *kernel streaming* | Acceptée |
 | 031 | win32k sur plusieurs processeurs : un verrou global de USER, les threads GUI libres | Acceptée |
@@ -781,7 +781,8 @@ environ. Reste : le débit de `d3d9-fps` sur un hôte au repos.
 
 ## ADR-028 — Horloge : une résolution d'une milliseconde, une interruption seulement quand il le faut, le quantum compté en ticks de 10 ms
 
-**Statut.** Proposée le 2026-12-09, précisée le 2026-12-23. L'horloge interrompait d'abord toutes les millisecondes ;
+**Statut.** Acceptée par le mainteneur le 2026-12-23 (« I accept it »), après une mission entière de *Ghost Recon*
+jouée avec elle. Proposée le 2026-12-09, précisée le 2026-12-23. L'horloge interrompait d'abord toutes les millisecondes ;
 elle n'interrompt plus que quand il le faut.
 
 **Contexte.** Les jeux de l'époque appellent timeBeginPeriod(1). Ils attendent ensuite qu'un Sleep(1), une attente
