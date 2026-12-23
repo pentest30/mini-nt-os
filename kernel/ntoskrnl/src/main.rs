@@ -963,40 +963,45 @@ fn tpr_self_test() {
         assert_eq!(seen, ClockWatch::Masked, "clock interrupt not held pending at HIGH_LEVEL");
         assert_eq!(hal::timer::interrupt_time(), masked_at, "clock interrupt delivered at HIGH_LEVEL");
     }
-    assert!(hal::timer::interrupt_time() > masked_at, "pending clock interrupt not delivered on IRQL drop");
+    assert!(
+        hal::timer::clock_interrupt_unmasked(masked_at, PERIODS),
+        "pending clock interrupt not delivered on IRQL drop"
+    );
     log::info!("[smoke] TPR: clock ticks at DISPATCH_LEVEL, masked at HIGH_LEVEL, delivered on drop");
 }
 
-/// The clock (ADR-026): periods masked at HIGH_LEVEL cost no time. The APIC
+/// The clock (ADR-026): the time masked at HIGH_LEVEL is not lost. The APIC
 /// keeps one interrupt pending, and the interrupt time catches up with the
 /// TSC when it runs; counted by interrupts, the clock lost all the others
 /// (here, 51 to 64 % of the TSC under TCG on a Windows host that throttled
 /// QEMU's timers, docs/compat/m8-direct3d.md). The interrupt is pending when
 /// the IRQL drops: a loaded host can raise it late (`tpr_self_test`).
+///
+/// The time masked is the TSC's, not periods of the APIC timer: VirtualBox
+/// can count these faster for a while (100 of them in 93 ms,
+/// docs/compat/vbox.md).
 fn clock_self_test() {
-    use core::sync::atomic::Ordering;
     use hal::irql::{Irql, IrqlGuard};
     use hal::timer::ClockWatch;
 
-    const PERIODS: u32 = clock_periods(100);
-    let interval = hal::timer::CLOCK_INTERVAL_100NS.load(Ordering::Relaxed);
+    const MASKED_MS: u64 = 100;
     let before;
     {
         let _high = IrqlGuard::raise(Irql::High);
         before = hal::timer::interrupt_time();
-        hal::timer::spin_periods(1 + PERIODS);
+        hal::timer::delay_microseconds(MASKED_MS * 1_000);
         let seen = hal::timer::watch_clock_interrupt(1);
         assert_eq!(seen, ClockWatch::Masked, "clock interrupt not held pending at HIGH_LEVEL");
     }
-    // The last tick before the masking, then more than PERIODS + 1 periods:
-    // more than PERIODS intervals, the period being the interval to the
-    // calibration's error (it lasts up to 4.5 % more under TCG).
-    let advance = hal::timer::interrupt_time() - before;
+    // A hypervisor can deliver it after the drop.
     assert!(
-        advance >= u64::from(PERIODS) * interval,
-        "{PERIODS} periods masked advanced the interrupt time by {advance} x 100 ns"
+        hal::timer::clock_interrupt_unmasked(before, clock_periods(MASKED_MS)),
+        "clock interrupt not delivered on IRQL drop"
     );
-    log::info!("[smoke] clock: {PERIODS} periods masked at HIGH_LEVEL cost no time");
+    // From the last tick before the masking to the first one after it.
+    let advance = hal::timer::interrupt_time() - before;
+    assert!(advance >= MASKED_MS * 10_000, "{MASKED_MS} ms masked advanced the interrupt time by {advance} x 100 ns");
+    log::info!("[smoke] clock: {MASKED_MS} ms masked at HIGH_LEVEL cost no time");
 }
 
 /// Starts a kernel thread on a fresh guarded kernel stack (`mm::kstack`);
@@ -10216,6 +10221,14 @@ fn mount_boot_volumes() {
         ),
         Some(Err(status)) => log::warn!("[boot] Io: the ATA system disk holds no supported volume: {status}"),
         None => {}
+    }
+    if volumes.disk.is_some() {
+        let drive = if volumes.disk_primary {
+            hal::ata::AtaDrive::new(hal::ata::PRIMARY, false)
+        } else {
+            io_manager::SYSTEM_DISK
+        };
+        log::info!("[boot] Io: ATA {drive}: blocks of {} sectors", drive.block_sectors());
     }
     match volumes.system {
         Some(system) => log::info!("[boot] Io: \\GLOBAL??\\C: -> {system}, \\SystemRoot -> {system}\\WINDOWS"),

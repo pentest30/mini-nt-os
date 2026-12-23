@@ -1,0 +1,26 @@
+# Objects created with an empty name (tests/native/noname1.c, MinGW, linked to
+# ReactOS's ntdll and kernel32): NONAME1.EXE takes the place of winlogon.exe.
+# CreateEventW(L"") and its like create an object without a name, as ReactOS
+# (ob/oblife.c, ObpCaptureObjectName). Looked up relative to
+# \BaseNamedObjects, the empty name was that directory: ERROR_INVALID_HANDLE,
+# of which the second stage of an Inno Setup 5.5 installer died.
+# See docs/compat/ghost-recon.md.
+features = test-smss
+requires = userland, native
+initial-command = NONAME1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [noname] step 1: CreateEventW: a handle, error 0
+expect = [noname] step 1: set 1, wait 0
+expect = [noname] step 2: CreateEventW: a handle, error 0
+expect = [noname] step 2: another event: wait 258
+expect = [noname] step 3: CreateMutexW: a handle, error 0
+expect = [noname] step 3: CreateSemaphoreW: a handle, error 0
+expect = [noname] step 3: CreateFileMappingW: a handle, error 0
+expect = [noname] step 4: a name: a handle, error 0
+expect = [noname] step 4: the same name: a handle, error 183
+expect = [noname] done
+
+forbid = no handle, error
+forbid = *** STOP:

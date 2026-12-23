@@ -242,6 +242,9 @@ d'Administrator :
 - installe le jeu dans `C:\GOG Games\Ghost Recon` par l'installeur lui-même, en silence
   (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`), et imprime son journal (`/LOG`) : ses lignes d'erreur et ses
   60 dernières lignes ;
+- s'arrête, et le run échoue, quand un dialogue de l'installeur reste 30 s à l'écran (personne n'y répond :
+  `tests/native/dialog_watch.h`, scénario `stuck-dialog`) ou quand l'installation finit sans `GhostRecon.exe`. Au
+  premier run, le banc a attendu des heures devant une boîte parue 4 s après le départ ;
 - vérifie les sections de `GhostRecon.exe` (aucune `stxt`), l'absence du service `secdrv` avant et après
   l'installation, puis après le jeu, et signale les fichiers de SafeDisc ;
 - renomme `dbghelp.dll`, lance le jeu avec `-nointro` dans son répertoire et le regarde 600 s.
@@ -278,11 +281,27 @@ processus (`ke::fpu`, `sys::exceptions`), comme les autres fautes du processeur,
 `STATUS_FLOAT_MULTIPLE_TRAPS` pour SSE. Le programme `S1FLT.EXE` du scénario `native` le vérifie, sans rien de
 l'installeur.
 
-**Ce qui n'est pas encore prouvé.** La cause de l'exception : ce journal ne donnait ni son adresse, ni l'état x87. Le
-noyau journalise maintenant les seize premières. La piste la plus forte est NtGdiGetTransform, sans handler. `gdiplus`
-(graphics.c, get_gdi_transform) ne regarde pas son résultat et prend alors pour matrice du DC six nombres non
-initialisés. L'exception tombe juste après son premier redimensionnement d'image (« Unimplemented interpolation 6 »),
-dont les coordonnées passent par cette matrice. Le prochain essai sous VirtualBox le dira.
+**La cause.** NtGdiGetTransform n'avait pas de handler. `gdiplus` (graphics.c, get_gdi_transform) ne regarde pas son
+résultat et prenait alors pour matrice du DC six nombres non initialisés. Avec ce service et les exceptions livrées au
+processus, sous VirtualBox, le journal du noyau (les seize premières exceptions flottantes) n'en montre plus aucune, et
+l'installeur prépare tout son assistant.
+
+### Le deuxième blocage : un nom d'objet vide, le 2026-12-23
+
+Vu sous VirtualBox, avec la correction du premier blocage (`MEM_TOP_DOWN`). L'installeur déballe son second étage et le
+lance. Ce second étage montre « Access violation at address 7C949874 in module 'ntdll.dll'. Write of address
+0000000C. » et s'arrête.
+
+Cette faute n'est pas la première erreur. Lu dans le code du second étage (Delphi 2009), sans rien y changer :
+- au démarrage, l'unité `Classes` crée un événement par `CreateEventW(NULL, TRUE, FALSE, L"")` ; un échec lève
+  EOSError, ici avec l'erreur 6 (ERROR_INVALID_HANDLE), que le journal série montre ;
+- la faute vient ensuite : `RtlEnterCriticalSection` reçoit l'adresse 8, le champ d'un objet qui n'existe pas.
+  D'après l'ordre des deux erreurs, c'est le nettoyage après la première.
+
+La cause était dans Ob. `kernel32` passe ce nom vide relatif à `\BaseNamedObjects`, avec `OBJ_OPENIF`. La recherche d'un
+nom vide rendait ce répertoire lui-même, qui n'est pas un événement : STATUS_OBJECT_TYPE_MISMATCH. ReactOS ne garde
+pas un nom de longueur nulle (`ob/oblife.c`, ObpCaptureObjectName) et crée l'objet sans nom ; `ob::insert_object` fait
+de même. Le scénario `empty-object-name` fait les mêmes appels, sans rien de l'installeur.
 
 ## Ce que le jeu attend du système
 

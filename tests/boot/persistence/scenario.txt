@@ -13,6 +13,8 @@ cpus     = default
 timeout  = 180
 
 expect = [boot] Io: system disk \Device\HarddiskVolume1 (ATA, secondary master, FAT32
+# READ and WRITE MULTIPLE (hal::ata): QEMU's disk takes 16 sectors a block.
+expect = [boot] Io: ATA secondary master: blocks of 16 sectors
 expect = [boot] Io: \GLOBAL??\C: -> \Device\HarddiskVolume1
 expect = [m4] install: prepare refused the protected disk 2
 expect = [m4] persistence: first boot: C:\PERSIST\DATA.TXT written

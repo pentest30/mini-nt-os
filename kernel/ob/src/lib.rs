@@ -61,7 +61,8 @@ pub fn namespace() -> &'static Namespace {
 }
 
 /// ObInsertObject : nomme `object` si `name` est donné (absolu, ou relatif
-/// au répertoire `root`), puis donne à `table` un handle sur lui, avec les
+/// au répertoire `root`) et n'est pas vide (un nom vide est l'absence de nom,
+/// ObpCaptureObjectName), puis donne à `table` un handle sur lui, avec les
 /// droits accordés pour `desired`, héritable avec `OBJ_INHERIT`. Avec
 /// `OBJ_OPENIF` et un nom pris par un objet du même type, le handle est sur
 /// celui-là et le statut rendu `STATUS_OBJECT_NAME_EXISTS`. Si le handle ne
@@ -78,6 +79,9 @@ pub fn insert_object(
     table: &HandleTable,
     desired: AccessMask,
 ) -> Result<(Handle, NtStatus), NtStatus> {
+    // Looked up, an empty name would be `root` itself: CreateEvent(L"") found
+    // the directory \BaseNamedObjects where it wanted a new event.
+    let name = name.filter(|name| !name.is_empty());
     let (target, status) = match name {
         None => (object, STATUS_SUCCESS),
         Some(name) => match namespace.insert(&object, name, root, attributes)? {
@@ -176,6 +180,24 @@ mod tests {
         assert_eq!(status, STATUS_OBJECT_NAME_EXISTS);
         assert!(Arc::ptr_eq(&table.reference(handle, None, AccessMask::NONE).unwrap(), &first));
         assert_eq!(first.handle_count(), 2);
+    }
+
+    /// CreateEvent(L"") of kernel32: an empty name relative to
+    /// `\BaseNamedObjects`, `OBJ_OPENIF`. An event without a name, not that
+    /// directory (`STATUS_OBJECT_TYPE_MISMATCH`: Delphi 2009's run-time
+    /// library, as it starts).
+    #[test]
+    fn an_empty_name_is_no_name() {
+        let ns = Namespace::new();
+        let table = HandleTable::new();
+        let directory = ns.open(BNO, None, None, 0).unwrap();
+        for (root, attributes) in [(Some(&directory), OBJ_OPENIF), (Some(&directory), 0), (None, OBJ_OPENIF)] {
+            let object = event();
+            let (handle, status) = insert_object(&ns, object.clone(), Some(""), root, attributes, &table, ALL).unwrap();
+            assert_eq!(status, STATUS_SUCCESS);
+            assert!(Arc::ptr_eq(&table.reference(handle, None, AccessMask::NONE).unwrap(), &object));
+            assert_eq!(object.name(), None);
+        }
     }
 
     #[test]

@@ -26,6 +26,9 @@
 #   the second crossing the first: the clip region from 100, 150 to 140, 163
 #   (GetClipBox), which cuts a TextOutW, then SelectClipRgn(NULL), which gives
 #   back the client area.
+# - GetTransform (NtGdiGetTransform), the matrices of a DC with a viewport and
+#   a window origin, and GetOutlineTextMetricsW, which gdi32 computes with one
+#   of them (M8: gdiplus makes no font without it).
 # It ends with status 0x600D, 5 s after `[text] done`: its windows go with
 # its process, and the screen is captured meanwhile.
 # Update with each step (docs/compat/m6-fenetres.md).
@@ -41,6 +44,14 @@ expect = [text] GetStockObject: DEFAULT_GUI_FONT a font (type 6), SYSTEM_FONT a 
 expect = [text] GetObjectW(the bold font): 92, height -11, weight 700, Tahoma
 expect = [text] GetObjectW(DEFAULT_GUI_FONT): 92, height -11, MS Shell Dlg
 forbid = NtGdiExtGetObjectW (0x1090) is not implemented
+expect = [text] GetOutlineTextMetricsW(the bold font): done, height 13 and 13, em square 2048
+expect = [text] GetTransform(203): 1, 3f800000 00000000 00000000 3f800000, 00000000 00000000
+expect = [text] GetTransform(204): 1, 3f800000 00000000 00000000 3f800000, 40000000 c1800000
+expect = [text] GetTransform(304): 1, 3f800000 00000000 00000000 3f800000, 40000000 c1800000
+expect = [text] GetTransform(402): 1, 3f800000 00000000 00000000 3f800000, c0000000 41800000
+expect = [text] GetTransform(302): 0, 00000000 00000000 00000000 00000000, 00000000 00000000
+expect = [text] GetTransform(402) to NULL: 0, error 87
+forbid = NtGdiGetTransform failed!
 expect = [text] TextOutW: 1
 expect = [text] ExtTextOutW, opaque and clipped: 1
 expect = [text] TextOutW, bold: 1
