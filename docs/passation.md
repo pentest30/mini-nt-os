@@ -1,5 +1,15 @@
 # Notes de passation
 
+- **Les fichiers s'écrivent par suites de secteurs** (`claude/io-write-runs`, M8, Io).
+  - **Avant.** Chaque secteur de 512 octets écrit était une commande ATA : 128 pour les 64 Kio d'un NtWriteFile. Sous
+    VirtualBox, l'installeur de *Ghost Recon* écrivait 370 Kio par seconde. Le processeur virtuel y passait 78 % du
+    temps arrêté, 7 100 fois par seconde, dont 6 100 pour les ports du disque.
+  - **Ce qui change.** `BlockDevice::write_sectors`, que chaque couche transmet (`PartitionDevice`, `SectorCache`,
+    `AtaDisk`, 256 secteurs par commande au plus) ; `FatVolume::write_into` écrit d'un coup les clusters qui se
+    suivent. Les secteurs vont au disque dans le même ordre. Une suite qui échoue quitte toute la mémoire du cache.
+  - **Vérifié** : tests hôte d'Io, dont un de `File` jusqu'au disque (64 Kio en une commande).
+  - **Ce qui reste.** Chaque secteur garde deux à trois accès aux ports (l'état, puis ses données), en lecture comme en
+    écriture : READ et WRITE MULTIPLE dans `hal::ata`, la PR suivante.
 - **`MEM_TOP_DOWN`, le premier blocage de *Ghost Recon* de GOG** (`claude/mm-mem-top-down`, M8, Mm et Ps ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-premier-blocage--mem_top_down-le-2026-12-23)).
   - **Avant.** Le premier run (WHPX) a montré l'installeur arrêté en 4 s sur « Out of memory. ». Le gestionnaire de

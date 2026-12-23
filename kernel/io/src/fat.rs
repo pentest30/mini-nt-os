@@ -21,8 +21,8 @@ pub enum FatError {
     Corrupt,
 }
 
-/// The most a file read asks of its device in one call (a run of contiguous
-/// clusters): 256 sectors of 512 bytes, one ATA command.
+/// The most a file read or write asks of its device in one call (a run of
+/// contiguous clusters): 256 sectors of 512 bytes, one ATA command.
 const MAX_RUN_BYTES: usize = 128 * 1024;
 
 pub trait BlockDevice {
@@ -45,6 +45,22 @@ pub trait BlockDevice {
     fn write_sector(&self, _lba: u64, _data: &[u8]) -> Result<(), FatError> {
         Err(FatError::ReadOnly)
     }
+    /// Writes the `data.len() / sector_size` consecutive sectors from `lba`
+    /// (`data` holds whole sectors), in that order: one at a time, unless
+    /// the device writes them in fewer commands (an ATA disk: 256 sectors a
+    /// command). A device around another must hand the run on, or each
+    /// sector costs a command again. After an error, any of these sectors
+    /// may hold its new bytes or its old ones.
+    fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+        let size = self.sector_size() as usize;
+        if size == 0 || !data.len().is_multiple_of(size) {
+            return Err(FatError::Io);
+        }
+        for (i, sector) in data.chunks_exact(size).enumerate() {
+            self.write_sector(lba + i as u64, sector)?;
+        }
+        Ok(())
+    }
     /// Makes what was written reach the medium; nothing to do for a device
     /// without a cache.
     fn flush(&self) -> Result<(), FatError> {
@@ -65,6 +81,9 @@ impl<D: BlockDevice + ?Sized> BlockDevice for alloc::boxed::Box<D> {
     fn write_sector(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
         (**self).write_sector(lba, data)
     }
+    fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+        (**self).write_sectors(lba, data)
+    }
     fn flush(&self) -> Result<(), FatError> {
         (**self).flush()
     }
@@ -82,6 +101,9 @@ impl<D: BlockDevice + ?Sized> BlockDevice for &mut D {
     }
     fn write_sector(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
         (**self).write_sector(lba, data)
+    }
+    fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+        (**self).write_sectors(lba, data)
     }
     fn flush(&self) -> Result<(), FatError> {
         (**self).flush()
@@ -620,6 +642,18 @@ impl<D: BlockDevice> FatVolume<D> {
     fn write_device(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
         self.written.store(true, Ordering::Release);
         self.device.write_sector(lba, data)
+    }
+
+    /// Writes the consecutive sectors from `lba` that `data` holds (whole
+    /// sectors) to the device, which then needs a flush: one call for
+    /// [`MAX_RUN_BYTES`].
+    fn write_device_run(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+        self.written.store(true, Ordering::Release);
+        let sectors = (MAX_RUN_BYTES / self.bytes_per_sector()) as u64;
+        for (i, run) in data.chunks(MAX_RUN_BYTES).enumerate() {
+            self.device.write_sectors(lba + i as u64 * sectors, run)?;
+        }
+        Ok(())
     }
 
     /// Mount and open a file in a single stack frame, avoiding cross-frame copy of FatVolume.
@@ -1165,12 +1199,7 @@ impl<D: BlockDevice> FatVolume<D> {
     }
 
     fn zero_cluster(&self, cluster: u32) -> Result<(), FatError> {
-        let zero = vec![0u8; self.bytes_per_sector()];
-        let first = self.cluster_to_lba(cluster);
-        for i in 0..u64::from(self.bpb.sectors_per_cluster) {
-            self.write_device(first + i, &zero)?;
-        }
-        Ok(())
+        self.write_device_run(self.cluster_to_lba(cluster), &vec![0u8; self.cluster_bytes() as usize])
     }
 
     /// A free cluster, zeroed, and the last of its chain: `hint` if it is
@@ -1317,7 +1346,12 @@ impl<D: BlockDevice> FatVolume<D> {
     /// holds it (`Corrupt` otherwise); its clusters found from its cursor.
     /// A sector it writes part of is read first, unless it starts at or past
     /// the byte `fresh` (the clusters a write adds): it is then made from
-    /// zeros.
+    /// zeros. The whole sectors go to the device in runs, as long as the
+    /// clusters follow each other on the disk: each sector was a command of
+    /// its own, and a write of 64 Kio took 128 of them (the installer of
+    /// Ghost Recon wrote 370 Kio a second under VirtualBox, where each
+    /// access to a port of the disk stops the virtual processor). The
+    /// sectors go in the same order as one by one.
     fn write_into(&self, first: u32, offset: u64, data: &[u8], fresh: u64) -> Result<(), FatError> {
         let bps = self.bytes_per_sector() as u64;
         let per_cluster = bps * u64::from(self.bpb.sectors_per_cluster);
@@ -1325,19 +1359,30 @@ impl<D: BlockDevice> FatVolume<D> {
         let mut done = 0usize;
         while done < data.len() {
             let at = offset + done as u64;
-            let cluster = match self.cluster_at(first, (at / per_cluster) as u32) {
+            let index = (at / per_cluster) as u32;
+            let cluster = match self.cluster_at(first, index) {
                 Err(FatError::NotFound) => return Err(FatError::Corrupt),
                 cluster => cluster?,
             };
             let lba = self.cluster_to_lba(cluster) + (at % per_cluster) / bps;
             let within = (at % bps) as usize;
+            let whole = (data.len() - done) / bps as usize * bps as usize;
+            if within == 0 && whole > 0 {
+                let before = (at % per_cluster) as usize;
+                let wanted = (before + whole).div_ceil(per_cluster as usize);
+                let (run, last) = self.contiguous_run(cluster, wanted);
+                let take = (run * per_cluster as usize - before).min(whole);
+                self.write_device_run(lba, &data[done..done + take])?;
+                // The next walk of the chain goes on from the run's end.
+                self.remember(first, index + run as u32 - 1, last);
+                done += take;
+                continue;
+            }
             let take = (bps as usize - within).min(data.len() - done);
-            if take < bps as usize {
-                if at - within as u64 >= fresh {
-                    sector.fill(0);
-                } else {
-                    self.device.read_sector(lba, &mut sector)?;
-                }
+            if at - within as u64 >= fresh {
+                sector.fill(0);
+            } else {
+                self.device.read_sector(lba, &mut sector)?;
             }
             sector[within..within + take].copy_from_slice(&data[done..done + take]);
             self.write_device(lba, &sector)?;
