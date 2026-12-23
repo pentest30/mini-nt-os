@@ -887,6 +887,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   en silence, vérifie que `GhostRecon.exe` n'a pas de section `stxt` et qu'il n'y a pas de service `secdrv`, signale
   les fichiers de SafeDisc que l'installation laisse, renomme `dbghelp.dll` puis lance le jeu ; scénario
   `ghost-recon-gog` (hors CI). Son contenu, lu dans son index, ne porte aucun redistribuable de Microsoft.
+  Premier blocage, « Out of memory. » : MEM_TOP_DOWN refusé à Delphi. Une plage sans base va maintenant à la plus haute
+  place libre (`mm::virtual_alloc::allocate_below`, bornée par ZeroBits), et un TEB dans la plus haute page libre sous
+  le PEB (`AddressSpace::allocate_highest_page`) ; scénario `mem-top-down` (`tests/native/topdown1.c`).
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

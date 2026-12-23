@@ -1,5 +1,23 @@
 # Notes de passation
 
+- **`MEM_TOP_DOWN`, le premier blocage de *Ghost Recon* de GOG** (`claude/mm-mem-top-down`, M8, Mm et Ps ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-premier-blocage--mem_top_down-le-2026-12-23)).
+  - **Avant.** Le premier run (WHPX) a montré l'installeur arrêté en 4 s sur « Out of memory. ». Le gestionnaire de
+    mémoire de Delphi prend un bloc de plus de 264 Kio par VirtualAlloc(MEM_COMMIT | MEM_TOP_DOWN), et
+    NtAllocateVirtualMemory refusait ce drapeau (STATUS_INVALID_PARAMETER).
+  - **Ce qui change.**
+    - `mm::virtual_alloc` : `AllocType::MEM_TOP_DOWN`, une plage sans base à la plus haute place libre ;
+      `allocate_below` borne la recherche, dans les deux sens, par le `ZeroBits` de l'appelant (il était vérifié
+      après coup, la plage rendue si elle dépassait).
+    - `ps::ethread::create_teb` : un TEB va dans la plus haute page libre sous le PEB
+      (`AddressSpace::allocate_highest_page`), où qu'elle soit. Il ne se cherchait que dans 16 Mio, que les blocs
+      d'un programme peuvent maintenant remplir.
+    - L'ancien chargeur ignore toujours le drapeau.
+  - **Vérifié** en local : `cargo xtask lint`, les tests de `mm`, `ps` et `xtask` ; quatre mutations de Mm font échouer
+    ses tests. Le scénario `mem-top-down` (`tests/native/topdown1.c`, AMD et Intel) tourne en CI seulement.
+  - **Ce qui reste.** Le banc `grgog.c` attend des heures devant la boîte d'erreur d'un installeur : il doit
+    s'arrêter aussitôt (la PR suivante). Puis un nouveau run, l'hôte sur secteur et libre : la cause est lue dans le
+    code de l'installeur, pas encore confirmée par une installation qui passe ce point.
 - **La capture** (`claude/hda-capture-main`, M8, le son ; ADR-030 acceptée, sans nouvelle ADR ;
   [`compat/m8-son.md`](compat/m8-son.md#la-capture-le-sixième-pas)).
   - **Avant.** La PR 274 (`claude/hda-capture`) visait `claude/hda-mixing` ; elle y a été fusionnée après la PR 272
