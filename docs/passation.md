@@ -18,6 +18,17 @@
   - **Ce qui reste.** Le banc `grgog.c` attend des heures devant la boîte d'erreur d'un installeur : il doit
     s'arrêter aussitôt (la PR suivante). Puis un nouveau run, l'hôte sur secteur et libre : la cause est lue dans le
     code de l'installeur, pas encore confirmée par une installation qui passe ce point.
+- **Sleep(0) coûte le relèvement** (`claude/ke-yield-boost`, M8, Ke ;
+  [`compat/m8-smp.md`](compat/m8-smp.md#un-thread-qui-cède-le-processeur-gardait-son-relèvement-2026-12-22-corrigé)).
+  - **Le défaut.** `smp-count` expirait de temps en temps, avant la PR 273 comme après. Un thread relevé qui cédait
+    le processeur à un pair (`Scheduler::yield_to_equal`) repartait avec un quantum neuf et gardait sa priorité.
+    Des pairs qui se cédaient le processeur gardaient donc leur relèvement, et un thread prêt de leur base attendait
+    le relèvement contre la famine, 4 à 5 s.
+  - **Ce qui change.** Le thread qui cède finit son quantum (`end_quantum`), comme NtYieldExecution de ReactOS
+    recalcule sa priorité. `tests/native/ncpu1.c` échoue sur un tour de 2 s ou plus.
+  - **Vérifié** : trois tests hôte de `ke::sched` échouent sans la correction et passent avec. Les tests de `ke`
+    passent, clippy et le noyau sans warning. En CI, `smp-count` passe dans 24 runs sur 24, le tour le plus long en
+    3 ms ; sans la correction, 7 runs sur 24 avaient un tour de 4,3 à 5,0 s.
 - **Le journal d'une lecture du disque qui échoue** (`claude/ata-failure-log`, M8, HAL et Io ;
   [`compat/m8-smp.md`](compat/m8-smp.md#une-lecture-du-disque-qui-échoue-sous-whpx-2026-12-22-ouvert)).
   - **Avant.** Une lecture du disque système a échoué une fois sous WHPX dans un run de Quake (« READ SECTORS …
@@ -94,6 +105,24 @@
     dans la CI.
   - **Pas encore** : la mesure de Quake avec le verrou, à 1 et 4 processeurs, sur les cœurs de performance de
     l'hôte et avec un modèle de CPU qui a SSSE3 et SSE4 ; l'attente du verrou y sera comptée.
+- **Le détecteur des voix de `sound-mix`** (`claude/sound-mix-cut`, M8, le son, `xtask` ;
+  [`compat/m8-son.md`](compat/m8-son.md#le-mélange-le-cinquième-pas)).
+  - **Avant.** Un run de la CI (Intel, le 2026-12-22) a échoué : « voice 660 Hz: one run expected, 2 found: 80–1100
+    ms, 1290–1300 ms ». La seconde suite est la fenêtre de la remise à zéro de la voix (106 490 octets, 1 287 ms
+    dans le fichier) : le flanc du 770 Hz coupé, qui monte vers 770 Hz, passait 2 000 à 660 Hz. Un son juste,
+    synthétisé, en donne autant à 16 % des coupures. La PR de ce run ne change que le compte rendu des échecs de
+    WHPX ; le pilote est mis hors de cause par déduction (la fenêtre tombe à la remise à zéro), le `sound.wav` de ce
+    run n'ayant pas été gardé.
+  - **Ce qui change.** `xtask::wav::holds` : une fenêtre tient une voix quand l'amplitude de sa fréquence dépasse
+    2 000 et celle des fréquences à 66,7 Hz de part et d'autre (les premiers zéros de la fenêtre de Hann de 30 ms).
+    La CI garde `sound.wav` avec les journaux.
+  - **Vérifié** : les tests de `xtask::wav` ; `a_voice_reset_leaves_no_stray_window` échoue avec l'ancien détecteur
+    (le message du run), `a_replay_after_a_voice_reset_is_found` (10 ms de 660 Hz rejoués, retrouvés à leur place)
+    passe avec les deux. En balayage, sans les garder en tests : 0 fenêtre parasite sur 1 323 coupures (216 avant),
+    0 reprise manquée sur 3 087. Le scénario tourne en CI ; un `sound-mix` vert n'y prouve rien (l'échec venait une
+    fois sur six).
+  - **La limite.** Une voix qui joue avec une plus forte à 110 Hz d'elle ne compte qu'au-dessus de 30 % environ de
+    celle-ci (le cas ne se présente pas dans `sound-mix`, où 660 et 770 Hz se suivent).
 - **Le mélange de plusieurs flux** (`claude/hda-mixing`, M8, le son ; ADR-030 acceptée, sans nouvelle ADR ;
   [`compat/m8-son.md`](compat/m8-son.md#le-mélange-le-cinquième-pas)).
   - **Ce qui change.**
