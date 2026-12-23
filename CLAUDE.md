@@ -892,7 +892,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   le PEB (`AddressSpace::allocate_highest_page`) ; scénario `mem-top-down` (`tests/native/topdown1.c`).
   Installé, le jeu mourait avant son moteur 3D : EnumDisplayDevicesA du `user32` de ReactOS écrit après la structure de
   NT 4 (168 octets) qu'on lui passe. Mino corrige un défaut de ReactOS hors de portée du noyau sur une copie du
-  binaire, que les disques système prennent (`xtask/src/reactos_fixes.rs`, ADR-032 proposée,
+  binaire, que les disques système prennent (`xtask/src/reactos_fixes.rs`, ADR-032 acceptée,
   [`docs/compat/corrections-reactos.md`](docs/compat/corrections-reactos.md)) ; scénario `display-mode`. Le jeu arrive
   alors à son menu principal (VirtualBox, 2026-12-23) ; une mission reste à jouer.
   Suite : [`docs/passation.md`](docs/passation.md).

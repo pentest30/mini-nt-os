@@ -46,7 +46,7 @@ renumérote la sienne.
 | 029 | SMP au M8 : les processeurs de la MADT démarrés par INIT-SIPI-SIPI, files prêtes communes sous le verrou dispatcher global | **Proposée** (scénarios `smp-boot`, `smp-threads`, `tlb-shootdown`, `quake-timedemo` à 4 CPU) |
 | 030 | Son : le noyau sert à `mmixer` un sous-ensemble de *kernel streaming* | Acceptée |
 | 031 | win32k sur plusieurs processeurs : un verrou global de USER, les threads GUI libres | **Proposée** (scénario `gui-smp`, `quake-timedemo` à 4 CPU) |
-| 032 | Espace utilisateur : les défauts de ReactOS hors de portée du noyau corrigés sur une copie des binaires épinglés | **Proposée** (scénario `display-mode`, *Ghost Recon*) |
+| 032 | Espace utilisateur : les défauts de ReactOS hors de portée du noyau corrigés sur une copie des binaires épinglés | Acceptée |
 
 ---
 
@@ -1215,8 +1215,8 @@ un message envoyé (`sent.rs` : SendMessage, `send_hook`, les diffusions). Il n'
 
 ## ADR-032 — Espace utilisateur : les défauts de ReactOS hors de portée du noyau corrigés sur une copie des binaires épinglés
 
-**Statut.** Proposée le 2026-12-23, après la demande du mainteneur de corriger la DLL en cause ; à confirmer par le
-scénario `display-mode` et par *Ghost Recon*. Elle précise
+**Statut.** Acceptée par le mainteneur le 2026-12-23 (« j'accepte l'ADR-032 »), le jour de sa proposition, après sa
+demande de corriger la DLL en cause. Elle précise
 l'[ADR-002](#adr-002--espace-utilisateur-reactos-épinglé--la-frontière-est-labi-noyau-de-reactos) (proposée), qui
 prenait les binaires de ReactOS tels quels et acceptait d'en hériter les bogues.
 
