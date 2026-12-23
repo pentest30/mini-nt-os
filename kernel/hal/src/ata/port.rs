@@ -11,7 +11,7 @@
 pub(super) use hardware::*;
 
 #[cfg(test)]
-pub(super) use super::model::{clock, inb, insw, outb, outsw};
+pub(super) use super::model::{clock, inb, insw, outb, outl, outsw};
 
 #[cfg(not(test))]
 mod hardware {
@@ -38,6 +38,15 @@ mod hardware {
     pub unsafe fn outb(port: u16, value: u8) {
         // SAFETY: the caller's register, and its DMA memory.
         unsafe { asm!("out dx, al", in("dx") port, in("al") value, options(nostack, preserves_flags)) };
+    }
+
+    /// Writes 32 bits to `port`.
+    ///
+    /// # Safety
+    /// As [`outb`].
+    pub unsafe fn outl(port: u16, value: u32) {
+        // SAFETY: the caller's register.
+        unsafe { asm!("out dx, eax", in("dx") port, in("eax") value, options(nostack, preserves_flags)) };
     }
 
     /// Fills `block` with the words of the data register `port`, in one

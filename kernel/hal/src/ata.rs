@@ -1,7 +1,7 @@
-//! ATA en PIO (02 §8, M4) : un disque IDE, lu et écrit en PIO, sans DMA ni
-//! interruption (nIEN) : chaque commande attend son disque en lisant son
-//! état, un temps borné au compteur de performance (10 s, 30 s pour la fin de
-//! FLUSH CACHE).
+//! ATA (02 §8, M4) : un disque IDE, lu et écrit par DMA, ou en PIO s'il ne le
+//! peut pas, sans interruption (nIEN) : chaque commande attend son disque en
+//! lisant son état, un temps borné au compteur de performance (10 s, 30 s pour
+//! la fin de FLUSH CACHE).
 //!
 //! [`AtaDrive`] désigne un disque : le canal primaire (0x1F0) ou secondaire
 //! (0x170), maître ou esclave. [`AtaDrive::identify`] dit s'il y a un disque
@@ -10,12 +10,26 @@
 //! par commande, en LBA 28 bits (128 Gio) ; [`AtaDrive::flush`] vide le cache
 //! du disque (FLUSH CACHE).
 //!
-//! Le disque et le pilote se passent les secteurs par blocs de
+//! Chaque accès à un port arrête un processeur virtuel (0,2 ms sous VirtualBox
+//! à travers Hyper-V) : l'installation de *Ghost Recon* y passait les trois
+//! quarts de son temps. En DMA (READ DMA, WRITE DMA), le bus master du
+//! contrôleur IDE ([`BusMaster`], [`Channel::attach`]) écrit ou lit la mémoire
+//! lui-même : 15 accès pour un secteur, 17 pour 256 si le premier coup d'œil
+//! trouve chaque morceau fini. [`AtaDrive::identify`] choisit ce mode
+//! ([`Mode`]) pour un disque dont l'identité l'offre, sur un canal qui a un bus
+//! master, et pour toutes les tailles : un secteur seul prend 11 accès en PIO,
+//! mais une chaîne `rep insw` peut en coûter plusieurs à un hyperviseur.
+//!
+//! En PIO, le disque et le pilote se passent les secteurs par blocs de
 //! [`MAX_BLOCK_SECTORS`] au plus (READ MULTIPLE, WRITE MULTIPLE ; SET MULTIPLE
 //! MODE à l'identification), un par un pour un disque qui ne sait pas le
-//! faire. Chaque bloc prend une lecture de l'état et une chaîne de mots, qui
-//! arrêtent chacune un processeur virtuel : par secteur, l'installation de
-//! *Ghost Recon* y passait les trois quarts de son temps sous VirtualBox.
+//! faire : une lecture de l'état et une chaîne de mots par bloc. Un DMA qui
+//! échoue est refait ainsi, et le disque y reste ([`AtaDrive::mode`]).
+//!
+//! Le DMA attend sa fin comme le PIO, en lisant l'état du contrôleur puis du
+//! disque. Une interruption n'y gagnerait rien ici : l'appelant est à
+//! DISPATCH_LEVEL sous le verrou du canal, il ne peut pas attendre un
+//! événement ; il faudrait d'abord des demandes en file (les IRP d'Io).
 //!
 //! Chaque canal possède un KSpinLock partagé par tous ses disques et copies
 //! d'AtaDrive. Il couvre la sélection, la commande, les données et l'attente
@@ -25,7 +39,7 @@
 //! Sous QEMU, le canal primaire tient l'ESP ; le disque système `C:` est le
 //! maître du canal secondaire.
 //!
-//! Une commande de données qui échoue en route rend [`AtaError::Transfer`] :
+//! Une commande de données qui échoue en PIO rend [`AtaError::Transfer`] :
 //! le secteur que le pilote attendait, les registres du disque relus après
 //! l'échec (son compte, son LBA, son état pendant 1 ms) et la commande de
 //! données précédente du canal. [`TransferError::reading`] en tire ce qui
@@ -36,19 +50,26 @@
 //! [`probe`] et [`read_sector`] (le maître du canal secondaire) servent
 //! l'ancien chargeur (`io_manager::open_game_file`) : ne pas les étendre.
 //!
-//! Pas encore : LBA 48 bits, DMA, interruptions, plus d'un disque à la fois
-//! sur un canal.
+//! Pas encore : LBA 48 bits, interruptions, plus d'un disque à la fois sur un
+//! canal, le DMA d'un contrôleur dont le firmware n'a choisi aucun mode (SET
+//! FEATURES).
 
 use core::fmt;
 use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
 use crate::sync::KSpinLock;
 
+mod bus_master;
 #[cfg(test)]
 mod channel_tests;
 #[cfg(test)]
+mod dma_tests;
+#[cfg(test)]
 mod model;
 mod port;
+
+use bus_master::DmaFault;
+pub use bus_master::{BusMaster, Controller, DmaBlock, MAX_SECTORS};
 
 /// Un canal IDE : ses registres de commande, puis son registre de contrôle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,8 +83,22 @@ pub const SECONDARY: Channel = Channel { base: 0x170, control: 0x376 };
 
 // Lock the hardware channel, not an AtaDrive/AtaDisk instance: master and
 // slave share registers, and copies/independent probes must share ownership.
-static PRIMARY_COMMAND: KSpinLock<()> = KSpinLock::new(());
-static SECONDARY_COMMAND: KSpinLock<()> = KSpinLock::new(());
+static PRIMARY_COMMAND: KSpinLock<State> = KSpinLock::new(State::new());
+static SECONDARY_COMMAND: KSpinLock<State> = KSpinLock::new(State::new());
+
+/// What a channel's lock protects, with its registers.
+struct State {
+    /// Its bus master, with its table and its buffer ([`Channel::attach`]).
+    master: Option<BusMaster>,
+    /// How its master and its slave transfer their sectors.
+    modes: [Mode; 2],
+}
+
+impl State {
+    const fn new() -> Self {
+        Self { master: None, modes: [Mode::Pio(PioReason::NotIdentified); 2] }
+    }
+}
 
 // The last data command issued on each channel ([`Issued::pack`]), written
 // under the channel's lock: what a failure says came before it.
@@ -77,12 +112,23 @@ static PRIMARY_BLOCKS: [AtomicU8; 2] = [AtomicU8::new(0), AtomicU8::new(0)];
 static SECONDARY_BLOCKS: [AtomicU8; 2] = [AtomicU8::new(0), AtomicU8::new(0)];
 
 impl Channel {
-    fn command_lock(self) -> &'static KSpinLock<()> {
+    fn state(self) -> &'static KSpinLock<State> {
         match self {
             PRIMARY => &PRIMARY_COMMAND,
             SECONDARY => &SECONDARY_COMMAND,
             _ => unreachable!("only the two legacy IDE channels can be constructed"),
         }
+    }
+
+    /// Donne au canal son bus master : les disques qu'il identifie ensuite
+    /// peuvent transférer par DMA.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn attach(self, mut master: BusMaster) {
+        let mut state = self.state().lock();
+        master.take_over();
+        state.master = Some(master);
     }
 
     fn previous(self) -> &'static AtomicU64 {
@@ -98,6 +144,89 @@ impl Channel {
             PRIMARY => &PRIMARY_BLOCKS,
             SECONDARY => &SECONDARY_BLOCKS,
             _ => unreachable!("only the two legacy IDE channels can be constructed"),
+        }
+    }
+}
+
+/// Comment les secteurs d'un disque passent ([`AtaDrive::identify`] le
+/// choisit).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Le contrôleur les lit et les écrit en mémoire (READ DMA, WRITE DMA).
+    Dma,
+    /// Le processeur les passe par le registre de données, et pourquoi.
+    Pio(PioReason),
+}
+
+/// Pourquoi un disque reste en PIO.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PioReason {
+    /// Pas encore identifié.
+    NotIdentified,
+    /// Son canal n'a pas de bus master ([`Channel::attach`]).
+    NoBusMaster,
+    /// Son identité n'offre pas de DMA, ou aucun mode n'en est choisi.
+    NotOffered,
+    /// Un transfert en DMA a échoué là où le PIO a réussi.
+    Failed,
+}
+
+impl Mode {
+    /// Le mode d'un disque d'identité `identity`, sur un canal avec ou sans
+    /// `bus_master`. Le DMA demande que le disque le sache (mot 49, bit 8) et
+    /// qu'un mode en soit choisi, par lui ou par le firmware : Ultra DMA (mot
+    /// 88, bits 8 à 14, si le bit 2 du mot 53 le dit valable) ou multiword (mot
+    /// 63, bits 8 à 10).
+    fn choose(bus_master: bool, identity: &[u16; 256]) -> Self {
+        let ultra = if identity[53] & 1 << 2 != 0 { identity[88] & 0x7F00 } else { 0 };
+        let multiword = identity[63] & 0x0700;
+        if !bus_master {
+            Self::Pio(PioReason::NoBusMaster)
+        } else if identity[49] & 1 << 8 == 0 || ultra | multiword == 0 {
+            Self::Pio(PioReason::NotOffered)
+        } else {
+            Self::Dma
+        }
+    }
+}
+
+/// Pour le journal du démarrage : « DMA », « PIO (no bus master IDE) ».
+impl fmt::Display for Mode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Mode::Dma => "DMA",
+            Mode::Pio(PioReason::NotIdentified) => "PIO (drive not identified)",
+            Mode::Pio(PioReason::NoBusMaster) => "PIO (no bus master IDE)",
+            Mode::Pio(PioReason::NotOffered) => "PIO (no DMA mode in the drive's identity)",
+            Mode::Pio(PioReason::Failed) => "PIO (a DMA transfer failed)",
+        })
+    }
+}
+
+/// Une commande READ DMA ou WRITE DMA qui a échoué, et pourquoi.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DmaFailure {
+    issued: Issued,
+    fault: DmaFault,
+}
+
+impl fmt::Display for DmaFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.issued, self.fault)
+    }
+}
+
+/// Les données d'une commande : un tampon à remplir, ou des secteurs à écrire.
+enum Data<'a> {
+    Read(&'a mut [u8]),
+    Write(&'a [u8]),
+}
+
+impl Data<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Data::Read(out) => out.len(),
+            Data::Write(data) => data.len(),
         }
     }
 }
@@ -212,6 +341,8 @@ impl fmt::Display for Issued {
             COMMAND_WRITE_SECTORS => f.write_str("WRITE SECTORS")?,
             COMMAND_READ_MULTIPLE => f.write_str("READ MULTIPLE")?,
             COMMAND_WRITE_MULTIPLE => f.write_str("WRITE MULTIPLE")?,
+            COMMAND_READ_DMA => f.write_str("READ DMA")?,
+            COMMAND_WRITE_DMA => f.write_str("WRITE DMA")?,
             command => write!(f, "command {command:#04X}")?,
         }
         let plural = if self.sectors == 1 { "" } else { "s" };
@@ -380,11 +511,16 @@ const COMMAND_WRITE_SECTORS: u8 = 0x30;
 const COMMAND_READ_MULTIPLE: u8 = 0xC4;
 const COMMAND_WRITE_MULTIPLE: u8 = 0xC5;
 const COMMAND_SET_MULTIPLE_MODE: u8 = 0xC6;
+const COMMAND_READ_DMA: u8 = 0xC8;
+const COMMAND_WRITE_DMA: u8 = 0xCA;
 const COMMAND_FLUSH_CACHE: u8 = 0xE7;
 const COMMAND_IDENTIFY: u8 = 0xEC;
 
 /// Le registre de contrôle : nIEN, pas d'interruption.
 const CONTROL_NIEN: u8 = 0x02;
+/// Le registre de contrôle : SRST, les deux disques du canal se
+/// réinitialisent.
+const CONTROL_SRST: u8 = 0x04;
 
 /// Le plus de secteurs d'un bloc de READ et WRITE MULTIPLE : 8 Kio d'une
 /// traite. C'est ce que QEMU offre ; VirtualBox va à 128.
@@ -433,30 +569,41 @@ const FLUSH_TIMEOUT_MS: u64 = 30_000;
 /// d'interruption, figé si les interruptions sont masquées.
 const FROZEN_CLOCK_READS: u32 = 10_000_000;
 
+/// La fin d'une attente : `limit` tops d'une horloge depuis son début, ou
+/// `frozen_reads` lectures de suite où elle n'avance pas.
+struct Deadline {
+    start: u64,
+    limit: u64,
+    last: u64,
+    frozen: u32,
+    frozen_reads: u32,
+}
+
+impl Deadline {
+    fn new(start: u64, limit: u64, frozen_reads: u32) -> Self {
+        Self { start, limit, last: start, frozen: 0, frozen_reads }
+    }
+
+    /// L'attente doit finir : l'horloge dit `now`.
+    fn passed(&mut self, now: u64) -> bool {
+        self.frozen = if now == self.last { self.frozen + 1 } else { 0 };
+        self.last = now;
+        now.wrapping_sub(self.start) >= self.limit || self.frozen >= self.frozen_reads
+    }
+}
+
 /// Lit l'état par `status` jusqu'à ce que BSY tombe : `Ok(état)`, ou
 /// `Err(dernier état)` une fois `limit` tops de `clock` passés depuis le début,
 /// ou après [`FROZEN_CLOCK_READS`] lectures sans que `clock` change.
 fn poll_not_busy(mut status: impl FnMut() -> u8, mut clock: impl FnMut() -> u64, limit: u64) -> Result<u8, u8> {
-    let start = clock();
-    let mut last = start;
-    let mut frozen = 0u32;
+    let mut deadline = Deadline::new(clock(), limit, FROZEN_CLOCK_READS);
     loop {
         let state = status();
         if state & STATUS_BSY == 0 {
             return Ok(state);
         }
-        let now = clock();
-        if now.wrapping_sub(start) >= limit {
+        if deadline.passed(clock()) {
             return Err(state);
-        }
-        if now == last {
-            frozen += 1;
-            if frozen >= FROZEN_CLOCK_READS {
-                return Err(state);
-            }
-        } else {
-            last = now;
-            frozen = 0;
         }
         core::hint::spin_loop();
     }
@@ -466,13 +613,9 @@ fn poll_not_busy(mut status: impl FnMut() -> u8, mut clock: impl FnMut() -> u64,
 fn pause(nanoseconds: u64) {
     let (start, frequency) = port::clock();
     let ticks = (frequency * nanoseconds).div_ceil(1_000_000_000);
-    let mut last = start;
-    let mut frozen = 0;
-    while last.wrapping_sub(start) < ticks && frozen < PAUSE_READS {
+    let mut deadline = Deadline::new(start, ticks, PAUSE_READS);
+    while !deadline.passed(port::clock().0) {
         core::hint::spin_loop();
-        let now = port::clock().0;
-        frozen = if now == last { frozen + 1 } else { 0 };
-        last = now;
     }
 }
 
@@ -589,11 +732,9 @@ impl AtaDrive {
 
     /// Lance la commande `command` sur `count` secteurs depuis `lba` ; rend
     /// la commande lancée et la commande de données qui la précédait sur le
-    /// canal.
+    /// canal. Les secteurs sont de ceux que le LBA 28 bits atteint, 256 au plus
+    /// ([`transfer`](Self::transfer)).
     fn command(&self, command: u8, lba: u64, count: usize) -> Result<(Issued, Option<Issued>), AtaError> {
-        if count == 0 || count > 256 || lba.checked_add(count as u64).is_none_or(|end| end > LBA28_LIMIT) {
-            return Err(AtaError::OutOfRange);
-        }
         let issued = Issued { command, lba: lba as u32, sectors: count as u16 };
         self.control(0);
         self.select((lba >> 24) as u8);
@@ -641,6 +782,15 @@ impl AtaDrive {
         self.block().load(Ordering::Relaxed).max(1)
     }
 
+    /// Comment ses secteurs passent, selon [`identify`](Self::identify) et les
+    /// transferts faits depuis.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn mode(&self) -> Mode {
+        self.channel.state().lock().modes[usize::from(self.slave)]
+    }
+
     fn block(&self) -> &'static AtomicU8 {
         &self.channel.blocks()[usize::from(self.slave)]
     }
@@ -662,12 +812,13 @@ impl AtaDrive {
     /// IDENTIFY DEVICE : le nombre de secteurs du disque ; `NoDevice` sans
     /// disque ATA à cette place (bus flottant, ou disque ATAPI). Règle aussi
     /// les blocs de READ et WRITE MULTIPLE
-    /// ([`block_sectors`](Self::block_sectors)).
+    /// ([`block_sectors`](Self::block_sectors)) et choisit entre DMA et PIO
+    /// ([`mode`](Self::mode)) ; un disque dont le DMA a échoué reste en PIO.
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL (attente active).
     pub fn identify(&self) -> Result<u64, AtaError> {
-        let _command = self.channel.command_lock().lock();
+        let mut state = self.channel.state().lock();
         self.control(0);
         self.select(0);
         if self.alternate_status() == 0xFF {
@@ -694,6 +845,10 @@ impl AtaDrive {
         let words: [u16; 256] = core::array::from_fn(|i| u16::from_le_bytes([identity[2 * i], identity[2 * i + 1]]));
         self.wait_ready()?;
         self.set_block(block_for(words[47] as u8));
+        let slot = usize::from(self.slave);
+        if state.modes[slot] != Mode::Pio(PioReason::Failed) {
+            state.modes[slot] = Mode::choose(state.master.is_some(), &words);
+        }
         Ok(identified_sectors(&words))
     }
 
@@ -702,21 +857,10 @@ impl AtaDrive {
     /// route, la commande rend [`AtaError::Transfer`].
     ///
     /// # IRQL
-    /// <= DISPATCH_LEVEL (attente active ; 1 ms de plus sur une erreur).
+    /// <= DISPATCH_LEVEL (attente active ; plus longue sur une erreur : 1 ms,
+    /// et la même lecture en PIO après un DMA qui échoue).
     pub fn read_sectors(&self, lba: u64, out: &mut [u8]) -> Result<(), AtaError> {
-        if out.is_empty() || !out.len().is_multiple_of(SECTOR) {
-            return Err(AtaError::OutOfRange);
-        }
-        let _command = self.channel.command_lock().lock();
-        let sectors = out.len() / SECTOR;
-        let block = self.block().load(Ordering::Relaxed);
-        let (command, step) = data_command(sectors, block, COMMAND_READ_SECTORS, COMMAND_READ_MULTIPLE);
-        let (issued, previous) = self.command(command, lba, sectors)?;
-        for (i, block) in out.chunks_mut(step * SECTOR).enumerate() {
-            self.wait_data().map_err(|error| self.stopped(issued, previous, i * step, error))?;
-            self.read_data(block);
-        }
-        self.wait_ready().map(drop).map_err(|error| self.stopped(issued, previous, sectors, error))
+        self.transfer(lba, Data::Read(out))
     }
 
     /// Écrit les `data.len() / 512` secteurs de `data` (256 au plus) depuis
@@ -727,19 +871,127 @@ impl AtaDrive {
     /// [`flush`]: Self::flush
     ///
     /// # IRQL
-    /// <= DISPATCH_LEVEL (attente active ; 1 ms de plus sur une erreur).
+    /// <= DISPATCH_LEVEL (attente active ; plus longue sur une erreur : 1 ms,
+    /// et la même écriture en PIO après un DMA qui échoue).
     pub fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<(), AtaError> {
-        if data.is_empty() || !data.len().is_multiple_of(SECTOR) {
+        self.transfer(lba, Data::Write(data))
+    }
+
+    /// Transfère `data` depuis `lba`, en DMA si le disque y est, sinon en PIO.
+    ///
+    /// Un DMA qui échoue est refait en PIO sous le même verrou : aucune autre
+    /// commande ne passe entre les deux, l'ordre des écritures est celui des
+    /// appels. Si le PIO se heurte aussi à une erreur du disque, c'est le
+    /// support (un secteur illisible) : l'erreur est celle du PIO, qui dit quel
+    /// secteur, et le disque garde le DMA. Sinon il passe en PIO pour de bon,
+    /// et le journal dit pourquoi.
+    fn transfer(&self, lba: u64, mut data: Data<'_>) -> Result<(), AtaError> {
+        let sectors = data.len() / SECTOR;
+        if !data.len().is_multiple_of(SECTOR)
+            || !(1..=MAX_SECTORS).contains(&sectors)
+            || lba.checked_add(sectors as u64).is_none_or(|end| end > LBA28_LIMIT)
+        {
             return Err(AtaError::OutOfRange);
         }
-        let _command = self.channel.command_lock().lock();
-        let sectors = data.len() / SECTOR;
+        let mut state = self.channel.state().lock();
+        let slot = usize::from(self.slave);
+        let dma = state.modes[slot] == Mode::Dma;
+        let Some(master) = state.master.as_mut().filter(|_| dma) else { return self.pio(lba, &mut data) };
+        let Some(failure) = self.dma(master, lba, &mut data)? else { return Ok(()) };
+        self.recover();
+        let result = self.pio(lba, &mut data);
+        let by_pio = matches!(result, Err(AtaError::Transfer(TransferError { cause: Cause::Error(..), .. })));
+        if by_pio && matches!(failure.fault, DmaFault::Drive(..)) {
+            return result;
+        }
+        state.modes[slot] = Mode::Pio(PioReason::Failed);
+        drop(state);
+        log::warn!("[ata] {self}: {failure}: these sectors by PIO, and the next ones");
+        result
+    }
+
+    /// Transfère `data` depuis `lba` par le bus master du canal : READ DMA ou
+    /// WRITE DMA. `Some` : le transfert a commencé et échoué. Une erreur
+    /// d'avant la commande (le disque toujours occupé) passe telle quelle.
+    /// Sous le verrou du canal.
+    fn dma(&self, master: &mut BusMaster, lba: u64, data: &mut Data<'_>) -> Result<Option<DmaFailure>, AtaError> {
+        let (command, to_memory) = match data {
+            Data::Read(_) => (COMMAND_READ_DMA, true),
+            Data::Write(data) => {
+                master.fill(data);
+                (COMMAND_WRITE_DMA, false)
+            }
+        };
+        master.prepare(to_memory, data.len());
+        let (issued, _) = self.command(command, lba, data.len() / SECTOR)?;
+        master.start(to_memory);
+        let end = self.wait_dma(master);
+        master.stop();
+        if let Err(fault) = end {
+            return Ok(Some(DmaFailure { issued, fault }));
+        }
+        if let Data::Read(out) = data {
+            master.take(out);
+        }
+        Ok(None)
+    }
+
+    /// Attend la fin du transfert de `master`, [`READY_TIMEOUT_MS`] au plus.
+    fn wait_dma(&self, master: &BusMaster) -> Result<(), DmaFault> {
+        let (start, frequency) = port::clock();
+        let mut deadline = Deadline::new(start, frequency.saturating_mul(READY_TIMEOUT_MS) / 1000, FROZEN_CLOCK_READS);
+        loop {
+            if let Some(end) = master.look(|| self.alternate_status(), || self.inb(1)) {
+                return end;
+            }
+            if deadline.passed(port::clock().0) {
+                return Err(master.timeout(self.alternate_status()));
+            }
+            core::hint::spin_loop();
+        }
+    }
+
+    /// Rend le disque capable d'une commande après un DMA qui a échoué. S'il
+    /// attend encore son transfert (BSY ou DRQ), il ignore toute commande : le
+    /// canal se réinitialise (SRST, tenu 5 us, puis 2 ms avant de lire l'état :
+    /// ATA). Ses deux disques y perdent leurs blocs ; celui-ci retrouve les
+    /// siens, l'autre passe ses secteurs un par un en PIO jusqu'à sa prochaine
+    /// identification.
+    fn recover(&self) {
+        if self.alternate_status() & (STATUS_BSY | STATUS_DRQ) == 0 {
+            return;
+        }
+        self.control(CONTROL_SRST);
+        pause(5_000);
+        self.control(0);
+        pause(2_000_000);
         let block = self.block().load(Ordering::Relaxed);
-        let (command, step) = data_command(sectors, block, COMMAND_WRITE_SECTORS, COMMAND_WRITE_MULTIPLE);
+        for block in self.channel.blocks() {
+            block.store(0, Ordering::Relaxed);
+        }
+        self.select(0);
+        if self.wait_not_busy(READY_TIMEOUT_MS).is_ok() {
+            self.set_block(block);
+        }
+    }
+
+    /// Transfère `data` depuis `lba` par le registre de données, par blocs si
+    /// le disque en a. Sous le verrou du canal.
+    fn pio(&self, lba: u64, data: &mut Data<'_>) -> Result<(), AtaError> {
+        let sectors = data.len() / SECTOR;
+        let (single, multiple) = match data {
+            Data::Read(_) => (COMMAND_READ_SECTORS, COMMAND_READ_MULTIPLE),
+            Data::Write(_) => (COMMAND_WRITE_SECTORS, COMMAND_WRITE_MULTIPLE),
+        };
+        let (command, step) = data_command(sectors, self.block().load(Ordering::Relaxed), single, multiple);
         let (issued, previous) = self.command(command, lba, sectors)?;
-        for (i, block) in data.chunks(step * SECTOR).enumerate() {
-            self.wait_data().map_err(|error| self.stopped(issued, previous, i * step, error))?;
-            self.write_data(block);
+        for done in (0..sectors).step_by(step) {
+            self.wait_data().map_err(|error| self.stopped(issued, previous, done, error))?;
+            let block = done * SECTOR..(done + step).min(sectors) * SECTOR;
+            match data {
+                Data::Read(out) => self.read_data(&mut out[block]),
+                Data::Write(data) => self.write_data(&data[block]),
+            }
         }
         self.wait_ready().map(drop).map_err(|error| self.stopped(issued, previous, sectors, error))
     }
@@ -751,7 +1003,7 @@ impl AtaDrive {
     /// <= DISPATCH_LEVEL (attente active, sous le verrou du canal : jusqu'à
     /// 30 s si le disque tarde).
     pub fn flush(&self) -> Result<(), AtaError> {
-        let _command = self.channel.command_lock().lock();
+        let _command = self.channel.state().lock();
         self.control(0);
         self.select(0);
         self.wait_not_busy(READY_TIMEOUT_MS)?;
@@ -818,7 +1070,7 @@ mod tests {
                 scope.spawn(move || {
                     start.wait();
                     for _ in 0..256 {
-                        let _command = drive.channel.command_lock().lock();
+                        let _command = drive.channel.state().lock();
                         register.store(id + 1, Ordering::Relaxed);
                         thread::yield_now();
                         assert_eq!(register.load(Ordering::Relaxed), id + 1);
@@ -829,13 +1081,13 @@ mod tests {
         // Independent channels do not exclude one another. Error returns
         // release ownership too, so a following command can make progress.
         let fail = || -> Result<(), AtaError> {
-            let _command = master.channel.command_lock().lock();
-            assert!(PRIMARY.command_lock().try_lock().is_some());
-            assert!(slave.channel.command_lock().try_lock().is_none());
+            let _command = master.channel.state().lock();
+            assert!(PRIMARY.state().try_lock().is_some());
+            assert!(slave.channel.state().try_lock().is_none());
             Err(AtaError::Timeout(STATUS_BSY))
         };
         assert_eq!(fail(), Err(AtaError::Timeout(STATUS_BSY)));
-        assert!(copy.channel.command_lock().try_lock().is_some());
+        assert!(copy.channel.state().try_lock().is_some());
     }
 
     /// A drive busy for `busy_reads` status reads, then ready (DRDY, DSC);

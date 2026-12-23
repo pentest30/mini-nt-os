@@ -1,10 +1,13 @@
 //! A modelled IDE channel for the host tests: the secondary one, its master a
-//! small disk, reached through the port functions of `super::port`.
+//! small disk, reached through the port functions of `super::port`, and the
+//! bus master of the PIIX that serves it.
 //!
 //! It keeps the rules that the driver depends on, as QEMU 11.1
-//! (`hw/ide/core.c`) and VirtualBox 7.2 (`DevATA.cpp`) apply them: a command
-//! or a register written while BSY or DRQ is set is ignored, and ERR stays
-//! until the next command. One model per test thread.
+//! (`hw/ide/core.c`, `hw/ide/pci.c`) and VirtualBox 7.2 (`DevATA.cpp`) apply
+//! them, and the PIIX4 datasheet (290562): a command or a register written
+//! while BSY or DRQ is set is ignored; ERR stays until the next command; the
+//! bus master starts when its Start bit rises, and stays active when its table
+//! says more than the drive moves. One model per test thread.
 
 extern crate std;
 
@@ -23,12 +26,43 @@ const CLOCK_READ_NS: u64 = 20;
 
 const CONTROL_SRST: u8 = 0x04;
 
+/// The bus master registers of the secondary channel.
+const BUS_MASTER: u16 = 0xD008;
+const BUS_MASTER_COMMAND: u16 = BUS_MASTER;
+const BUS_MASTER_STATUS: u16 = BUS_MASTER + 2;
+const BUS_MASTER_TABLE: u16 = BUS_MASTER + 4;
+
+const START: u8 = 0x01;
+const TO_MEMORY: u8 = 0x08;
+const ACTIVE: u8 = 0x01;
+const BUS_ERROR: u8 = 0x02;
+/// The bits that the firmware sets for the drives that do DMA.
+const DRIVES_CAPABLE: u8 = 0x60;
+
 /// What goes wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
     None,
     /// This sector cannot be read or written, whatever the command.
     Sector(u32),
+    /// The drive reports an error for every DMA command.
+    Cable,
+    /// The bus master cannot reach the memory: it stops with an error, the
+    /// drive still waiting for the transfer.
+    Memory,
+    /// A DMA transfer never moves.
+    Stuck,
+    /// The drive is always busy.
+    Busy,
+}
+
+/// The status of the drive during a DMA transfer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Machine {
+    /// DRQ, without BSY.
+    Qemu,
+    /// BSY, then neither BSY nor DRQ between two pieces of the transfer.
+    VirtualBox,
 }
 
 /// The command that the drive is carrying out.
@@ -46,14 +80,59 @@ enum Work {
         left: usize,
         block: usize,
     },
+    /// It waits for the bus master to move `left` bytes, for `lba` on.
+    Dma {
+        lba: u32,
+        left: usize,
+        write: bool,
+    },
+    /// It ends a DMA write: busy for that many more reads of its status, then
+    /// done, or failed at a sector.
+    Ending(u32, Option<u32>),
     /// It resets: busy for that many more reads of its status.
     Reset(u32),
+}
+
+/// A block of the memory that the bus master reaches.
+struct Memory {
+    physical: u32,
+    /// Zeroed 64-bit words, for the alignment of the descriptors.
+    address: *mut u64,
+    words: usize,
+}
+
+impl Memory {
+    fn new(physical: u32, bytes: usize) -> Self {
+        let words = bytes / 8;
+        let block: std::boxed::Box<[u64]> = vec![0u64; words].into_boxed_slice();
+        Self { physical, address: std::boxed::Box::into_raw(block).cast(), words }
+    }
+
+    fn block(&self) -> DmaBlock {
+        DmaBlock { physical: u64::from(self.physical), address: self.address.cast(), bytes: self.words * 8 }
+    }
+}
+
+impl Drop for Memory {
+    fn drop(&mut self) {
+        // SAFETY: the box of `new`, whose words nothing uses any more: the
+        // driver has let its bus master go (`Model::run`).
+        drop(unsafe { std::boxed::Box::from_raw(core::ptr::slice_from_raw_parts_mut(self.address, self.words)) });
+    }
 }
 
 pub struct Model {
     pub disk: Vec<u8>,
     pub identity: [u16; 256],
     pub fault: Fault,
+    pub machine: Machine,
+    /// The bus master stays active when the drive reports an error, as the
+    /// datasheet has it.
+    pub active_after_error: bool,
+    /// The software resets of the channel.
+    pub resets: usize,
+    /// The descriptors that the bus master has read.
+    pub descriptors: usize,
     /// The commands that the drive accepted: their byte, LBA and sectors.
     pub commands: Vec<(u8, u32, u16)>,
     /// The port instructions executed, a string for one.
@@ -64,7 +143,8 @@ pub struct Model {
     pub coarse_clock: bool,
     /// The least time between a selection or a command and a status read.
     pub soonest_status_ns: u64,
-    time: u64,
+    /// The nanoseconds since the start.
+    pub time: u64,
     /// When the drive was last selected or given a command.
     told: u64,
     status: u8,
@@ -75,6 +155,13 @@ pub struct Model {
     control: u8,
     multiple: usize,
     work: Work,
+    /// The table of descriptors and the buffer; none: no bus master.
+    memory: Vec<Memory>,
+    bus_command: u8,
+    bus_status: u8,
+    bus_table: u32,
+    /// The next descriptor.
+    bus_next: u32,
 }
 
 std::thread_local! {
@@ -108,6 +195,10 @@ impl Model {
             disk: (0..DISK_SECTORS).flat_map(pattern).collect(),
             identity,
             fault: Fault::None,
+            machine: Machine::Qemu,
+            active_after_error: false,
+            resets: 0,
+            descriptors: 0,
             commands: Vec::new(),
             accesses: 0,
             access_ns: 1_000,
@@ -123,12 +214,45 @@ impl Model {
             control: 0,
             multiple: 0,
             work: Work::Idle,
+            memory: Vec::new(),
+            bus_command: 0,
+            bus_status: DRIVES_CAPABLE,
+            bus_table: 0,
+            bus_next: 0,
         }
     }
 
     /// The same disk, where `fault` goes wrong.
     pub fn failing(fault: Fault) -> Self {
         Self { fault, ..Self::new() }
+    }
+
+    /// A disk that does DMA (its identity as QEMU gives it: Ultra DMA mode 5
+    /// selected), and a bus master whose buffer is at physical address
+    /// `buffer`.
+    pub fn with_dma_at(machine: Machine, buffer: u32) -> Self {
+        let mut model = Self::new();
+        model.identity[49] = 0x0300;
+        model.identity[53] = 0x0007;
+        model.identity[63] = 0x0007;
+        model.identity[88] = 0x203F;
+        model.machine = machine;
+        // As a firmware could leave them: a transfer abandoned after an error.
+        model.bus_command = START | TO_MEMORY;
+        model.bus_status = DRIVES_CAPABLE | 0x06 | ACTIVE;
+        model.memory = vec![Memory::new(0x0012_3000, 4096), Memory::new(buffer, MAX_SECTORS * SECTOR)];
+        model
+    }
+
+    /// The same, the buffer in two regions of 64 KiB.
+    pub fn with_dma(machine: Machine) -> Self {
+        Self::with_dma_at(machine, 0x0060_0000)
+    }
+
+    /// The same, where `fault` goes wrong.
+    pub fn failing_dma(fault: Fault) -> Self {
+        // Slow ports: a wait of ten seconds is a hundred thousand reads.
+        Self { fault, access_ns: 100_000, ..Self::with_dma(Machine::Qemu) }
     }
 
     /// Runs `test` with the master of the secondary channel, this model.
@@ -139,8 +263,17 @@ impl Model {
             block.store(0, Ordering::Relaxed);
         }
         SECONDARY.previous().store(0, Ordering::Relaxed);
+        *SECONDARY.state().lock() = State::new();
+        let blocks: Vec<DmaBlock> = self.memory.iter().map(Memory::block).collect();
         CHANNEL.with(|channel| *channel.borrow_mut() = Some(self));
+        if let [table, buffer] = blocks[..] {
+            // SAFETY: the registers and the memory of this model, which the
+            // channel lets go below, before the model does.
+            let master = unsafe { BusMaster::new(BUS_MASTER, table, buffer) };
+            SECONDARY.attach(master.expect("the model's memory"));
+        }
         test(AtaDrive::new(SECONDARY, false));
+        *SECONDARY.state().lock() = State::new();
         CHANNEL.with(|channel| channel.borrow_mut().take().expect("the model"))
     }
 
@@ -204,6 +337,10 @@ impl Model {
         self.commands.push((command, lba, sectors as u16));
         self.error = 0;
         self.status = 0x50;
+        if self.fault == Fault::Busy && command != COMMAND_IDENTIFY && command != COMMAND_SET_MULTIPLE_MODE {
+            self.status = 0xD0;
+            return;
+        }
         match command {
             COMMAND_IDENTIFY => {
                 let data: Vec<u8> = self.identity.iter().flat_map(|word| word.to_le_bytes()).collect();
@@ -224,14 +361,135 @@ impl Model {
                 self.work = Work::Out { lba, left: sectors * SECTOR, block };
                 self.status = 0x58;
             }
+            COMMAND_READ_DMA | COMMAND_WRITE_DMA if !self.memory.is_empty() => {
+                self.work = Work::Dma { lba, left: sectors * SECTOR, write: command == COMMAND_WRITE_DMA };
+                self.status = if self.machine == Machine::Qemu { 0x58 } else { 0xD0 };
+            }
             COMMAND_FLUSH_CACHE => {}
             _ => self.fail(0x04, lba),
         }
     }
 
+    /// `bytes` bytes of the memory at `physical`, which one block holds.
+    fn memory(&self, physical: u32, bytes: usize) -> *mut u8 {
+        let block = self.memory.iter().find(|block| {
+            physical >= block.physical && (physical - block.physical) as usize + bytes <= block.words * 8
+        });
+        let block = block.unwrap_or_else(|| panic!("DMA of {bytes} bytes at {physical:#x}, not the driver's"));
+        // SAFETY: inside the block, just checked.
+        unsafe { block.address.cast::<u8>().add((physical - block.physical) as usize) }
+    }
+
+    /// The bus master moves the region of its next descriptor, if it runs and
+    /// the drive has a DMA command.
+    fn move_region(&mut self) {
+        let Work::Dma { lba, left, write } = self.work else { return };
+        if self.bus_status & ACTIVE == 0 || self.fault == Fault::Stuck {
+            return;
+        }
+        if self.fault == Fault::Memory {
+            self.bus_status = self.bus_status & !ACTIVE | BUS_ERROR;
+            return;
+        }
+        if self.fault == Fault::Cable {
+            return self.fail_dma(0x84, lba);
+        }
+        let at = self.bus_table + 8 * self.bus_next;
+        assert_eq!(at / 4096, self.bus_table / 4096, "a table of descriptors crosses 4 KiB");
+        // SAFETY: a descriptor of the driver's table (`memory`), aligned.
+        let descriptor = unsafe { self.memory(at, 8).cast::<u64>().read_volatile() };
+        self.bus_next += 1;
+        self.descriptors += 1;
+        let physical = descriptor as u32;
+        let region = match (descriptor >> 32) as u16 {
+            0 => 0x1_0000,
+            bytes => usize::from(bytes),
+        };
+        let last = descriptor >> 63 != 0;
+        assert_eq!(physical % 4, 0, "a region that is not aligned");
+        assert!(physical as usize % 0x1_0000 + region <= 0x1_0000, "a region crosses 64 KiB");
+        let bytes = region.min(left);
+        let bad = self.bad(lba, bytes);
+        let good = bad.map_or(bytes, |bad| (bad - lba) as usize * SECTOR);
+        let memory = self.memory(physical, bytes);
+        let disk = &mut self.disk[lba as usize * SECTOR..][..good];
+        // SAFETY: `good` bytes of the driver's buffer (`memory`), which it
+        // leaves to the bus master until the end of the transfer.
+        unsafe {
+            if write {
+                core::ptr::copy_nonoverlapping(memory, disk.as_mut_ptr(), good);
+            } else {
+                core::ptr::copy_nonoverlapping(disk.as_ptr(), memory, good);
+            }
+        }
+        if let (Some(bad), false) = (bad, write) {
+            return self.fail_dma(0x40, bad);
+        }
+        let (lba, left) = (lba + (bytes / SECTOR) as u32, left - bytes);
+        if last {
+            self.bus_status &= !ACTIVE;
+        }
+        if left > 0 && bad.is_none() {
+            self.work = Work::Dma { lba, left, write };
+            self.status = if self.machine == Machine::Qemu { 0x58 } else { 0x50 };
+        } else if write {
+            // The data has left the memory, not yet reached the medium.
+            self.work = Work::Ending(RESET_READS, bad);
+            self.status = 0xD0;
+        } else {
+            self.work = Work::Idle;
+            self.status = 0x50;
+        }
+    }
+
+    /// The drive ends its DMA command with an error.
+    fn fail_dma(&mut self, error: u8, lba: u32) {
+        self.fail(error, lba);
+        if !self.active_after_error {
+            self.bus_status &= !ACTIVE;
+        }
+    }
+
+    fn write_bus_command(&mut self, value: u8) {
+        // As QEMU: only a change of the Start bit starts or stops.
+        let changed = (value ^ self.bus_command) & START != 0;
+        if self.bus_status & ACTIVE != 0 && value & START != 0 {
+            assert_eq!(value & TO_MEMORY, self.bus_command & TO_MEMORY, "the direction changed during a transfer");
+        }
+        self.bus_command = value;
+        if !changed {
+            return;
+        }
+        if value & START == 0 {
+            self.bus_status &= !ACTIVE;
+            return;
+        }
+        if let Work::Dma { write, .. } = self.work {
+            assert_eq!(value & TO_MEMORY == 0, write, "VirtualBox stops the machine for the wrong direction");
+        }
+        self.bus_status |= ACTIVE;
+        self.bus_next = 0;
+    }
+
     /// The status of the drive, which a reset ends by being read.
     fn read_status(&mut self) -> u8 {
         self.soonest_status_ns = self.soonest_status_ns.min(self.time - self.told);
+        if self.fault == Fault::Busy && self.status & STATUS_BSY != 0 {
+            return self.status;
+        }
+        if let Work::Ending(left, bad) = &mut self.work {
+            let bad = *bad;
+            match left.checked_sub(1) {
+                Some(less) => *left = less,
+                None => {
+                    self.work = Work::Idle;
+                    self.status = 0x50;
+                    if let Some(bad) = bad {
+                        self.fail(0x10, bad);
+                    }
+                }
+            }
+        }
         if let Work::Reset(left) = &mut self.work {
             // While SRST is set, the drive stays busy.
             if self.control & CONTROL_SRST == 0 {
@@ -249,6 +507,7 @@ impl Model {
 
     fn write_control(&mut self, value: u8) {
         if value & CONTROL_SRST != 0 {
+            self.resets += usize::from(self.control & CONTROL_SRST == 0);
             self.work = Work::Reset(RESET_READS);
             self.status = 0xD0;
             self.error = 1;
@@ -298,6 +557,11 @@ pub unsafe fn inb(port: u16) -> u8 {
         0x173..=0x175 => model.lba[usize::from(port - 0x173)],
         0x176 => model.device,
         0x177 | 0x376 => model.read_status(),
+        BUS_MASTER_STATUS => {
+            // The transfer goes on between two looks at it.
+            model.move_region();
+            model.bus_status
+        }
         _ => panic!("a byte read from port {port:#x}"),
     })
 }
@@ -316,8 +580,22 @@ pub unsafe fn outb(port: u16, value: u8) {
             0x176 => model.device = value,
             0x177 => model.command(value),
             0x376 => model.write_control(value),
+            BUS_MASTER_COMMAND => model.write_bus_command(value),
+            BUS_MASTER_STATUS => {
+                let cleared = value & 0x06;
+                model.bus_status =
+                    value & DRIVES_CAPABLE | model.bus_status & ACTIVE | model.bus_status & 0x06 & !cleared;
+            }
             _ => panic!("a byte written to port {port:#x}"),
         }
+    });
+}
+
+pub unsafe fn outl(port: u16, value: u32) {
+    assert_eq!(port, BUS_MASTER_TABLE);
+    access(|model| {
+        assert_eq!(model.bus_status & ACTIVE, 0, "the table changed during a transfer");
+        model.bus_table = value;
     });
 }
 
@@ -350,6 +628,11 @@ pub fn clock() -> (u64, u64) {
         model.time += CLOCK_READ_NS;
         (model.time, 1_000_000_000)
     })
+}
+
+/// The status of the bus master, unread by the driver.
+pub fn bus_status(model: &Model) -> u8 {
+    model.bus_status
 }
 
 /// A buffer of `sectors` sectors that hold nothing of the disk.

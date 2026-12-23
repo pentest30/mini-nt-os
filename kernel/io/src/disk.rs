@@ -1,4 +1,4 @@
-//! Les disques (02 §8) : un disque ATA en PIO (`hal::ata`), vu comme
+//! Les disques (02 §8) : un disque ATA (`hal::ata`, DMA ou PIO), vu comme
 //! périphérique de blocs de secteurs de 512 octets.
 //! `hal::ata` sérialise chaque commande complète par canal, même entre copies
 //! d’AtaDisk, partitions, volumes et disques maître/esclave.
