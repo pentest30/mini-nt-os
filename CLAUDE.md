@@ -799,8 +799,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   Le cinquième pas : le mélange (le rôle de `kmixer`, permis par l'ADR-030) ; le pin du flux a huit instances
   (`hda::STREAMS`), chacune une voix de `hda::stream::Playback` (sa file, son état, ses positions, sa remise à zéro,
   ses annulations), sommées en 32 bits par échantillon et tenues aux bornes de 16 bits dans l'anneau, 16 bits stéréo
-  à la fréquence du premier pin ouvert (une autre refusée à la création, le mono joué sur les deux canaux) ; la part
-  non jouée d'une voix qui s'arrête est retirée exactement ; scénario `sound-mix` (`tests/native/mix1.c` : deux
+  à la fréquence du premier pin ouvert (les autres voix, de 4 000 à 96 000 Hz en 8 ou 16 bits, converties au
+  mélange : *Ghost Recon* demande 22 050 Hz) ; la part non jouée d'une voix qui s'arrête est retirée exactement ; scénario `sound-mix` (`tests/native/mix1.c` : deux
   processus jouent ensemble, `voice = HZ MS`).
   Le sixième pas : la capture (`waveIn`). L'entrée du codec (`hda::codec::find_input` : un ADC et son pin) sur le
   premier flux d'entrée (`hda::controller::Direction`, `hda::device` : sortie et entrée sur un contrôleur commun,

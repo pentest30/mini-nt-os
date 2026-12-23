@@ -124,10 +124,22 @@ impl Controller {
     }
 }
 
-/// Les formats du pin du flux : une plage par fréquence que le flux sait
-/// jouer ([`codec::stream_format`]), 44,1 kHz d'abord (`mmixer` ne lit que la
-/// première plage pour les capacités de la sortie).
-fn ranges() -> Vec<KsDataRangeAudio> {
+/// Les formats du pin du flux : tous ceux d'une voix ([`stream`]), en une
+/// plage (`mmixer` ne lit que la première pour les capacités de la sortie).
+fn playback_ranges() -> Vec<KsDataRangeAudio> {
+    vec![KsDataRangeAudio {
+        maximum_channels: 2,
+        minimum_bits_per_sample: 8,
+        maximum_bits_per_sample: 16,
+        minimum_sample_frequency: stream::LOWEST_RATE,
+        maximum_sample_frequency: stream::HIGHEST_RATE,
+    }]
+}
+
+/// Les formats du pin de capture : une plage par fréquence que le
+/// convertisseur prend ([`codec::stream_format`]), 44,1 kHz d'abord. Rien n'y
+/// est converti.
+fn capture_ranges() -> Vec<KsDataRangeAudio> {
     [44100, 48000]
         .into_iter()
         .map(|rate| KsDataRangeAudio {
@@ -162,9 +174,9 @@ impl HdaDriver {
     /// Le filtre a un pin de capture si `capture` est donnée.
     pub fn new(controller: Controller, playback: Option<Arc<SoundStream>>, capture: Option<Arc<SoundCapture>>) -> Self {
         let filter = if capture.is_some() {
-            ks::audio::duplex_filter(ranges(), STREAMS, ranges())
+            ks::audio::duplex_filter(playback_ranges(), STREAMS, capture_ranges())
         } else {
-            ks::audio::render_filter(ranges(), STREAMS)
+            ks::audio::render_filter(playback_ranges(), STREAMS)
         };
         Self { controller, filter: Arc::new(filter), playback, capture }
     }
@@ -218,9 +230,8 @@ impl DeviceControl for FilterFile {
     }
 
     /// KsCreatePin : une instance du pin du flux, au format demandé, et sa
-    /// voix ; une autre fréquence que celle des voix ouvertes est refusée
-    /// (`STATUS_NO_MATCH`), l'instance rendue. Ou le pin de capture, et
-    /// l'entrée.
+    /// voix (un format qu'elle refuse rend l'instance). Ou le pin de capture,
+    /// et l'entrée.
     fn create(&self, name: &[u8]) -> Result<Arc<dyn DeviceControl>, NtStatus> {
         let parameters = create_parameters(name, KSSTRING_PIN).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
         let (pin, format) = self.filter.connect(parameters)?;
@@ -507,24 +518,22 @@ mod tests {
     }
 
     #[test]
-    fn its_ranges_take_only_what_the_stream_plays() {
-        let ranges = ranges();
-        for rate in (8000..=96000).step_by(50).chain([11025, 22050, 44100]) {
-            for channels in 1..=2u16 {
+    fn its_ranges_take_what_a_voice_plays_and_what_the_input_records() {
+        for rate in (3950..=96050).step_by(50).chain([11025, 22050, 44100]) {
+            for (channels, bits) in [(1, 8), (1, 16), (2, 8), (2, 16)] {
                 let wave = abi::ks::WaveFormat {
                     format_tag: abi::ks::WAVE_FORMAT_PCM,
                     channels,
                     samples_per_sec: rate,
-                    avg_bytes_per_sec: rate * 2 * u32::from(channels),
-                    block_align: 2 * channels,
-                    bits_per_sample: 16,
+                    avg_bytes_per_sec: rate * u32::from(channels * bits / 8),
+                    block_align: channels * bits / 8,
+                    bits_per_sample: bits,
                 };
-                let accepted = ranges.iter().any(|range| range.accepts(&wave));
-                assert_eq!(
-                    accepted,
-                    codec::stream_format(rate, channels).is_some(),
-                    "{rate} Hz, {channels} channel(s)"
-                );
+                let accepted = |ranges: Vec<KsDataRangeAudio>| ranges.iter().any(|range| range.accepts(&wave));
+                let what = alloc::format!("{rate} Hz, {channels} channel(s), {bits} bits");
+                assert_eq!(accepted(playback_ranges()), (4000..=96000).contains(&rate), "{what}");
+                let recorded = bits == 16 && codec::stream_format(rate, channels).is_some();
+                assert_eq!(accepted(capture_ranges()), recorded, "{what}");
             }
         }
     }

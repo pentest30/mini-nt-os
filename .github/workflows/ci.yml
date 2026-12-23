@@ -154,6 +154,10 @@ jobs:
             args: --scenario file-rename
             userland: true
             native: true
+          - name: GetRegionData, a region in bands as gdiplus reads it (M8, AMD + Intel)
+            args: --scenario region-data
+            userland: true
+            native: true
           - name: objects created with an empty name, without a name (M8, AMD + Intel)
             args: --scenario empty-object-name
             userland: true

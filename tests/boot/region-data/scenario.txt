@@ -1,0 +1,33 @@
+# GetRegionData (tests/native/rgndata1.c, MinGW, linked to ReactOS's user32
+# and gdi32): RGNDATA1.EXE takes the place of winlogon.exe. The size of a
+# region's data, its header, its rectangles in bands (from top to bottom, then
+# from left to right, joined where they touch), the errors. gdiplus draws a
+# bitmap through a clipping region with it: without the service it read past
+# an empty block, and the installer of a game died there.
+# See docs/compat/ghost-recon.md.
+features = test-smss
+requires = userland, native
+initial-command = RGNDATA1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [rgndata] step 2: size 80, got 80; header 32, type 1, 3 rectangles, 48 bytes, box 0,0,30,15
+expect = [rgndata] step 2: rectangle 0: 0,0,20,5
+expect = [rgndata] step 2: rectangle 1: 0,5,30,10
+expect = [rgndata] step 2: rectangle 2: 10,10,30,15
+expect = [rgndata] step 3: size 80, got 80; header 32, type 1, 3 rectangles, 48 bytes, box 0,0,30,15
+expect = [rgndata] step 3: rectangle 0: 0,0,20,5
+expect = [rgndata] step 3: rectangle 1: 0,5,30,10
+expect = [rgndata] step 3: rectangle 2: 10,10,30,15
+expect = [rgndata] step 4: size 96, got 96; header 32, type 1, 4 rectangles, 64 bytes, box 0,0,30,30
+expect = [rgndata] step 4: rectangle 1: 0,10,10,20
+expect = [rgndata] step 4: rectangle 2: 20,10,30,20
+expect = [rgndata] step 5, empty: size 32, got 32; header 32, type 1, 0 rectangles, 0 bytes, box 0,0,0,0
+expect = [rgndata] step 5, set: size 48, got 48; header 32, type 1, 1 rectangles, 16 bytes, box 1,2,3,4
+expect = [rgndata] step 5, set: rectangle 0: 1,2,3,4
+expect = [rgndata] step 6: too small 0, error 87, left alone 1; not writable 0, error 87
+expect = [rgndata] step 6: deleted 0, error 6
+expect = [rgndata] done
+
+forbid = *** STOP:
+forbid = NtGdiGetRegionData (0x10c2) is not implemented

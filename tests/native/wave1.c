@@ -9,10 +9,13 @@
    660 Hz for 500 ms, in buffers of 50 ms, and checks that the last buffer
    came back when the sound ended, and the byte position. Then it
    writes 2 s of silence and resets the output 300 ms later: the buffer comes
-   back at once (its writes cancelled), and the position is 0 again. The
-   scenario finds the two tones in QEMU's sound.wav. It loads winmm once
-   PlugPlay answers (plugplay.h): winmm loads wdmaud.drv as it loads. Each
-   line goes to the debug port (DbgPrint). */
+   back at once (its writes cancelled), and the position is 0 again. Then two
+   more outputs, one after the other, in formats the codec does not play and
+   the kernel converts: 880 Hz at 22050 Hz in 16-bit stereo (the primary
+   buffer of Ghost Recon), 550 Hz at 11025 Hz in 8-bit mono. The scenario
+   finds the four tones in QEMU's sound.wav. It loads winmm once PlugPlay
+   answers (plugplay.h): winmm loads wdmaud.drv as it loads. Each line goes
+   to the debug port (DbgPrint). */
 #include "app_probe.h"
 #include <mmsystem.h>
 #include "plugplay.h"
@@ -76,6 +79,7 @@ static short *tone(short *at, double hertz, int milliseconds)
 
 static WAVEHDR headers[PARTS];
 static WAVEHDR silent;
+static WAVEHDR converted;
 
 /* winmm's wave output functions, taken once PlugPlay answers. */
 static struct {
@@ -131,6 +135,64 @@ static DWORD position(HWAVEOUT out)
     if (result != MMSYSERR_NOERROR) fail("waveOutGetPosition", result);
     if (time.wType != TIME_BYTES) fail("waveOutGetPosition: not in bytes", time.wType);
     return time.u.cb;
+}
+
+/* `CONVERTED_MS` of a sine of `hertz` in a format of its own, on an output
+   of its own, written at once: played whole, at its pace. */
+#define CONVERTED_MS 500
+static void play_converted(DWORD rate, WORD channels, WORD bits, double hertz, HANDLE event)
+{
+    WAVEFORMATEX format;
+    HWAVEOUT out;
+    MMRESULT result;
+    DWORD frames = rate * CONVERTED_MS / 1000, i, start, elapsed, played;
+    double c, s, x = 0, y = 1;
+    BYTE *sound;
+
+    format.wFormatTag = WAVE_FORMAT_PCM;
+    format.nChannels = channels;
+    format.nSamplesPerSec = rate;
+    format.wBitsPerSample = bits;
+    format.nBlockAlign = (WORD)(channels * bits / 8);
+    format.nAvgBytesPerSec = rate * format.nBlockAlign;
+    format.cbSize = 0;
+    sound = VirtualAlloc(0, frames * format.nBlockAlign, MEM_COMMIT, PAGE_READWRITE);
+    if (!sound) fail("memory", GetLastError());
+    rotation(2 * PI * hertz / rate, &c, &s);
+    for (i = 0; i < frames; i++) {
+        double nx = x * c + y * s, ny = y * c - x * s;
+        short value = (short)(AMPLITUDE * x);
+        WORD channel;
+        for (channel = 0; channel < channels; channel++) {
+            if (bits == 8)
+                sound[i * channels + channel] = (BYTE)((value >> 8) + 128);
+            else
+                ((short *)sound)[i * channels + channel] = value;
+        }
+        x = nx;
+        y = ny;
+    }
+    result = wave.Open(&out, 0, &format, (DWORD_PTR)event, 0, CALLBACK_EVENT);
+    if (result != MMSYSERR_NOERROR) fail("waveOutOpen (a converted format)", result);
+    memset(&converted, 0, sizeof(converted));
+    converted.lpData = (LPSTR)sound;
+    converted.dwBufferLength = frames * format.nBlockAlign;
+    result = wave.PrepareHeader(out, &converted, sizeof(WAVEHDR));
+    if (result != MMSYSERR_NOERROR) fail("waveOutPrepareHeader", result);
+    start = GetTickCount();
+    result = wave.Write(out, &converted, sizeof(WAVEHDR));
+    if (result != MMSYSERR_NOERROR) fail("waveOutWrite", result);
+    if (!wait_done(event, &converted, 1, CONVERTED_MS + 8000)) fail("the buffer not done", position(out));
+    elapsed = GetTickCount() - start;
+    played = position(out);
+    /* The position counts the bytes given, not those of the converter. */
+    DbgPrint(TAG "%lu Hz, %u channel(s), %u bits: played, position %lu bytes\n", rate, channels, bits, played);
+    if (elapsed < CONVERTED_MS * 3 / 4) fail("the buffer done before it was played (ms)", elapsed);
+    if (played != converted.dwBufferLength) fail("position", played);
+    wave.UnprepareHeader(out, &converted, sizeof(WAVEHDR));
+    Sleep(300);
+    result = wave.Close(out);
+    if (result != MMSYSERR_NOERROR) fail("waveOutClose", result);
 }
 
 void WINAPI GuiStartup(void)
@@ -208,6 +270,9 @@ void WINAPI GuiStartup(void)
     Sleep(300);
     result = wave.Close(out);
     if (result != MMSYSERR_NOERROR) fail("waveOutClose", result);
+
+    play_converted(22050, 2, 16, 880, event);
+    play_converted(11025, 1, 8, 550, event);
     DbgPrint(TAG "done\n");
     ExitProcess(0);
 }

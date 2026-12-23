@@ -10,7 +10,8 @@
 # waveOut 0 (WAVE_MAPPED: winmm's wave mapper, msacm32.drv, passes the
 # format through; without it, winmm opens the output itself, and the scenario
 # still passes, as a mutation showed). The program sets the
-# primary buffer's format, then streams a looping secondary buffer of two
+# primary buffer's format (22050 Hz, as Ghost Recon does, then 44100 Hz), then
+# streams a looping secondary buffer of two
 # halves of 250 ms, refilled at each position notification: 440 Hz for 1 s,
 # 250 ms of silence, 660 Hz for 500 ms. It checks that the notifications come
 # in order at the pace of the sound (three quarters of it at least) and that
@@ -49,6 +50,7 @@ sound-gap = 500
 expect = [boot] sound: HD Audio ICH6 at
 expect = [minoinit] done; rebooting
 expect = We are logged on
+expect = [dsound] DirectSound: the primary buffer at 22050 Hz, 2 channels
 expect = [dsound] DirectSound: the primary buffer at 44100 Hz, 2 channels
 expect = [dsound] 8 notifications in
 expect = [dsound] the play cursor moved

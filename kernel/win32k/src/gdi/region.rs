@@ -13,9 +13,11 @@
 //! région se réduit à un rectangle quand ses morceaux remplissent le
 //! rectangle qui les tient ([`Region::complexity`]).
 //!
-//! Pas encore : les régions d'une fenêtre (SetWindowRgn), une forme
-//! normalisée en bandes comme celle de ReactOS (deux régions égales peuvent
-//! avoir des rectangles différents).
+//! Ses rectangles ne sont pas rangés : deux régions égales peuvent en avoir
+//! de différents. [`Region::bands`] en donne la forme normalisée, en bandes,
+//! celle que montre GetRegionData.
+//!
+//! Pas encore : les régions d'une fenêtre (SetWindowRgn).
 
 use alloc::vec::Vec;
 
@@ -113,6 +115,50 @@ impl Region {
     pub fn bounds(&self) -> Rect {
         let Some(first) = self.rects.first() else { return Rect::default() };
         self.rects.iter().fold(*first, |bounds, rect| bounds.union(rect))
+    }
+
+    /// La région en bandes, comme la tiennent XP et ReactOS : des rectangles
+    /// rangés de haut en bas, puis de gauche à droite ; ceux d'une bande ont
+    /// le même haut et le même bas et ne se touchent pas ; deux bandes qui se
+    /// suivent sans intervalle diffèrent. Deux régions égales ont les mêmes.
+    pub fn bands(&self) -> Vec<Rect> {
+        let mut waiting = self.rects.clone();
+        waiting.sort_unstable_by_key(|r| r.top);
+        let mut edges: Vec<i32> = waiting.iter().flat_map(|r| [r.top, r.bottom]).collect();
+        edges.sort_unstable();
+        edges.dedup();
+        let mut waiting = waiting.into_iter().peekable();
+        // The rectangles that cross the band.
+        let mut crossing: Vec<Rect> = Vec::new();
+        let mut bands: Vec<Rect> = Vec::new();
+        // Where the last band starts in `bands`.
+        let mut last = 0;
+        for edge in edges.windows(2) {
+            let (top, bottom) = (edge[0], edge[1]);
+            crossing.retain(|r| r.bottom > top);
+            while let Some(rect) = waiting.next_if(|r| r.top == top) {
+                crossing.push(rect);
+            }
+            crossing.sort_unstable_by_key(|r| r.left);
+            let start = bands.len();
+            for rect in &crossing {
+                match bands[start..].last_mut() {
+                    Some(left) if left.right == rect.left => left.right = rect.right,
+                    _ => bands.push(Rect::new(rect.left, top, rect.right, bottom)),
+                }
+            }
+            let (above, band) = bands[last..].split_at(start - last);
+            let continues = !band.is_empty()
+                && above.len() == band.len()
+                && above.iter().zip(band).all(|(a, b)| (a.bottom, a.left, a.right) == (b.top, b.left, b.right));
+            if continues {
+                bands.truncate(start);
+                bands[last..].iter_mut().for_each(|r| r.bottom = bottom);
+            } else if start < bands.len() {
+                last = start;
+            }
+        }
+        bands
     }
 
     /// Elle se déplace de `dx`, `dy` (sans dépasser les entiers : une région
@@ -299,6 +345,40 @@ mod tests {
         assert_eq!(combine(&a, None, rgn::AND), None, "the second missing");
         assert_eq!(combine(&a, Some(&b), 0), None);
         assert_eq!(combine(&a, Some(&b), 6), None);
+    }
+
+    #[test]
+    fn bands_are_sorted_joined_and_the_same_for_equal_regions() {
+        // Two squares that overlap: three bands, the middle one the widest.
+        let (a, b) = (Rect::new(0, 0, 20, 10), Rect::new(10, 5, 30, 15));
+        let mut one = Region::from_rect(a);
+        one.union_rect(b);
+        let mut other = Region::from_rect(b);
+        other.union_rect(a);
+        assert_ne!(one.rects(), other.rects(), "cut differently");
+        let bands = [Rect::new(0, 0, 20, 5), Rect::new(0, 5, 30, 10), Rect::new(10, 10, 30, 15)];
+        assert_eq!(one.bands(), bands);
+        assert_eq!(other.bands(), bands);
+        // A hole: two rectangles in the middle band, left to right.
+        let mut ring = Region::from_rect(Rect::new(0, 0, 30, 30));
+        ring.subtract_rect(Rect::new(10, 10, 20, 20));
+        assert_eq!(
+            ring.bands(),
+            [Rect::new(0, 0, 30, 10), Rect::new(0, 10, 10, 20), Rect::new(20, 10, 30, 20), Rect::new(0, 20, 30, 30)]
+        );
+        // The hole filled again: one rectangle, whatever its pieces.
+        ring.union_rect(Rect::new(10, 10, 20, 20));
+        assert!(ring.rects().len() > 1);
+        assert_eq!(ring.bands(), [Rect::new(0, 0, 30, 30)]);
+        assert_eq!(Region::default().bands(), []);
+    }
+
+    #[test]
+    fn bands_apart_stay_apart() {
+        // The same columns with a gap between them, then just below.
+        let rects = alloc::vec![Rect::new(0, 20, 5, 30), Rect::new(0, 0, 5, 10), Rect::new(0, 30, 5, 40)];
+        let region = Region::from_disjoint(rects);
+        assert_eq!(region.bands(), [Rect::new(0, 0, 5, 10), Rect::new(0, 20, 5, 40)]);
     }
 
     #[test]

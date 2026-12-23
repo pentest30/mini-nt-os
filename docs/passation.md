@@ -7,6 +7,14 @@
   - **Ce qui reste avant de cocher le critère.** Fusionner les PR 289, 290, 300 et 301 ; ne plus demander 1 000
     interruptions d'horloge par seconde quand rien ne l'exige (ADR-028) ; rejouer avec le noyau de `main`.
   - **Ensuite.** Le banc `grgog.c` : l'installation visible, le mode silencieux étant refusé par l'installeur.
+- **Le son dans tous les formats** (`claude/hda-sample-rates`, M8, pilote `hda`).
+  - **Avant.** Le pin de rendu ne prenait que 44,1 et 48 kHz en 16 bits. *Ghost Recon* demande 22 050 Hz : le
+    SetFormat de son tampon primaire échouait et le jeu restait muet.
+  - **Ce qui change.** Une voix prend 4 000 à 96 000 Hz, 8 ou 16 bits, mono ou stéréo, convertie au mélange par
+    interpolation linéaire (`hda::stream` ; [`compat/m8-son.md`](compat/m8-son.md#les-formats-dune-voix)).
+  - **Vérifié.** Les tests de `hda`, en local ; le jeu sous VirtualBox a du son. En CI : `wave-out` (22 050 Hz, et
+    11 025 Hz en 8 bits mono, retrouvés dans `sound.wav`) et `dsound` (tampon primaire à 22 050 Hz).
+  - **Ce qui reste.** Un filtre avant de baisser une fréquence ; le volume du mixer.
 - **Les défauts de ReactOS corrigés sur une copie, `user32` d'abord** (`claude/xtask-reactos-fixes`, M8, xtask ;
   ADR-032 acceptée ; [`compat/corrections-reactos.md`](compat/corrections-reactos.md)).
   - **Avant.** *Ghost Recon* (GOG), installé, mourait avant de créer son moteur 3D : EnumDisplayDevicesA de ReactOS ne lit
@@ -49,12 +57,26 @@
     le verrou du canal à DISPATCH_LEVEL ; il faudrait des demandes en file.
 - **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
   - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
-    de plusieurs applications), et `gdiplus` ne créait aucune police. Vu juste avant l'arrêt de l'installeur GOG de
-    *Ghost Recon* ; le lien entre les deux n'est pas établi.
+    de plusieurs applications), et `gdiplus` ne créait aucune police. C'était aussi la cause du quatrième blocage de
+    l'installeur GOG de *Ghost Recon*, l'exception flottante de l'entrée suivante.
   - **Ce qui change.** Les quatre matrices d'un DC (`win32k::gdi::dc::transform`), d'après la translation de ses
     origines, celle que suit le dessin.
   - **Vérifié en CI** : un test hôte de `win32k` ; le scénario `text` (GetTransform, GetOutlineTextMetricsW).
   - **Ce qui reste.** Les transformations du monde (NtGdiModifyWorldTransform) et les étendues d'un mode d'échelle.
+- **Les exceptions flottantes du mode utilisateur** (`claude/ke-float-exceptions`, M8, HAL, Ke et `sys` ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-quatrième-blocage--une-exception-flottante-le-2026-12-23)).
+  - **Avant.** Un programme qui démasque les exceptions x87 ou SSE se terminait à la première, avec
+    `STATUS_ACCESS_VIOLATION`. L'installeur GOG de *Ghost Recon* s'arrêtait là, sous VirtualBox.
+  - **Ce qui change.** #MF et #XM passent par la trame de trap (`hal::trap::USER_EXCEPTIONS`) et deviennent des
+    exceptions `STATUS_FLOAT_*` (`ke::fpu::x87_exception`, `simd_exception`). Les seize premières vont au journal, avec
+    FCW, FSW et MXCSR.
+  - **Vérifié en CI** : les tests hôte de `ke::fpu` ; `S1FLT.EXE` (`tests/native/s1flt.c`, scénario `native`) ;
+    l'auto-test de `smoke` (`x87_exception_self_test`), où un processus sans répartiteur finit avec
+    `STATUS_FLOAT_DIVIDE_BY_ZERO`. Il ne couvre plus l'entrée des exceptions sans retour depuis le mode utilisateur
+    (`hal::trap::entry_stub`) : plus aucun programme de test ne peut la prendre.
+  - **La cause** était NtGdiGetTransform, sans handler (ci-dessus) : avec les deux corrections, sous VirtualBox,
+    l'installeur ne lève plus d'exception flottante.
+  - **Ce qui reste.** L'état x87 et SSE dans le `CONTEXT` livré, que lit un gestionnaire qui reprend le calcul.
 - **`MEM_TOP_DOWN`, le premier blocage de *Ghost Recon* de GOG** (`claude/mm-mem-top-down`, M8, Mm et Ps ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-premier-blocage--mem_top_down-le-2026-12-23)).
   - **Avant.** Le premier run (WHPX) a montré l'installeur arrêté en 4 s sur « Out of memory. ». Le gestionnaire de
@@ -111,6 +133,14 @@
   - **Ce qui change.** `ob::insert_object` crée l'objet sans nom, comme ReactOS, pour tous les types d'objets.
   - **Vérifié** : un test hôte d'Ob, qui échoue sans la correction ; le scénario `empty-object-name`
     (`tests/native/noname1.c`) attend la CI.
+- **GetRegionData** (`claude/gdi-region-data`, M8, win32k ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-troisième-blocage--getregiondata-le-2026-12-23)).
+  - **Le défaut.** NtGdiGetRegionData n'avait pas de handler et rendait 0. `gdiplus`, qui dessine un bitmap à travers
+    une région de découpage, lisait au-delà d'un bloc vide ; l'installeur de *Ghost Recon* (GOG) en mourait.
+  - **Ce qui change.** `rgnobj::data` rend l'en-tête et les rectangles de la région, rangés en bandes par
+    `Region::bands` : une région garde ses rectangles dans un ordre quelconque, les programmes attendent des bandes.
+  - **Vérifié** : les tests hôte des bandes ; quatre mutations les font échouer. En CI, le scénario `region-data`
+    (`tests/native/rgndata1.c`).
 - **Le journal d'une lecture du disque qui échoue** (`claude/ata-failure-log`, M8, HAL et Io ;
   [`compat/m8-smp.md`](compat/m8-smp.md#une-lecture-du-disque-qui-échoue-sous-whpx-2026-12-22-ouvert)).
   - **Avant.** Une lecture du disque système a échoué une fois sous WHPX dans un run de Quake (« READ SECTORS …
