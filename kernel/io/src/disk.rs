@@ -289,21 +289,26 @@ mod tests {
         AtaDisk { drive: FailingDrive { failing_lba, error }, sectors: 4096 }
     }
 
-    /// A disk in memory, which keeps each write command it is given: its LBA
-    /// and its number of sectors.
+    /// A disk in memory, which keeps each write command it is given.
     #[derive(Clone)]
-    struct MemoryDrive(Arc<(Mutex<Vec<u8>>, Mutex<Vec<(u64, usize)>>)>);
+    struct MemoryDrive(Arc<Memory>);
+
+    struct Memory {
+        bytes: Mutex<Vec<u8>>,
+        /// The write commands: their LBA and their number of sectors.
+        writes: Mutex<Vec<(u64, usize)>>,
+    }
 
     impl MemoryDrive {
         fn new(bytes: Vec<u8>) -> (Self, AtaDisk<Self>) {
             let sectors = (bytes.len() / 512) as u64;
-            let drive = Self(Arc::new((Mutex::new(bytes), Mutex::new(Vec::new()))));
+            let drive = Self(Arc::new(Memory { bytes: Mutex::new(bytes), writes: Mutex::new(Vec::new()) }));
             (drive.clone(), AtaDisk { drive, sectors })
         }
 
         /// The write commands since the last call.
         fn writes(&self) -> Vec<(u64, usize)> {
-            core::mem::take(&mut *self.0 .1.lock().unwrap())
+            core::mem::take(&mut *self.0.writes.lock().unwrap())
         }
     }
 
@@ -316,14 +321,14 @@ mod tests {
     impl Drive for MemoryDrive {
         fn read_sectors(&self, lba: u64, out: &mut [u8]) -> Result<(), AtaError> {
             let at = lba as usize * 512;
-            out.copy_from_slice(&self.0 .0.lock().unwrap()[at..at + out.len()]);
+            out.copy_from_slice(&self.0.bytes.lock().unwrap()[at..at + out.len()]);
             Ok(())
         }
 
         fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<(), AtaError> {
-            self.0 .1.lock().unwrap().push((lba, data.len() / 512));
+            self.0.writes.lock().unwrap().push((lba, data.len() / 512));
             let at = lba as usize * 512;
-            self.0 .0.lock().unwrap()[at..at + data.len()].copy_from_slice(data);
+            self.0.bytes.lock().unwrap()[at..at + data.len()].copy_from_slice(data);
             Ok(())
         }
 
