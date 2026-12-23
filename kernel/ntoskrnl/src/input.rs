@@ -20,14 +20,16 @@
 //!
 //! Sous VirtualBox, la souris est absolue (`vboxmouse`) : chaque paquet de la
 //! souris PS/2 prend la position du pointeur de l'hôte que donne VMMDev,
-//! tant que l'intégration de la souris de l'hôte est active.
+//! tant que l'intégration de la souris de l'hôte est active. Un programme en
+//! plein écran a toute la souris ([`share_mouse`]) : ses déplacements, que
+//! le bord de la fenêtre de l'hôte n'arrête pas.
 //!
 //! Pas encore : les IRP (kbdclass, mouclass), les bureaux d'entrée qui
 //! changent, l'arrêt du thread.
 
 use core::ffi::c_void;
 use core::ptr;
-use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
 use ke::dispatcher::{ke_initialize_event, ke_set_event, ke_wait_for_single_object, KEvent, ObjectType, ProcessorMode};
 use ke::dpc::{ke_insert_queue_dpc, KDpc};
@@ -91,7 +93,28 @@ fn absolute_mouse() -> Option<vboxmouse::VBoxMouse> {
     }
 }
 
-/// Réveille le thread : une minuterie de USER vient d'être posée.
+/// Donne toute la souris au programme en plein écran, s'il y en a un, ou la
+/// partage de nouveau avec l'hôte. `win32k::display_settings::switch`
+/// réveille le thread quand cela change.
+fn share_mouse(vbox: &mut vboxmouse::VBoxMouse) {
+    let full_screen = win32k::display_settings::full_screen();
+    match vbox.announce(!full_screen) {
+        Ok(false) => {}
+        Ok(true) if full_screen => {
+            log::info!("[input] VirtualBox mouse: relative, for a full-screen program (click in the window)")
+        }
+        Ok(true) => log::info!("[input] VirtualBox mouse: absolute again"),
+        Err(reason) => {
+            static REFUSED: AtomicBool = AtomicBool::new(false);
+            if !REFUSED.swap(true, Ordering::Relaxed) {
+                log::warn!("[input] VirtualBox mouse: VMMDev refused the change: {reason:?}");
+            }
+        }
+    }
+}
+
+/// Réveille le thread : une minuterie de USER vient d'être posée, ou le mode
+/// de l'écran a changé.
 fn wake_for_timers() {
     signal(ptr::null(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
 }
@@ -126,6 +149,9 @@ fn raw_input_thread(_context: *mut c_void) {
         }
         if !win32k::display::acquired() {
             continue;
+        }
+        if let Some(vbox) = absolute.as_mut() {
+            share_mouse(vbox);
         }
         while let Some(data) = keyboard.read() {
             let _user = win32k::user_lock::enter();

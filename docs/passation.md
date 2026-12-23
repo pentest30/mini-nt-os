@@ -58,6 +58,16 @@
   - **Vérifié.** Les tests de `hda`, en local ; le jeu sous VirtualBox a du son. En CI : `wave-out` (22 050 Hz, et
     11 025 Hz en 8 bits mono, retrouvés dans `sound.wav`) et `dsound` (tampon primaire à 22 050 Hz).
   - **Ce qui reste.** Un filtre avant de baisser une fréquence ; le volume du mixer.
+- **Toute la souris pour un jeu en plein écran sous VirtualBox** (`claude/vbox-mouse-full-screen`, M8, `vboxmouse`,
+  win32k, le thread d'entrée brute).
+  - **Avant.** L'intégration de la souris donne la place du pointeur de l'hôte, qui s'arrête au bord de la fenêtre :
+    la vue de *Ghost Recon* aussi.
+  - **Ce qui change.** Mino ne lit plus de positions absolues tant qu'un programme tient l'écran en plein écran :
+    VirtualBox capture la souris au premier clic
+    ([`compat/vbox.md`](compat/vbox.md#résolu--le-curseur-qui-bute-avant-le-haut-de-lécran-la-souris-absolue)).
+  - **Vérifié.** Les tests hôte ; le jeu, sur une copie de la VM VirtualBox : `IMouse.AbsoluteSupported` passe à 0 avec
+    son mode de 640×480, et revient à 1 quand il se ferme. La capture au clic dans la fenêtre, pas encore. La CI n'a pas de VMMDev.
+  - **Ce qui reste.** Un programme en plein écran au mode du bureau n'est pas reconnu.
 - **Les défauts de ReactOS corrigés sur une copie, `user32` d'abord** (`claude/xtask-reactos-fixes`, M8, xtask ;
   ADR-032 acceptée ; [`compat/corrections-reactos.md`](compat/corrections-reactos.md)).
   - **Avant.** *Ghost Recon* (GOG), installé, mourait avant de créer son moteur 3D : EnumDisplayDevicesA de ReactOS ne lit

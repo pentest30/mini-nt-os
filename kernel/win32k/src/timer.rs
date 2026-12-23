@@ -348,8 +348,9 @@ pub fn set_wake(wake: fn()) {
     WAKE.store(wake as usize, Ordering::Release);
 }
 
-/// Réveille le thread des minuteries, s'il s'est inscrit.
-fn wake_expirer() {
+/// Réveille le thread des minuteries (le thread d'entrée brute), s'il s'est
+/// inscrit.
+pub(crate) fn wake_expirer() {
     let wake = WAKE.load(Ordering::Acquire);
     if wake != 0 {
         // SAFETY: only `set_wake` stores here, the address of a `fn()`.
