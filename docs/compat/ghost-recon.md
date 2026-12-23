@@ -246,10 +246,11 @@ processus (`ke::fpu`, `sys::exceptions`), comme les autres fautes du processeur,
 `STATUS_FLOAT_MULTIPLE_TRAPS` pour SSE. Le programme `S1FLT.EXE` du scénario `native` le vérifie, sans rien de
 l'installeur.
 
-**Ce qui n'est pas encore su.** La cause de l'exception : ce journal ne donnait ni son adresse, ni l'état x87. Le noyau
-journalise maintenant les seize premières. L'installeur peut donc encore s'arrêter là, cette fois avec un message. Une
-piste : NtGdiGetTransform, sans handler, fait échouer GetOutlineTextMetricsW six fois juste avant ; `gdiplus` ne crée
-alors aucune police.
+**Ce qui n'est pas encore prouvé.** La cause de l'exception : ce journal ne donnait ni son adresse, ni l'état x87. Le
+noyau journalise maintenant les seize premières. La piste la plus forte est NtGdiGetTransform, sans handler. `gdiplus`
+(graphics.c, get_gdi_transform) ne regarde pas son résultat et prend alors pour matrice du DC six nombres non
+initialisés. L'exception tombe juste après son premier redimensionnement d'image (« Unimplemented interpolation 6 »),
+dont les coordonnées passent par cette matrice. Le prochain essai sous VirtualBox le dira.
 
 ### Le banc et le scénario
 

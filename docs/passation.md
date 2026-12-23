@@ -7,7 +7,10 @@
   - **Ce qui change.** #MF et #XM passent par la trame de trap (`hal::trap::USER_EXCEPTIONS`) et deviennent des
     exceptions `STATUS_FLOAT_*` (`ke::fpu::x87_exception`, `simd_exception`). Les seize premières vont au journal, avec
     FCW, FSW et MXCSR.
-  - **Vérifié en CI** : les tests hôte de `ke::fpu` ; `S1FLT.EXE` (`tests/native/s1flt.c`, scénario `native`).
+  - **Vérifié en CI** : les tests hôte de `ke::fpu` ; `S1FLT.EXE` (`tests/native/s1flt.c`, scénario `native`) ;
+    l'auto-test de `smoke` (`x87_exception_self_test`), où un processus sans répartiteur finit avec
+    `STATUS_FLOAT_DIVIDE_BY_ZERO`. Il ne couvre plus l'entrée des exceptions sans retour depuis le mode utilisateur
+    (`hal::trap::entry_stub`) : plus aucun programme de test ne peut la prendre.
   - **Ce qui reste.** L'état x87 et SSE dans le `CONTEXT` livré, que lit un gestionnaire qui reprend le calcul ;
     pourquoi l'installeur lève cette exception.
 - **Sleep(0) coûte le relèvement** (`claude/ke-yield-boost`, M8, Ke ;
