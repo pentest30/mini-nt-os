@@ -146,6 +146,10 @@ jobs:
             args: --scenario stuck-dialog
             userland: true
             native: true
+          - name: display modes, EnumDisplayDevicesA with NT 4's structure (M6, ADR-032, AMD + Intel)
+            args: --scenario display-mode
+            userland: true
+            native: true
           - name: file rename, MoveFileEx and FileRenameInformation (M8, AMD + Intel)
             args: --scenario file-rename
             userland: true
