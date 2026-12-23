@@ -300,6 +300,25 @@ win32k rend maintenant ces données (`rgnobj::data`) : l'en-tête, puis les rect
 (`Region::bands`). Le scénario `region-data` vérifie la taille, l'ordre des rectangles et les erreurs, sans rien de
 l'installeur.
 
+### Le quatrième blocage : une exception flottante, le 2026-12-23
+
+Vu sous VirtualBox, avec les corrections des trois premiers blocages. Le second étage de l'installeur déballe toutes ses
+images, puis se termine après 79 s avec le code c0000005, sans message. Le journal série donne « [FPU] user-mode
+floating-point fault » juste avant. Rien n'est encore installé.
+
+**Ce que Mino en faisait.** L'installeur est un programme Delphi, dont le runtime démasque les exceptions flottantes.
+`hal::idt` terminait le processus à une telle exception, avec `STATUS_ACCESS_VIOLATION`. Elle va maintenant au
+processus (`ke::fpu`, `sys::exceptions`), comme les autres fautes du processeur, avec les codes de ReactOS :
+`STATUS_FLOAT_DIVIDE_BY_ZERO` et ses semblables pour x87, à l'adresse de l'instruction qui a calculé, et
+`STATUS_FLOAT_MULTIPLE_TRAPS` pour SSE. Le programme `S1FLT.EXE` du scénario `native` le vérifie, sans rien de
+l'installeur.
+
+**Ce qui n'est pas encore prouvé.** La cause de l'exception : ce journal ne donnait ni son adresse, ni l'état x87. Le
+noyau journalise maintenant les seize premières. La piste la plus forte est NtGdiGetTransform, sans handler. `gdiplus`
+(graphics.c, get_gdi_transform) ne regarde pas son résultat et prend alors pour matrice du DC six nombres non
+initialisés. L'exception tombe juste après son premier redimensionnement d'image (« Unimplemented interpolation 6 »),
+dont les coordonnées passent par cette matrice. Le prochain essai sous VirtualBox le dira.
+
 ## Ce que le jeu attend du système
 
 | Point | Attente | Composant concerné |

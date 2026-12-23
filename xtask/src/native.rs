@@ -45,6 +45,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["ntfs1.c"], "NTFS1.EXE", Toolchain::MinGw),
     (&["s1hello.c"], "S1HELLO.EXE", Toolchain::MinGw),
     (&["s1seh.c", "seh3.c"], "S1SEH.EXE", Toolchain::ClangMsvc),
+    (&["s1flt.c", "seh3.c"], "S1FLT.EXE", Toolchain::ClangMsvc),
     (&["gui1.c"], "GUI1.EXE", Toolchain::MinGwWin32),
     (&["text1.c"], "TEXT1.EXE", Toolchain::MinGwWin32),
     (&["dir1.c"], "DIR1.EXE", Toolchain::MinGwWin32),

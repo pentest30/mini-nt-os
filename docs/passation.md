@@ -1,5 +1,18 @@
 # Notes de passation
 
+- **Les exceptions flottantes du mode utilisateur** (`claude/ke-float-exceptions`, M8, HAL, Ke et `sys` ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-quatrième-blocage--une-exception-flottante-le-2026-12-23)).
+  - **Avant.** Un programme qui démasque les exceptions x87 ou SSE se terminait à la première, avec
+    `STATUS_ACCESS_VIOLATION`. L'installeur GOG de *Ghost Recon* s'arrêtait là, sous VirtualBox.
+  - **Ce qui change.** #MF et #XM passent par la trame de trap (`hal::trap::USER_EXCEPTIONS`) et deviennent des
+    exceptions `STATUS_FLOAT_*` (`ke::fpu::x87_exception`, `simd_exception`). Les seize premières vont au journal, avec
+    FCW, FSW et MXCSR.
+  - **Vérifié en CI** : les tests hôte de `ke::fpu` ; `S1FLT.EXE` (`tests/native/s1flt.c`, scénario `native`) ;
+    l'auto-test de `smoke` (`x87_exception_self_test`), où un processus sans répartiteur finit avec
+    `STATUS_FLOAT_DIVIDE_BY_ZERO`. Il ne couvre plus l'entrée des exceptions sans retour depuis le mode utilisateur
+    (`hal::trap::entry_stub`) : plus aucun programme de test ne peut la prendre.
+  - **Ce qui reste.** L'état x87 et SSE dans le `CONTEXT` livré, que lit un gestionnaire qui reprend le calcul ;
+    pourquoi l'installeur lève cette exception.
 - **`MEM_TOP_DOWN`, le premier blocage de *Ghost Recon* de GOG** (`claude/mm-mem-top-down`, M8, Mm et Ps ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-premier-blocage--mem_top_down-le-2026-12-23)).
   - **Avant.** Le premier run (WHPX) a montré l'installeur arrêté en 4 s sur « Out of memory. ». Le gestionnaire de

@@ -10,22 +10,30 @@
 //! | #UD | `STATUS_ILLEGAL_INSTRUCTION` | |
 //! | #GP | `STATUS_PRIVILEGED_INSTRUCTION` pour une instruction privilégiée, sinon `STATUS_ACCESS_VIOLATION` | lecture, `0xFFFFFFFF` |
 //! | #PF | ce que rend Mm (`mm::fault`) : `STATUS_ACCESS_VIOLATION`, `STATUS_GUARD_PAGE_VIOLATION`, `STATUS_STACK_OVERFLOW` | accès (0 lecture, 1 écriture, 8 exécution), adresse |
+//! | #MF | `STATUS_FLOAT_*` selon FSW et FCW (`ke::fpu::x87_exception`), à l'instruction qui a calculé | 0 ; pour `STATUS_FLOAT_STACK_CHECK`, aussi l'adresse de l'opérande |
+//! | #XM | `STATUS_FLOAT_MULTIPLE_TRAPS` | 0 |
 //!
 //! Sans répartiteur, en seconde chance, ou si la pile ne reçoit pas le
 //! contexte, le processus se termine avec le code de l'exception : il n'y a
 //! ni débogueur ni port d'exception, et le journal le dit. Un thread de
 //! l'ancien chargeur, sans ntdll, se termine.
 //!
-//! Pas encore : `STATUS_INTEGER_OVERFLOW` pour un quotient trop grand (#DE),
-//! les exceptions flottantes (`hal::idt` termine encore le processus).
+//! Une exception flottante laisse l'état x87 et SSE du thread tel quel : son
+//! gestionnaire efface l'exception de FSW (FNCLEX, FNINIT) avant de calculer.
+//!
+//! Pas encore : `STATUS_INTEGER_OVERFLOW` pour un quotient trop grand (#DE) ;
+//! l'état x87 et SSE dans le `CONTEXT` livré (`ke::context`), qu'un
+//! gestionnaire qui reprend le calcul lit et change.
 
 use core::mem::offset_of;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use abi::context::Context32;
 use abi::exception::{
     ExceptionRecord32, BREAKPOINT_BREAK, EXCEPTION_EXECUTE_FAULT, EXCEPTION_MAXIMUM_PARAMETERS, EXCEPTION_READ_FAULT,
     EXCEPTION_WRITE_FAULT,
 };
+use abi::fpu::FxSaveArea;
 use abi::ntstatus::{
     NtStatus, STATUS_ACCESS_VIOLATION, STATUS_BREAKPOINT, STATUS_ILLEGAL_INSTRUCTION, STATUS_INTEGER_DIVIDE_BY_ZERO,
     STATUS_INVALID_PARAMETER, STATUS_PRIVILEGED_INSTRUCTION, STATUS_SUCCESS,
@@ -33,6 +41,7 @@ use abi::ntstatus::{
 use hal::trap::{set_trap_hook, KTrapFrame};
 use ke::apc::{ke_enter_critical_region, ke_leave_critical_region};
 use ke::context::{apply_user_context, UserSelectors};
+use ke::fpu::FloatingPointException;
 use ke::sched::KePlatform;
 use ke::usermem::{copy_from_user, probe_for_read, UserPtr};
 use x86_64::structures::idt::PageFaultErrorCode;
@@ -47,16 +56,25 @@ pub fn install() {
     set_trap_hook(0x06, Some(invalid_opcode));
     set_trap_hook(0x0D, Some(general_protection));
     set_trap_hook(0x0E, Some(page_fault));
+    set_trap_hook(0x10, Some(x87_floating_point));
+    set_trap_hook(0x13, Some(simd_floating_point));
 }
 
 /// L'exception `code` à l'EIP de la trame, en première chance ; le processus
 /// qui ne peut pas la recevoir se termine avec son code. Entrée et sortie
 /// interruptions masquées, comme la porte.
 pub(super) fn raise(frame: &mut KTrapFrame, code: NtStatus, parameters: &[u32]) {
+    let address = frame.rip as u32;
+    raise_at(frame, code, address, parameters);
+}
+
+/// [`raise`], pour une exception à l'instruction en `address`, que la trame
+/// n'a pas forcément pour EIP.
+fn raise_at(frame: &mut KTrapFrame, code: NtStatus, address: u32, parameters: &[u32]) {
     // As in a system service: the stack writes may fault, Ps runs the
     // process down.
     x86_64::instructions::interrupts::enable();
-    let record = ExceptionRecord32::new(code.0, frame.rip as u32, parameters);
+    let record = ExceptionRecord32::new(code.0, address, parameters);
     let dispatched = if ke::sched::current_thread_owner().is_null() {
         Err(code)
     } else {
@@ -97,6 +115,53 @@ fn breakpoint(frame: &mut KTrapFrame) {
 /// #UD.
 fn invalid_opcode(frame: &mut KTrapFrame) {
     raise(frame, STATUS_ILLEGAL_INSTRUCTION, &[]);
+}
+
+/// #MF : une exception x87 démasquée, que le processeur lève à
+/// l'instruction x87 suivante.
+fn x87_floating_point(frame: &mut KTrapFrame) {
+    let area = floating_point_state();
+    let exception = ke::fpu::x87_exception(&area, frame.rip as u32);
+    raise_floating_point(frame, &area, exception);
+}
+
+/// #XM : une exception SSE démasquée.
+fn simd_floating_point(frame: &mut KTrapFrame) {
+    let area = floating_point_state();
+    let exception = ke::fpu::simd_exception(frame.rip as u32);
+    raise_floating_point(frame, &area, exception);
+}
+
+/// L'état x87 et SSE du thread courant : le noyau n'y touche pas depuis son
+/// entrée (`ke::fpu`), et chaque commutation le garde.
+fn floating_point_state() -> FxSaveArea {
+    let mut area = FxSaveArea::initial();
+    // SAFETY: a local area, valid for writes.
+    unsafe { hal::fpu::save(&mut area) };
+    area
+}
+
+/// Les exceptions flottantes que le journal dit encore.
+static FLOATING_POINT_LOGS: AtomicU32 = AtomicU32::new(16);
+
+/// L'exception flottante `exception` en première chance. Les premières du
+/// système vont au journal avec l'état qui les explique : un programme qui
+/// les attrape n'en dit souvent que le nom.
+fn raise_floating_point(frame: &mut KTrapFrame, area: &FxSaveArea, exception: FloatingPointException) {
+    let left = FLOATING_POINT_LOGS.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1));
+    if left.is_ok() {
+        log::info!(
+            "sys: process {}: floating-point exception {} at {:#x}, trapped at {:#x} (FCW {:#06x}, FSW {:#06x}, MXCSR {:#x})",
+            ps::ethread::current_thread().map_or(0, |thread| thread.pid()),
+            exception.code,
+            exception.address,
+            frame.rip,
+            area.fcw,
+            area.fsw,
+            area.mxcsr
+        );
+    }
+    raise_at(frame, exception.code, exception.address, exception.parameters());
 }
 
 /// #GP.

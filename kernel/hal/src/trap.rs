@@ -8,8 +8,8 @@
 //! what the frame holds. The kernel converts it to and from an x86 `CONTEXT`
 //! (`ke::context`).
 //!
-//! The exceptions of [`USER_EXCEPTIONS`] (#DE, #BP, #UD, #GP, #PF) enter by
-//! stubs that look at where they come from: from user mode, they push the
+//! The exceptions of [`USER_EXCEPTIONS`] (#DE, #BP, #UD, #GP, #PF, #MF, #XM)
+//! enter by stubs that look at where they come from: from user mode, they push the
 //! same frame (with the CPU's error code for #GP and #PF) and go to the
 //! vector's hook, which must exist; from kernel mode, they jump to the
 //! kernel's handler (`idt`), as if the stub were not there.
@@ -80,8 +80,8 @@ pub const FIRST_GATE: u8 = 0x2A;
 pub const LAST_GATE: u8 = 0x2E;
 
 /// The CPU exceptions that user mode takes through a trap frame: #DE, #BP,
-/// #UD, #GP and #PF.
-pub const USER_EXCEPTIONS: [u8; 5] = [0x00, 0x03, 0x06, 0x0D, 0x0E];
+/// #UD, #GP, #PF, then the floating-point ones, #MF (x87) and #XM (SSE).
+pub const USER_EXCEPTIONS: [u8; 7] = [0x00, 0x03, 0x06, 0x0D, 0x0E, 0x10, 0x13];
 
 /// The frame's vector for SYSENTER, which no IDT vector reaches.
 pub const SYSENTER: u64 = 0x100;
@@ -191,6 +191,8 @@ pub(crate) fn exception_stub(vector: u8, handler: u64) -> u64 {
         fn hal_exception_06();
         fn hal_exception_0d();
         fn hal_exception_0e();
+        fn hal_exception_10();
+        fn hal_exception_13();
     }
     let stubs = [
         hal_exception_00 as *const () as u64,
@@ -198,6 +200,8 @@ pub(crate) fn exception_stub(vector: u8, handler: u64) -> u64 {
         hal_exception_06 as *const () as u64,
         hal_exception_0d as *const () as u64,
         hal_exception_0e as *const () as u64,
+        hal_exception_10 as *const () as u64,
+        hal_exception_13 as *const () as u64,
     ];
     let index = USER_EXCEPTIONS.iter().position(|&v| v == vector).expect("not a user exception");
     HAL_KERNEL_EXCEPTION_HANDLERS[index].store(handler, Ordering::Release);
@@ -216,8 +220,6 @@ pub(crate) enum Entry {
     Keyboard,
     Spurious,
     DeviceNotAvailable,
-    X87FloatingPoint,
-    SimdFloatingPoint,
     SegmentNotPresent,
     StackSegment,
     DoubleFault,
@@ -228,7 +230,7 @@ pub(crate) enum Entry {
 /// The `idt` handler of each [`Entry`], where its stub goes.
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
-static HAL_ENTRY_HANDLERS: [core::sync::atomic::AtomicU64; 11] = [const { core::sync::atomic::AtomicU64::new(0) }; 11];
+static HAL_ENTRY_HANDLERS: [core::sync::atomic::AtomicU64; 9] = [const { core::sync::atomic::AtomicU64::new(0) }; 9];
 
 /// Records `handler`, the `idt` handler of `entry`; returns the stub for its
 /// IDT entry. From kernel mode, the stub jumps to the handler, the stack as
@@ -248,8 +250,6 @@ pub(crate) fn entry_stub(entry: Entry, handler: u64) -> u64 {
         fn hal_entry_6();
         fn hal_entry_7();
         fn hal_entry_8();
-        fn hal_entry_9();
-        fn hal_entry_10();
     }
     let stubs = [
         hal_entry_0 as *const () as u64,
@@ -261,8 +261,6 @@ pub(crate) fn entry_stub(entry: Entry, handler: u64) -> u64 {
         hal_entry_6 as *const () as u64,
         hal_entry_7 as *const () as u64,
         hal_entry_8 as *const () as u64,
-        hal_entry_9 as *const () as u64,
-        hal_entry_10 as *const () as u64,
     ];
     HAL_ENTRY_HANDLERS[entry as usize].store(handler, Ordering::Release);
     stubs[entry as usize]
@@ -332,6 +330,8 @@ core::arch::global_asm!(
     "HAL_EXCEPTION 06, 2, 0",
     "HAL_EXCEPTION 0d, 3, 1",
     "HAL_EXCEPTION 0e, 4, 1",
+    "HAL_EXCEPTION 10, 5, 0",
+    "HAL_EXCEPTION 13, 6, 0",
     // SYSENTER: on the thread's kernel stack (SYSENTER_ESP), interrupts
     // masked. The user's ESP is in EDX (zero-extended: the upper halves of
     // the registers are undefined after compatibility mode); EFLAGS are the
@@ -475,13 +475,11 @@ core::arch::global_asm!(
     "HAL_INTERRUPT 1",
     "HAL_INTERRUPT 2",
     "HAL_FATAL 3, 0",
-    "HAL_FATAL 4, 0",
-    "HAL_FATAL 5, 0",
+    "HAL_FATAL 4, 1",
+    "HAL_FATAL 5, 1",
     "HAL_FATAL 6, 1",
-    "HAL_FATAL 7, 1",
-    "HAL_FATAL 8, 1",
-    "HAL_INTERRUPT 9",
-    "HAL_INTERRUPT 10",
+    "HAL_INTERRUPT 7",
+    "HAL_INTERRUPT 8",
 );
 
 #[cfg(test)]
@@ -518,7 +516,8 @@ mod tests {
     fn each_gate_user_exception_and_sysenter_has_its_slot() {
         assert_eq!((slot(0x2A), slot(0x2E)), (Some(0), Some(4)));
         assert_eq!((slot(0x00), slot(0x0E)), (Some(5), Some(9)));
-        assert_eq!(slot(SYSENTER), Some(10));
+        assert_eq!((slot(0x10), slot(0x13)), (Some(10), Some(11)));
+        assert_eq!(slot(SYSENTER), Some(12));
         assert_eq!((slot(0x0F), slot(0x29), slot(0x2F), slot(0x12A)), (None, None, None, None));
     }
 
