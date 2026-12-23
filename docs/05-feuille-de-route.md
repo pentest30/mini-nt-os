@@ -174,7 +174,10 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   [`compat/m8-smp.md`](compat/m8-smp.md)).
 
 **Critères de sortie**
-- [ ] *Ghost Recon* (GOG) atteint le menu principal, puis une mission jouable (`docs/compat/ghost-recon.md`).
+- [x] *Ghost Recon* (GOG) atteint le menu principal, puis une mission jouable (`docs/compat/ghost-recon.md`).
+  Coché le 2026-12-23 : le mainteneur a fini la première mission sous VirtualBox, avec un son normal et la souris
+  corrigée ([la partie](compat/ghost-recon.md#la-première-mission-finie-la-souris-corrigée-le-2026-12-23)). Le chemin
+  jusque-là :
   Le mainteneur n'a que le CD de 2001, protégé par SafeDisc v2 : il l'a fait essayer jusqu'au contrôle de SafeDisc
   le 2026-12-12 ([le CD](compat/ghost-recon.md#le-cd-du-mainteneur-safedisc-v2-le-2026-12-12), sans contourner
   SafeDisc). L'installation va au bout ; le jeu s'arrête au premier pas de SafeDisc, l'installation du pilote
@@ -185,8 +188,8 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   l'installation, sur `MEM_TOP_DOWN` que Mm refusait
   ([le blocage](compat/ghost-recon.md#le-premier-blocage--mem_top_down-le-2026-12-23)). Le 2026-12-23, sous
   VirtualBox, le jeu s'installe, arrive à son menu principal, et le mainteneur y joue une mission, avec le son
-  ([le récit](compat/ghost-recon.md#le-jeu-gog-installé-au-menu-puis-en-mission-le-2026-12-23)). Le critère se coche
-  quand `main` porte toutes les corrections de ce noyau et que le mainteneur confirme la mission jouable.
+  ([le récit](compat/ghost-recon.md#le-jeu-gog-installé-au-menu-puis-en-mission-le-2026-12-23)), d'abord ralenti ;
+  l'horloge à la demande (ADR-028) l'a corrigé.
 - [ ] Un jeu libre de référence, en Direct3D 9 ou 8 ([Quake : LibreQuake sous Mark V en Direct3D 8](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10),
   choisi le 2026-12-10), affiche au moins 20 images par seconde en 800×600 sous QEMU avec un accélérateur
   (WHPX sous Windows, KVM sous Linux, ce dernier pas encore mesuré : sous TCG, le critère est hors de portée ;

@@ -369,7 +369,7 @@ exécutable du jeu n'a été modifié.
 |---|---|---|
 | Rien | Le jeu demande un tampon primaire à 22 050 Hz, que le pilote refusait. | Le pilote convertit chaque voix (PR 300). |
 | Un son haché | Une file de 116 ms, vidée par les lectures de VirtualBox et par l'attente du thread du son. | Un anneau en blocs de 4 Kio, une marge plus courte, la position lue en mémoire, et un supplément de priorité au thread du son ([un son sans trou](m8-son.md)). |
-| Un son ralenti pendant la mission | L'horloge à 1 000 Hz : VirtualBox n'en livrait que 780 par seconde, et sa carte son jouait à 78 % de sa vitesse. | Avec un noyau à 100 Hz, la carte joue à 97 à 101 %, et le mainteneur est satisfait. L'horloge n'interrompt plus que quand il le faut (ADR-028, PR 305) : une mission rejouée avec elle a un son normal, la carte à 100 % ([les mesures](m8-timers.md#lhorloge-à-la-demande-2026-12-23)). |
+| Un son ralenti pendant la mission | L'horloge à 1 000 Hz : VirtualBox n'en livrait que 780 par seconde, et sa carte son jouait à 78 % de sa vitesse. | Avec un noyau à 100 Hz, la carte joue à 97 à 101 %, et le mainteneur est satisfait. L'horloge n'interrompt plus que quand il le faut (ADR-028, PR 305) : [la mission rejouée](#la-mission-rejouée-avec-lhorloge-à-la-demande-le-2026-12-23) a un son normal, la carte à 100 % ([les mesures](m8-timers.md#lhorloge-à-la-demande-2026-12-23)). |
 
 **Ce qui reste.**
 - Les vidéos ne se lisent pas : il manque une classe de DirectShow (`{E436EBB3-…}`).
@@ -377,6 +377,62 @@ exécutable du jeu n'a été modifié.
   NtUserFindWindowEx.
 - Le scénario `ghost-recon-gog` installe encore en mode silencieux : il s'arrête donc à la page d'accueil. Son banc
   doit conduire l'installation visible, et renommer `dbghelp.dll` avant tout départ du jeu.
+
+## La mission rejouée avec l'horloge à la demande, le 2026-12-23
+
+Le noyau est celui de la PR 305 (`0b806015`) : `main` (`c7949c21`) et l'horloge qui n'interrompt que quand il le faut.
+
+**La partie du mainteneur.** Dans sa machine virtuelle, avec sa fenêtre et le vrai son, il a joué la carte `m01_caves`
+pendant cinq minutes environ. Il dit le son normal et la mission jouable. C'est une seule partie. Pendant ce temps,
+onze relevés de 15 s :
+
+| Dans la même machine, en mission | À 1 000 Hz | Avec la PR 305 |
+|---|---|---|
+| Vitesse de la carte son | 78 % | 100 % |
+| Retard de l'horloge virtuelle (VirtualSync) | +0,2 s par seconde | 0,0 s |
+| Interruptions de l'horloge par seconde | 780 | 542 à 668 |
+
+L'horloge n'est pas la seule différence entre ces deux colonnes : le premier noyau lisait le disque par PIO, le second
+par DMA. Un noyau à 100 Hz, encore en PIO, avait déjà ramené la carte à 97 à 101 % : c'est lui qui désigne l'horloge.
+
+**Des essais sans fenêtre**, sur une copie du disque, dans une mission rapide (MP06) : au repos, puis en bougeant, puis
+avec le PC chargé (8 de ses 12 processeurs). En quatre essais, l'horloge de la PR 305 n'a jamais pris de retard. Les
+noyaux à 1 000 Hz en avaient toujours, de 0,3 à 5,4 s. Le ralenti lui-même n'y est apparu qu'une fois à 1 000 Hz
+(77 %), et pas avec `main` sous la même charge : la preuve est la partie du mainteneur, pas ces essais.
+
+**Le disque par DMA** (PR 296) marche sous VirtualBox : « ATA primary master: DMA », sans retour au PIO. Le banc relit
+les fichiers du jeu et calcule leur MD5 avant de le lancer ; les temps, en ms :
+
+| Fichier | PIO, 1 000 Hz (4 essais) | DMA, 1 000 Hz (`main`, 1 essai) | DMA et PR 305 (4 essais) |
+|---|---|---|---|
+| `outro.avi` (78 Mio) | 6 563 à 7 587 | 3 767 | 1 870 à 2 070, et 4 472 une fois |
+| `intro.avi` (17 Mio) | 1 414 à 1 789 | 870 | 249 à 500 |
+| `kitmusic.wav` (16 Mio) | 956 à 1 544 | 729 | 418 à 460 |
+
+À horloge égale, le DMA lit donc environ deux fois plus vite. L'horloge semble en gagner encore, ce qu'un seul essai
+de `main` ne suffit pas à établir.
+
+## La première mission finie, la souris corrigée, le 2026-12-23
+
+**La souris.** En tournant assez d'un côté, la vue s'arrêtait. Deux bords la bloquaient :
+- celui de la fenêtre de VirtualBox : avec l'intégration de la souris, Mino recevait la place du pointeur de l'hôte.
+  Un jeu en plein écran a maintenant toute la souris (PR 307, [`vbox.md`](vbox.md)) ;
+- celui de l'écran de Mino : le jeu prend sa souris sans exclusivité, et les crochets d'où `dinput` tire ses
+  mouvements recevaient un point borné à l'écran (PR 306, [`m8-directinput.md`](m8-directinput.md)).
+
+Sur une copie de la machine virtuelle, la souris poussée 24 fois de 60 pixels vers la droite, dans la même mission
+(MP06), tournait la vue 2 fois avant ces corrections, et 23 fois après.
+
+**La partie du mainteneur.** De 23 h 03 à 23 h 25, avec un noyau qui réunit les PR 305, 306 et 307, il a fini la première
+mission (la carte `m01_caves`). Il dit la souris « not bad at all » et note quelques arrêts brefs, « not too bad ». Ni
+STOP, ni ligne « io: ATA ».
+
+**Les arrêts brefs.** Pendant quatre minutes de cette partie, l'image et la place du processeur ont été relevées toutes
+les 54 ms :
+- le jeu affiche de 7 à 19 images par seconde (cette mesure n'en voit pas plus de 18,5) ;
+- sur les 200 dernières secondes, trois arrêts de 280 à 440 ms ;
+- 17 % du processeur vont aux suites de pages de `mm::vad`, parcourues depuis la première à chaque faute de page et à
+  chaque commit. La PR 308 les cherche directement ; son gain dans le jeu n'est pas encore mesuré.
 
 ## Ce qu'a montré l'ancienne architecture
 

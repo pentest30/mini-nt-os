@@ -749,7 +749,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   BELOW 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. Le
   mainteneur a avancé le multiprocesseur du M10 au M8 le 2026-12-12 (ADR-029 acceptée, qui remplace l'ADR-015 :
   les processeurs de la MADT, files prêtes communes sous le verrou dispatcher global, IPI, TLB shootdown).
-  Les timers d'une milliseconde ([`docs/compat/m8-timers.md`](docs/compat/m8-timers.md), ADR-028 proposée) : le
+  Les timers d'une milliseconde ([`docs/compat/m8-timers.md`](docs/compat/m8-timers.md), ADR-028 acceptée) : le
   `winmm` de Wine n'appelle pas le noyau (son timeBeginPeriod fait seulement lire le compteur de performance à
   timeGetTime), et Sleep(1) durait 10 ms. Les timers ont donc une résolution d'une milliseconde dès le démarrage, mais
   l'horloge n'interrompt que quand il le faut (à 1 000 interruptions par seconde, VirtualBox prenait du retard et
@@ -908,7 +908,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   NT 4 (168 octets) qu'on lui passe. Mino corrige un défaut de ReactOS hors de portée du noyau sur une copie du
   binaire, que les disques système prennent (`xtask/src/reactos_fixes.rs`, ADR-032 acceptée,
   [`docs/compat/corrections-reactos.md`](docs/compat/corrections-reactos.md)) ; scénario `display-mode`. Le jeu arrive
-  alors à son menu principal (VirtualBox, 2026-12-23) ; une mission reste à jouer.
+  alors à son menu principal, et le mainteneur y joue une mission, jouable et au son normal (VirtualBox, 2026-12-23) :
+  **le premier critère du M8 est coché**.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

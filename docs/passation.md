@@ -1,7 +1,7 @@
 # Notes de passation
 
-- **L'horloge n'interrompt que quand il le faut** (`claude/clock-one-shot`, M8, HAL et Ke ; ADR-028, toujours
-  proposée ; [`compat/m8-timers.md`](compat/m8-timers.md#lhorloge-à-la-demande-2026-12-23)).
+- **L'horloge n'interrompt que quand il le faut** (`claude/clock-one-shot`, M8, HAL et Ke ; ADR-028,
+  acceptée le 2026-12-23 ; [`compat/m8-timers.md`](compat/m8-timers.md#lhorloge-à-la-demande-2026-12-23)).
   - **Avant.** 1 000 interruptions par seconde, même au repos. Pendant *Ghost Recon*, VirtualBox n'en livrait que 780 :
     son horloge prenait 28 s de retard en 97 s, et le son jouait à 78 % de sa vitesse.
   - **Ce qui change.**
@@ -36,9 +36,13 @@
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-jeu-gog-installé-au-menu-puis-en-mission-le-2026-12-23)).
   - **Fait.** Le 2026-12-23, sous VirtualBox : installé (1 772 s), menu principal, une mission jouée par le
     mainteneur, avec le son. SafeDisc n'intervient pas.
-  - **Ce qui reste avant de cocher le critère.** Rejouer avec le noyau de `main`, une fois l'horloge à la demande
-    fusionnée (ADR-028, la première entrée).
-  - **Ensuite.** Le banc `grgog.c` : l'installation visible, le mode silencieux étant refusé par l'installeur.
+  - **Le premier critère du M8 est coché.** Le même jour, le mainteneur a rejoué une mission avec l'horloge à la demande
+    (ADR-028), au son normal : la carte son à 100 %, aucun retard de l'horloge
+    ([la partie](compat/ghost-recon.md#la-mission-rejouée-avec-lhorloge-à-la-demande-le-2026-12-23)). Il a ensuite
+    fini la première mission, la souris corrigée
+    ([le récit](compat/ghost-recon.md#la-première-mission-finie-la-souris-corrigée-le-2026-12-23)).
+  - **Ce qui reste.** Le second critère du M8 (Quake à 20 images par seconde). Le banc `grgog.c` : l'installation
+    visible, le mode silencieux étant refusé par l'installeur.
 - **La souris de DirectInput au-delà du bord de l'écran** (`claude/win32k-mouse-past-edge`, M8, win32k).
   - **Avant.** La vue de *Ghost Recon* cessait de tourner quand le curseur, que le jeu ne montre pas, arrivait au
     bord : les crochets WH_MOUSE_LL recevaient un point borné à l'écran, dont `dinput` tire le mouvement.
@@ -64,7 +68,8 @@
     VirtualBox capture la souris au premier clic
     ([`compat/vbox.md`](compat/vbox.md#résolu--le-curseur-qui-bute-avant-le-haut-de-lécran-la-souris-absolue)).
   - **Vérifié.** Les tests hôte ; le jeu, sur une copie de la VM VirtualBox : `IMouse.AbsoluteSupported` passe à 0 avec
-    son mode de 640×480, et revient à 1 quand il se ferme. La capture au clic dans la fenêtre, pas encore. La CI n'a pas de VMMDev.
+    son mode de 640×480, et revient à 1 quand il se ferme. Puis dans la fenêtre du mainteneur, une mission entière.
+    La CI n'a pas de VMMDev.
   - **Ce qui reste.** Un programme en plein écran au mode du bureau n'est pas reconnu.
 - **Les défauts de ReactOS corrigés sur une copie, `user32` d'abord** (`claude/xtask-reactos-fixes`, M8, xtask ;
   ADR-032 acceptée ; [`compat/corrections-reactos.md`](compat/corrections-reactos.md)).
@@ -112,7 +117,9 @@
     scénarios de persistance et `power-cut` passent en DMA ; un contrôleur qui ne démarre jamais son transfert donne
     le retour au PIO et les mêmes fichiers au second démarrage ; `persistence` échoue si le disque n'est pas en DMA
     ou s'il y renonce en route. `sequential-file` passe aussi, mais sur le disque RAM : il ne dit rien du DMA.
-  - **Ce qui reste.** Le DMA sous VirtualBox, à essayer, et son gain à mesurer. Pas d'interruption : l'appelant tient
+  - **Sous VirtualBox** (2026-12-23) : le DMA marche et lit environ deux fois plus vite, sur un seul essai de `main`
+    ([la mesure](compat/ghost-recon.md#la-mission-rejouée-avec-lhorloge-à-la-demande-le-2026-12-23)).
+  - **Ce qui reste.** Pas d'interruption : l'appelant tient
     le verrou du canal à DISPATCH_LEVEL ; il faudrait des demandes en file.
 - **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
   - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
@@ -163,7 +170,7 @@
     suivent. Les secteurs vont au disque dans le même ordre. Une suite qui échoue quitte toute la mémoire du cache.
   - **Vérifié** : tests hôte d'Io, dont un de `File` jusqu'au disque (64 Kio en une commande).
   - Avec les blocs de 16 secteurs de `hal::ata` (l'entrée suivante), c'est le premier des deux remèdes à la lenteur de
-    l'installation de *Ghost Recon* sous VirtualBox. Le gain n'y est pas encore mesuré.
+    l'installation de *Ghost Recon* sous VirtualBox. Avec les deux, 328 Mio copiés en 600 s au lieu de 3 048.
 - **Le disque lu et écrit par blocs de 16 secteurs** (`claude/hal-ata-multiple`, M8, HAL).
   - **Avant.** Le pilote attendait chaque secteur, puis en passait les mots : deux accès aux ports par 512 octets, et
     chacun arrête un processeur virtuel.
