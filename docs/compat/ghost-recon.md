@@ -233,6 +233,24 @@ c0000006 font soupçonner le disque avant le jeu.
 `system32` du disque, les exporte toutes. Ses autres imports (`kernel32`, `user32`, `gdi32`, `winmm`, `advapi32`,
 `ole32`, `dinput8`, `d3d8`, et `dsound` et `wsock32` par ordinal) sont tous exportés par les DLL de ReactOS épinglé.
 
+### Le quatrième blocage : une exception flottante, le 2026-12-23
+
+Vu sous VirtualBox, avec les corrections des trois premiers blocages. Le second étage de l'installeur déballe toutes ses
+images, puis se termine après 79 s avec le code c0000005, sans message. Le journal série donne « [FPU] user-mode
+floating-point fault » juste avant. Rien n'est encore installé.
+
+**Ce que Mino en faisait.** L'installeur est un programme Delphi, dont le runtime démasque les exceptions flottantes.
+`hal::idt` terminait le processus à une telle exception, avec `STATUS_ACCESS_VIOLATION`. Elle va maintenant au
+processus (`ke::fpu`, `sys::exceptions`), comme les autres fautes du processeur, avec les codes de ReactOS :
+`STATUS_FLOAT_DIVIDE_BY_ZERO` et ses semblables pour x87, à l'adresse de l'instruction qui a calculé, et
+`STATUS_FLOAT_MULTIPLE_TRAPS` pour SSE. Le programme `S1FLT.EXE` du scénario `native` le vérifie, sans rien de
+l'installeur.
+
+**Ce qui n'est pas encore su.** La cause de l'exception : ce journal ne donnait ni son adresse, ni l'état x87. Le noyau
+journalise maintenant les seize premières. L'installeur peut donc encore s'arrêter là, cette fois avec un message. Une
+piste : NtGdiGetTransform, sans handler, fait échouer GetOutlineTextMetricsW six fois juste avant ; `gdiplus` ne crée
+alors aucune police.
+
 ### Le banc et le scénario
 
 Le scénario `ghost-recon-gog` (`requires = userland, native, icd, ghost-recon-gog`), à part du plancher du CD, met

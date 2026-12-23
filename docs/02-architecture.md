@@ -296,17 +296,18 @@ Les portes `2Ah` à `2Eh` empilent toutes la même trame (`hal::trap`), et le no
 
 **Exceptions** (`ke::exception`, `kernel/ntoskrnl/src/sys/exceptions.rs`) :
 
-- **Entrée** : #DE, #BP, #UD, #GP et #PF venus du mode utilisateur empilent la trame de trap (`hal::trap`) ; venus du noyau, ils gardent leurs handlers (`hal::idt`).
+- **Entrée** : #DE, #BP, #UD, #GP, #PF, #MF et #XM venus du mode utilisateur empilent la trame de trap (`hal::trap`) ; venus du noyau, ils gardent leurs handlers (`hal::idt`).
 - **Codes** :
   - #DE : `STATUS_INTEGER_DIVIDE_BY_ZERO` ;
   - #BP : `STATUS_BREAKPOINT`, EIP ramené sur l'`int 3` ;
   - #UD : `STATUS_ILLEGAL_INSTRUCTION` ;
   - #GP : `STATUS_PRIVILEGED_INSTRUCTION` pour une instruction privilégiée, `STATUS_ACCESS_VIOLATION` sinon ;
-  - #PF : l'exception que rend Mm.
+  - #PF : l'exception que rend Mm ;
+  - #MF : `STATUS_FLOAT_*` selon FSW et FCW, à l'adresse de l'instruction x87 qui a calculé (`ke::fpu`) ; #XM : `STATUS_FLOAT_MULTIPLE_TRAPS`.
 - **KiDispatchException** : le noyau met sur la pile du thread son `CONTEXT`, l'`EXCEPTION_RECORD` et leurs deux adresses, puis le thread reprend dans `KiUserExceptionDispatcher`. Celui-ci appelle `NtContinue` pour reprendre, ou `NtRaiseException` en seconde chance.
 - **Fin du processus** : il n'y a ni débogueur ni port d'exception. Le processus se termine avec le code de l'exception dans trois cas : une seconde chance, l'absence de répartiteur (tant que `ntdll` n'est pas projeté), ou une pile qui ne reçoit pas le contexte.
 - **Pas encore** :
-  - les exceptions flottantes, qui terminent le processus ;
+  - l'état x87 et SSE dans le `CONTEXT` livré, qu'un gestionnaire qui reprend le calcul lit et change ;
   - #DB, #OF, #BR, #NP, #SS et #AC en mode utilisateur ;
   - `STATUS_INTEGER_OVERFLOW` pour un quotient trop grand.
 

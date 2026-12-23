@@ -1,5 +1,15 @@
 # Notes de passation
 
+- **Les exceptions flottantes du mode utilisateur** (`claude/ke-float-exceptions`, M8, HAL, Ke et `sys` ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-quatrième-blocage--une-exception-flottante-le-2026-12-23)).
+  - **Avant.** Un programme qui démasque les exceptions x87 ou SSE se terminait à la première, avec
+    `STATUS_ACCESS_VIOLATION`. L'installeur GOG de *Ghost Recon* s'arrêtait là, sous VirtualBox.
+  - **Ce qui change.** #MF et #XM passent par la trame de trap (`hal::trap::USER_EXCEPTIONS`) et deviennent des
+    exceptions `STATUS_FLOAT_*` (`ke::fpu::x87_exception`, `simd_exception`). Les seize premières vont au journal, avec
+    FCW, FSW et MXCSR.
+  - **Vérifié en CI** : les tests hôte de `ke::fpu` ; `S1FLT.EXE` (`tests/native/s1flt.c`, scénario `native`).
+  - **Ce qui reste.** L'état x87 et SSE dans le `CONTEXT` livré, que lit un gestionnaire qui reprend le calcul ;
+    pourquoi l'installeur lève cette exception.
 - **Sleep(0) coûte le relèvement** (`claude/ke-yield-boost`, M8, Ke ;
   [`compat/m8-smp.md`](compat/m8-smp.md#un-thread-qui-cède-le-processeur-gardait-son-relèvement-2026-12-22-corrigé)).
   - **Le défaut.** `smp-count` expirait de temps en temps, avant la PR 273 comme après. Un thread relevé qui cédait
