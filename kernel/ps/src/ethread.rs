@@ -29,9 +29,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering
 
 use abi::context::Context32;
 use abi::ntstatus::{
-    NtStatus, STATUS_CONFLICTING_ADDRESSES, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_CID,
-    STATUS_INVALID_PARAMETER, STATUS_PENDING, STATUS_PROCESS_IS_TERMINATING, STATUS_SUSPEND_COUNT_EXCEEDED,
-    STATUS_THREAD_IS_TERMINATING, STATUS_UNSUCCESSFUL,
+    NtStatus, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_CID, STATUS_INVALID_PARAMETER, STATUS_PENDING,
+    STATUS_PROCESS_IS_TERMINATING, STATUS_SUSPEND_COUNT_EXCEEDED, STATUS_THREAD_IS_TERMINATING, STATUS_UNSUCCESSFUL,
 };
 use abi::teb32::Teb32;
 use hal::sync::KSpinLock;
@@ -86,12 +85,8 @@ pub static THREAD_TYPE: ObjectType = ObjectType::new(
 );
 
 /// Le TEB du premier thread d'un processus, sous le PEB ; les suivants
-/// descendent page par page.
+/// descendent, chacun dans la plus haute page libre.
 pub const FIRST_TEB_VA: u32 = 0x7FFD_E000;
-
-/// Au plus autant de TEB sous le PEB, donc de threads vivants par processus
-/// (Ke n'a pas d'autre limite que la mémoire).
-const MAX_TEBS: u32 = 0x1000;
 
 /// Pas de thread Ke (pas encore créé).
 const NO_KE_THREAD: usize = usize::MAX;
@@ -1077,23 +1072,16 @@ fn abandon(process: &EProcess, thread: &EThread) {
     unsafe { mm::kstack::free(stack) };
 }
 
-/// MmCreateTeb : réserve et commite la première page libre sous le PEB, et y
-/// écrit le TEB du thread `tid`, avec les paramètres régionaux des threads
-/// (`CurrentLocale` : PsDefaultThreadLocaleId, `ex::locale::user_locale`),
-/// que lit GetThreadLocale.
+/// MmCreateTeb : réserve et commite la plus haute page libre sous le PEB, où
+/// qu'elle soit (la mémoire d'un programme peut tenir tout le haut de son
+/// espace, `MEM_TOP_DOWN`), et y écrit le TEB du thread `tid`, avec les
+/// paramètres régionaux des threads (`CurrentLocale` :
+/// PsDefaultThreadLocaleId, `ex::locale::user_locale`), que lit
+/// GetThreadLocale.
 fn create_teb(process: &EProcess, tid: ThreadId, stack: &InitialTeb) -> Result<u32, NtStatus> {
     process.with_space(|space| {
-        let mut va = u64::from(FIRST_TEB_VA);
-        let lowest = va - u64::from(MAX_TEBS - 1) * PAGE_SIZE;
-        let teb = loop {
-            let commit = AllocType::MEM_RESERVE | AllocType::MEM_COMMIT;
-            match space.allocate(va, PAGE_SIZE, commit, PageProtect::READWRITE) {
-                Ok(_) => break va as u32,
-                Err(STATUS_CONFLICTING_ADDRESSES) if va > lowest => va -= PAGE_SIZE,
-                Err(STATUS_CONFLICTING_ADDRESSES) => return Err(STATUS_INSUFFICIENT_RESOURCES),
-                Err(status) => return Err(status),
-            }
-        };
+        let limit = u64::from(FIRST_TEB_VA) + PAGE_SIZE;
+        let teb = space.allocate_highest_page(limit, PageProtect::READWRITE)? as u32;
         let mut data = Teb32::new(
             teb,
             process.pid(),

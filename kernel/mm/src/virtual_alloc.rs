@@ -49,6 +49,8 @@ bitflags::bitflags! {
         const MEM_COMMIT      = 0x1000;
         const MEM_RESERVE     = 0x2000;
         const MEM_RESET       = 0x80000;
+        /// Une plage sans base va le plus haut où elle tient.
+        const MEM_TOP_DOWN    = 0x100000;
     }
 }
 
@@ -167,8 +169,9 @@ fn user_range(base: u64, size: u64) -> Result<(u64, u64), NtStatus> {
 /// plage.
 ///
 /// - `base_addr == 0` : une nouvelle réservation, la plus basse qui tienne au-dessus
-///   de `USER_VA_START`, alignée sur `ALLOC_GRANULARITY`, même avec `MEM_COMMIT`
-///   seul (comme NT).
+///   de `USER_VA_START`, ou la plus haute avec `MEM_TOP_DOWN`, alignée sur
+///   `ALLOC_GRANULARITY`, même avec `MEM_COMMIT` seul (comme NT). Avec une base,
+///   `MEM_TOP_DOWN` ne change rien.
 /// - `base_addr != 0` avec `MEM_RESERVE` : une nouvelle réservation des pages qui
 ///   couvrent `[base_addr, base_addr + size)` ; `STATUS_CONFLICTING_ADDRESSES` si
 ///   elle recoupe une réservation. Elle s'aligne sur la page et non sur 64 Kio :
@@ -195,6 +198,24 @@ pub fn allocate(
     alloc_type: AllocType,
     protect: PageProtect,
 ) -> Result<u64, NtStatus> {
+    allocate_below(vad, mapper, base_addr, size, alloc_type, protect, USER_VA_END)
+}
+
+/// Comme [`allocate`], mais une plage sans base finit à `limit` au plus (le
+/// `ZeroBits` de NtAllocateVirtualMemory) : `STATUS_NO_MEMORY` s'il n'y a pas
+/// la place. Une plage désignée ne regarde pas `limit`.
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn allocate_below(
+    vad: &mut VadTree,
+    mapper: Option<&mut dyn PageMapper>,
+    base_addr: u64,
+    size: u64,
+    alloc_type: AllocType,
+    protect: PageProtect,
+    limit: u64,
+) -> Result<u64, NtStatus> {
     if size == 0 || !alloc_type.intersects(AllocType::MEM_RESERVE | AllocType::MEM_COMMIT) {
         return Err(STATUS_INVALID_PARAMETER);
     }
@@ -205,7 +226,12 @@ pub fn allocate(
 
     let (start, end, reserve) = if base_addr == 0 {
         let size = page_align_up(size).ok_or(STATUS_INVALID_PARAMETER)?;
-        let start = vad.find_free_gap(USER_VA_START, size, ALLOC_GRANULARITY).ok_or(STATUS_NO_MEMORY)?;
+        let start = if alloc_type.contains(AllocType::MEM_TOP_DOWN) {
+            vad.find_free_gap_top_down(USER_VA_START, limit, size, ALLOC_GRANULARITY)
+        } else {
+            vad.find_free_gap(USER_VA_START, size, ALLOC_GRANULARITY).filter(|start| start + size <= limit)
+        }
+        .ok_or(STATUS_NO_MEMORY)?;
         (start, start + size, true)
     } else {
         let (start, end) = user_range(base_addr, size)?;
@@ -681,6 +707,55 @@ mod tests {
         let addr = alloc_no_mapper(&mut vad, PAGE_SIZE);
         assert_ne!(addr, 0);
         assert_eq!(addr % ALLOC_GRANULARITY, 0);
+    }
+
+    #[test]
+    fn top_down_takes_the_highest_place() {
+        // What Delphi's memory manager asks for above 264 KiB: MEM_COMMIT |
+        // MEM_TOP_DOWN, without a base or MEM_RESERVE.
+        let kind = AllocType::from_bits(0x0010_1000).expect("MEM_COMMIT | MEM_TOP_DOWN");
+        let mut vad = VadTree::new();
+        let mut m = MockMapper::new();
+        let size = 0x4_BFD9;
+        let first = allocate(&mut vad, Some(&mut m), 0, size, kind, rw()).unwrap();
+        // The highest multiple of 64 KiB from which the pages fit.
+        assert_eq!(first, 0x7FFA_0000);
+        assert_eq!(m.committed_pages().len(), 0x4C, "every page is committed");
+        assert_eq!(vad.find(first).map(|node| node.end), Some(first + 0x4_C000));
+        // The next ones go right below; without the flag, at the bottom.
+        assert_eq!(allocate(&mut vad, None, 0, PAGE_SIZE, kind, rw()), Ok(0x7FF9_0000));
+        assert_eq!(allocate(&mut vad, None, 0, size, kind, rw()), Ok(0x7FF4_0000));
+        assert_eq!(allocate(&mut vad, None, 0, size, AllocType::MEM_COMMIT, rw()), Ok(USER_VA_START));
+    }
+
+    #[test]
+    fn top_down_changes_nothing_with_a_base_and_is_not_enough_alone() {
+        let mut vad = VadTree::new();
+        let top = AllocType::MEM_TOP_DOWN;
+        let base = 0x0040_0000;
+        assert_eq!(allocate(&mut vad, None, base, 2 * PAGE_SIZE, AllocType::MEM_RESERVE | top, rw()), Ok(base));
+        let second = base + PAGE_SIZE;
+        assert_eq!(allocate(&mut vad, None, second, PAGE_SIZE, AllocType::MEM_COMMIT | top, rw()), Ok(second));
+        assert_eq!(allocate(&mut vad, None, 0, PAGE_SIZE, top, rw()), Err(STATUS_INVALID_PARAMETER));
+    }
+
+    #[test]
+    fn a_range_without_a_base_ends_below_the_limit() {
+        // ZeroBits 8: below 16 MiB.
+        const LIMIT: u64 = 0x0100_0000;
+        let (reserve, top) = (AllocType::MEM_RESERVE, AllocType::MEM_RESERVE | AllocType::MEM_TOP_DOWN);
+        let mut vad = VadTree::new();
+        assert_eq!(allocate_below(&mut vad, None, 0, 2 * PAGE_SIZE, top, rw(), LIMIT), Ok(LIMIT - ALLOC_GRANULARITY));
+        assert_eq!(allocate_below(&mut vad, None, 0, PAGE_SIZE, reserve, rw(), LIMIT), Ok(USER_VA_START));
+        // Everything else below the limit taken: no room, and no range left behind.
+        let (start, end) = (USER_VA_START + ALLOC_GRANULARITY, LIMIT - ALLOC_GRANULARITY);
+        assert_eq!(allocate(&mut vad, None, start, end - start, reserve, rw()), Ok(start));
+        let nodes = vad.debug_ranges().count();
+        for kind in [reserve, top] {
+            assert_eq!(allocate_below(&mut vad, None, 0, PAGE_SIZE, kind, rw(), LIMIT), Err(STATUS_NO_MEMORY));
+        }
+        assert_eq!(vad.debug_ranges().count(), nodes);
+        assert_eq!(allocate(&mut vad, None, 0, PAGE_SIZE, reserve, rw()), Ok(LIMIT));
     }
 
     #[test]
