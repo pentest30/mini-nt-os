@@ -18,6 +18,16 @@
   - **Ce qui reste.** Le banc `grgog.c` attend des heures devant la boîte d'erreur d'un installeur : il doit
     s'arrêter aussitôt (la PR suivante). Puis un nouveau run, l'hôte sur secteur et libre : la cause est lue dans le
     code de l'installeur, pas encore confirmée par une installation qui passe ce point.
+- **Le disque lu et écrit par blocs de 16 secteurs** (`claude/hal-ata-multiple`, M8, HAL).
+  - **Avant.** Le pilote attendait chaque secteur, puis en passait les mots : deux accès aux ports par 512 octets, et
+    chacun arrête un processeur virtuel.
+  - **Ce qui change.** `hal::ata` passe par READ MULTIPLE et WRITE MULTIPLE : une attente et une chaîne de mots par
+    bloc (`MAX_BLOCK_SECTORS`, 8 Kio). `identify` règle les blocs par SET MULTIPLE MODE, d'après ce que le disque
+    annonce (le mot 47) ; un disque qui ne sait pas le faire, ou le refuse, garde les commandes d'un secteur à la fois.
+  - **Vérifié** : tests hôte de `hal::ata` ; `persistence` demande des blocs de 16 secteurs, relit ses fichiers au
+    second démarrage, puis `fsck.vfat`.
+  - Avec les écritures par suites de secteurs (`claude/io-write-runs`), c'est le second des deux remèdes à la lenteur
+    de l'installation de *Ghost Recon* sous VirtualBox.
 - **Sleep(0) coûte le relèvement** (`claude/ke-yield-boost`, M8, Ke ;
   [`compat/m8-smp.md`](compat/m8-smp.md#un-thread-qui-cède-le-processeur-gardait-son-relèvement-2026-12-22-corrigé)).
   - **Le défaut.** `smp-count` expirait de temps en temps, avant la PR 273 comme après. Un thread relevé qui cédait

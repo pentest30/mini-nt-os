@@ -10,6 +10,13 @@
 //! par commande, en LBA 28 bits (128 Gio) ; [`AtaDrive::flush`] vide le cache
 //! du disque (FLUSH CACHE).
 //!
+//! Le disque et le pilote se passent les secteurs par blocs de
+//! [`MAX_BLOCK_SECTORS`] au plus (READ MULTIPLE, WRITE MULTIPLE ; SET MULTIPLE
+//! MODE à l'identification), un par un pour un disque qui ne sait pas le
+//! faire. Chaque bloc prend une lecture de l'état et une chaîne de mots, qui
+//! arrêtent chacune un processeur virtuel : par secteur, l'installation de
+//! *Ghost Recon* y passait les trois quarts de son temps sous VirtualBox.
+//!
 //! Chaque canal possède un KSpinLock partagé par tous ses disques et copies
 //! d'AtaDrive. Il couvre la sélection, la commande, les données et l'attente
 //! de fin, sans allocation ni rappel vers le système de fichiers. Le titulaire
@@ -33,7 +40,7 @@
 //! sur un canal.
 
 use core::fmt;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
 use x86_64::instructions::port::Port;
 
@@ -59,6 +66,12 @@ static SECONDARY_COMMAND: KSpinLock<()> = KSpinLock::new(());
 static PRIMARY_PREVIOUS: AtomicU64 = AtomicU64::new(0);
 static SECONDARY_PREVIOUS: AtomicU64 = AtomicU64::new(0);
 
+// The sectors of a block of READ and WRITE MULTIPLE for each channel's master
+// and slave, as SET MULTIPLE MODE left them ([`AtaDrive::identify`]); 0: not
+// set, the drive takes sectors one by one.
+static PRIMARY_BLOCKS: [AtomicU8; 2] = [AtomicU8::new(0), AtomicU8::new(0)];
+static SECONDARY_BLOCKS: [AtomicU8; 2] = [AtomicU8::new(0), AtomicU8::new(0)];
+
 impl Channel {
     fn command_lock(self) -> &'static KSpinLock<()> {
         match self {
@@ -72,6 +85,14 @@ impl Channel {
         match self {
             PRIMARY => &PRIMARY_PREVIOUS,
             SECONDARY => &SECONDARY_PREVIOUS,
+            _ => unreachable!("only the two legacy IDE channels can be constructed"),
+        }
+    }
+
+    fn blocks(self) -> &'static [AtomicU8; 2] {
+        match self {
+            PRIMARY => &PRIMARY_BLOCKS,
+            SECONDARY => &SECONDARY_BLOCKS,
             _ => unreachable!("only the two legacy IDE channels can be constructed"),
         }
     }
@@ -185,6 +206,8 @@ impl fmt::Display for Issued {
         match self.command {
             COMMAND_READ_SECTORS => f.write_str("READ SECTORS")?,
             COMMAND_WRITE_SECTORS => f.write_str("WRITE SECTORS")?,
+            COMMAND_READ_MULTIPLE => f.write_str("READ MULTIPLE")?,
+            COMMAND_WRITE_MULTIPLE => f.write_str("WRITE MULTIPLE")?,
             command => write!(f, "command {command:#04X}")?,
         }
         let plural = if self.sectors == 1 { "" } else { "s" };
@@ -199,8 +222,9 @@ impl fmt::Display for Issued {
 pub struct TransferError {
     /// La commande.
     pub issued: Issued,
-    /// Les secteurs que le pilote a transférés : l'attente qui a échoué
-    /// précédait le suivant (`issued.sectors` : l'attente de la fin).
+    /// Les secteurs que le pilote a transférés, par blocs entiers :
+    /// l'attente qui a échoué précédait le suivant (`issued.sectors` :
+    /// l'attente de la fin).
     pub done: u16,
     /// Ce qui l'a arrêtée.
     pub cause: Cause,
@@ -217,7 +241,7 @@ pub struct TransferError {
 /// Ce que les registres d'un disque disent d'une commande arrêtée
 /// ([`TransferError::reading`]), lus comme le disque IDE de QEMU 11.1 les
 /// tient (`hw/ide/core.c`) : il avance son LBA et décompte ses secteurs à
-/// chaque secteur ; une commande finie laisse le compte à 0, le LBA après son
+/// chaque bloc (un secteur sans MULTIPLE) ; une commande finie laisse le compte à 0, le LBA après son
 /// dernier secteur et l'état 0x50 (DRDY, DSC) ; une commande écrite pendant
 /// que DRQ est levé est ignorée, ses registres aussi. Un vrai disque peut les
 /// tenir autrement (ATA ne les définit qu'après une erreur) : le journal
@@ -341,11 +365,41 @@ const STATUS_BSY: u8 = 0x80;
 
 const COMMAND_READ_SECTORS: u8 = 0x20;
 const COMMAND_WRITE_SECTORS: u8 = 0x30;
+const COMMAND_READ_MULTIPLE: u8 = 0xC4;
+const COMMAND_WRITE_MULTIPLE: u8 = 0xC5;
+const COMMAND_SET_MULTIPLE_MODE: u8 = 0xC6;
 const COMMAND_FLUSH_CACHE: u8 = 0xE7;
 const COMMAND_IDENTIFY: u8 = 0xEC;
 
 /// Le registre de contrôle : nIEN, pas d'interruption.
 const CONTROL_NIEN: u8 = 0x02;
+
+/// Le plus de secteurs d'un bloc de READ et WRITE MULTIPLE : 8 Kio d'une
+/// traite. C'est ce que QEMU offre ; VirtualBox va à 128.
+pub const MAX_BLOCK_SECTORS: usize = 16;
+
+/// Les secteurs d'un bloc de READ et WRITE MULTIPLE pour un disque dont
+/// l'identité donne `most`, le plus qu'il sait faire (l'octet bas du mot 47) :
+/// une puissance de deux, comme ATA le veut, [`MAX_BLOCK_SECTORS`] au plus ;
+/// 0 si un bloc n'aurait qu'un secteur.
+fn block_for(most: u8) -> u8 {
+    match most {
+        0 | 1 => 0,
+        most => (1 << most.ilog2()).min(MAX_BLOCK_SECTORS as u8),
+    }
+}
+
+/// La commande qui transfère `sectors` secteurs avec un disque à blocs de
+/// `block` secteurs (0 : sans), et les secteurs entre deux attentes de DRQ :
+/// `multiple`, un bloc ; `single`, un secteur, pour un disque sans blocs, ou un
+/// secteur seul.
+fn data_command(sectors: usize, block: u8, single: u8, multiple: u8) -> (u8, usize) {
+    if block > 1 && sectors > 1 {
+        (multiple, usize::from(block))
+    } else {
+        (single, 1)
+    }
+}
 
 /// Le temps qu'on attend au plus un disque occupé (BSY), en millisecondes :
 /// avant une commande, pour chaque secteur, et à la fin d'une commande. Une
@@ -415,38 +469,39 @@ impl AtaDrive {
         unsafe { Port::<u8>::new(self.channel.base + offset).read() }
     }
 
-    /// Lit un secteur du registre de données : ses 256 mots en un seul
-    /// `rep insw`. Un hyperviseur traite la chaîne en une sortie de VM, là où
-    /// 256 `in` en font 256 (VirtualBox lisait `C:` à quelques Kio/s).
-    fn read_data(&self, sector: &mut [u8]) {
-        debug_assert_eq!(sector.len(), SECTOR);
-        // SAFETY: the drive offers a sector's words (DRQ, checked by the
-        // caller); `rep insw` stores `SECTOR / 2` words at RDI, inside
-        // `sector`, which is writable and that long. DF is clear (the ABI).
+    /// Lit un bloc (des secteurs entiers) du registre de données : tous ses
+    /// mots en un seul `rep insw`. Un hyperviseur traite la chaîne en une
+    /// sortie de VM, ou quelques-unes, là où un `in` par mot en fait 256 par
+    /// secteur (VirtualBox lisait `C:` à quelques Kio/s).
+    fn read_data(&self, block: &mut [u8]) {
+        debug_assert!(block.len().is_multiple_of(SECTOR));
+        // SAFETY: the drive offers the block's words (DRQ, checked by the
+        // caller); `rep insw` stores `block.len() / 2` words at RDI, inside
+        // `block`, which is writable and that long. DF is clear (the ABI).
         unsafe {
             core::arch::asm!(
                 "rep insw",
                 in("dx") self.channel.base,
-                inout("rdi") sector.as_mut_ptr() => _,
-                inout("rcx") SECTOR / 2 => _,
+                inout("rdi") block.as_mut_ptr() => _,
+                inout("rcx") block.len() / 2 => _,
                 options(nostack, preserves_flags),
             );
         }
     }
 
-    /// Écrit un secteur dans le registre de données : ses 256 mots en un seul
-    /// `rep outsw` (voir [`read_data`](Self::read_data)).
-    fn write_data(&self, sector: &[u8]) {
-        debug_assert_eq!(sector.len(), SECTOR);
-        // SAFETY: the drive takes a sector's words (DRQ, checked by the
-        // caller); `rep outsw` loads `SECTOR / 2` words from RSI, inside
-        // `sector`, which is readable and that long. DF is clear (the ABI).
+    /// Écrit un bloc (des secteurs entiers) dans le registre de données : tous
+    /// ses mots en un seul `rep outsw` (voir [`read_data`](Self::read_data)).
+    fn write_data(&self, block: &[u8]) {
+        debug_assert!(block.len().is_multiple_of(SECTOR));
+        // SAFETY: the drive takes the block's words (DRQ, checked by the
+        // caller); `rep outsw` loads `block.len() / 2` words from RSI, inside
+        // `block`, which is readable and that long. DF is clear (the ABI).
         unsafe {
             core::arch::asm!(
                 "rep outsw",
                 in("dx") self.channel.base,
-                inout("rsi") sector.as_ptr() => _,
-                inout("rcx") SECTOR / 2 => _,
+                inout("rsi") block.as_ptr() => _,
+                inout("rcx") block.len() / 2 => _,
                 options(nostack, preserves_flags, readonly),
             );
         }
@@ -547,8 +602,38 @@ impl AtaDrive {
         AtaError::Transfer(TransferError { issued, done: done as u16, cause, count, drive_lba, later, previous })
     }
 
+    /// Les secteurs que le disque et le pilote se passent d'une traite :
+    /// ceux d'un bloc de READ et WRITE MULTIPLE, 1 sans eux (ou avant
+    /// [`identify`](Self::identify)).
+    ///
+    /// # IRQL
+    /// Tout niveau.
+    pub fn block_sectors(&self) -> u8 {
+        self.block().load(Ordering::Relaxed).max(1)
+    }
+
+    fn block(&self) -> &'static AtomicU8 {
+        &self.channel.blocks()[usize::from(self.slave)]
+    }
+
+    /// SET MULTIPLE MODE : des blocs de `block` secteurs. Un disque qui le
+    /// refuse garde les commandes d'un secteur à la fois. Sous le verrou du
+    /// canal, le disque choisi et prêt.
+    fn set_block(&self, block: u8) {
+        self.block().store(0, Ordering::Relaxed);
+        if block > 1 {
+            self.outb(2, block);
+            self.outb(7, COMMAND_SET_MULTIPLE_MODE);
+            if self.wait_ready().is_ok() {
+                self.block().store(block, Ordering::Relaxed);
+            }
+        }
+    }
+
     /// IDENTIFY DEVICE : le nombre de secteurs du disque ; `NoDevice` sans
-    /// disque ATA à cette place (bus flottant, ou disque ATAPI).
+    /// disque ATA à cette place (bus flottant, ou disque ATAPI). Règle aussi
+    /// les blocs de READ et WRITE MULTIPLE
+    /// ([`block_sectors`](Self::block_sectors)).
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL (attente active).
@@ -584,6 +669,7 @@ impl AtaDrive {
             *word = unsafe { data.read() };
         }
         self.wait_ready()?;
+        self.set_block(block_for(words[47] as u8));
         Ok(identified_sectors(&words))
     }
 
@@ -599,10 +685,12 @@ impl AtaDrive {
         }
         let _command = self.channel.command_lock().lock();
         let sectors = out.len() / SECTOR;
-        let (issued, previous) = self.command(COMMAND_READ_SECTORS, lba, sectors)?;
-        for (done, sector) in out.chunks_exact_mut(SECTOR).enumerate() {
-            self.wait_data().map_err(|error| self.stopped(issued, previous, done, error))?;
-            self.read_data(sector);
+        let block = self.block().load(Ordering::Relaxed);
+        let (command, step) = data_command(sectors, block, COMMAND_READ_SECTORS, COMMAND_READ_MULTIPLE);
+        let (issued, previous) = self.command(command, lba, sectors)?;
+        for (i, block) in out.chunks_mut(step * SECTOR).enumerate() {
+            self.wait_data().map_err(|error| self.stopped(issued, previous, i * step, error))?;
+            self.read_data(block);
         }
         self.wait_ready().map(drop).map_err(|error| self.stopped(issued, previous, sectors, error))
     }
@@ -622,10 +710,12 @@ impl AtaDrive {
         }
         let _command = self.channel.command_lock().lock();
         let sectors = data.len() / SECTOR;
-        let (issued, previous) = self.command(COMMAND_WRITE_SECTORS, lba, sectors)?;
-        for (done, sector) in data.chunks_exact(SECTOR).enumerate() {
-            self.wait_data().map_err(|error| self.stopped(issued, previous, done, error))?;
-            self.write_data(sector);
+        let block = self.block().load(Ordering::Relaxed);
+        let (command, step) = data_command(sectors, block, COMMAND_WRITE_SECTORS, COMMAND_WRITE_MULTIPLE);
+        let (issued, previous) = self.command(command, lba, sectors)?;
+        for (i, block) in data.chunks(step * SECTOR).enumerate() {
+            self.wait_data().map_err(|error| self.stopped(issued, previous, i * step, error))?;
+            self.write_data(block);
         }
         self.wait_ready().map(drop).map_err(|error| self.stopped(issued, previous, sectors, error))
     }
@@ -886,6 +976,30 @@ mod tests {
     fn a_drive_is_named_by_its_place() {
         assert_eq!(std::format!("{}", AtaDrive::new(PRIMARY, false)), "primary master");
         assert_eq!(std::format!("{}", AtaDrive::new(SECONDARY, true)), "secondary slave");
+    }
+
+    #[test]
+    fn the_blocks_are_a_power_of_two_the_drive_takes() {
+        // QEMU says 16, VirtualBox 128; a drive without the feature, 0.
+        for (most, block) in [(0, 0), (1, 0), (2, 2), (6, 4), (8, 8), (16, 16), (31, 16), (128, 16), (255, 16)] {
+            assert_eq!(block_for(most), block, "a drive that takes {most} sectors at most");
+        }
+    }
+
+    #[test]
+    fn a_command_moves_blocks_when_the_drive_has_them() {
+        let read = |sectors, block| data_command(sectors, block, COMMAND_READ_SECTORS, COMMAND_READ_MULTIPLE);
+        assert_eq!(read(128, 16), (COMMAND_READ_MULTIPLE, 16));
+        assert_eq!(read(2, 16), (COMMAND_READ_MULTIPLE, 16), "a block that is not full");
+        assert_eq!(read(1, 16), (COMMAND_READ_SECTORS, 1), "a sector alone");
+        assert_eq!(read(128, 0), (COMMAND_READ_SECTORS, 1), "a drive without blocks");
+    }
+
+    #[test]
+    fn a_command_by_blocks_is_named() {
+        let issued = Issued { command: COMMAND_WRITE_MULTIPLE, lba: 7, sectors: 128 };
+        assert_eq!(std::format!("{issued}"), "WRITE MULTIPLE at LBA 7, 128 sectors");
+        assert_eq!(Issued::unpack(issued.pack()), Some(issued));
     }
 
     #[test]
