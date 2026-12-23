@@ -402,7 +402,7 @@ du M8 et la première a été retenue : l'étape 8 la fait.
 ## Étape 8 : le verrou de USER, les threads GUI libres (ADR-031)
 
 Le `DllMain` de l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre, ce qui en fait un thread GUI : à
-l'étape 7, les threads de rastérisation de llvmpipe restaient sur le processeur de démarrage. L'ADR-031 (proposée) les
+l'étape 7, les threads de rastérisation de llvmpipe restaient sur le processeur de démarrage. L'ADR-031 (acceptée) les
 libère par un verrou global de USER, comme UserEnterExclusive et UserLeave de ReactOS.
 
 **Les entrées dans win32k**, relevées avant de choisir :

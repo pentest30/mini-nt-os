@@ -718,7 +718,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   flux de commandes de wined3d est un thread) : le triangle s'affiche (scénario `d3d9-triangle`).
   Le débit à 800×600 mesuré (scénario `d3d9-fps`, `tests/native/d3d2.c`). Ses quatre mesures : StretchDIBits seul,
   des trames vides, une scène de 2 400 triangles sans Present, puis avec. Environ une image par seconde sous TCG,
-  27 à 35 avec WHPX (`--accel whpx`). Le temps d'interruption suit le TSC (ADR-026 proposée, `hal::timer::tick`) :
+  27 à 35 avec WHPX (`--accel whpx`). Le temps d'interruption suit le TSC (ADR-026 acceptée, `hal::timer::tick`) :
   compté par interruptions, il avançait de 51 à 64 % du TSC dans `smoke` sous TCG, un hôte Windows 11 ne donnant pas
   à QEMU sans fenêtre la résolution de minuterie qu'il demande (`xtask` la lui rend : `xtask/src/timer_resolution.rs`) ;
   `smoke` (`clock_self_test`) et la sonde de `d3d9-fps` le vérifient.
@@ -737,7 +737,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   le llvmpipe de Mesa 20.3.5 n'a pas de filtrage anisotrope, wined3d donne MaxAnisotropy = 0, et le rappel de
   `gl_texture_anisotropy` de Mark V borne la variable entre 1 et 0 sans fin. Un plancher à ce blocage (le moteur
   qui meurt d'une exception : « [quake] BLOCKED »). Le mainteneur a pris un Mesa plus récent : l'ICD est construit de
-  Mesa 21.3.9 (ADR-027 proposée, qui remplace l'ADR-025), la première série dont llvmpipe filtre de façon
+  Mesa 21.3.9 (ADR-027 acceptée, qui remplace l'ADR-025), la première série dont llvmpipe filtre de façon
   anisotrope ; `icd::PATCHES` remet dans ses threads C11 les variables de condition d'XP de Mesa 20.3.5, ne cherche
   plus `qsort_s` (absent du `msvcrt.dll` d'XP), et l'ICD est son pilote WGL (`libgallium_wgl.dll`). Le tampon de
   l'ICD nomme ses sources : un ICD d'une autre version attend le prochain `icd-build`, qui résout le chemin de
@@ -747,7 +747,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   sans threads à lui sur le seul processeur de Mino, et ce thread passe 14 % du processeur en fautes de pages à zéro
   (400 relevés des registres par le moniteur de QEMU). `quake-timedemo` est un plancher à ce blocage : la sonde dit
   BELOW 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. Le
-  mainteneur a avancé le multiprocesseur du M10 au M8 le 2026-12-12 (ADR-029 proposée, qui remplace l'ADR-015 :
+  mainteneur a avancé le multiprocesseur du M10 au M8 le 2026-12-12 (ADR-029 acceptée, qui remplace l'ADR-015 :
   les processeurs de la MADT, files prêtes communes sous le verrou dispatcher global, IPI, TLB shootdown).
   Les timers d'une milliseconde ([`docs/compat/m8-timers.md`](docs/compat/m8-timers.md), ADR-028 proposée) : le
   `winmm` de Wine n'appelle pas le noyau (son timeBeginPeriod fait seulement lire le compteur de performance à
@@ -826,7 +826,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   limite de `mmixer` sur un seul filtre). Scénario `wave-in` (`tests/native/wavein1.c`, `audio = hda-duplex` :
   l'entrée muette de QEMU captée au rythme du flux, tampons pleins et à zéro, puis waveInReset) ; le contenu d'un son
   qui ne serait pas du silence n'est vérifié qu'en tests unitaires.
-  Le multiprocesseur, avancé du M10 au M8 ([`docs/compat/m8-smp.md`](docs/compat/m8-smp.md), ADR-029 proposée) :
+  Le multiprocesseur, avancé du M10 au M8 ([`docs/compat/m8-smp.md`](docs/compat/m8-smp.md), ADR-029 acceptée) :
   les AP démarrent. Au bout de la phase 1, `ntoskrnl::smp::start` démarre ceux de la MADT (`hal::acpi::processors`)
   par INIT-SIPI-SIPI, un à la fois, sur un trampoline qui passe du mode réel au mode long d'un coup (`hal::smp`,
   dans quatre pages sous 1 Mio que Mm réserve : `mm::trampoline_pages`, `PageUsage::Trampoline`). Chaque processeur
@@ -866,7 +866,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   un thread GUI, alors gardé sur le processeur de démarrage, les quatre threads de rastérisation de llvmpipe compris
   (66 % de ce processeur ; les AP restent arrêtés). Une rastérisation répartie donnerait 4,5 à 5,4 images par
   seconde sur les cœurs d'efficacité, 11 à 13 sur ceux de performance (estimé). Le verrou global de USER
-  (`win32k::user_lock`, ADR-031 proposée, comme UserEnterExclusive de ReactOS) libère les threads GUI : pris par
+  (`win32k::user_lock`, ADR-031 acceptée, comme UserEnterExclusive de ReactOS) libère les threads GUI : pris par
   `sys::dispatch` pour chaque service de win32k, par les rappels de fin de thread et de processus, par le thread
   d'entrée brute et le vidage du lot de GDI après un rappel ; rendu le temps d'un rappel en mode utilisateur et des
   deux attentes de win32k (`user_lock::leave_for`) ; plus de `pin_current_thread`. Scénario `gui-smp`

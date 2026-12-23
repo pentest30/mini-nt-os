@@ -40,12 +40,12 @@ renumérote la sienne.
 | 023 | Premier démarrage en mode installation : couche Mino des ruches (`mino.inf`) et fin d'installation par un programme Mino | **Proposée** (scénario `logon`) |
 | 024 | Sections de fichiers : les pages lues à la faute, partagées par le segment du fichier ; le fichier d'une image tenu | **Proposée** (scénarios `section-cache` et `folder-apps`) |
 | 025 | Direct3D : un ICD OpenGL Mesa llvmpipe construit pour XP depuis des sources épinglées, annoncé par le pilote d'affichage | Remplacée par l'ADR-027 |
-| 026 | Horloge : le temps d'interruption suit le TSC, pas le compte des interruptions | **Proposée** (scénarios `smoke` et `d3d9-fps`) |
-| 027 | Direct3D : l'ICD Mesa de l'ADR-025 en Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope | **Proposée** (scénarios `d3d9-triangle`, `d3d9-fps` et `quake-timedemo`) |
+| 026 | Horloge : le temps d'interruption suit le TSC, pas le compte des interruptions | Acceptée |
+| 027 | Direct3D : l'ICD Mesa de l'ADR-025 en Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope | Acceptée |
 | 028 | Horloge : une résolution d'une milliseconde, une interruption seulement quand il le faut, le quantum compté en ticks de 10 ms | **Proposée** (scénarios `timer-resolution` et `smoke`) |
-| 029 | SMP au M8 : les processeurs de la MADT démarrés par INIT-SIPI-SIPI, files prêtes communes sous le verrou dispatcher global | **Proposée** (scénarios `smp-boot`, `smp-threads`, `tlb-shootdown`, `quake-timedemo` à 4 CPU) |
+| 029 | SMP au M8 : les processeurs de la MADT démarrés par INIT-SIPI-SIPI, files prêtes communes sous le verrou dispatcher global | Acceptée |
 | 030 | Son : le noyau sert à `mmixer` un sous-ensemble de *kernel streaming* | Acceptée |
-| 031 | win32k sur plusieurs processeurs : un verrou global de USER, les threads GUI libres | **Proposée** (scénario `gui-smp`, `quake-timedemo` à 4 CPU) |
+| 031 | win32k sur plusieurs processeurs : un verrou global de USER, les threads GUI libres | Acceptée |
 | 032 | Espace utilisateur : les défauts de ReactOS hors de portée du noyau corrigés sur une copie des binaires épinglés | Acceptée |
 
 ---
@@ -603,7 +603,8 @@ rouge et un pixel bleu. Puis le jeu D3D9 de référence du M8 mesure les images 
 
 ## ADR-026 — Horloge : le temps d'interruption suit le TSC, pas le compte des interruptions
 
-**Statut.** Proposée le 2026-12-07.
+**Statut.** Acceptée par le mainteneur le 2026-12-23 (« j'accepte les ADR 026, 027, 029 et 031 »). Proposée le
+2026-12-07.
 
 **Contexte.** Sous XP, chaque interruption d'horloge avance le temps d'interruption d'un intervalle
 (KeTimeIncrement) : `KUSER_SHARED_DATA` (InterruptTime, SystemTime, TickCount), GetTickCount, timeGetTime, le
@@ -686,8 +687,8 @@ Compté par interruptions, il en perdait peu sous VirtualBox. Reste à valider :
 
 ## ADR-027 — Direct3D : l'ICD Mesa de l'ADR-025 en Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope
 
-**Statut.** Proposée le 2026-12-11, sur la décision du mainteneur du 2026-12-10 (« Mesa plus récent ») ; à confirmer
-par les scénarios `d3d9-triangle`, `d3d9-fps` et `quake-timedemo`. Elle remplace l'ADR-025.
+**Statut.** Acceptée par le mainteneur le 2026-12-23 (« j'accepte les ADR 026, 027, 029 et 031 »). Proposée le
+2026-12-11, sur sa décision du 2026-12-10 (« Mesa plus récent »). Elle remplace l'ADR-025.
 
 **Contexte.** L'ADR-025 (acceptée le 2026-11-24) fait passer Direct3D par un ICD OpenGL Mesa llvmpipe construit pour
 XP depuis des sources épinglées. Sa construction a épinglé Mesa 20.3.5, la dernière version qui avait les variables
@@ -891,9 +892,9 @@ seconde en mission, le son compris (mesuré le 2026-12-23 sous VirtualBox).
 
 ## ADR-029 — SMP au M8 : les processeurs de la MADT démarrés par INIT-SIPI-SIPI, files prêtes communes sous le verrou dispatcher global
 
-**Statut.** Proposée le 2026-12-12. Avancer le SMP du M10 au M8 est la décision du mainteneur du 2026-12-12 ; la
-conception ci-dessous est proposée, à confirmer par les scénarios `smp-boot`, `smp-threads`, `tlb-shootdown` et la
-mesure de `quake-timedemo` à 4 CPU. Elle remplace l'[ADR-015](#adr-015--un-seul-cpu-dabord-mais-conçu-pour-le-smp).
+**Statut.** Acceptée par le mainteneur le 2026-12-23 (« j'accepte les ADR 026, 027, 029 et 031 »). Proposée le
+2026-12-12, le jour où il a avancé le SMP du M10 au M8. Ce qui reste à mesurer est plus bas (« À valider »). Elle
+remplace l'[ADR-015](#adr-015--un-seul-cpu-dabord-mais-conçu-pour-le-smp).
 
 **Contexte.** L'ADR-015 (acceptée) a fait un noyau monoprocesseur conçu pour le SMP : un KPCR et un KPRCB par CPU
 atteints par GS (`hal::pcr`, `ke::prcb`), une file de DPC et un ordonnancement par CPU, l'IRQL dans CR8 de chaque
@@ -1128,9 +1129,9 @@ une autre fréquence) le fait échouer.
 
 ## ADR-031 — win32k sur plusieurs processeurs : un verrou global de USER, les threads GUI libres
 
-**Statut.** Proposée le 2026-12-22, à confirmer par le scénario `gui-smp` et par la mesure de `quake-timedemo` à 4
-CPU. Elle précise l'[ADR-029](#adr-029--smp-au-m8--les-processeurs-de-la-madt-démarrés-par-init-sipi-sipi-files-prêtes-communes-sous-le-verrou-dispatcher-global)
-(proposée), qui gardait les threads GUI sur le processeur de démarrage.
+**Statut.** Acceptée par le mainteneur le 2026-12-23 (« j'accepte les ADR 026, 027, 029 et 031 »). Proposée le
+2026-12-22. Ce qui reste à mesurer est plus bas (« À valider »). Elle précise l'[ADR-029](#adr-029--smp-au-m8--les-processeurs-de-la-madt-démarrés-par-init-sipi-sipi-files-prêtes-communes-sous-le-verrou-dispatcher-global)
+(acceptée le même jour), qui gardait les threads GUI sur le processeur de démarrage.
 
 **Contexte.** Avec l'ADR-029, un thread converti en thread GUI reste sur le processeur de démarrage
 (`ke::sched::pin_current_thread`) : win32k a été écrit pour un seul processeur. Or le `DllMain` de l'ICD Mesa

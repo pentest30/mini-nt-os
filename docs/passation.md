@@ -258,7 +258,7 @@
     l'option est refusée.
   - **Vérifié** : les tests de `xtask` (la classe la plus haute et la plus basse, les plages, le tampon de Windows, les
     processeurs de cet hôte comptés une fois) ; deux `smoke` avec WHPX, tenus sur l'une et l'autre classe.
-- **Le verrou de USER, les threads GUI libres** (`claude/m8-gui-smp`, M8, win32k et Ke ; ADR-031 proposée ;
+- **Le verrou de USER, les threads GUI libres** (`claude/m8-gui-smp`, M8, win32k et Ke ; ADR-031 acceptée ;
   [`compat/m8-smp.md`](compat/m8-smp.md#étape-8--le-verrou-de-user-les-threads-gui-libres-adr-031)).
   - **Avant.** Un thread GUI restait sur le processeur de démarrage (ADR-029). Le `DllMain` de l'ICD fait de chaque
     thread un thread GUI, et llvmpipe rastérisait donc sur le seul processeur 0.
@@ -348,7 +348,7 @@
     200 000 octets (comme `hashlib`) et le `GhostRecon.exe` décompressé de l'installeur, et a vu un `DRVMGT.DLL`
     factice chargé ; trois mutations (une constante, le bourrage, la comparaison du nom) le font échouer. Les imports
     de `GhostRecon.exe` sont tous exportés par les DLL de ReactOS. Aucun run encore.
-- **Les mesures à quatre processeurs** (`claude/m8-smp-measure`, M8, des docs ; ADR-029 proposée ;
+- **Les mesures à quatre processeurs** (`claude/m8-smp-measure`, M8, des docs ; ADR-029 acceptée ;
   [`compat/m8-smp.md`](compat/m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)).
   - **Mesuré** les 2026-12-17 et 18 avec WHPX, sur `main` 68c0078d (puis 89da71a6 pour les runs tenus sur une
     classe de cœurs), sur secteur, sans autre QEMU. La charge des autres processus était relevée, et un run chargé
@@ -458,7 +458,7 @@
   - **Pas encore** : un répertoire, un fichier qu'un autre objet fichier désigne, un fichier tenu par une section
     d'image (STATUS_NOT_IMPLEMENTED : `kernel32` copie comme avant).
 
-- **Une suite de pages en un seul shootdown** (`claude/m8-smp-tlb-batch`, M8, Mm, HAL ; ADR-029 proposée ; au-dessus
+- **Une suite de pages en un seul shootdown** (`claude/m8-smp-tlb-batch`, M8, Mm, HAL ; ADR-029 acceptée ; au-dessus
   de la PR des processeurs annoncés ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-4--ipi-et-tlb-shootdown)).
   - **Avant.** Chaque page retirée des tables demandait son shootdown. Sous WHPX, une IPI à un AP arrêté coûte
     250 µs environ : le StretchDIBits de 800×600 de `d3d9-fps` prenait 120 ms à quatre processeurs, contre 7 à un
@@ -479,7 +479,7 @@
     - Le 2026-12-13, après la fusion de la pile : `cargo fmt`, clippy du noyau, tests hôte de `hal` et `mm` ;
       `tlb-shootdown` tourne dans la CI.
   - **Depuis** : les mesures à quatre processeurs, faites le 2026-12-18 (plus haut).
-- **Les programmes voient les processeurs** (`claude/m8-smp-processors`, M8, Ps, Ke, Cm ; ADR-029 proposée ;
+- **Les programmes voient les processeurs** (`claude/m8-smp-processors`, M8, Ps, Ke, Cm ; ADR-029 acceptée ;
   au-dessus de la PR de Ke sur tous les processeurs ;
   [`compat/m8-smp.md`](compat/m8-smp.md#étape-6--le-nombre-annoncé)).
   - **Avant.** Ke ordonnançait sur tous les processeurs, mais SystemBasicInformation et le PEB disaient 1 : le
@@ -507,7 +507,7 @@
       `a_pinned_thread_keeps_the_boot_processor_whatever_its_affinity` échoue.
     - `cargo xtask lint` ; `cargo test --release --workspace` (1 418 tests), puis les 126 de Ke avec le test du thread épinglé.
   - **Depuis** : les mesures à quatre processeurs, faites le 2026-12-18 (plus haut).
-- **Ke ordonnance sur tous les processeurs** (`claude/m8-smp-ke`, M8, Ke, HAL, Mm ; ADR-029 proposée ; au-dessus de
+- **Ke ordonnance sur tous les processeurs** (`claude/m8-smp-ke`, M8, Ke, HAL, Mm ; ADR-029 acceptée ; au-dessus de
   la PR 250, IPI et TLB shootdown ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-5--ke-sur-n-processeurs)).
   - **Avant.** Les AP démarrés restaient inactifs : seul le processeur de démarrage exécutait des threads.
   - **Ce qui change.**
@@ -554,7 +554,7 @@
     mesures à 4 processeurs avec WHPX (faites depuis, plus haut). Un verrou global de USER libérerait les
     threads GUI du processeur de démarrage (une tâche à part).
 
-- **IPI et TLB shootdown** (`claude/m8-smp-tlb`, M8, HAL, Mm ; ADR-029 proposée ; au-dessus de la PR 248, les AP
+- **IPI et TLB shootdown** (`claude/m8-smp-tlb`, M8, HAL, Mm ; ADR-029 acceptée ; au-dessus de la PR 248, les AP
   démarrés ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-4--ipi-et-tlb-shootdown)).
   - **Avant.** Un processeur qui changeait une entrée présente des tables de pages n'invalidait que son propre
     TLB : un autre processeur pouvait garder l'ancienne traduction, et lire une page rendue.
@@ -858,7 +858,7 @@
       jamais commité) finit en FAIL, l'image figée depuis 120 s. Avec 60 s, un run a échoué pendant le chargement
       du niveau, plus d'une minute sur cet hôte : d'où 120 s.
     - `cargo xtask lint` ; `cargo test --release --workspace`.
-- **Les autres processeurs démarrent** (`claude/m8-smp-boot`, M8, HAL, Mm ; ADR-029 proposée, PR 243 ;
+- **Les autres processeurs démarrent** (`claude/m8-smp-boot`, M8, HAL, Mm ; ADR-029 acceptée, PR 243 ;
   après la PR 246, `smp = N` ; [`compat/m8-smp.md`](compat/m8-smp.md)).
   - **Avant.** Mino ne démarrait que le processeur du firmware ; les autres attendaient INIT.
   - **Ce qui change.**
@@ -997,7 +997,7 @@
     donne à QEMU le périphérique et un fichier WAV, et les scénarios `waveOut` et DirectSound vérifiés dans ce WAV.
   - **Pas encore** : rien n'a tourné sous Mino. Que PlugPlay (`umpnpmgr` sous `svchost -k DcomLaunch`) réponde
     n'est pas vérifié ; que le *wave mapper* convertisse un format qu'un pin refuse non plus.
-- **Le SMP avancé au M8 : l'ADR-029** (`claude/m8-smp-adr`, M8, Ke, Mm, HAL ; ADR-029 proposée, qui remplace
+- **Le SMP avancé au M8 : l'ADR-029** (`claude/m8-smp-adr`, M8, Ke, Mm, HAL ; ADR-029 acceptée, qui remplace
   l'ADR-015).
   - **Avant.** Mino n'a qu'un processeur actif ; llvmpipe n'a alors pas de threads de rastérisation, et Quake fait
     1 à 1,85 image par seconde (l'entrée du dessous). Le 2026-12-12, le mainteneur a avancé le SMP du M10 au M8.
@@ -1040,7 +1040,7 @@
     - Qui fait les fautes de pages à zéro du thread de wined3d (14 % du processeur) : diagnostiqué depuis (l'entrée
       du dessus).
     - Le relevé des threads (`nmi`) ne vient pas avec WHPX : pas diagnostiqué.
-- **Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope** (`claude/m8-mesa-21.3`, M8, ADR-027 proposée ;
+- **Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope** (`claude/m8-mesa-21.3`, M8, ADR-027 acceptée ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#mesa-2139--le-filtrage-anisotrope-de-llvmpipe-adr-027)).
   - **Avant.** L'ICD était construit de Mesa 20.3.5 (ADR-025). Son llvmpipe n'a pas de filtrage anisotrope, et la
     version Direct3D 8 de Mark V mourait d'un débordement de pile (plus bas). Le mainteneur a pris « Mesa plus
@@ -1319,7 +1319,7 @@
     direct sous TCG.
 
 - **L'horloge suit le TSC** (PR 227 fusionnée ; les mesures sous VirtualBox : `claude/clock-virtualbox` ; M8,
-  ADR-026 proposée, [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
+  ADR-026 acceptée, [`compat/m8-direct3d.md`](compat/m8-direct3d.md#vu-en-chemin)).
   - **Pourquoi le compte de ticks retardait** (une trace temporaire de `hal::timer::tick`, jamais commitée) :
     - l'hôte : Windows 11 ignore le timeBeginPeriod de QEMU sans fenêtre quand il économise l'énergie (vu sur
       batterie) ; l'APIC de QEMU sous TCG n'interrompt que toutes les 15,6 ms. Le temps d'interruption, qui comptait

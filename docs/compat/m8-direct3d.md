@@ -821,7 +821,7 @@ leur échappe.
   - **WHPX.** Son APIC n'est pas bridé : dans `smoke`, les écarts durent de 8 à 12 ms. Le run à 81 % avait un hôte
     chargé.
 
-  Corrigé (ADR-026, proposée) : à chaque interruption de l'horloge, le temps d'interruption prend le temps du TSC,
+  Corrigé (ADR-026, acceptée) : à chaque interruption de l'horloge, le temps d'interruption prend le temps du TSC,
   et `xtask` sort chaque QEMU du bridage (`xtask/src/timer_resolution.rs`). Le compte de ticks de chaque mesure est
   alors à 0,4 % du compteur de performance : avec QEMU bridé (4 061 ms contre 4 075, 9 628 contre 9 624), sans
   bridage (4 087 contre 4 086, 8 398 contre 8 404), avec WHPX (1 992 contre 1 989, 3 679 contre 3 676). La sonde
