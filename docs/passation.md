@@ -50,6 +50,16 @@
   - **Ce qui reste.** Le banc `grgog.c` attend des heures devant la boîte d'erreur d'un installeur : il doit
     s'arrêter aussitôt (la PR suivante). Puis un nouveau run, l'hôte sur secteur et libre : la cause est lue dans le
     code de l'installeur, pas encore confirmée par une installation qui passe ce point.
+- **Les fichiers s'écrivent par suites de secteurs** (`claude/io-write-runs`, M8, Io).
+  - **Avant.** Chaque secteur de 512 octets écrit était une commande ATA : 128 pour les 64 Kio d'un NtWriteFile. Sous
+    VirtualBox, l'installeur de *Ghost Recon* écrivait 370 Kio par seconde. Le processeur virtuel y passait 78 % du
+    temps arrêté, 7 100 fois par seconde, dont 6 100 pour les ports du disque.
+  - **Ce qui change.** `BlockDevice::write_sectors`, que chaque couche transmet (`PartitionDevice`, `SectorCache`,
+    `AtaDisk`, 256 secteurs par commande au plus) ; `FatVolume::write_into` écrit d'un coup les clusters qui se
+    suivent. Les secteurs vont au disque dans le même ordre. Une suite qui échoue quitte toute la mémoire du cache.
+  - **Vérifié** : tests hôte d'Io, dont un de `File` jusqu'au disque (64 Kio en une commande).
+  - Avec les blocs de 16 secteurs de `hal::ata` (l'entrée suivante), c'est le premier des deux remèdes à la lenteur de
+    l'installation de *Ghost Recon* sous VirtualBox. Le gain n'y est pas encore mesuré.
 - **Le disque lu et écrit par blocs de 16 secteurs** (`claude/hal-ata-multiple`, M8, HAL).
   - **Avant.** Le pilote attendait chaque secteur, puis en passait les mots : deux accès aux ports par 512 octets, et
     chacun arrête un processeur virtuel.

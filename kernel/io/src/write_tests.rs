@@ -614,12 +614,23 @@ fn a_long_name_takes_a_run_of_free_slots_past_a_short_hole() {
 }
 
 /// What a [`ReadCounting`] disk counts: the calls that read it, and the
-/// sectors they read; the sectors written to it.
-#[derive(Default)]
+/// sectors they read; the sectors written to it, and the runs of them.
 struct Reads {
     calls: core::sync::atomic::AtomicU32,
     sectors: core::sync::atomic::AtomicU32,
     writes: core::sync::atomic::AtomicU32,
+    runs: KSpinLock<Vec<(u64, u32)>>,
+}
+
+impl Default for Reads {
+    fn default() -> Self {
+        Self {
+            calls: Default::default(),
+            sectors: Default::default(),
+            writes: Default::default(),
+            runs: KSpinLock::new(Vec::new()),
+        }
+    }
 }
 
 impl Reads {
@@ -633,10 +644,16 @@ impl Reads {
         let (_, sectors) = self.take();
         (sectors, self.writes.swap(0, core::sync::atomic::Ordering::Relaxed))
     }
+
+    /// The runs written since the last call: their first sector and their
+    /// length.
+    fn runs(&self) -> Vec<(u64, u32)> {
+        core::mem::take(&mut *self.runs.lock())
+    }
 }
 
-/// A disk that reads runs of sectors in one call, as an ATA disk does, and
-/// counts them.
+/// A disk that reads and writes runs of sectors in one call, as an ATA disk
+/// does, and counts them.
 struct ReadCounting(alloc::sync::Arc<RwDisk>, alloc::sync::Arc<Reads>);
 
 impl BlockDevice for ReadCounting {
@@ -656,8 +673,16 @@ impl BlockDevice for ReadCounting {
         Ok(())
     }
     fn write_sector(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
-        self.1.writes.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        self.0.write_sector(lba, data)
+        self.write_sectors(lba, data)
+    }
+    fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+        let count = (data.len() / 512) as u32;
+        self.1.writes.fetch_add(count, core::sync::atomic::Ordering::Relaxed);
+        self.1.runs.lock().push((lba, count));
+        for (i, sector) in data.chunks_exact(512).enumerate() {
+            self.0.write_sector(lba + i as u64, sector)?;
+        }
+        Ok(())
     }
 }
 
@@ -722,6 +747,55 @@ fn file_reads_take_runs_of_contiguous_clusters() {
     assert_eq!(counted, (0, 0), "the fragmented file again");
     let (_, counted) = read(&whole, 1000, 3000);
     assert_eq!(counted, (0, 0), "clusters 1 to 7 again");
+}
+
+#[test]
+fn file_writes_take_runs_of_contiguous_clusters() {
+    let reads = alloc::sync::Arc::new(Reads::default());
+    let disk = alloc::sync::Arc::new(fat32(4096));
+    let volume = FatVolume::mount(ReadCounting(disk, reads.clone())).unwrap();
+    let data_start = u64::from(32 + 2 * (4098u32 * 4).div_ceil(512));
+    let lba = |cluster: u32| data_start + u64::from(cluster - 2);
+    let write = |first: &mut u32, size: &mut u32, offset: u64, data: &[u8], hint: u32| {
+        reads.take();
+        reads.runs();
+        volume.write_file(first, size, offset, data, hint).unwrap();
+        (reads.take().1, reads.runs())
+    };
+
+    // 300 Kio and 100 bytes in one write: runs of 128 Kio at most, then the
+    // sector of its end, made from zeros.
+    let data = pattern(300 * 1024 + 100, 0x11);
+    let (mut first, mut size) = (0, 0);
+    let (read, runs) = write(&mut first, &mut size, 0, &data, 3);
+    assert_eq!((first, read), (3, 0));
+    assert_eq!(runs, [(lba(3), 256), (lba(259), 256), (lba(515), 88), (lba(603), 1)]);
+    assert!(read_all(&volume, first, size) == data);
+
+    // Over it, from the middle of a sector to the middle of another: the
+    // two sectors written in part are read first, those between go in one
+    // run.
+    let mut expected = data;
+    let over = pattern(3000, 0x5A);
+    expected[1000..4000].copy_from_slice(&over);
+    let (read, runs) = write(&mut first, &mut size, 1000, &over, 3);
+    assert_eq!(read, 2);
+    assert_eq!(runs, [(lba(4), 1), (lba(5), 5), (lba(10), 1)]);
+    assert!(read_all(&volume, first, size) == expected);
+
+    // Two files written in turns have their clusters alternate: written
+    // over, each cluster is a run of its own.
+    let (mut one, mut one_size, mut two, mut two_size) = (0, 0, 0, 0);
+    for at in (0..4 * 512).step_by(512) {
+        write(&mut one, &mut one_size, at, &[1; 512], 700 + 2 * (at / 512) as u32);
+        write(&mut two, &mut two_size, at, &[2; 512], 701 + 2 * (at / 512) as u32);
+    }
+    assert_eq!(volume.chain(one).unwrap(), [700, 702, 704, 706]);
+    let fragmented = pattern(4 * 512, 0x33);
+    let (_, runs) = write(&mut one, &mut one_size, 0, &fragmented, 3);
+    assert_eq!(runs, [(lba(700), 1), (lba(702), 1), (lba(704), 1), (lba(706), 1)]);
+    assert!(read_all(&volume, one, one_size) == fragmented);
+    assert!(read_all(&volume, two, two_size) == [2; 4 * 512], "the file between is untouched");
 }
 
 #[test]
