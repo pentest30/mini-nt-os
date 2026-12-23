@@ -963,7 +963,10 @@ fn tpr_self_test() {
         assert_eq!(seen, ClockWatch::Masked, "clock interrupt not held pending at HIGH_LEVEL");
         assert_eq!(hal::timer::interrupt_time(), masked_at, "clock interrupt delivered at HIGH_LEVEL");
     }
-    assert!(hal::timer::interrupt_time() > masked_at, "pending clock interrupt not delivered on IRQL drop");
+    assert!(
+        hal::timer::clock_interrupt_unmasked(masked_at, PERIODS),
+        "pending clock interrupt not delivered on IRQL drop"
+    );
     log::info!("[smoke] TPR: clock ticks at DISPATCH_LEVEL, masked at HIGH_LEVEL, delivered on drop");
 }
 
@@ -988,6 +991,8 @@ fn clock_self_test() {
         let seen = hal::timer::watch_clock_interrupt(1);
         assert_eq!(seen, ClockWatch::Masked, "clock interrupt not held pending at HIGH_LEVEL");
     }
+    // A hypervisor can deliver it after the drop.
+    assert!(hal::timer::clock_interrupt_unmasked(before, PERIODS), "clock interrupt not delivered on IRQL drop");
     // The last tick before the masking, then more than PERIODS + 1 periods:
     // more than PERIODS intervals, the period being the interval to the
     // calibration's error (it lasts up to 4.5 % more under TCG).

@@ -350,3 +350,25 @@ relative (scénarios `mouse`, `keyboard`).
 Pas encore : `SetPointerShape` (la forme du curseur chez l'hôte), le nouveau
 protocole (l'interruption de VMMDev au lieu du paquet PS/2 vide),
 `ReportGuestInfo2`.
+
+## Résolu : l'interruption d'horloge livrée après la baisse de l'IRQL (Hyper-V)
+
+Vu le 2026-12-23 sous VirtualBox 7.2.22, hôte Windows 11. Le démarrage s'arrêtait en phase 1, au premier auto-test
+de l'horloge (`tpr_self_test`) : « pending clock interrupt not delivered on IRQL drop ».
+
+**L'hôte.** La sécurité basée sur la virtualisation de Windows y est active, et Hyper-V garde VT-x. VirtualBox passe
+alors par l'API de Hyper-V (`VBox.log` : « VT-x is not available », « Snail execution mode is active! », « APIC
+emulation mode: VirtualBox »).
+
+**La cause.** VirtualBox émule l'APIC lui-même. Lu dans son journal et déduit des mesures : une écriture de CR8 ne lui
+rend pas la main, et il n'apprend la baisse de l'IRQL qu'au retour suivant du processeur. L'interruption en attente
+arrive donc en retard, sans être perdue. Mesuré sur 200 baisses de HIGH_LEVEL, une interruption en attente à chaque
+fois : aucune livrée en moins de 1,1 ms, 4 entre 1,1 et 5 ms, 196 au-delà de 5 ms, la plus longue à 13,6 ms.
+
+**La correction.** `tpr_self_test` et `clock_self_test` lisaient le temps d'interruption juste après la baisse. Ils
+passent maintenant par `hal::timer::clock_interrupt_unmasked` : l'interruption est prise, ou elle l'est avant d'être
+restée en attente pendant 30 (ou 100) périodes de l'horloge. Une interruption encore masquée échoue toujours. Les
+auto-tests passent sous VirtualBox. Un processeur réel et QEMU la prennent à la baisse même, comme avant.
+
+**Ce qui reste.** Sur un tel hôte, une interruption levée à DISPATCH_LEVEL ou plus peut attendre une dizaine de
+millisecondes après la baisse de l'IRQL. Les minuteries et le son peuvent y être moins réguliers ; ce n'est pas mesuré.
