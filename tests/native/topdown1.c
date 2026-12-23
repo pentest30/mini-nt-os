@@ -80,8 +80,10 @@ static DWORD free_pages(ULONG_PTR from)
 
 static DWORD WINAPI waiter(LPVOID parameter)
 {
-    ULONG_PTR teb = (ULONG_PTR)NtCurrentTeb(), seen = lowest_teb;
+    ULONG_PTR teb, seen = lowest_teb;
     (void)parameter;
+    /* Not NtCurrentTeb: GCC 13 rejects its read of fs:0 (-Warray-bounds). */
+    __asm__("movl %%fs:0x18, %0" : "=r"(teb));
     while (teb < seen) seen = (ULONG_PTR)__sync_val_compare_and_swap(&lowest_teb, seen, teb);
     InterlockedIncrement(&waiting);
     WaitForSingleObject(go, INFINITE);
