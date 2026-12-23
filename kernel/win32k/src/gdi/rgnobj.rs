@@ -16,14 +16,18 @@
 //! Une région de polygones vient de `super::shape` (CreatePolyPolygonRgn).
 //!
 //! Pas encore : les autres formes (ellipses, ExtCreateRegion),
-//! OffsetRgn, EqualRgn, PtInRegion, RectInRegion, GetRegionData, les
-//! régions d'un processus rendues à sa fin.
+//! OffsetRgn, EqualRgn, PtInRegion, RectInRegion, les régions d'un
+//! processus rendues à sa fin.
 
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use abi::gdi::{objt, RgnAttr32, ATTR_RGN_DIRTY, ATTR_RGN_VALID, LO_REGION_TYPE, NULLREGION, SIMPLEREGION};
+use abi::gdi::{
+    objt, RgnAttr32, RgnDataHeader32, ATTR_RGN_DIRTY, ATTR_RGN_VALID, LO_REGION_TYPE, NULLREGION, RDH_RECTANGLES,
+    SIMPLEREGION,
+};
 use abi::ntstatus::NtStatus;
 use abi::user::Rect32;
 use hal::sync::KSpinLock;
@@ -71,6 +75,30 @@ pub fn attributes(region: &Region, flags: u32) -> RgnAttr32 {
         complexity: region.complexity() as u32,
         rect: Rect32 { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom },
     }
+}
+
+/// Le RGNDATA de `region` (NtGdiGetRegionData) : son en-tête, puis ses
+/// rectangles en bandes ([`Region::bands`]).
+pub fn data(region: &Region) -> Vec<u8> {
+    let (rects, bounds) = (region.bands(), region.bounds());
+    let region_size = rects.len() * size_of::<Rect32>();
+    let header = RgnDataHeader32 {
+        size: size_of::<RgnDataHeader32>() as u32,
+        kind: RDH_RECTANGLES,
+        count: rects.len() as u32,
+        region_size: region_size as u32,
+        bounds: Rect32 { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom },
+    };
+    let mut bytes = Vec::with_capacity(size_of::<RgnDataHeader32>() + region_size);
+    for word in [header.size, header.kind, header.count, header.region_size] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    for rect in core::iter::once(&bounds).chain(&rects) {
+        for side in [rect.left, rect.top, rect.right, rect.bottom] {
+            bytes.extend_from_slice(&side.to_le_bytes());
+        }
+    }
+    bytes
 }
 
 impl RegionObject {

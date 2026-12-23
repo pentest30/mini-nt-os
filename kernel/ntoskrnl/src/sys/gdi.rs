@@ -871,6 +871,22 @@ pub(super) fn nt_gdi_get_rgn_box(arguments: &[u32]) -> NtStatus {
     }
 }
 
+/// NtGdiGetRegionData(hrgn, cjBuffer, lpRgnData) : la taille du RGNDATA de
+/// la région (`rgnobj::data`), écrit en `lpRgnData` s'il est donné. 0 et
+/// `ERROR_INVALID_HANDLE` pour une région qui n'est pas au processus ; 0 et
+/// `ERROR_INVALID_PARAMETER` pour un tampon trop petit, mal aligné ou qu'on
+/// ne peut écrire.
+pub(super) fn nt_gdi_get_region_data(arguments: &[u32]) -> NtStatus {
+    let [hrgn, size, buffer] = arguments[..3] else { unreachable!("3 arguments") };
+    let Some(object) = rgnobj::lock(hrgn) else { return fail(ERROR_INVALID_HANDLE, 0) };
+    let data = rgnobj::data(&object.get());
+    let needed = data.len() as u32;
+    if buffer != 0 && (size < needed || buffer % 4 != 0 || copy_to_user(u64::from(buffer), &data).is_err()) {
+        return fail(ERROR_INVALID_PARAMETER, 0);
+    }
+    NtStatus(needed)
+}
+
 /// NtGdiDeleteObjectApp(hobj) : BOOL. Un objet de stock reste (TRUE) ; un
 /// objet qui n'est pas au processus met `ERROR_INVALID_HANDLE` ; un DC de
 /// fenêtre est rendu au cache (DeleteDC, IntGdiDeleteDC : UserReleaseDC),
