@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **Les défauts de ReactOS corrigés sur une copie, `user32` d'abord** (`claude/xtask-reactos-fixes`, M8, xtask ;
+  ADR-032 proposée ; [`compat/corrections-reactos.md`](compat/corrections-reactos.md)).
+  - **Avant.** *Ghost Recon* (GOG), installé, mourait avant de créer son moteur 3D : EnumDisplayDevicesA de ReactOS ne lit
+    pas `cb` et écrit 256 octets après la structure de NT 4 que le jeu lui passe, sur sa pile.
+  - **Ce qui change.** `xtask/src/reactos_fixes.rs` met sur les disques système une copie corrigée de `user32.dll` ;
+    `third_party/` ne change pas. Un autre SHA-256, une relocalisation dans le code remplacé ou un code trop long
+    arrête la construction.
+  - **Vérifié** : cinq tests hôte d'`xtask`, dont un sur le fichier épinglé (sa somme de contrôle est celle que le
+    calcul donne). `display-mode` appelle la fonction avec 168, 296 et 424 octets, en CI.
+  - **Ce qui reste.** L'ADR-032 est à accepter par le mainteneur. La cause est à ajouter au ticket CORE-12989 de
+    ReactOS, avec son compte. Le jeu est à relancer avec cette copie.
 - **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
   - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
     de plusieurs applications), et `gdiplus` ne créait aucune police. Vu juste avant l'arrêt de l'installeur GOG de
