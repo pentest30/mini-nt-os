@@ -1,5 +1,29 @@
 # Notes de passation
 
+- **Le DMA des disques ATA** (`claude/hal-ata-dma`, M8, HAL).
+  - **Avant.** Même par blocs de 16 secteurs, 128 Kio prenaient 45 accès aux ports, et chacun arrête un processeur
+    virtuel (0,2 ms sous VirtualBox à travers Hyper-V) : il restait arrêté les deux tiers du temps pendant
+    l'installation de *Ghost Recon*.
+  - **Ce qui change.**
+    - `hal::ata::bus_master` : le contrôleur IDE (trouvé par sa classe PCI, `hal::pci::find_class`) lit et écrit la
+      mémoire lui-même (READ DMA, WRITE DMA). 15 accès pour un secteur, 17 pour 128 Kio. Les secteurs passent par un
+      tampon de 128 Kio par canal, que `ntoskrnl::disk` prend à Mm sous 4 Gio, avec la table des descripteurs, avant
+      l'identification des disques.
+    - `AtaDrive::identify` choisit le mode : DMA si le canal a un bus master et si le disque l'offre, un mode choisi ;
+      sinon le PIO, comme avant. Le journal du démarrage le dit (« ATA secondary master: DMA »).
+    - Un DMA qui échoue est refait en PIO sous le même verrou (l'ordre des écritures ne change pas), après une
+      réinitialisation du canal si le disque attend encore son transfert, et le disque reste en PIO (« these sectors
+      by PIO, and the next ones »). Un secteur illisible, que le PIO refuse aussi, garde le DMA.
+    - Deux défauts corrigés au passage : une commande n'est plus refusée parce que la précédente avait échoué (ERR
+      reste levé jusqu'à la suivante), et l'attente de 400 ns après le choix d'un disque se fait au TSC au lieu de
+      quatre lectures de l'état.
+    - Les scénarios `power-cut` et `sequential-file` tournent en CI.
+  - **Vérifié** : les tests hôte de `hal::ata` conduisent le pilote sur un canal IDE modélisé (`ata::model` : les
+    règles où QEMU, VirtualBox et la fiche du PIIX4 diffèrent). VirtualBox arrête la machine si le sens du
+    contrôleur n'est pas celui de la commande, et QEMU l'ignore : seul un test hôte le voit.
+  - **Ce qui reste.** Le gain sous VirtualBox, à mesurer. Io écrit encore secteur par secteur
+    (`claude/io-write-runs`) : d'ici là, une écriture par DMA n'a qu'un secteur. Pas d'interruption : l'appelant
+    tient le verrou du canal à DISPATCH_LEVEL ; il faudrait des demandes en file.
 - **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
   - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
     de plusieurs applications), et `gdiplus` ne créait aucune police. Vu juste avant l'arrêt de l'installeur GOG de

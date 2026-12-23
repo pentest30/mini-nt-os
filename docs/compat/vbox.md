@@ -18,7 +18,7 @@ VBoxManage storageattach Mino --storagectl IDE --port 0 --device 0 \
 
 - L'image vient de `cargo xtask image` (GPT : ESP + système), convertie par
   `VBoxManage convertfromraw --format VHD`. **IDE, pas SATA** : le noyau
-  n'a que le pilote ATA/IDE PIO (AHCI attend M9) — le firmware lit l'ESP
+  n'a que le pilote ATA/IDE (AHCI attend M9) — le firmware lit l'ESP
   où qu'elle soit, mais le noyau doit voir le disque.
 - `--cpu-profile "Intel Core i7-6700K"` : les profils AMD n'existent pas
   dans la base de cette VBox ; le chemin SYSENTER (ADR-004) s'applique.

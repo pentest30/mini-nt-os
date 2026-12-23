@@ -584,5 +584,6 @@ commande précédente. Le test d'Io vérifie la ligne journalisée.
 **Pas encore.**
 - La cause : au prochain échec, la ligne dit laquelle des explications tient.
 - Le banc de *Ghost Recon* interdit les lignes « io: ATA » et compare des fichiers installés à leurs hachages.
-- La question de la lecture par DMA, qui éviterait l'émulation des chaînes sous WHPX et lirait plus vite que
-  1,15 Mio/s, est posée au mainteneur : elle dépasse la liste du M8.
+- La lecture par DMA, qui évite l'émulation des chaînes sous WHPX, est faite (`hal::ata::bus_master`) : les disques de
+  QEMU et de VirtualBox n'ont plus de `rep insw` que pour IDENTIFY et le retour au PIO. Le défaut n'est donc plus sur
+  leur chemin ordinaire ; sa cause reste ouverte.
