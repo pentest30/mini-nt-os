@@ -35,6 +35,7 @@ use ke::dispatcher::{
 };
 use ke::sched::KePlatform;
 
+use crate::dma::PAGE_SIZE;
 use crate::pnp;
 
 /// La priorité du thread du son : temps réel (LOW_REALTIME_PRIORITY + 8),
@@ -46,6 +47,9 @@ const PRIORITY: u8 = ke::sched::LOW_REALTIME_PRIORITY + 8;
 const PERIOD: i64 = -50_000;
 /// L'ordre du bloc de l'anneau (32 pages, 128 Kio).
 const RING_ORDER: usize = 5;
+/// L'ordre du bloc des anneaux de commandes, des descripteurs et des
+/// positions (2 pages).
+const COMMAND_ORDER: usize = 1;
 
 /// Trouve le contrôleur et inscrit son filtre ; rien sans contrôleur.
 ///
@@ -132,8 +136,8 @@ fn bring_up(controller: &hda::Controller) -> Result<Streams, &'static str> {
     // SAFETY: BAR 0 is the controller's register block (16 KiB), under 4 GiB
     // and so in the direct map; only this driver touches it.
     let registers = unsafe { Mmio::new((hal::HHDM_OFFSET.load(Ordering::Acquire) + bar) as usize) };
-    let commands = dma_block(0)?;
-    debug_assert!(commands.bytes >= COMMAND_BYTES);
+    let commands = dma_block(COMMAND_ORDER)?;
+    const { assert!(PAGE_SIZE << COMMAND_ORDER >= COMMAND_BYTES) };
     let ring = dma_block(RING_ORDER)?.slice(0, RING_BYTES);
     // The input ring is taken before the codecs are known: 128 KiB that a
     // controller without input never uses.

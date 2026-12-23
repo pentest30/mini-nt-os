@@ -318,7 +318,8 @@ Ce que fait le noyau :
   ses nœuds (un convertisseur et la broche qui le liste) ; au démarrage du flux, le format, le tag du flux,
   l'amplificateur à 0 dB, la broche en sortie. Une commande attend sa réponse un peu plus d'une seconde ; ce que le
   RIRB tient avant elle (la réponse tardive d'une commande expirée) est sauté. Le flux de sortie (`hda::output::HdaOutput`) : un anneau de 128 Kio
-  (743 ms à 44,1 kHz en stéréo) en quatre descripteurs de 32 Kio, le tag 1.
+  (743 ms à 44,1 kHz en stéréo) en 32 descripteurs de 4 Kio (quatre de 32 Kio jusqu'au 2026-12-23 :
+  [Un son sans trou](#un-son-sans-trou)), le tag 1.
 - **La mise en route** (`ntoskrnl::sound`) : les registres par la projection directe de la barre 0, la maîtrise du
   bus (`hal::pci::enable_bus_master`), l'anneau et les anneaux de commandes pris à Mm sous 4 Gio. Le thread du son
   (priorité temps réel) fait avancer le flux toutes les 5 ms tant que le DMA tourne, et attend sinon.
@@ -330,8 +331,9 @@ essais directs) :
   effacé, et ne le met que si l'interruption est permise. Mino met RINTCNT à 1, RIRBCTL à DMA et interruption (sans
   interruption du processeur : INTCTL reste à 0), et efface l'état après chaque réponse.
 - Le format du convertisseur ne se change que flux arrêté : changé pendant qu'il tourne, le DMA s'arrête pour de bon.
-- Le tag du convertisseur doit être celui du descripteur de flux. Les descripteurs doivent faire 8 Kio au moins, et
-  leur somme la longueur de l'anneau (CBL).
+- Le tag du convertisseur doit être celui du descripteur de flux. La somme des descripteurs est la longueur de
+  l'anneau (CBL) ; leur taille est libre (ce document disait 8 Kio au moins, à tort : `intel_hda_xfer` passe d'un
+  descripteur à l'autre au milieu d'un transfert).
 - QEMU lit l'anneau en temps réel, chaque milliseconde, environ 6 Kio dès le démarrage, sans attendre le système :
   des données en retard jouent ce qui est dans l'anneau.
 - `sound.wav` : 44 100 Hz, stéréo, 16 bits ; il ne grandit que pendant qu'un flux tourne ; ses tailles d'en-tête
@@ -464,6 +466,29 @@ Les tests unitaires comparent chaque fréquence à un calcul en virgule flottant
 bits, la pause et l'annulation. Le scénario `wave-out` retrouve dans `sound.wav` un ton à 22 050 Hz et un à 11 025 Hz
 en 8 bits mono ; `dsound` met d'abord le tampon primaire à 22 050 Hz, comme le jeu.
 
+### Un son sans trou
+
+Une fois les formats convertis, *Ghost Recon* avait du son sous VirtualBox, mais haché, et plus encore quand on
+bougeait la souris : 107 silences en 19 s dans ce que jouait la carte (le 2026-12-23, VirtualBox 7 sur Hyper-V, un
+processeur). `dsound` n'a que 116 ms de son en file. Quatre causes, chacune mesurée puis corrigée :
+
+| Cause | Correction |
+|---|---|
+| VirtualBox lit la moitié d'un descripteur de 32 Kio d'un coup (93 ms). Il reste alors 4 Kio devant la lecture, et le pilote prenait moins de 6 Kio pour un trou : la suite repartait 12 Kio plus loin, après 46 ms de silence. | Une voix continue tant qu'il reste 1 Kio devant la lecture (`hda::stream`, `MARGIN`). |
+| Une lecture de 93 ms prend presque toute la file de `dsound`. | L'anneau a 32 descripteurs de 4 Kio (23 ms). |
+| Le thread du son de `mmebuddy` a la priorité normale : les threads de calcul du jeu le faisaient attendre. | La fin d'une E/S du son relève le thread qu'elle réveille de 8 (`IO_SOUND_INCREMENT`), comme un pilote du son de NT (IoCompleteRequest, PriorityBoost). |
+| Lire la position dans le registre du contrôleur (LPIB) sort de la machine virtuelle : jusqu'à 14 ms par lecture, un tiers du processeur pour le son. | La position se lit en mémoire, où le contrôleur l'écrit (le *DMA position buffer* de la norme HD Audio, DPLBASE et DPUBASE) ; dans le registre seulement quand cette place vaut 0. |
+
+Après les quatre : aucun silence au menu, la souris immobile ou en mouvement, avec un réglage de VirtualBox en plus
+(`VBoxInternal/TM/TimerMillies` à 1). Le ralentissement du son pendant une mission a une autre cause, l'horloge à
+1 000 Hz ([`m8-timers.md`](m8-timers.md)).
+
+Les tests unitaires de `hda` jouent la file de `dsound` devant un contrôleur qui lit 16 Kio d'un coup, et vérifient
+que la position ne lit aucun registre. Le scénario `sound-busy` (`tests/native/sndbusy1.c`) joue 25 tampons de 20 ms
+un à un, à côté de 16 threads qui calculent : sans le supplément de priorité, chaque tampon attendrait leur tour.
+
+### Le scénario `sound-mix`
+
 Le scénario `sound-mix` (`tests/native/mix1.c` comme shell d'Administrator) lance un second processus de lui-même.
 Le premier (le fond) ouvre la sortie 0 en stéréo et met en file 440 Hz pendant 3 s ; le second (la voix) l'ouvre en
 mono et, prévenu quand le fond a tout mis en file, met 660 Hz pendant 1 s puis 770 Hz pendant 2 s, plus fort : la
@@ -561,7 +586,7 @@ va nulle part : `sound` et `voice` demandent `audio = hda`.
   au gain 0 au démarrage), choisit le pin et met celui-ci en entrée. Avec `hda-duplex` : le convertisseur 4 et le
   pin 5, que le journal donne au démarrage (`[boot] sound: codec 0 input: converter 4, pin 5`).
 - **Le contrôleur.** Les flux d'entrée sont les premiers descripteurs (`hda::controller::Direction::Input`) ; le
-  premier reçoit un anneau de 128 Kio en quatre parts (`hda::device`), comme la sortie, et l'étiquette 2. Le
+  premier reçoit un anneau de 128 Kio en 32 descripteurs (`hda::device`), comme la sortie, et l'étiquette 2. Le
   contrôleur est commun aux deux flux (`hda::device::bring_up` : un verrou pour les deux).
 - **Le filtre.** Avec une entrée, le filtre devient celui de `ks::audio::duplex_filter` : le rendu inchangé, puis
   le pin 3 « Capture » (le flux, une instance), le pin 4 « Line In » (le pont, KSNODETYPE_LINE_CONNECTOR) et le
