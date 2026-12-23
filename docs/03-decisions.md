@@ -46,6 +46,7 @@ renumérote la sienne.
 | 029 | SMP au M8 : les processeurs de la MADT démarrés par INIT-SIPI-SIPI, files prêtes communes sous le verrou dispatcher global | **Proposée** (scénarios `smp-boot`, `smp-threads`, `tlb-shootdown`, `quake-timedemo` à 4 CPU) |
 | 030 | Son : le noyau sert à `mmixer` un sous-ensemble de *kernel streaming* | Acceptée |
 | 031 | win32k sur plusieurs processeurs : un verrou global de USER, les threads GUI libres | **Proposée** (scénario `gui-smp`, `quake-timedemo` à 4 CPU) |
+| 032 | Espace utilisateur : les défauts de ReactOS hors de portée du noyau corrigés sur une copie des binaires épinglés | **Proposée** (scénario `display-mode`, *Ghost Recon*) |
 
 ---
 
@@ -1209,3 +1210,63 @@ un message envoyé (`sent.rs` : SendMessage, `send_hook`, les diffusions). Il n'
     sans erreur, interblocage ni écran STOP.
 - Des scénarios GUI existants avec 4 CPU, dans la CI.
 - `quake-timedemo` à 4 CPU avec WHPX : les threads de rastérisation sur les AP ; les attentes du verrou comptées.
+
+---
+
+## ADR-032 — Espace utilisateur : les défauts de ReactOS hors de portée du noyau corrigés sur une copie des binaires épinglés
+
+**Statut.** Proposée le 2026-12-23, après la demande du mainteneur de corriger la DLL en cause ; à confirmer par le
+scénario `display-mode` et par *Ghost Recon*. Elle précise
+l'[ADR-002](#adr-002--espace-utilisateur-reactos-épinglé--la-frontière-est-labi-noyau-de-reactos) (proposée), qui
+prenait les binaires de ReactOS tels quels et acceptait d'en hériter les bogues.
+
+**Contexte.** *Ghost Recon* (GOG 1.4) démarre, puis meurt avant de créer son moteur 3D. Il appelle
+EnumDisplayDevicesA avec la structure de NT 4, sans `DeviceID` ni `DeviceKey` : 168 octets, ce que dit son champ
+`cb`. Le `user32` de ReactOS ne lit pas `cb` et écrit ces deux champs 256 octets plus loin, sur la pile du jeu et son
+adresse de retour ([`compat/corrections-reactos.md`](compat/corrections-reactos.md)).
+
+- Le noyau n'y peut rien : NtUserEnumDisplayDevices reçoit une structure de `user32`, complète, et ne voit pas celle
+  du programme. Des champs vides s'écrivent encore, par leur zéro final.
+- Une version plus récente ne corrige rien : la branche `master` de ReactOS a le même code (2026-12-23). Un ticket
+  décrit depuis 2017 des effets semblables, sans en donner la cause (CORE-12989). Wine teste `cb`.
+- Tout programme construit avec la structure de NT 4 est touché, pas ce jeu seul.
+- L'ADR-027 avait écarté un wined3d corrigé, « un binaire épinglé modifié » ; il y avait un autre remède, un Mesa plus
+  récent. Ici, il n'y en a pas.
+
+**Décision.**
+- `third_party/reactos/` reste tel que ReactOS l'a publié. Une correction s'applique à une **copie**
+  (`target/xtask/reactos-fixes/`), que les disques système prennent à la place du fichier épinglé
+  (`reactos_fixes::apply`), comme la couche Mino des ruches (ADR-023).
+- Une correction n'est permise que si :
+  1. le défaut est dans ReactOS, montré par son code et par la spécification publique de la fonction ;
+  2. le noyau ne peut pas le rattraper en respectant son ABI ;
+  3. il est signalé à ReactOS, et la correction dit où.
+- Elle remplace du code par du code écrit pour Mino, de la même longueur, commenté instruction par instruction, avec son
+  équivalent en C. Aucun octet de ReactOS n'entre dans le dépôt.
+- La construction s'arrête si le fichier n'a pas le SHA-256 attendu, si une relocalisation tombe dans le code
+  remplacé, ou si le nouveau code n'y tient pas. La somme de contrôle de l'image est refaite : `smss` vérifie celle
+  des KnownDLLs.
+- Un scénario QEMU échoue sans la correction.
+- Une correction disparaît quand la version épinglée de ReactOS contient la sienne.
+- Rien de ceci ne touche un programme ou un jeu : seuls les binaires de ReactOS sont concernés.
+
+**Conséquences.**
+- ✅ Un défaut de ReactOS qui bloque une application se corrige pour tous les programmes, pas pour un seul.
+- ✅ La liste des écarts avec ReactOS est courte, au même endroit, et vérifiée à chaque construction.
+- ❌ Du code machine à relire. Une fonction qui demande plus de place que l'ancienne ne se corrige pas ainsi.
+- ❌ Une montée de version de ReactOS demande de revoir chaque correction (le SHA-256 l'impose).
+- ⚠️ `user32` est sous GPL : une image distribuée avec la copie doit dire qu'elle est modifiée et donner la
+  correction, que ce dépôt contient (à revoir avec l'ADR-007).
+- ⚠️ La tentation de corriger ReactOS au lieu du noyau : la condition 2 se vérifie d'abord.
+
+**Alternatives écartées.**
+- *Recompiler la DLL depuis les sources corrigées* : la chaîne de construction de ReactOS à installer et à épingler,
+  et un binaire qui diffère partout de celui que les tests ont éprouvé. À reprendre si une correction ne tient pas
+  dans la place de l'ancien code.
+- *Une correction de compatibilité (« shim ») par le moteur de ReactOS* : `apphelp` ne lit que `sysmain.sdb`, qu'il
+  faudrait remplacer aussi, et elle ne vaut que pour les programmes nommés.
+- *Modifier le jeu* : exclu, et un autre programme buterait de même.
+- *Attendre ReactOS* : le ticket date de 2017, et la version épinglée ne changera pas avant une montée de version.
+
+**À valider.** `display-mode` (EnumDisplayDevicesA avec 168, 296 et 424 octets, AMD et Intel), et *Ghost Recon*, qui
+doit créer son moteur 3D.
