@@ -545,6 +545,10 @@
     `tpr_self_test` sur `main`, `quantum_self_test` (« 2 switches in 200 ms ») ici, et un run au-delà des 120 s.
     Les deux auto-tests sont corrigés par `claude/smoke-host-stop` (l'entrée au-dessus).
   - **Pas encore** : VirtualBox (de 0,4 à 3,3 % d'erreur sur l'ancienne fenêtre) n'a pas été remesuré.
+  - **VirtualBox redémarre** (`claude/hal-late-clock-interrupt`, 2026-12-23) : sur un hôte où Hyper-V garde VT-x,
+    l'interruption d'horloge arrive de 1 à 14 ms après la baisse de l'IRQL, et deux auto-tests qui l'attendaient
+    aussitôt arrêtaient le démarrage. Ils attendent maintenant sa livraison (`clock_interrupt_unmasked`,
+    [`compat/vbox.md`](compat/vbox.md)). L'erreur d'étalonnage n'y est toujours pas remesurée.
 - **Le son, troisième pas : le pilote HD Audio et la lecture** (`claude/hda-playback`, M8, ADR-030, au-dessus de la
   PR 252 ; [`compat/m8-son.md`](compat/m8-son.md#le-pilote-hd-audio-et-la-lecture-le-troisième-pas)).
   - **Avant.** `winmm` voyait une sortie et un mixer, mais waveOutOpen échouait : un nom relatif au handle du filtre
