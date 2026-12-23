@@ -5,7 +5,7 @@ use core::sync::atomic::Ordering;
 
 use mm::pfn::{self, PageUsage};
 
-const PAGE_SIZE: usize = 4096;
+pub const PAGE_SIZE: usize = 4096;
 
 /// Un bloc de mémoire physique et l'adresse où le noyau l'atteint.
 pub struct Block {

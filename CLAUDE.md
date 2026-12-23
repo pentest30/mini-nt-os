@@ -801,7 +801,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   ses annulations), sommées en 32 bits par échantillon et tenues aux bornes de 16 bits dans l'anneau, 16 bits stéréo
   à la fréquence du premier pin ouvert (les autres voix, de 4 000 à 96 000 Hz en 8 ou 16 bits, converties au
   mélange : *Ghost Recon* demande 22 050 Hz) ; la part non jouée d'une voix qui s'arrête est retirée exactement ; scénario `sound-mix` (`tests/native/mix1.c` : deux
-  processus jouent ensemble, `voice = HZ MS`).
+  processus jouent ensemble, `voice = HZ MS`). Un son sans trou sous VirtualBox : l'anneau en 32 descripteurs de
+  4 Kio, la position lue dans le *DMA position buffer* (`hda::controller`) et non dans LPIB, et la fin d'une E/S du
+  son qui relève le thread qu'elle réveille (`ke::dispatcher::IO_SOUND_INCREMENT`,
+  `io::request::Deferred::with_increment`) ; scénario `sound-busy` (`tests/native/sndbusy1.c`).
   Le sixième pas : la capture (`waveIn`). L'entrée du codec (`hda::codec::find_input` : un ADC et son pin) sur le
   premier flux d'entrée (`hda::controller::Direction`, `hda::device` : sortie et entrée sur un contrôleur commun,
   l'anneau d'entrée rempli de 0xA5 à chaque départ) ; le filtre duplex (`ks::audio::duplex_filter` : le pin 3 de

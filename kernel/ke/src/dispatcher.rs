@@ -38,6 +38,8 @@ pub const THREAD_WAIT_OBJECTS: usize = 3;
 
 /// Aucun relèvement.
 pub const IO_NO_INCREMENT: u8 = 0;
+/// IO_SOUND_INCREMENT : la fin d'une E/S d'un pilote de son.
+pub const IO_SOUND_INCREMENT: u8 = 8;
 /// Un événement signalé.
 pub const EVENT_INCREMENT: u8 = 1;
 /// Un sémaphore libéré.

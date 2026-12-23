@@ -82,6 +82,8 @@ const RINTCNT: usize = 0x5A;
 const RIRBCTL: usize = 0x5C;
 const RIRBSTS: usize = 0x5D;
 const RIRBSIZE: usize = 0x5E;
+const DPLBASE: usize = 0x70;
+const DPUBASE: usize = 0x74;
 /// The first stream descriptor; each takes 0x20 bytes.
 const STREAMS: usize = 0x80;
 /// Stream descriptor registers (from the descriptor).
@@ -117,6 +119,13 @@ const RING_ENTRIES: u16 = 256;
 /// Bytes of the CORB and of the RIRB.
 pub const CORB_BYTES: usize = RING_ENTRIES as usize * 4;
 pub const RIRB_BYTES: usize = RING_ENTRIES as usize * 8;
+/// DPLBASE: the controller writes the streams' positions in memory.
+const DPLBASE_ENABLE: u32 = 1 << 0;
+
+/// Bytes of the DMA position buffer: 8 for each stream descriptor (30 at
+/// most), 128-byte aligned.
+pub const POSITIONS_BYTES: usize = 256;
+
 /// Bytes of one buffer descriptor list entry.
 pub const BDL_ENTRY_BYTES: usize = 16;
 
@@ -223,6 +232,8 @@ pub struct Controller<R: Registers> {
     registers: R,
     corb: Dma,
     rirb: Dma,
+    /// Where the controller writes the position of each stream.
+    positions: Dma,
     /// The last response read from the RIRB.
     rirb_read: u16,
     /// Input streams before the first output stream.
@@ -233,8 +244,10 @@ pub struct Controller<R: Registers> {
 
 impl<R: Registers> Controller<R> {
     /// Resets the controller and starts its command rings in `corb` and
-    /// `rirb` ([`CORB_BYTES`], [`RIRB_BYTES`], 128-byte aligned).
-    pub fn start(registers: R, corb: Dma, rirb: Dma) -> Result<Self, ControllerError> {
+    /// `rirb` ([`CORB_BYTES`], [`RIRB_BYTES`]), its position buffer in
+    /// `positions` ([`POSITIONS_BYTES`]), all 128-byte aligned.
+    pub fn start(registers: R, corb: Dma, rirb: Dma, positions: Dma) -> Result<Self, ControllerError> {
+        assert!(positions.bytes >= POSITIONS_BYTES);
         // Into reset, then out of it: the link comes up and the codecs
         // announce themselves in STATESTS.
         registers.write32(INTCTL, 0);
@@ -272,7 +285,9 @@ impl<R: Registers> Controller<R> {
         registers.write8(RIRBCTL, RIRBCTL_DMA | RIRBCTL_IRQ);
         registers.write8(CORBCTL, CORBCTL_RUN);
         let rirb_read = registers.read16(RIRBWP) & 0xFF;
-        Ok(Self { registers, corb, rirb, rirb_read, input_streams, codecs })
+        registers.write32(DPUBASE, (positions.physical >> 32) as u32);
+        registers.write32(DPLBASE, positions.physical as u32 | DPLBASE_ENABLE);
+        Ok(Self { registers, corb, rirb, positions, rirb_read, input_streams, codecs })
     }
 
     /// The addresses (0 to 14) of the codecs that answered the reset.
@@ -348,6 +363,7 @@ impl<R: Registers> Controller<R> {
         wait(SPINS, || registers.read8(sd + SD_CTL) & SD_CTL_SRST != 0).ok_or(ControllerError::StreamReset)?;
         registers.write8(sd + SD_CTL, 0);
         wait(SPINS, || registers.read8(sd + SD_CTL) & SD_CTL_SRST == 0).ok_or(ControllerError::StreamReset)?;
+        self.positions.write32(self.position_entry(direction), 0);
         let part = ring.bytes / parts;
         for index in 0..parts {
             let entry = index * BDL_ENTRY_BYTES;
@@ -377,10 +393,22 @@ impl<R: Registers> Controller<R> {
         self.registers.write8(sd + SD_CTL, control);
     }
 
-    /// Where the first stream of `direction` reads or writes in its ring
-    /// (LPIB), in bytes.
+    /// The entry of the first stream of `direction` in the position buffer.
+    fn position_entry(&self, direction: Direction) -> usize {
+        (self.stream(direction) - STREAMS) / 0x20 * 8
+    }
+
+    /// Where the first stream of `direction` reads or writes in its ring, in
+    /// bytes: what the controller last wrote in the position buffer. Read
+    /// from its register (LPIB) while that is 0: at the start of the ring,
+    /// or if the controller has no position buffer. The register leaves the
+    /// guest: under VirtualBox on Hyper-V, a read took up to 14 ms, and the
+    /// sound a third of the processor.
     pub fn position(&self, direction: Direction) -> u32 {
-        self.registers.read32(self.stream(direction) + SD_LPIB)
+        match self.positions.read32(self.position_entry(direction)) {
+            0 => self.registers.read32(self.stream(direction) + SD_LPIB),
+            position => position,
+        }
     }
 }
 
@@ -455,6 +483,11 @@ pub(crate) mod tests {
         }
     }
 
+    /// The position buffer of the tests that have no stream.
+    fn positions(memory: &Memory) -> Dma {
+        memory.dma(CORB_BYTES + RIRB_BYTES, POSITIONS_BYTES)
+    }
+
     /// The answers of QEMU's `hda-output` codec (`docs/compat/m8-son.md`):
     /// the root, its audio function (1), a DAC (2) with an output amplifier
     /// (0 dB at step 0x4A) and a line-out pin (3) that lists it. Other verbs
@@ -499,6 +532,8 @@ pub(crate) mod tests {
         held: bool,
         /// The codec has an input (`set_duplex`).
         duplex: bool,
+        /// Reads of an LPIB.
+        position_reads: usize,
     }
 
     impl State {
@@ -574,7 +609,8 @@ pub(crate) mod tests {
 
     impl FakeHda {
         pub fn new(_memory: &Memory) -> Self {
-            let mut state = State { registers: [0; 0x200], commands: Vec::new(), held: false, duplex: false };
+            let mut state =
+                State { registers: [0; 0x200], commands: Vec::new(), held: false, duplex: false, position_reads: 0 };
             state.set(GCAP, 2, 0x4401);
             Self { state: Arc::new(KSpinLock::new(state)) }
         }
@@ -611,9 +647,29 @@ pub(crate) mod tests {
             self.state.lock().duplex = duplex;
         }
 
-        /// The DMA of a stream moves: its LPIB becomes `position`.
+        /// The DMA of a stream moves: its LPIB becomes `position`, written in
+        /// the position buffer too if it is on.
         pub fn set_position(&self, stream: usize, position: u32) {
-            self.state.lock().set(stream + SD_LPIB, 4, position);
+            let mut state = self.state.lock();
+            state.set(stream + SD_LPIB, 4, position);
+            let base = state.get(DPLBASE, 4);
+            if base & DPLBASE_ENABLE != 0 {
+                let buffer = u64::from(base & !DPLBASE_ENABLE) | u64::from(state.get(DPUBASE, 4)) << 32;
+                let entry = buffer + ((stream - STREAMS) / 0x20 * 8) as u64;
+                // SAFETY: the test's `Memory` holds the buffer at this
+                // address for the whole test.
+                unsafe { core::ptr::write_volatile(entry as *mut u32, position) };
+            }
+        }
+
+        /// How often the guest read a stream's LPIB.
+        pub fn position_reads(&self) -> usize {
+            self.state.lock().position_reads
+        }
+
+        /// The controller has no position buffer.
+        pub fn without_position_buffer(&self) {
+            self.state.lock().set(DPLBASE, 4, 0);
         }
     }
 
@@ -625,7 +681,11 @@ pub(crate) mod tests {
             self.state.lock().get(offset, 2) as u16
         }
         fn read32(&self, offset: usize) -> u32 {
-            self.state.lock().get(offset, 4)
+            let mut state = self.state.lock();
+            if offset >= STREAMS && (offset - STREAMS) % 0x20 == SD_LPIB {
+                state.position_reads += 1;
+            }
+            state.get(offset, 4)
         }
         fn write8(&self, offset: usize, value: u8) {
             self.state.lock().write(offset, 1, u32::from(value));
@@ -640,10 +700,15 @@ pub(crate) mod tests {
 
     #[test]
     fn commands_go_round_the_rings_and_their_responses_come_back() {
-        let memory = Memory::new(CORB_BYTES + RIRB_BYTES);
+        let memory = Memory::new(CORB_BYTES + RIRB_BYTES + POSITIONS_BYTES);
         let hda = FakeHda::new(&memory);
-        let mut controller =
-            Controller::start(hda.clone(), memory.dma(0, CORB_BYTES), memory.dma(CORB_BYTES, RIRB_BYTES)).unwrap();
+        let mut controller = Controller::start(
+            hda.clone(),
+            memory.dma(0, CORB_BYTES),
+            memory.dma(CORB_BYTES, RIRB_BYTES),
+            positions(&memory),
+        )
+        .unwrap();
         assert_eq!(controller.codecs().collect::<Vec<_>>(), [0]);
         assert_eq!(hda.read8(RIRBCTL), RIRBCTL_DMA | RIRBCTL_IRQ, "QEMU stalls without the response interrupt");
         // More than a ring's worth: both rings wrap.
@@ -656,10 +721,15 @@ pub(crate) mod tests {
 
     #[test]
     fn a_late_response_is_not_the_next_commands() {
-        let memory = Memory::new(CORB_BYTES + RIRB_BYTES);
+        let memory = Memory::new(CORB_BYTES + RIRB_BYTES + POSITIONS_BYTES);
         let hda = FakeHda::new(&memory);
-        let mut controller =
-            Controller::start(hda.clone(), memory.dma(0, CORB_BYTES), memory.dma(CORB_BYTES, RIRB_BYTES)).unwrap();
+        let mut controller = Controller::start(
+            hda.clone(),
+            memory.dma(0, CORB_BYTES),
+            memory.dma(CORB_BYTES, RIRB_BYTES),
+            positions(&memory),
+        )
+        .unwrap();
         hda.hold(true);
         assert_eq!(controller.command(0x000F_0004), Err(CodecError::NoResponse(0x000F_0004)));
         // The codec answers after the wait: the next command gets its own.
@@ -694,9 +764,14 @@ pub(crate) mod tests {
                 }
             }
         }
-        let memory = Memory::new(CORB_BYTES + RIRB_BYTES);
+        let memory = Memory::new(CORB_BYTES + RIRB_BYTES + POSITIONS_BYTES);
         let silent = Silent(core::sync::atomic::AtomicU32::new(0));
-        let started = Controller::start(silent, memory.dma(0, CORB_BYTES), memory.dma(CORB_BYTES, RIRB_BYTES));
+        let started = Controller::start(
+            silent,
+            memory.dma(0, CORB_BYTES),
+            memory.dma(CORB_BYTES, RIRB_BYTES),
+            positions(&memory),
+        );
         assert_eq!(started.err(), Some(ControllerError::NoCodec));
     }
 }

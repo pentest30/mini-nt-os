@@ -31,7 +31,7 @@ use abi::ntstatus::{NtStatus, STATUS_CANCELLED};
 use hal::sync::KSpinLock;
 use ke::dispatcher::{
     ke_initialize_event, ke_reset_event, ke_set_event, ke_wait_for_single_object, DispatcherHeader, KEvent,
-    ObjectType as KObjectType, ProcessorMode, EVENT_INCREMENT,
+    ObjectType as KObjectType, ProcessorMode, EVENT_INCREMENT, IO_NO_INCREMENT,
 };
 use ke::sched::KePlatform;
 
@@ -63,8 +63,16 @@ impl IoEvent {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn set(&self) {
+        self.set_with(EVENT_INCREMENT);
+    }
+
+    /// KeSetEvent ; le thread réveillé est relevé d'`increment`.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn set_with(&self, increment: u8) {
         // SAFETY: initialisé par `new`, vivant autant que `self`.
-        unsafe { ke_set_event::<KePlatform>(self.0, EVENT_INCREMENT) };
+        unsafe { ke_set_event::<KePlatform>(self.0, increment) };
     }
 
     /// KeClearEvent.
@@ -152,13 +160,14 @@ pub trait Requester: Send + Sync {
     /// encore son bloc d'état et signale ses événements, sans APC de fin.
     fn abandoned(&self) -> bool;
 
-    /// La demande finit : livre `completed` au demandeur. Appelé une fois,
-    /// hors des verrous du pilote, avant que la demande ne soit signalée,
-    /// le demandeur abandonné compris.
+    /// La demande finit : livre `completed` au demandeur, dont le thread
+    /// réveillé est relevé d'`increment` (le PriorityBoost
+    /// d'IoCompleteRequest). Appelé une fois, hors des verrous du pilote,
+    /// avant que la demande ne soit signalée, le demandeur abandonné compris.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL.
-    fn deliver(&self, completed: &Completed);
+    fn deliver(&self, completed: &Completed, increment: u8);
 }
 
 /// Une demande d'E/S en attente.
@@ -200,14 +209,15 @@ impl Request {
     }
 
     /// IoCompleteRequest : livre `completed` au demandeur, la garde pour
-    /// [`take`](Self::take), puis signale la demande.
+    /// [`take`](Self::take), puis signale la demande. Le thread que sa fin
+    /// réveille est relevé d'`increment`.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
-    pub fn finish(&self, completed: Completed) {
-        self.requester.deliver(&completed);
+    pub fn finish(&self, completed: Completed, increment: u8) {
+        self.requester.deliver(&completed, increment);
         *self.result.lock() = Some(completed);
-        self.done.set();
+        self.done.set_with(increment.max(EVENT_INCREMENT));
     }
 
     /// Finie.
@@ -243,12 +253,19 @@ impl Request {
 pub struct Deferred {
     finished: Vec<(Arc<Request>, Completed)>,
     dropped: Vec<Arc<Request>>,
+    increment: u8,
 }
 
 impl Deferred {
     /// Une liste vide.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Une liste vide, dont chaque fin relève d'`increment` le thread qu'elle
+    /// réveille (`IO_SOUND_INCREMENT`…).
+    pub fn with_increment(increment: u8) -> Self {
+        Self { increment, ..Self::default() }
     }
 
     /// `request` finira avec `completed`.
@@ -282,10 +299,10 @@ impl Deferred {
     /// PASSIVE_LEVEL, sans verrou.
     pub fn run(self) {
         for (request, completed) in self.finished {
-            request.finish(completed);
+            request.finish(completed, self.increment);
         }
         for request in self.dropped {
-            request.finish(Completed::status(STATUS_CANCELLED, 0));
+            request.finish(Completed::status(STATUS_CANCELLED, 0), IO_NO_INCREMENT);
         }
     }
 }

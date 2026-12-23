@@ -1,5 +1,14 @@
 # Notes de passation
 
+- **Un son sans trou** (`claude/hda-steady-stream`, au-dessus de `claude/hda-sample-rates` ; M8, `hda`, Io, Ke, Ps).
+  - **Avant.** Le son de *Ghost Recon* était haché sous VirtualBox : 107 silences en 19 s.
+  - **Ce qui change.** Une voix continue tant qu'il reste 1 Kio devant la lecture ; 32 descripteurs de 4 Kio ; la
+    position lue en mémoire (*DMA position buffer*) ; `Requester::deliver`, `Request::finish` et
+    `EThread::queue_user_apc` prennent le supplément de priorité d'IoCompleteRequest, 8 pour le son. Les causes :
+    [`compat/m8-son.md`](compat/m8-son.md#un-son-sans-trou).
+  - **Vérifié.** Les tests de `hda`, `io-manager` et `ke`, en local ; le jeu sous VirtualBox. En CI : `sound-busy`.
+  - **Ce qui reste.** Les autres pilotes ne donnent pas de supplément. L'horloge à 1 000 Hz ralentit VirtualBox quand
+    le jeu occupe le processeur : une PR à part.
 - **Le son dans tous les formats** (`claude/hda-sample-rates`, M8, pilote `hda`).
   - **Avant.** Le pin de rendu ne prenait que 44,1 et 48 kHz en 16 bits. *Ghost Recon* demande 22 050 Hz : le
     SetFormat de son tampon primaire échouait et le jeu restait muet.

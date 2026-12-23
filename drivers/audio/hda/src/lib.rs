@@ -503,7 +503,7 @@ mod tests {
         fn abandoned(&self) -> bool {
             false
         }
-        fn deliver(&self, _completed: &Completed) {}
+        fn deliver(&self, _completed: &Completed, _increment: u8) {}
     }
 
     fn controller() -> Controller {

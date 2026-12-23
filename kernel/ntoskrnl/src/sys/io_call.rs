@@ -9,6 +9,8 @@
 //! processus du demandeur (MmCopyVirtualMemory : `EProcess::write_memory`),
 //! signale son événement et l'événement du fichier (FILE_OBJECT.Event), et
 //! met en file son APC de fin (`ApcRoutine(ApcContext, IoStatusBlock, 0)`).
+//! Le thread que cette fin réveille est relevé de ce que donne le pilote (le
+//! PriorityBoost d'IoCompleteRequest : `IO_SOUND_INCREMENT` pour le son).
 //! Une erreur rendue tout de suite n'écrit ni le bloc d'état ni
 //! l'événement, comme sous NT.
 //!
@@ -27,6 +29,7 @@ use abi::ntstatus::{NtStatus, STATUS_PENDING};
 use ex::event::{Event, EVENT_MODIFY_STATE, EVENT_TYPE};
 use io_manager::request::{Completed, Io, IoEvent, Request, Requester};
 use io_manager::{DeviceFile, PipeFile};
+use ke::dispatcher::{EVENT_INCREMENT, IO_NO_INCREMENT};
 use ob::{Handle, Object};
 use ps::thread_io::PendingIo;
 use ps::EThread;
@@ -165,9 +168,9 @@ impl<F: IoFile> Call<F> {
         if let Err(fault) = write_iosb(self.iosb, completed.status, completed.information) {
             return fault;
         }
-        signal(&**self.file, self.event.as_ref());
+        signal(&**self.file, self.event.as_ref(), EVENT_INCREMENT);
         if let Some((routine, context)) = self.apc {
-            let _ = current_thread().queue_user_apc(routine, context, self.iosb, 0);
+            let _ = current_thread().queue_user_apc(routine, context, self.iosb, 0, IO_NO_INCREMENT);
         }
         completed.status
     }
@@ -190,12 +193,14 @@ impl<F: IoFile> Call<F> {
     }
 }
 
-/// Signale l'événement de l'appelant et celui du fichier.
-fn signal(file: &dyn IoFile, event: Option<&Arc<Object<Event>>>) {
+/// Signale l'événement de l'appelant et celui du fichier ; le thread
+/// réveillé est relevé d'`increment`.
+fn signal(file: &dyn IoFile, event: Option<&Arc<Object<Event>>>, increment: u8) {
+    let increment = increment.max(EVENT_INCREMENT);
     if let Some(event) = event {
-        event.set();
+        event.set_with(increment);
     }
-    file.event().set();
+    file.event().set_with(increment);
 }
 
 /// Une demande dans la liste de son thread (IRP.ThreadListEntry), annulée à
@@ -264,7 +269,7 @@ impl<F: IoFile> Requester for Caller<F> {
     /// a déjà vidé ses APC (`ke_rundown_apcs`), avant l'annulation, quand
     /// ReactOS ne les vide qu'après IoCancelThreadIo (KeFlushQueueApc) :
     /// c'est pourquoi aucune n'est mise en file ici.
-    fn deliver(&self, completed: &Completed) {
+    fn deliver(&self, completed: &Completed, increment: u8) {
         let Some(delivery) = &self.delivery else { return };
         let process = self.thread.process();
         for write in &completed.writes {
@@ -276,12 +281,12 @@ impl<F: IoFile> Requester for Caller<F> {
         }
         let block = IoStatusBlock32 { status: completed.status.0, information: completed.information };
         let _ = process.write_memory(u64::from(delivery.iosb), &block.to_bytes());
-        signal(&**delivery.file, delivery.event.as_ref());
+        signal(&**delivery.file, delivery.event.as_ref(), increment);
         if self.abandoned() {
             return;
         }
         if let Some((routine, context)) = delivery.apc {
-            let _ = self.thread.queue_user_apc(routine, context, delivery.iosb, 0);
+            let _ = self.thread.queue_user_apc(routine, context, delivery.iosb, 0, increment);
         }
     }
 }

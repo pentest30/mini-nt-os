@@ -5,6 +5,7 @@
 
 use abi::ntstatus::{NtStatus, STATUS_SUCCESS};
 use hal::trap::{set_user_return_hook, KTrapFrame};
+use ke::dispatcher::IO_NO_INCREMENT;
 use ke::sched::KePlatform;
 use ps::ethread::THREAD_SET_CONTEXT;
 
@@ -39,7 +40,7 @@ pub(super) fn nt_queue_apc_thread(arguments: &[u32]) -> NtStatus {
         Ok(thread) => thread,
         Err(status) => return status,
     };
-    match thread.queue_user_apc(arguments[1], arguments[2], arguments[3], arguments[4]) {
+    match thread.queue_user_apc(arguments[1], arguments[2], arguments[3], arguments[4], IO_NO_INCREMENT) {
         Ok(()) => STATUS_SUCCESS,
         Err(status) => status,
     }

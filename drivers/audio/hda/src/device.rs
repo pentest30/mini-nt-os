@@ -9,10 +9,10 @@
 //! What QEMU's `intel-hda` and its codecs require (`docs/compat/m8-son.md`):
 //! a converter's format is set only while its stream is stopped (set while
 //! it runs, the DMA stops for good), the converter's stream tag matches the
-//! stream descriptor's (input and output tags are apart), and the buffer
-//! descriptor list has entries of at least 8 KiB that add up to the ring's
-//! length. QEMU's input voice is fed only by the `none` audio backend among
-//! those without hardware: with `wav`, an input stream never moves.
+//! stream descriptor's (input and output tags are apart), and the entries of
+//! the buffer descriptor list add up to the ring's length. QEMU's input voice
+//! is fed only by the `none` audio backend among those without hardware: with
+//! `wav`, an input stream never moves.
 
 use alloc::sync::Arc;
 
@@ -23,29 +23,34 @@ use hal::sync::KSpinLock;
 use crate::capture::InputRing;
 use crate::codec::{self, CodecError, Input, Output};
 use crate::controller::{
-    Controller, ControllerError, Direction, Dma, Registers, BDL_ENTRY_BYTES, CORB_BYTES, RIRB_BYTES,
+    Controller, ControllerError, Direction, Dma, Registers, BDL_ENTRY_BYTES, CORB_BYTES, POSITIONS_BYTES, RIRB_BYTES,
 };
 use crate::stream::Ring;
 
 /// Each ring: 128 KiB, 743 ms at 44.1 kHz in 16-bit stereo. The sound thread
 /// must pass within that time, or the DMA laps it unseen.
 pub const RING_BYTES: usize = 128 * 1024;
-/// The buffer descriptors of a ring: four of 32 KiB.
-const PARTS: usize = 4;
+/// The buffer descriptors of a ring: 32 of 4 KiB (23 ms). VirtualBox's
+/// controller reads one at a time, and half of one of 32 KiB: 93 ms at once,
+/// nearly all that `dsound` keeps in the queue (116 ms).
+const PARTS: usize = 32;
 /// The tags of the streams (1 to 15), given to the converters.
 const OUTPUT_TAG: u8 = 1;
 const INPUT_TAG: u8 = 2;
 /// The offsets of the descriptor lists in the command memory, after the
 /// CORB and the RIRB (each 128-byte aligned).
 const OUTPUT_BDL: usize = CORB_BYTES + RIRB_BYTES;
-const INPUT_BDL: usize = OUTPUT_BDL + 128;
+const INPUT_BDL: usize = OUTPUT_BDL + (PARTS * BDL_ENTRY_BYTES).next_multiple_of(128);
 /// What fills the input ring before its stream runs: a byte that silence
 /// never has, so that bytes the capture took but the DMA did not write show
 /// (the `wave-in` scenario, whose input is silence, sees zeros).
 pub const UNWRITTEN: u8 = 0xA5;
+/// The offset of the position buffer in the command memory.
+const POSITIONS: usize = INPUT_BDL + (PARTS * BDL_ENTRY_BYTES).next_multiple_of(128);
 /// The memory of the command rings and of the descriptor lists: the CORB,
-/// the RIRB after it, then the output list and the input list.
-pub const COMMAND_BYTES: usize = INPUT_BDL + PARTS * BDL_ENTRY_BYTES;
+/// the RIRB after it, the output list and the input list, then the position
+/// buffer.
+pub const COMMAND_BYTES: usize = POSITIONS + POSITIONS_BYTES;
 
 /// The controller, shared by the two rings.
 struct Hardware<R: Registers> {
@@ -87,7 +92,7 @@ pub fn bring_up<R: Registers>(
     assert!(commands.bytes >= COMMAND_BYTES && ring.bytes == RING_BYTES && input_ring.bytes == RING_BYTES);
     let corb = commands.slice(0, CORB_BYTES);
     let rirb = commands.slice(CORB_BYTES, RIRB_BYTES);
-    let mut controller = Controller::start(registers, corb, rirb)?;
+    let mut controller = Controller::start(registers, corb, rirb, commands.slice(POSITIONS, POSITIONS_BYTES))?;
     let codecs: alloc::vec::Vec<u8> = controller.codecs().collect();
     let mut found = Err(ControllerError::Codec(CodecError::NoOutput));
     for &address in &codecs {
@@ -265,7 +270,7 @@ mod tests {
         assert!(sent.contains(&0x0027_0610), "SET_CHANNEL_STREAMID tag 1: {sent:x?}");
         let stream = hda.output_stream();
         assert_eq!(hda.read32(stream + 0x08), RING_BYTES as u32, "CBL");
-        assert_eq!(hda.read16(stream + 0x0C), 3, "LVI");
+        assert_eq!(hda.read16(stream + 0x0C) as usize, PARTS - 1, "LVI");
         assert_eq!(hda.read16(stream + 0x12), 0x4011, "FMT");
         assert_eq!(hda.read8(stream + 0x02) >> 4, 1, "the stream's tag");
         assert_eq!(hda.read8(stream) & 0x02, 0x02, "running");
@@ -278,6 +283,31 @@ mod tests {
         assert_eq!(hda.commands().last(), Some(&0x0027_0600), "the converter leaves the stream");
         let mono = WaveFormat { channels: 1, block_align: 2, ..stereo() };
         output.start(&WaveFormat { samples_per_sec: 22050, ..mono }).unwrap_err();
+    }
+
+    #[test]
+    fn the_position_comes_from_memory_and_from_the_register_without_it() {
+        let memory = memory();
+        let hda = FakeHda::new(&memory);
+        hda.set_duplex(true);
+        let (commands, ring, input_ring) = rings(&memory);
+        let (mut output, input) = bring_up(hda.clone(), commands, ring, input_ring).expect("brought up");
+        let mut input = input.expect("a duplex codec has an input");
+        output.start(&stereo()).unwrap();
+        input.start(&stereo()).unwrap();
+        hda.set_position(hda.output_stream(), 4096);
+        hda.set_position(hda.input_stream(), 8192);
+        assert_eq!((output.position(), input.position()), (4096, 8192));
+        assert_eq!(hda.position_reads(), 0, "no register read: it leaves the guest");
+        // Started again, the stream is at 0, not where it stopped.
+        output.stop();
+        hda.write32(hda.output_stream() + 0x04, 0);
+        output.start(&stereo()).unwrap();
+        assert_eq!(output.position(), 0);
+        // A controller that never writes the buffer: its register.
+        hda.without_position_buffer();
+        hda.set_position(hda.output_stream(), 12288);
+        assert_eq!(output.position(), 12288);
     }
 
     #[test]
