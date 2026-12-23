@@ -305,6 +305,46 @@ HKLM\Software\Microsoft\Windows NT\CurrentVersion\CurrentBuildNumber = "2600"
 
 Elles doivent figurer dans les ruches générées par `mkhive` (ADR-012).
 
+## Le jeu GOG installé, au menu puis en mission, le 2026-12-23
+
+Tout s'est passé sous VirtualBox (Hyper-V actif, un processeur), sur un disque système de 2,2 Gio. Le noyau portait
+des corrections qui n'étaient pas encore toutes dans `main` (voir la fin de la section).
+
+**L'installation.** Le mode silencieux (`/VERYSILENT`) est refusé par l'installeur, pas par Mino : son script ne
+quitte la page d'accueil que si l'on a cliqué sur son propre bouton Install, qu'on ne voit pas en mode silencieux. Le
+mainteneur a donc accepté la licence et cliqué lui-même. L'installation va au bout en 1 772 s, avec les écritures
+par suites de secteurs et par blocs de 16 (PR 292 et 293). Au même point, 328 Mio copiés, il fallait 3 048 s sans
+elles, et 600 s avec.
+
+**Le premier départ.** La dernière page de l'installeur a lancé le jeu elle-même, avant que `dbghelp.dll` soit
+renommé. Il est mort avant de créer son moteur 3D : EnumDisplayDevicesA, dans le `user32` de ReactOS, ne lit pas la
+taille (`cb`) de la structure qu'on lui passe, et écrivait 256 octets après celle du jeu. Mino met maintenant sur ses
+disques une copie corrigée (ADR-032).
+
+**Le menu et une mission.** Avec cette copie, `dbghelp.dll` renommé, le jeu arrive à son menu principal. Le
+mainteneur a ensuite créé un profil et lancé une mission (la carte `m01_caves`), qui tourne ; le jeu a écrit une
+sauvegarde.
+
+**SafeDisc.** `GhostRecon.exe` n'a pas de section `stxt`, sa taille et son empreinte sont celles de l'installeur. Ni
+avant le jeu, ni pendant, ni à sa fin, il n'y a de service `secdrv`, et `drvmgt.dll` n'est pas chargé. Aucun
+exécutable du jeu n'a été modifié.
+
+**Le son.** D'abord muet, puis haché, puis ralenti : trois causes, corrigées une à une.
+
+| Ce qu'on entendait | La cause | La correction |
+|---|---|---|
+| Rien | Le jeu demande un tampon primaire à 22 050 Hz, que le pilote refusait. | Le pilote convertit chaque voix (PR 300). |
+| Un son haché | Une file de 116 ms, vidée par les lectures de VirtualBox et par l'attente du thread du son. | PR 301. |
+| Un son ralenti pendant la mission | L'horloge à 1 000 Hz : VirtualBox n'en livrait que 780 par seconde, et sa carte son jouait à 78 % de sa vitesse. | Pas encore dans `main`. Avec un noyau à 100 Hz, la carte joue à 97 à 101 %, et le mainteneur est satisfait. |
+
+**Ce qui reste.**
+- Les corrections pas encore dans `main` ce jour-là : les PR 289, 290, 297, 300 et 301, et l'horloge (ADR-028).
+- Les vidéos ne se lisent pas : il manque une classe de DirectShow (`{E436EBB3-…}`).
+- Des services de win32k que le jeu appelle n'ont pas de handler : NtUserGetDoubleClickTime, NtUserUnregisterClass,
+  NtUserFindWindowEx.
+- Le scénario `ghost-recon-gog` installe encore en mode silencieux : il s'arrête donc à la page d'accueil. Son banc
+  doit conduire l'installation visible, et renommer `dbghelp.dll` avant tout départ du jeu.
+
 ## Ce qu'a montré l'ancienne architecture
 
 Observé entre les commits `bc5bdd4` et `6d3e235`, avec des stubs Win32 dans le noyau.

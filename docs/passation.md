@@ -1,5 +1,12 @@
 # Notes de passation
 
+- ***Ghost Recon* (GOG) au menu et en mission** (`claude/docs-ghost-recon-play`, M8 ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-jeu-gog-installé-au-menu-puis-en-mission-le-2026-12-23)).
+  - **Fait.** Le 2026-12-23, sous VirtualBox : installé (1 772 s), menu principal, une mission jouée par le
+    mainteneur, avec le son. SafeDisc n'intervient pas.
+  - **Ce qui reste avant de cocher le critère.** Fusionner les PR 289, 290, 297, 300 et 301 ; ne plus demander 1 000
+    interruptions d'horloge par seconde quand rien ne l'exige (ADR-028) ; rejouer avec le noyau de `main`.
+  - **Ensuite.** Le banc `grgog.c` : l'installation visible, le mode silencieux étant refusé par l'installeur.
 - **Le DMA des disques ATA** (`claude/hal-ata-dma`, M8, HAL).
   - **Avant.** Même par blocs de 16 secteurs, 128 Kio prenaient 45 accès aux ports, et chacun arrête un processeur
     virtuel (0,2 ms sous VirtualBox à travers Hyper-V) : il restait arrêté les deux tiers du temps pendant

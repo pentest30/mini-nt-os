@@ -183,8 +183,10 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   sans DRM, depuis le 2026-12-22 ([la version GOG](compat/ghost-recon.md#la-version-gog-14-du-mainteneur-le-2026-12-22),
   scénario `ghost-recon-gog`) : son `GhostRecon.exe` n'a pas SafeDisc. Le premier run s'est arrêté au début de
   l'installation, sur `MEM_TOP_DOWN` que Mm refusait
-  ([le blocage](compat/ghost-recon.md#le-premier-blocage--mem_top_down-le-2026-12-23)) ; l'installation et le jeu
-  restent à essayer.
+  ([le blocage](compat/ghost-recon.md#le-premier-blocage--mem_top_down-le-2026-12-23)). Le 2026-12-23, sous
+  VirtualBox, le jeu s'installe, arrive à son menu principal, et le mainteneur y joue une mission, avec le son
+  ([le récit](compat/ghost-recon.md#le-jeu-gog-installé-au-menu-puis-en-mission-le-2026-12-23)). Le critère se coche
+  quand `main` porte toutes les corrections de ce noyau et que le mainteneur confirme la mission jouable.
 - [ ] Un jeu libre de référence, en Direct3D 9 ou 8 ([Quake : LibreQuake sous Mark V en Direct3D 8](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10),
   choisi le 2026-12-10), affiche au moins 20 images par seconde en 800×600 sous QEMU avec un accélérateur
   (WHPX sous Windows, KVM sous Linux, ce dernier pas encore mesuré : sous TCG, le critère est hors de portée ;
