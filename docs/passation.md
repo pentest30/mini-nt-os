@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **Sleep(0) coûte le relèvement** (`claude/ke-yield-boost`, M8, Ke ;
+  [`compat/m8-smp.md`](compat/m8-smp.md#un-thread-qui-cède-le-processeur-gardait-son-relèvement-2026-12-22-corrigé)).
+  - **Le défaut.** `smp-count` expirait de temps en temps, avant la PR 273 comme après. Un thread relevé qui cédait
+    le processeur à un pair (`Scheduler::yield_to_equal`) repartait avec un quantum neuf et gardait sa priorité.
+    Des pairs qui se cédaient le processeur gardaient donc leur relèvement, et un thread prêt de leur base attendait
+    le relèvement contre la famine, 4 à 5 s.
+  - **Ce qui change.** Le thread qui cède finit son quantum (`end_quantum`), comme NtYieldExecution de ReactOS
+    recalcule sa priorité. `tests/native/ncpu1.c` échoue sur un tour de 2 s ou plus.
+  - **Vérifié** : trois tests hôte de `ke::sched` échouent sans la correction et passent avec. Les tests de `ke`
+    passent, clippy et le noyau sans warning. En CI, `smp-count` passe dans 24 runs sur 24, le tour le plus long en
+    3 ms ; sans la correction, 7 runs sur 24 avaient un tour de 4,3 à 5,0 s.
 - **Le journal d'une lecture du disque qui échoue** (`claude/ata-failure-log`, M8, HAL et Io ;
   [`compat/m8-smp.md`](compat/m8-smp.md#une-lecture-du-disque-qui-échoue-sous-whpx-2026-12-22-ouvert)).
   - **Avant.** Une lecture du disque système a échoué une fois sous WHPX dans un run de Quake (« READ SECTORS …
