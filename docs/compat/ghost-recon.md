@@ -268,6 +268,23 @@ Mm donne maintenant à une telle plage la plus haute place libre, et Ps cherche 
 programme tient en haut de son espace. Le scénario `mem-top-down` fait le même appel, sans rien du jeu. Un nouveau run
 doit confirmer que l'installation passe ce point.
 
+### Le deuxième blocage : un nom d'objet vide, le 2026-12-23
+
+Vu sous VirtualBox, avec la correction du premier blocage (`MEM_TOP_DOWN`). L'installeur déballe son second étage et le
+lance. Ce second étage montre « Access violation at address 7C949874 in module 'ntdll.dll'. Write of address
+0000000C. » et s'arrête.
+
+Cette faute n'est pas la première erreur. Lu dans le code du second étage (Delphi 2009), sans rien y changer :
+- au démarrage, l'unité `Classes` crée un événement par `CreateEventW(NULL, TRUE, FALSE, L"")` ; un échec lève
+  EOSError, ici avec l'erreur 6 (ERROR_INVALID_HANDLE), que le journal série montre ;
+- la faute vient ensuite : `RtlEnterCriticalSection` reçoit l'adresse 8, le champ d'un objet qui n'existe pas.
+  D'après l'ordre des deux erreurs, c'est le nettoyage après la première.
+
+La cause était dans Ob. `kernel32` passe ce nom vide relatif à `\BaseNamedObjects`, avec `OBJ_OPENIF`. La recherche d'un
+nom vide rendait ce répertoire lui-même, qui n'est pas un événement : STATUS_OBJECT_TYPE_MISMATCH. ReactOS ne garde
+pas un nom de longueur nulle (`ob/oblife.c`, ObpCaptureObjectName) et crée l'objet sans nom ; `ob::insert_object` fait
+de même. Le scénario `empty-object-name` fait les mêmes appels, sans rien de l'installeur.
+
 ## Ce que le jeu attend du système
 
 | Point | Attente | Composant concerné |

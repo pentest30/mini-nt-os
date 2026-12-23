@@ -29,6 +29,13 @@
   - **Vérifié** : trois tests hôte de `ke::sched` échouent sans la correction et passent avec. Les tests de `ke`
     passent, clippy et le noyau sans warning. En CI, `smp-count` passe dans 24 runs sur 24, le tour le plus long en
     3 ms ; sans la correction, 7 runs sur 24 avaient un tour de 4,3 à 5,0 s.
+- **Un nom d'objet vide est l'absence de nom** (`claude/ob-empty-name`, M8, Ob ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-deuxième-blocage--un-nom-dobjet-vide-le-2026-12-23)).
+  - **Le défaut.** `CreateEventW(L"")` échouait avec ERROR_INVALID_HANDLE : le nom vide désignait `\BaseNamedObjects`
+    lui-même. Le second étage de l'installeur de *Ghost Recon* (GOG) en mourait à son démarrage.
+  - **Ce qui change.** `ob::insert_object` crée l'objet sans nom, comme ReactOS, pour tous les types d'objets.
+  - **Vérifié** : un test hôte d'Ob, qui échoue sans la correction ; le scénario `empty-object-name`
+    (`tests/native/noname1.c`) attend la CI.
 - **Le journal d'une lecture du disque qui échoue** (`claude/ata-failure-log`, M8, HAL et Io ;
   [`compat/m8-smp.md`](compat/m8-smp.md#une-lecture-du-disque-qui-échoue-sous-whpx-2026-12-22-ouvert)).
   - **Avant.** Une lecture du disque système a échoué une fois sous WHPX dans un run de Quake (« READ SECTORS …
