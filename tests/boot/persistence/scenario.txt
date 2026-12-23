@@ -15,6 +15,9 @@ timeout  = 180
 expect = [boot] Io: system disk \Device\HarddiskVolume1 (ATA, secondary master, FAT32
 # READ and WRITE MULTIPLE (hal::ata): QEMU's disk takes 16 sectors a block.
 expect = [boot] Io: ATA secondary master: blocks of 16 sectors
+# READ and WRITE DMA through the bus master of the PIIX3 (hal::ata): the
+# mode once C: is mounted.
+expect = [boot] Io: ATA secondary master: DMA
 expect = [boot] Io: \GLOBAL??\C: -> \Device\HarddiskVolume1
 expect = [m4] install: prepare refused the protected disk 2
 expect = [m4] persistence: first boot: C:\PERSIST\DATA.TXT written
@@ -24,4 +27,6 @@ expect = kernel: phase 1 done
 # A fatal error ends the run at once.
 forbid = *** STOP:
 forbid = [m4] persistence: failed
+# A DMA transfer that fails goes on by PIO, and the test would pass.
+forbid = by PIO
 forbid = [boot] Io: the ATA system disk holds no
