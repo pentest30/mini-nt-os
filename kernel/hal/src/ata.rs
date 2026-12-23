@@ -42,9 +42,13 @@
 use core::fmt;
 use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
-use x86_64::instructions::port::Port;
-
 use crate::sync::KSpinLock;
+
+#[cfg(test)]
+mod channel_tests;
+#[cfg(test)]
+mod model;
+mod port;
 
 /// Un canal IDE : ses registres de commande, puis son registre de contrôle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -459,14 +463,14 @@ impl AtaDrive {
     fn outb(&self, offset: u16, value: u8) {
         // SAFETY: a register of this IDE channel, which only this driver
         // programs; every command entry point holds the shared channel lock.
-        unsafe { Port::<u8>::new(self.channel.base + offset).write(value) }
+        unsafe { port::outb(self.channel.base + offset, value) }
     }
 
     fn inb(&self, offset: u16) -> u8 {
         // SAFETY: as in `outb`; reading a register has no other effect than
         // the ones ATA gives it (the status read acknowledges an interrupt,
         // and interrupts are off).
-        unsafe { Port::<u8>::new(self.channel.base + offset).read() }
+        unsafe { port::inb(self.channel.base + offset) }
     }
 
     /// Lit un bloc (des secteurs entiers) du registre de données : tous ses
@@ -476,17 +480,8 @@ impl AtaDrive {
     fn read_data(&self, block: &mut [u8]) {
         debug_assert!(block.len().is_multiple_of(SECTOR));
         // SAFETY: the drive offers the block's words (DRQ, checked by the
-        // caller); `rep insw` stores `block.len() / 2` words at RDI, inside
-        // `block`, which is writable and that long. DF is clear (the ABI).
-        unsafe {
-            core::arch::asm!(
-                "rep insw",
-                in("dx") self.channel.base,
-                inout("rdi") block.as_mut_ptr() => _,
-                inout("rcx") block.len() / 2 => _,
-                options(nostack, preserves_flags),
-            );
-        }
+        // caller), under the channel's lock.
+        unsafe { port::insw(self.channel.base, block) }
     }
 
     /// Écrit un bloc (des secteurs entiers) dans le registre de données : tous
@@ -494,23 +489,20 @@ impl AtaDrive {
     fn write_data(&self, block: &[u8]) {
         debug_assert!(block.len().is_multiple_of(SECTOR));
         // SAFETY: the drive takes the block's words (DRQ, checked by the
-        // caller); `rep outsw` loads `block.len() / 2` words from RSI, inside
-        // `block`, which is readable and that long. DF is clear (the ABI).
-        unsafe {
-            core::arch::asm!(
-                "rep outsw",
-                in("dx") self.channel.base,
-                inout("rsi") block.as_ptr() => _,
-                inout("rcx") block.len() / 2 => _,
-                options(nostack, preserves_flags, readonly),
-            );
-        }
+        // caller), under the channel's lock.
+        unsafe { port::outsw(self.channel.base, block) }
     }
 
     /// L'état, sans effet de bord (registre d'état alternatif).
     fn alternate_status(&self) -> u8 {
-        // SAFETY: as in `outb`.
-        unsafe { Port::<u8>::new(self.channel.control).read() }
+        // SAFETY: as in `inb`.
+        unsafe { port::inb(self.channel.control) }
+    }
+
+    /// The control register: no interrupt from the drives (nIEN), and `more`.
+    fn control(&self, more: u8) {
+        // SAFETY: as in `outb`: the control register of this channel.
+        unsafe { port::outb(self.channel.control, CONTROL_NIEN | more) }
     }
 
     /// Choisit ce disque, avec les bits 24 à 27 du LBA, et attend 400 ns.
@@ -528,16 +520,22 @@ impl AtaDrive {
     }
 
     /// Attend que le disque ne soit plus occupé, `timeout_ms` au plus ; rend
-    /// son état.
+    /// son état, une erreur s'il dit que sa commande a échoué.
     fn wait_ready_within(&self, timeout_ms: u64) -> Result<u8, AtaError> {
-        let (_, frequency) = crate::timer::performance_counter();
-        let limit = frequency.saturating_mul(timeout_ms) / 1000;
-        let clock = || crate::timer::performance_counter().0;
-        match poll_not_busy(|| self.alternate_status(), clock, limit) {
-            Ok(status) if status & (STATUS_ERR | STATUS_DF) != 0 => Err(AtaError::Device(status, self.inb(1))),
-            Ok(status) => Ok(status),
-            Err(status) => Err(AtaError::Timeout(status)),
+        match self.wait_not_busy(timeout_ms)? {
+            status if status & (STATUS_ERR | STATUS_DF) != 0 => Err(AtaError::Device(status, self.inb(1))),
+            status => Ok(status),
         }
+    }
+
+    /// Attend que le disque ne soit plus occupé, `timeout_ms` au plus ; rend
+    /// son état, quel qu'il soit. C'est l'attente d'avant une commande : ERR et
+    /// DF disent alors comment la précédente a fini (le disque les garde
+    /// jusqu'à la suivante), pas qu'il refuse celle-ci.
+    fn wait_not_busy(&self, timeout_ms: u64) -> Result<u8, AtaError> {
+        let (_, frequency) = port::clock();
+        let limit = frequency.saturating_mul(timeout_ms) / 1000;
+        poll_not_busy(|| self.alternate_status(), || port::clock().0, limit).map_err(AtaError::Timeout)
     }
 
     /// Attend que le disque demande des données (DRQ).
@@ -557,10 +555,9 @@ impl AtaDrive {
             return Err(AtaError::OutOfRange);
         }
         let issued = Issued { command, lba: lba as u32, sectors: count as u16 };
-        // SAFETY: as in `outb`: the control register of this channel.
-        unsafe { Port::<u8>::new(self.channel.control).write(CONTROL_NIEN) };
+        self.control(0);
         self.select((lba >> 24) as u8);
-        self.wait_ready()?;
+        self.wait_not_busy(READY_TIMEOUT_MS)?;
         self.outb(2, count as u8); // 256 is written as 0
         self.outb(3, lba as u8);
         self.outb(4, (lba >> 8) as u8);
@@ -586,13 +583,13 @@ impl AtaDrive {
             | u32::from(self.inb(4)) << 8
             | u32::from(self.inb(5)) << 16
             | (u32::from(self.inb(6)) & 0x0F) << 24;
-        let (_, frequency) = crate::timer::performance_counter();
+        let (_, frequency) = port::clock();
         let step = (frequency / 8000).max(1);
         let mut later = [0u8; 8];
         for state in &mut later {
-            let start = crate::timer::performance_counter().0;
+            let start = port::clock().0;
             for _ in 0..PAUSE_READS {
-                if crate::timer::performance_counter().0.wrapping_sub(start) >= step {
+                if port::clock().0.wrapping_sub(start) >= step {
                     break;
                 }
                 core::hint::spin_loop();
@@ -639,8 +636,7 @@ impl AtaDrive {
     /// <= DISPATCH_LEVEL (attente active).
     pub fn identify(&self) -> Result<u64, AtaError> {
         let _command = self.channel.command_lock().lock();
-        // SAFETY: as in `outb`: the control register of this channel.
-        unsafe { Port::<u8>::new(self.channel.control).write(CONTROL_NIEN) };
+        self.control(0);
         self.select(0);
         if self.alternate_status() == 0xFF {
             return Err(AtaError::NoDevice); // floating bus
@@ -661,13 +657,9 @@ impl AtaDrive {
         if self.inb(4) != 0 || self.inb(5) != 0 || status & STATUS_DRQ == 0 {
             return Err(AtaError::NoDevice);
         }
-        let mut words = [0u16; 256];
-        // The data register of this channel.
-        let mut data = Port::<u16>::new(self.channel.base);
-        for word in &mut words {
-            // SAFETY: the drive offers the 256 words of its identity (DRQ).
-            *word = unsafe { data.read() };
-        }
+        let mut identity = [0u8; SECTOR];
+        self.read_data(&mut identity);
+        let words: [u16; 256] = core::array::from_fn(|i| u16::from_le_bytes([identity[2 * i], identity[2 * i + 1]]));
         self.wait_ready()?;
         self.set_block(block_for(words[47] as u8));
         Ok(identified_sectors(&words))
@@ -728,10 +720,9 @@ impl AtaDrive {
     /// 30 s si le disque tarde).
     pub fn flush(&self) -> Result<(), AtaError> {
         let _command = self.channel.command_lock().lock();
-        // SAFETY: as in `outb`: the control register of this channel.
-        unsafe { Port::<u8>::new(self.channel.control).write(CONTROL_NIEN) };
+        self.control(0);
         self.select(0);
-        self.wait_ready()?;
+        self.wait_not_busy(READY_TIMEOUT_MS)?;
         self.outb(7, COMMAND_FLUSH_CACHE);
         self.wait_ready_within(FLUSH_TIMEOUT_MS).map(drop)
     }
@@ -781,6 +772,7 @@ mod tests {
 
     #[test]
     fn copied_drives_and_both_devices_share_one_channel_transaction() {
+        let _turn = model::turn();
         let master = AtaDrive::new(SECONDARY, false);
         let copy = master;
         let slave = AtaDrive::new(SECONDARY, true);
