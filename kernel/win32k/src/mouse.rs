@@ -137,6 +137,36 @@ pub fn absolute_position(x: i32, y: i32, width: u32, height: u32) -> (i32, i32) 
     (scale(x, width), scale(y, height))
 }
 
+/// Ce que fait un mouvement de la souris parti du curseur.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Motion {
+    /// Le point que voient les crochets WH_MOUSE_LL : au-delà du bord de
+    /// l'écran si le mouvement y mène.
+    pub seen: (i32, i32),
+    /// La place du curseur après le mouvement, bornée à l'écran.
+    pub cursor: (i32, i32),
+}
+
+impl Motion {
+    /// Le mouvement `data` du pilote, le curseur en `from`, sur un écran de
+    /// `width` × `height`.
+    ///
+    /// Le `dinput` de Wine tire l'écart d'un mouvement du point du crochet
+    /// et de GetCursorPos : borné comme le curseur, ce point ne dirait plus
+    /// rien d'une souris qui avance encore, le curseur au bord. Un jeu dont
+    /// la souris n'est pas exclusive (*Ghost Recon*) cessait d'y tourner.
+    pub fn new(from: (i32, i32), data: &MouseInputData, width: u32, height: u32) -> Self {
+        if data.flags & MOUSE_MOVE_ABSOLUTE != 0 {
+            let point = absolute_position(data.last_x, data.last_y, width, height);
+            return Self { seen: point, cursor: point };
+        }
+        Self {
+            seen: (from.0.saturating_add(data.last_x), from.1.saturating_add(data.last_y)),
+            cursor: moved(from, data.last_x, data.last_y, width, height),
+        }
+    }
+}
+
 fn contains(rect: &Rect, x: i32, y: i32) -> bool {
     x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
 }
@@ -332,7 +362,9 @@ fn state_of(state: &mut Option<MouseState>, centre: (i32, i32)) -> &mut MouseSta
 /// molette, à celle qui a le clavier). Les crochets voient le mouvement
 /// avant que le curseur bouge (GetCursorPos rend encore l'ancien point : le
 /// `dinput` de Wine tire l'écart des deux), chaque bouton une fois son état
-/// changé (GetAsyncKeyState), la molette ; ce qu'ils avalent ne va à aucune
+/// changé (GetAsyncKeyState), la molette. Ils voient aussi un mouvement qui
+/// mène au-delà du bord, que le curseur ne suit pas (`Motion`) ; ReactOS
+/// borne le point avant eux. Ce qu'ils avalent ne va à aucune
 /// fenêtre, et un mouvement avalé ne déplace pas le curseur (ReactOS range
 /// quand même le point, sans redessiner le pointeur). Rien avant que win32k
 /// ait l'écran.
@@ -350,18 +382,16 @@ pub fn process_mouse_input(data: &MouseInputData) {
     // l'entrée, comme dans ReactOS (UserSetCursorPos range `gpsi->ptCursor`
     // après co_MsqInsertMouseMessage, dont l'attente des crochets lâche le
     // verrou de USER). Un mouvement avalé laisse le curseur où il est.
-    let (x, y, moved_now, first) = {
+    let (from, first) = {
         let mut guard = STATE.lock();
         let first = guard.is_none();
         let state = state_of(&mut guard, centre);
-        let (x, y) = if data.flags & MOUSE_MOVE_ABSOLUTE != 0 {
-            absolute_position(data.last_x, data.last_y, mode.width, mode.height)
-        } else {
-            moved((state.x, state.y), data.last_x, data.last_y, mode.width, mode.height)
-        };
-        (x, y, (x, y) != (state.x, state.y), first)
+        ((state.x, state.y), first)
     };
-    let moved_now = moved_now && !swallowed(WM_MOUSEMOVE, x, y, 0, time);
+    let motion = Motion::new(from, data, mode.width, mode.height);
+    let kept = motion.seen != from && !swallowed(WM_MOUSEMOVE, motion.seen.0, motion.seen.1, 0, time);
+    let (x, y) = motion.cursor;
+    let moved_now = kept && (x, y) != from;
     let (x, y, buttons, transitions) = {
         let mut guard = STATE.lock();
         let state = state_of(&mut guard, centre);
@@ -726,6 +756,29 @@ mod tests {
         assert_eq!(moved((640, 400), 12, -7, 1280, 800), (652, 393));
         assert_eq!(moved((5, 5), -20, -20, 1280, 800), (0, 0));
         assert_eq!(moved((1270, 790), 50, 50, 1280, 800), (1279, 799));
+    }
+
+    fn relative(dx: i32, dy: i32) -> MouseInputData {
+        MouseInputData { last_x: dx, last_y: dy, ..Default::default() }
+    }
+
+    #[test]
+    fn the_hooks_see_a_move_past_the_edge_that_the_cursor_does_not_follow() {
+        let motion = |from, data: &MouseInputData| Motion::new(from, data, 640, 480);
+        assert_eq!(motion((320, 240), &relative(12, -7)), Motion { seen: (332, 233), cursor: (332, 233) });
+        // At the right edge, then at the top left corner: the whole move is
+        // still seen, from the cursor's place (Wine's dinput subtracts it).
+        assert_eq!(motion((639, 240), &relative(50, 0)), Motion { seen: (689, 240), cursor: (639, 240) });
+        assert_eq!(motion((600, 240), &relative(50, 0)), Motion { seen: (650, 240), cursor: (639, 240) });
+        assert_eq!(motion((0, 0), &relative(-9, -4)), Motion { seen: (-9, -4), cursor: (0, 0) });
+        // No move: nothing for the hooks to see.
+        assert_eq!(motion((639, 240), &relative(0, 0)).seen, (639, 240));
+    }
+
+    #[test]
+    fn an_absolute_move_is_seen_where_the_cursor_goes() {
+        let data = MouseInputData { flags: MOUSE_MOVE_ABSOLUTE, last_x: 0xFFFF, last_y: 0x8000, ..Default::default() };
+        assert_eq!(Motion::new((5, 5), &data, 640, 480), Motion { seen: (639, 240), cursor: (639, 240) });
     }
 
     #[test]

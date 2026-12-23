@@ -700,6 +700,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`sent::send_hook`, attendu au plus 300 ms, puis retiré) : une touche après l'état du clavier et avant les
   raccourcis (`input::low_level_key`), un mouvement avant que le curseur bouge (Wine tire l'écart de GetCursorPos),
   un bouton, la molette (`mouse::low_level_mouse`) ; jusqu'au premier qui avale l'entrée ; CallNextHookEx y rend 0.
+  Un mouvement qui passe le bord de l'écran y garde son point hors de l'écran, que le curseur ne suit pas
+  (`mouse::Motion`, comme Wine) : la vue de *Ghost Recon*, dont la souris n'est pas exclusive, s'y arrêtait.
   Scénarios `ll-hooks` (`tests/native/llhook1.c`) et `dinput` (`tests/native/dinput1.c` : le clavier et la souris
   de `dinput8`, GetObjectInfo, GetDeviceState et GetDeviceData). Le clavier de `dinput8` nomme ses touches à sa
   création : NtUserGetKeyNameText (`kbdtables::Tables::key_name` : les listes `pKeyNames` et `pKeyNamesExt` de la

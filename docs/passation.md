@@ -41,6 +41,15 @@
     ([la partie](compat/ghost-recon.md#la-mission-rejouée-avec-lhorloge-à-la-demande-le-2026-12-23)).
   - **Ce qui reste.** Le second critère du M8 (Quake à 20 images par seconde). Le banc `grgog.c` : l'installation
     visible, le mode silencieux étant refusé par l'installeur.
+- **La souris de DirectInput au-delà du bord de l'écran** (`claude/win32k-mouse-past-edge`, M8, win32k).
+  - **Avant.** La vue de *Ghost Recon* cessait de tourner quand le curseur, que le jeu ne montre pas, arrivait au
+    bord : les crochets WH_MOUSE_LL recevaient un point borné à l'écran, dont `dinput` tire le mouvement.
+  - **Ce qui change.** Ils reçoivent le point d'avant la borne (`win32k::mouse::Motion` ;
+    [`compat/m8-directinput.md`](compat/m8-directinput.md#ce-que-fait-mino)).
+  - **Vérifié.** Les tests de `win32k`, en local ; le jeu, sur une copie de la VM VirtualBox : la souris poussée
+    24 fois de 60 pixels vers la droite, dans la même mission, tournait la vue 2 fois avant, 23 fois après. En CI :
+    `dinput` (1200 pixels au-delà du bord).
+  - **Ce qui reste.** ClipCursor, la souris exclusive.
 - **Le son dans tous les formats** (`claude/hda-sample-rates`, M8, pilote `hda`).
   - **Avant.** Le pin de rendu ne prenait que 44,1 et 48 kHz en 16 bits. *Ghost Recon* demande 22 050 Hz : le
     SetFormat de son tampon primaire échouait et le jeu restait muet.
