@@ -20,10 +20,13 @@
     - Les scénarios `power-cut` et `sequential-file` tournent en CI.
   - **Vérifié** : les tests hôte de `hal::ata` conduisent le pilote sur un canal IDE modélisé (`ata::model` : les
     règles où QEMU, VirtualBox et la fiche du PIIX4 diffèrent). VirtualBox arrête la machine si le sens du
-    contrôleur n'est pas celui de la commande, et QEMU l'ignore : seul un test hôte le voit.
-  - **Ce qui reste.** Le gain sous VirtualBox, à mesurer. Io écrit encore secteur par secteur
-    (`claude/io-write-runs`) : d'ici là, une écriture par DMA n'a qu'un secteur. Pas d'interruption : l'appelant
-    tient le verrou du canal à DISPATCH_LEVEL ; il faudrait des demandes en file.
+    contrôleur n'est pas celui de la commande, et QEMU l'ignore : seul un test hôte le voit. Quarante-quatre défauts
+    plantés dans le pilote en CI, tous trouvés. Dans QEMU, avec les écritures par suites de secteurs : les quatre
+    scénarios de persistance et `power-cut` passent en DMA ; un contrôleur qui ne démarre jamais son transfert donne
+    le retour au PIO et les mêmes fichiers au second démarrage ; `persistence` échoue si le disque n'est pas en DMA
+    ou s'il y renonce en route. `sequential-file` passe aussi, mais sur le disque RAM : il ne dit rien du DMA.
+  - **Ce qui reste.** Le DMA sous VirtualBox, à essayer, et son gain à mesurer. Pas d'interruption : l'appelant tient
+    le verrou du canal à DISPATCH_LEVEL ; il faudrait des demandes en file.
 - **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
   - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
     de plusieurs applications), et `gdiplus` ne créait aucune police. Vu juste avant l'arrêt de l'installeur GOG de
