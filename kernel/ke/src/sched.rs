@@ -93,7 +93,8 @@ pub const NORMAL_PRIORITY: u8 = 8;
 pub const LOW_REALTIME_PRIORITY: u8 = 16;
 
 /// Durée d'un quantum, en ticks de 10 ms (`hal::timer::TICK_INTERVAL_MS`), pas
-/// en interruptions d'horloge (une par milliseconde, ADR-028).
+/// en interruptions d'horloge (jusqu'à une par milliseconde quand des timers en
+/// demandent, ADR-028).
 const QUANTUM_TICKS: u32 = 2;
 
 /// Base de répertoire (CR3) de l'espace du système, celle du démarrage : celle
@@ -2833,13 +2834,13 @@ mod tests {
     fn a_starved_thread_is_raised_once_its_tick_boundaries_are_passed_not_after_four_seconds() {
         const MS: u64 = 10_000;
         const TICK: u64 = hal::timer::TICK_INTERVAL_MS * MS;
-        /// Clock interrupts, one per millisecond (ADR-028), until the
-        /// interrupt time `to`; the ticks they complete are charged as the
+        /// Clock interrupts, one per millisecond (the most that timers ask
+        /// for, ADR-028), until the interrupt time `to`; the ticks they complete are charged as the
         /// clock interrupt and the DISPATCH interrupt do (`ki_clock_interrupt`,
         /// `schedule`).
         fn run_to(s: &mut Scheduler, now: &mut u64, to: u64) {
             while *now < to {
-                let next = *now + hal::timer::CLOCK_INTERVAL_MS * MS;
+                let next = *now + hal::timer::CLOCK_RESOLUTION_MS * MS;
                 let ticks = hal::timer::ticks_completed(*now, next);
                 if ticks > 0 {
                     s.dispatch(0, ticks);

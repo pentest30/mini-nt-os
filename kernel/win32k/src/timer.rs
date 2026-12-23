@@ -348,8 +348,9 @@ pub fn set_wake(wake: fn()) {
     WAKE.store(wake as usize, Ordering::Release);
 }
 
-/// Réveille le thread des minuteries, s'il s'est inscrit.
-fn wake_expirer() {
+/// Réveille le thread des minuteries (le thread d'entrée brute), s'il s'est
+/// inscrit.
+pub(crate) fn wake_expirer() {
     let wake = WAKE.load(Ordering::Acquire);
     if wake != 0 {
         // SAFETY: only `set_wake` stores here, the address of a `fn()`.
@@ -358,9 +359,10 @@ fn wake_expirer() {
     }
 }
 
-/// Le temps d'interruption, horloge des minuteries.
+/// L'heure exacte, horloge des minuteries : le temps d'interruption, celui
+/// du dernier tick, a jusqu'à 10 ms de retard (ADR-028).
 fn now() -> u64 {
-    hal::timer::interrupt_time()
+    hal::timer::precise_time()
 }
 
 /// Les bits de réveil et de changement d'une file, à reporter dans le

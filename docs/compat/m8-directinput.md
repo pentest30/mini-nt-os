@@ -37,7 +37,7 @@ Le thread d'entrée brute (RIT, `ntoskrnl::input`) appelle les crochets de bas n
 | Entrée | Quand | Ce que reçoit le crochet |
 |---|---|---|
 | Une touche (`win32k::input::send_key`, ProcessKeyEvent) | une fois l'état du clavier changé (GetAsyncKeyState la voit), avant les raccourcis et le message | `wParam` : WM_KEYUP pour toute touche relâchée (ReactOS ne donne jamais WM_SYSKEYUP), WM_SYSKEYDOWN si Alt est enfoncée sans Ctrl, WM_KEYDOWN sinon ; KBDLLHOOKSTRUCT (`input::low_level_key`) : la touche virtuelle de la disposition (VK_LSHIFT, pas VK_SHIFT), le scan code, LLKHF_EXTENDED, LLKHF_ALTDOWN, LLKHF_UP, le temps du message |
-| Un mouvement (`win32k::mouse::process_mouse_input`, UserSetCursorPos) | avant que le curseur bouge : GetCursorPos rend encore l'ancien point | WM_MOUSEMOVE ; MSLLHOOKSTRUCT (`mouse::low_level_mouse`) : le nouveau point à l'écran |
+| Un mouvement (`win32k::mouse::process_mouse_input`, UserSetCursorPos) | avant que le curseur bouge : GetCursorPos rend encore l'ancien point | WM_MOUSEMOVE ; MSLLHOOKSTRUCT (`mouse::low_level_mouse`) : le nouveau point, au-delà du bord de l'écran si le mouvement y mène (`mouse::Motion`) |
 | Un bouton | une fois son état changé (GetAsyncKeyState) | WM_LBUTTONDOWN… ; le point du curseur |
 | La molette | après les boutons | WM_MOUSEWHEEL ; le pas dans le mot haut de `mouseData` |
 
@@ -45,6 +45,12 @@ Le `dinput` de Wine tire l'écart d'un mouvement du point du crochet et de GetCu
 GetCursorPos().x`) : le curseur ne doit bouger qu'après les crochets. Une touche avalée reste dans l'état du clavier
 et les raccourcis la voient encore, comme dans ProcessKeyEvent de ReactOS ; un mouvement, un bouton ou un pas de
 molette avalés ne vont à aucune fenêtre.
+
+Le curseur, lui, reste à l'écran. Quand la souris avance encore, le curseur au bord, les crochets reçoivent un point
+hors de l'écran, et `dinput` en tire le mouvement entier. *Ghost Recon* prend sa souris sans exclusivité
+(DISCL_NONEXCLUSIVE | DISCL_BACKGROUND) : `dinput` ne ramène alors jamais le curseur au centre, et un point borné
+comme le curseur arrêtait la vue du jeu au bord d'un écran qu'il ne montre pas. Wine calcule le même point
+(`queue_mouse_message` de son serveur : la place du curseur plus le déplacement, sans borne).
 
 Le point d'un mouvement est calculé avant les crochets et rangé après eux. Un SetCursorPos fait pendant qu'on les
 attend, par leur procédure ou par un autre thread, est donc recouvert par le point de l'entrée. C'est aussi le cas
@@ -69,6 +75,9 @@ pour un crochet de bas niveau courant.
   l'autre, du dernier posé au premier, jusqu'à ce que l'un rende une valeur non nulle (`hook::until_swallowed`) :
   chaque procédure est appelée une fois, comme sous Windows quand elle passe l'entrée au suivant, et une entrée
   avalée ne va pas plus loin.
+- **Le point d'un mouvement qui passe le bord.** UserSetCursorPos de ReactOS borne le point avant d'appeler les
+  crochets, et ne les appelle pas si le curseur est déjà au bord. Mino leur donne le point d'avant la borne, comme
+  Wine (voir plus haut).
 - **Un mouvement avalé ne déplace pas le curseur.** ReactOS range quand même le point (`gpsi->ptCursor`), sans
   redessiner le pointeur.
 
@@ -186,6 +195,8 @@ suivant de la chaîne (`hook::call_next_wnd_proc`) et met ce qu'il rend dans `Re
   - La souris : QEMU la bouge de (20, -10) et clique. GetDeviceData rend le mouvement sur X et Y (DIMOFS_X 20,
     DIMOFS_Y -10) et le bouton gauche enfoncé (0x80) puis relâché ; GetDeviceState donne `lX` 20 et `lY` -10 ; le
     curseur est passé de (640, 400) à (660, 390).
+  - Au-delà du bord : QEMU la pousse encore de 1200 vers la droite. Le curseur s'arrête en (1279, 390) ; `lX` donne
+    les 1200.
   - Le premier plan : une autre fenêtre du programme passe au premier plan. Les deux périphériques sont relâchés
     (GetDeviceState rend DIERR_NOTACQUIRED, 8007000C), et l'acquisition du clavier rend DIERR_OTHERAPPHASPRIO
     (80070005). Revenu au premier plan, il s'acquiert et se lit.
@@ -209,6 +220,7 @@ Tests hôte :
   `window::tests::a_packed_create_struct_unpacks_to_its_names` ;
 - les crochets : `input::tests::a_low_level_keyboard_hook_sees_the_layout_s_key_and_its_flags`,
   `mouse::tests::a_low_level_mouse_hook_gets_the_point_and_the_wheel_s_step`,
+  `mouse::tests::the_hooks_see_a_move_past_the_edge_that_the_cursor_does_not_follow`,
   `hook::tests::low_level_hooks_are_called_until_one_swallows_the_input`,
   `hook::tests::a_low_level_hook_gets_its_record_after_its_arguments`,
   `sent::tests::a_low_level_hook_call_is_a_sent_message_without_a_window` ;

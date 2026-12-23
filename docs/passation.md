@@ -1,5 +1,28 @@
 # Notes de passation
 
+- **L'horloge n'interrompt que quand il le faut** (`claude/clock-one-shot`, M8, HAL et Ke ; ADR-028, toujours
+  proposée ; [`compat/m8-timers.md`](compat/m8-timers.md#lhorloge-à-la-demande-2026-12-23)).
+  - **Avant.** 1 000 interruptions par seconde, même au repos. Pendant *Ghost Recon*, VirtualBox n'en livrait que 780 :
+    son horloge prenait 28 s de retard en 97 s, et le son jouait à 78 % de sa vitesse.
+  - **Ce qui change.**
+    - Le minuteur de l'APIC est armé pour une interruption à la fois : le prochain tick de 10 ms, ou avant le premier
+      timer de Ke (`hal::clock`, `ke::timer::TimerTable::next_due`), à une milliseconde au moins de la cible
+      précédente. Un timer inséré avant la cible le réarme, par une IPI depuis un autre processeur.
+    - Une échéance part de l'heure du TSC (`hal::timer::precise_time`). `interrupt_time`, GetTickCount et
+      `KUSER_SHARED_DATA` donnent l'heure de la dernière interruption, qui a jusqu'à 10 ms : **ne pas en tirer un
+      délai**.
+    - Les autres processeurs interrompent à chaque tick de 10 ms. `set_resolution` et `CLOCK_INTERVAL_MS` n'existent
+      plus.
+  - **Vérifié** : les tests hôte de `hal` et `ke`, dont une simulation de l'horloge sur la roue ; dix-huit
+    défauts plantés y sont tous trouvés, huit autres au démarrage. En CI, `smoke` et `smp-boot` comptent les
+    interruptions au repos (31 en 300 ms au lieu de 300) et mesurent des attentes d'une milliseconde.
+    `timer-resolution`, qui entre dans la matrice, voit Sleep(1) en 1,2 ms. `clock-rtc`, `smp-threads`, `wave-out` et
+    `dsound` passent.
+  - **Sous VirtualBox** (2026-12-23) : le mainteneur a joué une mission de *Ghost Recon*, le son est normal. La carte
+    est à 100 % de sa vitesse, l'horloge virtuelle sans retard, pour 542 à 668 interruptions par seconde. C'est une
+    seule mission, de cinq minutes environ.
+  - **Ce qui reste.** Mesurer avec WHPX. Un programme qui dort une milliseconde en boucle demande encore près de
+    1 000 interruptions par seconde.
 - **Un son sans trou** (`claude/hda-steady-stream`, M8, `hda`, Io, Ke, Ps).
   - **Avant.** Le son de *Ghost Recon* était haché sous VirtualBox : 107 silences en 19 s.
   - **Ce qui change.** Une voix continue tant qu'il reste 1 Kio devant la lecture ; 32 descripteurs de 4 Kio ; la
@@ -8,14 +31,23 @@
     [`compat/m8-son.md`](compat/m8-son.md#un-son-sans-trou).
   - **Vérifié.** Les tests de `hda`, `io-manager` et `ke`, en local ; le jeu sous VirtualBox. En CI : `sound-busy`.
   - **Ce qui reste.** Les autres pilotes ne donnent pas de supplément. L'horloge à 1 000 Hz ralentit VirtualBox quand
-    le jeu occupe le processeur : une PR à part.
+    le jeu occupe le processeur : c'est l'entrée au-dessus.
 - ***Ghost Recon* (GOG) au menu et en mission** (`claude/docs-ghost-recon-play`, M8 ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-jeu-gog-installé-au-menu-puis-en-mission-le-2026-12-23)).
   - **Fait.** Le 2026-12-23, sous VirtualBox : installé (1 772 s), menu principal, une mission jouée par le
     mainteneur, avec le son. SafeDisc n'intervient pas.
-  - **Ce qui reste avant de cocher le critère.** Ne plus demander 1 000 interruptions d'horloge par
-    seconde quand rien ne l'exige (ADR-028), puis rejouer avec le noyau de `main`.
+  - **Ce qui reste avant de cocher le critère.** Rejouer avec le noyau de `main`, une fois l'horloge à la demande
+    fusionnée (ADR-028, la première entrée).
   - **Ensuite.** Le banc `grgog.c` : l'installation visible, le mode silencieux étant refusé par l'installeur.
+- **La souris de DirectInput au-delà du bord de l'écran** (`claude/win32k-mouse-past-edge`, M8, win32k).
+  - **Avant.** La vue de *Ghost Recon* cessait de tourner quand le curseur, que le jeu ne montre pas, arrivait au
+    bord : les crochets WH_MOUSE_LL recevaient un point borné à l'écran, dont `dinput` tire le mouvement.
+  - **Ce qui change.** Ils reçoivent le point d'avant la borne (`win32k::mouse::Motion` ;
+    [`compat/m8-directinput.md`](compat/m8-directinput.md#ce-que-fait-mino)).
+  - **Vérifié.** Les tests de `win32k`, en local ; le jeu, sur une copie de la VM VirtualBox : la souris poussée
+    24 fois de 60 pixels vers la droite, dans la même mission, tournait la vue 2 fois avant, 23 fois après. En CI :
+    `dinput` (1200 pixels au-delà du bord).
+  - **Ce qui reste.** ClipCursor, la souris exclusive.
 - **Le son dans tous les formats** (`claude/hda-sample-rates`, M8, pilote `hda`).
   - **Avant.** Le pin de rendu ne prenait que 44,1 et 48 kHz en 16 bits. *Ghost Recon* demande 22 050 Hz : le
     SetFormat de son tampon primaire échouait et le jeu restait muet.
@@ -24,6 +56,16 @@
   - **Vérifié.** Les tests de `hda`, en local ; le jeu sous VirtualBox a du son. En CI : `wave-out` (22 050 Hz, et
     11 025 Hz en 8 bits mono, retrouvés dans `sound.wav`) et `dsound` (tampon primaire à 22 050 Hz).
   - **Ce qui reste.** Un filtre avant de baisser une fréquence ; le volume du mixer.
+- **Toute la souris pour un jeu en plein écran sous VirtualBox** (`claude/vbox-mouse-full-screen`, M8, `vboxmouse`,
+  win32k, le thread d'entrée brute).
+  - **Avant.** L'intégration de la souris donne la place du pointeur de l'hôte, qui s'arrête au bord de la fenêtre :
+    la vue de *Ghost Recon* aussi.
+  - **Ce qui change.** Mino ne lit plus de positions absolues tant qu'un programme tient l'écran en plein écran :
+    VirtualBox capture la souris au premier clic
+    ([`compat/vbox.md`](compat/vbox.md#résolu--le-curseur-qui-bute-avant-le-haut-de-lécran-la-souris-absolue)).
+  - **Vérifié.** Les tests hôte ; le jeu, sur une copie de la VM VirtualBox : `IMouse.AbsoluteSupported` passe à 0 avec
+    son mode de 640×480, et revient à 1 quand il se ferme. La capture au clic dans la fenêtre, pas encore. La CI n'a pas de VMMDev.
+  - **Ce qui reste.** Un programme en plein écran au mode du bureau n'est pas reconnu.
 - **Les défauts de ReactOS corrigés sur une copie, `user32` d'abord** (`claude/xtask-reactos-fixes`, M8, xtask ;
   ADR-032 acceptée ; [`compat/corrections-reactos.md`](compat/corrections-reactos.md)).
   - **Avant.** *Ghost Recon* (GOG), installé, mourait avant de créer son moteur 3D : EnumDisplayDevicesA de ReactOS ne lit
@@ -37,6 +79,14 @@
     aussi les PR 289, 290 et 292, pas fusionnées ce jour-là, et un relevé temporaire des exceptions.
   - **Ce qui reste.** La cause est à ajouter au ticket CORE-12989 de ReactOS : le mainteneur s'en charge, le texte est
     prêt. Une mission jouable, l'autre moitié du premier critère du M8.
+- **Les suites de pages d'une réservation cherchées, plus parcourues** (`claude/mm-vad-runs-lookup`, M8, `mm::vad`).
+  - **Avant.** Chaque faute de page, chaque commit et chaque décommit parcourait les suites de la réservation depuis
+    la première. En mission dans *Ghost Recon* (VirtualBox, 3 612 relevés en 195 s), ce parcours prenait environ
+    17 % du processeur, pour 7 à 19 images par seconde.
+  - **Ce qui change.** Les suites sont dans un `BTreeMap` clé sur leur début.
+  - **Vérifié.** Les 190 tests de `mm` ; à part, sur l'hôte, un décommit, un commit et une recherche parmi 4 000 suites
+    passent de 67 à 2,3 µs.
+  - **Ce qui reste.** Mesurer le gain dans le jeu et dans Quake.
 - **Le DMA des disques ATA** (`claude/hal-ata-dma`, M8, HAL).
   - **Avant.** Même par blocs de 16 secteurs, 128 Kio prenaient 45 accès aux ports, et chacun arrête un processeur
     virtuel (0,2 ms sous VirtualBox à travers Hyper-V) : il restait arrêté les deux tiers du temps pendant

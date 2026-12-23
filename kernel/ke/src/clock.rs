@@ -1,13 +1,13 @@
 //! Interruption d'horloge, côté Ke : ce que fait chaque tick une fois l'heure
 //! avancée par `hal::timer` (02 §Ke, « Horloges »).
 
-/// Crochet d'horloge (`hal::timer::set_clock_hook`), à chaque interruption
-/// (toutes les millisecondes, ADR-028) : DPC d'expiration si l'heure atteint un
-/// timer armé ; et, quand l'interruption finit `ticks` ticks de 10 ms
-/// (`hal::timer::TICK_INTERVAL_MS`), ces ticks imputés au quantum du thread
-/// courant. Comme NT, qui compte le quantum en périodes de KeMaximumIncrement
-/// quelle que soit la résolution, le quantum ne raccourcit pas avec
-/// l'intervalle de l'horloge.
+/// Crochet d'horloge (`hal::timer::set_clock_hook`), à chaque interruption (au
+/// prochain tick, ou avant pour un timer, ADR-028) : DPC d'expiration si
+/// l'heure atteint l'échéance d'un timer ; et, quand l'interruption finit
+/// `ticks` ticks de 10 ms (`hal::timer::TICK_INTERVAL_MS`), ces ticks imputés
+/// au quantum du thread courant. Comme NT, qui compte le quantum en périodes
+/// de KeMaximumIncrement quelle que soit la résolution, le quantum ne
+/// raccourcit pas quand des timers font interrompre l'horloge plus souvent.
 ///
 /// # IRQL
 /// Dans l'ISR d'horloge, interruptions masquées : ni attente, ni `KSpinLock`.

@@ -442,10 +442,10 @@ fn wait_reply(
     let done = sent.done.clone().expect("a waited message has its event");
     queue_to(target, sent.clone());
     let slice = u64::from(SLICE_MS) * MILLISECOND;
-    let deadline = timeout_ms.map(|ms| hal::timer::interrupt_time() + u64::from(ms) * MILLISECOND);
+    let deadline = timeout_ms.map(|ms| hal::timer::precise_time() + u64::from(ms) * MILLISECOND);
     // The recipient's liveness is looked at on this schedule, whatever wakes
     // the wait: messages to the sender can wake it more often than a slice.
-    let mut next_check = hal::timer::interrupt_time() + slice;
+    let mut next_check = hal::timer::precise_time() + slice;
     loop {
         if let Some(result) = sent.reply() {
             return Ok(result);
@@ -453,7 +453,7 @@ fn wait_reply(
         if sent.is_abandoned() {
             return Err(SendError::Gone);
         }
-        let now = hal::timer::interrupt_time();
+        let now = hal::timer::precise_time();
         if deadline.is_some_and(|deadline| now >= deadline) {
             withdraw(target, &sent);
             return Err(SendError::Timeout);

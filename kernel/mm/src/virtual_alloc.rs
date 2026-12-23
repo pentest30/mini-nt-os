@@ -814,12 +814,7 @@ mod tests {
     }
 
     fn runs(vad: &VadTree) -> Vec<(u64, PageState, PageProtect)> {
-        vad.find(BASE)
-            .unwrap()
-            .runs()
-            .iter()
-            .map(|&PageRun { pages, state, protect }| (pages, state, protect))
-            .collect()
+        vad.find(BASE).unwrap().runs().map(|PageRun { pages, state, protect }| (pages, state, protect)).collect()
     }
 
     const R: PageState = PageState::Reserved;

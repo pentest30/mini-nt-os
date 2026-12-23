@@ -17,6 +17,7 @@ timeout  = 180
 
 keys = [dinput] waiting for keys => a b
 keys = [dinput] waiting for the mouse => move:20,-10 press:1 release
+keys = [dinput] waiting for the mouse past the edge => move:300,0 move:300,0 move:300,0 move:300,0
 
 expect = [dinput] on WinSta0\Default
 expect = [dinput] DirectInput8Create: 00000000
@@ -39,6 +40,10 @@ expect = [dinput] mouse event: offset 12 data 128
 expect = [dinput] mouse event: offset 12 data 0
 # Non-exclusive: the cursor has moved too, from the centre (640, 400).
 expect = [dinput] mouse: lX 20 lY -10; cursor 660,390
+# The cursor stops at the right edge of the screen (1280 pixels wide); the
+# whole move still reaches DirectInput (win32k::mouse::Motion).
+expect = [dinput] waiting for the mouse past the edge
+expect = [dinput] past the edge: lX 1200 lY 0; cursor 1279,390
 # DIERR_NOTACQUIRED, then DIERR_OTHERAPPHASPRIO; back in the foreground,
 # the keyboard is acquired again.
 expect = [dinput] another window in the foreground: keyboard 8007000c, mouse 8007000c

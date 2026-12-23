@@ -1,8 +1,6 @@
 //! Les services du temps : le temps système et le compteur de performance
 //! (`hal::rtc`, `hal::timer`).
 
-use core::sync::atomic::Ordering;
-
 use abi::ntstatus::{NtStatus, STATUS_SUCCESS, STATUS_TIMER_RESOLUTION_NOT_SET};
 
 /// Écrit le LARGE_INTEGER `value` en `at`, sondé (aligné sur 4 octets).
@@ -47,16 +45,15 @@ fn give_ulongs(at: [u32; 3], values: [u32; 3]) -> Result<(), NtStatus> {
 /// valeur courante de la résolution du temporisateur, en 100 ns. La
 /// résolution « minimale » de NT est l'intervalle le plus long
 /// (KeMaximumIncrement, 15 ms), la « maximale » le plus court
-/// (KeMinimumIncrement, 1 ms) ; la courante est l'intervalle de l'horloge,
-/// 1 ms dès le démarrage (ADR-028).
+/// (KeMinimumIncrement, 1 ms) ; la courante est celle des timers, 1 ms dès le
+/// démarrage (ADR-028), même si l'horloge n'interrompt que quand il le faut.
 pub(super) fn nt_query_timer_resolution(arguments: &[u32]) -> NtStatus {
-    let current = hal::timer::CLOCK_INTERVAL_100NS.load(Ordering::Relaxed) as u32;
-    let values = [hal::timer::MAXIMUM_INCREMENT, hal::timer::MINIMUM_INCREMENT, current];
+    let values = [hal::timer::MAXIMUM_INCREMENT, hal::timer::MINIMUM_INCREMENT, hal::timer::CLOCK_RESOLUTION];
     give_ulongs([arguments[0], arguments[1], arguments[2]], values).map_or_else(|status| status, |()| STATUS_SUCCESS)
 }
 
 /// NtSetTimerResolution(RequestedResolution, Set, *ActualResolution) : la
-/// résolution demandée ne change rien — l'horloge de Mino est à la plus fine
+/// résolution demandée ne change rien — les timers de Mino ont la plus fine
 /// dès le démarrage (1 ms, ADR-028), ce que NT rendrait à un processus qui
 /// demande 1 ms ou plus (la résolution du système est la plus fine des
 /// demandes). `Set` pose la résolution du processus ; sans en avoir posé, la
@@ -65,9 +62,8 @@ pub(super) fn nt_query_timer_resolution(arguments: &[u32]) -> NtStatus {
 /// apitests vérifient).
 pub(super) fn nt_set_timer_resolution(arguments: &[u32]) -> NtStatus {
     let (set, actual) = (arguments[1] != 0, arguments[2]);
-    let interval = hal::timer::CLOCK_INTERVAL_100NS.load(Ordering::Relaxed) as u32;
     if actual != 0 {
-        if let Err(status) = give_ulongs([actual, 0, 0], [interval, 0, 0]) {
+        if let Err(status) = give_ulongs([actual, 0, 0], [hal::timer::CLOCK_RESOLUTION, 0, 0]) {
             return status;
         }
     }
