@@ -347,6 +347,23 @@ la pointe de la flèche en (100, 50) ; un clic absolu sur Next de l'assistant
 donne `[setup] click primary`. Sous QEMU, pas de VMMDev : la souris reste
 relative (scénarios `mouse`, `keyboard`).
 
+Un programme en plein écran a toute la souris. Avec l'intégration, le pointeur
+de l'hôte s'arrête au bord de la fenêtre de la VM, et la vue d'un jeu qui
+tourne avec la souris s'arrête avec lui (*Ghost Recon*, 2026-12-23). Tant qu'un
+programme tient l'écran par `CDS_FULLSCREEN` dans un autre mode que celui du
+bureau (`win32k::display_settings::full_screen`), le thread d'entrée brute dit
+à VMMDev que Mino ne lit plus de positions absolues (`SetMouseStatus` sans
+`GUEST_CAN_ABSOLUTE` : `vboxmouse::VBoxMouse::announce`). VirtualBox capture
+alors la souris au premier clic dans la fenêtre, comme pour un système sans
+additions invitées ; la touche hôte (Ctrl droit) la rend. Le retour au mode du
+bureau remet l'intégration. Le journal série le dit : `[input] VirtualBox
+mouse: relative, for a full-screen program`, puis `absolute again`. Vérifié sur
+une copie de la VM du jeu : `IMouse.AbsoluteSupported` passe à 0 avec le mode
+de 640×480 ; à la fermeture du jeu, le mode du bureau et l'intégration
+reviennent.
+Un programme en plein écran au mode du bureau n'est pas reconnu : couper
+l'intégration à la main (Ctrl droit + I).
+
 Pas encore : `SetPointerShape` (la forme du curseur chez l'hôte), le nouveau
 protocole (l'interruption de VMMDev au lieu du paquet PS/2 vide),
 `ReportGuestInfo2`.

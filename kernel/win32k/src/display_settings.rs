@@ -23,8 +23,8 @@
 //! (`ntoskrnl::sys::display`), qui a Cm.
 //!
 //! Pas encore : plusieurs écrans, d'autres profondeurs (le moteur DIB écrit
-//! l'écran en 32 bits), le panoramique (`dmPanningWidth`), `CDS_FULLSCREEN`
-//! et le retour au mode du registre à la fin du processus
+//! l'écran en 32 bits), le panoramique (`dmPanningWidth`), le retour au mode
+//! du registre à la fin du processus qui a pris l'écran par `CDS_FULLSCREEN`
 //! (UserDisplayNotifyShutdown), ClipCursor (rien à rendre).
 
 use alloc::sync::Arc;
@@ -34,6 +34,8 @@ use abi::display::{
     cds, disp_change, display_device, dm, set_text, DevModeW, DisplayDeviceW, DM_SPECVERSION, WM_DISPLAYCHANGE,
 };
 use abi::user::{RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE};
+
+use hal::sync::KSpinLock;
 
 use crate::display::Mode;
 use crate::gdi::dib::Rect;
@@ -176,6 +178,14 @@ pub fn switch(mode: Mode, flags: u32, registry_written: bool) -> i32 {
     let before = crate::display::mode();
     let switched = crate::display::change_mode(mode.width, mode.height);
     let after = crate::display::mode();
+    if switched {
+        let mut desktop = DESKTOP_MODE.lock();
+        *desktop = desktop_mode(*desktop, before, mode, flags);
+        drop(desktop);
+        // The raw input thread gives the whole mouse to a full-screen
+        // program, or takes it back.
+        crate::timer::wake_expirer();
+    }
     if let Some(after) = after.filter(|after| switched || before != Some(*after)) {
         apply(&after);
         broadcast(&after);
@@ -187,6 +197,32 @@ pub fn switch(mode: Mode, flags: u32, registry_written: bool) -> i32 {
     } else {
         disp_change::FAILED
     }
+}
+
+/// Le mode que le bureau a hors du plein écran d'un programme ; `None` tant
+/// qu'aucun mode n'a changé.
+static DESKTOP_MODE: KSpinLock<Option<Mode>> = KSpinLock::new(None);
+
+/// Le mode du bureau après un passage de `before` à `mode` : un programme en
+/// plein écran (`CDS_FULLSCREEN`) ne le change pas, tout autre passage si.
+fn desktop_mode(desktop: Option<Mode>, before: Option<Mode>, mode: Mode, flags: u32) -> Option<Mode> {
+    if flags & cds::FULLSCREEN != 0 {
+        desktop.or(before)
+    } else {
+        Some(mode)
+    }
+}
+
+/// Un programme tient-il l'écran en plein écran, dans un autre mode que
+/// celui du bureau ? `wined3d` revient au mode du bureau par
+/// `CDS_FULLSCREEN` aussi : c'est le mode qui le dit, pas le drapeau. Un
+/// programme en plein écran au mode du bureau n'est pas vu.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn full_screen() -> bool {
+    let desktop = *DESKTOP_MODE.lock();
+    desktop.is_some() && desktop != crate::display::mode()
 }
 
 /// Ce qui dépend du mode, passé à `mode` : les métriques du système, le
@@ -262,6 +298,20 @@ mod tests {
             display_frequency: hz,
             ..DevModeW::default()
         }
+    }
+
+    #[test]
+    fn a_full_screen_program_leaves_the_desktop_its_mode() {
+        let (desktop, game) = (mode(1024, 768), mode(640, 480));
+        // The game takes the screen, then gives it back as wined3d does.
+        let taken = desktop_mode(None, Some(desktop), game, cds::FULLSCREEN);
+        assert_eq!(taken, Some(desktop));
+        assert_eq!(desktop_mode(taken, Some(game), desktop, cds::FULLSCREEN), Some(desktop));
+        // From one mode to another, still full screen.
+        assert_eq!(desktop_mode(taken, Some(game), mode(800, 600), cds::FULLSCREEN), Some(desktop));
+        // The Display panel, or a program that changes the mode for good.
+        assert_eq!(desktop_mode(taken, Some(desktop), game, cds::UPDATEREGISTRY), Some(game));
+        assert_eq!(desktop_mode(None, Some(desktop), game, 0), Some(game));
     }
 
     #[test]

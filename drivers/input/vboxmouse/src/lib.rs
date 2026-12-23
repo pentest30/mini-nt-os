@@ -9,6 +9,12 @@
 //! L'hôte signale une nouvelle position par un paquet PS/2 vide ; les
 //! boutons et la molette restent ceux du paquet.
 //!
+//! Le pointeur de l'hôte s'arrête au bord de la fenêtre : un jeu qui tourne
+//! sa vue avec la souris y bute. Tant qu'un programme tient l'écran en plein
+//! écran, le pilote retire son annonce ([`VBoxMouse::announce`]) : VirtualBox
+//! capture alors la souris au premier clic dans la fenêtre (Ctrl droit la
+//! rend), et en donne tous les déplacements par la souris PS/2.
+//!
 //! Le pilote ne dessine pas le pointeur (pas de `SetPointerShape`) : c'est
 //! le curseur logiciel de win32k qui se voit, l'hôte cache le sien.
 //!
@@ -50,6 +56,8 @@ pub enum Unavailable {
 pub struct VBoxMouse {
     port: u16,
     page: RequestPage,
+    /// Ce que VMMDev sait : Mino lit-il des positions absolues ?
+    absolute: bool,
 }
 
 impl VBoxMouse {
@@ -70,12 +78,30 @@ impl VBoxMouse {
         if page.physical >= 1 << 32 {
             return Err(Unavailable::PageAbove4GiB);
         }
-        let mut mouse = Self { port, page };
+        let mut mouse = Self { port, page, absolute: false };
         let info = mouse.call(GuestInfo::new());
         check(info.header.request_type, info.header.rc)?;
-        let set = mouse.call(MouseStatus::new(REQUEST_SET_MOUSE_STATUS, MOUSE_GUEST_CAN_ABSOLUTE));
-        check(set.header.request_type, set.header.rc)?;
+        mouse.announce(true)?;
         Ok(mouse)
+    }
+
+    /// Dit à VMMDev si Mino lit des positions absolues (`absolute`), ou s'il
+    /// veut toute la souris, en déplacements. Rend vrai si cela change ; ne
+    /// demande rien à VMMDev sinon.
+    ///
+    /// # Errors
+    /// [`Unavailable::Refused`] : rien n'a changé.
+    ///
+    /// # IRQL
+    /// Tout niveau (une écriture de port).
+    pub fn announce(&mut self, absolute: bool) -> Result<bool, Unavailable> {
+        if self.absolute == absolute {
+            return Ok(false);
+        }
+        let set = self.call(announcement(absolute));
+        check(set.header.request_type, set.header.rc)?;
+        self.absolute = absolute;
+        Ok(true)
     }
 
     /// Remet `request` à VMMDev par la page de requêtes ; rend la requête
@@ -103,17 +129,26 @@ impl VBoxMouse {
     }
 
     /// Fait d'un paquet de la souris PS/2 un déplacement à la position du
-    /// pointeur de l'hôte, s'il en envoie une ; rend vrai alors.
+    /// pointeur de l'hôte, s'il en envoie une et que Mino en lit
+    /// ([`VBoxMouse::announce`]) ; rend vrai alors.
     ///
     /// # IRQL
     /// Tout niveau.
     pub fn apply(&mut self, data: &mut MouseInputData) -> bool {
+        if !self.absolute {
+            return false;
+        }
         let Some((x, y)) = self.position() else { return false };
         data.flags = MOUSE_MOVE_ABSOLUTE;
         data.last_x = x;
         data.last_y = y;
         true
     }
+}
+
+/// La requête qui dit à VMMDev si Mino lit des positions absolues.
+fn announcement(absolute: bool) -> MouseStatus {
+    MouseStatus::new(REQUEST_SET_MOUSE_STATUS, if absolute { MOUSE_GUEST_CAN_ABSOLUTE } else { 0 })
 }
 
 /// Le statut `rc` d'une requête de type `request_type` : une erreur s'il est
@@ -153,6 +188,13 @@ mod tests {
         // Requête refusée.
         assert_eq!(absolute(&status(-1, both, 0x8000, 0x4000)), None);
         assert_eq!(absolute(&status(0, both | MOUSE_GUEST_NEEDS_HOST_CURSOR, 0x1_0000, -3)), Some((0xFFFF, 0)));
+    }
+
+    #[test]
+    fn a_full_screen_program_gets_the_whole_mouse() {
+        assert_eq!(announcement(true).features, MOUSE_GUEST_CAN_ABSOLUTE);
+        assert_eq!(announcement(false).features, 0);
+        assert_eq!(announcement(false).header.request_type, REQUEST_SET_MOUSE_STATUS);
     }
 
     #[test]
