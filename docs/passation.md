@@ -17,9 +17,12 @@
     défauts plantés y sont tous trouvés, huit autres au démarrage. En CI, `smoke` et `smp-boot` comptent les
     interruptions au repos (31 en 300 ms au lieu de 300) et mesurent des attentes d'une milliseconde.
     `timer-resolution`, qui entre dans la matrice, voit Sleep(1) en 1,2 ms. `clock-rtc`, `smp-threads`, `wave-out` et
-    `dsound` passent. Rien n'a été mesuré sous VirtualBox ni avec WHPX.
-  - **Ce qui reste.** Rejouer *Ghost Recon* sous VirtualBox et relever la vitesse de la carte son. Un programme qui
-    dort une milliseconde en boucle demande encore près de 1 000 interruptions par seconde.
+    `dsound` passent.
+  - **Sous VirtualBox** (2026-12-23) : le mainteneur a joué une mission de *Ghost Recon*, le son est normal. La carte
+    est à 100 % de sa vitesse, l'horloge virtuelle sans retard, pour 542 à 668 interruptions par seconde. C'est une
+    seule mission, de cinq minutes environ.
+  - **Ce qui reste.** Mesurer avec WHPX. Un programme qui dort une milliseconde en boucle demande encore près de
+    1 000 interruptions par seconde.
 - **Un son sans trou** (`claude/hda-steady-stream`, M8, `hda`, Io, Ke, Ps).
   - **Avant.** Le son de *Ghost Recon* était haché sous VirtualBox : 107 silences en 19 s.
   - **Ce qui change.** Une voix continue tant qu'il reste 1 Kio devant la lecture ; 32 descripteurs de 4 Kio ; la

@@ -369,11 +369,9 @@ exécutable du jeu n'a été modifié.
 |---|---|---|
 | Rien | Le jeu demande un tampon primaire à 22 050 Hz, que le pilote refusait. | Le pilote convertit chaque voix (PR 300). |
 | Un son haché | Une file de 116 ms, vidée par les lectures de VirtualBox et par l'attente du thread du son. | Un anneau en blocs de 4 Kio, une marge plus courte, la position lue en mémoire, et un supplément de priorité au thread du son ([un son sans trou](m8-son.md)). |
-| Un son ralenti pendant la mission | L'horloge à 1 000 Hz : VirtualBox n'en livrait que 780 par seconde, et sa carte son jouait à 78 % de sa vitesse. | Avec un noyau à 100 Hz, la carte joue à 97 à 101 %, et le mainteneur est satisfait. L'horloge n'interrompt plus que quand il le faut (ADR-028, `claude/clock-one-shot`) : le jeu est à rejouer avec elle. |
+| Un son ralenti pendant la mission | L'horloge à 1 000 Hz : VirtualBox n'en livrait que 780 par seconde, et sa carte son jouait à 78 % de sa vitesse. | Avec un noyau à 100 Hz, la carte joue à 97 à 101 %, et le mainteneur est satisfait. L'horloge n'interrompt plus que quand il le faut (ADR-028, PR 305) : une mission rejouée avec elle a un son normal, la carte à 100 % ([les mesures](m8-timers.md#lhorloge-à-la-demande-2026-12-23)). |
 
 **Ce qui reste.**
-- Rejouer la mission avec l'horloge de l'ADR-028, qui n'interrompt que quand il le faut, et mesurer la vitesse de la
-  carte son.
 - Les vidéos ne se lisent pas : il manque une classe de DirectShow (`{E436EBB3-…}`).
 - Des services de win32k que le jeu appelle n'ont pas de handler : NtUserGetDoubleClickTime, NtUserUnregisterClass,
   NtUserFindWindowEx.

@@ -834,8 +834,8 @@ Il n'y a pas de repli, pour deux raisons :
 - compter les interruptions livrées contre celles demandées se tromperait sous TCG, où un hôte chargé les livre en
   retard ou fusionnées.
 
-Un tel programme peut encore ralentir l'horloge de VirtualBox. Ce qu'un jeu demande en jouant (ses attentes, le
-thread du son toutes les 5 ms) reste à mesurer.
+Un tel programme peut encore ralentir l'horloge de VirtualBox. *Ghost Recon*, lui, en demande moins : 231 à 668 par
+seconde en mission, le son compris (mesuré le 2026-12-23 sous VirtualBox).
 
 **Conséquences.**
 - ✅ Au repos, 100 interruptions par seconde au lieu de 1 000 : 31 en 300 ms dans `smoke`, 30 à 33 par processeur
@@ -844,6 +844,9 @@ thread du son toutes les 5 ms) reste à mesurer.
   suivante. En CI, sous TCG, Sleep(1) dure 1,16 à 1,17 ms en moyenne (1,8 ms avant, sur un autre hôte), jamais moins
   d'une milliseconde ; la minuterie d'une milliseconde rappelle 1 001 à 1 002 fois en une seconde, sans écart de plus
   de 5 ms.
+- ✅ VirtualBox suit : le 2026-12-23, le mainteneur a joué une mission de *Ghost Recon* avec un son normal, la carte à
+  100 % de sa vitesse et sans retard de l'horloge virtuelle (780 interruptions par seconde, 78 % et 0,2 s de retard
+  par seconde avant). C'est une seule mission, de cinq minutes environ.
 - ✅ Le binaire de Wine reste tel quel (ADR-002), et rien ne dépend de ce qu'un programme demande. Le quantum ne
   change pas : 20 ms.
 - ❌ Un timer inséré coûte parfois une écriture de plus à l'APIC, ou une IPI depuis un autre processeur (environ
@@ -880,7 +883,9 @@ thread du son toutes les 5 ms) reste à mesurer.
 - `timer-resolution` (AMD et Intel) : Sleep(1) et une attente d'une milliseconde de moins de 3 ms en moyenne ; une
   minuterie multimédia d'une milliseconde qui rappelle au moins 500 fois en une seconde, avec au plus 25 écarts de
   plus de 5 ms.
-- Reste à mesurer : *Ghost Recon* sous VirtualBox, la vitesse de la carte son et le retard de l'horloge virtuelle.
+- *Ghost Recon* sous VirtualBox : la carte son à sa vitesse et l'horloge virtuelle sans retard. Fait le 2026-12-23
+  sur une mission ([les mesures](compat/m8-timers.md#lhorloge-à-la-demande-2026-12-23)).
+- Reste à mesurer : WHPX.
 
 ---
 
