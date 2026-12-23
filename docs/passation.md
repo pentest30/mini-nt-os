@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **Le son dans tous les formats** (`claude/hda-sample-rates`, M8, pilote `hda`).
+  - **Avant.** Le pin de rendu ne prenait que 44,1 et 48 kHz en 16 bits. *Ghost Recon* demande 22 050 Hz : le
+    SetFormat de son tampon primaire échouait et le jeu restait muet.
+  - **Ce qui change.** Une voix prend 4 000 à 96 000 Hz, 8 ou 16 bits, mono ou stéréo, convertie au mélange par
+    interpolation linéaire (`hda::stream` ; [`compat/m8-son.md`](compat/m8-son.md#les-formats-dune-voix)).
+  - **Vérifié.** Les tests de `hda`, en local ; le jeu sous VirtualBox a du son. En CI : `wave-out` (22 050 Hz, et
+    11 025 Hz en 8 bits mono, retrouvés dans `sound.wav`) et `dsound` (tampon primaire à 22 050 Hz).
+  - **Ce qui reste.** Un filtre avant de baisser une fréquence ; le volume du mixer.
 - **Le DMA des disques ATA** (`claude/hal-ata-dma`, M8, HAL).
   - **Avant.** Même par blocs de 16 secteurs, 128 Kio prenaient 45 accès aux ports, et chacun arrête un processeur
     virtuel (0,2 ms sous VirtualBox à travers Hyper-V) : il restait arrêté les deux tiers du temps pendant
