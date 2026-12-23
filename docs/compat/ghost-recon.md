@@ -233,6 +233,22 @@ c0000006 font soupçonner le disque avant le jeu.
 `system32` du disque, les exporte toutes. Ses autres imports (`kernel32`, `user32`, `gdi32`, `winmm`, `advapi32`,
 `ole32`, `dinput8`, `d3d8`, et `dsound` et `wsock32` par ordinal) sont tous exportés par les DLL de ReactOS épinglé.
 
+### Le troisième blocage : GetRegionData, le 2026-12-23
+
+Vu sous VirtualBox, avec les corrections des deux premiers blocages. Le second étage de l'installeur démarre, déballe ses
+fichiers temporaires, puis s'arrête après 26 s, avec le code 1. Son journal donne « Access violation at address 79B31755
+in module 'GDIPlus.DLL'. Read of address 02C29000. » Rien n'est encore installé.
+
+Lu dans le code de `gdiplus` (Wine, celui de ReactOS épinglé) : pour dessiner un bitmap à travers une région de
+découpage, il demande la taille des données de la région, alloue ce bloc, demande les données et copie les pixels de
+chaque rectangle. NtGdiGetRegionData n'avait pas de handler et rendait 0. `gdiplus` lisait donc le nombre de rectangles
+au-delà d'un bloc vide, puis des pixels à des coordonnées quelconques. L'adresse de la faute est dans cette copie des
+pixels, et le premier appel à NtGdiGetRegionData du journal série la précède.
+
+win32k rend maintenant ces données (`rgnobj::data`) : l'en-tête, puis les rectangles en bandes, comme XP et ReactOS
+(`Region::bands`). Le scénario `region-data` vérifie la taille, l'ordre des rectangles et les erreurs, sans rien de
+l'installeur.
+
 ### Le banc et le scénario
 
 Le scénario `ghost-recon-gog` (`requires = userland, native, icd, ghost-recon-gog`), à part du plancher du CD, met

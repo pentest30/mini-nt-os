@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 137 | 296 |
-| win32k | 234 | 737 |
+| win32k | 235 | 737 |
 
 ## ntoskrnl
 
@@ -510,7 +510,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x10bf` | `NtGdiGetRandomRgn` | 3 | ✅ |
 | `0x10c0` | `NtGdiGetRasterizerCaps` | 2 |  |
 | `0x10c1` | `NtGdiGetRealizationInfo` | 3 |  |
-| `0x10c2` | `NtGdiGetRegionData` | 3 |  |
+| `0x10c2` | `NtGdiGetRegionData` | 3 | ✅ |
 | `0x10c3` | `NtGdiGetRgnBox` | 2 | ✅ |
 | `0x10c4` | `NtGdiGetServerMetaFileBits` | 7 |  |
 | `0x10c5` | `NtGdiGetSpoolMessage` | 4 |  |

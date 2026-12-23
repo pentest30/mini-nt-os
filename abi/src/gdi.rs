@@ -216,6 +216,25 @@ impl RgnAttr32 {
     }
 }
 
+/// RGNDATAHEADER: what GetRegionData puts before the rectangles of a region.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RgnDataHeader32 {
+    /// The size of this header.
+    pub size: u32,
+    /// [`RDH_RECTANGLES`].
+    pub kind: u32,
+    /// How many rectangles follow.
+    pub count: u32,
+    /// Their size in bytes.
+    pub region_size: u32,
+    /// The rectangle that holds the region.
+    pub bounds: Rect32,
+}
+
+/// The data of a region are rectangles.
+pub const RDH_RECTANGLES: u32 = 1;
+
 /// RGN_AND … RGN_COPY: how CombineRgn and ExtSelectClipRgn combine.
 pub mod rgn {
     pub const AND: i32 = 1;
@@ -750,6 +769,9 @@ const _: () = {
     assert!(size_of::<GdiBsObject32>() == 8);
     // gdi32!GetRgnBox: `mov eax, [attr + 4]`, the rectangle from 8.
     assert!(size_of::<RgnAttr32>() == 0x18);
+    assert!(size_of::<RgnDataHeader32>() == 0x20);
+    assert!(offset_of!(RgnDataHeader32, count) == 8);
+    assert!(offset_of!(RgnDataHeader32, bounds) == 0x10);
     assert!(size_of::<BitmapInfoHeader32>() == 40);
     assert!(offset_of!(BitmapInfoHeader32, bit_count) == 0xE);
     assert!(offset_of!(BitmapInfoHeader32, clr_important) == 0x24);
