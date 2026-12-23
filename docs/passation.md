@@ -33,9 +33,11 @@
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-jeu-gog-installé-au-menu-puis-en-mission-le-2026-12-23)).
   - **Fait.** Le 2026-12-23, sous VirtualBox : installé (1 772 s), menu principal, une mission jouée par le
     mainteneur, avec le son. SafeDisc n'intervient pas.
-  - **Ce qui reste avant de cocher le critère.** Rejouer avec le noyau de `main`, une fois l'horloge à la demande
-    fusionnée (ADR-028, la première entrée).
-  - **Ensuite.** Le banc `grgog.c` : l'installation visible, le mode silencieux étant refusé par l'installeur.
+  - **Le premier critère du M8 est coché.** Le même jour, le mainteneur a rejoué une mission avec l'horloge à la demande
+    (ADR-028) et la confirme jouable, au son normal : la carte son à 100 %, aucun retard de l'horloge
+    ([la partie](compat/ghost-recon.md#la-mission-rejouée-avec-lhorloge-à-la-demande-le-2026-12-23)).
+  - **Ce qui reste.** Le second critère du M8 (Quake à 20 images par seconde). Le banc `grgog.c` : l'installation
+    visible, le mode silencieux étant refusé par l'installeur.
 - **Le son dans tous les formats** (`claude/hda-sample-rates`, M8, pilote `hda`).
   - **Avant.** Le pin de rendu ne prenait que 44,1 et 48 kHz en 16 bits. *Ghost Recon* demande 22 050 Hz : le
     SetFormat de son tampon primaire échouait et le jeu restait muet.
@@ -82,7 +84,9 @@
     scénarios de persistance et `power-cut` passent en DMA ; un contrôleur qui ne démarre jamais son transfert donne
     le retour au PIO et les mêmes fichiers au second démarrage ; `persistence` échoue si le disque n'est pas en DMA
     ou s'il y renonce en route. `sequential-file` passe aussi, mais sur le disque RAM : il ne dit rien du DMA.
-  - **Ce qui reste.** Le DMA sous VirtualBox, à essayer, et son gain à mesurer. Pas d'interruption : l'appelant tient
+  - **Sous VirtualBox** (2026-12-23) : le DMA marche et lit environ deux fois plus vite, sur un seul essai de `main`
+    ([la mesure](compat/ghost-recon.md#la-mission-rejouée-avec-lhorloge-à-la-demande-le-2026-12-23)).
+  - **Ce qui reste.** Pas d'interruption : l'appelant tient
     le verrou du canal à DISPATCH_LEVEL ; il faudrait des demandes en file.
 - **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
   - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
@@ -133,7 +137,7 @@
     suivent. Les secteurs vont au disque dans le même ordre. Une suite qui échoue quitte toute la mémoire du cache.
   - **Vérifié** : tests hôte d'Io, dont un de `File` jusqu'au disque (64 Kio en une commande).
   - Avec les blocs de 16 secteurs de `hal::ata` (l'entrée suivante), c'est le premier des deux remèdes à la lenteur de
-    l'installation de *Ghost Recon* sous VirtualBox. Le gain n'y est pas encore mesuré.
+    l'installation de *Ghost Recon* sous VirtualBox. Avec les deux, 328 Mio copiés en 600 s au lieu de 3 048.
 - **Le disque lu et écrit par blocs de 16 secteurs** (`claude/hal-ata-multiple`, M8, HAL).
   - **Avant.** Le pilote attendait chaque secteur, puis en passait les mots : deux accès aux ports par 512 octets, et
     chacun arrête un processeur virtuel.

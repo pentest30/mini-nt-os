@@ -369,16 +369,45 @@ exécutable du jeu n'a été modifié.
 |---|---|---|
 | Rien | Le jeu demande un tampon primaire à 22 050 Hz, que le pilote refusait. | Le pilote convertit chaque voix (PR 300). |
 | Un son haché | Une file de 116 ms, vidée par les lectures de VirtualBox et par l'attente du thread du son. | Un anneau en blocs de 4 Kio, une marge plus courte, la position lue en mémoire, et un supplément de priorité au thread du son ([un son sans trou](m8-son.md)). |
-| Un son ralenti pendant la mission | L'horloge à 1 000 Hz : VirtualBox n'en livrait que 780 par seconde, et sa carte son jouait à 78 % de sa vitesse. | Avec un noyau à 100 Hz, la carte joue à 97 à 101 %, et le mainteneur est satisfait. L'horloge n'interrompt plus que quand il le faut (ADR-028, `claude/clock-one-shot`) : le jeu est à rejouer avec elle. |
+| Un son ralenti pendant la mission | L'horloge à 1 000 Hz : VirtualBox n'en livrait que 780 par seconde, et sa carte son jouait à 78 % de sa vitesse. | Avec un noyau à 100 Hz, la carte joue à 97 à 101 %, et le mainteneur est satisfait. L'horloge n'interrompt plus que quand il le faut (ADR-028, PR 305) : [la mission rejouée](#la-mission-rejouée-avec-lhorloge-à-la-demande-le-2026-12-23). |
 
 **Ce qui reste.**
-- Rejouer la mission avec l'horloge de l'ADR-028, qui n'interrompt que quand il le faut, et mesurer la vitesse de la
-  carte son.
 - Les vidéos ne se lisent pas : il manque une classe de DirectShow (`{E436EBB3-…}`).
 - Des services de win32k que le jeu appelle n'ont pas de handler : NtUserGetDoubleClickTime, NtUserUnregisterClass,
   NtUserFindWindowEx.
 - Le scénario `ghost-recon-gog` installe encore en mode silencieux : il s'arrête donc à la page d'accueil. Son banc
   doit conduire l'installation visible, et renommer `dbghelp.dll` avant tout départ du jeu.
+
+## La mission rejouée avec l'horloge à la demande, le 2026-12-23
+
+Le noyau est celui de la PR 305 (`0b806015`) : `main` (`c7949c21`) et l'horloge qui n'interrompt que quand il le faut.
+
+**La partie du mainteneur.** Dans sa machine virtuelle, avec sa fenêtre et le vrai son, il a joué la carte `m01_caves`
+pendant cinq minutes environ. Il dit le son normal et la mission jouable. C'est une seule partie. Pendant ce temps,
+onze relevés de 15 s :
+
+| Dans la même machine, en mission | À 1 000 Hz | Avec la PR 305 |
+|---|---|---|
+| Vitesse de la carte son | 78 % | 100 % |
+| Retard de l'horloge virtuelle (VirtualSync) | +0,2 s par seconde | 0,0 s |
+| Interruptions de l'horloge par seconde | 780 | 542 à 668 |
+
+**Des essais sans fenêtre**, sur une copie du disque, dans une mission rapide (MP06) : au repos, puis en bougeant, puis
+avec le PC chargé (8 de ses 12 processeurs). En quatre essais, l'horloge de la PR 305 n'a jamais pris de retard. Les
+noyaux à 1 000 Hz en avaient toujours, de 0,3 à 5,4 s. Le ralenti lui-même n'y est apparu qu'une fois à 1 000 Hz
+(77 %), et pas avec `main` sous la même charge : la preuve est la partie du mainteneur, pas ces essais.
+
+**Le disque par DMA** (PR 296) marche sous VirtualBox : « ATA primary master: DMA », sans retour au PIO. Le banc relit
+les fichiers du jeu et calcule leur MD5 avant de le lancer ; les temps, en ms :
+
+| Fichier | PIO, 1 000 Hz (4 essais) | DMA, 1 000 Hz (`main`, 1 essai) | DMA et PR 305 (4 essais) |
+|---|---|---|---|
+| `outro.avi` (78 Mio) | 6 563 à 7 587 | 3 767 | 1 870 à 2 070, et 4 472 une fois |
+| `intro.avi` (17 Mio) | 1 414 à 1 789 | 870 | 249 à 500 |
+| `kitmusic.wav` (16 Mio) | 956 à 1 544 | 729 | 418 à 460 |
+
+À horloge égale, le DMA lit donc environ deux fois plus vite. L'horloge semble en gagner encore, ce qu'un seul essai
+de `main` ne suffit pas à établir.
 
 ## Ce qu'a montré l'ancienne architecture
 
