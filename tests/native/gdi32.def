@@ -36,6 +36,10 @@ GetStockObject@4
 GetTextExtentExPointW@28
 GetTextExtentPoint32W@16
 GetTextMetricsW@8
+GetOutlineTextMetricsW@12
+GetTransform@12
+SetViewportOrgEx@16
+SetWindowOrgEx@16
 IntersectClipRect@20
 PatBlt@24
 SelectClipRgn@8

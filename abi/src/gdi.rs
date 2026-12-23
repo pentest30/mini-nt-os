@@ -568,6 +568,15 @@ pub mod object_type {
 pub const GDI_DP_TO_LP: u32 = 0;
 pub const GDI_LP_TO_DP: u32 = 1;
 
+/// The transforms that NtGdiGetTransform gives (`ntgdityp.h`): from the
+/// world's space, the page's or the device's to another.
+pub mod transform_space {
+    pub const WORLD_TO_PAGE: u32 = 0x203;
+    pub const WORLD_TO_DEVICE: u32 = 0x204;
+    pub const PAGE_TO_DEVICE: u32 = 0x304;
+    pub const DEVICE_TO_WORLD: u32 = 0x402;
+}
+
 /// POLYFUNCTYPE: what NtGdiPolyPolyDraw draws (`ntgdityp.h`).
 pub mod poly_func {
     /// Polygon, PolyPolygon: filled with the brush, outlined with the pen.

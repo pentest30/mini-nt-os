@@ -773,6 +773,24 @@ pub fn watch_clock_interrupt(periods: u32) -> ClockWatch {
     watch(periods, RAISE_LIMIT_PERIODS, period_ended, clock_interrupt_pending, || interrupt_time() != start)
 }
 
+/// Whether the processor takes the clock interrupt again once the IRQL that
+/// masked it has dropped: the interrupt time has moved past `masked_at`, read
+/// under the mask, or moves before the interrupt has stayed pending over
+/// `periods` ends of the timer's period.
+///
+/// A processor, or QEMU, takes the pending interrupt at the drop itself. A
+/// hypervisor can learn of the drop later: writing CR8 leaves no trace for
+/// VirtualBox on Hyper-V, which emulates the APIC itself and delivers the
+/// interrupt when the processor next comes back to it (1 to 14 ms later over
+/// 200 drops, docs/compat/vbox.md). Reading the APIC, as the watch does,
+/// brings it back.
+///
+/// # IRQL
+/// Below CLOCK_LEVEL, interrupts enabled, once the timer is running (`init`).
+pub fn clock_interrupt_unmasked(masked_at: u64, periods: u32) -> bool {
+    interrupt_time() > masked_at || watch_clock_interrupt(periods) == ClockWatch::Taken
+}
+
 /// [`watch_clock_interrupt`] on its clocks: `period_ended` says whether a
 /// period of the timer ended since its last call, `pending` whether the
 /// APIC holds the interrupt, `taken` whether the processor took it. Gives
@@ -803,29 +821,6 @@ fn watch(
                 }
             }
         }
-        core::hint::spin_loop();
-    }
-}
-
-/// Waits for `periods` periods of the APIC timer by watching its count reload,
-/// without its interrupt: `clock_self_test` masks the clock that long. Under
-/// emulation, the interrupt of a period seen to end may come later
-/// ([`watch_clock_interrupt`]).
-///
-/// # IRQL
-/// Any level, once the timer is running (`init`).
-pub fn spin_periods(periods: u32) {
-    // SAFETY: the APIC is mapped at apic_reg(0) once `init` has run; the
-    // current-count register is read-only.
-    let count = || unsafe { apic_read(APIC_TIMER_CURRENT) };
-    let mut last = count();
-    let mut seen = 0;
-    while seen < periods {
-        let now = count();
-        if now > last {
-            seen += 1; // counted down to 0, then reloaded
-        }
-        last = now;
         core::hint::spin_loop();
     }
 }
@@ -1244,6 +1239,25 @@ mod tests {
         assert_eq!(watched(30, 0, true), (ClockWatch::Masked, 30));
         assert_eq!(watched(30, 38, true), (ClockWatch::Masked, 68), "30 periods pending, after 38 without");
         assert_eq!(watched(30, 500, false), (ClockWatch::NotRaised, 100), "never raised");
+    }
+
+    /// A hypervisor that learns late that the IRQL dropped (VirtualBox on
+    /// Hyper-V: 1 to 14 ms): the pending interrupt taken after a few periods
+    /// was not masked; still pending after all of them, it is.
+    #[test]
+    fn a_pending_clock_interrupt_delivered_late_is_taken() {
+        use core::cell::Cell;
+        let delivered_after = |periods: u32| {
+            let elapsed = Cell::new(0);
+            let period_ended = || {
+                elapsed.set(elapsed.get() + 1);
+                true
+            };
+            watch(30, 100, period_ended, || true, || elapsed.get() >= periods)
+        };
+        assert_eq!(delivered_after(0), ClockWatch::Taken, "at the drop");
+        assert_eq!(delivered_after(14), ClockWatch::Taken, "14 periods after the drop");
+        assert_eq!(delivered_after(31), ClockWatch::Masked, "still masked");
     }
 
     /// Three clock interrupts lost (merged by the APIC while masked, or late

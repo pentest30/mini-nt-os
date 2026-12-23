@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
+  - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
+    de plusieurs applications), et `gdiplus` ne créait aucune police. Vu juste avant l'arrêt de l'installeur GOG de
+    *Ghost Recon* ; le lien entre les deux n'est pas établi.
+  - **Ce qui change.** Les quatre matrices d'un DC (`win32k::gdi::dc::transform`), d'après la translation de ses
+    origines, celle que suit le dessin.
+  - **Vérifié en CI** : un test hôte de `win32k` ; le scénario `text` (GetTransform, GetOutlineTextMetricsW).
+  - **Ce qui reste.** Les transformations du monde (NtGdiModifyWorldTransform) et les étendues d'un mode d'échelle.
 - **`MEM_TOP_DOWN`, le premier blocage de *Ghost Recon* de GOG** (`claude/mm-mem-top-down`, M8, Mm et Ps ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-premier-blocage--mem_top_down-le-2026-12-23)).
   - **Avant.** Le premier run (WHPX) a montré l'installeur arrêté en 4 s sur « Out of memory. ». Le gestionnaire de
@@ -18,6 +26,16 @@
   - **Ce qui reste.** Le banc `grgog.c` attend des heures devant la boîte d'erreur d'un installeur : il doit
     s'arrêter aussitôt (la PR suivante). Puis un nouveau run, l'hôte sur secteur et libre : la cause est lue dans le
     code de l'installeur, pas encore confirmée par une installation qui passe ce point.
+- **Le disque lu et écrit par blocs de 16 secteurs** (`claude/hal-ata-multiple`, M8, HAL).
+  - **Avant.** Le pilote attendait chaque secteur, puis en passait les mots : deux accès aux ports par 512 octets, et
+    chacun arrête un processeur virtuel.
+  - **Ce qui change.** `hal::ata` passe par READ MULTIPLE et WRITE MULTIPLE : une attente et une chaîne de mots par
+    bloc (`MAX_BLOCK_SECTORS`, 8 Kio). `identify` règle les blocs par SET MULTIPLE MODE, d'après ce que le disque
+    annonce (le mot 47) ; un disque qui ne sait pas le faire, ou le refuse, garde les commandes d'un secteur à la fois.
+  - **Vérifié** : tests hôte de `hal::ata` ; `persistence` demande des blocs de 16 secteurs, relit ses fichiers au
+    second démarrage, puis `fsck.vfat`.
+  - Avec les écritures par suites de secteurs (`claude/io-write-runs`), c'est le second des deux remèdes à la lenteur
+    de l'installation de *Ghost Recon* sous VirtualBox.
 - **Sleep(0) coûte le relèvement** (`claude/ke-yield-boost`, M8, Ke ;
   [`compat/m8-smp.md`](compat/m8-smp.md#un-thread-qui-cède-le-processeur-gardait-son-relèvement-2026-12-22-corrigé)).
   - **Le défaut.** `smp-count` expirait de temps en temps, avant la PR 273 comme après. Un thread relevé qui cédait
@@ -29,14 +47,21 @@
   - **Vérifié** : trois tests hôte de `ke::sched` échouent sans la correction et passent avec. Les tests de `ke`
     passent, clippy et le noyau sans warning. En CI, `smp-count` passe dans 24 runs sur 24, le tour le plus long en
     3 ms ; sans la correction, 7 runs sur 24 avaient un tour de 4,3 à 5,0 s.
+- **Un nom d'objet vide est l'absence de nom** (`claude/ob-empty-name`, M8, Ob ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-deuxième-blocage--un-nom-dobjet-vide-le-2026-12-23)).
+  - **Le défaut.** `CreateEventW(L"")` échouait avec ERROR_INVALID_HANDLE : le nom vide désignait `\BaseNamedObjects`
+    lui-même. Le second étage de l'installeur de *Ghost Recon* (GOG) en mourait à son démarrage.
+  - **Ce qui change.** `ob::insert_object` crée l'objet sans nom, comme ReactOS, pour tous les types d'objets.
+  - **Vérifié** : un test hôte d'Ob, qui échoue sans la correction ; le scénario `empty-object-name`
+    (`tests/native/noname1.c`) attend la CI.
 - **GetRegionData** (`claude/gdi-region-data`, M8, win32k ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-troisième-blocage--getregiondata-le-2026-12-23)).
   - **Le défaut.** NtGdiGetRegionData n'avait pas de handler et rendait 0. `gdiplus`, qui dessine un bitmap à travers
     une région de découpage, lisait au-delà d'un bloc vide ; l'installeur de *Ghost Recon* (GOG) en mourait.
   - **Ce qui change.** `rgnobj::data` rend l'en-tête et les rectangles de la région, rangés en bandes par
     `Region::bands` : une région garde ses rectangles dans un ordre quelconque, les programmes attendent des bandes.
-  - **Vérifié** : les tests hôte des bandes ; quatre mutations les font échouer. Le scénario `region-data`
-    (`tests/native/rgndata1.c`) attend la CI.
+  - **Vérifié** : les tests hôte des bandes ; quatre mutations les font échouer. En CI, le scénario `region-data`
+    (`tests/native/rgndata1.c`).
 - **Le journal d'une lecture du disque qui échoue** (`claude/ata-failure-log`, M8, HAL et Io ;
   [`compat/m8-smp.md`](compat/m8-smp.md#une-lecture-du-disque-qui-échoue-sous-whpx-2026-12-22-ouvert)).
   - **Avant.** Une lecture du disque système a échoué une fois sous WHPX dans un run de Quake (« READ SECTORS …
@@ -176,6 +201,9 @@
       interdit ces lignes (le run se refait, et la session du multiprocesseur en est avertie), et le banc compare
       aussi aux hachages de l'installeur ses quatre plus gros fichiers et une carte.
     - Le premier run (WHPX), quand l'hôte est libre ; puis les blocages un à un, chacun dans sa PR avec son test.
+    - Fait le 2026-12-23 (`claude/bench-stuck-dialog`) : le banc arrête l'installeur, et fait échouer le run, devant
+      un dialogue resté 30 s, ou si rien n'est installé (`tests/native/dialog_watch.h`, scénario `stuck-dialog` dans
+      la CI) ; il attendait la fin du délai, 4 heures.
   - **Vérifié.** Les tests de `xtask` (116) et son clippy ; trois mutations (la taille du fichier copié, `icd`
     exigé, un seul jeu sur le disque de l'ICD) font échouer les tests ; `grgog.c` compile sous `-Werror` (GCC 16 de
     MSYS2). Sur l'hôte, un harnais hors du dépôt a passé au MD5 du banc les vecteurs de la RFC 1321, un fichier de
@@ -553,6 +581,10 @@
     `tpr_self_test` sur `main`, `quantum_self_test` (« 2 switches in 200 ms ») ici, et un run au-delà des 120 s.
     Les deux auto-tests sont corrigés par `claude/smoke-host-stop` (l'entrée au-dessus).
   - **Pas encore** : VirtualBox (de 0,4 à 3,3 % d'erreur sur l'ancienne fenêtre) n'a pas été remesuré.
+  - **VirtualBox redémarre** (`claude/hal-late-clock-interrupt`, 2026-12-23) : sur un hôte où Hyper-V garde VT-x,
+    l'interruption d'horloge arrive de 1 à 14 ms après la baisse de l'IRQL, et deux auto-tests qui l'attendaient
+    aussitôt arrêtaient le démarrage. Ils attendent maintenant sa livraison (`clock_interrupt_unmasked`,
+    [`compat/vbox.md`](compat/vbox.md)). L'erreur d'étalonnage n'y est toujours pas remesurée.
 - **Le son, troisième pas : le pilote HD Audio et la lecture** (`claude/hda-playback`, M8, ADR-030, au-dessus de la
   PR 252 ; [`compat/m8-son.md`](compat/m8-son.md#le-pilote-hd-audio-et-la-lecture-le-troisième-pas)).
   - **Avant.** `winmm` voyait une sortie et un mixer, mais waveOutOpen échouait : un nom relatif au handle du filtre

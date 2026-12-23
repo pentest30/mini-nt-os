@@ -142,12 +142,20 @@ jobs:
             args: --scenario pipes
             userland: true
             native: true
+          - name: a dialog nobody answers, reported by the benches' watch (M8, AMD + Intel)
+            args: --scenario stuck-dialog
+            userland: true
+            native: true
           - name: file rename, MoveFileEx and FileRenameInformation (M8, AMD + Intel)
             args: --scenario file-rename
             userland: true
             native: true
           - name: GetRegionData, a region in bands as gdiplus reads it (M8, AMD + Intel)
             args: --scenario region-data
+            userland: true
+            native: true
+          - name: objects created with an empty name, without a name (M8, AMD + Intel)
+            args: --scenario empty-object-name
             userland: true
             native: true
           - name: memory at the top of the address space, MEM_TOP_DOWN, and the TEBs below it (M8, AMD + Intel)
