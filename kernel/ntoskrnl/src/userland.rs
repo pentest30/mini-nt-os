@@ -235,6 +235,7 @@ pub fn run_native_probe() {
 const BOOT_PROGRAMS: &[(&str, &str, u32)] = &[
     ("\\??\\C:\\S1HELLO.EXE", "C:\\WINDOWS\\system32\\s1hello.exe", 0x5152),
     ("\\??\\C:\\S1SEH.EXE", "C:\\WINDOWS\\system32\\s1seh.exe", 0x5153),
+    ("\\??\\C:\\S1FLT.EXE", "C:\\WINDOWS\\system32\\s1flt.exe", 0x5154),
 ];
 
 /// Lance sous la DLL système les programmes natifs de test que tient le

@@ -42,12 +42,26 @@
     le verrou du canal à DISPATCH_LEVEL ; il faudrait des demandes en file.
 - **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
   - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
-    de plusieurs applications), et `gdiplus` ne créait aucune police. Vu juste avant l'arrêt de l'installeur GOG de
-    *Ghost Recon* ; le lien entre les deux n'est pas établi.
+    de plusieurs applications), et `gdiplus` ne créait aucune police. C'était aussi la cause du quatrième blocage de
+    l'installeur GOG de *Ghost Recon*, l'exception flottante de l'entrée suivante.
   - **Ce qui change.** Les quatre matrices d'un DC (`win32k::gdi::dc::transform`), d'après la translation de ses
     origines, celle que suit le dessin.
   - **Vérifié en CI** : un test hôte de `win32k` ; le scénario `text` (GetTransform, GetOutlineTextMetricsW).
   - **Ce qui reste.** Les transformations du monde (NtGdiModifyWorldTransform) et les étendues d'un mode d'échelle.
+- **Les exceptions flottantes du mode utilisateur** (`claude/ke-float-exceptions`, M8, HAL, Ke et `sys` ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-quatrième-blocage--une-exception-flottante-le-2026-12-23)).
+  - **Avant.** Un programme qui démasque les exceptions x87 ou SSE se terminait à la première, avec
+    `STATUS_ACCESS_VIOLATION`. L'installeur GOG de *Ghost Recon* s'arrêtait là, sous VirtualBox.
+  - **Ce qui change.** #MF et #XM passent par la trame de trap (`hal::trap::USER_EXCEPTIONS`) et deviennent des
+    exceptions `STATUS_FLOAT_*` (`ke::fpu::x87_exception`, `simd_exception`). Les seize premières vont au journal, avec
+    FCW, FSW et MXCSR.
+  - **Vérifié en CI** : les tests hôte de `ke::fpu` ; `S1FLT.EXE` (`tests/native/s1flt.c`, scénario `native`) ;
+    l'auto-test de `smoke` (`x87_exception_self_test`), où un processus sans répartiteur finit avec
+    `STATUS_FLOAT_DIVIDE_BY_ZERO`. Il ne couvre plus l'entrée des exceptions sans retour depuis le mode utilisateur
+    (`hal::trap::entry_stub`) : plus aucun programme de test ne peut la prendre.
+  - **La cause** était NtGdiGetTransform, sans handler (ci-dessus) : avec les deux corrections, sous VirtualBox,
+    l'installeur ne lève plus d'exception flottante.
+  - **Ce qui reste.** L'état x87 et SSE dans le `CONTEXT` livré, que lit un gestionnaire qui reprend le calcul.
 - **`MEM_TOP_DOWN`, le premier blocage de *Ghost Recon* de GOG** (`claude/mm-mem-top-down`, M8, Mm et Ps ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-premier-blocage--mem_top_down-le-2026-12-23)).
   - **Avant.** Le premier run (WHPX) a montré l'installeur arrêté en 4 s sur « Out of memory. ». Le gestionnaire de

@@ -201,6 +201,16 @@ pub const STATUS_INVALID_IMAGE_FORMAT: NtStatus = NtStatus(0xC000_007B);
 /// a DOS header, or without its signature): on it, kernel32's
 /// CreateProcess hands a `.bat` or a `.cmd` to `cmd.exe`.
 pub const STATUS_INVALID_IMAGE_NOT_MZ: NtStatus = NtStatus(0xC000_012F);
+pub const STATUS_FLOAT_DIVIDE_BY_ZERO: NtStatus = NtStatus(0xC000_008E);
+pub const STATUS_FLOAT_INEXACT_RESULT: NtStatus = NtStatus(0xC000_008F);
+pub const STATUS_FLOAT_INVALID_OPERATION: NtStatus = NtStatus(0xC000_0090);
+pub const STATUS_FLOAT_OVERFLOW: NtStatus = NtStatus(0xC000_0091);
+/// An x87 instruction that pushes on a full register stack or pops an empty
+/// one.
+pub const STATUS_FLOAT_STACK_CHECK: NtStatus = NtStatus(0xC000_0092);
+pub const STATUS_FLOAT_UNDERFLOW: NtStatus = NtStatus(0xC000_0093);
+/// Any SSE exception (#XM): MXCSR tells which.
+pub const STATUS_FLOAT_MULTIPLE_TRAPS: NtStatus = NtStatus(0xC000_02B5);
 pub const STATUS_INTEGER_DIVIDE_BY_ZERO: NtStatus = NtStatus(0xC000_0094);
 pub const STATUS_PRIVILEGED_INSTRUCTION: NtStatus = NtStatus(0xC000_0096);
 pub const STATUS_INSUFFICIENT_RESOURCES: NtStatus = NtStatus(0xC000_009A);

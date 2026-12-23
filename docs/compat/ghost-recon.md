@@ -268,6 +268,24 @@ Mm donne maintenant à une telle plage la plus haute place libre, et Ps cherche 
 programme tient en haut de son espace. Le scénario `mem-top-down` fait le même appel, sans rien du jeu. Un nouveau run
 doit confirmer que l'installation passe ce point.
 
+### Le quatrième blocage : une exception flottante, le 2026-12-23
+
+Vu sous VirtualBox, avec les corrections des trois premiers blocages. Le second étage de l'installeur déballe toutes ses
+images, puis se termine après 79 s avec le code c0000005, sans message. Le journal série donne « [FPU] user-mode
+floating-point fault » juste avant. Rien n'est encore installé.
+
+**Ce que Mino en faisait.** L'installeur est un programme Delphi, dont le runtime démasque les exceptions flottantes.
+`hal::idt` terminait le processus à une telle exception, avec `STATUS_ACCESS_VIOLATION`. Elle va maintenant au
+processus (`ke::fpu`, `sys::exceptions`), comme les autres fautes du processeur, avec les codes de ReactOS :
+`STATUS_FLOAT_DIVIDE_BY_ZERO` et ses semblables pour x87, à l'adresse de l'instruction qui a calculé, et
+`STATUS_FLOAT_MULTIPLE_TRAPS` pour SSE. Le programme `S1FLT.EXE` du scénario `native` le vérifie, sans rien de
+l'installeur.
+
+**La cause.** NtGdiGetTransform n'avait pas de handler. `gdiplus` (graphics.c, get_gdi_transform) ne regarde pas son
+résultat et prenait alors pour matrice du DC six nombres non initialisés. Avec ce service et les exceptions livrées au
+processus, sous VirtualBox, le journal du noyau (les seize premières exceptions flottantes) n'en montre plus aucune, et
+l'installeur prépare tout son assistant.
+
 ### Le deuxième blocage : un nom d'objet vide, le 2026-12-23
 
 Vu sous VirtualBox, avec la correction du premier blocage (`MEM_TOP_DOWN`). L'installeur déballe son second étage et le
