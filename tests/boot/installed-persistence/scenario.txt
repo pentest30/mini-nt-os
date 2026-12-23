@@ -11,6 +11,7 @@ timeout  = 180
 
 expect = [boot] Io: system disk \Device\HarddiskVolume1 (ATA, primary master, FAT32
 expect = [boot] Io: \GLOBAL??\C: -> \Device\HarddiskVolume1
+expect = [boot] Io: ATA primary master: DMA
 expect = [m4] persistence: first boot: C:\PERSIST\DATA.TXT written
 expect = [m4] persistence: second boot: C:\PERSIST\DATA.TXT read back
 expect = kernel: phase 1 done
@@ -18,6 +19,7 @@ expect = kernel: phase 1 done
 # A fatal error ends the run at once.
 forbid = *** STOP:
 forbid = [m4] persistence: failed
+forbid = by PIO
 forbid = [boot] Io: the ATA system disk holds no
 
 expect = [INFO] Io: GPT system partition 2: LBA

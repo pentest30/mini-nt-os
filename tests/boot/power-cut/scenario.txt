@@ -40,6 +40,7 @@ timeout = 420
 power-cut = 2 => ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop' => everything written
 
 expect = [boot] ACPI: power off through PM1a_CNT
+expect = [boot] Io: ATA secondary master: DMA
 expect = [boot] lazy writer: the hives and the mounted volumes written back every second
 expect = [minoinit] done; rebooting
 expect = [power] NtShutdownSystem: reboot requested
@@ -51,6 +52,7 @@ forbid = WL: LoadUserProfileW() failed
 forbid = [minoinit] stopped:
 forbid = [minoinit] SeShutdownPrivilege not enabled
 forbid = [minoinit] NtShutdownSystem:
+forbid = by PIO
 forbid = [lazy writer] the hives not written back
 forbid = [lazy writer] the mounted volumes not written back
 forbid = [power] not everything written back

@@ -1,5 +1,29 @@
 # Notes de passation
 
+- **Le DMA des disques ATA** (`claude/hal-ata-dma`, M8, HAL).
+  - **Avant.** Même par blocs de 16 secteurs, 128 Kio prenaient 45 accès aux ports, et chacun arrête un processeur
+    virtuel (0,2 ms sous VirtualBox à travers Hyper-V) : il restait arrêté les deux tiers du temps pendant
+    l'installation de *Ghost Recon*.
+  - **Ce qui change.**
+    - `hal::ata::bus_master` : le contrôleur IDE (trouvé par sa classe PCI, `hal::pci::find_class`) lit et écrit la
+      mémoire lui-même (READ DMA, WRITE DMA). 15 accès pour un secteur, 17 pour 128 Kio. Les secteurs passent par un
+      tampon de 128 Kio par canal, que `ntoskrnl::disk` prend à Mm sous 4 Gio, avec la table des descripteurs, avant
+      l'identification des disques.
+    - `AtaDrive::identify` choisit le mode : DMA si le canal a un bus master et si le disque l'offre, un mode choisi ;
+      sinon le PIO, comme avant. Le journal du démarrage le dit (« ATA secondary master: DMA »).
+    - Un DMA qui échoue est refait en PIO sous le même verrou (l'ordre des écritures ne change pas), après une
+      réinitialisation du canal si le disque attend encore son transfert, et le disque reste en PIO (« these sectors
+      by PIO, and the next ones »). Un secteur illisible, que le PIO refuse aussi, garde le DMA.
+    - Deux défauts corrigés au passage : une commande n'est plus refusée parce que la précédente avait échoué (ERR
+      reste levé jusqu'à la suivante), et l'attente de 400 ns après le choix d'un disque se fait au TSC au lieu de
+      quatre lectures de l'état.
+    - Les scénarios `power-cut` et `sequential-file` tournent en CI.
+  - **Vérifié** : les tests hôte de `hal::ata` conduisent le pilote sur un canal IDE modélisé (`ata::model` : les
+    règles où QEMU, VirtualBox et la fiche du PIIX4 diffèrent). VirtualBox arrête la machine si le sens du
+    contrôleur n'est pas celui de la commande, et QEMU l'ignore : seul un test hôte le voit.
+  - **Ce qui reste.** Le gain sous VirtualBox, à mesurer. Io écrit encore secteur par secteur
+    (`claude/io-write-runs`) : d'ici là, une écriture par DMA n'a qu'un secteur. Pas d'interruption : l'appelant
+    tient le verrou du canal à DISPATCH_LEVEL ; il faudrait des demandes en file.
 - **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
   - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
     de plusieurs applications), et `gdiplus` ne créait aucune police. Vu juste avant l'arrêt de l'installeur GOG de
@@ -26,6 +50,16 @@
   - **Ce qui reste.** Le banc `grgog.c` attend des heures devant la boîte d'erreur d'un installeur : il doit
     s'arrêter aussitôt (la PR suivante). Puis un nouveau run, l'hôte sur secteur et libre : la cause est lue dans le
     code de l'installeur, pas encore confirmée par une installation qui passe ce point.
+- **Les fichiers s'écrivent par suites de secteurs** (`claude/io-write-runs`, M8, Io).
+  - **Avant.** Chaque secteur de 512 octets écrit était une commande ATA : 128 pour les 64 Kio d'un NtWriteFile. Sous
+    VirtualBox, l'installeur de *Ghost Recon* écrivait 370 Kio par seconde. Le processeur virtuel y passait 78 % du
+    temps arrêté, 7 100 fois par seconde, dont 6 100 pour les ports du disque.
+  - **Ce qui change.** `BlockDevice::write_sectors`, que chaque couche transmet (`PartitionDevice`, `SectorCache`,
+    `AtaDisk`, 256 secteurs par commande au plus) ; `FatVolume::write_into` écrit d'un coup les clusters qui se
+    suivent. Les secteurs vont au disque dans le même ordre. Une suite qui échoue quitte toute la mémoire du cache.
+  - **Vérifié** : tests hôte d'Io, dont un de `File` jusqu'au disque (64 Kio en une commande).
+  - Avec les blocs de 16 secteurs de `hal::ata` (l'entrée suivante), c'est le premier des deux remèdes à la lenteur de
+    l'installation de *Ghost Recon* sous VirtualBox. Le gain n'y est pas encore mesuré.
 - **Le disque lu et écrit par blocs de 16 secteurs** (`claude/hal-ata-multiple`, M8, HAL).
   - **Avant.** Le pilote attendait chaque secteur, puis en passait les mots : deux accès aux ports par 512 octets, et
     chacun arrête un processeur virtuel.

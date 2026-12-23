@@ -208,20 +208,34 @@ impl<D: BlockDevice> BlockDevice for SectorCache<D> {
         Ok(())
     }
 
-    /// Au disque tout de suite, puis en mémoire ; une écriture qui échoue
-    /// retire le secteur de la mémoire. Sous le verrou : deux écritures d'un
-    /// secteur arrivent au disque et en mémoire dans le même ordre.
+    /// Voir [`write_sectors`](Self::write_sectors).
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL (le disque peut attendre activement).
     fn write_sector(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+        self.write_sectors(lba, data)
+    }
+
+    /// Au disque tout de suite, en une demande, puis en mémoire ; une écriture
+    /// qui échoue retire tous ses secteurs de la mémoire (le disque a pu en
+    /// écrire une partie). Sous le verrou : deux écritures d'un secteur
+    /// arrivent au disque et en mémoire dans le même ordre.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL (le disque peut attendre activement).
+    fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+        let size = self.size();
+        if size == 0 || data.is_empty() || !data.len().is_multiple_of(size) {
+            return Err(FatError::Io);
+        }
         let mut state = self.state.lock();
         state.writes += 1;
-        let written = self.device.write_sector(lba, data);
-        if written.is_ok() && data.len() == self.size() {
-            state.store(lba, data, self.capacity);
-        } else {
-            state.forget(lba);
+        let written = self.device.write_sectors(lba, data);
+        for (i, sector) in data.chunks_exact(size).enumerate() {
+            match written {
+                Ok(()) => state.store(lba + i as u64, sector, self.capacity),
+                Err(_) => state.forget(lba + i as u64),
+            }
         }
         written
     }
@@ -336,6 +350,34 @@ mod tests {
         assert_eq!(disk.reads.load(Relaxed), 0, "sectors 8 and 9 in memory");
         assert_eq!(read(&cache, 7, 1), [7; 512], "the disk's sector, not the one the write did not write");
         assert_eq!(disk.reads.load(Relaxed), 1, "read from the disk again");
+    }
+
+    #[test]
+    fn a_run_written_replaces_its_sectors_in_memory() {
+        let disk = Disk::new();
+        let cache = SectorCache::new(disk.clone());
+        // Sectors 21 and 22 in memory before; 20 and 23 not.
+        read(&cache, 21, 2);
+        let data: Vec<u8> = (0..4 * 512).map(|i| (i / 512) as u8 | 0xC0).collect();
+        cache.write_sectors(20, &data).unwrap();
+        assert_eq!(disk.bytes.lock()[20 * 512..24 * 512], data, "written to the disk at once");
+        disk.reads.store(0, Relaxed);
+        assert_eq!(read(&cache, 20, 4), data);
+        assert_eq!(disk.reads.load(Relaxed), 0, "from memory");
+        assert_eq!(cache.write_sectors(20, &data[..700]), Err(FatError::Io), "not whole sectors");
+        assert_eq!(cache.write_sectors(20, &[]), Err(FatError::Io), "nothing");
+    }
+
+    #[test]
+    fn a_run_that_fails_on_the_way_leaves_what_the_disk_holds() {
+        let disk = Disk::new();
+        let cache = SectorCache::new(disk.clone());
+        read(&cache, 30, 3);
+        // Sector 30 is written, 31 fails, 32 is not reached.
+        *disk.failing.lock() = Some(31);
+        assert_eq!(cache.write_sectors(30, &[0xEE; 3 * 512]), Err(FatError::Io));
+        assert!(cache.is_empty(), "none of its sectors kept");
+        assert_eq!(read(&cache, 30, 3), [vec![0xEE; 512], vec![31; 512], vec![32; 512]].concat());
     }
 
     #[test]

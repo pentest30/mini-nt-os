@@ -12,6 +12,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 extern crate alloc;
+mod disk;
+mod dma;
 mod hardware;
 mod input;
 mod launcher;
@@ -330,6 +332,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     }
     ps::init();
     io_manager::init(boot_info.ramdisk_phys_base, boot_info.ramdisk_size, boot_info.hhdm_offset);
+    disk::start();
     mount_boot_volumes();
     fat_smoke_probe();
 
@@ -10227,6 +10230,9 @@ fn mount_boot_volumes() {
             io_manager::SYSTEM_DISK
         };
         log::info!("[boot] Io: ATA {drive}: blocks of {} sectors", drive.block_sectors());
+        // As it is now that the volume is mounted: a transfer that failed
+        // since the identification has left it in PIO.
+        log::info!("[boot] Io: ATA {drive}: {}", drive.mode());
     }
     match volumes.system {
         Some(system) => log::info!("[boot] Io: \\GLOBAL??\\C: -> {system}, \\SystemRoot -> {system}\\WINDOWS"),

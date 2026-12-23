@@ -27,6 +27,11 @@ const HEADER_TYPE: u8 = 0x0C;
 const BAR0: u8 = 0x10;
 /// Le registre de commande (16 bits bas) et d'état (16 bits hauts).
 const COMMAND: u8 = 0x04;
+/// Le registre de la révision (octet 0x08), de l'interface de programmation,
+/// de la sous-classe et de la classe (octets 0x09 à 0x0B).
+const CLASS: u8 = 0x08;
+/// Commande : la fonction répond à ses barres d'entrées-sorties.
+const COMMAND_IO: u32 = 1 << 0;
 /// Commande : la fonction répond à ses barres de mémoire.
 const COMMAND_MEMORY: u32 = 1 << 1;
 /// Commande : la fonction lit et écrit elle-même la mémoire (DMA).
@@ -88,11 +93,12 @@ pub fn write32(f: Function, offset: u8, value: u32) {
     }
 }
 
-/// Le registre de commande de `f` qui lui permet de répondre à ses barres de
-/// mémoire et de faire du DMA, son état laissé tel quel : ses bits
-/// s'effacent en y écrivant 1, et la moitié haute écrite est à 0.
-fn bus_master_command(register: u32) -> u32 {
-    (register & 0xFFFF) | COMMAND_MEMORY | COMMAND_BUS_MASTER
+/// Le registre de commande d'une fonction qui lui permet de répondre à ses
+/// barres (`bars` : [`COMMAND_MEMORY`] ou [`COMMAND_IO`]) et de faire du DMA,
+/// son état laissé tel quel : ses bits s'effacent en y écrivant 1, et la
+/// moitié haute écrite est à 0.
+fn bus_master_command(register: u32, bars: u32) -> u32 {
+    (register & 0xFFFF) | bars | COMMAND_BUS_MASTER
 }
 
 /// Permet à `f` de répondre à ses barres de mémoire et de lire et écrire la
@@ -101,7 +107,16 @@ fn bus_master_command(register: u32) -> u32 {
 /// # IRQL
 /// Voir le module.
 pub fn enable_bus_master(f: Function) {
-    write32(f, COMMAND, bus_master_command(read32(f, COMMAND)));
+    write32(f, COMMAND, bus_master_command(read32(f, COMMAND), COMMAND_MEMORY));
+}
+
+/// Permet à `f` de répondre à ses barres d'entrées-sorties et de lire et
+/// écrire la mémoire elle-même (le bus master d'un contrôleur IDE).
+///
+/// # IRQL
+/// Voir le module.
+pub fn enable_io_bus_master(f: Function) {
+    write32(f, COMMAND, bus_master_command(read32(f, COMMAND), COMMAND_IO));
 }
 
 /// La première fonction de fabricant `vendor` et de modèle `device`, en
@@ -115,6 +130,13 @@ pub fn find(vendor: u16, device: u16) -> Option<Function> {
 
 /// [`find`], sur un espace de configuration lu par `read`.
 fn find_in(read: impl Fn(Function, u8) -> u32, vendor: u16, device: u16) -> Option<Function> {
+    let wanted = u32::from(device) << 16 | u32::from(vendor);
+    scan(&read, |_, id| id == wanted)
+}
+
+/// La première fonction présente que `wanted` accepte, d'après elle et son
+/// identité (le modèle et le fabricant).
+fn scan(read: impl Fn(Function, u8) -> u32, wanted: impl Fn(Function, u32) -> bool) -> Option<Function> {
     for bus in 0..=255u8 {
         for slot in 0..32u8 {
             let first = Function { bus, device: slot, function: 0 };
@@ -126,13 +148,29 @@ fn find_in(read: impl Fn(Function, u8) -> u32, vendor: u16, device: u16) -> Opti
             for function in 0..functions {
                 let f = Function { bus, device: slot, function };
                 let id = if function == 0 { id } else { read(f, 0) };
-                if id as u16 == vendor && (id >> 16) as u16 == device {
+                if id as u16 != NO_VENDOR && wanted(f, id) {
                     return Some(f);
                 }
             }
         }
     }
     None
+}
+
+/// La première fonction de classe `class` et de sous-classe `subclass`, et
+/// son interface de programmation, en parcourant les 256 bus.
+///
+/// # IRQL
+/// Voir le module.
+pub fn find_class(class: u8, subclass: u8) -> Option<(Function, u8)> {
+    find_class_in(read32, class, subclass)
+}
+
+/// [`find_class`], sur un espace de configuration lu par `read`.
+fn find_class_in(read: impl Fn(Function, u8) -> u32, class: u8, subclass: u8) -> Option<(Function, u8)> {
+    let wanted = u32::from(class) << 8 | u32::from(subclass);
+    let found = scan(&read, |f, _| read(f, CLASS) >> 16 == wanted)?;
+    Some((found, (read(found, CLASS) >> 8) as u8))
 }
 
 /// Le port de base de la barre `index` (0 à 5) de `f`, si c'est une barre
@@ -208,11 +246,31 @@ mod tests {
     }
 
     #[test]
+    fn the_scan_finds_a_function_by_its_class() {
+        // QEMU's PIIX3: its ISA bridge in 00:01.0, its IDE function in
+        // 00:01.1 (programming interface 0x80, revision 0).
+        let space = |f: Function, offset: u8| match (f.bus, f.device, f.function, offset) {
+            (0, 0, 0, 0) => 0x1237_8086,
+            (0, 0, 0, CLASS) => 0x0600_0002,
+            (0, 1, 0, 0) => 0x7000_8086,
+            (0, 1, 0, CLASS) => 0x0601_0000,
+            (0, 1, 0, HEADER_TYPE) => 0x0080_0000,
+            (0, 1, 1, 0) => 0x7010_8086,
+            (0, 1, 1, CLASS) => 0x0101_8000,
+            _ => u32::MAX,
+        };
+        let ide = Function { bus: 0, device: 1, function: 1 };
+        assert_eq!(find_class_in(space, 0x01, 0x01), Some((ide, 0x80)));
+        assert_eq!(find_class_in(space, 0x01, 0x06), None, "no SATA controller");
+    }
+
+    #[test]
     fn bus_mastering_keeps_the_command_and_clears_no_status() {
         // Interrupts disabled (bit 10) kept; a pending master abort in the
         // status half is not written back (writing 1 would clear it).
-        assert_eq!(bus_master_command(0x2000_0400), 0x0000_0406);
-        assert_eq!(bus_master_command(0x0000_0007), 0x0000_0007);
+        assert_eq!(bus_master_command(0x2000_0400, COMMAND_MEMORY), 0x0000_0406);
+        assert_eq!(bus_master_command(0x0000_0007, COMMAND_MEMORY), 0x0000_0007);
+        assert_eq!(bus_master_command(0x2000_0400, COMMAND_IO), 0x0000_0405, "a function of I/O ports");
     }
 
     #[test]
