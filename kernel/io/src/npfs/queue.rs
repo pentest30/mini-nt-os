@@ -149,7 +149,7 @@ impl DataQueue {
             } else {
                 STATUS_SUCCESS
             };
-            let completed = Completed { status, information: take as u32, data: data[start..start + take].to_vec() };
+            let completed = Completed::new(status, take as u32, data[start..start + take].to_vec());
             deferred.finish(request, completed);
         }
         (left > 0 || empty_message).then_some(left)

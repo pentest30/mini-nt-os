@@ -131,6 +131,26 @@ use std::time::Duration;
 use crate::qemu::Cpu;
 use crate::Result;
 
+/// The sound card of a scenario (`audio`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audio {
+    /// `hda`: QEMU's Intel HDA and its output codec, recorded in
+    /// `sound.wav`.
+    Hda,
+    /// `hda-duplex`: the duplex codec, whose input captures silence.
+    HdaDuplex,
+}
+
+impl Audio {
+    /// The machine's card, its sound written in `run_dir`.
+    pub fn card(self, run_dir: &std::path::Path) -> crate::qemu::SoundCard {
+        match self {
+            Audio::Hda => crate::qemu::SoundCard::Output(run_dir.join("sound.wav")),
+            Audio::HdaDuplex => crate::qemu::SoundCard::Duplex,
+        }
+    }
+}
+
 pub struct Scenario {
     pub name: String,
     pub features: Vec<String>,
@@ -172,9 +192,11 @@ pub struct Scenario {
     /// Processors of the guest (`smp`, QEMU's `-smp`, ADR-029); without it,
     /// those of `cargo xtask test --smp`, else one.
     pub smp: Option<u32>,
-    /// The guest has a sound card (`audio = hda`: QEMU's Intel HDA and its
-    /// codec), whose output QEMU writes to `sound.wav` of the run directory.
-    pub audio: bool,
+    /// The guest has a sound card: `audio = hda` (QEMU's Intel HDA and its
+    /// output codec), whose output QEMU writes to `sound.wav` of the run
+    /// directory, or `audio = hda-duplex` (its duplex codec, an input that
+    /// captures silence).
+    pub audio: Option<Audio>,
     /// The tones the guest must play, in order (`sound = HZ MS`), checked in
     /// `sound.wav` once QEMU has ended (`crate::wav`).
     pub sound: Vec<crate::wav::Tone>,
@@ -373,7 +395,7 @@ impl Scenario {
             boots: 1,
             memory_mb: None,
             smp: None,
-            audio: false,
+            audio: None,
             sound: Vec::new(),
             sound_gap_ms: None,
             voices: Vec::new(),
@@ -493,7 +515,8 @@ impl Scenario {
                     sc.memory_mb = Some(mib);
                 }
                 "audio" => match value {
-                    "hda" => sc.audio = true,
+                    "hda" => sc.audio = Some(Audio::Hda),
+                    "hda-duplex" => sc.audio = Some(Audio::HdaDuplex),
                     _ => return Err(format!("{}: unknown audio `{value}`", at())),
                 },
                 "sound" => sc.sound.push(crate::wav::Tone::parse(value).map_err(|e| format!("{}: {e}", at()))?),
@@ -558,7 +581,7 @@ impl Scenario {
                 ));
             }
         }
-        if (!sc.sound.is_empty() || !sc.voices.is_empty()) && !sc.audio {
+        if (!sc.sound.is_empty() || !sc.voices.is_empty()) && sc.audio != Some(Audio::Hda) {
             return Err(format!("{name}/{SCENARIO_FILE}: `sound` or `voice` without `audio = hda`"));
         }
         if sc.sound_gap_ms.is_some() && sc.sound.is_empty() {
@@ -924,6 +947,9 @@ requires = userland
         assert_eq!(scenario.voices[1], crate::wav::Voice { hertz: 770.0, min_ms: 100, max_ms: 800 });
         assert!(Scenario::parse("x", voices).is_err(), "no `audio`");
         assert!(Scenario::parse("x", "expect = a\naudio = hda\nvoice = 440").is_err());
+        let duplex = Scenario::parse("x", "expect = a\naudio = hda-duplex").unwrap();
+        assert_eq!(duplex.audio, Some(Audio::HdaDuplex));
+        assert!(Scenario::parse("x", &format!("{voices}audio = hda-duplex")).is_err(), "no sound.wav to check");
     }
 
     #[test]

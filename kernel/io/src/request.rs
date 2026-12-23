@@ -112,12 +112,30 @@ pub struct Completed {
     pub status: NtStatus,
     pub information: u32,
     pub data: Vec<u8>,
+    /// Ce que la fin écrit ailleurs dans le processus du demandeur, avant le
+    /// tampon de sortie (les données d'une lecture de flux KS, à l'adresse
+    /// que donne son en-tête).
+    pub writes: Vec<UserWrite>,
+}
+
+/// Des octets qu'une fin écrit dans le processus du demandeur, hors de son
+/// tampon de sortie (METHOD_NEITHER : une adresse que porte ce tampon). Une
+/// faute les laisse non écrits, comme sous le `try` d'un pilote de NT.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserWrite {
+    pub address: u32,
+    pub bytes: Vec<u8>,
 }
 
 impl Completed {
     /// Une fin sans données.
     pub fn status(status: NtStatus, information: u32) -> Self {
-        Self { status, information, data: Vec::new() }
+        Self::new(status, information, Vec::new())
+    }
+
+    /// Une fin et les octets de son tampon de sortie.
+    pub fn new(status: NtStatus, information: u32, data: Vec<u8>) -> Self {
+        Self { status, information, data, writes: Vec::new() }
     }
 }
 
