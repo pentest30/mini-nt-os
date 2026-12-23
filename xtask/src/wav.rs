@@ -20,16 +20,19 @@
 //!
 //! With `voice = HZ MS` (or `voice = HZ MIN-MAX`), tones that play at the
 //! same time, from several streams the kernel mixes, are found one by one
-//! ([`voices`]): a window holds a voice when the amplitude of its frequency,
-//! over [`SPAN_MS`] around the window (a DFT at that frequency, Hann
-//! window), is above [`PRESENT_AMPLITUDE`]. Its windows close together make
-//! its run, which must be one; its frequency is the peak of that amplitude
-//! within 5 % of the expected one, over [`MEASURE_MS`] in the middle of the
-//! run. The voices after the first must play during the first: it is the
-//! one the others are mixed with. The voices are sines, whose consecutive
-//! samples never differ by more than half the 16-bit range: a jump larger
-//! than that is a sum that wrapped around instead of being held at its bound
-//! (`docs/compat/m8-son.md`, "Le mélange").
+//! ([`voices`]): a window holds a voice when the amplitude of its
+//! frequency, over [`SPAN_MS`] around the window (a DFT at that frequency,
+//! Hann window), is above [`PRESENT_AMPLITUDE`] and a peak, above that of
+//! the frequencies on either side where the Hann window has its first zeros
+//! ([`holds`]): a louder voice cut in the span (a stream reset) spreads
+//! around its own frequency, and that skirt is no voice. Its windows close
+//! together make its run, which must be one; its frequency is the peak of
+//! that amplitude within 5 % of the expected one, over [`MEASURE_MS`] in
+//! the middle of the run. The voices after the first must play during the
+//! first: it is the one the others are mixed with. The voices are sines,
+//! whose consecutive samples never differ by more than half the 16-bit
+//! range: a jump larger than that is a sum that wrapped around instead of
+//! being held at its bound (`docs/compat/m8-son.md`, "Le mélange").
 //!
 //! QEMU writes the sizes of the RIFF header when it closes the file; a QEMU
 //! that was killed leaves them at 0, so the data runs to the end of the file.
@@ -313,6 +316,23 @@ fn amplitude(pcm: &Pcm, center: usize, span: usize, hertz: f64) -> f64 {
     2.0 * (real * real + imaginary * imaginary).sqrt() / gain
 }
 
+/// Whether the frequency `hertz` plays over `span` frames around the frame
+/// `center`: its amplitude is above [`PRESENT_AMPLITUDE`] and a peak, above
+/// that of the frequencies on either side where the Hann window of the span
+/// has its first zeros (two over its length: 66.7 Hz for 30 ms). A
+/// steady tone puts nothing there, a burst of 10 ms under half its
+/// amplitude; a louder tone that stops in the span (a stream reset) spreads
+/// over the frequencies around it, rising towards its own, and its skirt
+/// is higher there, on its side, than at `hertz`: it is not a voice. The
+/// cost: a voice that plays with a louder one 110 Hz away (inside the main
+/// lobe of the other, there) counts only above about 30 % of it.
+fn holds(pcm: &Pcm, center: usize, span: usize, hertz: f64) -> bool {
+    let level = amplitude(pcm, center, span, hertz);
+    let spread = 2.0 * f64::from(pcm.rate) / span as f64;
+    level > PRESENT_AMPLITUDE
+        && [hertz - spread, hertz + spread].into_iter().all(|side| amplitude(pcm, center, span, side) < level)
+}
+
 /// The runs of the frequency `hertz` in `pcm`: its windows, those that a
 /// silence of at most [`GAP_WINDOWS`] separates in one run, as (first
 /// window, window after the last, windows that hold it).
@@ -327,8 +347,7 @@ fn runs(pcm: &Pcm, hertz: f64) -> Vec<(usize, usize, usize)> {
         let samples = &pcm.samples[first * channels..(first + frames_per_window) * channels];
         let energy: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
         // A silent window holds no voice: most of the file, not measured.
-        if (energy / samples.len() as f64).sqrt() <= LOUD_RMS
-            || amplitude(pcm, first + frames_per_window / 2, span, hertz) <= PRESENT_AMPLITUDE
+        if (energy / samples.len() as f64).sqrt() <= LOUD_RMS || !holds(pcm, first + frames_per_window / 2, span, hertz)
         {
             continue;
         }
@@ -670,6 +689,67 @@ mod tests {
         let error = voices(&mixed(4000, &long, false), &mix_voices()).unwrap_err();
         assert!(error.contains("770 Hz for 100–800 ms expected"), "{error}");
         assert!(voices(&mixed(4000, &MIX[..2], false), &mix_voices()).is_err(), "a voice missing");
+    }
+
+    /// The mixing scenario as `mix1.c` plays it, from 80 ms: the bed, 440 Hz;
+    /// the voice, 660 Hz for 1 s then 770 Hz, reset after `cut` frames of
+    /// 770 Hz (both loud enough to clip), and `replay` (frames after the
+    /// reset, frames) of 660 Hz heard again; 1.5 s at 44.1 kHz.
+    fn reset_mix(cut: usize, replay: Option<(usize, usize)>) -> Pcm {
+        let (rate, start) = (44100, 3528);
+        let tone = |hertz: f64, frame: usize, amplitude: f64| {
+            ((2.0 * std::f64::consts::PI * hertz * frame as f64 / f64::from(rate)).sin() * amplitude) as i32
+        };
+        let mut samples = Vec::new();
+        for frame in 0..66150usize {
+            let mut sum = 0;
+            if let Some(k) = frame.checked_sub(start) {
+                sum += tone(440.0, k, 16000.0);
+                let after = k.checked_sub(44100 + cut);
+                if k < 44100
+                    || replay.is_some_and(|(from, count)| after.is_some_and(|a| (from..from + count).contains(&a)))
+                {
+                    sum += tone(660.0, k, 20000.0);
+                } else if after.is_none() {
+                    sum += tone(770.0, k - 44100, 20000.0);
+                }
+            }
+            let value = sum.clamp(-32768, 32767) as i16;
+            samples.extend_from_slice(&[value, value]);
+        }
+        Pcm { rate, channels: 2, samples }
+    }
+
+    #[test]
+    fn a_voice_reset_leaves_no_stray_window() {
+        // A loud tone cut in the span of a window spreads over the
+        // frequencies around it, rising towards its own: 110 Hz under
+        // 770 Hz, its skirt passed 2 000 in one window out of six (a
+        // `sound-mix` run of 2026-12-22 found 660 Hz again for 10 ms at the
+        // reset). Cuts over one period of 770 Hz, 205 ms into it.
+        let voice = [Voice::parse("660 1000").unwrap()];
+        for cut in 9052..9110 {
+            let found = voices(&reset_mix(cut, None), &voice);
+            assert!(found.as_ref().is_ok_and(|found| found[0].milliseconds == 1000), "cut {cut}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_replay_after_a_voice_reset_is_found() {
+        // 10 ms of 660 Hz heard again (a piece of the ring played twice), at
+        // the reset or 100 ms after it, makes a run of its own where it plays
+        // (its runs alone: at the reset, the step from 770 to 660 Hz may
+        // pass for a sum that wrapped around).
+        for cut in (9052..9110).step_by(4) {
+            for replay in [(0, 441), (4410, 441)] {
+                let runs = runs(&reset_mix(cut, Some(replay)), 660.0);
+                let at_ms = (3528 + 44100 + cut + replay.0) * 10 / 441;
+                assert!(
+                    runs[1..].iter().any(|&(first, _, _)| (first * 10).abs_diff(at_ms) <= 20),
+                    "cut {cut}, {replay:?}: a run at {at_ms} ms expected: {runs:?}"
+                );
+            }
+        }
     }
 
     #[test]
