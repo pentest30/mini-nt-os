@@ -205,6 +205,11 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: waveIn captures QEMU's silent input, in time and in whole buffers (M8, sound capture)
+            args: --scenario wave-in
+            userland: true
+            native: true
+            fsck: true
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain (rust-toolchain.toml)

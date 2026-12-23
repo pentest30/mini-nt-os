@@ -170,7 +170,8 @@ Aucun autre QEMU ne tournait pendant les mesures. Sauf mention, QEMU pouvait tou
 l'hôte. Les runs du 2026-12-18 à partir de 2 h 46 le tiennent sur une classe de cœurs, par l'affinité de son
 processus posée juste après son démarrage : les cœurs de performance (processeurs logiques 0 à 3) ou d'efficacité
 (4 à 11). Ils sont faits sur `main` 89da71a6, qui ajoute la PR 259 (le renommage d'Io) ; deux runs de contrôle sans
-affinité y donnent les chiffres du 2026-12-17.
+affinité y donnent les chiffres du 2026-12-17. Depuis, `cargo xtask test --host-cores performance` (ou `efficiency`)
+le fait ([`m8-direct3d.md`](m8-direct3d.md)).
 
 **La méthode.** Chaque run attendait qu'aucun QEMU ne tourne, que l'hôte soit sur secteur et occupé à 20 % au plus.
 Pendant le run, la charge des autres processus était relevée toutes les 15 s. C'est la somme de leurs temps de

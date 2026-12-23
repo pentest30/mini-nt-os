@@ -271,3 +271,105 @@ fn the_stream_pin_is_created_as_many_times_as_it_has_instances() {
     }
     assert_eq!(filter.connect(&[0; 100]), Err(STATUS_INVALID_PARAMETER));
 }
+
+/// The connections of a filter, as `mmixer` reads them.
+fn connections(filter: &Filter) -> Vec<[u32; 4]> {
+    let links = sized(filter, &property(KSPROPSETID_TOPOLOGY, KSPROPERTY_TOPOLOGY_CONNECTIONS, KSPROPERTY_TYPE_GET));
+    links[8..].chunks(16).map(|link| [word(link, 0), word(link, 4), word(link, 8), word(link, 12)]).collect()
+}
+
+/// The pins of the filter reached from node `node` through nodes only, as
+/// `mmixer` searches them (MMixerGetUpOrDownStreamPins: a pin ends the walk).
+fn pins_from(links: &[[u32; 4]], node: u32, upstream: bool) -> Vec<u32> {
+    let mut pins = Vec::new();
+    let mut seen = Vec::new();
+    let mut todo = vec![node];
+    while let Some(node) = todo.pop() {
+        if seen.contains(&node) {
+            continue;
+        }
+        seen.push(node);
+        for &[from_node, from_pin, to_node, to_pin] in links {
+            let (here, there, there_pin) =
+                if upstream { (to_node, from_node, from_pin) } else { (from_node, to_node, to_pin) };
+            if here != node {
+                continue;
+            }
+            if there == KSFILTER_NODE {
+                if !pins.contains(&there_pin) {
+                    pins.push(there_pin);
+                }
+            } else {
+                todo.push(there);
+            }
+        }
+    }
+    pins
+}
+
+#[test]
+fn the_duplex_filter_adds_a_capture_path_after_the_render_one() {
+    use abi::ks::{
+        PinConnect, WaveFormat, KSCATEGORY_CAPTURE, KSNODETYPE_ADC, KSNODETYPE_LINE_CONNECTOR, KSPIN_DATAFLOW_OUT,
+        WAVE_FORMAT_PCM,
+    };
+    use abi::ntstatus::STATUS_INSUFFICIENT_RESOURCES;
+    use audio::{ADC_NODE, CAPTURE_PIN, DAC_NODE, LINE_IN_PIN, SUM_NODE};
+    let range = KsDataRangeAudio {
+        maximum_channels: 2,
+        minimum_bits_per_sample: 16,
+        maximum_bits_per_sample: 16,
+        minimum_sample_frequency: 44100,
+        maximum_sample_frequency: 44100,
+    };
+    let duplex = audio::duplex_filter(vec![range], STREAMS, vec![range]);
+    let render = filter();
+    let count = duplex.property(&property(KSPROPSETID_PIN, KSPROPERTY_PIN_CTYPES, KSPROPERTY_TYPE_GET), &[], 4);
+    assert_eq!(count.unwrap().data, 5u32.to_le_bytes());
+    let nodes = sized(&duplex, &property(KSPROPSETID_TOPOLOGY, KSPROPERTY_TOPOLOGY_NODES, KSPROPERTY_TYPE_GET));
+    assert_eq!(Guid::from_bytes(&nodes[8 + 16 * ADC_NODE..]), Some(KSNODETYPE_ADC));
+    let links = connections(&duplex);
+    assert_eq!(&links[..7], &connections(&render)[..], "the render part does not change");
+
+    // What MMixerInitializeFilter and MMixerAddMixerSourceLines search.
+    assert_eq!(pins_from(&links, DAC_NODE as u32, true), [STREAM_PIN as u32]);
+    assert_eq!(pins_from(&links, DAC_NODE as u32, false), [WAVE_PIN as u32]);
+    assert_eq!(pins_from(&links, SUM_NODE as u32, true), [WAVE_PIN as u32], "the speakers' only source line");
+    // The wave input: the pin after the ADC, and exactly one pin before it.
+    assert_eq!(pins_from(&links, ADC_NODE as u32, false), [CAPTURE_PIN as u32]);
+    assert_eq!(pins_from(&links, ADC_NODE as u32, true), [LINE_IN_PIN as u32]);
+
+    let pin = |id: u32, index: usize| {
+        let request = on(KSPROPSETID_PIN, id, KSPROPERTY_TYPE_GET, index as u32);
+        duplex.property(&request, &[], 64).unwrap().data
+    };
+    assert_eq!(pin(KSPROPERTY_PIN_DATAFLOW, CAPTURE_PIN), KSPIN_DATAFLOW_OUT.to_le_bytes());
+    assert_eq!(Guid::from_bytes(&pin(KSPROPERTY_PIN_CATEGORY, CAPTURE_PIN)), Some(KSCATEGORY_AUDIO));
+    assert_eq!(Guid::from_bytes(&pin(KSPROPERTY_PIN_CATEGORY, LINE_IN_PIN)), Some(KSNODETYPE_LINE_CONNECTOR));
+    assert_eq!(text(&pin(KSPROPERTY_PIN_NAME, CAPTURE_PIN)), "Capture");
+    let ranges = sized(&duplex, &on(KSPROPSETID_PIN, KSPROPERTY_PIN_DATARANGES, KSPROPERTY_TYPE_GET, 3));
+    assert_eq!((word(&ranges, 4), word(&ranges, 8 + 76)), (1, 44100));
+
+    let categories =
+        sized(&duplex, &property(KSPROPSETID_TOPOLOGY, abi::ks::KSPROPERTY_TOPOLOGY_CATEGORIES, KSPROPERTY_TYPE_GET));
+    assert_eq!(Guid::from_bytes(&categories[8 + 32..]), Some(KSCATEGORY_CAPTURE));
+
+    // One capture at a time.
+    let stereo = WaveFormat {
+        format_tag: WAVE_FORMAT_PCM,
+        channels: 2,
+        samples_per_sec: 44100,
+        avg_bytes_per_sec: 176_400,
+        block_align: 4,
+        bits_per_sample: 16,
+    };
+    let capture = PinConnect::audio(CAPTURE_PIN as u32, &stereo);
+    assert_eq!(duplex.connect(&capture), Ok((CAPTURE_PIN, stereo)));
+    assert_eq!(duplex.connect(&capture), Err(STATUS_INSUFFICIENT_RESOURCES));
+    duplex.release(CAPTURE_PIN);
+    assert_eq!(duplex.connect(&capture).map(|c| c.0), Ok(CAPTURE_PIN));
+    assert_eq!(
+        duplex.connect(&PinConnect::audio(LINE_IN_PIN as u32, &stereo)),
+        Err(abi::ntstatus::STATUS_INVALID_PARAMETER)
+    );
+}
