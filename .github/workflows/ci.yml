@@ -150,6 +150,10 @@ jobs:
             args: --scenario file-rename
             userland: true
             native: true
+          - name: objects created with an empty name, without a name (M8, AMD + Intel)
+            args: --scenario empty-object-name
+            userland: true
+            native: true
           - name: memory at the top of the address space, MEM_TOP_DOWN, and the TEBs below it (M8, AMD + Intel)
             args: --scenario mem-top-down
             userland: true
