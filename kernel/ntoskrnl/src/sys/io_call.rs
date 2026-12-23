@@ -151,6 +151,11 @@ impl<F: IoFile> Call<F> {
     /// La fin d'une E/S qui a fini tout de suite, ou qu'un fichier synchrone
     /// a attendue : données, bloc d'état, événements, APC ; rend son statut.
     pub(super) fn complete(&self, completed: &Completed) -> NtStatus {
+        for write in &completed.writes {
+            if let Err(fault) = ke::usermem::copy_to_user(u64::from(write.address), &write.bytes) {
+                return fault;
+            }
+        }
         let data = &completed.data[..completed.data.len().min(self.limit)];
         if !data.is_empty() {
             if let Err(fault) = ke::usermem::copy_to_user(u64::from(self.buffer), data) {
@@ -262,6 +267,9 @@ impl<F: IoFile> Requester for Caller<F> {
     fn deliver(&self, completed: &Completed) {
         let Some(delivery) = &self.delivery else { return };
         let process = self.thread.process();
+        for write in &completed.writes {
+            let _ = process.write_memory(u64::from(write.address), &write.bytes);
+        }
         let data = &completed.data[..completed.data.len().min(delivery.limit)];
         if !data.is_empty() {
             let _ = process.write_memory(u64::from(delivery.buffer), data);

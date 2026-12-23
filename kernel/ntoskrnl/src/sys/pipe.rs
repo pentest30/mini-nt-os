@@ -250,7 +250,7 @@ fn fs_control_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
         FSCTL_PIPE_PEEK => {
             let (data, status) = call.file.peek(output_length as usize)?;
             let information = data.len() as u32;
-            Ok(call.complete(&Completed { status, information, data }))
+            Ok(call.complete(&Completed::new(status, information, data)))
         }
         FSCTL_PIPE_TRANSCEIVE => {
             // METHOD_NEITHER: the message is the input buffer, the reply
