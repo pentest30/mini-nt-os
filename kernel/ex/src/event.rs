@@ -108,8 +108,17 @@ impl Event {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn set(&self) -> i32 {
+        self.set_with(EVENT_INCREMENT)
+    }
+
+    /// KeSetEvent ; le thread réveillé est relevé d'`increment` (la fin d'une
+    /// E/S : le supplément que donne le pilote).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn set_with(&self, increment: u8) -> i32 {
         // SAFETY: initialisé par `create`.
-        unsafe { ke_set_event::<KePlatform>(self.event, EVENT_INCREMENT) }
+        unsafe { ke_set_event::<KePlatform>(self.event, increment) }
     }
 
     /// KeResetEvent : le remet à zéro ; rend l'état d'avant.

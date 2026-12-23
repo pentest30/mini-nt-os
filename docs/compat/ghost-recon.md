@@ -368,11 +368,11 @@ exécutable du jeu n'a été modifié.
 | Ce qu'on entendait | La cause | La correction |
 |---|---|---|
 | Rien | Le jeu demande un tampon primaire à 22 050 Hz, que le pilote refusait. | Le pilote convertit chaque voix (PR 300). |
-| Un son haché | Une file de 116 ms, vidée par les lectures de VirtualBox et par l'attente du thread du son. | PR 301. |
+| Un son haché | Une file de 116 ms, vidée par les lectures de VirtualBox et par l'attente du thread du son. | Un anneau en blocs de 4 Kio, une marge plus courte, la position lue en mémoire, et un supplément de priorité au thread du son ([un son sans trou](m8-son.md)). |
 | Un son ralenti pendant la mission | L'horloge à 1 000 Hz : VirtualBox n'en livrait que 780 par seconde, et sa carte son jouait à 78 % de sa vitesse. | Pas encore dans `main`. Avec un noyau à 100 Hz, la carte joue à 97 à 101 %, et le mainteneur est satisfait. |
 
 **Ce qui reste.**
-- Les corrections pas encore dans `main` ce jour-là : les PR 289, 290, 297, 300 et 301, et l'horloge (ADR-028).
+- L'horloge (ADR-028), la seule correction de ce noyau qui n'a pas encore sa place dans `main`.
 - Les vidéos ne se lisent pas : il manque une classe de DirectShow (`{E436EBB3-…}`).
 - Des services de win32k que le jeu appelle n'ont pas de handler : NtUserGetDoubleClickTime, NtUserUnregisterClass,
   NtUserFindWindowEx.

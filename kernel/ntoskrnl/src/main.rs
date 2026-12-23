@@ -8592,7 +8592,9 @@ fn user_apc_self_test() {
     // Into its 5 s wait, then an APC from here ends it.
     // SAFETY: as above.
     unsafe { ke_delay_execution_thread::<KePlatform>(ProcessorMode::Kernel, false, -50 * MS) };
-    thread.queue_user_apc(ROUTINE, 0x41, 0x42, 0x43).expect("an APC for a live thread");
+    thread
+        .queue_user_apc(ROUTINE, 0x41, 0x42, 0x43, ke::dispatcher::IO_NO_INCREMENT)
+        .expect("an APC for a live thread");
     wait_for(DONE, "its end");
 
     let status = |addr: u32| NtStatus(read(addr));

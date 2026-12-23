@@ -329,12 +329,19 @@ impl EThread {
     /// NtQueueApcThread : met en file pour le thread l'APC utilisateur qui
     /// appellera `routine(context, argument1, argument2)` dans son mode
     /// utilisateur, après sa prochaine attente alertable ou son prochain test
-    /// d'alerte. `STATUS_UNSUCCESSFUL` s'il n'est pas lancé ou ne reçoit plus
-    /// d'APC.
+    /// d'alerte. Le thread qu'il réveille est relevé d'`increment`.
+    /// `STATUS_UNSUCCESSFUL` s'il n'est pas lancé ou ne reçoit plus d'APC.
     ///
     /// # IRQL
     /// <= APC_LEVEL.
-    pub fn queue_user_apc(&self, routine: u32, context: u32, argument1: u32, argument2: u32) -> Result<(), NtStatus> {
+    pub fn queue_user_apc(
+        &self,
+        routine: u32,
+        context: u32,
+        argument1: u32,
+        argument2: u32,
+        increment: u8,
+    ) -> Result<(), NtStatus> {
         let Some(ke_tid) = self.ke_tid() else { return Err(STATUS_UNSUCCESSFUL) };
         let kthread = ke::sched::kernel_thread(ke_tid).expect("a live thread without its Ke thread");
         let value = |v: u32| core::ptr::without_provenance_mut(v as usize);
@@ -349,7 +356,7 @@ impl EThread {
         // SAFETY: the APC is boxed, at a fixed address, until its kernel or
         // rundown routine frees it; the Ke thread lives as long as this
         // object, whose APCs are run down before it ends.
-        if unsafe { ke_insert_queue_apc::<KePlatform>(apc, value(argument1), value(argument2), 0) } {
+        if unsafe { ke_insert_queue_apc::<KePlatform>(apc, value(argument1), value(argument2), increment) } {
             Ok(())
         } else {
             // SAFETY: not queued, so still ours.

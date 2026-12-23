@@ -225,6 +225,11 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: a sound beside sixteen threads that compute, its thread boosted (M8, sound)
+            args: --scenario sound-busy
+            userland: true
+            native: true
+            fsck: true
           - name: two processes play at once, both heard in sound.wav (M8, sound mixing)
             args: --scenario sound-mix
             userland: true

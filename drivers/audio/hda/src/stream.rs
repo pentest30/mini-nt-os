@@ -25,7 +25,8 @@
 //! des autres ; après un trou (la voix qui démarre, une écriture en retard),
 //! elles vont [`LEAD`] octets devant la lecture, assez pour que le DMA ne les
 //! ait pas déjà dépassées (QEMU lit l'anneau chaque milliseconde, 8 Kio au
-//! plus d'avance). Chaque voix copie jusqu'à un tour d'anneau devant la
+//! plus d'avance). Une voix qui a encore [`MARGIN`] octets devant la lecture
+//! n'a pas de trou. Chaque voix copie jusqu'à un tour d'anneau devant la
 //! lecture (743 ms à 44,1 kHz) : c'est ce qui couvre un processeur virtuel
 //! arrêté par un hôte chargé. Ce que le DMA a lu est remis à zéro : l'anneau
 //! joue du silence là où rien n'est écrit. Les octets de données joués d'une
@@ -66,6 +67,7 @@ use abi::ks::{WaveFormat, KSSTATE_RUN, KSSTATE_STOP, KSSTREAM_HEADER_SIZE, WAVE_
 use abi::ntstatus::{NtStatus, STATUS_CANCELLED, STATUS_DEVICE_NOT_READY, STATUS_NO_MATCH, STATUS_SUCCESS};
 use hal::sync::KSpinLock;
 use io_manager::request::{Completed, Deferred, IoEvent, Request};
+use ke::dispatcher::IO_SOUND_INCREMENT;
 
 use crate::codec;
 
@@ -81,6 +83,13 @@ const DEFAULT_RATE: u32 = 44_100;
 /// 44,1 kHz en stéréo 16 bits) ; QEMU lit environ 6 Kio dès que le flux
 /// démarre.
 pub const LEAD: u64 = 12 * 1024;
+
+/// Ce qu'il doit rester devant la lecture pour que la suite d'une voix s'y
+/// joigne : 1 Kio (5,8 ms), le temps de copier et ce qu'un contrôleur garde
+/// dans sa file. Pas plus : `dsound` n'a que 20 Kio en file, et un contrôleur
+/// qui lit 16 Kio d'un coup (VirtualBox, avec des descripteurs de 32 Kio)
+/// n'en laisse que 4.
+const MARGIN: u64 = 1024;
 
 /// Une trame du bus : 16 bits, stéréo.
 const BUS_FRAME: u64 = 4;
@@ -457,7 +466,7 @@ impl<R: Ring> Bus<R> {
         if waiting == 0 {
             return;
         }
-        if voice.filled < self.played + LEAD / 2 {
+        if voice.filled < self.played + MARGIN {
             // A gap: the next frames go LEAD ahead of the reader.
             voice.filled = self.played + LEAD.next_multiple_of(BUS_FRAME);
         }
@@ -615,7 +624,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn close(&self, id: VoiceId) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             engine.account(&mut done);
@@ -645,7 +654,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn set_state(&self, id: VoiceId, state: u32) -> Result<(), NtStatus> {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         let result = {
             let mut engine = self.engine.lock();
             engine.account(&mut done);
@@ -689,7 +698,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn write(&self, id: VoiceId, request: Arc<Request>, mut data: Vec<u8>) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             engine.account(&mut done);
@@ -722,7 +731,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn reset(&self, id: VoiceId, begin: bool) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             if begin {
@@ -748,7 +757,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn cancel(&self, id: VoiceId, thread: u32) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             engine.account(&mut done);
@@ -790,7 +799,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn position(&self, id: VoiceId) -> (u64, u64) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         let position = {
             let mut engine = self.engine.lock();
             engine.account(&mut done);
@@ -806,7 +815,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn pump(&self) -> bool {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         let running = {
             let mut engine = self.engine.lock();
             engine.account(&mut done);
@@ -934,7 +943,8 @@ mod tests {
         fn abandoned(&self) -> bool {
             false
         }
-        fn deliver(&self, completed: &Completed) {
+        fn deliver(&self, completed: &Completed, increment: u8) {
+            assert_eq!(increment, IO_SOUND_INCREMENT, "what a sound driver gives");
             assert_eq!(completed.information, 48);
             assert!(completed.data.is_empty(), "the header is not written back");
             self.finished.fetch_add(1, Ordering::SeqCst);
@@ -1031,6 +1041,32 @@ mod tests {
         assert!(ends.iter().all(|sent| sent.ended() == Some(STATUS_SUCCESS)));
         let expected: Vec<u8> = (0..10u8).flat_map(|k| tone(16384, k + 1)).collect();
         assert_eq!(sound(&playback), expected, "in order, nothing lost or repeated");
+    }
+
+    #[test]
+    fn a_reader_in_large_steps_hears_a_short_queue_whole() {
+        // VirtualBox's controller reads 16 KiB at once, every 93 ms; dsound
+        // keeps ten fragments of 2 KiB in the queue, refilled as they end.
+        const STEP: usize = 16384;
+        const FRAGMENT: usize = 2048;
+        let (playback, voice) = playback();
+        playback.set_state(voice, KSSTATE_RUN).unwrap();
+        let mut queue: Vec<Sent> = Vec::new();
+        let mut sent = 0u32;
+        for _ in 0..40 {
+            queue.retain(|write| write.ended().is_none());
+            while queue.len() < 10 {
+                let fragment = (0..FRAGMENT as u32).map(|i| ((sent * FRAGMENT as u32 + i) % 250 + 1) as u8).collect();
+                queue.push(send(&playback, voice, fragment));
+                sent += 1;
+            }
+            play(&playback, STEP);
+        }
+        let heard = heard(&playback);
+        let start = heard.iter().position(|&b| b != 0).unwrap();
+        assert!(start <= LEAD as usize);
+        let gap = heard[start..].iter().enumerate().find(|&(i, &b)| b != (i % 250 + 1) as u8);
+        assert_eq!(gap, None, "one sound, without a silence between two fragments");
     }
 
     #[test]
