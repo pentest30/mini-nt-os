@@ -1,15 +1,13 @@
 # Notes de passation
 
-- **Les fichiers s'écrivent par suites de secteurs** (`claude/io-write-runs`, M8, Io).
-  - **Avant.** Chaque secteur de 512 octets écrit était une commande ATA : 128 pour les 64 Kio d'un NtWriteFile. Sous
-    VirtualBox, l'installeur de *Ghost Recon* écrivait 370 Kio par seconde. Le processeur virtuel y passait 78 % du
-    temps arrêté, 7 100 fois par seconde, dont 6 100 pour les ports du disque.
-  - **Ce qui change.** `BlockDevice::write_sectors`, que chaque couche transmet (`PartitionDevice`, `SectorCache`,
-    `AtaDisk`, 256 secteurs par commande au plus) ; `FatVolume::write_into` écrit d'un coup les clusters qui se
-    suivent. Les secteurs vont au disque dans le même ordre. Une suite qui échoue quitte toute la mémoire du cache.
-  - **Vérifié** : tests hôte d'Io, dont un de `File` jusqu'au disque (64 Kio en une commande).
-  - **Ce qui reste.** Chaque secteur garde deux à trois accès aux ports (l'état, puis ses données), en lecture comme en
-    écriture : READ et WRITE MULTIPLE dans `hal::ata`, la PR suivante.
+- **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
+  - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
+    de plusieurs applications), et `gdiplus` ne créait aucune police. Vu juste avant l'arrêt de l'installeur GOG de
+    *Ghost Recon* ; le lien entre les deux n'est pas établi.
+  - **Ce qui change.** Les quatre matrices d'un DC (`win32k::gdi::dc::transform`), d'après la translation de ses
+    origines, celle que suit le dessin.
+  - **Vérifié en CI** : un test hôte de `win32k` ; le scénario `text` (GetTransform, GetOutlineTextMetricsW).
+  - **Ce qui reste.** Les transformations du monde (NtGdiModifyWorldTransform) et les étendues d'un mode d'échelle.
 - **`MEM_TOP_DOWN`, le premier blocage de *Ghost Recon* de GOG** (`claude/mm-mem-top-down`, M8, Mm et Ps ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-premier-blocage--mem_top_down-le-2026-12-23)).
   - **Avant.** Le premier run (WHPX) a montré l'installeur arrêté en 4 s sur « Out of memory. ». Le gestionnaire de
@@ -28,6 +26,26 @@
   - **Ce qui reste.** Le banc `grgog.c` attend des heures devant la boîte d'erreur d'un installeur : il doit
     s'arrêter aussitôt (la PR suivante). Puis un nouveau run, l'hôte sur secteur et libre : la cause est lue dans le
     code de l'installeur, pas encore confirmée par une installation qui passe ce point.
+- **Les fichiers s'écrivent par suites de secteurs** (`claude/io-write-runs`, M8, Io).
+  - **Avant.** Chaque secteur de 512 octets écrit était une commande ATA : 128 pour les 64 Kio d'un NtWriteFile. Sous
+    VirtualBox, l'installeur de *Ghost Recon* écrivait 370 Kio par seconde. Le processeur virtuel y passait 78 % du
+    temps arrêté, 7 100 fois par seconde, dont 6 100 pour les ports du disque.
+  - **Ce qui change.** `BlockDevice::write_sectors`, que chaque couche transmet (`PartitionDevice`, `SectorCache`,
+    `AtaDisk`, 256 secteurs par commande au plus) ; `FatVolume::write_into` écrit d'un coup les clusters qui se
+    suivent. Les secteurs vont au disque dans le même ordre. Une suite qui échoue quitte toute la mémoire du cache.
+  - **Vérifié** : tests hôte d'Io, dont un de `File` jusqu'au disque (64 Kio en une commande).
+  - Avec les blocs de 16 secteurs de `hal::ata` (l'entrée suivante), c'est le premier des deux remèdes à la lenteur de
+    l'installation de *Ghost Recon* sous VirtualBox. Le gain n'y est pas encore mesuré.
+- **Le disque lu et écrit par blocs de 16 secteurs** (`claude/hal-ata-multiple`, M8, HAL).
+  - **Avant.** Le pilote attendait chaque secteur, puis en passait les mots : deux accès aux ports par 512 octets, et
+    chacun arrête un processeur virtuel.
+  - **Ce qui change.** `hal::ata` passe par READ MULTIPLE et WRITE MULTIPLE : une attente et une chaîne de mots par
+    bloc (`MAX_BLOCK_SECTORS`, 8 Kio). `identify` règle les blocs par SET MULTIPLE MODE, d'après ce que le disque
+    annonce (le mot 47) ; un disque qui ne sait pas le faire, ou le refuse, garde les commandes d'un secteur à la fois.
+  - **Vérifié** : tests hôte de `hal::ata` ; `persistence` demande des blocs de 16 secteurs, relit ses fichiers au
+    second démarrage, puis `fsck.vfat`.
+  - Avec les écritures par suites de secteurs (`claude/io-write-runs`), c'est le second des deux remèdes à la lenteur
+    de l'installation de *Ghost Recon* sous VirtualBox.
 - **Sleep(0) coûte le relèvement** (`claude/ke-yield-boost`, M8, Ke ;
   [`compat/m8-smp.md`](compat/m8-smp.md#un-thread-qui-cède-le-processeur-gardait-son-relèvement-2026-12-22-corrigé)).
   - **Le défaut.** `smp-count` expirait de temps en temps, avant la PR 273 comme après. Un thread relevé qui cédait
@@ -39,6 +57,13 @@
   - **Vérifié** : trois tests hôte de `ke::sched` échouent sans la correction et passent avec. Les tests de `ke`
     passent, clippy et le noyau sans warning. En CI, `smp-count` passe dans 24 runs sur 24, le tour le plus long en
     3 ms ; sans la correction, 7 runs sur 24 avaient un tour de 4,3 à 5,0 s.
+- **Un nom d'objet vide est l'absence de nom** (`claude/ob-empty-name`, M8, Ob ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-deuxième-blocage--un-nom-dobjet-vide-le-2026-12-23)).
+  - **Le défaut.** `CreateEventW(L"")` échouait avec ERROR_INVALID_HANDLE : le nom vide désignait `\BaseNamedObjects`
+    lui-même. Le second étage de l'installeur de *Ghost Recon* (GOG) en mourait à son démarrage.
+  - **Ce qui change.** `ob::insert_object` crée l'objet sans nom, comme ReactOS, pour tous les types d'objets.
+  - **Vérifié** : un test hôte d'Ob, qui échoue sans la correction ; le scénario `empty-object-name`
+    (`tests/native/noname1.c`) attend la CI.
 - **Le journal d'une lecture du disque qui échoue** (`claude/ata-failure-log`, M8, HAL et Io ;
   [`compat/m8-smp.md`](compat/m8-smp.md#une-lecture-du-disque-qui-échoue-sous-whpx-2026-12-22-ouvert)).
   - **Avant.** Une lecture du disque système a échoué une fois sous WHPX dans un run de Quake (« READ SECTORS …
@@ -178,6 +203,9 @@
       interdit ces lignes (le run se refait, et la session du multiprocesseur en est avertie), et le banc compare
       aussi aux hachages de l'installeur ses quatre plus gros fichiers et une carte.
     - Le premier run (WHPX), quand l'hôte est libre ; puis les blocages un à un, chacun dans sa PR avec son test.
+    - Fait le 2026-12-23 (`claude/bench-stuck-dialog`) : le banc arrête l'installeur, et fait échouer le run, devant
+      un dialogue resté 30 s, ou si rien n'est installé (`tests/native/dialog_watch.h`, scénario `stuck-dialog` dans
+      la CI) ; il attendait la fin du délai, 4 heures.
   - **Vérifié.** Les tests de `xtask` (116) et son clippy ; trois mutations (la taille du fichier copié, `icd`
     exigé, un seul jeu sur le disque de l'ICD) font échouer les tests ; `grgog.c` compile sous `-Werror` (GCC 16 de
     MSYS2). Sur l'hôte, un harnais hors du dépôt a passé au MD5 du banc les vecteurs de la RFC 1321, un fichier de

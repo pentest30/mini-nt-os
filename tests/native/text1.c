@@ -9,7 +9,9 @@
  * (TextOutW transparent, ExtTextOutW opaque and clipped, in a bold font) and
  * user32's DrawTextW (words wrapped in a rectangle, a line centred in one,
  * the rectangle a text needs, a line cut to its rectangle) and the clip
- * region (IntersectClipRect, GetClipBox, SelectClipRgn). Each result goes to the
+ * region (IntersectClipRect, GetClipBox, SelectClipRgn), the transforms of a DC
+ * and the outline metrics that gdi32 computes with one of them (GetTransform,
+ * GetOutlineTextMetricsW). Each result goes to the
  * debug port (DbgPrint), where the scenario looks for it, and the drawing to
  * the screen, where it checks pixels; the program ends with EXIT_STATUS.
  *
@@ -114,6 +116,22 @@ typedef struct {
     BYTE tmCharSet;
 } TEXTMETRICW;
 
+/* OUTLINETEXTMETRICW up to its em square, and room for the rest and its
+   strings. */
+typedef struct {
+    UINT otmSize;
+    TEXTMETRICW otmTextMetrics;
+    BYTE otmFiller;
+    BYTE otmPanoseNumber[10];
+    UINT otmfsSelection;
+    UINT otmfsType;
+    int otmsCharSlopeRise;
+    int otmsCharSlopeRun;
+    int otmItalicAngle;
+    UINT otmEMSquare;
+    DWORD rest[256];
+} OUTLINETEXTMETRICW;
+
 typedef struct {
     LONG lfHeight;
     LONG lfWidth;
@@ -203,6 +221,11 @@ __declspec(dllimport) BOOL __stdcall GetTextExtentExPointW(HDC dc, const WCHAR *
                                                            int *fit, int *dx, SIZE *size);
 __declspec(dllimport) BOOL __stdcall GetTextExtentPoint32W(HDC dc, const WCHAR *string, int count, SIZE *size);
 __declspec(dllimport) BOOL __stdcall GetTextMetricsW(HDC dc, TEXTMETRICW *metrics);
+__declspec(dllimport) UINT __stdcall GetOutlineTextMetricsW(HDC dc, UINT size, OUTLINETEXTMETRICW *metrics);
+/* An XFORM, whose six floats the program only prints: their bits. */
+__declspec(dllimport) BOOL __stdcall GetTransform(HDC dc, DWORD spaces, DWORD *xform);
+__declspec(dllimport) BOOL __stdcall SetViewportOrgEx(HDC dc, int x, int y, void *old);
+__declspec(dllimport) BOOL __stdcall SetWindowOrgEx(HDC dc, int x, int y, void *old);
 __declspec(dllimport) int __stdcall IntersectClipRect(HDC dc, int left, int top, int right, int bottom);
 __declspec(dllimport) int __stdcall SelectClipRgn(HDC dc, void *region);
 __declspec(dllimport) HGDIOBJ __stdcall SelectObject(HDC dc, HGDIOBJ object);
@@ -294,6 +317,45 @@ static void clip_rect(HDC dc)
     kind = SelectClipRgn(dc, 0);
     GetClipBox(dc, &box);
     DbgPrint("[text] SelectClipRgn(NULL): %d, box %ld %ld %ld %ld\n", kind, box.left, box.top, box.right, box.bottom);
+}
+
+/* The outline metrics of the font chosen in the DC: as tall as
+   GetTextMetricsW says. */
+static void outline_metrics(HDC dc)
+{
+    static OUTLINETEXTMETRICW outline;
+    TEXTMETRICW metrics;
+    UINT size;
+
+    memset(&metrics, 0, sizeof metrics);
+    GetTextMetricsW(dc, &metrics);
+    size = GetOutlineTextMetricsW(dc, sizeof outline, &outline);
+    DbgPrint("[text] GetOutlineTextMetricsW(the bold font): %s, height %ld and %ld, em square %u\n",
+             size ? "done" : "failed", outline.otmTextMetrics.tmHeight, metrics.tmHeight, outline.otmEMSquare);
+}
+
+/* The transforms of a DC whose viewport is at 12, 4 and window at 10, 20:
+   world to page, world to device, page to device, device to world, and one
+   that does not exist; then without room for the matrix. */
+static void transforms(HDC dc)
+{
+    static const DWORD SPACES[] = {0x203, 0x204, 0x304, 0x402, 0x302};
+    DWORD xform[6];
+    BOOL got;
+    UINT i;
+
+    SetViewportOrgEx(dc, 12, 4, 0);
+    SetWindowOrgEx(dc, 10, 20, 0);
+    for (i = 0; i < sizeof SPACES / sizeof SPACES[0]; i++) {
+        memset(xform, 0, sizeof xform);
+        got = GetTransform(dc, SPACES[i], xform);
+        DbgPrint("[text] GetTransform(%lx): %d, %08lx %08lx %08lx %08lx, %08lx %08lx\n", SPACES[i], got, xform[0],
+                 xform[1], xform[2], xform[3], xform[4], xform[5]);
+    }
+    got = GetTransform(dc, 0x402, 0);
+    DbgPrint("[text] GetTransform(402) to NULL: %d, error %lu\n", got, GetLastError());
+    SetViewportOrgEx(dc, 0, 0, 0);
+    SetWindowOrgEx(dc, 0, 0, 0);
 }
 
 /* What the window paints: "Mino" in navy on its white background
@@ -408,6 +470,8 @@ static void check_metrics(HWND window)
     GetTextExtentPoint32W(dc, L"Mino", 4, &bold_size);
     DbgPrint("[text] GetTextExtentPoint32W(Mino): %ld x %ld, bold %ld x %ld\n", size.cx, size.cy, bold_size.cx,
              bold_size.cy);
+    outline_metrics(dc);
+    transforms(dc);
     SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
     {
         int fit = -1, dx[4] = {0, 0, 0, 0};

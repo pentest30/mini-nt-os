@@ -304,6 +304,27 @@ pub(super) fn nt_gdi_transform_points(arguments: &[u32]) -> NtStatus {
     NtStatus(u32::from(copy_to_user(u64::from(points_out), &points).is_ok()))
 }
 
+/// NtGdiGetTransform(hdc, iXform, pXForm) : BOOL, la matrice de la
+/// transformation `iXform` du DC (`win32k::gdi::dc::transform`) en `pXForm`.
+/// FALSE pour un pointeur nul (`ERROR_INVALID_PARAMETER`), un DC qui n'est pas
+/// au processus (`ERROR_INVALID_HANDLE`), une autre transformation ou une
+/// mémoire illisible. GetOutlineTextMetricsW de `gdi32` échoue sans elle, et
+/// `gdiplus` ne crée alors aucune police.
+pub(super) fn nt_gdi_get_transform(arguments: &[u32]) -> NtStatus {
+    let [hdc, spaces, xform] = arguments[..3] else { unreachable!("3 arguments") };
+    if xform == 0 {
+        return fail(ERROR_INVALID_PARAMETER, 0);
+    }
+    let Some(dc) = win32k::gdi::dc::lock(hdc) else { return fail(ERROR_INVALID_HANDLE, 0) };
+    let offset = win32k::gdi::dc::logical_offset(&dc.state());
+    let Some(matrix) = win32k::gdi::dc::transform(spaces, offset) else { return NtStatus(0) };
+    let mut bytes = [0u8; 24];
+    for (to, value) in bytes.chunks_exact_mut(4).zip(matrix) {
+        to.copy_from_slice(&value.to_le_bytes());
+    }
+    NtStatus(u32::from(copy_to_user(u64::from(xform), &bytes).is_ok()))
+}
+
 /// NtGdiRectVisible(hdc, prc) : BOOL, une partie du rectangle en `prc`
 /// tombe là où le DC peint (`win32k::gdi::dc::rect_visible`) ; FALSE pour un
 /// DC qui n'est pas au processus (`ERROR_INVALID_HANDLE`) ou un rectangle

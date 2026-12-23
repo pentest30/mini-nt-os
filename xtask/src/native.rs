@@ -148,6 +148,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["cwphook1.c"], "CWPHOOK1.EXE", Toolchain::MinGwWin32),
     (&["guismp1.c"], "GUISMP1.EXE", Toolchain::MinGwWin32),
     (&["pnp1.c"], "PNP1.EXE", Toolchain::MinGwWin32),
+    (&["boxwtch1.c"], "BOXWTCH1.EXE", Toolchain::MinGwWin32),
     (&["topdown1.c"], "TOPDOWN1.EXE", Toolchain::MinGwWin32),
     (&["sound1.c"], "SOUND1.EXE", Toolchain::MinGwWin32),
     (&["wave1.c"], "WAVE1.EXE", Toolchain::MinGwWin32),
@@ -156,6 +157,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["wavein1.c"], "WAVEIN1.EXE", Toolchain::MinGwWin32),
     (&["comsrv1.c"], "COMSRV1.EXE", Toolchain::MinGwWin32),
     (&["rename1.c"], "RENAME1.EXE", Toolchain::MinGwWin32),
+    (&["noname1.c"], "NONAME1.EXE", Toolchain::MinGwWin32),
     (&["minoinit.c"], "MINOINIT.EXE", Toolchain::MinGwWin32),
 ];
 
