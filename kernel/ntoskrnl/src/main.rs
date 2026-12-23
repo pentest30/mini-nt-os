@@ -10220,6 +10220,14 @@ fn mount_boot_volumes() {
         Some(Err(status)) => log::warn!("[boot] Io: the ATA system disk holds no supported volume: {status}"),
         None => {}
     }
+    if volumes.disk.is_some() {
+        let drive = if volumes.disk_primary {
+            hal::ata::AtaDrive::new(hal::ata::PRIMARY, false)
+        } else {
+            io_manager::SYSTEM_DISK
+        };
+        log::info!("[boot] Io: ATA {drive}: blocks of {} sectors", drive.block_sectors());
+    }
     match volumes.system {
         Some(system) => log::info!("[boot] Io: \\GLOBAL??\\C: -> {system}, \\SystemRoot -> {system}\\WINDOWS"),
         None => log::info!("[boot] Io: no boot RAM disk nor system disk, no system volume"),
