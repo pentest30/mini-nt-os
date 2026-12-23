@@ -150,6 +150,10 @@ jobs:
             args: --scenario region-data
             userland: true
             native: true
+          - name: memory at the top of the address space, MEM_TOP_DOWN, and the TEBs below it (M8, AMD + Intel)
+            args: --scenario mem-top-down
+            userland: true
+            native: true
           - name: a COM local server activated by CoGetClassObject, RpcSs in the session (M8)
             args: --scenario com-local-server
             userland: true

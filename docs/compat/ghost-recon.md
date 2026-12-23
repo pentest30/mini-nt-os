@@ -233,6 +233,38 @@ c0000006 font soupçonner le disque avant le jeu.
 `system32` du disque, les exporte toutes. Ses autres imports (`kernel32`, `user32`, `gdi32`, `winmm`, `advapi32`,
 `ole32`, `dinput8`, `d3d8`, et `dsound` et `wsock32` par ordinal) sont tous exportés par les DLL de ReactOS épinglé.
 
+### Le banc et le scénario
+
+Le scénario `ghost-recon-gog` (`requires = userland, native, icd, ghost-recon-gog`), à part du plancher du CD, met
+l'installeur dans `C:\GOG` du disque de l'ICD : le jeu dessine en Direct3D 8 par wined3d et llvmpipe. Ce disque porte
+aussi tout l'arbre de ReactOS et 1 400 Mio libres. `tests/native/grgog.c` (`GRGOG.EXE`), le shell de la session
+d'Administrator :
+- installe le jeu dans `C:\GOG Games\Ghost Recon` par l'installeur lui-même, en silence
+  (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`), et imprime son journal (`/LOG`) : ses lignes d'erreur et ses
+  60 dernières lignes ;
+- vérifie les sections de `GhostRecon.exe` (aucune `stxt`), l'absence du service `secdrv` avant et après
+  l'installation, puis après le jeu, et signale les fichiers de SafeDisc ;
+- renomme `dbghelp.dll`, lance le jeu avec `-nointro` dans son répertoire et le regarde 600 s.
+
+Les runs se font sur le PC du mainteneur, avec WHPX, jamais dans la CI.
+
+### Le premier blocage : `MEM_TOP_DOWN`, le 2026-12-23
+
+Le premier run, sur `main` c9efa068, n'a rien installé : 4 s après son départ, l'installeur a montré une boîte « Out of
+memory. », malgré `/SUPPRESSMSGBOXES`, et y est resté jusqu'à la fin du délai. Le PC s'est mis en veille 23 minutes
+plus tard, et le run est donc nul ; la boîte était déjà là. Aucune ligne « io: ATA », et le service `secdrv` absent
+avant l'installation ; les vérifications suivantes n'ont pas été atteintes.
+
+La cause, lue dans le code du chargeur d'Inno Setup (Delphi) :
+- il lit les chaînes de l'en-tête `setup-0`. La quatrième chaîne ANSI, le script compilé, fait 311 241 octets ;
+- pour un bloc de plus de 264 748 octets, le gestionnaire de mémoire de Delphi appelle
+  `VirtualAlloc(NULL, taille, MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE)`, et un échec lève EOutOfMemory ;
+- NtAllocateVirtualMemory ne connaissait pas `MEM_TOP_DOWN` et rendait STATUS_INVALID_PARAMETER.
+
+Mm donne maintenant à une telle plage la plus haute place libre, et Ps cherche la place d'un TEB plus bas que ce que le
+programme tient en haut de son espace. Le scénario `mem-top-down` fait le même appel, sans rien du jeu. Un nouveau run
+doit confirmer que l'installation passe ce point.
+
 ### Le troisième blocage : GetRegionData, le 2026-12-23
 
 Vu sous VirtualBox, avec les corrections des deux premiers blocages. Le second étage de l'installeur démarre, déballe ses
@@ -248,21 +280,6 @@ pixels, et le premier appel à NtGdiGetRegionData du journal série la précède
 win32k rend maintenant ces données (`rgnobj::data`) : l'en-tête, puis les rectangles en bandes, comme XP et ReactOS
 (`Region::bands`). Le scénario `region-data` vérifie la taille, l'ordre des rectangles et les erreurs, sans rien de
 l'installeur.
-
-### Le banc et le scénario
-
-Le scénario `ghost-recon-gog` (`requires = userland, native, icd, ghost-recon-gog`), à part du plancher du CD, met
-l'installeur dans `C:\GOG` du disque de l'ICD : le jeu dessine en Direct3D 8 par wined3d et llvmpipe. Ce disque porte
-aussi tout l'arbre de ReactOS et 1 400 Mio libres. `tests/native/grgog.c` (`GRGOG.EXE`), le shell de la session
-d'Administrator :
-- installe le jeu dans `C:\GOG Games\Ghost Recon` par l'installeur lui-même, en silence
-  (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`), et imprime son journal (`/LOG`) : ses lignes d'erreur et ses
-  60 dernières lignes ;
-- vérifie les sections de `GhostRecon.exe` (aucune `stxt`), l'absence du service `secdrv` avant et après
-  l'installation, puis après le jeu, et signale les fichiers de SafeDisc ;
-- renomme `dbghelp.dll`, lance le jeu avec `-nointro` dans son répertoire et le regarde 600 s.
-
-Les runs se font sur le PC du mainteneur, avec WHPX, jamais dans la CI.
 
 ## Ce que le jeu attend du système
 
