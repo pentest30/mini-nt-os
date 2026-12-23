@@ -342,12 +342,14 @@ silence, puis 660 Hz pendant 500 ms, en tampons de 50 ms ; il vérifie que le de
 finit (au moins les trois quarts de sa durée après la première écriture : finies à l'acceptation, les écritures
 reviendraient en quelques millisecondes ; à la copie dans l'anneau, vers 1,1 s), et la position en octets ; puis il écrit 2 s de silence et remet la sortie à zéro 300 ms plus
 tard : le tampon revient aussitôt, la position est 0. `xtask` retrouve ensuite les deux tons dans `sound.wav`
-(`sound = HZ MS` : fréquence à 2 % près, durée à 10 % près, dans l'ordre ; `xtask/src/wav.rs`).
+(`sound = HZ MS` : fréquence à 2 % près, durée à 10 % près, dans l'ordre ; `xtask/src/wav.rs`). Depuis
+[la conversion des formats](#les-formats-dune-voix), il joue aussi 880 Hz à 22 050 Hz et 550 Hz à 11 025 Hz en 8 bits
+mono.
 
 Pas encore : le mélange de plusieurs flux (un pin à la fois), les formats que le codec ne prend pas (8 bits, autres
 fréquences : refusés à l'ouverture), le volume du mixer appliqué aux données, les registres projetés sans cache,
 les interruptions du contrôleur. *DirectSound : [le quatrième pas](#directsound-le-quatrième-pas) ; le mélange :
-[le cinquième](#le-mélange-le-cinquième-pas).*
+[le cinquième](#le-mélange-le-cinquième-pas) ; les autres formats : [Les formats d'une voix](#les-formats-dune-voix).*
 
 ## DirectSound (le quatrième pas)
 
@@ -426,9 +428,9 @@ Ce que fait le noyau :
 - **Les voix** (`hda::stream::Playback`). Chaque pin ouvert est une voix, avec sa file d'écritures, son état KS, ses
   positions (`KSAUDIO_POSITION` : les octets de ses données, joués et acceptés) et sa remise à zéro. NtCancelIoFile
   sur un pin ne touche que les écritures de sa voix.
-- **Le bus.** L'anneau joue en 16 bits stéréo, à la fréquence du premier pin ouvert, gardée tant qu'un pin reste
-  ouvert : QEMU ne change le format du convertisseur que flux arrêté. Un pin d'une autre fréquence est refusé à sa
-  création (`STATUS_NO_MATCH`, l'instance rendue) ; un pin mono est joué sur les deux canaux. Le DMA tourne tant
+- **Le bus.** L'anneau joue en 16 bits stéréo, à la fréquence du premier pin ouvert (44,1 kHz si le convertisseur
+  ne la joue pas), gardée tant qu'un pin reste ouvert : QEMU ne change le format du convertisseur que flux arrêté.
+  Un pin d'un autre format est converti ([Les formats d'une voix](#les-formats-dune-voix)). Le DMA tourne tant
   qu'une voix est à RUN ; une seconde voix qui passe à RUN ne le relance pas (ce qui remettrait l'anneau à zéro).
 - **La somme.** Chaque échantillon de l'anneau a sa somme en 32 bits, et l'anneau en reçoit la valeur tenue aux
   bornes de 16 bits (la saturation, pas un retour à l'autre bout). Une voix va dans l'anneau comme le flux seul y
@@ -439,10 +441,28 @@ Ce que fait le noyau :
 - **Les trames.** Une écriture qui finit au milieu d'une trame est complétée de silence, et ses positions comptent
   ces octets : l'écriture suivante commence sur une trame, et les canaux restent à leur place.
 
-Les formats : 16 bits, mono ou stéréo, à 44,1 ou 48 kHz, ceux des plages du filtre. Pas encore : deux fréquences à
-la fois (il faudrait rééchantillonner : le second pin est refusé, et le *wave mapper* de `msacm32.drv` ne convertit
-pas la fréquence d'un pin refusé, chemin non essayé), 8 bits (hors des plages, refusé), le volume du mixer appliqué
-aux données.
+Pas encore : le volume du mixer appliqué aux données.
+
+### Les formats d'une voix
+
+*Ghost Recon* met le tampon primaire de DirectSound à 22 050 Hz. Le `dsound` de Wine rouvre alors la sortie à cette
+fréquence, que le pin refusait : SetFormat rendait E_FAIL, le moteur du son du jeu écrivait « Could not create
+Primary Buffer », et le jeu restait muet (vu sous VirtualBox le 2026-12-23). Sous XP, `kmixer` convertit ; ici, le
+pilote le fait aussi (`hda::stream`) :
+- le filtre donne une seule plage pour le rendu : 4 000 à 96 000 Hz, 8 ou 16 bits, mono ou stéréo ;
+- les données d'une voix restent dans leur format jusqu'au mélange, et ses positions comptent leurs octets ;
+- la trame `n` de la voix sur le bus se tire, par interpolation linéaire, des deux trames de la source autour de
+  `n * fréquence / fréquence du bus`. Elle ne dépend que de `n` et des données : le découpage en écritures ne
+  s'entend pas, et retirer une voix de la somme la rend exactement ;
+- une voix à la fréquence du bus passe telle quelle.
+
+La capture ne convertit rien : ses plages restent à 44,1 et 48 kHz, 16 bits.
+
+Pas encore : un filtre avant de baisser une fréquence (les aigus d'une voix à 96 kHz se replient).
+
+Les tests unitaires comparent chaque fréquence à un calcul en virgule flottante, le découpage des écritures, le 8
+bits, la pause et l'annulation. Le scénario `wave-out` retrouve dans `sound.wav` un ton à 22 050 Hz et un à 11 025 Hz
+en 8 bits mono ; `dsound` met d'abord le tampon primaire à 22 050 Hz, comme le jeu.
 
 Le scénario `sound-mix` (`tests/native/mix1.c` comme shell d'Administrator) lance un second processus de lui-même.
 Le premier (le fond) ouvre la sortie 0 en stéréo et met en file 440 Hz pendant 3 s ; le second (la voix) l'ouvre en

@@ -16,8 +16,11 @@
 # (three quarters of its length at least: a clock calibrated on a loaded host
 # runs some percent slow) and the byte position, then writes 2 s of silence
 # and resets the output: the buffer comes back at once, the position is 0.
+# Then it opens an output at 22050 Hz (880 Hz for 500 ms), and one at
+# 11025 Hz in 8-bit mono (550 Hz for 500 ms): the kernel converts them, the
+# converter playing 44.1 kHz in 16-bit stereo.
 #
-# Then xtask finds the two tones in sound.wav (`sound`): their frequency
+# Then xtask finds the four tones in sound.wav (`sound`): their frequency
 # within 2 %, their duration within 10 %, in this order.
 features = test-smss, interactive
 requires = userland, native
@@ -30,6 +33,8 @@ timeout = 600
 
 sound = 440 1000
 sound = 660 500
+sound = 880 500
+sound = 550 500
 
 expect = [boot] sound: HD Audio ICH6 at
 expect = [boot] sound: codec 0 output: converter 2, pin 3
@@ -39,6 +44,8 @@ expect = [wave] waveOutOpen: 44100 Hz, 2 channels
 expect = [wave] played 36 buffers in
 expect = [wave] position: 317520 bytes
 expect = [wave] reset: the buffer back, position 0
+expect = [wave] 22050 Hz, 2 channel(s), 16 bits: played, position 44100 bytes
+expect = [wave] 11025 Hz, 1 channel(s), 8 bits: played, position 5512 bytes
 expect = [wave] done
 forbid = [wave] FAIL
 forbid = [minoinit] stopped:

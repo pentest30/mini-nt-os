@@ -138,6 +138,14 @@ void WINAPI GuiStartup(void)
     description.dwSize = sizeof(description);
     description.dwFlags = DSBCAPS_PRIMARYBUFFER;
     check(IDirectSound_CreateSoundBuffer(sound, &description, &primary, 0), "CreateSoundBuffer (primary)");
+    /* Ghost Recon's: 22050 Hz, which the kernel converts. */
+    format.nSamplesPerSec = RATE / 2;
+    format.nAvgBytesPerSec = RATE / 2 * FRAME;
+    check(IDirectSoundBuffer_SetFormat(primary, &format), "SetFormat (primary, 22050 Hz)");
+    DbgPrint(TAG "DirectSound: the primary buffer at %lu Hz, %u channels\n", format.nSamplesPerSec,
+             format.nChannels);
+    format.nSamplesPerSec = RATE;
+    format.nAvgBytesPerSec = RATE * FRAME;
     check(IDirectSoundBuffer_SetFormat(primary, &format), "SetFormat (primary)");
     DbgPrint(TAG "DirectSound: the primary buffer at %lu Hz, %u channels\n", format.nSamplesPerSec,
              format.nChannels);
