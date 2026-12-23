@@ -60,7 +60,13 @@ pub struct Model {
     pub accesses: usize,
     /// The nanoseconds that a port access takes.
     pub access_ns: u64,
+    /// No TSC: the clock is the interrupt time, still here.
+    pub coarse_clock: bool,
+    /// The least time between a selection or a command and a status read.
+    pub soonest_status_ns: u64,
     time: u64,
+    /// When the drive was last selected or given a command.
+    told: u64,
     status: u8,
     error: u8,
     count: u8,
@@ -105,7 +111,10 @@ impl Model {
             commands: Vec::new(),
             accesses: 0,
             access_ns: 1_000,
+            coarse_clock: false,
+            soonest_status_ns: u64::MAX,
             time: 0,
+            told: 0,
             status: 0x50,
             error: 0,
             count: 0,
@@ -222,6 +231,7 @@ impl Model {
 
     /// The status of the drive, which a reset ends by being read.
     fn read_status(&mut self) -> u8 {
+        self.soonest_status_ns = self.soonest_status_ns.min(self.time - self.told);
         if let Work::Reset(left) = &mut self.work {
             // While SRST is set, the drive stays busy.
             if self.control & CONTROL_SRST == 0 {
@@ -296,6 +306,9 @@ pub unsafe fn outb(port: u16, value: u8) {
     access(|model| {
         // As QEMU: the command block is not written while a command runs.
         let busy = model.status & (STATUS_BSY | STATUS_DRQ) != 0;
+        if port == 0x176 || port == 0x177 {
+            model.told = model.time;
+        }
         match port {
             0x171..=0x177 if busy => {}
             0x172 => model.count = value,
@@ -328,9 +341,12 @@ pub unsafe fn outsw(port: u16, block: &[u8]) {
     });
 }
 
-/// A clock in nanoseconds.
+/// A clock in nanoseconds; without a TSC, the interrupt time.
 pub fn clock() -> (u64, u64) {
     with(|model| {
+        if model.coarse_clock {
+            return (0, 10_000_000);
+        }
         model.time += CLOCK_READ_NS;
         (model.time, 1_000_000_000)
     })

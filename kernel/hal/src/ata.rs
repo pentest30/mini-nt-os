@@ -357,10 +357,18 @@ const SECTOR: usize = 512;
 const LBA28_LIMIT: u64 = 1 << 28;
 const LBA28_MASK: u32 = (1 << 28) - 1;
 
-/// Les lectures du compteur de performance au plus entre deux relectures de
-/// l'état d'un disque en échec : un compteur figé (sans TSC, interruptions
-/// masquées) ne retient pas l'erreur.
+/// Les lectures du compteur de performance sans qu'il avance qui finissent une
+/// pause : un compteur figé (sans TSC, interruptions masquées) ne retient pas
+/// le pilote.
 const PAUSE_READS: u32 = 100_000;
+
+/// Le temps, en nanosecondes, qu'un disque peut mettre à répondre à son choix
+/// ou à lever BSY pour une commande (ATA) : son état ne se lit pas avant.
+const SETTLE_NS: u64 = 400;
+
+/// La fréquence du compteur de performance sans TSC : il est alors le temps
+/// d'interruption, qui avance par millisecondes.
+const COARSE_CLOCK: u64 = 10_000_000;
 
 const STATUS_ERR: u8 = 0x01;
 const STATUS_DRQ: u8 = 0x08;
@@ -454,6 +462,20 @@ fn poll_not_busy(mut status: impl FnMut() -> u8, mut clock: impl FnMut() -> u64,
     }
 }
 
+/// Attend `nanoseconds` au compteur de performance, sans accès aux ports.
+fn pause(nanoseconds: u64) {
+    let (start, frequency) = port::clock();
+    let ticks = (frequency * nanoseconds).div_ceil(1_000_000_000);
+    let mut last = start;
+    let mut frozen = 0;
+    while last.wrapping_sub(start) < ticks && frozen < PAUSE_READS {
+        core::hint::spin_loop();
+        let now = port::clock().0;
+        frozen = if now == last { frozen + 1 } else { 0 };
+        last = now;
+    }
+}
+
 impl AtaDrive {
     /// Le disque maître (ou esclave) du canal `channel`.
     pub const fn new(channel: Channel, slave: bool) -> Self {
@@ -508,8 +530,26 @@ impl AtaDrive {
     /// Choisit ce disque, avec les bits 24 à 27 du LBA, et attend 400 ns.
     fn select(&self, lba_high: u8) {
         self.outb(6, 0xE0 | (u8::from(self.slave) << 4) | (lba_high & 0x0F));
-        for _ in 0..4 {
-            self.alternate_status();
+        self.settle();
+    }
+
+    /// Écrit la commande `command` et attend 400 ns : l'état lu ensuite est
+    /// celui de cette commande.
+    fn issue(&self, command: u8) {
+        self.outb(7, command);
+        self.settle();
+    }
+
+    /// Attend [`SETTLE_NS`] au compteur de performance : un accès à un port
+    /// arrête un processeur virtuel, et l'attente d'usage en fait quatre. Ce
+    /// sont eux qui la font sans TSC (100 ns au moins par lecture).
+    fn settle(&self) {
+        if port::clock().1 > COARSE_CLOCK {
+            pause(SETTLE_NS);
+        } else {
+            for _ in 0..4 {
+                self.alternate_status();
+            }
         }
     }
 
@@ -562,7 +602,7 @@ impl AtaDrive {
         self.outb(3, lba as u8);
         self.outb(4, (lba >> 8) as u8);
         self.outb(5, (lba >> 16) as u8);
-        self.outb(7, command);
+        self.issue(command);
         let previous = self.channel.previous().swap(issued.pack(), Ordering::Relaxed);
         Ok((issued, Issued::unpack(previous)))
     }
@@ -583,17 +623,9 @@ impl AtaDrive {
             | u32::from(self.inb(4)) << 8
             | u32::from(self.inb(5)) << 16
             | (u32::from(self.inb(6)) & 0x0F) << 24;
-        let (_, frequency) = port::clock();
-        let step = (frequency / 8000).max(1);
         let mut later = [0u8; 8];
         for state in &mut later {
-            let start = port::clock().0;
-            for _ in 0..PAUSE_READS {
-                if port::clock().0.wrapping_sub(start) >= step {
-                    break;
-                }
-                core::hint::spin_loop();
-            }
+            pause(125_000);
             *state = self.alternate_status();
         }
         AtaError::Transfer(TransferError { issued, done: done as u16, cause, count, drive_lba, later, previous })
@@ -620,7 +652,7 @@ impl AtaDrive {
         self.block().store(0, Ordering::Relaxed);
         if block > 1 {
             self.outb(2, block);
-            self.outb(7, COMMAND_SET_MULTIPLE_MODE);
+            self.issue(COMMAND_SET_MULTIPLE_MODE);
             if self.wait_ready().is_ok() {
                 self.block().store(block, Ordering::Relaxed);
             }
@@ -644,7 +676,7 @@ impl AtaDrive {
         for register in 2..=5 {
             self.outb(register, 0);
         }
-        self.outb(7, COMMAND_IDENTIFY);
+        self.issue(COMMAND_IDENTIFY);
         if self.inb(7) == 0 {
             return Err(AtaError::NoDevice);
         }
@@ -723,7 +755,7 @@ impl AtaDrive {
         self.control(0);
         self.select(0);
         self.wait_not_busy(READY_TIMEOUT_MS)?;
-        self.outb(7, COMMAND_FLUSH_CACHE);
+        self.issue(COMMAND_FLUSH_CACHE);
         self.wait_ready_within(FLUSH_TIMEOUT_MS).map(drop)
     }
 }
