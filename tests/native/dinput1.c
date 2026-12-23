@@ -19,6 +19,10 @@
  * GetCursorPos, the cursor not moved yet), GetDeviceData the move and the
  * left button down and up; the cursor itself has moved (non-exclusive).
  *
+ * Past the edge: QEMU then moves it right by 1200, more than the screen has
+ * left of the cursor. The cursor stops at the edge; DirectInput still gives
+ * the whole move (a game that turns its view with the mouse counts on it).
+ *
  * The foreground (DISCL_FOREGROUND): another window of the program comes to
  * the foreground; dinput's WH_CALLWNDPROC hook sees the WM_ACTIVATE of the
  * devices' window and lets both devices go (DIERR_NOTACQUIRED), and Acquire
@@ -186,6 +190,31 @@ static void test_mouse(IDirectInputDevice8W *mouse)
     DbgPrint(TAG "mouse: lX %ld lY %ld; cursor %ld,%ld\n", dx, dy, cursor.x, cursor.y);
 }
 
+static void test_past_the_edge(IDirectInputDevice8W *mouse)
+{
+    DIDEVICEOBJECTDATA data[32];
+    DIMOUSESTATE state;
+    DWORD count, end;
+    LONG dx = 0, dy = 0;
+    POINT cursor;
+    HRESULT hr;
+
+    DbgPrint(TAG "waiting for the mouse past the edge\n");
+    for (end = GetTickCount() + 10000; dx < 1200 && (LONG)(GetTickCount() - end) < 0;) {
+        pump();
+        hr = IDirectInputDevice8_GetDeviceState(mouse, sizeof(state), &state);
+        if (FAILED(hr)) fail("GetDeviceState", hr);
+        dx += state.lX;
+        dy += state.lY;
+        count = 32;
+        hr = IDirectInputDevice8_GetDeviceData(mouse, sizeof(data[0]), data, &count, 0);
+        if (FAILED(hr)) fail("GetDeviceData", hr);
+        Sleep(10);
+    }
+    GetCursorPos(&cursor);
+    DbgPrint(TAG "past the edge: lX %ld lY %ld; cursor %ld,%ld\n", dx, dy, cursor.x, cursor.y);
+}
+
 /* DISCL_FOREGROUND: another window of the program comes to the foreground;
    dinput's WH_CALLWNDPROC hook sees the WM_ACTIVATE that the window of the
    devices receives and lets them go. Acquire then fails until the window is
@@ -253,6 +282,7 @@ DWORD WINAPI GuiStartup(void)
 
     test_keyboard(keyboard);
     test_mouse(mouse);
+    test_past_the_edge(mouse);
     test_foreground(keyboard, mouse, hwnd);
 
     IDirectInputDevice8_Unacquire(keyboard);
