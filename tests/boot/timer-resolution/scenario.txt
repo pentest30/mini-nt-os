@@ -4,7 +4,8 @@
 # of 1 ms and a periodic multimedia timer of 1 ms to take about a
 # millisecond. The pinned ReactOS's winmm (Wine's) never asks the kernel, and
 # the clock interrupted every 10 ms: Sleep(1) took 10 ms. The clock now
-# interrupts every millisecond from the start.
+# interrupts for each timer that comes due, at most every millisecond, from
+# the start; without one, every 10 ms.
 # 1. NtQueryTimerResolution gives a current resolution of 1 ms; the process's
 #    NtSetTimerResolution request is withdrawn once, then there is none;
 # 2. Sleep(1) and a wait of 1 ms take 3 ms at most on average;

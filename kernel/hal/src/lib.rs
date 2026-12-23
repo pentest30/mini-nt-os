@@ -16,6 +16,7 @@ pub mod ata;
 pub mod bochs;
 pub mod bugcheck;
 pub mod callout;
+pub mod clock;
 pub mod cpuid;
 pub mod fb;
 pub mod fpu;
@@ -77,7 +78,7 @@ pub unsafe fn init() {
         if rtc::init().is_none() {
             log::warn!("HAL: the real-time clock gives no valid date: the system time starts in 1601");
         }
-        timer::init(); // APIC timer calibration + periodic tick (needs IDT)
+        timer::init(); // APIC timer calibration + first clock interrupt armed (needs IDT)
         pcr::set_current_apic_id(timer::local_apic_id());
         tlb::init(); // the directory the boot processor runs in, in its KPCR
         ps2::init(); // flush PS/2 output buffer left by UEFI firmware

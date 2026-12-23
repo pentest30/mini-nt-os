@@ -384,7 +384,8 @@ fois : aucune livrée en moins de 1,1 ms, 4 entre 1,1 et 5 ms, 196 au-delà de 5
 
 **La correction.** `tpr_self_test` et `clock_self_test` lisaient le temps d'interruption juste après la baisse. Ils
 passent maintenant par `hal::timer::clock_interrupt_unmasked` : l'interruption est prise, ou elle l'est avant d'être
-restée en attente pendant 30 (ou 100) périodes de l'horloge. Une interruption encore masquée échoue toujours. Les
+restée en attente pendant 30 (ou 100) périodes de l'horloge
+(des millisecondes du TSC depuis que l'horloge n'a plus de période, ADR-028). Une interruption encore masquée échoue toujours. Les
 auto-tests passent sous VirtualBox. Un processeur réel et QEMU la prennent à la baisse même, comme avant.
 
 **Les périodes de l'APIC.** Avec cette correction, quatre démarrages ont passé, puis `clock_self_test` en a arrêté deux :

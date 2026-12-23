@@ -12,6 +12,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 extern crate alloc;
+mod clock_check;
 mod disk;
 mod dma;
 mod hardware;
@@ -413,6 +414,9 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     quantum_self_test();
     dpc_self_test();
     ke_self_test();
+    clock_check::at_rest("smoke");
+    clock_check::check_short_waits("smoke", 0, clock_check::measure_short_waits());
+    clock_check::check_periodic_timer("smoke");
     boost_self_test();
     apc_self_test();
     address_space_self_test();
@@ -931,43 +935,36 @@ fn symbols_self_test() {
     log::info!("[smoke] symbols: kernel functions found by address");
 }
 
-/// The clock periods in `ms` milliseconds. The self-tests that check what the
-/// IRQL masks wait in periods, which last 1 ms since ADR-028; their windows
-/// keep the length they had with the 10 ms clock.
-const fn clock_periods(ms: u64) -> u32 {
-    (ms / hal::timer::CLOCK_INTERVAL_MS) as u32
-}
-
 /// The IRQL is the APIC's TPR (`hal::irql`): the clock interrupt is taken at
 /// DISPATCH_LEVEL, held pending at HIGH_LEVEL, and taken when the IRQL
-/// drops. Each watch counts only the periods where the APIC holds the
+/// drops. Each watch counts only the milliseconds where the APIC holds the
 /// interrupt pending (`hal::timer::watch_clock_interrupt`). Under TCG, a
-/// loaded host can leave the timer's interrupt unraised for more than 30
-/// periods: spinning 30 periods and looking failed, or would have failed,
-/// seven `smoke` runs of twelve under 16 busy processes on 12 cores
-/// (docs/compat/m8-timers.md), and `minmax` on Intel on 2026-12-10, when the
-/// window was 3 periods.
+/// loaded host can leave the timer's interrupt unraised for more than 30 ms:
+/// spinning 30 ms and looking failed, or would have failed, seven `smoke`
+/// runs of twelve under 16 busy processes on 12 cores
+/// (docs/compat/m8-timers.md), and `minmax` on Intel on 2026-12-10, with 3
+/// periods of 10 ms.
 fn tpr_self_test() {
     use hal::irql::{Irql, IrqlGuard};
     use hal::timer::ClockWatch;
 
-    const PERIODS: u32 = clock_periods(30);
+    const WATCHED_MS: u32 = 30;
     assert!(x86_64::instructions::interrupts::are_enabled());
     {
         let _dispatch = IrqlGuard::raise(Irql::Dispatch);
-        let seen = hal::timer::watch_clock_interrupt(PERIODS);
+        let seen = hal::timer::watch_clock_interrupt(WATCHED_MS);
         assert_eq!(seen, ClockWatch::Taken, "no clock interrupt at DISPATCH_LEVEL");
     }
     let masked_at;
     {
         let _high = IrqlGuard::raise(Irql::High);
         masked_at = hal::timer::interrupt_time();
-        let seen = hal::timer::watch_clock_interrupt(PERIODS);
+        let seen = hal::timer::watch_clock_interrupt(WATCHED_MS);
         assert_eq!(seen, ClockWatch::Masked, "clock interrupt not held pending at HIGH_LEVEL");
         assert_eq!(hal::timer::interrupt_time(), masked_at, "clock interrupt delivered at HIGH_LEVEL");
     }
     assert!(
-        hal::timer::clock_interrupt_unmasked(masked_at, PERIODS),
+        hal::timer::clock_interrupt_unmasked(masked_at, WATCHED_MS),
         "pending clock interrupt not delivered on IRQL drop"
     );
     log::info!("[smoke] TPR: clock ticks at DISPATCH_LEVEL, masked at HIGH_LEVEL, delivered on drop");
@@ -980,30 +977,29 @@ fn tpr_self_test() {
 /// QEMU's timers, docs/compat/m8-direct3d.md). The interrupt is pending when
 /// the IRQL drops: a loaded host can raise it late (`tpr_self_test`).
 ///
-/// The time masked is the TSC's, not periods of the APIC timer: VirtualBox
-/// can count these faster for a while (100 of them in 93 ms,
-/// docs/compat/vbox.md).
+/// The time masked is the TSC's, not the APIC timer's: VirtualBox can count
+/// this one faster for a while (100 ms of it in 93, docs/compat/vbox.md).
 fn clock_self_test() {
     use hal::irql::{Irql, IrqlGuard};
     use hal::timer::ClockWatch;
 
-    const MASKED_MS: u64 = 100;
+    const MASKED_MS: u32 = 100;
     let before;
     {
         let _high = IrqlGuard::raise(Irql::High);
         before = hal::timer::interrupt_time();
-        hal::timer::delay_microseconds(MASKED_MS * 1_000);
+        hal::timer::delay_microseconds(u64::from(MASKED_MS) * 1_000);
         let seen = hal::timer::watch_clock_interrupt(1);
         assert_eq!(seen, ClockWatch::Masked, "clock interrupt not held pending at HIGH_LEVEL");
     }
     // A hypervisor can deliver it after the drop.
-    assert!(
-        hal::timer::clock_interrupt_unmasked(before, clock_periods(MASKED_MS)),
-        "clock interrupt not delivered on IRQL drop"
-    );
+    assert!(hal::timer::clock_interrupt_unmasked(before, MASKED_MS), "clock interrupt not delivered on IRQL drop");
     // From the last tick before the masking to the first one after it.
     let advance = hal::timer::interrupt_time() - before;
-    assert!(advance >= MASKED_MS * 10_000, "{MASKED_MS} ms masked advanced the interrupt time by {advance} x 100 ns");
+    assert!(
+        advance >= u64::from(MASKED_MS) * 10_000,
+        "{MASKED_MS} ms masked advanced the interrupt time by {advance} x 100 ns"
+    );
     log::info!("[smoke] clock: {MASKED_MS} ms masked at HIGH_LEVEL cost no time");
 }
 
@@ -1079,10 +1075,11 @@ fn deferred_preemption_self_test() {
 }
 
 /// Checks the quantum's length (ADR-028, `ke::clock`): two ticks of 10 ms,
-/// whatever the clock's interval. The boot thread and a kernel thread of its
-/// priority both spin and take turns at each quantum end: about ten switches
-/// in 200 ms. Charged at each clock interrupt (every millisecond), the
-/// quantum would last 2 ms: about a hundred.
+/// however often the clock interrupts. A timer of 1 ms has it interrupt every
+/// millisecond meanwhile. The boot thread and a kernel thread of its priority
+/// both spin and take turns at each quantum end: about ten switches in
+/// 200 ms. Charged at each clock interrupt, the quantum would last 2 ms:
+/// about a hundred.
 ///
 /// The switches are judged against the clock interrupts that charged the
 /// quantum (`hal::timer::tick_interrupts`, `ke::sched::spinning_quantum_ends`),
@@ -1116,20 +1113,22 @@ fn quantum_self_test() {
     }
     let tid = spawn_kernel_thread(ke::sched::NORMAL_PRIORITY, peer, core::ptr::null_mut());
 
+    let interrupts = hal::pcr::current().clock_interrupts();
     let switches = ke::sched::context_switches();
     let charged = hal::timer::tick_interrupts();
     let start = hal::timer::interrupt_time();
-    loop {
+    clock_check::with_periodic_timer(|_| loop {
         let elapsed = hal::timer::interrupt_time() - start;
         let enough = hal::timer::tick_interrupts() - charged >= CHARGES;
         if elapsed >= MAX_MS * MS as u64 || (elapsed >= MIN_MS * MS as u64 && enough) {
             break;
         }
         core::hint::spin_loop();
-    }
+    });
     let finish = hal::timer::interrupt_time();
     let switches = ke::sched::context_switches() - switches;
     let charged = hal::timer::tick_interrupts() - charged;
+    let interrupts = hal::pcr::current().clock_interrupts() - interrupts;
     let ticks = u64::from(hal::timer::ticks_completed(start, finish));
     let run_ms = (finish - start) / MS as u64;
     STOP.store(true, Ordering::Release);
@@ -1146,8 +1145,8 @@ fn quantum_self_test() {
          {least} to {most} expected) between two spinning threads of one priority: the quantum is not 20 ms"
     );
     log::info!(
-        "[smoke] Ke: quantum of 20 ms with a clock at 1 ms: {switches} switches in {run_ms} ms, \
-         {charged} clock interrupts charged it"
+        "[smoke] Ke: quantum of 20 ms with a timer of 1 ms: {switches} switches in {run_ms} ms, \
+         {charged} of {interrupts} clock interrupts charged it"
     );
 }
 
@@ -1699,11 +1698,11 @@ fn demand_paging_self_test() {
 /// A copy from outside a space (`AddressSpace::read_bytes`, MmCopyVirtualMemory)
 /// against another thread that resolves the same page: the boot thread reads
 /// committed pages never touched, one after the other, while a thread above it,
-/// woken at each clock interrupt (every millisecond), writes the page being
-/// read. An interrupt that lands as the copy finds its page absent switches to
-/// that thread, which maps the page; the copy must then read it, not take the
-/// page now present for an access violation (the STOP 0x1E once seen in
-/// `process_round`).
+/// woken every millisecond by the clock interrupt its wait asks for, writes the
+/// page being read. An interrupt that lands as the copy finds its page absent
+/// switches to that thread, which maps the page; the copy must then read it,
+/// not take the page now present for an access violation (the STOP 0x1E once
+/// seen in `process_round`).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, interrupts enabled.
@@ -9854,8 +9853,8 @@ fn starvation_test() {
     // the start of the tick it was readied in (at or after the tick of
     // START), and raised by the first pass after its 400th boundary, which
     // the thread then sees passed: at least 400 boundaries from START to
-    // RAN_AT. With START anywhere in its tick (the interrupt time comes
-    // every millisecond, ADR-028), that is more than 3 990 ms, not 4 s: the
+    // RAN_AT. With START anywhere in its tick (a timer can advance the
+    // interrupt time in the middle, ADR-028), that is more than 3 990 ms, not 4 s: the
     // scenario failed once in CI at 3 998 ms. The pass comes at most a
     // second and a tick after the 400th boundary: under 6 s.
     let ticks = u64::from(hal::timer::ticks_completed(start, ran_at));
