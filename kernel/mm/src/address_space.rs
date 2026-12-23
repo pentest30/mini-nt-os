@@ -276,8 +276,38 @@ impl AddressSpace {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn allocate(&self, base: u64, size: u64, alloc_type: AllocType, protect: PageProtect) -> Result<u64, NtStatus> {
+        self.allocate_below(base, size, alloc_type, protect, USER_VA_END)
+    }
+
+    /// Comme [`allocate`](Self::allocate), mais une plage sans base finit à
+    /// `limit` au plus (`virtual_alloc::allocate_below`).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn allocate_below(
+        &self,
+        base: u64,
+        size: u64,
+        alloc_type: AllocType,
+        protect: PageProtect,
+        limit: u64,
+    ) -> Result<u64, NtStatus> {
         let mut mapper = self.mapper();
-        virtual_alloc::allocate(&mut self.vad.lock(), Some(&mut mapper), base, size, alloc_type, protect)
+        virtual_alloc::allocate_below(&mut self.vad.lock(), Some(&mut mapper), base, size, alloc_type, protect, limit)
+    }
+
+    /// Réserve et commite la plus haute page libre sous `limit`, où qu'elle
+    /// soit, sans l'alignement de 64 Kio d'une plage : la place d'un TEB
+    /// (MmCreateTeb).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn allocate_highest_page(&self, limit: u64, protect: PageProtect) -> Result<u64, NtStatus> {
+        let mut mapper = self.mapper();
+        let mut vad = self.vad.lock();
+        let page = vad.find_free_gap_top_down(USER_VA_START, limit, PAGE, PAGE).ok_or(STATUS_NO_MEMORY)?;
+        let commit = AllocType::MEM_RESERVE | AllocType::MEM_COMMIT;
+        virtual_alloc::allocate(&mut vad, Some(&mut mapper), page, PAGE, commit, protect)
     }
 
     /// NtFreeVirtualMemory dans cet espace (`virtual_alloc::free`) : les pages

@@ -1,0 +1,28 @@
+# Memory at the top of the address space, MEM_TOP_DOWN (tests/native/
+# topdown1.c, MinGW, linked to ReactOS's kernel32): TOPDOWN1.EXE takes the
+# place of winlogon.exe. Delphi's memory manager takes each block above 264
+# KiB by VirtualAlloc(NULL, size, MEM_COMMIT | MEM_TOP_DOWN), a flag that
+# NtAllocateVirtualMemory refused (STATUS_INVALID_PARAMETER): the GOG
+# installer of Ghost Recon said "Out of memory." and stopped.
+# 1. that call: committed, zeroed, at the top, then below the first block;
+# 2. without the flag, at the bottom;
+# 3. with ZeroBits, below its limit both ways;
+# 4. the top 32 MiB taken, 128 threads alive: their TEBs go below (Ps looked
+#    for their places in the 16 MiB under the PEB only);
+# 5. the place of a freed block taken again.
+features = test-smss
+requires = userland, native
+initial-command = TOPDOWN1.EXE
+cpus     = default, intel
+timeout  = 180
+
+expect = [topdown] started
+expect = [topdown] step 1: two blocks at the top, committed, zeroed, the second below the first
+expect = [topdown] step 2: without MEM_TOP_DOWN, a block at the bottom
+expect = [topdown] step 3: with ZeroBits 4, both blocks below 0x10000000, the one from the top above
+expect = [topdown] step 4: the top taken, 128 of 128 threads alive, the lowest TEB below it
+expect = [topdown] step 5: a freed block's place taken again, zeroed
+expect = [topdown] done
+
+forbid = *** STOP:
+forbid = [topdown] FAIL
