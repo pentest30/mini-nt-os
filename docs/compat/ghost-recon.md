@@ -251,6 +251,23 @@ d'Administrator :
 
 Les runs se font sur le PC du mainteneur, avec WHPX, jamais dans la CI.
 
+### Le premier blocage : `MEM_TOP_DOWN`, le 2026-12-23
+
+Le premier run, sur `main` c9efa068, n'a rien installé : 4 s après son départ, l'installeur a montré une boîte « Out of
+memory. », malgré `/SUPPRESSMSGBOXES`, et y est resté jusqu'à la fin du délai. Le PC s'est mis en veille 23 minutes
+plus tard, et le run est donc nul ; la boîte était déjà là. Aucune ligne « io: ATA », et le service `secdrv` absent
+avant l'installation ; les vérifications suivantes n'ont pas été atteintes.
+
+La cause, lue dans le code du chargeur d'Inno Setup (Delphi) :
+- il lit les chaînes de l'en-tête `setup-0`. La quatrième chaîne ANSI, le script compilé, fait 311 241 octets ;
+- pour un bloc de plus de 264 748 octets, le gestionnaire de mémoire de Delphi appelle
+  `VirtualAlloc(NULL, taille, MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE)`, et un échec lève EOutOfMemory ;
+- NtAllocateVirtualMemory ne connaissait pas `MEM_TOP_DOWN` et rendait STATUS_INVALID_PARAMETER.
+
+Mm donne maintenant à une telle plage la plus haute place libre, et Ps cherche la place d'un TEB plus bas que ce que le
+programme tient en haut de son espace. Le scénario `mem-top-down` fait le même appel, sans rien du jeu. Un nouveau run
+doit confirmer que l'installation passe ce point.
+
 ## Ce que le jeu attend du système
 
 | Point | Attente | Composant concerné |

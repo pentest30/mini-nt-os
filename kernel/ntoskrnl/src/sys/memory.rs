@@ -6,7 +6,7 @@ use abi::ntstatus::{
     STATUS_INVALID_PARAMETER_3, STATUS_NO_MEMORY, STATUS_SUCCESS,
 };
 use ke::usermem::UserPtr;
-use mm::vad::PageProtect;
+use mm::vad::{PageProtect, USER_VA_END};
 use mm::virtual_alloc::{AllocType, FreeType, PAGE_SIZE};
 use ps::eprocess::{PROCESS_QUERY_INFORMATION, PROCESS_VM_OPERATION};
 
@@ -19,9 +19,10 @@ const MAX_ZERO_BITS: u32 = 21;
 /// NtAllocateVirtualMemory(ProcessHandle, *BaseAddress, ZeroBits,
 /// *RegionSize, AllocationType, Protect) : réserve ou commite dans le
 /// processus (`PROCESS_VM_OPERATION`), puis rend la base et la taille de la
-/// plage, en pages. Avec `ZeroBits`, une nouvelle plage doit finir sous
-/// 2^(32 - ZeroBits) : sinon elle est rendue et l'appel échoue avec
-/// `STATUS_NO_MEMORY`.
+/// plage, en pages. Une plage sans base va le plus bas où elle tient, ou le
+/// plus haut avec `MEM_TOP_DOWN`. Avec `ZeroBits`, une nouvelle plage finit
+/// sous 2^(32 - ZeroBits) : sans la place, ou si celle que désigne l'appelant
+/// n'y finit pas, l'appel échoue avec `STATUS_NO_MEMORY`.
 pub(super) fn nt_allocate_virtual_memory(arguments: &[u32]) -> NtStatus {
     match allocate(arguments) {
         Ok(()) => STATUS_SUCCESS,
@@ -40,11 +41,11 @@ fn allocate(arguments: &[u32]) -> Result<(), NtStatus> {
     let process = super::reference_process(arguments[0], PROCESS_VM_OPERATION)?;
     let base = u64::from(base_address.read()?);
     let size = u64::from(region_size.read()?);
-    let start = process.with_space(|space| space.allocate(base, size, alloc_type, protect))??;
+    let limit = USER_VA_END.min(1 << (32 - zero_bits));
+    let start = process.with_space(|space| space.allocate_below(base, size, alloc_type, protect, limit))??;
     let end =
         if base == 0 { start + size.next_multiple_of(PAGE_SIZE) } else { (base + size).next_multiple_of(PAGE_SIZE) };
-    let new_range = base == 0 || alloc_type.contains(AllocType::MEM_RESERVE);
-    if zero_bits != 0 && new_range && end > 1u64 << (32 - zero_bits) {
+    if alloc_type.contains(AllocType::MEM_RESERVE) && end > limit {
         let _ = process.with_space(|space| space.free(start, 0, FreeType::MEM_RELEASE));
         return Err(STATUS_NO_MEMORY);
     }

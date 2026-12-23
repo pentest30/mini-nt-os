@@ -26,7 +26,9 @@
 //! - Quantum : deux ticks d'horloge, comptés en tiers de tick. Une attente en
 //!   coûte un tiers : un thread qui attend souvent finit aussi ses quanta. Au
 //!   terme d'un quantum, le thread cède la place aux threads prêts de même
-//!   priorité et repasse en queue de sa file.
+//!   priorité et repasse en queue de sa file. Céder le processeur (Sleep(0))
+//!   compte comme une fin de quantum : un thread qui cède sans cesse perd aussi
+//!   son relèvement.
 //! - Attente : le dispatcher (`Platform::swap_thread`) bascule vers le thread prêt
 //!   le plus prioritaire, ou vers idle.
 //! - Boosts : un thread a une priorité de base et une priorité courante. Réveillé
@@ -808,9 +810,17 @@ impl Scheduler {
     /// Le thread courant du processeur `cpu` cède le reste de son quantum
     /// (Sleep(0) : KeDelayExecutionThread d'un intervalle nul) à un thread
     /// prêt de sa priorité que `cpu` peut prendre : s'il y en a un, le courant
-    /// passe en queue de sa file avec un quantum neuf (il peut désigner un
-    /// autre processeur), et le premier de la file devient courant ; sinon rien
-    /// ne change (`None`).
+    /// finit son quantum ([`end_quantum`] : un quantum neuf, et sa priorité
+    /// perd un niveau, ou revient à sa base après un relèvement contre la
+    /// famine), passe en queue de sa file (il peut désigner un autre
+    /// processeur), et le premier de la file devient courant ; sinon rien ne
+    /// change (`None`).
+    ///
+    /// Comme NtYieldExecution de ReactOS, qui recalcule la priorité du thread
+    /// qui cède (KiComputeNewPriority). Avec un quantum neuf seul, des threads
+    /// relevés qui se cédaient le processeur ne finissaient aucun quantum et
+    /// gardaient leur relèvement : un thread prêt de leur base attendait le
+    /// relèvement contre la famine, 4 à 5 s (smp-count, 2026-12-22).
     pub fn yield_to_equal(&mut self, cpu: usize) -> Option<*mut Thread> {
         let cur = self.current[cpu];
         if cur == self.idle[cpu] {
@@ -822,9 +832,9 @@ impl Scheduler {
         }
         let next = self.pop_highest(cpu)?;
         // SAFETY: l'ordonnanceur ne tient que des threads valides ; le thread
-        // courant n'est dans aucune file.
+        // courant n'est dans aucune file, sa priorité peut changer.
         unsafe {
-            (*cur).quantum = QUANTUM;
+            end_quantum(cur);
             self.ready(cur, false);
         }
         Some(self.make_current(cpu, next))
@@ -2500,6 +2510,105 @@ mod tests {
         assert_eq!(s.yield_to_equal(0), Some(other));
         assert_eq!(s.yield_to_equal(0), Some(boot), "behind its peers, then its turn");
         assert_eq!(s.select_next(0), peer, "the queue goes on in order");
+    }
+
+    /// `cpu` spins on Sleep(0) for at most `ticks` clock ticks: at each one,
+    /// its thread yields ([`Scheduler::yield_to_equal`]), then the tick is
+    /// charged ([`Scheduler::dispatch`]). The tick at which `target` became
+    /// current, if it did.
+    fn spin_on_yields(s: &mut Scheduler, cpu: usize, target: *mut Thread, ticks: u32) -> Option<u32> {
+        for tick in 0..ticks {
+            s.yield_to_equal(cpu);
+            if s.current[cpu] == target {
+                return Some(tick);
+            }
+            s.dispatch(cpu, 1);
+            if s.current[cpu] == target {
+                return Some(tick);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn boosted_peers_that_yield_to_each_other_lose_their_boost() {
+        // smp-count (2026-12-22): two threads woken with a boost spin on
+        // Sleep(0), each yielding to the other. A yield that gave a fresh
+        // quantum and kept the priority never ended a quantum: the boost
+        // stayed, and a ready thread of their base waited for the starvation
+        // raise, 4 to 5 s later. NtYieldExecution of ReactOS recomputes the
+        // priority of the thread that yields (KiComputeNewPriority).
+        let (mut s, boot) = scheduler();
+        let (a, b) = (thread(NORMAL_PRIORITY), thread(NORMAL_PRIORITY));
+        // SAFETY: test threads, out of the queues.
+        unsafe {
+            assert!(s.ready_unwaited(a, 1), "boosted above the boot thread");
+            s.ready_unwaited(b, 1);
+        }
+        assert_eq!(s.dispatch(0, 0), Some(a), "the boot thread preempted");
+        assert_eq!((priority(a), priority(b)), (NORMAL_PRIORITY + 1, NORMAL_PRIORITY + 1));
+        assert_eq!(s.yield_to_equal(0), Some(b), "a yields to its peer");
+        assert_eq!(priority(a), NORMAL_PRIORITY, "the yield cost a its boost");
+        let ran = spin_on_yields(&mut s, 0, boot, STARVATION_TICKS as u32);
+        assert!(
+            ran.is_some_and(|tick| tick <= QUANTUM_TICKS),
+            "the boot thread runs once b's quantum ends, not after the starvation raise: {ran:?}"
+        );
+        assert_eq!(priority(b), NORMAL_PRIORITY, "b decayed at the end of its quantum");
+    }
+
+    #[test]
+    fn three_boosted_peers_on_two_processors_let_a_thread_of_their_base_run() {
+        // smp-count's rounds: the process on two processors, three threads
+        // boosted by one spin on Sleep(0), the main thread, at its base,
+        // ready on the same processors.
+        let (mut s, boot) = processors(2);
+        let main = with_affinity(NORMAL_PRIORITY, 0b11);
+        let peers = [0; 3].map(|_| with_affinity(NORMAL_PRIORITY, 0b11));
+        // SAFETY: test threads, out of the queues.
+        unsafe {
+            for &peer in &peers {
+                s.ready_unwaited(peer, 1);
+            }
+        }
+        s.take_pokes();
+        assert_eq!(s.dispatch(1, 0), Some(peers[0]));
+        assert_eq!(s.dispatch(0, 0), Some(peers[1]), "the boot thread preempted");
+        // The boot thread waits: main takes its place in the queue.
+        // SAFETY: test threads; the boot thread is ready, not current.
+        unsafe { s.unready(boot) };
+        ready(&mut s, main, false);
+        s.take_pokes();
+        let mut ran = None;
+        for tick in 0..STARVATION_TICKS as u32 {
+            for cpu in 0..2 {
+                s.yield_to_equal(cpu);
+                s.dispatch(cpu, 1);
+            }
+            if s.current.contains(&main) {
+                ran = Some(tick);
+                break;
+            }
+        }
+        assert!(
+            ran.is_some_and(|tick| tick <= 2 * QUANTUM_TICKS),
+            "main runs within two quanta, not after the starvation raise: {ran:?}"
+        );
+    }
+
+    #[test]
+    fn a_starved_thread_that_yields_loses_its_raise() {
+        let (mut s, boot) = scheduler();
+        let low = thread(4);
+        ready(&mut s, low, false);
+        s.clock = STARVATION_TICKS;
+        assert!(s.scan_starved(STARVATION_TICKS));
+        assert_eq!(s.dispatch(0, 0), Some(low), "raised to fifteen, above the boot thread");
+        let peer = thread(LOW_REALTIME_PRIORITY - 1);
+        ready(&mut s, peer, false);
+        assert_eq!(s.yield_to_equal(0), Some(peer));
+        assert_eq!((priority(low), quantum(low)), (4, QUANTUM), "back at its base, with a fresh quantum");
+        assert_eq!(priority(boot), NORMAL_PRIORITY);
     }
 
     #[test]

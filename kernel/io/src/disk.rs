@@ -87,6 +87,7 @@ impl fmt::Display for Reported {
             AtaError::Device(status, error) => write!(f, "device error (status {status:#04X}, error {error:#04X})"),
             AtaError::NoDevice => f.write_str("no device"),
             AtaError::OutOfRange => write!(f, "out of range (disk of {} sectors)", self.disk_sectors),
+            AtaError::Transfer(transfer) => write!(f, "{transfer}"),
         }
     }
 }
@@ -192,6 +193,7 @@ mod tests {
     extern crate std;
 
     use super::*;
+    use hal::ata::{Cause, Issued, TransferError};
     use std::string::{String, ToString};
     use std::sync::{Mutex, Once};
     use std::vec::Vec;
@@ -284,6 +286,27 @@ mod tests {
             ]
         );
 
+        // A command stopped on the way: where, and what the drive said.
+        let stopped = disk(
+            0,
+            AtaError::Transfer(TransferError {
+                issued: Issued { command: 0x20, lba: 7, sectors: 1 },
+                done: 0,
+                cause: Cause::NoData(0x50, 0x00),
+                count: 0,
+                drive_lba: 8,
+                later: [0x50; 8],
+                previous: None,
+            }),
+        );
+        assert_eq!(stopped.read_sector(7, &mut sector), Err(FatError::Io));
+        assert_eq!(
+            take_lines(),
+            ["io: ATA test drive: READ SECTORS at LBA 7, 1 sector: device error (status 0x50, error 0x00) waiting \
+                 for sector 0; the drive: count 0, LBA 8 (start +1), status then 50 50 50 50 50 50 50 50; no previous \
+                 command: the drive finished 1 sector ahead of the driver: data passed that the driver did not count"]
+        );
+
         // 600 sectors from 1000 go in three commands, from 1000, 1256 and
         // 1512; the second one fails.
         let mut run = std::vec![0u8; 600 * 512];
@@ -300,14 +323,14 @@ mod tests {
         assert_eq!(fine.read_sector(4095, &mut sector), Ok(()));
         assert_eq!(take_lines(), Vec::<String>::new());
 
-        // Five failures so far: eleven more are reported, then one line
-        // says the following ones are not, and they are not.
+        // Six failures so far: ten more are reported, then one line says
+        // the following ones are not, and they are not.
         for _ in 0..30 {
             assert_eq!(timeout.flush(), Err(FatError::Io));
         }
         let lines = take_lines();
-        assert_eq!(lines.len(), 12, "{lines:#?}");
-        assert!(lines[..11].iter().all(|line| line == "io: ATA test drive: FLUSH CACHE: timeout (status 0xD0)"));
-        assert_eq!(lines[11], "io: 16 disk errors reported, the following ones are not");
+        assert_eq!(lines.len(), 11, "{lines:#?}");
+        assert!(lines[..10].iter().all(|line| line == "io: ATA test drive: FLUSH CACHE: timeout (status 0xD0)"));
+        assert_eq!(lines[10], "io: 16 disk errors reported, the following ones are not");
     }
 }

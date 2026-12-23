@@ -1202,7 +1202,9 @@ fn nt_allocate_virtual_memory(args_ptr: u32) -> u32 {
     if protect.is_empty() {
         return STATUS_INVALID_PARAMETER;
     }
-    let alloc = mm::virtual_alloc::AllocType::from_bits_truncate(alloc_type);
+    // The old loader's programs keep their places: MEM_TOP_DOWN ignored.
+    let alloc =
+        mm::virtual_alloc::AllocType::from_bits_truncate(alloc_type) - mm::virtual_alloc::AllocType::MEM_TOP_DOWN;
     let mut guard = SYSCALL_CTX.lock();
     let ctx = match guard.as_mut() {
         Some(v) => v,
@@ -1741,7 +1743,8 @@ fn win32_virtual_alloc(args_ptr: u32) -> u32 {
     if protect.is_empty() {
         return 0;
     }
-    let alloc = mm::virtual_alloc::AllocType::from_bits_truncate(fl_alloc);
+    // The old loader's programs keep their places: MEM_TOP_DOWN ignored.
+    let alloc = mm::virtual_alloc::AllocType::from_bits_truncate(fl_alloc) - mm::virtual_alloc::AllocType::MEM_TOP_DOWN;
     let mut guard = SYSCALL_CTX.lock();
     let ctx = match guard.as_mut() {
         Some(v) => v,
