@@ -25,6 +25,7 @@
    at its first call and each exception that ends a process; the scenario's
    markers say how far the game goes. */
 #include "app_probe.h"
+#include "dialog_watch.h"
 #include <tlhelp32.h>
 #include <winsvc.h>
 
@@ -266,12 +267,6 @@ static BOOL CALLBACK sum_window(HWND window, LPARAM sum)
     *(DWORD *)sum += hash;
     return TRUE;
 }
-static BOOL is_dialog(HWND window)
-{
-    WCHAR class_name[16];
-    return GetClassNameW(window, class_name, 16) == 6 && class_name[0] == L'#' && class_name[1] == L'3' &&
-           class_name[2] == L'2' && class_name[3] == L'7' && class_name[4] == L'7' && class_name[5] == L'0';
-}
 static BOOL CALLBACK print_window(HWND window, LPARAM unused)
 {
     WCHAR title[160], class_name[64]; char a[200], b[80];
@@ -303,10 +298,17 @@ static void print_windows(void)
     EnumWindows(print_window, 0);
 }
 
+/* A dialog of the installer's up this long stops the bench: started with
+   /VERYSILENT /SUPPRESSMSGBOXES, it shows none that somebody answers. */
+#define DIALOG_SECONDS 30
+static BOOL installer_stuck;
+
 /* Runs the installer silently until it ends, `limit` seconds at most, its
-   log in INSTALL_LOG. Returns its exit code. */
+   log in INSTALL_LOG. Returns its exit code; `installer_stuck` is set when a
+   dialog stopped it. */
 static DWORD run_installer(DWORD limit)
 {
+    struct dialog_watch watch = {0};
     /* Static: CreateProcessW writes into it, and a copy on the stack would
        need memcpy. */
     static WCHAR command[] = L"\"" INSTALLER L"\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=\"" GAME_DIR
@@ -334,6 +336,13 @@ static DWORD run_installer(DWORD limit)
             DbgPrint(TAG "still installing after %lu s\n", seconds);
             print_free_room();
             next_report = seconds + 60;
+        }
+        HWND dialog = waiting_dialog(&watch, is_watched, DIALOG_SECONDS * 1000);
+        if (dialog) {
+            DbgPrint(TAG "a dialog up for %d s, which nobody answers: the installer terminated\n", DIALOG_SECONDS);
+            print_window(dialog, 0);
+            installer_stuck = TRUE;
+            break;
         }
         if (seconds >= limit) {
             DbgPrint(TAG "the installer still running after %lu s: the windows, then terminated\n", seconds);
@@ -806,8 +815,10 @@ DWORD WINAPI GuiStartup(void)
     describe_dir(GAME_DIR, TRUE);
     report_key(L"SOFTWARE\\GOG.com\\Games\\1207658751");
     report_key(L"SOFTWARE\\Red Storm Entertainment\\Ghost Recon");
-    if (GetFileAttributesW(GAME) == INVALID_FILE_ATTRIBUTES) {
-        DbgPrint(TAG "not installed: %s (error %lu)\n", narrow(GAME, line, sizeof(line)), GetLastError());
+    if (installer_stuck) {
+        DbgPrint(TAG "FAIL: the installer stopped on a dialog: the game is not started\n");
+    } else if (GetFileAttributesW(GAME) == INVALID_FILE_ATTRIBUTES) {
+        DbgPrint(TAG "FAIL: not installed: %s (error %lu)\n", narrow(GAME, line, sizeof(line)), GetLastError());
     } else {
         DbgPrint(TAG "installed: %s\n", narrow(GAME, line, sizeof(line)));
         BOOL clean = sections_without_stxt(GAME);
