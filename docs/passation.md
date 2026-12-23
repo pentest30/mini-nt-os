@@ -4,9 +4,22 @@
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-jeu-gog-installé-au-menu-puis-en-mission-le-2026-12-23)).
   - **Fait.** Le 2026-12-23, sous VirtualBox : installé (1 772 s), menu principal, une mission jouée par le
     mainteneur, avec le son. SafeDisc n'intervient pas.
-  - **Ce qui reste avant de cocher le critère.** Fusionner les PR 289, 290, 297, 300 et 301 ; ne plus demander 1 000
+  - **Ce qui reste avant de cocher le critère.** Fusionner les PR 289, 290, 300 et 301 ; ne plus demander 1 000
     interruptions d'horloge par seconde quand rien ne l'exige (ADR-028) ; rejouer avec le noyau de `main`.
   - **Ensuite.** Le banc `grgog.c` : l'installation visible, le mode silencieux étant refusé par l'installeur.
+- **Les défauts de ReactOS corrigés sur une copie, `user32` d'abord** (`claude/xtask-reactos-fixes`, M8, xtask ;
+  ADR-032 acceptée ; [`compat/corrections-reactos.md`](compat/corrections-reactos.md)).
+  - **Avant.** *Ghost Recon* (GOG), installé, mourait avant de créer son moteur 3D : EnumDisplayDevicesA de ReactOS ne lit
+    pas `cb` et écrit 256 octets après la structure de NT 4 que le jeu lui passe, sur sa pile.
+  - **Ce qui change.** `xtask/src/reactos_fixes.rs` met sur les disques système une copie corrigée de `user32.dll` ;
+    `third_party/` ne change pas. Un autre SHA-256, une relocalisation dans le code remplacé ou un code trop long
+    arrête la construction.
+  - **Vérifié** : cinq tests hôte d'`xtask`, dont un sur le fichier épinglé (sa somme de contrôle est celle que le
+    calcul donne). `display-mode` appelle la fonction avec 168, 296 et 424 octets ; il entre dans la matrice de la CI.
+    Relancé avec la copie corrigée (VirtualBox, 2026-12-23), le jeu arrive à son **menu principal**. Son noyau portait
+    aussi les PR 289, 290 et 292, pas fusionnées ce jour-là, et un relevé temporaire des exceptions.
+  - **Ce qui reste.** La cause est à ajouter au ticket CORE-12989 de ReactOS : le mainteneur s'en charge, le texte est
+    prêt. Une mission jouable, l'autre moitié du premier critère du M8.
 - **Le DMA des disques ATA** (`claude/hal-ata-dma`, M8, HAL).
   - **Avant.** Même par blocs de 16 secteurs, 128 Kio prenaient 45 accès aux ports, et chacun arrête un processeur
     virtuel (0,2 ms sous VirtualBox à travers Hyper-V) : il restait arrêté les deux tiers du temps pendant

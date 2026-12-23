@@ -190,6 +190,7 @@ WaitMessage@0
 CallWindowProcW@20
 ChangeDisplaySettingsW@8
 ChangeDisplaySettingsExW@20
+EnumDisplayDevicesA@16
 EnumDisplayDevicesW@16
 EnumDisplaySettingsW@12
 EnumDisplaySettingsExW@16
