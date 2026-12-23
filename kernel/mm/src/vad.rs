@@ -6,7 +6,11 @@
 //! de pages de même état ([`PageRun`]). [`VadNode::commit`],
 //! [`VadNode::decommit`] et [`VadNode::protect`] changent ces états et disent
 //! quelles pages ont changé, pour que l'appelant les projette ou les rende
-//! (`mm::virtual_alloc`).
+//! (`mm::virtual_alloc`). Les suites sont dans un `BTreeMap` clé sur leur
+//! début : trouver l'état d'une page, à chaque faute, et changer celui de
+//! quelques pages coûtent le logarithme de leur nombre. Un tas dont les blocs
+//! se rendent dans le désordre en a des milliers : les parcourir du début
+//! prenait un cinquième du processeur dans *Ghost Recon*.
 //!
 //! L'arbre est un `BTreeMap` (B-arbre équilibré) clé sur le début des nœuds,
 //! plutôt que l'arbre AVL intrusif de NT : mêmes complexités, aucune limite de
@@ -163,9 +167,9 @@ pub struct VadNode {
     /// NoChange : une vue projetée avec `SEC_NO_CHANGE`, dont la protection
     /// ne change plus (NtProtectVirtualMemory la refuse).
     pub no_change: bool,
-    /// Les pages de `start` à `end`, dans l'ordre ; deux suites voisines
-    /// diffèrent toujours.
-    runs: Vec<PageRun>,
+    /// Les pages de `start` à `end`, en suites clés sur l'adresse de leur
+    /// début ; deux suites voisines diffèrent toujours.
+    runs: BTreeMap<u64, PageRun>,
 }
 
 impl VadNode {
@@ -173,7 +177,9 @@ impl VadNode {
     /// entièrement commitée avec `protect`.
     pub fn private(start: u64, end: u64, protect: PageProtect) -> Self {
         let mut node = Self::reserved(start & !(PAGE - 1), align_up(end, PAGE), protect, VadKind::Private);
-        node.runs[0].state = PageState::Committed;
+        for run in node.runs.values_mut() {
+            run.state = PageState::Committed;
+        }
         node
     }
 
@@ -185,10 +191,14 @@ impl VadNode {
     /// Si `protects` ne couvre pas exactement la vue.
     pub fn view(start: u64, end: u64, protect: PageProtect, kind: VadKind, protects: &[(u64, PageProtect)]) -> Self {
         let mut node = Self::reserved(start, end, protect, kind);
-        node.runs =
-            protects.iter().map(|&(pages, protect)| PageRun { pages, state: PageState::Committed, protect }).collect();
-        assert_eq!(node.runs.iter().map(|r| r.pages).sum::<u64>(), (end - start) / PAGE, "protections of a view");
-        node.merge();
+        assert_eq!(protects.iter().map(|p| p.0).sum::<u64>(), (end - start) / PAGE, "protections of a view");
+        let mut at = start;
+        node.runs.clear();
+        for &(pages, protect) in protects.iter().filter(|p| p.0 != 0) {
+            node.runs.insert(at, PageRun { pages, state: PageState::Committed, protect });
+            at += pages * PAGE;
+        }
+        node.merge(start, end);
         node
     }
 
@@ -207,7 +217,8 @@ impl VadNode {
     /// Si `[start, end)` n'est pas une plage de pages non vide.
     pub fn reserved(start: u64, end: u64, protect: PageProtect, kind: VadKind) -> Self {
         assert!(start.is_multiple_of(PAGE) && end.is_multiple_of(PAGE) && start < end, "VAD [{start:#x}, {end:#x})");
-        let runs = alloc::vec![PageRun { pages: (end - start) / PAGE, state: PageState::Reserved, protect }];
+        let all = PageRun { pages: (end - start) / PAGE, state: PageState::Reserved, protect };
+        let runs = BTreeMap::from([(start, all)]);
         Self { start, end, protect, kind, no_change: false, runs }
     }
 
@@ -231,21 +242,14 @@ impl VadNode {
     }
 
     /// Les suites de pages de la réservation, dans l'ordre.
-    pub fn runs(&self) -> &[PageRun] {
-        &self.runs
+    pub fn runs(&self) -> impl Iterator<Item = PageRun> + '_ {
+        self.runs.values().copied()
     }
 
     /// La suite qui contient `addr`, et l'adresse de son début.
     pub fn run_at(&self, addr: u64) -> Option<(u64, PageRun)> {
-        let mut at = self.start;
-        for &run in &self.runs {
-            let end = at + run.pages * PAGE;
-            if (at..end).contains(&addr) {
-                return Some((at, run));
-            }
-            at = end;
-        }
-        None
+        let (&at, &run) = self.runs.range(..=addr).next_back()?;
+        (addr < at + run.pages * PAGE).then_some((at, run))
     }
 
     /// Commite les pages de `[start, end)` avec `protect` : les pages
@@ -292,13 +296,8 @@ impl VadNode {
 
     /// Les suites qui recoupent `[start, end)`.
     fn runs_in(&self, start: u64, end: u64) -> impl Iterator<Item = &PageRun> + '_ {
-        let mut at = self.start;
-        self.runs.iter().filter(move |run| {
-            let run_end = at + run.pages * PAGE;
-            let overlaps = at < end && start < run_end;
-            at = run_end;
-            overlaps
-        })
+        let first = self.run_at(start).map_or(start, |(at, _)| at);
+        self.runs.range(first..end).map(|(_, run)| run)
     }
 
     /// `Some` si `[start, end)` est une plage de pages non vide de la réservation.
@@ -323,45 +322,46 @@ impl VadNode {
         self.split_at(start);
         self.split_at(end);
         let mut changed = Vec::new();
-        let mut at = self.start;
-        for run in &mut self.runs {
-            let run_end = at + run.pages * PAGE;
+        for (&at, run) in self.runs.range_mut(start..end) {
             let old = *run;
-            if at >= start && run_end <= end && change(run) {
+            if change(run) {
+                let run_end = at + old.pages * PAGE;
                 changed.push(PageChange { start: at, end: run_end, old_state: old.state, old_protect: old.protect });
             }
-            at = run_end;
         }
-        self.merge();
+        self.merge(start, end);
         changed
     }
 
     /// Coupe la suite qui contient `addr` pour qu'une suite commence en `addr`.
     fn split_at(&mut self, addr: u64) {
-        let mut at = self.start;
-        for i in 0..self.runs.len() {
-            let run = self.runs[i];
-            let end = at + run.pages * PAGE;
-            if at < addr && addr < end {
-                let before = (addr - at) / PAGE;
-                self.runs[i].pages = before;
-                self.runs.insert(i + 1, PageRun { pages: run.pages - before, ..run });
-                return;
-            }
-            at = end;
+        let Some((&at, run)) = self.runs.range_mut(..addr).next_back() else { return };
+        let before = (addr - at) / PAGE;
+        if before < run.pages {
+            let after = PageRun { pages: run.pages - before, ..*run };
+            run.pages = before;
+            self.runs.insert(addr, after);
         }
     }
 
-    /// Fusionne les suites voisines de même état et de même protection.
-    fn merge(&mut self) {
-        let mut merged: Vec<PageRun> = Vec::with_capacity(self.runs.len());
-        for run in self.runs.drain(..) {
-            match merged.last_mut() {
-                Some(last) if last.state == run.state && last.protect == run.protect => last.pages += run.pages,
-                _ => merged.push(run),
+    /// Fusionne les suites voisines de même état et de même protection, de
+    /// celle qui précède `start` à celle qui commence en `end` : les autres
+    /// n'ont pas changé.
+    fn merge(&mut self, start: u64, end: u64) {
+        let mut at = self.runs.range(..start).next_back().map_or(start, |(&at, _)| at);
+        while let Some(&run) = self.runs.get(&at) {
+            let next = at + run.pages * PAGE;
+            if next > end {
+                break;
+            }
+            let Some(&following) = self.runs.get(&next) else { break };
+            if (following.state, following.protect) == (run.state, run.protect) {
+                self.runs.remove(&next);
+                self.runs.insert(at, PageRun { pages: run.pages + following.pages, ..run });
+            } else {
+                at = next;
             }
         }
-        self.runs = merged;
     }
 }
 
@@ -522,6 +522,8 @@ fn align_up(addr: u64, align: u64) -> u64 {
 #[cfg(test)]
 #[expect(clippy::identity_op, reason = "page counts are written uniformly: 1 * PAGE, 3 * PAGE")]
 mod tests {
+    extern crate std;
+
     use super::*;
 
     fn rw() -> PageProtect {
@@ -781,6 +783,10 @@ mod tests {
         PageRun { pages, state, protect }
     }
 
+    fn runs(node: &VadNode) -> Vec<PageRun> {
+        node.runs().collect()
+    }
+
     const R: PageState = PageState::Reserved;
     const C: PageState = PageState::Committed;
 
@@ -791,11 +797,11 @@ mod tests {
     #[test]
     fn a_reservation_starts_with_no_page_committed() {
         let n = reserved(16);
-        assert_eq!(n.runs(), [run(16, R, rw())]);
-        assert_eq!(VadNode::private(0x1000, 0x3000, rw()).runs(), [run(2, C, rw())]);
+        assert_eq!(runs(&n), [run(16, R, rw())]);
+        assert_eq!(runs(&VadNode::private(0x1000, 0x3000, rw())), [run(2, C, rw())]);
         let unaligned = VadNode::private(0x1800, 0x2800, rw());
         assert_eq!((unaligned.start, unaligned.end), (0x1000, 0x3000), "the pages the range touches");
-        assert_eq!(unaligned.runs(), [run(2, C, rw())]);
+        assert_eq!(runs(&unaligned), [run(2, C, rw())]);
     }
 
     #[test]
@@ -804,7 +810,7 @@ mod tests {
         let base = n.start;
         let changed = n.commit(base + 4 * PAGE, base + 6 * PAGE, rx());
         assert_eq!(changed, [change(base + 4 * PAGE, base + 6 * PAGE, R, rw())]);
-        assert_eq!(n.runs(), [run(4, R, rw()), run(2, C, rx()), run(10, R, rw())]);
+        assert_eq!(runs(&n), [run(4, R, rw()), run(2, C, rx()), run(10, R, rw())]);
         assert_eq!(n.run_at(base + 5 * PAGE), Some((base + 4 * PAGE, run(2, C, rx()))));
     }
 
@@ -824,7 +830,7 @@ mod tests {
             ],
             "pages 6 and 7 were already committed with this protection"
         );
-        assert_eq!(n.runs(), [run(8, C, rw())]);
+        assert_eq!(runs(&n), [run(8, C, rw())]);
     }
 
     #[test]
@@ -834,7 +840,86 @@ mod tests {
         for i in [3, 0, 7, 1, 2, 6, 4, 5] {
             n.commit(base + i * PAGE, base + (i + 1) * PAGE, rw());
         }
-        assert_eq!(n.runs(), [run(8, C, rw())]);
+        assert_eq!(runs(&n), [run(8, C, rw())]);
+    }
+
+    /// The runs against a plain table of the pages, over changes drawn at
+    /// random: the same states, the same changes reported, and no two
+    /// neighbours alike.
+    #[test]
+    fn the_runs_say_the_same_as_a_table_of_pages() {
+        const PAGES: u64 = 97;
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut draw = |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % below
+        };
+        let mut n = reserved(PAGES);
+        let mut table = alloc::vec![(R, rw()); PAGES as usize];
+        for step in 0..20_000 {
+            let first = draw(PAGES);
+            let last = first + 1 + draw((PAGES - first).min(1 + step % 9));
+            let (start, end) = (n.start + first * PAGE, n.start + last * PAGE);
+            let new = [rw(), ro(), rx()][draw(3) as usize];
+            let pages = first as usize..last as usize;
+            let before = table.clone();
+            let changed = match draw(3) {
+                0 => {
+                    table[pages].fill((C, new));
+                    n.commit(start, end, new)
+                }
+                1 => {
+                    table[pages].fill((R, rw()));
+                    n.decommit(start, end)
+                }
+                _ => {
+                    let committed = table[pages.clone()].iter().all(|page| page.0 == C);
+                    assert_eq!(n.protect(start, end, new), committed.then(|| table[pages.start].1), "step {step}");
+                    if committed {
+                        table[pages].fill((C, new));
+                    }
+                    Vec::new()
+                }
+            };
+            for change in &changed {
+                for page in (change.start - n.start) / PAGE..(change.end - n.start) / PAGE {
+                    assert_eq!(before[page as usize], (change.old_state, change.old_protect), "step {step}");
+                }
+            }
+            let flat: Vec<_> =
+                n.runs().flat_map(|run| core::iter::repeat_n((run.state, run.protect), run.pages as usize)).collect();
+            assert_eq!(flat, table, "step {step}");
+            let runs = runs(&n);
+            assert!(runs.windows(2).all(|w| (w[0].state, w[0].protect) != (w[1].state, w[1].protect)), "step {step}");
+            let page = draw(PAGES);
+            let (at, run) = n.run_at(n.start + page * PAGE + 0x123).expect("a page of the node");
+            assert!(at <= n.start + page * PAGE && n.start + page * PAGE < at + run.pages * PAGE);
+            assert_eq!((run.state, run.protect), table[page as usize]);
+        }
+        assert_eq!((n.run_at(n.start - 1), n.run_at(n.end)), (None, None));
+    }
+
+    /// A heap given back out of order: one page in two is committed. Looking
+    /// up a page and changing it must not walk the other runs.
+    #[test]
+    fn a_node_of_many_runs_changes_without_walking_them() {
+        const PAGES: u64 = 200_000;
+        let mut n = reserved(PAGES);
+        let base = n.start;
+        let begun = std::time::Instant::now();
+        for page in (0..PAGES).step_by(2) {
+            n.commit(base + page * PAGE, base + (page + 1) * PAGE, rw());
+        }
+        assert_eq!(n.runs().count() as u64, PAGES);
+        for page in (0..PAGES).step_by(2) {
+            assert_eq!(n.page_state(base + page * PAGE), Some((C, rw(), base + (page + 1) * PAGE)));
+            n.decommit(base + page * PAGE, base + (page + 1) * PAGE);
+        }
+        assert_eq!(runs(&n), [run(PAGES, R, rw())]);
+        // Milliseconds; walking the runs, minutes.
+        assert!(begun.elapsed().as_secs() < 20, "{:?} for {PAGES} pages", begun.elapsed());
     }
 
     #[test]
@@ -848,7 +933,7 @@ mod tests {
             changed,
             [change(base + 2 * PAGE, base + 3 * PAGE, C, rx()), change(base + 5 * PAGE, base + 6 * PAGE, C, rx())]
         );
-        assert_eq!(n.runs(), [run(2, C, rx()), run(4, R, rw()), run(2, C, rx())]);
+        assert_eq!(runs(&n), [run(2, C, rx()), run(4, R, rw()), run(2, C, rx())]);
     }
 
     #[test]
@@ -857,11 +942,11 @@ mod tests {
         let base = n.start;
         n.commit(base, base + 4 * PAGE, rw());
         assert_eq!(n.protect(base + 2 * PAGE, base + 6 * PAGE, rx()), None, "pages 4 and 5 are reserved");
-        assert_eq!(n.runs(), [run(4, C, rw()), run(4, R, rw())], "nothing changed");
+        assert_eq!(runs(&n), [run(4, C, rw()), run(4, R, rw())], "nothing changed");
         assert_eq!(n.protect(base + PAGE, base + 3 * PAGE, rx()), Some(rw()));
-        assert_eq!(n.runs(), [run(1, C, rw()), run(2, C, rx()), run(1, C, rw()), run(4, R, rw())]);
+        assert_eq!(runs(&n), [run(1, C, rw()), run(2, C, rx()), run(1, C, rw()), run(4, R, rw())]);
         assert_eq!(n.protect(base, base + 4 * PAGE, rw()), Some(rw()));
-        assert_eq!(n.runs(), [run(4, C, rw()), run(4, R, rw())], "merged back");
+        assert_eq!(runs(&n), [run(4, C, rw()), run(4, R, rw())], "merged back");
     }
 
     #[test]
@@ -926,7 +1011,7 @@ mod tests {
         let section = Section::create_pagefile(4 * PAGE, rw()).unwrap();
         let kind = VadKind::View { section: section.clone(), offset: 0x1_0000 };
         let n = VadNode::view(0x10_0000, 0x10_4000, wc, kind, &[(1, ro()), (1, rx()), (2, wc)]);
-        assert_eq!(n.runs(), [run(1, C, ro()), run(1, C, rx()), run(2, C, wc)]);
+        assert_eq!(runs(&n), [run(1, C, ro()), run(1, C, rx()), run(2, C, wc)]);
         let (s, index) = n.section_page(0x10_2fff).unwrap();
         assert!(Arc::ptr_eq(s, &section));
         assert_eq!(index, 0x10 + 2, "offset 64 KiB, third page");

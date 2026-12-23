@@ -37,6 +37,14 @@
     aussi les PR 289, 290 et 292, pas fusionnées ce jour-là, et un relevé temporaire des exceptions.
   - **Ce qui reste.** La cause est à ajouter au ticket CORE-12989 de ReactOS : le mainteneur s'en charge, le texte est
     prêt. Une mission jouable, l'autre moitié du premier critère du M8.
+- **Les suites de pages d'une réservation cherchées, plus parcourues** (`claude/mm-vad-runs-lookup`, M8, `mm::vad`).
+  - **Avant.** Chaque faute de page, chaque commit et chaque décommit parcourait les suites de la réservation depuis
+    la première. En mission dans *Ghost Recon* (VirtualBox, 3 612 relevés en 195 s), ce parcours prenait environ
+    18 % du processeur, pour 7 à 19 images par seconde.
+  - **Ce qui change.** Les suites sont dans un `BTreeMap` clé sur leur début.
+  - **Vérifié.** Les 190 tests de `mm` ; à part, sur l'hôte, un décommit, un commit et une recherche parmi 4 000 suites
+    passent de 67 à 2,3 µs.
+  - **Ce qui reste.** Mesurer le gain dans le jeu et dans Quake.
 - **Le DMA des disques ATA** (`claude/hal-ata-dma`, M8, HAL).
   - **Avant.** Même par blocs de 16 secteurs, 128 Kio prenaient 45 accès aux ports, et chacun arrête un processeur
     virtuel (0,2 ms sous VirtualBox à travers Hyper-V) : il restait arrêté les deux tiers du temps pendant
