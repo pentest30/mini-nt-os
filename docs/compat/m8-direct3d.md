@@ -243,6 +243,12 @@ Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), e
 - **`--accel ACCEL`** (ou `QEMU_ACCEL`) donne à QEMU son accélérateur (`-accel`) : `whpx` sous Windows, `kvm` sous
   Linux. Sans lui, QEMU émule le processeur (TCG), comme avant. Les mesures varient avec la charge de l'hôte : du
   simple au double sous TCG ; avec WHPX, le run le plus lent (372 s au lieu de 105) donne la scène à 26,7.
+- **`--host-cores performance`** (ou `efficiency`) tient QEMU sur une classe de cœurs de l'hôte, sous Windows
+  (`xtask/src/host_cores.rs` : la classe d'efficacité de chaque cœur, lue par GetLogicalProcessorInformationEx ;
+  l'affinité posée sur le processus de QEMU juste après son démarrage, relue, et dite dans la sortie de `xtask`).
+  Sur un hôte aux deux sortes de cœurs, une mesure sans elle a le temps des uns ou des autres
+  ([`m8-smp.md`](m8-smp.md#étape-7--les-mesures-à-quatre-processeurs) : Quake de 2,5 à 5,4 images par seconde).
+  Un hôte dont les cœurs sont tous d'une classe la refuse, et un QEMU qui n'a pas pu être tenu est arrêté.
 - **Sous TCG**, le critère est hors de portée : environ une image par seconde. Le code de llvmpipe, compilé à la volée
   par LLVM, est émulé avec le reste : StretchDIBits va 9 à 40 fois moins vite qu'avec WHPX, la scène 20 à 70 fois.
 - **Avec WHPX**, la scène simple dépasse 20 images par seconde : 29 à 38 ms par trame, dont 6 à 8 ms dans les appels
