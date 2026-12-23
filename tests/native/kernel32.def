@@ -75,6 +75,7 @@ SetNamedPipeHandleState@16
 TransactNamedPipe@28
 Sleep@4
 VirtualAlloc@16
+VirtualFree@12
 VirtualQuery@12
 WaitForMultipleObjects@16
 WaitForSingleObject@8
