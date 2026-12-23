@@ -6,7 +6,11 @@
  * of the display (NtUserEnumDisplayDevices, NtUserEnumDisplaySettings,
  * NtUserChangeDisplaySettings):
  * 1. EnumDisplayDevices: the adapter \\.\DISPLAY1, attached to the desktop
- *    and primary, with its registry key; its monitor; nothing after them;
+ *    and primary, with its registry key; its monitor; nothing after them.
+ *    EnumDisplayDevicesA of a DISPLAY_DEVICEA of 168 bytes (that of NT 4,
+ *    without DeviceID nor DeviceKey), 296 (without DeviceKey) and 424 bytes
+ *    writes the fields that `cb` covers, and nothing past them (ADR-032:
+ *    ReactOS's user32 wrote 256 bytes past the first one);
  * 2. EnumDisplaySettings: the mode in use (1280x800, 32 bits, 60 Hz); the
  *    driver's modes, from 640x480 up, sorted, 800x600 among them, nothing
  *    after the last; another device refused; none in the registry yet;
@@ -136,8 +140,18 @@ typedef struct {
     WCHAR DeviceKey[128];
 } DISPLAY_DEVICEW;
 
+typedef struct {
+    DWORD cb;
+    char DeviceName[32];
+    char DeviceString[128];
+    DWORD StateFlags;
+    char DeviceID[128];
+    char DeviceKey[128];
+} DISPLAY_DEVICEA;
+
 typedef char devmode_is_220_bytes[sizeof(DEVMODEW) == 220 ? 1 : -1];
 typedef char display_device_is_840_bytes[sizeof(DISPLAY_DEVICEW) == 840 ? 1 : -1];
+typedef char ansi_display_device_is_424_bytes[sizeof(DISPLAY_DEVICEA) == 424 ? 1 : -1];
 
 #define MAXIMUM_ALLOWED 0x02000000
 #define KLF_ACTIVATE 0x00000001
@@ -221,6 +235,8 @@ __declspec(dllimport) BOOL __stdcall GetWindowRect(HWND window, RECT *rect);
 __declspec(dllimport) HMONITOR __stdcall MonitorFromPoint(POINT point, DWORD flags);
 __declspec(dllimport) BOOL __stdcall GetMonitorInfoW(HMONITOR monitor, MONITORINFO *info);
 __declspec(dllimport) BOOL __stdcall EnumDisplayDevicesW(const WCHAR *device, DWORD index, DISPLAY_DEVICEW *out,
+                                                         DWORD flags);
+__declspec(dllimport) BOOL __stdcall EnumDisplayDevicesA(const char *device, DWORD index, DISPLAY_DEVICEA *out,
                                                          DWORD flags);
 __declspec(dllimport) BOOL __stdcall EnumDisplaySettingsW(const WCHAR *device, DWORD mode, DEVMODEW *out);
 __declspec(dllimport) BOOL __stdcall EnumDisplaySettingsExW(const WCHAR *device, DWORD mode, DEVMODEW *out,
@@ -360,6 +376,30 @@ static void check_devices(void)
             (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE) &&
         got_monitor && same(monitor.DeviceName, "\\\\.\\DISPLAY1\\Monitor0") && !more_adapters && !more_monitors)
         DbgPrint("[display] step 1: one adapter, attached and primary, one monitor\n");
+}
+
+/* What fills a structure before the call: no text of the answer holds it. */
+#define UNTOUCHED 0xCC
+
+/* 1. The adapter in a DISPLAY_DEVICEA of `cb` bytes: a program built for NT 4
+ * passes 168, and its stack goes on right after them. */
+static void check_ansi_device(DWORD cb)
+{
+    DISPLAY_DEVICEA adapter;
+    const BYTE *bytes = (const BYTE *)&adapter;
+    BOOL got;
+    DWORD i, past = 0;
+
+    memset(&adapter, UNTOUCHED, sizeof adapter);
+    adapter.cb = cb;
+    got = EnumDisplayDevicesA(0, 0, &adapter, 0);
+    for (i = cb; i < sizeof adapter; i++)
+        past += bytes[i] != UNTOUCHED;
+    DbgPrint("[display] DISPLAY_DEVICEA of %lu bytes: %d, %s, flags %lx; DeviceID %d, DeviceKey %d, %lu bytes past it\n",
+             cb, got, adapter.DeviceName, adapter.StateFlags, (BYTE)adapter.DeviceID[0] != UNTOUCHED,
+             (BYTE)adapter.DeviceKey[0] != UNTOUCHED, past);
+    if (cb == sizeof adapter)
+        DbgPrint("[display] its key in ANSI: %s\n", adapter.DeviceKey);
 }
 
 /* 2. The modes. */
@@ -509,6 +549,9 @@ DWORD __stdcall GuiStartup(void)
     pump();
 
     check_devices();
+    check_ansi_device(168);
+    check_ansi_device(296);
+    check_ansi_device(sizeof(DISPLAY_DEVICEA));
     check_modes();
     check_refusals();
 

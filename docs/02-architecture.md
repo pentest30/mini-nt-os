@@ -40,7 +40,7 @@ Ce document décrit l'architecture **cible** de Mino. L'état actuel du code et 
 | Couche | Provenance | Langage | Contrat qui la lie au reste |
 |---|---|---|---|
 | Chargeur UEFI, HAL, Ke, exécutif, pilotes, win32k | **Mino** | Rust `no_std` | Interfaces internes Rust |
-| `ntdll` et tout l'espace utilisateur | **ReactOS, version épinglée** (ADR-002) | C | Tables d'appels système, structures en mode utilisateur, ports LPC, interface win32k |
+| `ntdll` et tout l'espace utilisateur | **ReactOS, version épinglée** (ADR-002) ; quelques défauts corrigés sur une copie (ADR-032) | C | Tables d'appels système, structures en mode utilisateur, ports LPC, interface win32k |
 | Pile Direct3D | Wine (via ReactOS) et Mesa | C/C++ | API Win32 et GDI seulement : ces composants n'ont aucune dépendance directe au noyau |
 | Remplacements ultérieurs | Mino | Rust (cible `i686-pc-windows-*`) | Les mêmes exports que la DLL remplacée |
 
