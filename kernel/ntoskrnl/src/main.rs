@@ -462,7 +462,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     exception_self_test();
     user_apc_self_test();
     system_dll_self_test();
-    fatal_entry_self_test();
+    x87_exception_self_test();
     fpu_self_test();
     if cfg!(feature = "test-ke-events") {
         event_ping_pong_test(ke::sched::NORMAL_PRIORITY, "equal priorities");
@@ -593,10 +593,10 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     }
 }
 
-/// A user-mode floating-point trap (`hal::idt`, interrupts masked): until it
-/// becomes an exception (`sys::exceptions`), the process of a Ps thread ends
-/// with the code, as an unhandled exception would end it; a thread of the
-/// legacy loader just ends.
+/// A user-mode exception that has no trap frame (`hal::idt`, interrupts
+/// masked: #NM, which nothing raises since CR0.TS is never set): the process
+/// of a Ps thread ends with the code, as an unhandled exception would end it;
+/// a thread of the legacy loader just ends.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, from user mode.
@@ -9001,12 +9001,13 @@ fn system_dll_self_test() {
     );
 }
 
-/// SWAPGS on the exceptions that do not come back (`hal::trap::entry_stub`,
-/// M3): a Ps process loads GS with its TEB selector, then takes an x87
-/// division by zero (#MF); the kernel's user fault path, which reaches the
-/// KPCR through GS, ends the process with `STATUS_ACCESS_VIOLATION`.
-fn fatal_entry_self_test() {
-    use abi::ntstatus::{STATUS_ACCESS_VIOLATION, STATUS_WAIT_0};
+/// An x87 exception with GS loaded (SWAPGS, M3): a Ps process loads GS with
+/// its TEB selector, then takes an x87 division by zero (#MF). The kernel,
+/// which reaches the KPCR through GS, raises `STATUS_FLOAT_DIVIDE_BY_ZERO`
+/// (`sys::exceptions`); without a dispatcher (no ntdll yet), the process ends
+/// with that code.
+fn x87_exception_self_test() {
+    use abi::ntstatus::{STATUS_FLOAT_DIVIDE_BY_ZERO, STATUS_WAIT_0};
     use alloc::sync::Arc;
     use ke::dispatcher::{ke_wait_for_single_object, ProcessorMode};
     use ke::sched::KePlatform;
@@ -9049,7 +9050,8 @@ fn fatal_entry_self_test() {
             Some(-3000 * MS),
         )
     };
-    assert_eq!((ended, process.exit_status()), (STATUS_WAIT_0, STATUS_ACCESS_VIOLATION), "the #MF with GS loaded");
+    let expected = (STATUS_WAIT_0, STATUS_FLOAT_DIVIDE_BY_ZERO);
+    assert_eq!((ended, process.exit_status()), expected, "the #MF with GS loaded");
     ps::wait_for_reaper();
     log::info!(
         "[smoke] SWAPGS: user GS kept across interrupts, services and switches; #MF with GS loaded ends the process"

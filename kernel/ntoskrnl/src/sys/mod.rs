@@ -188,6 +188,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtGdiGetDCObject, Handler::Status(gdi::nt_gdi_get_dc_object)),
     (services::NtGdiGetFontFamilyInfo, Handler::Status(gdi::nt_gdi_get_font_family_info)),
     (services::NtGdiGetRandomRgn, Handler::Status(gdi::nt_gdi_get_random_rgn)),
+    (services::NtGdiGetRegionData, Handler::Status(gdi::nt_gdi_get_region_data)),
     (services::NtGdiGetRgnBox, Handler::Status(gdi::nt_gdi_get_rgn_box)),
     (services::NtGdiGetStockObject, Handler::Status(gdi::nt_gdi_get_stock_object)),
     (services::NtGdiGetTextExtent, Handler::Status(gdi::nt_gdi_get_text_extent)),
