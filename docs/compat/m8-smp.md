@@ -37,8 +37,8 @@ démarre les autres processeurs un à un.
   dans le même ordre, donc les mêmes sélecteurs ; RSP0, la pile de double faute et le descripteur du TEB à chacun),
   l'IDT commune, les MSR de SYSENTER, l'état FPU, CR0 et CR4 du BSP, CR8 à PASSIVE_LEVEL, et l'APIC local
   (`hal::timer::init_processor`). Deux piles de `mm::kstack` par AP : la première, puis celle de ses doubles fautes.
-- **L'APIC d'un AP** : le mode x2APIC si le BSP y est, LINT0 masqué, LINT1 pour les NMI, son horloge à 1 ms d'après
-  l'étalonnage du BSP. QEMU remet les interruptions ExtINT du 8259 (le clavier, la souris) à chaque APIC qui accepte
+- **L'APIC d'un AP** : le mode x2APIC si le BSP y est, LINT0 masqué, LINT1 pour les NMI, son horloge à chaque tick de 10 ms
+  (ADR-028) d'après l'étalonnage du BSP. QEMU remet les interruptions ExtINT du 8259 (le clavier, la souris) à chaque APIC qui accepte
   LINT0 : elles ne vont qu'au BSP.
 - **L'horloge** : seule l'interruption du BSP fait avancer le temps et appelle Ke (`hal::idt::boot_processor_clock`).
   Celle d'un AP compte ses interruptions dans son KPCR.

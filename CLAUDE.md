@@ -749,19 +749,27 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   les processeurs de la MADT, files prêtes communes sous le verrou dispatcher global, IPI, TLB shootdown).
   Les timers d'une milliseconde ([`docs/compat/m8-timers.md`](docs/compat/m8-timers.md), ADR-028 proposée) : le
   `winmm` de Wine n'appelle pas le noyau (son timeBeginPeriod fait seulement lire le compteur de performance à
-  timeGetTime), et Sleep(1) durait 10 ms. L'horloge interrompt donc toutes les millisecondes dès le démarrage
-  (`hal::timer::CLOCK_INTERVAL_MS`) ; le quantum, les boosts et la famine restent comptés en ticks de 10 ms
-  (`hal::timer::TICK_INTERVAL_MS`), que `hal::timer::tick` tire du temps d'interruption et que
+  timeGetTime), et Sleep(1) durait 10 ms. Les timers ont donc une résolution d'une milliseconde dès le démarrage, mais
+  l'horloge n'interrompt que quand il le faut (à 1 000 interruptions par seconde, VirtualBox prenait du retard et
+  ralentissait le son) : le minuteur de l'APIC est armé pour une interruption à la fois (`hal::clock`,
+  `hal::timer::arm_clock`), au prochain tick de 10 ms ou avant pour la première échéance de la roue de Ke
+  (`ke::timer::TimerTable::next_due`), une milliseconde au moins après la cible précédente. Un timer inséré avant la
+  cible la fait réarmer (`hal::timer::timer_due`, une IPI depuis un autre processeur). Une échéance ou un délai se
+  calcule de `hal::timer::precise_time` (le TSC) ; `interrupt_time`, GetTickCount et `KUSER_SHARED_DATA` donnent
+  l'heure de la dernière interruption, qui a jusqu'à 10 ms. Le quantum, les boosts et la famine restent comptés en
+  ticks de 10 ms (`hal::timer::TICK_INTERVAL_MS`), que `hal::timer::tick` tire du temps d'interruption et que
   `ke::clock::ki_clock_interrupt` impute (`ke::sched::clock_tick`). NtQueryTimerResolution rend 1 ms ;
-  NtSetTimerResolution ne change plus la période. Scénario `timer-resolution` (`tests/native/timeres1.c` : Sleep(1)
-  et une attente d'une milliseconde en 1,8 ms en moyenne sous TCG, une minuterie multimédia d'une milliseconde) ;
-  `smoke` vérifie que le quantum reste de 20 ms (`quantum_self_test`). La calibration (`hal::timer::calibrate`)
+  NtSetTimerResolution ne change rien. Scénario `timer-resolution` (`tests/native/timeres1.c` : Sleep(1)
+  et une attente d'une milliseconde en 1,2 ms en moyenne sous TCG, une minuterie multimédia d'une milliseconde) ;
+  `smoke` et `smp-boot` comptent les interruptions au repos (250 par seconde au plus) et mesurent des attentes d'une
+  milliseconde (`ntoskrnl::clock_check`) ; `smoke` vérifie que le quantum reste de 20 ms (`quantum_self_test`).
+  La calibration (`hal::timer::calibrate`)
   mesure l'APIC et le TSC contre le PIT par des lectures des trois horloges prises ensemble : la plus étroite de
   cinq à chaque bout de trois fenêtres de 25 ms, puis les médianes. Close quand le processeur voyait le PIT
   s'épuiser, l'ancienne fenêtre de 10 ms mesurait le TSC jusqu'à 63 % trop vite sous un hôte chargé. Scénario
   `clock-rtc` : le compteur de performance contre le RTC (`hal::rtc::next_second`). Sous TCG, un hôte chargé lève
   l'interruption du timer jusqu'à 110 ms en retard, alors que le compte de l'APIC se recharge à l'heure. Les
-  auto-tests de l'horloge de `smoke` ne comptent donc que les périodes où l'IRR la tient
+  auto-tests de l'horloge de `smoke` ne comptent donc que les millisecondes où l'IRR la tient
   (`hal::timer::watch_clock_interrupt`). Ils jugent le quantum sur les interruptions qui l'ont imputé
   (`hal::timer::tick_interrupts`, `ke::sched::spinning_quantum_ends`).
   Le son ([`docs/compat/m8-son.md`](docs/compat/m8-son.md), ADR-030 acceptée) : le `wdmaud.drv` épinglé parle
@@ -821,7 +829,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   par INIT-SIPI-SIPI, un à la fois, sur un trampoline qui passe du mode réel au mode long d'un coup (`hal::smp`,
   dans quatre pages sous 1 Mio que Mm réserve : `mm::trampoline_pages`, `PageUsage::Trampoline`). Chaque processeur
   a son KPCR (`hal::pcr`, un tableau statique), sa GDT et son TSS (`hal::gdt::init_processor`), ses MSR de SYSENTER
-  et son APIC à 1 ms (`hal::timer::init_processor` : LINT0 masqué, les ExtINT du 8259 ne vont qu'au BSP) ; seule
+  et son APIC à chaque tick de 10 ms (`hal::timer::init_processor` : LINT0 masqué, les ExtINT du 8259 ne vont qu'au BSP) ; seule
   l'horloge du BSP fait avancer le temps. Les AP restent inactifs, leur horloge comptée : scénario `smp-boot`
   (`smp = 4`). Les IPI (`hal::ipi` : le vecteur 0xE1 à IPI_LEVEL, des demandes en bits dans le KPCR, faites aussi
   par qui attend un verrou interruptions masquées, `hal::ipi::poll`) et le TLB shootdown (`hal::tlb::invalidate` :

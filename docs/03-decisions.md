@@ -42,7 +42,7 @@ renumérote la sienne.
 | 025 | Direct3D : un ICD OpenGL Mesa llvmpipe construit pour XP depuis des sources épinglées, annoncé par le pilote d'affichage | Remplacée par l'ADR-027 |
 | 026 | Horloge : le temps d'interruption suit le TSC, pas le compte des interruptions | **Proposée** (scénarios `smoke` et `d3d9-fps`) |
 | 027 | Direct3D : l'ICD Mesa de l'ADR-025 en Mesa 21.3.9, le premier llvmpipe qui filtre de façon anisotrope | **Proposée** (scénarios `d3d9-triangle`, `d3d9-fps` et `quake-timedemo`) |
-| 028 | Horloge : une interruption par milliseconde dès le démarrage, le quantum compté en ticks de 10 ms | **Proposée** (scénarios `timer-resolution` et `smoke`) |
+| 028 | Horloge : une résolution d'une milliseconde, une interruption seulement quand il le faut, le quantum compté en ticks de 10 ms | **Proposée** (scénarios `timer-resolution` et `smoke`) |
 | 029 | SMP au M8 : les processeurs de la MADT démarrés par INIT-SIPI-SIPI, files prêtes communes sous le verrou dispatcher global | **Proposée** (scénarios `smp-boot`, `smp-threads`, `tlb-shootdown`, `quake-timedemo` à 4 CPU) |
 | 030 | Son : le noyau sert à `mmixer` un sous-ensemble de *kernel streaming* | Acceptée |
 | 031 | win32k sur plusieurs processeurs : un verrou global de USER, les threads GUI libres | **Proposée** (scénario `gui-smp`, `quake-timedemo` à 4 CPU) |
@@ -631,17 +631,17 @@ fenêtre du PIT que l'APIC ; c'est lui qui suit l'heure de l'hôte.
 - Le temps système (temps du démarrage plus temps d'interruption), le compte de ticks et les échéances de Ke
   suivent. La roue des timers parcourt déjà tous les emplacements atteints depuis le dernier tick (`ke::timer`) :
   les timers échus pendant un intervalle sauté expirent au tick suivant.
-- Le quantum et la période de l'horloge ne changent pas ici. Depuis l'[ADR-028](#adr-028--horloge--une-interruption-par-milliseconde-dès-le-démarrage-le-quantum-compté-en-ticks-de-10-ms),
-  l'horloge interrompt toutes les millisecondes, le quantum est compté en ticks de 10 ms tirés du temps
-  d'interruption, NtQueryTimerResolution rend 1 ms et NtSetTimerResolution ne change plus la période. Avant elle,
+- Le quantum et la période de l'horloge ne changent pas ici. Depuis l'[ADR-028](#adr-028--horloge--une-résolution-dune-milliseconde-une-interruption-seulement-quand-il-le-faut-le-quantum-compté-en-ticks-de-10-ms),
+  l'horloge interrompt au prochain tick de 10 ms, ou avant pour un timer ; le quantum est compté en ticks de 10 ms
+  tirés du temps d'interruption, NtQueryTimerResolution rend 1 ms et NtSetTimerResolution ne change rien. Avant elle,
   le quantum était compté par interruption (KeUpdateRunTime), et l'intervalle était la période de l'APIC, que
   NtSetTimerResolution changeait.
 - `KUSER_SHARED_DATA` garde ses champs, ses unités et son protocole d'écriture (High1Time, LowPart, High2Time) ;
   ses champs de version ne changent pas (ADR-003). Seuls les pas changent : le temps avance de ce qui s'est écoulé,
   plus forcément d'un multiple de l'intervalle.
 - Côté hôte, `xtask` laisse à chaque QEMU la résolution qu'il demande (`xtask/src/timer_resolution.rs`) :
-  l'APIC émulé interrompt toutes les 10 ms, comme le matériel qu'il imite (toutes les millisecondes depuis
-  l'ADR-028).
+  l'APIC émulé interrompt toutes les 10 ms, comme le matériel qu'il imite (aux instants que l'ADR-028 lui demande
+  depuis).
 
 **Conséquences.**
 - ✅ GetTickCount, timeGetTime, le temps système et les attentes suivent l'heure de l'hôte quoi qu'il arrive aux
@@ -778,9 +778,10 @@ environ. Reste : le débit de `d3d9-fps` sur un hôte au repos.
 
 ---
 
-## ADR-028 — Horloge : une interruption par milliseconde dès le démarrage, le quantum compté en ticks de 10 ms
+## ADR-028 — Horloge : une résolution d'une milliseconde, une interruption seulement quand il le faut, le quantum compté en ticks de 10 ms
 
-**Statut.** Proposée le 2026-12-09.
+**Statut.** Proposée le 2026-12-09, précisée le 2026-12-23. L'horloge interrompait d'abord toutes les millisecondes ;
+elle n'interrompt plus que quand il le faut.
 
 **Contexte.** Les jeux de l'époque appellent timeBeginPeriod(1). Ils attendent ensuite qu'un Sleep(1), une attente
 d'une milliseconde et une minuterie multimédia périodique d'une milliseconde durent à peu près une milliseconde
@@ -793,72 +794,93 @@ ReactOS épinglé est celui de Wine, et il n'appelle pas le noyau (vu le 2026-12
 
 Dans l'espace utilisateur épinglé, seuls `ntdll` et le noyau nomment NtSetTimerResolution.
 
-Mino interrompait toutes les 10 ms. Mesuré sous TCG par `tests/native/timeres1.c` :
-- Sleep(1) durait 10,1 à 10,2 ms en moyenne, une attente d'une milliseconde 10,3 ms ;
-- la minuterie d'une milliseconde rattrapait ses rappels par salves : un millier par seconde, mais 95 écarts de
-  plus de 5 ms entre deux rappels.
-
-Le quantum était compté par interruption : deux interruptions, 20 ms.
+Mino interrompait toutes les 10 ms : Sleep(1) en durait autant, et une minuterie d'une milliseconde rattrapait ses
+rappels par salves. Du 2026-12-09 au 2026-12-23, il a interrompu toutes les millisecondes, même au repos. Mesuré le
+2026-12-23 avec *Ghost Recon* sous VirtualBox à travers Hyper-V (un processeur) :
+- pendant le jeu, VirtualBox ne livrait que 780 interruptions par seconde ; son horloge virtuelle prenait 28 s de
+  retard en 97 s, et la carte HD Audio jouait à 78 % de sa vitesse ;
+- avec un noyau à 10 ms, la carte jouait à 97 à 101 %, et le retard restait sous 0,6 s.
 
 **Décision.**
-- L'horloge (le minuteur de l'APIC) interrompt toutes les millisecondes dès le démarrage
-  (`hal::timer::CLOCK_INTERVAL_MS`), pour tous les processus, qu'ils l'aient demandé ou non : l'horloge d'un XP où
-  un programme a appelé timeBeginPeriod(1).
-- À chaque interruption, Ke expire les timers échus (`ke::timer::ki_check_timers` : la roue a des emplacements
-  d'une milliseconde). Une attente ou une minuterie expire à la première interruption qui suit son échéance.
-- Le quantum, la décroissance des boosts par quantum et la famine restent comptés en ticks de 10 ms
-  (`hal::timer::TICK_INTERVAL_MS`). NT compte de même le quantum en périodes de KeMaximumIncrement, quelle que soit
-  la résolution.
-  - Ces ticks se tirent du temps d'interruption (ADR-026) : `hal::timer::tick` rend le nombre de frontières de
-    10 ms que l'interruption a passées, et `ke::clock::ki_clock_interrupt` les impute au quantum
-    (`ke::sched::clock_tick`), qui demande la commutation.
-  - Une interruption qui ne finit pas de tick ne la demande pas : un thread réveillé la demande lui-même.
-  - L'écran de démarrage bat au même rythme.
-- NtQueryTimerResolution rend la plus grossière (15 ms), la plus fine (1 ms) et la courante, 1 ms.
-  NtSetTimerResolution rend la courante et garde l'état du processus (`STATUS_TIMER_RESOLUTION_NOT_SET`, ce que
-  vérifient les apitests), sans changer la période.
-- L'ancien chargeur garde son timeBeginPeriod (`syscall.rs`), qui reprogramme la période
-  (`hal::timer::set_resolution`) : c'est l'ancienne architecture, qui ne s'étend pas. Un programme de l'ancien
-  chargeur qui l'appellerait changerait la période de tous, et NtQueryTimerResolution rendrait la sienne. Aucun
-  ne le fait : ses deux programmes de test (`TEST.EXE`, `CMD.EXE` de `tools/mkfat`) n'importent pas `winmm`.
-  Ailleurs dans cette ADR, « 1 ms » s'entend hors de cette exception.
+- **Une interruption à la fois.** Le minuteur de l'APIC est en mode *one-shot*. À chaque interruption, le processeur
+  de démarrage arme la suivante (`hal::timer::arm_clock`, `hal::clock`) : au prochain tick de 10 ms, ou avant pour
+  la première échéance de la roue de Ke (`ke::timer::TimerTable::next_due`), à son instant exact.
+- **Une milliseconde au moins entre deux cibles.** L'écart se compte de cible à cible, pas depuis l'interruption, qui
+  arrive toujours un peu tard. L'horloge ne demande donc jamais plus de 1 000 interruptions par seconde, quels que
+  soient les threads qui attendent, et un timer expire au plus une milliseconde après son échéance, jamais avant. Une
+  minuterie périodique d'une milliseconde ne dérive pas.
+- **Le réarmement.** Un timer inséré avec une échéance plus proche que la cible fait réarmer l'horloge
+  (`hal::timer::timer_due`). Seul le processeur de démarrage fait avancer le temps (ADR-029) : un autre processeur le
+  lui demande par une IPI. Le DPC d'expiration le demande aussi, pour les timers périodiques qu'il réarme.
+- **Les échéances partent de l'heure du TSC** (`hal::timer::precise_time`), pas de la dernière interruption, qui a
+  jusqu'à 10 ms.
+- **L'heure visible reste celle de la dernière interruption** : GetTickCount, `KUSER_SHARED_DATA`,
+  NtQuerySystemTime, et timeGetTime avant timeBeginPeriod. Au repos, elle avance par pas de 10 ms, comme sous XP. Une
+  attente ne paraît jamais plus courte que demandé : l'interruption qui la finit met d'abord l'heure à jour.
+  QueryPerformanceCounter, et timeGetTime après timeBeginPeriod, lisent le TSC.
+- **Le quantum, les boosts et la famine restent comptés en ticks de 10 ms** (`hal::timer::TICK_INTERVAL_MS`). NT
+  compte de même le quantum en périodes de KeMaximumIncrement, quelle que soit la résolution. `hal::timer::tick` rend
+  le nombre de frontières de 10 ms que l'interruption a passées, et `ke::clock::ki_clock_interrupt` les impute.
+- **Les autres processeurs** n'interrompent qu'à chaque tick de 10 ms, pour le quantum de leur thread.
+- NtQueryTimerResolution rend la plus grossière (15 ms), la plus fine (1 ms) et la courante, 1 ms : c'est la
+  résolution des timers. NtSetTimerResolution rend la courante et garde l'état du processus
+  (`STATUS_TIMER_RESOLUTION_NOT_SET`, ce que vérifient les apitests), sans rien changer. Le timeBeginPeriod de
+  l'ancien chargeur ne change plus rien non plus.
+- **Sans fréquence du TSC** (ni le PIT ni CPUID ne l'ont donnée), l'horloge reste périodique, à une milliseconde.
+
+**Un programme qui dort vraiment une milliseconde en boucle** demande encore près de 1 000 interruptions par seconde.
+Il n'y a pas de repli, pour deux raisons :
+- chaque attente part de l'heure où la précédente a fini. Un hôte lent en livre moins, sans dette à rattraper ;
+- compter les interruptions livrées contre celles demandées se tromperait sous TCG, où un hôte chargé les livre en
+  retard ou fusionnées.
+
+Un tel programme peut encore ralentir l'horloge de VirtualBox. Ce qu'un jeu demande en jouant (ses attentes, le
+thread du son toutes les 5 ms) reste à mesurer.
 
 **Conséquences.**
-- ✅ Sous TCG, Sleep(1) dure 1,8 ms en moyenne et une attente d'une milliseconde de même. La minuterie d'une
-  milliseconde rappelle mille fois par seconde, avec 2 à 8 écarts de plus de 5 ms. Avec WHPX, Sleep(1) dure 1,5 ms,
-  et la minuterie fait 9 écarts.
-  Le binaire de Wine reste tel quel (ADR-002), et rien ne dépend de ce qu'un programme demande.
-- ✅ Le quantum ne change pas : 20 ms, dix commutations en 200 ms entre deux threads de même priorité.
-- ❌ Dix fois plus d'interruptions, même au repos. Le coût du travail n'a pas été mesurable : avec WHPX, une boucle de
-  calcul s'est faite en 516 ms à 1 ms contre 508 ms à 10 ms (huit tours alternés, un écart de l'ordre du bruit).
-  Sous TCG, elle allait même plus vite à 1 ms (11 %, inexpliqué ; chaque tour mesurait 1 ms d'abord). Le GIMP du
-  banc (`app-gimp`, six runs sous TCG, en alternant les noyaux) ne montre pas d'écart que sa variation d'un run à
-  l'autre ne couvre : deux ou trois runs par horloge ne mesurent pas un écart de 20 %. Ce que
-  coûte au processeur de l'hôte une machine virtuelle au repos n'a pas été mesuré.
-- ⚠️ GetTickCount avance à chaque interruption : par pas d'une milliseconde quand elles arrivent à l'heure (avec
-  WHPX), jusqu'à 14 ms sous TCG, où elles arrivent en retard ou fusionnées. Sous XP, ses pas restent ceux de
-  KeMaximumIncrement (10 à 15,6 ms) même à 1 ms. Un programme qui le lit plus souvent qu'avant ne s'en plaint pas ; aucun ne dépend de
-  pas grossiers à notre connaissance.
-- ⚠️ La période dépend de l'hôte. Un QEMU que Windows 11 bride (sans `xtask`, qui l'en dispense :
-  `xtask/src/timer_resolution.rs`) n'interrompt que toutes les 15,6 ms. L'heure reste juste (ADR-026), mais
-  Sleep(1) dure alors 15,6 ms.
+- ✅ Au repos, 100 interruptions par seconde au lieu de 1 000 : 31 en 300 ms dans `smoke`, 30 à 33 par processeur
+  dans `smp-boot`.
+- ✅ Les attentes sont plus justes qu'à 1 000 interruptions par seconde : l'horloge vise l'échéance, pas la période
+  suivante. En CI, sous TCG, Sleep(1) dure 1,16 à 1,17 ms en moyenne (1,8 ms avant, sur un autre hôte), jamais moins
+  d'une milliseconde ; la minuterie d'une milliseconde rappelle 1 001 à 1 002 fois en une seconde, sans écart de plus
+  de 5 ms.
+- ✅ Le binaire de Wine reste tel quel (ADR-002), et rien ne dépend de ce qu'un programme demande. Le quantum ne
+  change pas : 20 ms.
+- ❌ Un timer inséré coûte parfois une écriture de plus à l'APIC, ou une IPI depuis un autre processeur (environ
+  250 µs si le processeur de démarrage est arrêté, sous WHPX).
+- ❌ L'horloge s'arrête si une interruption n'arme pas la suivante. Un seul chemin l'arme, dans l'ISR, sans condition
+  et sans verrou.
+- ⚠️ Le code du noyau qui lit `interrupt_time` lit une heure de 10 ms au plus. Une échéance ou un délai se calcule
+  avec `precise_time`.
+- ⚠️ L'APIC et le TSC sont calibrés chacun de leur côté. Le compte armé a 0,2 % de marge : sans elle, l'interruption
+  pourrait venir juste avant sa cible, et il en faudrait deux.
+- ⚠️ La précision dépend de l'hôte. Un QEMU que Windows 11 bride (sans `xtask`, qui l'en dispense :
+  `xtask/src/timer_resolution.rs`) livre une interruption toutes les 15,6 ms au mieux. L'heure reste juste (ADR-026),
+  mais Sleep(1) dure alors autant.
 
 **Alternatives écartées.**
-- *NtSetTimerResolution réel, appelé par `winmm`* : c'est le comportement d'XP, mais il faudrait changer le
-  binaire de Wine épinglé ou en livrer un autre. Les jeux qui ne demandent rien resteraient à 10 ms.
+- *Une interruption par milliseconde, tout le temps* : la première version de cette ADR. VirtualBox ne la suit pas.
+- *10 ms, et 1 ms quand un programme le demande* (NtSetTimerResolution réel, appelé par `winmm`) : c'est le
+  comportement d'XP, mais il faudrait changer le binaire de Wine. Un jeu qui le demande ramènerait les 1 000
+  interruptions par seconde pour tout le système. Les jeux qui ne demandent rien resteraient à 10 ms.
 - *Monter la résolution au chargement de `winmm`* : une heuristique, que rien dans l'interface de ReactOS ne
-  justifie.
-- *Compter le quantum par interruption à 1 ms* : un quantum de 2 ms, dix fois plus de commutations entre threads
-  de calcul (62 en 200 ms mesurées au lieu de 10) ; il faudrait recaler les constantes de l'ordonnanceur.
-- *Une horloge sans tick* (l'APIC en un coup, programmé à la prochaine échéance) : juste à la microseconde et
-  sobre au repos, mais elle change la HAL, la roue des timers et le compte du quantum. C'est une piste pour plus
-  tard, pas pour la résolution des jeux.
+  justifie, et le même coût.
+- *Armer pour la fin de la milliseconde de l'échéance* : une roue plus simple à lire, mais une boucle de Sleep(1)
+  durerait 2 ms par tour.
+- *Le mode TSC-deadline de l'APIC* : plus direct, mais QEMU ne l'offre pas sous TCG.
+- *Ne plus interrompre du tout au repos* : le quantum, l'heure visible et la famine comptent sur le tick. À 100
+  interruptions par seconde, l'hôte suit.
+- *Compter le quantum par interruption* : à une interruption par milliseconde, un quantum de 2 ms (62 commutations en
+  200 ms mesurées au lieu de 10).
 
-**À valider.** `timer-resolution` (AMD et Intel) : NtQueryTimerResolution rend 1 ms ; Sleep(1) et une attente
-d'une milliseconde durent moins de 3 ms en moyenne sur 200 tours ; une minuterie multimédia d'une milliseconde
-rappelle au moins 500 fois en une seconde, avec au plus 25 écarts de plus de 5 ms. Avec une horloge à 10 ms, chacun
-de ces contrôles échoue. `smoke` : deux threads qui calculent à la même priorité commutent de 4 à 40 fois en
-200 ms (`quantum_self_test`). Reste à mesurer : la charge de l'hôte au repos, et un jeu réel (*Ghost Recon*).
+**À valider.**
+- `smoke` et `smp-boot` : au plus 250 interruptions par seconde et par processeur au repos ; des attentes d'une
+  milliseconde jamais trop courtes, de 5 ms au plus (médiane), sur le processeur de démarrage et sur un autre ; un
+  timer périodique d'une milliseconde.
+- `timer-resolution` (AMD et Intel) : Sleep(1) et une attente d'une milliseconde de moins de 3 ms en moyenne ; une
+  minuterie multimédia d'une milliseconde qui rappelle au moins 500 fois en une seconde, avec au plus 25 écarts de
+  plus de 5 ms.
+- Reste à mesurer : *Ghost Recon* sous VirtualBox, la vitesse de la carte son et le retard de l'horloge virtuelle.
 
 ---
 
@@ -946,9 +968,10 @@ Mm garde déjà la mémoire sous 1 Mio hors de la base PFN pour le trampoline de
   - Une entrée qui passe de non présente à présente ne demande rien.
   - Un shootdown se fait à DISPATCH_LEVEL au plus, interruptions actives, jamais sous un `IrqLock`. En attendant ses
     accusés, un CPU traite les IPI qu'il reçoit. Un `KSpinLock` sérialise les shootdowns.
-- **L'horloge.** Chaque CPU programme son minuteur de l'APIC à 1 ms, avec l'étalonnage du BSP. Seul le BSP avance
-  le temps d'interruption (ADR-026), écrit `KUSER_SHARED_DATA` et expire les timers. Chaque CPU tire ses ticks de
-  10 ms du temps d'interruption commun et les impute au quantum de son thread (ADR-028).
+- **L'horloge.** Chaque CPU programme son minuteur de l'APIC, avec l'étalonnage du BSP : le BSP pour la prochaine
+  échéance, les autres pour le prochain tick de 10 ms (ADR-028). Seul le BSP avance le temps d'interruption (ADR-026),
+  écrit `KUSER_SHARED_DATA` et expire les timers ; un autre CPU lui demande par une IPI de réarmer son horloge pour un
+  timer plus proche. Chaque CPU tire ses ticks de 10 ms de l'heure du TSC et les impute au quantum de son thread.
 - **Ce que voient les programmes.**
   - Le nombre de processeurs : SystemBasicInformation (NumberOfProcessors, ActiveProcessorsAffinityMask), le PEB,
     la variable NUMBER_OF_PROCESSORS, une clé `CentralProcessor\n` par CPU.
@@ -987,7 +1010,7 @@ Mm garde déjà la mémoire sous 1 Mio hors de la base PFN pour le trampoline de
 - *Garder le verrou dispatcher pendant la commutation, relâché par le thread repris* : il faudrait le relâcher à
   chaque point d'entrée d'un thread neuf (idle, threads noyau et utilisateur), et la sauvegarde de la FPU et le
   chargement de CR3 se feraient sous le verrou global.
-- *L'horloge du seul BSP, le quantum des autres CPU par IPI* : une IPI par milliseconde et par CPU, et la latence du
+- *L'horloge du seul BSP, le quantum des autres CPU par IPI* : une IPI par tick et par CPU, et la latence du
   BSP devient celle de tous.
 - *Démarrer les AP par le protocole MP Services de l'UEFI* : ils tourneraient dans le contexte du firmware, que le
   chargeur devrait garder vivant après ExitBootServices. INIT-SIPI-SIPI marche partout.

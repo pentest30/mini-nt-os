@@ -1,5 +1,25 @@
 # Notes de passation
 
+- **L'horloge n'interrompt que quand il le faut** (`claude/clock-one-shot`, M8, HAL et Ke ; ADR-028, toujours
+  proposée ; [`compat/m8-timers.md`](compat/m8-timers.md#lhorloge-à-la-demande-2026-12-23)).
+  - **Avant.** 1 000 interruptions par seconde, même au repos. Pendant *Ghost Recon*, VirtualBox n'en livrait que 780 :
+    son horloge prenait 28 s de retard en 97 s, et le son jouait à 78 % de sa vitesse.
+  - **Ce qui change.**
+    - Le minuteur de l'APIC est armé pour une interruption à la fois : le prochain tick de 10 ms, ou avant le premier
+      timer de Ke (`hal::clock`, `ke::timer::TimerTable::next_due`), à une milliseconde au moins de la cible
+      précédente. Un timer inséré avant la cible le réarme, par une IPI depuis un autre processeur.
+    - Une échéance part de l'heure du TSC (`hal::timer::precise_time`). `interrupt_time`, GetTickCount et
+      `KUSER_SHARED_DATA` donnent l'heure de la dernière interruption, qui a jusqu'à 10 ms : **ne pas en tirer un
+      délai**.
+    - Les autres processeurs interrompent à chaque tick de 10 ms. `set_resolution` et `CLOCK_INTERVAL_MS` n'existent
+      plus.
+  - **Vérifié** : les tests hôte de `hal` et `ke`, dont une simulation de l'horloge sur la roue ; seize défauts
+    plantés y sont tous trouvés, huit autres au démarrage. En CI, `smoke` et `smp-boot` comptent les interruptions au
+    repos (31 en 300 ms au lieu de 300) et mesurent des attentes d'une milliseconde. `timer-resolution`, qui entre
+    dans la matrice, voit Sleep(1) en 1,2 ms. `clock-rtc`, `smp-threads`, `wave-out` et `dsound` passent. Rien n'a
+    été mesuré sous VirtualBox.
+  - **Ce qui reste.** Rejouer *Ghost Recon* sous VirtualBox et relever la vitesse de la carte son. Un programme qui
+    dort une milliseconde en boucle demande encore près de 1 000 interruptions par seconde.
 - **Un son sans trou** (`claude/hda-steady-stream`, M8, `hda`, Io, Ke, Ps).
   - **Avant.** Le son de *Ghost Recon* était haché sous VirtualBox : 107 silences en 19 s.
   - **Ce qui change.** Une voix continue tant qu'il reste 1 Kio devant la lecture ; 32 descripteurs de 4 Kio ; la
@@ -8,13 +28,13 @@
     [`compat/m8-son.md`](compat/m8-son.md#un-son-sans-trou).
   - **Vérifié.** Les tests de `hda`, `io-manager` et `ke`, en local ; le jeu sous VirtualBox. En CI : `sound-busy`.
   - **Ce qui reste.** Les autres pilotes ne donnent pas de supplément. L'horloge à 1 000 Hz ralentit VirtualBox quand
-    le jeu occupe le processeur : une PR à part.
+    le jeu occupe le processeur : c'est l'entrée au-dessus.
 - ***Ghost Recon* (GOG) au menu et en mission** (`claude/docs-ghost-recon-play`, M8 ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-jeu-gog-installé-au-menu-puis-en-mission-le-2026-12-23)).
   - **Fait.** Le 2026-12-23, sous VirtualBox : installé (1 772 s), menu principal, une mission jouée par le
     mainteneur, avec le son. SafeDisc n'intervient pas.
-  - **Ce qui reste avant de cocher le critère.** Ne plus demander 1 000 interruptions d'horloge par
-    seconde quand rien ne l'exige (ADR-028), puis rejouer avec le noyau de `main`.
+  - **Ce qui reste avant de cocher le critère.** Rejouer avec le noyau de `main`, une fois l'horloge à la demande
+    fusionnée (ADR-028, la première entrée).
   - **Ensuite.** Le banc `grgog.c` : l'installation visible, le mode silencieux étant refusé par l'installeur.
 - **Le son dans tous les formats** (`claude/hda-sample-rates`, M8, pilote `hda`).
   - **Avant.** Le pin de rendu ne prenait que 44,1 et 48 kHz en 16 bits. *Ghost Recon* demande 22 050 Hz : le
