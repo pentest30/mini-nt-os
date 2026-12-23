@@ -6,7 +6,9 @@
 # 1. a box closed after 1 s: not reported;
 # 2. a box that stays: reported once up for 3 s, not before;
 # 3. the box of a process that is not the bench's: not reported.
-features = test-smss
+# `interactive`: the program takes more than the 10 s after which the kernel's
+# probe ends a scenario's program.
+features = test-smss, interactive
 requires = userland, native
 initial-command = BOXWTCH1.EXE
 cpus     = default, intel
@@ -18,5 +20,9 @@ expect = [boxwatch] step 2: a box that stays: reported after 3 s, its title Erro
 expect = [boxwatch] step 3: the box of another process: not reported
 expect = [boxwatch] done
 
+forbid = [boxwatch] step 1: a box closed after 1 s: reported
+forbid = [boxwatch] step 2: a box that stays: not reported
+forbid = [boxwatch] step 2: a box that stays: reported too early
+forbid = [boxwatch] step 3: the box of another process: reported
 forbid = *** STOP:
 forbid = [apps] FAIL
