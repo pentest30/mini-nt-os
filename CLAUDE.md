@@ -903,6 +903,7 @@ cargo xtask test --boot --scenario smoke --cpu intel # un scénario, un CPU
 cargo xtask test --boot --scenario smoke --smp 4     # avec 4 processeurs (QEMU -smp, ADR-029)
 cargo xtask run [--cpu intel] [--smp N] [--gdb] [--headless] # démarre dans QEMU, port série sur stdio
 cargo xtask test --boot --scenario d3d9-fps --accel whpx  # avec un accélérateur de QEMU (whpx, kvm ; QEMU_ACCEL)
+cargo xtask test --boot --scenario quake-timedemo --accel whpx --host-cores performance  # QEMU tenu sur une classe de cœurs de l'hôte (Windows)
 cargo xtask build [--features trace-syscalls]        # mino-loader et ntoskrnl
 cargo xtask image [--output F] [--initial-command P] # image GPT (ESP + système) à démarrer, VirtualBox compris
 cargo xtask image --apps [--app ID]                  # avec les installeurs du banc du M7 dans C:\APPS, logon, explorer

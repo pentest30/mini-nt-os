@@ -30,6 +30,17 @@
     `mmebuddy` épinglé. Le mixer n'a pas de sources d'enregistrement (une limite de `mmixer` sur un seul filtre).
   - **Ce qui reste.** Deux fréquences à la fois (le rééchantillonnage) ; le volume du mixer appliqué aux données ;
     un MUX et des sources d'enregistrement.
+- **QEMU tenu sur une classe de cœurs de l'hôte** (`claude/m8-host-cores`, M8, `xtask`).
+  - **Avant.** Sur l'hôte du mainteneur (2 cœurs de performance, 8 d'efficacité), une mesure sans affinité a le temps
+    des uns ou des autres : Quake de 2,5 à 5,4 images par seconde. Les runs du 2026-12-18 posaient l'affinité à la
+    main, juste après le démarrage de QEMU.
+  - **Ce qui change.** `--host-cores performance|efficiency` (`run`, `test`), sous Windows : la classe d'efficacité
+    de chaque cœur (GetLogicalProcessorInformationEx), l'affinité de QEMU posée juste après son démarrage, relue,
+    et dite dans la sortie (« QEMU held on the host's performance cores: logical processors 0-3 (mask 0xf) »).
+    Un hôte d'une seule classe la refuse ; un QEMU qui n'a pas pu être tenu est arrêté. Ailleurs que sous Windows,
+    l'option est refusée.
+  - **Vérifié** : les tests de `xtask` (la classe la plus haute et la plus basse, les plages, le tampon de Windows, les
+    processeurs de cet hôte comptés une fois) ; deux `smoke` avec WHPX, tenus sur l'une et l'autre classe.
 - **Le verrou de USER, les threads GUI libres** (`claude/m8-gui-smp`, M8, win32k et Ke ; ADR-031 proposée ;
   [`compat/m8-smp.md`](compat/m8-smp.md#étape-8--le-verrou-de-user-les-threads-gui-libres-adr-031)).
   - **Avant.** Un thread GUI restait sur le processeur de démarrage (ADR-029). Le `DllMain` de l'ICD fait de chaque

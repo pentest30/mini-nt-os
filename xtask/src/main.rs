@@ -21,7 +21,8 @@
 //! (pflash pair), `--qemu FILE`, or the `OVMF_PATH`, `OVMF_CODE`, `OVMF_VARS`
 //! and `QEMU` environment variables. QEMU emulates the processor (TCG)
 //! unless `--accel ACCEL` (or `QEMU_ACCEL`) names an accelerator: `whpx`,
-//! `kvm`.
+//! `kvm`. `--host-cores performance` (or `efficiency`) holds QEMU on that
+//! class of the host's cores, for measurements that repeat (Windows).
 
 mod apps;
 mod docs;
@@ -29,6 +30,7 @@ mod fat32;
 mod game;
 mod ghost_recon;
 mod ghost_recon_gog;
+mod host_cores;
 mod icd;
 mod inflate;
 mod install;
@@ -149,6 +151,9 @@ firmware and emulator (run, test):
   --ovmf FILE | --ovmf-code FILE [--ovmf-vars FILE] | --qemu FILE
   --accel ACCEL       QEMU's accelerator (whpx, kvm; or QEMU_ACCEL); TCG
                       without it
+  --host-cores CLASS  QEMU held on the host's performance or efficiency
+                      cores (their efficiency class; Windows), for
+                      measurements that repeat
 ";
 
 fn main() -> ExitCode {
@@ -395,6 +400,7 @@ fn run_machine(machine: &Machine, options: &qemu::Options, headless: bool, gdb: 
         .args(if gdb { &["-s", "-S"][..] } else { &[] })
         .spawn()
         .map_err(|e| format!("cannot start QEMU: {e}"))?;
+    options.hold_on_host_cores(&mut child)?;
     #[cfg(windows)]
     if let Err(why) = timer_resolution::keep(&child) {
         eprintln!("xtask: QEMU's clocks may tick every 15.6 ms: {why}");
