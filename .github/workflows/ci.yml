@@ -142,6 +142,10 @@ jobs:
             args: --scenario pipes
             userland: true
             native: true
+          - name: a dialog nobody answers, reported by the benches' watch (M8, AMD + Intel)
+            args: --scenario stuck-dialog
+            userland: true
+            native: true
           - name: file rename, MoveFileEx and FileRenameInformation (M8, AMD + Intel)
             args: --scenario file-rename
             userland: true

@@ -5,6 +5,7 @@
 LIBRARY user32.dll
 EXPORTS
 GetClassNameW@12
+MessageBoxW@16
 GetClassNameA@12
 AdjustWindowRectEx@16
 AppendMenuW@16

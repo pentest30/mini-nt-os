@@ -104,6 +104,9 @@
       interdit ces lignes (le run se refait, et la session du multiprocesseur en est avertie), et le banc compare
       aussi aux hachages de l'installeur ses quatre plus gros fichiers et une carte.
     - Le premier run (WHPX), quand l'hôte est libre ; puis les blocages un à un, chacun dans sa PR avec son test.
+    - Fait le 2026-12-23 (`claude/bench-stuck-dialog`) : le banc arrête l'installeur, et fait échouer le run, devant
+      un dialogue resté 30 s, ou si rien n'est installé (`tests/native/dialog_watch.h`, scénario `stuck-dialog` dans
+      la CI) ; il attendait la fin du délai, 4 heures.
   - **Vérifié.** Les tests de `xtask` (116) et son clippy ; trois mutations (la taille du fichier copié, `icd`
     exigé, un seul jeu sur le disque de l'ICD) font échouer les tests ; `grgog.c` compile sous `-Werror` (GCC 16 de
     MSYS2). Sur l'hôte, un harnais hors du dépôt a passé au MD5 du banc les vecteurs de la RFC 1321, un fichier de

@@ -242,6 +242,9 @@ d'Administrator :
 - installe le jeu dans `C:\GOG Games\Ghost Recon` par l'installeur lui-même, en silence
   (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`), et imprime son journal (`/LOG`) : ses lignes d'erreur et ses
   60 dernières lignes ;
+- s'arrête, et le run échoue, quand un dialogue de l'installeur reste 30 s à l'écran (personne n'y répond :
+  `tests/native/dialog_watch.h`, scénario `stuck-dialog`) ou quand l'installation finit sans `GhostRecon.exe`. Au
+  premier run, le banc a attendu des heures devant une boîte parue 4 s après le départ ;
 - vérifie les sections de `GhostRecon.exe` (aucune `stxt`), l'absence du service `secdrv` avant et après
   l'installation, puis après le jeu, et signale les fichiers de SafeDisc ;
 - renomme `dbghelp.dll`, lance le jeu avec `-nointro` dans son répertoire et le regarde 600 s.

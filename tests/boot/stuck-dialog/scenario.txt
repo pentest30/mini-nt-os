@@ -1,0 +1,22 @@
+# The benches' watch for a dialog that nobody answers (tests/native/
+# dialog_watch.h, boxwtch1.c, MinGW, linked to ReactOS's user32):
+# BOXWTCH1.EXE takes the place of winlogon.exe. The installer of Ghost Recon
+# stopped on a box, "Out of memory.", 4 s after its start, and its bench
+# (grgog.c) waited for it until the end of the run, hours later.
+# 1. a box closed after 1 s: not reported;
+# 2. a box that stays: reported once up for 3 s, not before;
+# 3. the box of a process that is not the bench's: not reported.
+features = test-smss
+requires = userland, native
+initial-command = BOXWTCH1.EXE
+cpus     = default, intel
+timeout  = 180
+
+expect = [boxwatch] started
+expect = [boxwatch] step 1: a box closed after 1 s: not reported, exit code 7
+expect = [boxwatch] step 2: a box that stays: reported after 3 s, its title Error
+expect = [boxwatch] step 3: the box of another process: not reported
+expect = [boxwatch] done
+
+forbid = *** STOP:
+forbid = [apps] FAIL
