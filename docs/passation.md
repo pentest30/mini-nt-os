@@ -13,6 +13,14 @@
     (`hal::trap::entry_stub`) : plus aucun programme de test ne peut la prendre.
   - **Ce qui reste.** L'état x87 et SSE dans le `CONTEXT` livré, que lit un gestionnaire qui reprend le calcul ;
     pourquoi l'installeur lève cette exception.
+- **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
+  - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
+    de plusieurs applications), et `gdiplus` ne créait aucune police. Vu juste avant l'arrêt de l'installeur GOG de
+    *Ghost Recon* ; le lien entre les deux n'est pas établi.
+  - **Ce qui change.** Les quatre matrices d'un DC (`win32k::gdi::dc::transform`), d'après la translation de ses
+    origines, celle que suit le dessin.
+  - **Vérifié en CI** : un test hôte de `win32k` ; le scénario `text` (GetTransform, GetOutlineTextMetricsW).
+  - **Ce qui reste.** Les transformations du monde (NtGdiModifyWorldTransform) et les étendues d'un mode d'échelle.
 - **`MEM_TOP_DOWN`, le premier blocage de *Ghost Recon* de GOG** (`claude/mm-mem-top-down`, M8, Mm et Ps ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-premier-blocage--mem_top_down-le-2026-12-23)).
   - **Avant.** Le premier run (WHPX) a montré l'installeur arrêté en 4 s sur « Out of memory. ». Le gestionnaire de

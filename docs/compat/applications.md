@@ -1133,7 +1133,7 @@ ont disparu du parcours de WinMerge, dont le scénario les interdit désormais.
 
 **Pas encore**, vus dans son journal sans arrêter le parcours : NtGdiGetDCforBitmap ; GetObject d'un pinceau, d'un
 stylo, d'une région ou d'un DC ;
-NtGdiGetTransform (« NtGdiGetTransform failed! » de GetOutlineTextMetricsW), NtUserQueryInputContext,
+NtGdiGetTransform (« NtGdiGetTransform failed! » de GetOutlineTextMetricsW ; fait le 2026-12-23), NtUserQueryInputContext,
 NtUserCallOneParam 0x31, la classe 0x26 de NtUserSystemParametersInfo ; la DLL de langue cherchée sous un nom
 illisible (`C:\APPS\ǽ`).
 
