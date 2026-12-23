@@ -31,7 +31,7 @@ impl Requester for Tester {
     fn abandoned(&self) -> bool {
         self.abandoned.load(Ordering::Relaxed)
     }
-    fn deliver(&self, _completed: &Completed) {
+    fn deliver(&self, _completed: &Completed, _increment: u8) {
         self.delivered.fetch_add(1, Ordering::Relaxed);
     }
 }

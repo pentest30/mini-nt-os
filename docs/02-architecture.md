@@ -40,7 +40,7 @@ Ce document décrit l'architecture **cible** de Mino. L'état actuel du code et 
 | Couche | Provenance | Langage | Contrat qui la lie au reste |
 |---|---|---|---|
 | Chargeur UEFI, HAL, Ke, exécutif, pilotes, win32k | **Mino** | Rust `no_std` | Interfaces internes Rust |
-| `ntdll` et tout l'espace utilisateur | **ReactOS, version épinglée** (ADR-002) | C | Tables d'appels système, structures en mode utilisateur, ports LPC, interface win32k |
+| `ntdll` et tout l'espace utilisateur | **ReactOS, version épinglée** (ADR-002) ; quelques défauts corrigés sur une copie (ADR-032) | C | Tables d'appels système, structures en mode utilisateur, ports LPC, interface win32k |
 | Pile Direct3D | Wine (via ReactOS) et Mesa | C/C++ | API Win32 et GDI seulement : ces composants n'ont aucune dépendance directe au noyau |
 | Remplacements ultérieurs | Mino | Rust (cible `i686-pc-windows-*`) | Les mêmes exports que la DLL remplacée |
 
@@ -266,7 +266,7 @@ Les portes `2Ah` à `2Eh` empilent toutes la même trame (`hal::trap`), et le no
 - **Interruptions** : chaque appel système réactive les interruptions et s'exécute à `PASSIVE_LEVEL`. Il peut donc bloquer, être préempté et subir une faute de page.
 - **Segment `FS`** : à chaque changement de contexte, le noyau met à jour la base du descripteur TEB de la GDT du CPU puis recharge `FS`, comme `KiSwapContext` le faisait sous XP.
 - **Segment `GS` (SWAPGS)** : en mode noyau, la base de `GS` est le KPCR du processeur ; en mode utilisateur, celle de l'utilisateur, et `IA32_KERNEL_GS_BASE` tient le KPCR.
-  - **Échange** : chaque entrée depuis le mode utilisateur (RPL 3 dans le CS sauvegardé) et chaque retour les échangent. Cela vaut pour la trame de trap (portes, exceptions, SYSENTER), les interruptions, les exceptions qui ne reviennent pas (#NM, #MF, #XM, #NP, #SS, #DF) et le premier passage d'un thread en mode utilisateur.
+  - **Échange** : chaque entrée depuis le mode utilisateur (RPL 3 dans le CS sauvegardé) et chaque retour les échangent. Cela vaut pour la trame de trap (portes, exceptions, SYSENTER), les interruptions, les exceptions qui ne reviennent pas (#NM, #NP, #SS, #DF) et le premier passage d'un thread en mode utilisateur.
   - **Retour** : le noyau recharge ensuite le sélecteur `GS` de l'utilisateur, car la base comme le sélecteur appartiennent au processeur, et un autre thread a pu passer entre-temps. Les interruptions gardent ce sélecteur dans un emplacement au-dessus de la trame du CPU, et le handler revient au stub par une trame du mode noyau.
   - **Limite** : une NMI ou un #DB entre un SWAPGS et l'IRETQ verrait un CS du noyau avec la base de l'utilisateur. Ni l'une ni l'autre n'a encore de handler.
 
@@ -296,17 +296,18 @@ Les portes `2Ah` à `2Eh` empilent toutes la même trame (`hal::trap`), et le no
 
 **Exceptions** (`ke::exception`, `kernel/ntoskrnl/src/sys/exceptions.rs`) :
 
-- **Entrée** : #DE, #BP, #UD, #GP et #PF venus du mode utilisateur empilent la trame de trap (`hal::trap`) ; venus du noyau, ils gardent leurs handlers (`hal::idt`).
+- **Entrée** : #DE, #BP, #UD, #GP, #PF, #MF et #XM venus du mode utilisateur empilent la trame de trap (`hal::trap`) ; venus du noyau, ils gardent leurs handlers (`hal::idt`).
 - **Codes** :
   - #DE : `STATUS_INTEGER_DIVIDE_BY_ZERO` ;
   - #BP : `STATUS_BREAKPOINT`, EIP ramené sur l'`int 3` ;
   - #UD : `STATUS_ILLEGAL_INSTRUCTION` ;
   - #GP : `STATUS_PRIVILEGED_INSTRUCTION` pour une instruction privilégiée, `STATUS_ACCESS_VIOLATION` sinon ;
-  - #PF : l'exception que rend Mm.
+  - #PF : l'exception que rend Mm ;
+  - #MF : `STATUS_FLOAT_*` selon FSW et FCW, à l'adresse de l'instruction x87 qui a calculé (`ke::fpu`) ; #XM : `STATUS_FLOAT_MULTIPLE_TRAPS`.
 - **KiDispatchException** : le noyau met sur la pile du thread son `CONTEXT`, l'`EXCEPTION_RECORD` et leurs deux adresses, puis le thread reprend dans `KiUserExceptionDispatcher`. Celui-ci appelle `NtContinue` pour reprendre, ou `NtRaiseException` en seconde chance.
 - **Fin du processus** : il n'y a ni débogueur ni port d'exception. Le processus se termine avec le code de l'exception dans trois cas : une seconde chance, l'absence de répartiteur (tant que `ntdll` n'est pas projeté), ou une pile qui ne reçoit pas le contexte.
 - **Pas encore** :
-  - les exceptions flottantes, qui terminent le processus ;
+  - l'état x87 et SSE dans le `CONTEXT` livré, qu'un gestionnaire qui reprend le calcul lit et change ;
   - #DB, #OF, #BR, #NP, #SS et #AC en mode utilisateur ;
   - `STATUS_INTEGER_OVERFLOW` pour un quotient trop grand.
 

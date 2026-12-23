@@ -50,6 +50,7 @@ use abi::ntstatus::{
 };
 use hal::sync::KSpinLock;
 use io_manager::request::{Completed, Deferred, IoEvent, Request, UserWrite};
+use ke::dispatcher::IO_SOUND_INCREMENT;
 
 /// L'anneau qu'écrit le DMA d'entrée, vu par la capture.
 pub trait InputRing: Send {
@@ -237,7 +238,7 @@ impl<R: InputRing> Capture<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn close(&self) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             engine.halt(&mut done);
@@ -262,7 +263,7 @@ impl<R: InputRing> Capture<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn set_state(&self, state: u32) -> Result<(), NtStatus> {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         let result = {
             let mut engine = self.engine.lock();
             match engine.pin.as_ref().map(|pin| pin.format) {
@@ -299,7 +300,7 @@ impl<R: InputRing> Capture<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn read(&self, request: Arc<Request>, header: Vec<u8>, address: u32, extent: usize) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             let read = Read { request, header, address, extent, data: Vec::new() };
@@ -319,7 +320,7 @@ impl<R: InputRing> Capture<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn reset(&self, begin: bool) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             if engine.running {
@@ -348,7 +349,7 @@ impl<R: InputRing> Capture<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn cancel(&self, thread: u32) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             engine.collect(&mut done);
@@ -371,7 +372,7 @@ impl<R: InputRing> Capture<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn position(&self) -> u64 {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         let position = {
             let mut engine = self.engine.lock();
             engine.collect(&mut done);
@@ -387,7 +388,7 @@ impl<R: InputRing> Capture<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn pump(&self) -> bool {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         let running = {
             let mut engine = self.engine.lock();
             engine.collect(&mut done);
@@ -497,7 +498,8 @@ mod tests {
         fn abandoned(&self) -> bool {
             false
         }
-        fn deliver(&self, completed: &Completed) {
+        fn deliver(&self, completed: &Completed, increment: u8) {
+            assert_eq!(increment, IO_SOUND_INCREMENT, "what a sound driver gives");
             assert_eq!(completed.information, 48);
             let mut end = self.end.lock();
             end.finished += 1;

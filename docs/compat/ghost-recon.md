@@ -268,6 +268,24 @@ Mm donne maintenant à une telle plage la plus haute place libre, et Ps cherche 
 programme tient en haut de son espace. Le scénario `mem-top-down` fait le même appel, sans rien du jeu. Un nouveau run
 doit confirmer que l'installation passe ce point.
 
+### Le quatrième blocage : une exception flottante, le 2026-12-23
+
+Vu sous VirtualBox, avec les corrections des trois premiers blocages. Le second étage de l'installeur déballe toutes ses
+images, puis se termine après 79 s avec le code c0000005, sans message. Le journal série donne « [FPU] user-mode
+floating-point fault » juste avant. Rien n'est encore installé.
+
+**Ce que Mino en faisait.** L'installeur est un programme Delphi, dont le runtime démasque les exceptions flottantes.
+`hal::idt` terminait le processus à une telle exception, avec `STATUS_ACCESS_VIOLATION`. Elle va maintenant au
+processus (`ke::fpu`, `sys::exceptions`), comme les autres fautes du processeur, avec les codes de ReactOS :
+`STATUS_FLOAT_DIVIDE_BY_ZERO` et ses semblables pour x87, à l'adresse de l'instruction qui a calculé, et
+`STATUS_FLOAT_MULTIPLE_TRAPS` pour SSE. Le programme `S1FLT.EXE` du scénario `native` le vérifie, sans rien de
+l'installeur.
+
+**La cause.** NtGdiGetTransform n'avait pas de handler. `gdiplus` (graphics.c, get_gdi_transform) ne regarde pas son
+résultat et prenait alors pour matrice du DC six nombres non initialisés. Avec ce service et les exceptions livrées au
+processus, sous VirtualBox, le journal du noyau (les seize premières exceptions flottantes) n'en montre plus aucune, et
+l'installeur prépare tout son assistant.
+
 ### Le deuxième blocage : un nom d'objet vide, le 2026-12-23
 
 Vu sous VirtualBox, avec la correction du premier blocage (`MEM_TOP_DOWN`). L'installeur déballe son second étage et le
@@ -284,6 +302,22 @@ La cause était dans Ob. `kernel32` passe ce nom vide relatif à `\BaseNamedObje
 nom vide rendait ce répertoire lui-même, qui n'est pas un événement : STATUS_OBJECT_TYPE_MISMATCH. ReactOS ne garde
 pas un nom de longueur nulle (`ob/oblife.c`, ObpCaptureObjectName) et crée l'objet sans nom ; `ob::insert_object` fait
 de même. Le scénario `empty-object-name` fait les mêmes appels, sans rien de l'installeur.
+
+### Le troisième blocage : GetRegionData, le 2026-12-23
+
+Vu sous VirtualBox, avec les corrections des deux premiers blocages. Le second étage de l'installeur démarre, déballe ses
+fichiers temporaires, puis s'arrête après 26 s, avec le code 1. Son journal donne « Access violation at address 79B31755
+in module 'GDIPlus.DLL'. Read of address 02C29000. » Rien n'est encore installé.
+
+Lu dans le code de `gdiplus` (Wine, celui de ReactOS épinglé) : pour dessiner un bitmap à travers une région de
+découpage, il demande la taille des données de la région, alloue ce bloc, demande les données et copie les pixels de
+chaque rectangle. NtGdiGetRegionData n'avait pas de handler et rendait 0. `gdiplus` lisait donc le nombre de rectangles
+au-delà d'un bloc vide, puis des pixels à des coordonnées quelconques. L'adresse de la faute est dans cette copie des
+pixels, et le premier appel à NtGdiGetRegionData du journal série la précède.
+
+win32k rend maintenant ces données (`rgnobj::data`) : l'en-tête, puis les rectangles en bandes, comme XP et ReactOS
+(`Region::bands`). Le scénario `region-data` vérifie la taille, l'ordre des rectangles et les erreurs, sans rien de
+l'installeur.
 
 ## Ce que le jeu attend du système
 
@@ -304,6 +338,46 @@ HKLM\Software\Microsoft\Windows NT\CurrentVersion\CurrentBuildNumber = "2600"
 ```
 
 Elles doivent figurer dans les ruches générées par `mkhive` (ADR-012).
+
+## Le jeu GOG installé, au menu puis en mission, le 2026-12-23
+
+Tout s'est passé sous VirtualBox (Hyper-V actif, un processeur), sur un disque système de 2,2 Gio. Le noyau portait
+des corrections qui n'étaient pas encore toutes dans `main` (voir la fin de la section).
+
+**L'installation.** Le mode silencieux (`/VERYSILENT`) est refusé par l'installeur, pas par Mino : son script ne
+quitte la page d'accueil que si l'on a cliqué sur son propre bouton Install, qu'on ne voit pas en mode silencieux. Le
+mainteneur a donc accepté la licence et cliqué lui-même. L'installation va au bout en 1 772 s, avec les écritures
+par suites de secteurs et par blocs de 16 (PR 292 et 293). Au même point, 328 Mio copiés, il fallait 3 048 s sans
+elles, et 600 s avec.
+
+**Le premier départ.** La dernière page de l'installeur a lancé le jeu elle-même, avant que `dbghelp.dll` soit
+renommé. Il est mort avant de créer son moteur 3D : EnumDisplayDevicesA, dans le `user32` de ReactOS, ne lit pas la
+taille (`cb`) de la structure qu'on lui passe, et écrivait 256 octets après celle du jeu. Mino met maintenant sur ses
+disques une copie corrigée (ADR-032).
+
+**Le menu et une mission.** Avec cette copie, `dbghelp.dll` renommé, le jeu arrive à son menu principal. Le
+mainteneur a ensuite créé un profil et lancé une mission (la carte `m01_caves`), qui tourne ; le jeu a écrit une
+sauvegarde.
+
+**SafeDisc.** `GhostRecon.exe` n'a pas de section `stxt`, sa taille et son empreinte sont celles de l'installeur. Ni
+avant le jeu, ni pendant, ni à sa fin, il n'y a de service `secdrv`, et `drvmgt.dll` n'est pas chargé. Aucun
+exécutable du jeu n'a été modifié.
+
+**Le son.** D'abord muet, puis haché, puis ralenti : trois causes, corrigées une à une.
+
+| Ce qu'on entendait | La cause | La correction |
+|---|---|---|
+| Rien | Le jeu demande un tampon primaire à 22 050 Hz, que le pilote refusait. | Le pilote convertit chaque voix (PR 300). |
+| Un son haché | Une file de 116 ms, vidée par les lectures de VirtualBox et par l'attente du thread du son. | Un anneau en blocs de 4 Kio, une marge plus courte, la position lue en mémoire, et un supplément de priorité au thread du son ([un son sans trou](m8-son.md)). |
+| Un son ralenti pendant la mission | L'horloge à 1 000 Hz : VirtualBox n'en livrait que 780 par seconde, et sa carte son jouait à 78 % de sa vitesse. | Pas encore dans `main`. Avec un noyau à 100 Hz, la carte joue à 97 à 101 %, et le mainteneur est satisfait. |
+
+**Ce qui reste.**
+- L'horloge (ADR-028), la seule correction de ce noyau qui n'a pas encore sa place dans `main`.
+- Les vidéos ne se lisent pas : il manque une classe de DirectShow (`{E436EBB3-…}`).
+- Des services de win32k que le jeu appelle n'ont pas de handler : NtUserGetDoubleClickTime, NtUserUnregisterClass,
+  NtUserFindWindowEx.
+- Le scénario `ghost-recon-gog` installe encore en mode silencieux : il s'arrête donc à la page d'accueil. Son banc
+  doit conduire l'installation visible, et renommer `dbghelp.dll` avant tout départ du jeu.
 
 ## Ce qu'a montré l'ancienne architecture
 

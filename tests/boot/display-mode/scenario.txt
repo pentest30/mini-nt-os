@@ -4,7 +4,10 @@
 # bochs-dispi (QEMU's standard VGA, 16 MiB), from the firmware's 1280x800.
 # 1. EnumDisplayDevices (NtUserEnumDisplayDevices): the adapter \\.\DISPLAY1,
 #    attached to the desktop, primary and VGA-compatible (0x15), its
-#    registry key; its monitor, active and attached (3); nothing after them;
+#    registry key; its monitor, active and attached (3); nothing after them.
+#    EnumDisplayDevicesA fills the fields that `cb` covers and writes nothing
+#    past them: 168 bytes (NT 4), 296, 424. ReactOS's user32 wrote DeviceID and
+#    DeviceKey whatever `cb` said, over the caller's stack (ADR-032);
 # 2. EnumDisplaySettings (NtUserEnumDisplaySettings): the mode in use, the
 #    driver's 19 modes from 640x480 to 2560x1600, sorted, all 32 bits at
 #    60 Hz; another device refused; no mode in the registry yet;
@@ -34,6 +37,10 @@ expect = [display] on WinSta0\Default
 expect = [display] adapter 1: \\.\DISPLAY1 "QEMU standard VGA (Bochs DISPI)", flags 15, key \Registry\Machine\System\CurrentControlSet\Control\Video\{4D494E4F-0000-0000-0000-000000000001}\0000
 expect = [display] monitor 1: \\.\DISPLAY1\Monitor0, flags 3; another adapter 0, another monitor 0
 expect = [display] step 1: one adapter, attached and primary, one monitor
+expect = [display] DISPLAY_DEVICEA of 168 bytes: 1, \\.\DISPLAY1, flags 15; DeviceID 0, DeviceKey 0, 0 bytes past it
+expect = [display] DISPLAY_DEVICEA of 296 bytes: 1, \\.\DISPLAY1, flags 15; DeviceID 1, DeviceKey 0, 0 bytes past it
+expect = [display] DISPLAY_DEVICEA of 424 bytes: 1, \\.\DISPLAY1, flags 15; DeviceID 1, DeviceKey 1, 0 bytes past it
+expect = [display] its key in ANSI: \Registry\Machine\System\CurrentControlSet\Control\Video\{4D494E4F-0000-0000-0000-000000000001}\0000
 expect = [display] current 1: 1280x800, 32 bits, 60 Hz, fields 7c0000
 expect = [display] first mode 640x480
 expect = [display] 19 modes, sorted 1, 800x600 1, all 32 bits at 60 Hz 1, last 2560x1600; another device 0, the registry's 0

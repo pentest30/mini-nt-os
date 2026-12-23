@@ -799,9 +799,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   Le cinquième pas : le mélange (le rôle de `kmixer`, permis par l'ADR-030) ; le pin du flux a huit instances
   (`hda::STREAMS`), chacune une voix de `hda::stream::Playback` (sa file, son état, ses positions, sa remise à zéro,
   ses annulations), sommées en 32 bits par échantillon et tenues aux bornes de 16 bits dans l'anneau, 16 bits stéréo
-  à la fréquence du premier pin ouvert (une autre refusée à la création, le mono joué sur les deux canaux) ; la part
-  non jouée d'une voix qui s'arrête est retirée exactement ; scénario `sound-mix` (`tests/native/mix1.c` : deux
-  processus jouent ensemble, `voice = HZ MS`).
+  à la fréquence du premier pin ouvert (les autres voix, de 4 000 à 96 000 Hz en 8 ou 16 bits, converties au
+  mélange : *Ghost Recon* demande 22 050 Hz) ; la part non jouée d'une voix qui s'arrête est retirée exactement ; scénario `sound-mix` (`tests/native/mix1.c` : deux
+  processus jouent ensemble, `voice = HZ MS`). Un son sans trou sous VirtualBox : l'anneau en 32 descripteurs de
+  4 Kio, la position lue dans le *DMA position buffer* (`hda::controller`) et non dans LPIB, et la fin d'une E/S du
+  son qui relève le thread qu'elle réveille (`ke::dispatcher::IO_SOUND_INCREMENT`,
+  `io::request::Deferred::with_increment`) ; scénario `sound-busy` (`tests/native/sndbusy1.c`).
   Le sixième pas : la capture (`waveIn`). L'entrée du codec (`hda::codec::find_input` : un ADC et son pin) sur le
   premier flux d'entrée (`hda::controller::Direction`, `hda::device` : sortie et entrée sur un contrôleur commun,
   l'anneau d'entrée rempli de 0xA5 à chaque départ) ; le filtre duplex (`ks::audio::duplex_filter` : le pin 3 de
@@ -891,6 +894,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   Premier blocage, « Out of memory. » : MEM_TOP_DOWN refusé à Delphi. Une plage sans base va maintenant à la plus haute
   place libre (`mm::virtual_alloc::allocate_below`, bornée par ZeroBits), et un TEB dans la plus haute page libre sous
   le PEB (`AddressSpace::allocate_highest_page`) ; scénario `mem-top-down` (`tests/native/topdown1.c`).
+  Installé, le jeu mourait avant son moteur 3D : EnumDisplayDevicesA du `user32` de ReactOS écrit après la structure de
+  NT 4 (168 octets) qu'on lui passe. Mino corrige un défaut de ReactOS hors de portée du noyau sur une copie du
+  binaire, que les disques système prennent (`xtask/src/reactos_fixes.rs`, ADR-032 acceptée,
+  [`docs/compat/corrections-reactos.md`](docs/compat/corrections-reactos.md)) ; scénario `display-mode`. Le jeu arrive
+  alors à son menu principal (VirtualBox, 2026-12-23) ; une mission reste à jouer.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.

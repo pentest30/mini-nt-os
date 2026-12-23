@@ -10,4 +10,5 @@ name = "hda"
 abi        = { path = "../../../abi" }
 hal        = { path = "../../../kernel/hal" }
 io-manager = { path = "../../../kernel/io" }
+ke         = { path = "../../../kernel/ke" }
 ks         = { path = "../../../kernel/ks" }

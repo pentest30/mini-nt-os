@@ -95,6 +95,10 @@ pub unsafe fn init() {
                 let page_fault =
                     exception_page_fault as extern "x86-interrupt" fn(InterruptStackFrame, PageFaultErrorCode);
                 idt.page_fault.set_handler_addr(stub(0x0E, page_fault as *const () as u64));
+                idt.x87_floating_point
+                    .set_handler_addr(stub(0x10, exception_x87_floating_point as Handler as *const () as u64));
+                idt.simd_floating_point
+                    .set_handler_addr(stub(0x13, exception_simd_floating_point as Handler as *const () as u64));
             }
         }
 
@@ -142,10 +146,6 @@ pub unsafe fn init() {
                 idt[super::timer::PIC_VECTOR_BASE + 7].set_handler_addr(spurious);
                 idt.device_not_available
                     .set_handler_addr(stub(Entry::DeviceNotAvailable, handler(exception_device_not_available)));
-                idt.x87_floating_point
-                    .set_handler_addr(stub(Entry::X87FloatingPoint, handler(exception_x87_floating_point)));
-                idt.simd_floating_point
-                    .set_handler_addr(stub(Entry::SimdFloatingPoint, handler(exception_simd_floating_point)));
                 idt.segment_not_present
                     .set_handler_addr(stub(Entry::SegmentNotPresent, error_handler(exception_segment_not_present)));
                 idt.stack_segment_fault
@@ -208,30 +208,25 @@ extern "x86-interrupt" fn exception_invalid_opcode(frame: InterruptStackFrame) {
 
 extern "x86-interrupt" fn exception_device_not_available(frame: InterruptStackFrame) {
     let rbp = interrupted_rbp();
-    floating_point_trap(7, &frame, "device not available (#NM): CR0.TS is never set", rbp);
+    if frame.code_segment.rpl() == x86_64::PrivilegeLevel::Ring3 {
+        super::serial::write_str("[FPU] user-mode device not available (#NM)\n");
+        user_fault(STATUS_ACCESS_VIOLATION);
+    }
+    stop_on_trap(7, 0, &frame, 0, None, "device not available (#NM): CR0.TS is never set", rbp);
 }
+
+// #MF and #XM of user mode go to a trap frame (`trap::USER_EXCEPTIONS`). In
+// kernel mode, where the FPU is only used under
+// `ke::fpu::with_floating_point` with every exception masked, they are a STOP.
 
 extern "x86-interrupt" fn exception_x87_floating_point(frame: InterruptStackFrame) {
     let rbp = interrupted_rbp();
-    floating_point_trap(16, &frame, "x87 floating-point exception (#MF)", rbp);
+    stop_on_trap(16, 0, &frame, 0, None, "x87 floating-point exception (#MF)", rbp);
 }
 
 extern "x86-interrupt" fn exception_simd_floating_point(frame: InterruptStackFrame) {
     let rbp = interrupted_rbp();
-    floating_point_trap(19, &frame, "SIMD floating-point exception (#XM)", rbp);
-}
-
-/// A floating-point trap. In user mode, it goes to the user fault hook, with
-/// `STATUS_ACCESS_VIOLATION`, until it becomes an exception: the
-/// `STATUS_FLOAT_*` code needs the FPU status decoded. In kernel mode, where the
-/// FPU is only used under `ke::fpu::with_floating_point` with every exception
-/// masked, it is a STOP.
-fn floating_point_trap(trap: u64, frame: &InterruptStackFrame, what: &str, rbp: u64) -> ! {
-    if frame.code_segment.rpl() == x86_64::PrivilegeLevel::Ring3 {
-        super::serial::write_str("[FPU] user-mode floating-point fault\n");
-        user_fault(STATUS_ACCESS_VIOLATION);
-    }
-    stop_on_trap(trap, 0, frame, 0, None, what, rbp)
+    stop_on_trap(19, 0, &frame, 0, None, "SIMD floating-point exception (#XM)", rbp);
 }
 
 /// A user-mode exception nothing resolved: to the user fault hook, which does

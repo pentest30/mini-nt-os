@@ -4,11 +4,20 @@
 //! est joué (`docs/compat/m8-son.md`, le troisième et le cinquième pas).
 //!
 //! **Le bus.** L'anneau joue en 16 bits stéréo, à la fréquence du premier pin
-//! ouvert, gardée tant qu'un pin reste ouvert : le format du convertisseur ne
-//! change que DMA arrêté. Un pin d'une autre fréquence est refusé à sa
-//! création (`STATUS_NO_MATCH`) ; un pin mono est joué sur les deux canaux.
-//! Le DMA tourne tant qu'une voix est à l'état RUN ; une seconde voix qui
-//! passe à RUN ne le relance pas.
+//! ouvert si le convertisseur la joue, à 44,1 kHz sinon ; il la garde tant
+//! qu'un pin reste ouvert : le format du convertisseur ne change que DMA
+//! arrêté. Le DMA tourne tant qu'une voix est à l'état RUN ; une seconde voix
+//! qui passe à RUN ne le relance pas.
+//!
+//! **Le format d'une voix** (le rôle de `kmixer` aussi). Un pin prend toute
+//! fréquence de [`LOWEST_RATE`] à [`HIGHEST_RATE`], en 8 ou 16 bits, mono (joué
+//! sur les deux canaux) ou stéréo ; un autre format est refusé à sa création
+//! (`STATUS_NO_MATCH`). Les données restent dans leur format jusqu'au mélange.
+//! La trame `n` d'une voix sur le bus se tire de ses trames autour de
+//! `n * fréquence / fréquence du bus`, par interpolation linéaire, avec une
+//! trame de retard sur sa source : elle ne dépend que de `n` et des données,
+//! donc jamais du découpage en écritures, et la retirer rend la somme exacte.
+//! Une voix à la fréquence du bus passe telle quelle.
 //!
 //! **Le temps.** Le temps du bus se compte en octets lus par le DMA depuis
 //! le démarrage (`played`, tiré de la position de lecture, LPIB), par trames
@@ -16,7 +25,8 @@
 //! des autres ; après un trou (la voix qui démarre, une écriture en retard),
 //! elles vont [`LEAD`] octets devant la lecture, assez pour que le DMA ne les
 //! ait pas déjà dépassées (QEMU lit l'anneau chaque milliseconde, 8 Kio au
-//! plus d'avance). Chaque voix copie jusqu'à un tour d'anneau devant la
+//! plus d'avance). Une voix qui a encore [`MARGIN`] octets devant la lecture
+//! n'a pas de trou. Chaque voix copie jusqu'à un tour d'anneau devant la
 //! lecture (743 ms à 44,1 kHz) : c'est ce qui couvre un processeur virtuel
 //! arrêté par un hôte chargé. Ce que le DMA a lu est remis à zéro : l'anneau
 //! joue du silence là où rien n'est écrit. Les octets de données joués d'une
@@ -45,8 +55,8 @@
 //! sans réécrire l'en-tête : `wdmaud.drv` compte les octets joués par son
 //! `DataUsed`.
 //!
-//! Pas encore : d'autres fréquences que celle du bus (le rééchantillonnage),
-//! 8 bits, le volume du mixer appliqué aux données.
+//! Pas encore : un filtre avant de baisser une fréquence (les aigus d'une
+//! voix à 96 kHz se replient), le volume du mixer appliqué aux données.
 
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -57,14 +67,42 @@ use abi::ks::{WaveFormat, KSSTATE_RUN, KSSTATE_STOP, KSSTREAM_HEADER_SIZE, WAVE_
 use abi::ntstatus::{NtStatus, STATUS_CANCELLED, STATUS_DEVICE_NOT_READY, STATUS_NO_MATCH, STATUS_SUCCESS};
 use hal::sync::KSpinLock;
 use io_manager::request::{Completed, Deferred, IoEvent, Request};
+use ke::dispatcher::IO_SOUND_INCREMENT;
+
+use crate::codec;
+
+/// Les fréquences d'une voix.
+pub const LOWEST_RATE: u32 = 4000;
+pub const HIGHEST_RATE: u32 = 96_000;
+
+/// La fréquence du bus quand le premier pin en a une que le convertisseur ne
+/// joue pas.
+const DEFAULT_RATE: u32 = 44_100;
 
 /// L'avance d'une écriture sur la lecture après un trou : 12 Kio (70 ms à
 /// 44,1 kHz en stéréo 16 bits) ; QEMU lit environ 6 Kio dès que le flux
 /// démarre.
 pub const LEAD: u64 = 12 * 1024;
 
+/// Ce qu'il doit rester devant la lecture pour que la suite d'une voix s'y
+/// joigne : 1 Kio (5,8 ms), le temps de copier et ce qu'un contrôleur garde
+/// dans sa file. Pas plus : `dsound` n'a que 20 Kio en file, et un contrôleur
+/// qui lit 16 Kio d'un coup (VirtualBox, avec des descripteurs de 32 Kio)
+/// n'en laisse que 4.
+const MARGIN: u64 = 1024;
+
 /// Une trame du bus : 16 bits, stéréo.
 const BUS_FRAME: u64 = 4;
+
+/// Les trames du bus mélangées d'un coup.
+const CHUNK: usize = 256;
+
+/// Les trames d'une voix rassemblées pour [`CHUNK`] trames du bus, et leurs
+/// voisines : la place gardée d'avance, le mélange se faisant sous un verrou.
+const SCRATCH: usize = CHUNK * HIGHEST_RATE as usize / DEFAULT_RATE as usize + 4;
+
+/// Une trame d'une voix, en 16 bits stéréo.
+type Frame = [i16; 2];
 
 /// L'anneau que lit le contrôleur.
 pub trait Ring: Send {
@@ -141,12 +179,12 @@ impl Write {
 }
 
 /// Des trames d'une voix copiées d'un seul tenant dans l'anneau : le temps
-/// du bus où elles commencent, leur place dans les données de la voix, leur
-/// nombre.
+/// du bus où elles commencent, le numéro de la première (dans les trames de la
+/// voix sur le bus), leur nombre.
 #[derive(Clone, Copy, Debug)]
 struct Segment {
     time: u64,
-    data: u64,
+    first: u64,
     frames: u64,
 }
 
@@ -154,6 +192,8 @@ struct Segment {
 struct Voice {
     id: VoiceId,
     format: WaveFormat,
+    /// La fréquence du bus, la même tant que la voix est ouverte.
+    bus_rate: u32,
     state: u32,
     /// À l'état RUN.
     running: bool,
@@ -163,71 +203,141 @@ struct Voice {
     filled: u64,
     segments: VecDeque<Segment>,
     writes: VecDeque<Write>,
-    /// Octets de données acceptés (WriteOffset), copiés, joués (PlayOffset).
+    /// La trame de ses données juste avant la première écriture en file (du
+    /// silence au début).
+    before: Frame,
+    /// Octets de données acceptés (WriteOffset), joués (PlayOffset).
     accepted: u64,
-    copied: u64,
     data_played: u64,
+    /// Ses trames sur le bus : copiées, jouées.
+    copied: u64,
+    played: u64,
 }
 
 impl Voice {
-    fn new(id: VoiceId, format: WaveFormat) -> Self {
+    fn new(id: VoiceId, format: WaveFormat, bus_rate: u32) -> Self {
         Self {
             id,
             format,
+            bus_rate,
             state: KSSTATE_STOP,
             running: false,
             resetting: false,
             filled: 0,
             segments: VecDeque::new(),
             writes: VecDeque::new(),
+            before: [0; 2],
             accepted: 0,
-            copied: 0,
             data_played: 0,
+            copied: 0,
+            played: 0,
         }
     }
 
     /// Les octets d'une de ses trames.
     fn block(&self) -> u64 {
-        u64::from(self.format.channels) * 2
+        u64::from(self.format.channels) * u64::from(self.format.bits_per_sample / 8)
     }
 
-    /// Ses `count` octets de données depuis `from`, à travers ses écritures,
-    /// dans `out`.
-    fn gather(&self, from: u64, count: usize, out: &mut Vec<u8>) {
+    /// Une de ses trames, de ses octets.
+    fn frame(&self, bytes: &[u8]) -> Frame {
+        let sample = |channel: usize| match self.format.bits_per_sample {
+            8 => i16::from(bytes[channel] ^ 0x80) << 8,
+            _ => i16::from_le_bytes([bytes[2 * channel], bytes[2 * channel + 1]]),
+        };
+        if self.format.channels == 1 {
+            [sample(0); 2]
+        } else {
+            [sample(0), sample(1)]
+        }
+    }
+
+    /// La trame de ses données que suit sa trame `n` sur le bus, et ce
+    /// qu'il reste, en fractions `1 / bus_rate` de trame.
+    fn source(&self, n: u64) -> (u64, u64) {
+        let (rate, bus) = (u64::from(self.format.samples_per_sec), u64::from(self.bus_rate));
+        (n * rate / bus, n * rate % bus)
+    }
+
+    /// Ses trames sur le bus que donnent ses données acceptées.
+    fn playable(&self) -> u64 {
+        let frames = self.accepted / self.block();
+        (frames * u64::from(self.bus_rate)).div_ceil(u64::from(self.format.samples_per_sec))
+    }
+
+    /// Ses trames `first - 1` à `last` (celle d'avant la première est
+    /// [`before`](Self::before) si elle n'est plus en file), à travers ses
+    /// écritures, dans `out`.
+    fn gather(&self, first: u64, last: u64, out: &mut Vec<Frame>) {
         out.clear();
-        let end = from + count as u64;
-        let mut at = from;
+        let block = self.block();
+        let queued = self.writes.front().map_or(first, |write| write.start / block);
+        let mut at = match first.checked_sub(1) {
+            Some(previous) if previous >= queued => previous,
+            _ => {
+                out.push(self.before);
+                first
+            }
+        };
         for write in &self.writes {
-            if at == end {
+            let (start, end) = (write.start / block, write.end() / block);
+            if at > last {
                 break;
             }
-            if write.end() <= at {
+            if end <= at {
                 continue;
             }
-            let upto = end.min(write.end());
-            out.extend_from_slice(&write.data[(at - write.start) as usize..(upto - write.start) as usize]);
+            let upto = end.min(last + 1);
+            let bytes = &write.data[((at - start) * block) as usize..((upto - start) * block) as usize];
+            out.extend(bytes.chunks_exact(block as usize).map(|bytes| self.frame(bytes)));
             at = upto;
         }
-        debug_assert_eq!(out.len(), count, "the data of its segments is queued");
+        debug_assert_eq!(out.len() as u64, last + 2 - first, "the data of its segments is queued");
+    }
+
+    /// Ses trames sur le bus, `count` à partir de `first`, dans `out`.
+    fn render(&self, first: u64, count: usize, scratch: &mut Vec<Frame>, out: &mut [Frame; CHUNK]) {
+        let base = self.source(first).0;
+        self.gather(base, self.source(first + count as u64 - 1).0, scratch);
+        for (k, frame) in out[..count].iter_mut().enumerate() {
+            let (at, rest) = self.source(first + k as u64);
+            let at = (at - base) as usize;
+            let (previous, next) = (scratch[at], scratch[at + 1]);
+            *frame = if self.format.samples_per_sec == self.bus_rate {
+                next
+            } else {
+                // In 1/32768: 65535 * 32767 holds in 32 bits.
+                let part = ((rest << 15) / u64::from(self.bus_rate)) as i32;
+                core::array::from_fn(|channel| {
+                    let (from, to) = (i32::from(previous[channel]), i32::from(next[channel]));
+                    (from + (((to - from) * part) >> 15)) as i16
+                })
+            };
+        }
     }
 
     /// Le bus a joué jusqu'à `played` : ses données jouées se comptent, ses
     /// écritures jouées finissent.
     fn account(&mut self, played: u64, done: &mut Deferred) {
-        let block = self.block();
         while let Some(segment) = self.segments.front().copied() {
             if played >= segment.time + segment.frames * BUS_FRAME {
-                self.data_played = segment.data + segment.frames * block;
+                self.played = segment.first + segment.frames;
                 self.segments.pop_front();
             } else {
                 if played > segment.time {
-                    self.data_played = segment.data + (played - segment.time) / BUS_FRAME * block;
+                    self.played = segment.first + (played - segment.time) / BUS_FRAME;
                 }
                 break;
             }
         }
+        let block = self.block();
+        // A rate above the bus's skips frames, past the last one at the end.
+        self.data_played = (self.source(self.played).0 * block).min(self.accepted);
         while self.writes.front().is_some_and(|write| write.end() <= self.data_played) {
             let write = self.writes.pop_front().expect("checked");
+            if let Some(last) = write.data.rchunks_exact(block as usize).next() {
+                self.before = self.frame(last);
+            }
             done.finish(write.request, Completed::status(STATUS_SUCCESS, KSSTREAM_HEADER_SIZE as u32));
         }
     }
@@ -239,9 +349,11 @@ impl Voice {
             done.finish_status(write.request, status, KSSTREAM_HEADER_SIZE as u32);
         }
         self.segments.clear();
+        self.before = [0; 2];
         self.accepted = 0;
-        self.copied = 0;
         self.data_played = 0;
+        self.copied = 0;
+        self.played = 0;
         self.filled = played;
     }
 }
@@ -251,7 +363,7 @@ struct Bus<R: Ring> {
     ring: R,
     /// La somme des voix, une par échantillon de 16 bits de l'anneau.
     sum: Vec<i32>,
-    /// La fréquence du bus, prise par le premier pin ouvert ; `None` sans pin.
+    /// La fréquence du bus, fixée par le premier pin ouvert ; `None` sans pin.
     rate: Option<u32>,
     /// Le DMA tourne (une voix au moins à l'état RUN).
     running: bool,
@@ -283,31 +395,25 @@ impl<R: Ring> Bus<R> {
         }
     }
 
-    /// Ajoute à la somme (`sign` = 1) ou en retire (−1) les trames `data`
-    /// d'une voix de `block` octets par trame, à partir du temps `time`, et
-    /// récrit l'anneau saturé là.
-    fn mix(&mut self, time: u64, data: &[u8], block: u64, sign: i32) {
+    /// Ajoute à la somme (`sign` = 1) ou en retire (−1) les trames de
+    /// `segment`, de `voice`, et récrit l'anneau saturé là.
+    fn mix(&mut self, voice: &Voice, segment: Segment, scratch: &mut Vec<Frame>, sign: i32) {
         let size = self.ring.bytes();
-        let block = block as usize;
-        let frames = data.len() / block;
-        let mut buffer = [0u8; 1024];
-        let mut frame = 0;
-        while frame < frames {
-            let offset = self.ring_offset(time + frame as u64 * BUS_FRAME);
-            let chunk = ((size - offset) / BUS_FRAME as usize).min(frames - frame).min(buffer.len() / 4);
-            for k in 0..chunk {
-                let at = (frame + k) * block;
-                let left = i16::from_le_bytes([data[at], data[at + 1]]);
-                let right = if block == 4 { i16::from_le_bytes([data[at + 2], data[at + 3]]) } else { left };
-                for (channel, value) in [left, right].into_iter().enumerate() {
-                    let slot = offset / 2 + 2 * k + channel;
-                    self.sum[slot] += sign * i32::from(value);
-                    let byte = 4 * k + 2 * channel;
-                    buffer[byte..byte + 2].copy_from_slice(&saturate(self.sum[slot]).to_le_bytes());
-                }
+        let mut rendered = [[0i16; 2]; CHUNK];
+        let mut buffer = [0u8; CHUNK * BUS_FRAME as usize];
+        let mut done = 0;
+        while done < segment.frames {
+            let offset = self.ring_offset(segment.time + done * BUS_FRAME);
+            let left = usize::try_from(segment.frames - done).unwrap_or(CHUNK);
+            let chunk = ((size - offset) / BUS_FRAME as usize).min(left).min(CHUNK);
+            voice.render(segment.first + done, chunk, scratch, &mut rendered);
+            for (k, value) in rendered[..chunk].as_flattened().iter().enumerate() {
+                let sum = &mut self.sum[offset / 2 + k];
+                *sum += sign * i32::from(*value);
+                buffer[2 * k..2 * k + 2].copy_from_slice(&saturate(*sum).to_le_bytes());
             }
-            self.ring.write(offset, &buffer[..chunk * 4]);
-            frame += chunk;
+            self.ring.write(offset, &buffer[..chunk * BUS_FRAME as usize]);
+            done += chunk as u64;
         }
     }
 
@@ -351,16 +457,16 @@ impl<R: Ring> Bus<R> {
 
     /// Copie dans l'anneau les trames de `voice` qui attendent, devant la
     /// lecture, sans rattraper la lecture d'un tour.
-    fn fill(&mut self, voice: &mut Voice, scratch: &mut Vec<u8>) {
+    fn fill(&mut self, voice: &mut Voice, scratch: &mut Vec<Frame>) {
         if !self.running || !voice.running {
             return;
         }
-        let block = voice.block();
-        let waiting = (voice.accepted - voice.copied) / block;
+        // A cancel may leave a frame less than what is already played.
+        let waiting = voice.playable().saturating_sub(voice.copied);
         if waiting == 0 {
             return;
         }
-        if voice.filled < self.played + LEAD / 2 {
+        if voice.filled < self.played + MARGIN {
             // A gap: the next frames go LEAD ahead of the reader.
             voice.filled = self.played + LEAD.next_multiple_of(BUS_FRAME);
         }
@@ -369,33 +475,36 @@ impl<R: Ring> Bus<R> {
         if frames == 0 {
             return;
         }
-        voice.gather(voice.copied, (frames * block) as usize, scratch);
-        self.mix(voice.filled, scratch, block, 1);
-        let (time, data) = (voice.filled, voice.copied);
+        let segment = Segment { time: voice.filled, first: voice.copied, frames };
+        self.mix(voice, segment, scratch, 1);
         match voice.segments.back_mut() {
-            Some(last) if last.time + last.frames * BUS_FRAME == time && last.data + last.frames * block == data => {
+            Some(last)
+                if last.time + last.frames * BUS_FRAME == segment.time && last.first + last.frames == segment.first =>
+            {
                 last.frames += frames;
             }
-            _ => voice.segments.push_back(Segment { time, data, frames }),
+            _ => voice.segments.push_back(segment),
         }
         voice.filled += frames * BUS_FRAME;
-        voice.copied += frames * block;
+        voice.copied += frames;
     }
 
     /// La part de `voice` qui n'est pas encore jouée sort de l'anneau ; ce
     /// qu'elle avait copié revient en file.
-    fn withdraw(&mut self, voice: &mut Voice, scratch: &mut Vec<u8>) {
-        let block = voice.block();
+    fn withdraw(&mut self, voice: &mut Voice, scratch: &mut Vec<Frame>) {
         for segment in core::mem::take(&mut voice.segments) {
             let skip = self.played.saturating_sub(segment.time) / BUS_FRAME;
             if skip >= segment.frames {
                 continue;
             }
-            let frames = segment.frames - skip;
-            voice.gather(segment.data + skip * block, (frames * block) as usize, scratch);
-            self.mix(segment.time + skip * BUS_FRAME, scratch, block, -1);
+            let left = Segment {
+                time: segment.time + skip * BUS_FRAME,
+                first: segment.first + skip,
+                frames: segment.frames - skip,
+            };
+            self.mix(voice, left, scratch, -1);
         }
-        voice.copied = voice.data_played;
+        voice.copied = voice.played;
         voice.filled = self.played;
     }
 }
@@ -405,8 +514,8 @@ struct Engine<R: Ring> {
     bus: Bus<R>,
     voices: Vec<Voice>,
     next_id: u32,
-    /// Les données d'une voix rassemblées pour le mélange.
-    scratch: Vec<u8>,
+    /// Les trames d'une voix rassemblées pour le mélange.
+    scratch: Vec<Frame>,
 }
 
 impl<R: Ring> Engine<R> {
@@ -432,7 +541,7 @@ impl<R: Ring> Engine<R> {
     }
 
     /// `body` sur la voix `id` avec le bus ; `None` si la voix n'est plus.
-    fn with<T>(&mut self, id: VoiceId, body: impl FnOnce(&mut Bus<R>, &mut Voice, &mut Vec<u8>) -> T) -> Option<T> {
+    fn with<T>(&mut self, id: VoiceId, body: impl FnOnce(&mut Bus<R>, &mut Voice, &mut Vec<Frame>) -> T) -> Option<T> {
         let Self { bus, voices, scratch, .. } = self;
         let voice = voices.iter_mut().find(|voice| voice.id == id)?;
         Some(body(bus, voice, scratch))
@@ -467,7 +576,7 @@ impl<R: Ring> Playback<R> {
         let size = ring.bytes();
         let bus =
             Bus { ring, sum: vec![0; size / 2], rate: None, running: false, base: 0, last_position: 0, played: 0 };
-        let engine = Engine { bus, voices: Vec::new(), next_id: 0, scratch: Vec::with_capacity(size) };
+        let engine = Engine { bus, voices: Vec::new(), next_id: 0, scratch: Vec::with_capacity(SCRATCH) };
         Self { engine: KSpinLock::new(engine), active: IoEvent::new(false) }
     }
 
@@ -485,25 +594,26 @@ impl<R: Ring> Playback<R> {
         }
     }
 
-    /// La voix d'un pin ouvert au format `format` (16 bits, mono ou
-    /// stéréo), arrêtée. Le premier pin ouvert donne au bus sa fréquence ;
-    /// un pin d'une autre fréquence est refusé (`STATUS_NO_MATCH`) tant
-    /// qu'un pin reste ouvert.
+    /// La voix d'un pin ouvert au format `format`, arrêtée ; un format hors
+    /// de ceux d'une voix est refusé (`STATUS_NO_MATCH`). Le premier pin
+    /// ouvert donne au bus sa fréquence, si le convertisseur la joue.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL.
     pub fn open(&self, format: WaveFormat) -> Result<VoiceId, NtStatus> {
-        if format.bits_per_sample != 16 || !(1..=2).contains(&format.channels) {
+        let rate = format.samples_per_sec;
+        if !matches!(format.bits_per_sample, 8 | 16)
+            || !(1..=2).contains(&format.channels)
+            || !(LOWEST_RATE..=HIGHEST_RATE).contains(&rate)
+        {
             return Err(STATUS_NO_MATCH);
         }
         let mut engine = self.engine.lock();
-        if engine.bus.rate.is_some_and(|rate| rate != format.samples_per_sec) {
-            return Err(STATUS_NO_MATCH);
-        }
-        engine.bus.rate = Some(format.samples_per_sec);
+        let played = if codec::stream_format(rate, 2).is_some() { rate } else { DEFAULT_RATE };
+        let bus_rate = *engine.bus.rate.get_or_insert(played);
         let id = VoiceId(engine.next_id);
         engine.next_id = engine.next_id.wrapping_add(1);
-        engine.voices.push(Voice::new(id, format));
+        engine.voices.push(Voice::new(id, format, bus_rate));
         Ok(id)
     }
 
@@ -514,7 +624,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn close(&self, id: VoiceId) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             engine.account(&mut done);
@@ -544,7 +654,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn set_state(&self, id: VoiceId, state: u32) -> Result<(), NtStatus> {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         let result = {
             let mut engine = self.engine.lock();
             engine.account(&mut done);
@@ -588,7 +698,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn write(&self, id: VoiceId, request: Arc<Request>, mut data: Vec<u8>) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             engine.account(&mut done);
@@ -597,7 +707,8 @@ impl<R: Ring> Playback<R> {
                 Some(voice) if !voice.resetting => {
                     // A partial frame at its end is completed with silence:
                     // the next write starts on a frame.
-                    data.resize(data.len().next_multiple_of(voice.block() as usize), 0);
+                    let silence = if voice.format.bits_per_sample == 8 { 0x80 } else { 0 };
+                    data.resize(data.len().next_multiple_of(voice.block() as usize), silence);
                     let start = voice.accepted;
                     voice.accepted += data.len() as u64;
                     voice.writes.push_back(Write { request, data, start });
@@ -620,7 +731,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn reset(&self, id: VoiceId, begin: bool) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             if begin {
@@ -646,7 +757,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn cancel(&self, id: VoiceId, thread: u32) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             engine.account(&mut done);
@@ -658,6 +769,12 @@ impl<R: Ring> Playback<R> {
                 // The first write may be partly played: kept, it keeps its
                 // place; the writes kept after it follow on, with no hole.
                 let mut next = voice.data_played;
+                if next != 0 {
+                    // The last frame played may go with its write.
+                    let last = next / voice.block() - 1;
+                    voice.gather(last + 1, last, scratch);
+                    voice.before = scratch[0];
+                }
                 for mut write in core::mem::take(&mut voice.writes) {
                     if write.request.requester().thread_id() == thread {
                         done.finish_status(write.request, STATUS_CANCELLED, KSSTREAM_HEADER_SIZE as u32);
@@ -682,7 +799,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn position(&self, id: VoiceId) -> (u64, u64) {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         let position = {
             let mut engine = self.engine.lock();
             engine.account(&mut done);
@@ -698,7 +815,7 @@ impl<R: Ring> Playback<R> {
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
     pub fn pump(&self) -> bool {
-        let mut done = Deferred::new();
+        let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         let running = {
             let mut engine = self.engine.lock();
             engine.account(&mut done);
@@ -826,7 +943,8 @@ mod tests {
         fn abandoned(&self) -> bool {
             false
         }
-        fn deliver(&self, completed: &Completed) {
+        fn deliver(&self, completed: &Completed, increment: u8) {
+            assert_eq!(increment, IO_SOUND_INCREMENT, "what a sound driver gives");
             assert_eq!(completed.information, 48);
             assert!(completed.data.is_empty(), "the header is not written back");
             self.finished.fetch_add(1, Ordering::SeqCst);
@@ -923,6 +1041,32 @@ mod tests {
         assert!(ends.iter().all(|sent| sent.ended() == Some(STATUS_SUCCESS)));
         let expected: Vec<u8> = (0..10u8).flat_map(|k| tone(16384, k + 1)).collect();
         assert_eq!(sound(&playback), expected, "in order, nothing lost or repeated");
+    }
+
+    #[test]
+    fn a_reader_in_large_steps_hears_a_short_queue_whole() {
+        // VirtualBox's controller reads 16 KiB at once, every 93 ms; dsound
+        // keeps ten fragments of 2 KiB in the queue, refilled as they end.
+        const STEP: usize = 16384;
+        const FRAGMENT: usize = 2048;
+        let (playback, voice) = playback();
+        playback.set_state(voice, KSSTATE_RUN).unwrap();
+        let mut queue: Vec<Sent> = Vec::new();
+        let mut sent = 0u32;
+        for _ in 0..40 {
+            queue.retain(|write| write.ended().is_none());
+            while queue.len() < 10 {
+                let fragment = (0..FRAGMENT as u32).map(|i| ((sent * FRAGMENT as u32 + i) % 250 + 1) as u8).collect();
+                queue.push(send(&playback, voice, fragment));
+                sent += 1;
+            }
+            play(&playback, STEP);
+        }
+        let heard = heard(&playback);
+        let start = heard.iter().position(|&b| b != 0).unwrap();
+        assert!(start <= LEAD as usize);
+        let gap = heard[start..].iter().enumerate().find(|&(i, &b)| b != (i % 250 + 1) as u8);
+        assert_eq!(gap, None, "one sound, without a silence between two fragments");
     }
 
     #[test]
@@ -1206,16 +1350,155 @@ mod tests {
     fn the_bus_takes_the_rate_of_the_first_pin() {
         let playback = output();
         let a = playback.open(stereo()).unwrap();
-        assert_eq!(playback.open(format(2, 48000)), Err(STATUS_NO_MATCH), "another rate, while a pin is open");
-        let b = playback.open(format(1, 44100)).unwrap();
+        let b = playback.open(format(2, 48000)).expect("another rate is converted");
         playback.close(a);
-        assert_eq!(playback.open(format(2, 48000)), Err(STATUS_NO_MATCH), "B is still open");
+        let bus = |voice| {
+            playback.set_state(voice, KSSTATE_RUN).unwrap();
+            playback.engine.lock().bus.ring.format
+        };
+        assert_eq!(bus(b), Some(stereo()), "kept while a pin is open");
         playback.close(b);
         let c = playback.open(format(2, 48000)).unwrap();
-        playback.set_state(c, KSSTATE_RUN).unwrap();
-        assert_eq!(playback.engine.lock().bus.ring.format, Some(format(2, 48000)));
-        let eight = WaveFormat { bits_per_sample: 8, block_align: 2, ..format(2, 48000) };
-        assert_eq!(playback.open(eight), Err(STATUS_NO_MATCH));
+        assert_eq!(bus(c), Some(format(2, 48000)), "the first pin's again");
+        playback.close(c);
+        let d = playback.open(format(1, 22050)).unwrap();
+        assert_eq!(bus(d), Some(stereo()), "44.1 kHz for a rate the converter does not play");
+        assert_eq!(playback.open(format(2, 3999)), Err(STATUS_NO_MATCH));
+        assert_eq!(playback.open(format(2, 96001)), Err(STATUS_NO_MATCH));
+        let wide = WaveFormat { bits_per_sample: 24, block_align: 6, ..stereo() };
+        assert_eq!(playback.open(wide), Err(STATUS_NO_MATCH));
+    }
+
+    /// What `samples` (one channel, at `rate`) sounds like on a 44.1 kHz
+    /// bus, in floating point: each frame between two source samples, one
+    /// source sample late.
+    fn resampled(samples: &[i16], rate: u32) -> Vec<f64> {
+        let at = |k: i64| if k < 0 { 0.0 } else { f64::from(samples[k as usize]) };
+        let count = (samples.len() as u64 * 44100).div_ceil(u64::from(rate));
+        (0..count)
+            .map(|n| {
+                let whole = (n * u64::from(rate) / 44100) as i64;
+                let part = (n * u64::from(rate) % 44100) as f64 / 44100.0;
+                at(whole - 1) + (at(whole) - at(whole - 1)) * part
+            })
+            .collect()
+    }
+
+    /// A slow wave that is never 0, loud enough to see a wrong frame.
+    fn wave(count: usize) -> Vec<i16> {
+        (0..count).map(|k| 12000 + ((k * 37) % 200) as i16 * 20).collect()
+    }
+
+    #[test]
+    fn a_voice_of_another_rate_is_resampled_across_its_writes() {
+        for rate in [4000, 8000, 11025, 22050, 32000, 48000, 96000] {
+            let playback = output();
+            let first = playback.open(stereo()).unwrap();
+            let voice = playback.open(format(1, rate)).unwrap();
+            playback.set_state(voice, KSSTATE_RUN).unwrap();
+            let samples = wave(rate as usize / 10);
+            // Writes of sizes that fall between two frames of the bus.
+            let writes: Vec<Sent> = samples
+                .chunks(37)
+                .map(|part| send(&playback, voice, part.iter().flat_map(|s| s.to_le_bytes()).collect()))
+                .collect();
+            for _ in 0..40 {
+                play(&playback, 1000);
+            }
+            assert!(writes.iter().all(|sent| sent.ended() == Some(STATUS_SUCCESS)), "{rate} Hz: every write ends");
+            let bytes = samples.len() as u64 * 2;
+            assert_eq!(playback.position(voice), (bytes, bytes), "{rate} Hz: in its own bytes");
+            let heard = frames(&playback);
+            let expected = resampled(&samples, rate);
+            // Its first frame is silence, between nothing and its first
+            // sample.
+            let start = heard.iter().position(|&f| f != (0, 0)).unwrap() - 1;
+            for (n, &value) in expected.iter().enumerate() {
+                let (left, right) = heard[start + n];
+                assert_eq!(left, right);
+                assert!((f64::from(left) - value).abs() < 2.0, "{rate} Hz, frame {n}: {left} for {value}");
+            }
+            assert!(heard[start + expected.len()..].iter().all(|&f| f == (0, 0)), "{rate} Hz: nothing after");
+            playback.close(first);
+        }
+    }
+
+    #[test]
+    fn a_resampled_voice_that_leaves_undoes_its_part_exactly() {
+        for rate in [11025, 22050, 48000, 96000] {
+            for how in 0..3 {
+                let playback = output();
+                let a = playback.open(stereo()).unwrap();
+                let b = playback.open(format(2, rate)).unwrap();
+                playback.set_state(a, KSSTATE_RUN).unwrap();
+                playback.set_state(b, KSSTATE_RUN).unwrap();
+                send(&playback, a, level(12000, 5));
+                for part in wave(rate as usize / 5).chunks(101) {
+                    let data = part.iter().flat_map(|s| [s.to_le_bytes(), s.to_le_bytes()]).flatten().collect();
+                    send_of(&playback, b, 12, data);
+                }
+                // B stops at a place that is not a frame of its own.
+                play(&playback, LEAD as usize + 4 * 1237);
+                let at = playback.position(b).0;
+                assert!(at > 0 && at.is_multiple_of(4));
+                match how {
+                    0 => playback.set_state(b, KSSTATE_PAUSE).unwrap(),
+                    1 => playback.reset(b, true),
+                    _ => playback.close(b),
+                }
+                let before = frames(&playback).len();
+                for _ in 0..30 {
+                    play(&playback, 1000);
+                }
+                let after = &frames(&playback)[before..];
+                assert!(after.iter().all(|&f| f == (5, 5) || f == (0, 0)), "{rate} Hz, {how}: A alone, exactly");
+                assert!(after[..5000].iter().all(|&f| f == (5, 5)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_resampled_voice_goes_on_after_a_pause_and_a_cancel() {
+        let playback = output();
+        let a = playback.open(stereo()).unwrap();
+        let b = playback.open(format(1, 22050)).unwrap();
+        playback.set_state(b, KSSTATE_RUN).unwrap();
+        let mono = |count: usize, value: i16| (0..count).flat_map(|_| value.to_le_bytes()).collect::<Vec<u8>>();
+        send_of(&playback, b, 12, mono(2000, 1000));
+        let kept = send(&playback, b, mono(2000, 3000));
+        play(&playback, LEAD as usize + 4 * 501);
+        playback.set_state(b, KSSTATE_PAUSE).unwrap();
+        let (played, _) = playback.position(b);
+        assert_eq!(played, 250 * 2, "501 frames of the bus: 250 whole samples");
+        playback.cancel(b, 12);
+        assert_eq!(playback.position(b), (played, played + 4000));
+        let before = frames(&playback).len();
+        playback.set_state(b, KSSTATE_RUN).unwrap();
+        for _ in 0..40 {
+            play(&playback, 1000);
+        }
+        assert_eq!(kept.ended(), Some(STATUS_SUCCESS));
+        let loud: Vec<i16> = frames(&playback)[before..].iter().map(|f| f.0).filter(|&s| s != 0).collect();
+        assert!((3999..=4001).contains(&loud.len()), "{} frames of the write kept", loud.len());
+        assert!(loud[2..].iter().all(|&s| s == 3000));
+        assert!(loud[..2].iter().all(|&s| (1000..=3000).contains(&s)), "from the last sample played: {:?}", &loud[..2]);
+        playback.close(a);
+    }
+
+    #[test]
+    fn eight_bits_are_unsigned_and_silent_at_128() {
+        let playback = output();
+        let eight = WaveFormat { bits_per_sample: 8, block_align: 2, avg_bytes_per_sec: 88200, ..stereo() };
+        let voice = playback.open(eight).unwrap();
+        playback.set_state(voice, KSSTATE_RUN).unwrap();
+        // The last frame lacks its right sample: silence, not the lowest level.
+        let write = send(&playback, voice, vec![255, 0, 129, 127, 192]);
+        play(&playback, LEAD as usize + 4000);
+        assert_eq!(write.ended(), Some(STATUS_SUCCESS));
+        assert_eq!(playback.position(voice), (6, 6));
+        let heard = frames(&playback);
+        let start = heard.iter().position(|&f| f != (0, 0)).unwrap();
+        assert_eq!(heard[start..start + 4], [(32512, -32768), (256, -256), (16384, 0), (0, 0)]);
     }
 
     #[test]

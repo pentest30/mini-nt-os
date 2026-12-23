@@ -30,6 +30,7 @@ GetNearestColor@8
 GetObjectType@4
 GetObjectW@12
 GetPixel@12
+GetRegionData@12
 GetRgnBox@8
 GetStockObject@4
 GetTextExtentExPointW@28

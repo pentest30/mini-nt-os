@@ -1,0 +1,32 @@
+# M8, sound beside threads that compute (ADR-030, docs/compat/m8-son.md,
+# "Un son sans trou").
+#
+# The session's shell is SNDBUSY1.EXE (tests/native/sndbusy1.c): 16 threads
+# spin at the normal priority, that of mmebuddy's sound thread, while the
+# program plays 25 buffers of 20 ms, one at a time. The end of each write
+# boosts the thread it wakes by IO_SOUND_INCREMENT, as a sound driver of NT
+# does: a buffer takes about 90 ms (it is copied 70 ms ahead of the reader).
+# Without the boost, mmebuddy's thread waits for its turn behind the 16
+# others, 320 ms more; the program fails above a mean of 220 ms.
+#
+# One processor: with more, an idle one would run mmebuddy's thread at once.
+features = test-smss, interactive
+requires = userland, native
+session = SNDBUSY1.EXE
+audio = hda
+disk = system
+boots = 2
+smp = 1
+cpus = default, intel
+timeout = 600
+
+expect = [boot] sound: HD Audio ICH6 at
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [busy] 25 buffers one by one beside 16 busy threads:
+expect = [busy] done
+forbid = [busy] FAIL
+forbid = [minoinit] stopped:
+forbid = sound: HD Audio ICH6 not
+forbid = LoadLibrary failed to load
+forbid = *** STOP:
