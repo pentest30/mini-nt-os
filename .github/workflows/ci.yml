@@ -154,6 +154,10 @@ jobs:
             args: --scenario empty-object-name
             userland: true
             native: true
+          - name: GetRegionData, a region in bands as gdiplus reads it (M8, AMD + Intel)
+            args: --scenario region-data
+            userland: true
+            native: true
           - name: memory at the top of the address space, MEM_TOP_DOWN, and the TEBs below it (M8, AMD + Intel)
             args: --scenario mem-top-down
             userland: true

@@ -36,6 +36,14 @@
   - **Ce qui change.** `ob::insert_object` crée l'objet sans nom, comme ReactOS, pour tous les types d'objets.
   - **Vérifié** : un test hôte d'Ob, qui échoue sans la correction ; le scénario `empty-object-name`
     (`tests/native/noname1.c`) attend la CI.
+- **GetRegionData** (`claude/gdi-region-data`, M8, win32k ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#le-troisième-blocage--getregiondata-le-2026-12-23)).
+  - **Le défaut.** NtGdiGetRegionData n'avait pas de handler et rendait 0. `gdiplus`, qui dessine un bitmap à travers
+    une région de découpage, lisait au-delà d'un bloc vide ; l'installeur de *Ghost Recon* (GOG) en mourait.
+  - **Ce qui change.** `rgnobj::data` rend l'en-tête et les rectangles de la région, rangés en bandes par
+    `Region::bands` : une région garde ses rectangles dans un ordre quelconque, les programmes attendent des bandes.
+  - **Vérifié** : les tests hôte des bandes ; quatre mutations les font échouer. Le scénario `region-data`
+    (`tests/native/rgndata1.c`) attend la CI.
 - **Le journal d'une lecture du disque qui échoue** (`claude/ata-failure-log`, M8, HAL et Io ;
   [`compat/m8-smp.md`](compat/m8-smp.md#une-lecture-du-disque-qui-échoue-sous-whpx-2026-12-22-ouvert)).
   - **Avant.** Une lecture du disque système a échoué une fois sous WHPX dans un run de Quake (« READ SECTORS …

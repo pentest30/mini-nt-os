@@ -158,6 +158,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["comsrv1.c"], "COMSRV1.EXE", Toolchain::MinGwWin32),
     (&["rename1.c"], "RENAME1.EXE", Toolchain::MinGwWin32),
     (&["noname1.c"], "NONAME1.EXE", Toolchain::MinGwWin32),
+    (&["rgndata1.c"], "RGNDATA1.EXE", Toolchain::MinGwWin32),
     (&["minoinit.c"], "MINOINIT.EXE", Toolchain::MinGwWin32),
 ];
 
