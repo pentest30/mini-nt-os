@@ -1341,6 +1341,22 @@ pub fn logical_offset(state: &DcState) -> (i32, i32) {
     translation(window, viewport)
 }
 
+/// NtGdiGetTransform : la matrice (`XFORM` : eM11, eM12, eM21, eM22, eDx,
+/// eDy) de la transformation `spaces` (`abi::gdi::transform_space`) d'un DC
+/// dont la translation est `offset` ([`logical_offset`]) ; `None` pour une
+/// autre. Le monde est la page : pas encore de NtGdiModifyWorldTransform, ni
+/// d'étendues.
+pub fn transform(spaces: u32, offset: (i32, i32)) -> Option<[f32; 6]> {
+    use abi::gdi::transform_space;
+    let (dx, dy) = match spaces {
+        transform_space::WORLD_TO_PAGE => (0, 0),
+        transform_space::WORLD_TO_DEVICE | transform_space::PAGE_TO_DEVICE => offset,
+        transform_space::DEVICE_TO_WORLD => (offset.0.wrapping_neg(), offset.1.wrapping_neg()),
+        _ => return None,
+    };
+    Some([1.0, 0.0, 0.0, 1.0, dx as f32, dy as f32])
+}
+
 /// NtGdiRectVisible : une partie de `rect` (coordonnées logiques,
 /// [`logical_origin`] ; ses bords dans n'importe quel ordre) tombe là où le
 /// DC peint (`prgnRao`).
@@ -1486,6 +1502,16 @@ mod tests {
         assert_eq!(translation((0, 0), (12, 4)), (12, 4), "DrawState: OffsetViewportOrgEx");
         assert_eq!(translation((10, 20), (0, 0)), (-10, -20), "SetWindowOrgEx");
         assert_eq!(translation((10, 20), (12, 4)), (2, -16));
+    }
+
+    #[test]
+    fn each_transform_is_the_translation_of_its_spaces() {
+        let offset = translation((10, 20), (12, 4));
+        assert_eq!(transform(0x203, offset), Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]), "world to page");
+        assert_eq!(transform(0x204, offset), Some([1.0, 0.0, 0.0, 1.0, 2.0, -16.0]), "world to device");
+        assert_eq!(transform(0x304, offset), Some([1.0, 0.0, 0.0, 1.0, 2.0, -16.0]), "page to device");
+        assert_eq!(transform(0x402, offset), Some([1.0, 0.0, 0.0, 1.0, -2.0, 16.0]), "device to world");
+        assert_eq!(transform(0x302, offset), None);
     }
 
     #[test]

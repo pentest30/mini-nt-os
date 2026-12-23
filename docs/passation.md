@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
+  - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
+    de plusieurs applications), et `gdiplus` ne créait aucune police. Vu juste avant l'arrêt de l'installeur GOG de
+    *Ghost Recon* ; le lien entre les deux n'est pas établi.
+  - **Ce qui change.** Les quatre matrices d'un DC (`win32k::gdi::dc::transform`), d'après la translation de ses
+    origines, celle que suit le dessin.
+  - **Vérifié en CI** : un test hôte de `win32k` ; le scénario `text` (GetTransform, GetOutlineTextMetricsW).
+  - **Ce qui reste.** Les transformations du monde (NtGdiModifyWorldTransform) et les étendues d'un mode d'échelle.
 - **Sleep(0) coûte le relèvement** (`claude/ke-yield-boost`, M8, Ke ;
   [`compat/m8-smp.md`](compat/m8-smp.md#un-thread-qui-cède-le-processeur-gardait-son-relèvement-2026-12-22-corrigé)).
   - **Le défaut.** `smp-count` expirait de temps en temps, avant la PR 273 comme après. Un thread relevé qui cédait

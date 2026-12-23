@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 137 | 296 |
-| win32k | 234 | 737 |
+| win32k | 235 | 737 |
 
 ## ntoskrnl
 
@@ -523,7 +523,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x10cc` | `NtGdiGetTextExtentExW` | 8 | ✅ |
 | `0x10cd` | `NtGdiGetTextFaceW` | 4 |  |
 | `0x10ce` | `NtGdiGetTextMetricsW` | 3 | ✅ |
-| `0x10cf` | `NtGdiGetTransform` | 3 |  |
+| `0x10cf` | `NtGdiGetTransform` | 3 | ✅ |
 | `0x10d0` | `NtGdiGetUFI` | 6 |  |
 | `0x10d1` | `NtGdiGetEmbUFI` | 7 |  |
 | `0x10d2` | `NtGdiGetUFIPathname` | 10 |  |
