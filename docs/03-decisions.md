@@ -1268,5 +1268,5 @@ adresse de retour ([`compat/corrections-reactos.md`](compat/corrections-reactos.
 - *Modifier le jeu* : exclu, et un autre programme buterait de même.
 - *Attendre ReactOS* : le ticket date de 2017, et la version épinglée ne changera pas avant une montée de version.
 
-**À valider.** `display-mode` (EnumDisplayDevicesA avec 168, 296 et 424 octets, AMD et Intel), et *Ghost Recon*, qui
-doit créer son moteur 3D.
+**À valider.** `display-mode` (EnumDisplayDevicesA avec 168, 296 et 424 octets, AMD et Intel). Vu le 2026-12-23 : avec la
+copie corrigée, *Ghost Recon* crée son moteur 3D et arrive à son menu principal (VirtualBox, un processeur).

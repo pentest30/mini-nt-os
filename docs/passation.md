@@ -8,9 +8,11 @@
     `third_party/` ne change pas. Un autre SHA-256, une relocalisation dans le code remplacé ou un code trop long
     arrête la construction.
   - **Vérifié** : cinq tests hôte d'`xtask`, dont un sur le fichier épinglé (sa somme de contrôle est celle que le
-    calcul donne). `display-mode` appelle la fonction avec 168, 296 et 424 octets, en CI.
+    calcul donne). `display-mode` appelle la fonction avec 168, 296 et 424 octets ; il entre dans la matrice de la CI.
+    Relancé avec la copie corrigée (VirtualBox, 2026-12-23), le jeu arrive à son **menu principal**. Son noyau portait
+    aussi les PR 289, 290 et 292, pas encore fusionnées, et un relevé temporaire des exceptions.
   - **Ce qui reste.** L'ADR-032 est à accepter par le mainteneur. La cause est à ajouter au ticket CORE-12989 de
-    ReactOS, avec son compte. Le jeu est à relancer avec cette copie.
+    ReactOS, avec son compte. Une mission jouable, l'autre moitié du premier critère du M8.
 - **NtGdiGetTransform** (`claude/gdi-get-transform`, M8, win32k).
   - **Avant.** Sans ce service, GetOutlineTextMetricsW de `gdi32` rendait 0 (« NtGdiGetTransform failed! » au journal
     de plusieurs applications), et `gdiplus` ne créait aucune police. Vu juste avant l'arrêt de l'installeur GOG de

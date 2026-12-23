@@ -37,7 +37,8 @@ if (lpDisplayDevice->cb >= sizeof(DISPLAY_DEVICEA))
 ```
 
 **Vérifié.** `tests/native/display1.c` remplit la structure de 0xCC, appelle avec 168, 296 et 424 octets, et compte ce
-qui est écrit après `cb`.
+qui est écrit après `cb`. Avec la copie corrigée, le même jeu, sur le même disque installé, arrive à son menu principal
+(VirtualBox, un processeur, 2026-12-23) ; `drvmgt.dll` de SafeDisc n'y est pas chargé et le service `secdrv` est absent.
 
 ## Ajouter une correction
 
