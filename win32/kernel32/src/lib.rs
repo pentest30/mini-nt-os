@@ -99,8 +99,8 @@ pub unsafe extern "C" fn QueryPerformanceCounter(lp_counter: *mut i64) -> Bool {
 /// If we return TIMERR_NOERROR (0) they proceed; if we lie about
 /// the actual resolution their sleep/wait loops will stutter.
 #[no_mangle]
-pub extern "C" fn timeBeginPeriod(u_period: DWord) -> DWord {
-    hal::timer::set_resolution(u_period * 10_000); // ms → 100-ns units
+pub extern "C" fn timeBeginPeriod(_u_period: DWord) -> DWord {
+    // The timers' resolution is 1 ms from the start (ADR-028).
     0 // TIMERR_NOERROR
 }
 

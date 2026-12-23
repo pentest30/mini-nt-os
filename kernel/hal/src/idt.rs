@@ -607,7 +607,7 @@ extern "x86-interrupt" fn exception_segment_not_present(frame: InterruptStackFra
 static HEARTBEAT_SECOND: AtomicU64 = AtomicU64::new(0);
 
 /// The boot processor's clock work at each of its clock interrupts: the
-/// interrupt time, Ke's clock hook, the heartbeat.
+/// interrupt time, Ke's clock hook, the next interrupt armed, the heartbeat.
 ///
 /// # IRQL
 /// CLOCK_LEVEL, in the timer ISR of the boot processor.
@@ -618,7 +618,11 @@ fn boot_processor_clock() {
     let ticks = super::timer::tick();
     super::timer::call_clock_hook(ticks);
 
-    // ── 1b. Heartbeat log (ISR-safe, no heap) ────────────────────────────────
+    // ── 1b. The next clock interrupt: after Ke has looked at the timers due
+    // by the time just set, at every interrupt (ADR-028)
+    super::timer::arm_clock();
+
+    // ── 1c. Heartbeat log (ISR-safe, no heap) ────────────────────────────────
     // Log "[alive] tick=N\n" every 1000 ms using the ISR-safe serial writer.
     // We cannot use log::info! here (heap alloc forbidden at IRQL >= DISPATCH).
     // Debugging only (feature `heartbeat`): unconditional logging in an ISR
@@ -653,21 +657,21 @@ extern "x86-interrupt" fn irq_timer(_frame: InterruptStackFrame) {
     let interrupted = super::irql::enter_interrupt(super::irql::Irql::Clock);
 
     // ── 1. On the boot processor: the interrupt time and Ke's clock work.
-    // On another: the scheduler ticks of the interrupt time since its
-    // previous interrupt, for the quantum of its thread (ADR-029).
+    // On another: the scheduler ticks since its previous interrupt, for the
+    // quantum of its thread (ADR-029), and its next interrupt armed.
     let pcr = super::pcr::current();
     pcr.count_clock_interrupt();
     if pcr.number() == 0 {
         boot_processor_clock();
     } else {
-        let ticks = super::timer::processor_ticks(pcr);
+        let ticks = super::timer::processor_clock(pcr);
         if ticks > 0 {
             super::timer::call_processor_clock_hook(ticks);
         }
     }
 
     // ── 2. EOI — MUST happen before context switch ────────────────────────────
-    // Acknowledge the interrupt at the APIC so the next periodic tick can be
+    // Acknowledge the interrupt at the APIC so the next one can be
     // delivered.  If we switch stacks before sending EOI, the idle thread
     // would `hlt` waiting for a timer interrupt that never comes (the APIC
     // holds off new interrupts until EOI is received).
@@ -676,7 +680,7 @@ extern "x86-interrupt" fn irq_timer(_frame: InterruptStackFrame) {
     unsafe { apic_eoi() };
 
     // ── 3. Back to the interrupted IRQL, then the DISPATCH interrupt ──────────
-    // After EOI, so the APIC is free to fire the next tick while we run on the
+    // After EOI, so the APIC is free to interrupt again while we run on the
     // next thread's stack. The DISPATCH interrupt (DPCs, thread switch) runs
     // now only if the interrupted code was below DISPATCH_LEVEL; otherwise it
     // waits for the IRQL to drop (a KSpinLock holder is never preempted).

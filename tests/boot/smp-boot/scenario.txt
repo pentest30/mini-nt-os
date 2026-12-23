@@ -7,6 +7,11 @@
 # its own, and the boot processor creates one kernel thread per other
 # processor, which its affinity takes there: each waits on its processor,
 # without giving it up, until all have arrived.
+#
+# Their clocks then interrupt at each tick of 10 ms and no more (ADR-028),
+# and a thread of the last processor waits 1 ms several times: the boot
+# processor's clock, the only one that expires timers, is armed again for it
+# by an interprocessor interrupt.
 smp     = 4
 cpus    = default, intel
 timeout = 120
@@ -18,9 +23,13 @@ expect = [smp] processor 3 (APIC 3) running
 expect = [smp] 4 processors running, their clocks interrupting
 expect = [smp] 4 processors schedule
 expect = [smp] 3 threads ran at once, each on its processor
+expect = [smp] clock at rest:
+expect = [smp] waits of 1 ms on processor 3:
 expect = kernel: phase 1 done
 
 forbid = *** STOP:
 forbid = did not start
 forbid = a clock stopped
 forbid = scheduling failed
+forbid = clock too busy at rest
+forbid = waits of 1 ms too long
