@@ -414,7 +414,40 @@ minuteries de USER, l'attente du thread d'entrée brute et la borne des messages
 | Écarts de plus de 5 ms | 2 et 8 | 0 |
 | Pas de GetTickCount | 1 à 14 ms | 1 à 10 ms |
 
-Les hôtes diffèrent : seul le compte des interruptions se compare sans réserve. Le jeu n'a pas encore été rejoué.
+Les hôtes diffèrent : seul le compte des interruptions se compare sans réserve.
+
+**Le jeu rejoué sous VirtualBox** (2026-12-23, à travers Hyper-V, un processeur, le noyau `0b806015`).
+
+Dans la machine virtuelle du mainteneur, avec sa fenêtre et le vrai son, une mission (`m01_caves`, cinq minutes
+environ), un relevé de 15 s toutes les 30 s :
+
+| | 1 000 par seconde | à la demande |
+|---|---|---|
+| Interruptions livrées par seconde | 780 | 542 à 668 |
+| Retard de l'horloge virtuelle | 0,2 s de plus par seconde | 0,0 s, stable |
+| Vitesse de la carte HD Audio | 78 % | 100 % (±1) |
+| Ce qu'entend le mainteneur | un son ralenti | un son normal |
+
+Ce sont les onze relevés du jeu en marche. Deux autres ne disent rien de la vitesse : pendant le démarrage (26 %, pas
+encore de son) et après une pause de la machine virtuelle (14 %, le flux repartait). Le retard y est de 0,0 s aussi.
+
+Sur une copie du disque, sans fenêtre et avec le pilote audio « null », une autre mission, quatre runs :
+
+| | 1 000 par seconde (4 runs) | à la demande (4 runs) |
+|---|---|---|
+| Interruptions livrées par seconde, en jeu | 947 à 1 071, 765 dans le relevé ralenti | 231 à 413 |
+| Retard de l'horloge virtuelle | 0,3 à 5,4 s | 0,0 s dans les 13 relevés |
+| Vitesse de la carte | 94 à 106 %, 77 % dans le relevé ralenti | 100 à 109 % |
+| Attente d'une milliseconde de `smoke`, médiane | (pas relevé) | 1,41 à 1,61 ms |
+| Timer périodique d'une milliseconde de `smoke` | (pas relevé) | 0,98 à 1,07 ms |
+
+Les vitesses y sont justes à 10 % près quand le PC est chargé.
+
+Ce que ces mesures ne disent pas :
+- une mission et une session, c'est peu. Sans fenêtre, le ralenti n'est apparu qu'une fois à 1 000 interruptions par
+  seconde (le PC chargé), et `main` (`c7949c21`), sous la même charge, ne l'a pas montré ;
+- le noyau à 78 % lisait le disque en PIO, celui-ci le lit par DMA. Le noyau à 100 interruptions par seconde de la
+  première table, lui, était aussi en PIO : c'est lui qui désigne l'horloge.
 
 **Les auto-tests** (`ntoskrnl::clock_check`) :
 - *au repos* : le thread de démarrage attend 300 ms ; chaque processeur doit prendre au plus 250 interruptions par
@@ -460,7 +493,7 @@ seconde), un timer périodique sans dérive.
 
 ## Pas encore
 
-- Rejouer *Ghost Recon* sous VirtualBox avec l'horloge à la demande : les interruptions qu'il demande en jouant, le
-  retard de l'horloge virtuelle, la vitesse de la carte son.
+- *Ghost Recon* n'a été rejoué que sur une mission dans la machine virtuelle du mainteneur, et l'horloge à la demande
+  n'a pas été mesurée avec WHPX.
 - Un programme qui dort une milliseconde en boucle demande encore près de 1 000 interruptions par seconde. VirtualBox
   peut prendre du retard avec lui.
