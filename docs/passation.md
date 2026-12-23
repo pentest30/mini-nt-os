@@ -1,5 +1,22 @@
 # Notes de passation
 
+- **Le journal d'une lecture du disque qui échoue** (`claude/ata-failure-log`, M8, HAL et Io ;
+  [`compat/m8-smp.md`](compat/m8-smp.md#une-lecture-du-disque-qui-échoue-sous-whpx-2026-12-22-ouvert)).
+  - **Avant.** Une lecture du disque système a échoué une fois sous WHPX dans un run de Quake (« READ SECTORS …
+    device error (status 0x50, error 0x00) ») : le disque avait fini la commande avant le pilote. Le journal ne disait
+    ni le secteur où en était le pilote, ni ce que le disque en disait.
+  - **Ce qui change.** Une commande de données arrêtée en route rend `AtaError::Transfer` : le secteur attendu, le
+    compte et le LBA du disque, son état relu huit fois en 1 ms, la commande précédente du canal, et une lecture de
+    ces registres d'après le disque de QEMU (`TransferError::reading`). Io l'écrit dans sa ligne. Rien de plus sur
+    le chemin du succès que l'inscription de la commande précédente ; aucune relance.
+  - **Vérifié.** Les tests hôte de `hal::ata` (13) et d'Io ; deux mutations de la lecture les font échouer ; le noyau
+    se construit sans avertissement. Deux runs d'une boucle de lecture sous WHPX (192 Mio) n'ont rien reproduit.
+  - **Ce qui reste.** La cause, au prochain échec : le rejeu de `rep insw` que le code de QEMU permet, après l'échec
+    de l'écriture des registres, est écarté pour ce run (la sortie de QEMU n'a pas l'erreur qu'il laisserait) ; un
+    disque en avance pour une autre cause, une commande ignorée derrière un DRQ laissé levé, ou un compte plus court,
+    restent ouverts. Des données fausses sans erreur sont possibles d'après QEMU, pas vues. La lecture par DMA est
+    une question au mainteneur.
+
 - **La capture** (`claude/hda-capture-main`, M8, le son ; ADR-030 acceptée, sans nouvelle ADR ;
   [`compat/m8-son.md`](compat/m8-son.md#la-capture-le-sixième-pas)).
   - **Avant.** La PR 274 (`claude/hda-capture`) visait `claude/hda-mixing` ; elle y a été fusionnée après la PR 272
