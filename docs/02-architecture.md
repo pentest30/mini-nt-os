@@ -367,7 +367,7 @@ Les pilotes sont des crates Rust liées statiquement au noyau, qui implémentent
 
 | Domaine | Ordre de réalisation |
 |---|---|
-| Stockage | ATA PIO (existant) → virtio-blk → AHCI → NVMe ; partitions MBR et GPT |
+| Stockage | ATA, DMA ou PIO (existant) → virtio-blk → AHCI → NVMe ; partitions MBR et GPT |
 | Systèmes de fichiers | FAT32 en lecture et écriture (le volume système) → ISO9660 (médias d'installation) → NTFS en lecture seule → NTFS en lecture et écriture |
 | Entrée | i8042 (clavier et souris PS/2), `kbdclass`, `mouclass` → USB xHCI et HID |
 | Vidéo | `gopfb` → `bochs-dispi` → `vmsvga` |

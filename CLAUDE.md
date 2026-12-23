@@ -170,8 +170,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`ntoskrnl::hardware`). `smss` écrit ses variables d'environnement, puis ne trouve pas `csrss.exe` (M5) : le premier
   critère du M4 est coché. FAT32 en écriture fait, sur le disque RAM : `tools/mkfat` écrit un vrai volume FAT32
   (`fsck.vfat` l'accepte) ; `FatVolume` écrit, `Volume` et `File` créent et écrivent ; NtCreateFile crée, NtReadFile,
-  NtWriteFile, NtSetInformationFile, NtFlushBuffersFile. Disque système ATA fait : `hal::ata` (PIO, lecture,
-  écriture, FLUSH CACHE), `io::disk::AtaDisk` ; un disque FAT32 au maître du canal secondaire devient
+  NtWriteFile, NtSetInformationFile, NtFlushBuffersFile. Disque système ATA fait : `hal::ata` (DMA par le bus
+  master du contrôleur IDE, `ata::bus_master`, ses blocs pris à Mm par `ntoskrnl::disk` ; PIO par blocs sinon, ou
+  après un DMA qui échoue ; FLUSH CACHE), `io::disk::AtaDisk` ; un disque FAT32 au maître du canal secondaire devient
   `\Device\HarddiskVolume1`, et `C:` (sans lui, le disque RAM). Les fichiers se lisent par suites de secteurs
   (`BlockDevice::read_sectors` : 256 secteurs par commande ATA) et les sections d'un même fichier inchangé partagent
   ses octets (`io::section_cache`, `File::contents`) : scénario `section-cache`. Scénario `persistence`

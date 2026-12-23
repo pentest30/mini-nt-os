@@ -60,6 +60,9 @@ impl<D: BlockDevice> BlockDevice for PartitionDevice<D> {
     fn write_sector(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
         self.disk.write_sector(self.translate(lba, data.len())?, data)
     }
+    fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+        self.disk.write_sectors(self.translate_run(lba, data.len())?, data)
+    }
     fn flush(&self) -> Result<(), FatError> {
         self.disk.flush()
     }
@@ -174,5 +177,18 @@ mod tests {
         assert_eq!(p.read_sectors(0, &mut []), Err(FatError::Io), "nothing");
         assert_eq!(p.read_sectors(u64::MAX, &mut [0; 512]), Err(FatError::Io));
         assert_eq!(last.load(Ordering::SeqCst), 29, "nothing read by a refused run");
+    }
+
+    #[test]
+    fn partition_writes_a_run_inside_its_bounds() {
+        let last = Arc::new(AtomicU64::new(0));
+        let p = PartitionDevice::new(Disk(last.clone()), 100, 10, 20).unwrap();
+        p.write_sectors(16, &[0; 4 * 512]).unwrap();
+        assert_eq!(last.load(Ordering::SeqCst), 29, "sectors 16 to 19 of the partition: 26 to 29 of the disk");
+        assert_eq!(p.write_sectors(17, &[0; 4 * 512]), Err(FatError::Io), "past its end");
+        assert_eq!(p.write_sectors(0, &[0; 700]), Err(FatError::Io), "not whole sectors");
+        assert_eq!(p.write_sectors(0, &[]), Err(FatError::Io), "nothing");
+        assert_eq!(p.write_sectors(u64::MAX, &[0; 512]), Err(FatError::Io));
+        assert_eq!(last.load(Ordering::SeqCst), 29, "nothing written by a refused run");
     }
 }

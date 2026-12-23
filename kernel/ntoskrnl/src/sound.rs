@@ -34,7 +34,6 @@ use ke::dispatcher::{
     ke_delay_execution_thread, ke_wait_for_multiple_objects, ke_wait_for_single_object, ProcessorMode, WaitType,
 };
 use ke::sched::KePlatform;
-use mm::pfn::{self, PageUsage};
 
 use crate::pnp;
 
@@ -47,7 +46,6 @@ const PRIORITY: u8 = ke::sched::LOW_REALTIME_PRIORITY + 8;
 const PERIOD: i64 = -50_000;
 /// L'ordre du bloc de l'anneau (32 pages, 128 Kio).
 const RING_ORDER: usize = 5;
-const PAGE_SIZE: usize = 4096;
 
 /// Trouve le contrôleur et inscrit son filtre ; rien sans contrôleur.
 ///
@@ -112,21 +110,10 @@ fn register(
     Ok(link)
 }
 
-/// Un bloc de 2^`order` pages de Mm sous 4 Gio (la projection directe), à
-/// zéro, que le contrôleur lit ou écrit par DMA pour toujours.
+/// Un bloc de 2^`order` pages ([`crate::dma`]) que le contrôleur lit ou écrit
+/// par DMA pour toujours.
 fn dma_block(order: usize) -> Result<Dma, &'static str> {
-    let pfn = pfn::allocate_pages(order, PageUsage::Buffer).ok_or("no memory for its DMA")?;
-    let physical = pfn.to_phys();
-    let bytes = PAGE_SIZE << order;
-    if physical + bytes as u64 > 1 << 32 {
-        pfn::free_pages(pfn, order);
-        return Err("its DMA memory above 4 GiB");
-    }
-    let address = (hal::HHDM_OFFSET.load(Ordering::Acquire) + physical) as *mut u8;
-    // SAFETY: a block just allocated, under 4 GiB (the direct map), given to
-    // the controller and the driver for good.
-    unsafe { core::ptr::write_bytes(address, 0, bytes) };
-    Ok(Dma { physical, address, bytes })
+    crate::dma::block(order).map(|block| Dma { physical: block.physical, address: block.address, bytes: block.bytes })
 }
 
 /// Le flux d'un contrôleur mis en route, et sa capture s'il a une entrée.

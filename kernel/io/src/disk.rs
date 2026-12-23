@@ -1,4 +1,4 @@
-//! Les disques (02 §8) : un disque ATA en PIO (`hal::ata`), vu comme
+//! Les disques (02 §8) : un disque ATA (`hal::ata`, DMA ou PIO), vu comme
 //! périphérique de blocs de secteurs de 512 octets.
 //! `hal::ata` sérialise chaque commande complète par canal, même entre copies
 //! d’AtaDisk, partitions, volumes et disques maître/esclave.
@@ -18,7 +18,8 @@ use hal::ata::{AtaDrive, AtaError};
 
 use crate::fat::{BlockDevice, FatError};
 
-/// Le plus de secteurs qu'une commande READ SECTORS lit.
+/// Le plus de secteurs qu'une commande READ SECTORS lit, ou que WRITE SECTORS
+/// écrit.
 const COMMAND_SECTORS: usize = 256;
 
 /// Les erreurs de disque que le journal donne en entier, depuis le démarrage ;
@@ -124,6 +125,19 @@ impl<D: Drive> AtaDisk<D> {
         Ok(())
     }
 
+    /// La demande de `length` octets depuis `lba` tient-elle dans des
+    /// secteurs entiers du disque, un au moins ?
+    fn check_run(&self, command: Command, lba: u64, length: usize) -> Result<(), FatError> {
+        let count = length / 512;
+        if length == 0
+            || !length.is_multiple_of(512)
+            || lba.checked_add(count as u64).is_none_or(|end| end > self.sectors)
+        {
+            return Err(self.failed(command, Some((lba, count)), AtaError::OutOfRange));
+        }
+        Ok(())
+    }
+
     /// `error`, que `command` a rendue sur `range` (LBA et nombre de secteurs),
     /// mise au journal tant que le démarrage n'en a pas vu
     /// [`REPORTED_ERRORS`] ; elle devient [`FatError::Io`].
@@ -161,13 +175,7 @@ impl<D: Drive> BlockDevice for AtaDisk<D> {
     /// up to 256): one command for a run of contiguous clusters, where a
     /// sector each cost a command apiece.
     fn read_sectors(&self, lba: u64, out: &mut [u8]) -> Result<(), FatError> {
-        let count = (out.len() / 512) as u64;
-        if out.is_empty()
-            || !out.len().is_multiple_of(512)
-            || lba.checked_add(count).is_none_or(|end| end > self.sectors)
-        {
-            return Err(self.failed(Command::Read, Some((lba, out.len() / 512)), AtaError::OutOfRange));
-        }
+        self.check_run(Command::Read, lba, out.len())?;
         for (i, chunk) in out.chunks_mut(COMMAND_SECTORS * 512).enumerate() {
             let at = lba + (i * COMMAND_SECTORS) as u64;
             let sectors = chunk.len() / 512;
@@ -183,6 +191,20 @@ impl<D: Drive> BlockDevice for AtaDisk<D> {
         self.drive.write_sectors(lba, data).map_err(|error| self.failed(Command::Write, Some((lba, 1)), error))
     }
 
+    /// The sectors in commands of 256 sectors at most, as
+    /// [`read_sectors`](Self::read_sectors) reads them.
+    fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+        self.check_run(Command::Write, lba, data.len())?;
+        for (i, chunk) in data.chunks(COMMAND_SECTORS * 512).enumerate() {
+            let at = lba + (i * COMMAND_SECTORS) as u64;
+            let sectors = chunk.len() / 512;
+            self.drive
+                .write_sectors(at, chunk)
+                .map_err(|error| self.failed(Command::Write, Some((at, sectors)), error))?;
+        }
+        Ok(())
+    }
+
     fn flush(&self) -> Result<(), FatError> {
         self.drive.flush().map_err(|error| self.failed(Command::Flush, None, error))
     }
@@ -194,8 +216,11 @@ mod tests {
 
     use super::*;
     use hal::ata::{Cause, Issued, TransferError};
+    use std::boxed::Box;
     use std::string::{String, ToString};
+    use std::sync::Arc;
     use std::sync::{Mutex, Once};
+    use std::vec;
     use std::vec::Vec;
 
     /// Les lignes que ce module met au journal.
@@ -264,6 +289,99 @@ mod tests {
         AtaDisk { drive: FailingDrive { failing_lba, error }, sectors: 4096 }
     }
 
+    /// A disk in memory, which keeps each write command it is given.
+    #[derive(Clone)]
+    struct MemoryDrive(Arc<Memory>);
+
+    struct Memory {
+        bytes: Mutex<Vec<u8>>,
+        /// The write commands: their LBA and their number of sectors.
+        writes: Mutex<Vec<(u64, usize)>>,
+    }
+
+    impl MemoryDrive {
+        fn new(bytes: Vec<u8>) -> (Self, AtaDisk<Self>) {
+            let sectors = (bytes.len() / 512) as u64;
+            let drive = Self(Arc::new(Memory { bytes: Mutex::new(bytes), writes: Mutex::new(Vec::new()) }));
+            (drive.clone(), AtaDisk { drive, sectors })
+        }
+
+        /// The write commands since the last call.
+        fn writes(&self) -> Vec<(u64, usize)> {
+            core::mem::take(&mut *self.0.writes.lock().unwrap())
+        }
+    }
+
+    impl fmt::Display for MemoryDrive {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("memory drive")
+        }
+    }
+
+    impl Drive for MemoryDrive {
+        fn read_sectors(&self, lba: u64, out: &mut [u8]) -> Result<(), AtaError> {
+            let at = lba as usize * 512;
+            out.copy_from_slice(&self.0.bytes.lock().unwrap()[at..at + out.len()]);
+            Ok(())
+        }
+
+        fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<(), AtaError> {
+            self.0.writes.lock().unwrap().push((lba, data.len() / 512));
+            let at = lba as usize * 512;
+            self.0.bytes.lock().unwrap()[at..at + data.len()].copy_from_slice(data);
+            Ok(())
+        }
+
+        fn flush(&self) -> Result<(), AtaError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_long_write_takes_commands_of_256_sectors() {
+        let (drive, disk) = MemoryDrive::new(vec![0u8; 2000 * 512]);
+        let data: Vec<u8> = (0..600 * 512).map(|i| (i / 512) as u8 ^ i as u8).collect();
+        disk.write_sectors(1000, &data).unwrap();
+        assert_eq!(drive.writes(), [(1000, 256), (1256, 256), (1512, 88)]);
+        let mut back = vec![0u8; 602 * 512];
+        disk.read_sectors(999, &mut back).unwrap();
+        assert!(back[512..601 * 512] == data[..], "each sector at its place");
+        assert!(back[..512].iter().chain(&back[601 * 512..]).all(|&b| b == 0), "nothing written around them");
+    }
+
+    /// Through every layer between a file and the drive of a mounted disk:
+    /// a layer that did not hand the run on would write a sector a command.
+    #[test]
+    fn a_file_written_in_one_call_reaches_the_drive_in_one_command() {
+        use crate::partition::PartitionDevice;
+        use crate::{File, Volume};
+
+        const FIRST: u64 = 10;
+        let volume_bytes = core::mem::take(&mut *crate::write_tests::fat32(4096).0.lock());
+        let sectors = (volume_bytes.len() / 512) as u64;
+        let (drive, disk) = MemoryDrive::new([vec![0u8; FIRST as usize * 512], volume_bytes].concat());
+        let partition = PartitionDevice::new(disk, FIRST + sectors, FIRST, sectors).unwrap();
+        // A box around it once more, as a caller that boxes its device.
+        let device: crate::fat_volume::SharedBlockDevice = Box::new(Box::new(partition));
+        let volume = Arc::new(Volume::mount(device).unwrap());
+        let root = File::open(&volume, "\\").unwrap();
+        let file = root.create_child("DATA.BIN", false, 0).unwrap();
+        drive.writes();
+
+        // 64 Kio, what NtWriteFile gives at once: 128 clusters of a sector.
+        let data: Vec<u8> = (0..64 * 1024).map(|i| (i / 512) as u8 ^ i as u8).collect();
+        file.write(0, &data).unwrap();
+        // The data after the root directory's cluster, in one command, then
+        // the two FAT sectors that hold its chain, in each copy of the FAT,
+        // and its entry in the root.
+        let fat_sectors = (4098 * 4_u64).div_ceil(512);
+        let (fat, root) = (FIRST + 32, FIRST + 32 + 2 * fat_sectors);
+        let copies = |sector: u64| [(fat + sector, 1), (fat + fat_sectors + sector, 1)];
+        let expected = [vec![(root + 1, 128)], copies(0).to_vec(), copies(1).to_vec(), vec![(root, 1)]].concat();
+        assert_eq!(drive.writes(), expected);
+        assert!(file.read_all().unwrap() == data);
+    }
+
     /// The only test of this module that fails a disk: the bound counts
     /// every failure since the start of the process.
     #[test]
@@ -309,7 +427,7 @@ mod tests {
 
         // 600 sectors from 1000 go in three commands, from 1000, 1256 and
         // 1512; the second one fails.
-        let mut run = std::vec![0u8; 600 * 512];
+        let mut run = vec![0u8; 600 * 512];
         assert_eq!(disk(1256, AtaError::Timeout(0x80)).read_sectors(1000, &mut run), Err(FatError::Io));
         assert_eq!(take_lines(), ["io: ATA test drive: READ SECTORS at LBA 1256, 256 sectors: timeout (status 0x80)"]);
 

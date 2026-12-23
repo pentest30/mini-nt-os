@@ -14,6 +14,7 @@ cpus     = default
 timeout  = 240
 
 expect = [boot] Io: \GLOBAL??\C: -> \Device\HarddiskVolume1
+expect = [boot] Io: ATA secondary master: DMA
 expect = [boot] SYSTEM hive mounted at \REGISTRY\MACHINE\SYSTEM
 expect = [m4] persistence: first boot: \Registry\Machine\System\MinoPersist written, the SYSTEM hive flushed to \SystemRoot\System32\config\SYSTEM
 expect = [m4] persistence: second boot: \Registry\Machine\System\MinoPersist read back, the rest of the SYSTEM hive as it was
@@ -23,6 +24,7 @@ expect = kernel: phase 1 done
 # A fatal error ends the run at once.
 forbid = *** STOP:
 forbid = [m4] persistence: failed
+forbid = by PIO
 forbid = [m4] persistence: no SYSTEM hive
 forbid = [boot] SYSTEM hive refused
 forbid = [boot] Io: the ATA system disk holds no
