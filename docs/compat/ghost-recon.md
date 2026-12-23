@@ -392,6 +392,9 @@ onze relevés de 15 s :
 | Retard de l'horloge virtuelle (VirtualSync) | +0,2 s par seconde | 0,0 s |
 | Interruptions de l'horloge par seconde | 780 | 542 à 668 |
 
+L'horloge n'est pas la seule différence entre ces deux colonnes : le premier noyau lisait le disque par PIO, le second
+par DMA. Un noyau à 100 Hz, encore en PIO, avait déjà ramené la carte à 97 à 101 % : c'est lui qui désigne l'horloge.
+
 **Des essais sans fenêtre**, sur une copie du disque, dans une mission rapide (MP06) : au repos, puis en bougeant, puis
 avec le PC chargé (8 de ses 12 processeurs). En quatre essais, l'horloge de la PR 305 n'a jamais pris de retard. Les
 noyaux à 1 000 Hz en avaient toujours, de 0,3 à 5,4 s. Le ralenti lui-même n'y est apparu qu'une fois à 1 000 Hz
