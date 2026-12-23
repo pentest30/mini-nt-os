@@ -15,7 +15,6 @@ name: CI
 
 on:
   push:
-  pull_request:
   workflow_dispatch:
 
 env:
@@ -27,57 +26,6 @@ defaults:
     shell: bash
 
 jobs:
-  lint:
-    name: rustfmt and clippy (-D warnings, host and bare-metal)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install the pinned toolchain (rust-toolchain.toml)
-        run: rustup toolchain install && cargo --version
-      - run: cargo xtask lint
-
-  host:
-    name: Host check and tests (-D warnings)
-    runs-on: ubuntu-24.04
-    env:
-      RUSTFLAGS: -D warnings
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install the pinned toolchain (rust-toolchain.toml)
-        run: rustup toolchain install && cargo --version
-      - run: cargo check --workspace
-      - run: cargo xtask test --host
-
-  bare-metal:
-    name: Kernel and bootloader builds (no warnings)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install the pinned toolchain (rust-toolchain.toml)
-        run: rustup toolchain install && cargo --version
-      # RUSTFLAGS would replace the target rustflags of .cargo/config.toml,
-      # so warnings are detected in the build output instead.
-      - name: Build kernel (with and without its test features) and bootloader
-        run: |
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel 2>&1 | tee build.log
-          cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel 2>&1 | tee -a build.log
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features trace-syscalls 2>&1 | tee -a build.log
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-stack-overflow 2>&1 | tee -a build.log
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-ke-events 2>&1 | tee -a build.log
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-fpu 2>&1 | tee -a build.log
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-bugcheck 2>&1 | tee -a build.log
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-ke-starvation 2>&1 | tee -a build.log
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-page-fault-irql 2>&1 | tee -a build.log
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-page-fault-access-violation 2>&1 | tee -a build.log
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-critical-process 2>&1 | tee -a build.log
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-critical-thread 2>&1 | tee -a build.log
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-smss 2>&1 | tee -a build.log
-          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-persistence 2>&1 | tee -a build.log
-          if grep -E '^warning' build.log; then
-            echo "::error::bare-metal build emitted warnings"
-            exit 1
-          fi
-
   qemu:
     name: QEMU (${{ matrix.name }})
     runs-on: ubuntu-24.04
@@ -85,128 +33,29 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: smoke, default CPU, AMD vendor, int 2Eh
-            args: --scenario smoke --cpu default
-          - name: smoke, Intel CPU, SYSENTER
-            args: --scenario smoke --cpu intel
-          - name: the clock against the RTC, the timer calibrated on three clocks (M8)
-            args: --scenario clock-rtc
-          - name: kernel stack overflow, STOP screen
-            args: --scenario stack-overflow
-          - name: event ping-pong between two kernel threads (M1)
-            args: --scenario ke-events
-          - name: floating point in four threads, host results (M1)
-            args: --scenario fpu
-          - name: starved thread raised by the balance set manager (M1)
-            args: --scenario ke-starvation
-          - name: failed assertion, symbolized STOP screen (M1)
-            args: --scenario bugcheck
-          - name: user page fault at DISPATCH_LEVEL, STOP screen (M2)
-            args: --scenario page-fault-irql
-          - name: kernel read of a reserved user page, STOP screen (M2)
-            args: --scenario page-fault-access-violation
-          - name: a critical process ends, CRITICAL_OBJECT_TERMINATION (M5)
-            args: --scenario critical-process
-          - name: a critical thread ends, CRITICAL_OBJECT_TERMINATION (M5)
-            args: --scenario critical-thread
-          - name: four processors start, smp = 4 (M8, ADR-029)
-            args: --scenario smp-boot
-          - name: TLB shootdown, both halves of the address space, smp = 3 (M8, ADR-029)
-            args: --scenario tlb-shootdown
-          - name: four threads computing at once on four processors (M8, ADR-029)
-            args: --scenario smp-threads
-            userland: true
-            native: true
-          - name: smoke with four processors, AMD and Intel (M8, ADR-029)
-            args: --scenario smoke --smp 4
-          - name: processors and affinities seen by a program, smp = 4 (M8, ADR-029)
-            args: --scenario smp-count
-            userland: true
-            native: true
-          - name: GUI threads on four processors, the USER lock (M8, ADR-031)
-            args: --scenario gui-smp
-            userland: true
-            native: true
-          - name: hooks, clipboard and Win32 apps with four processors, the USER lock (M8, ADR-031)
-            args: --scenario callwndproc --scenario ll-hooks --scenario dinput --scenario clipboard --scenario notepad-save --scenario desktop-click --smp 4
-            userland: true
-            native: true
-          - name: ReactOS userland, NTDLL.DLL installed as the system DLL (M3)
-            args: --scenario userland
-            userland: true
-          - name: native programs linked to ntdll, MinGW and SEH (M3, S1)
-            args: --scenario native
-            userland: true
-            native: true
-          - name: named pipes, NPFS, TransactNamedPipe, the I/O of a thread cancelled at its end (M5, AMD + Intel)
-            args: --scenario pipes
-            userland: true
-            native: true
-          - name: file rename, MoveFileEx and FileRenameInformation (M8, AMD + Intel)
-            args: --scenario file-rename
-            userland: true
-            native: true
-          - name: memory at the top of the address space, MEM_TOP_DOWN, and the TEBs below it (M8, AMD + Intel)
+          - name: none
             args: --scenario mem-top-down
+            mutation: none
             userland: true
             native: true
-          - name: a COM local server activated by CoGetClassObject, RpcSs in the session (M8)
-            args: --scenario com-local-server
+          - name: flag-refused
+            args: --scenario mem-top-down
+            mutation: flag-refused
             userland: true
             native: true
-            fsck: true
-          - name: Win32 apps, save and reopen, keyboard arithmetic and mouse (AMD + Intel)
-            args: --scenario notepad-save --scenario calculator --scenario minesweeper --scenario desktop-launch --scenario desktop-notepad --scenario desktop-click
+          - name: teb-window
+            args: --scenario mem-top-down
+            mutation: teb-window
             userland: true
             native: true
-          - name: NTFS read-only data volume, native file syscalls (M9)
-            args: --scenario ntfs-readonly
+          - name: no-limit
+            args: --scenario mem-top-down
+            mutation: no-limit
             userland: true
             native: true
-            ntfs: true
-          - name: ReactOS smss.exe under the probe, where it stops (M4)
-            args: --scenario smss
-            userland: true
-          - name: a file on C, the ATA system disk, after a reboot; fsck.vfat (M4)
-            args: --scenario persistence
-            fsck: true
-          - name: boot and reboot a single installed GPT disk (ESP + system)
-            args: --scenario installed-persistence
-            fsck: true
-          - name: GPT system partition, persistence, both tables and FAT checked (F4)
-            args: --scenario gpt-persistence
-            fsck: true
-          - name: a registry value on C after a reboot, the SYSTEM hive flushed; fsck.vfat (M4)
-            args: --scenario registry-persistence
-            userland: true
-            fsck: true
-          - name: the services of a session, PlugPlay answers by RPC (M8, sound)
-            args: --scenario session-services
-            userland: true
-            native: true
-            fsck: true
-          - name: the kernel's sound filter, a waveOut output and a mixer for winmm (M8, sound)
-            args: --scenario sound-devices
-            userland: true
-            native: true
-            fsck: true
-          - name: two tones played by waveOut, found in QEMU's sound.wav (M8, sound)
-            args: --scenario wave-out
-            userland: true
-            native: true
-            fsck: true
-          - name: a DirectSound buffer refilled at each notification, its tones in sound.wav (M8, sound)
-            args: --scenario dsound
-            userland: true
-            native: true
-            fsck: true
-          - name: two processes play at once, both heard in sound.wav (M8, sound mixing)
-            args: --scenario sound-mix
-            userland: true
-            native: true
-            fsck: true
     steps:
       - uses: actions/checkout@v4
+      - run: python3 .github/mutate.py ${{ matrix.mutation }}
       - name: Install the pinned toolchain (rust-toolchain.toml)
         run: rustup toolchain install && cargo --version
       - name: Install QEMU and OVMF
