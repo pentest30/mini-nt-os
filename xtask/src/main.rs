@@ -41,6 +41,7 @@ mod native;
 mod ntfs_disk;
 mod partition;
 mod qemu;
+mod reactos_fixes;
 mod rostests;
 mod scenario;
 mod screen;
@@ -990,10 +991,12 @@ fn apps_disk_lines(extra_files: &[String], tree: &[(PathBuf, String)], in_apps: 
     lines
 }
 
-/// The paths of `files` for the ramdisk, the hives under the Mino layer.
+/// The paths of `files` for the ramdisk, the hives under the Mino layer and
+/// the ReactOS binaries with their fixes (ADR-032).
 fn disk_files(files: Option<Vec<(PathBuf, String)>>, ws: &Workspace) -> Result<Option<Vec<String>>> {
     let Some(mut files) = files else { return Ok(None) };
     userland::layer_hives(ws, &mut files)?;
+    reactos_fixes::apply(ws, &mut files)?;
     Ok(Some(files.into_iter().map(|(path, name)| format!("{}:{name}", path.display())).collect()))
 }
 
