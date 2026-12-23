@@ -825,29 +825,6 @@ fn watch(
     }
 }
 
-/// Waits for `periods` periods of the APIC timer by watching its count reload,
-/// without its interrupt: `clock_self_test` masks the clock that long. Under
-/// emulation, the interrupt of a period seen to end may come later
-/// ([`watch_clock_interrupt`]).
-///
-/// # IRQL
-/// Any level, once the timer is running (`init`).
-pub fn spin_periods(periods: u32) {
-    // SAFETY: the APIC is mapped at apic_reg(0) once `init` has run; the
-    // current-count register is read-only.
-    let count = || unsafe { apic_read(APIC_TIMER_CURRENT) };
-    let mut last = count();
-    let mut seen = 0;
-    while seen < periods {
-        let now = count();
-        if now > last {
-            seen += 1; // counted down to 0, then reloaded
-        }
-        last = now;
-        core::hint::spin_loop();
-    }
-}
-
 /// The interval each tick adds to the interrupt time.
 fn set_clock_interval_ms(ms: u64) {
     CLOCK_INTERVAL_100NS.store(ms * 10_000, Ordering::Relaxed);

@@ -370,5 +370,18 @@ passent maintenant par `hal::timer::clock_interrupt_unmasked` : l'interruption e
 restée en attente pendant 30 (ou 100) périodes de l'horloge. Une interruption encore masquée échoue toujours. Les
 auto-tests passent sous VirtualBox. Un processeur réel et QEMU la prennent à la baisse même, comme avant.
 
+**Les périodes de l'APIC.** Avec cette correction, quatre démarrages ont passé, puis `clock_self_test` en a arrêté deux :
+« 100 periods masked advanced the interrupt time by 931079 x 100 ns », puis 987 358. Il masquait l'horloge pendant 101
+périodes du timer de l'APIC et demandait 100 ms au temps d'interruption. Le temps d'interruption suit le TSC, et la
+calibration de ces deux démarrages était à 0,4 % de la fréquence que donne VirtualBox : ces périodes ont été comptées de
+1 à 7 % trop vite. VirtualBox accélère l'horloge de ses timers quand elle a pris du retard, et d'autres compilations
+chargeaient l'hôte ; c'est l'explication probable, pas vérifiée. L'auto-test masque maintenant l'horloge pendant 100 ms
+du TSC.
+
+Par mutation, en CI : si le temps d'interruption est compté par interruptions, il n'avance que de 1 ou 2 ms et
+l'auto-test échoue toujours. Il ne voit plus un TSC calibré trop vite, ce que l'ancien voyait au-delà de 1 % environ :
+l'attente et le temps d'interruption suivent maintenant le même compteur. Le scénario `clock-rtc` le voit, contre le
+RTC, à 0,1 % et dans les deux sens, mais il ne tourne qu'en CI, pas à chaque démarrage.
+
 **Ce qui reste.** Sur un tel hôte, une interruption levée à DISPATCH_LEVEL ou plus peut attendre une dizaine de
 millisecondes après la baisse de l'IRQL. Les minuteries et le son peuvent y être moins réguliers ; ce n'est pas mesuré.

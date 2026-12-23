@@ -82,8 +82,8 @@ Chacune est faite à la main, puis retirée ; aucune n'est commitée.
 ## Les auto-tests qui attendent des périodes
 
 `tpr_self_test` attend que l'horloge interrompe à DISPATCH_LEVEL, et `clock_self_test` que l'interruption gardée
-à HIGH_LEVEL arrive à la baisse de l'IRQL ; tous deux comptent leur attente en périodes de l'horloge
-(`hal::timer::spin_periods`). À 1 ms, trois périodes ne duraient plus que 3 ms : sur un hôte chargé, `minmax`
+à HIGH_LEVEL arrive à la baisse de l'IRQL ; tous deux comptaient leur attente en périodes de l'horloge
+(depuis le 2026-12-23, `clock_self_test` masque l'horloge pendant 100 ms du TSC : [vbox.md](vbox.md)). À 1 ms, trois périodes ne duraient plus que 3 ms : sur un hôte chargé, `minmax`
 s'est arrêté sur Intel (« no clock interrupt at DISPATCH_LEVEL », 2026-12-10). Leurs fenêtres gardent donc la
 durée qu'elles avaient à 10 ms, 30 et 100 ms (`clock_periods` de `kernel/ntoskrnl/src/main.rs`).
 
