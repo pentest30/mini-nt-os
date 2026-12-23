@@ -7,10 +7,12 @@
 //! c'est un écart que le journal signale, jamais un arrêt du système. Une
 //! attente trop courte, elle, est un défaut du noyau.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use ke::dispatcher::{ke_delay_execution_thread, ProcessorMode};
+use ke::dispatcher::{ke_delay_execution_thread, ke_wait_for_single_object, KTimer, ObjectType, ProcessorMode};
 use ke::sched::KePlatform;
+use ke::timer::{ke_cancel_timer, ke_initialize_timer, ke_set_timer};
 
 /// Une milliseconde, en unités de 100 ns.
 const MS: i64 = 10_000;
@@ -23,7 +25,7 @@ const WAITS: usize = 21;
 
 /// La plus longue médiane acceptée, en microsecondes : une attente d'une
 /// milliseconde que l'horloge ne verrait qu'à son prochain tick en durerait
-/// dix mille, puisqu'elle commence à une interruption.
+/// sept mille au moins : elle commence moins de 3 ms après une interruption.
 const LONGEST_MEDIAN: u64 = 5_000;
 
 /// Le temps écoulé depuis `start` (`hal::timer::performance_counter`), en
@@ -74,13 +76,17 @@ pub fn at_rest(tag: &str) {
 }
 
 /// Mesure [`WAITS`] attentes d'une milliseconde du thread courant : la plus
-/// courte et la médiane, en microsecondes.
+/// courte et la médiane, en microsecondes. Chacune commence de 0 à 3 ms après
+/// la fin de la précédente, donc après une interruption d'horloge : aussitôt
+/// après, une échéance calculée depuis cette interruption passerait pour
+/// juste.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans un thread noyau.
 pub fn measure_short_waits() -> (u64, u64) {
     let mut lengths = [0; WAITS];
-    for length in &mut lengths {
+    for (i, length) in lengths.iter_mut().enumerate() {
+        hal::timer::delay_microseconds(i as u64 % 4 * 1_000);
         let (start, _) = hal::timer::performance_counter();
         wait(1);
         *length = microseconds_since(start);
@@ -110,5 +116,52 @@ pub fn check_short_waits(tag: &str, number: u32, (shortest, median): (u64, u64))
         log::info!("[{tag}] waits of 1 ms on processor {number}: {median} us (median), {shortest} us at least");
     } else {
         log::error!("[{tag}] waits of 1 ms too long on processor {number}: {median} us (median), {shortest} at least");
+    }
+}
+
+/// Appelle `f` pendant qu'un timer périodique d'une milliseconde tourne.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans un thread noyau.
+pub fn with_periodic_timer<R>(f: impl FnOnce(*mut KTimer) -> R) -> R {
+    let mut timer = Box::<KTimer>::new_uninit();
+    let raw = timer.as_mut_ptr();
+    // SAFETY: fresh memory, at its address until the end of this function; no
+    // DPC.
+    unsafe {
+        ke_initialize_timer(raw, ObjectType::SynchronizationTimer);
+        ke_set_timer::<KePlatform>(raw, -MS, 1, core::ptr::null());
+    }
+    let result = f(raw);
+    // SAFETY: initialised above; once cancelled, it is out of the wheel, and
+    // no thread waits on it: the box can go.
+    unsafe { ke_cancel_timer::<KePlatform>(raw) };
+    result
+}
+
+/// Mesure les expirations d'un timer périodique d'une milliseconde : c'est le
+/// DPC d'expiration qui le réarme, une fois l'horloge déjà armée pour la
+/// suite. S'il ne la réarmait pas, le timer n'expirerait qu'à chaque tick.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans un thread noyau.
+pub fn check_periodic_timer(tag: &str) {
+    let mut gaps = [0; WAITS];
+    with_periodic_timer(|timer| {
+        for gap in &mut gaps {
+            let (start, _) = hal::timer::performance_counter();
+            // SAFETY: the timer is initialised and stays there; no lock held.
+            let status =
+                unsafe { ke_wait_for_single_object::<KePlatform>(timer.cast(), ProcessorMode::Kernel, false, None) };
+            assert_eq!(status, abi::ntstatus::STATUS_SUCCESS);
+            *gap = microseconds_since(start);
+        }
+    });
+    gaps.sort_unstable();
+    let median = gaps[WAITS / 2];
+    if median <= LONGEST_MEDIAN {
+        log::info!("[{tag}] periodic timer of 1 ms: every {median} us (median)");
+    } else {
+        log::error!("[{tag}] periodic timer of 1 ms too slow: every {median} us (median)");
     }
 }

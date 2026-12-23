@@ -18,6 +18,7 @@ expect = [smoke] DPC: run at once
 expect = [smoke] Ke: priority preemption
 expect = [smoke] clock at rest:
 expect = [smoke] waits of 1 ms on processor 0:
+expect = [smoke] periodic timer of 1 ms: every
 expect = [smoke] Ke: wait boost preempts the waker
 expect = [smoke] Ke: kernel APCs run at APC_LEVEL
 expect = [smoke] Mm: address spaces:
@@ -83,6 +84,7 @@ forbid = *** STOP:
 # The clock interrupts only when something is due (ADR-028).
 forbid = clock too busy at rest
 forbid = waits of 1 ms too long
+forbid = periodic timer of 1 ms too slow
 
 # The system call trace belongs to the trace-syscalls feature only (06 §5).
 forbid-line-start = [sys]

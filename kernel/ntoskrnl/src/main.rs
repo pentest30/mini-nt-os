@@ -416,6 +416,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     ke_self_test();
     clock_check::at_rest("smoke");
     clock_check::check_short_waits("smoke", 0, clock_check::measure_short_waits());
+    clock_check::check_periodic_timer("smoke");
     boost_self_test();
     apc_self_test();
     address_space_self_test();
@@ -1092,9 +1093,8 @@ fn deferred_preemption_self_test() {
 fn quantum_self_test() {
     use abi::ntstatus::STATUS_WAIT_0;
     use core::sync::atomic::{AtomicBool, Ordering};
-    use ke::dispatcher::{ke_wait_for_single_object, KTimer, ObjectType, ProcessorMode};
+    use ke::dispatcher::{ke_wait_for_single_object, ProcessorMode};
     use ke::sched::KePlatform;
-    use ke::timer::{ke_cancel_timer, ke_initialize_timer, ke_set_timer};
 
     const MIN_MS: u64 = 200;
     const MAX_MS: u64 = 2_000;
@@ -1112,25 +1112,19 @@ fn quantum_self_test() {
         }
     }
     let tid = spawn_kernel_thread(ke::sched::NORMAL_PRIORITY, peer, core::ptr::null_mut());
-    let timer = alloc::boxed::Box::into_raw(alloc::boxed::Box::<KTimer>::new_uninit()).cast::<KTimer>();
-    // SAFETY: fresh memory at a fixed address, never freed; no DPC.
-    unsafe {
-        ke_initialize_timer(timer, ObjectType::SynchronizationTimer);
-        ke_set_timer::<KePlatform>(timer, -MS, 1, core::ptr::null());
-    }
 
     let interrupts = hal::pcr::current().clock_interrupts();
     let switches = ke::sched::context_switches();
     let charged = hal::timer::tick_interrupts();
     let start = hal::timer::interrupt_time();
-    loop {
+    clock_check::with_periodic_timer(|_| loop {
         let elapsed = hal::timer::interrupt_time() - start;
         let enough = hal::timer::tick_interrupts() - charged >= CHARGES;
         if elapsed >= MAX_MS * MS as u64 || (elapsed >= MIN_MS * MS as u64 && enough) {
             break;
         }
         core::hint::spin_loop();
-    }
+    });
     let finish = hal::timer::interrupt_time();
     let switches = ke::sched::context_switches() - switches;
     let charged = hal::timer::tick_interrupts() - charged;
@@ -1138,8 +1132,6 @@ fn quantum_self_test() {
     let ticks = u64::from(hal::timer::ticks_completed(start, finish));
     let run_ms = (finish - start) / MS as u64;
     STOP.store(true, Ordering::Release);
-    // SAFETY: initialised above, never freed.
-    unsafe { ke_cancel_timer::<KePlatform>(timer) };
     let thread = ke::sched::thread_object(tid).expect("thread object");
     // SAFETY: on the boot thread; the thread object is never freed.
     let end =
