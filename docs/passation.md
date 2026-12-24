@@ -21,13 +21,15 @@
     un `main` plus ancien ; la part de chaque différence n'est pas mesurée, et c'est un seul run. Les 182 derniers
     blocs de `demo1.dem` (4 %) répètent une même image : l'image immobile des 31 dernières secondes.
   - **Ce qui reste.** KVM sous Linux, pas essayé. Le seuil de 20 images par seconde, au M10.
-- **La licence Apache 2.0 décrite** (`claude/licence-apache`, des docs ; l'ADR-007 reste **à décider** par le mainteneur).
+- **Mino est sous licence Apache 2.0** (`claude/licence-apache`, des docs ; l'ADR-007 acceptée par le mainteneur le
+  2026-12-24, « Accepter Apache »).
   - **Avant.** Le mainteneur a mis `LICENSE` (Apache 2.0) dans le dépôt le 2026-12-24 ; le README, le site et
     `Cargo.toml` disaient encore MIT.
   - **Ce qui change.** Les trois disent Apache 2.0, et le README ce qu'elle permet, ce qu'elle demande et ce qu'elle ne
-    couvre pas. L'ADR-007 a l'option C (Apache 2.0), recommandée sous réserve d'une relecture de win32k.
-  - **Ce qui reste.** La décision du mainteneur, puis la règle 1 de `CLAUDE.md` à accorder. La relecture : une partie
-    de win32k est-elle une traduction de ReactOS (GPL) ?
+    couvre pas. ReactOS reste une spécification : son code ne se porte pas dans le noyau (ADR-007, règle 1 de
+    `CLAUDE.md`). Le spike S4 du M9 doit prendre des sources permissives.
+  - **Ce qui reste.** Avant de publier une version, relire win32k, qui suit souvent ReactOS (GPL) fonction par fonction :
+    une partie en est-elle une traduction ? Ce qui le serait est à réécrire.
 - **Quake avec les threads GUI libres, et l'horloge à la demande avec WHPX** (`claude/docs-m8-quake-p5`, M8, des
   docs ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)).
   - **Mesuré** le 2026-12-23 (le point 4) et dans la nuit du 24 (p5, puis deux runs avec la PR 305), avec WHPX, QEMU
@@ -4779,7 +4781,7 @@ aussi (étape 8). `NtOpenKey`, `NtQueryValueKey`, `NtOpenDirectoryObject`, `NtOp
   `directx/*`), extraire la connaissance utile dans `docs/compat/` (audit §5).
 - Idée tracée, pas une décision : réutiliser des pilotes de Linux ou d'un BSD sous une couche d'émulation, pour le
   matériel qu'on n'écrira pas en Rust (Wi-Fi, GPU moderne). Spike S4, optionnel, au M9
-  ([05](05-feuille-de-route.md#m9--matériel-réel-et-réseau)) : préalables (ADR-007 tranchée, ADR qui remplace
+  ([05](05-feuille-de-route.md#m9--matériel-réel-et-réseau)) : préalables (sources permissives, ADR-007 ; ADR qui remplace
   l'ADR-008 pour ces pilotes), licence, critères. Rien à faire avant le M9.
 
 ## Reprendre

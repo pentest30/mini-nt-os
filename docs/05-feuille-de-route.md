@@ -239,13 +239,13 @@ système de fichiers d'XP a une sémantique (modes de partage, verrous de plages
 Linux n'a pas. Ce spike ne conditionne pas la sortie du M9.
 
 - Préalables :
-  - l'ADR-007 (licence) est tranchée ;
+  - la licence du pilote va avec l'Apache 2.0 de Mino (ADR-007, acceptée) : pas de source GPL-2.0-only ;
   - une ADR remplace l'ADR-008 pour cette classe de pilotes. Elle traite le C en ring 0, écarté par l'ADR-013 pour
     FreeType, et les dépendances hors de l'ADR-016 ;
   - une version du système source est épinglée (une LTS pour Linux), comme ReactOS, car son API interne change à
     chaque version.
 - Préférer les sources permissives ou sous double licence : pilotes BSD, `iwlwifi`, DRM i915 et amdgpu (MIT pour
-  l'essentiel). Un pilote GPL-2.0-only lié statiquement met tout le binaire du noyau sous GPL-2.0-only.
+  l'essentiel). Un pilote GPL-2.0-only lié statiquement ne va pas avec la licence de Mino.
 - La couche traduit vers ce que le noyau a déjà :
   - mémoire : pools et base PFN ;
   - verrous : `KSpinLock`, `KGuardedMutex` ;
