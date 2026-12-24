@@ -8,14 +8,15 @@
  * system disk:
  * - it writes C:\SECTION.BIN, 3 MiB of a pattern no two sectors share (the
  *   disk has 4 MiB free);
- * - a first section of it (CreateFileMappingW: NtCreateSection) is timed,
- *   then a byte in the middle of its view (the fault that reads its page):
- *   together they take less than a quarter of the whole view, which reads
- *   the rest (reading the whole file at its creation made it the reverse);
+ * - a first section of it (CreateFileMappingW: NtCreateSection), then a
+ *   byte in the middle of its view (the fault that reads its page): together
+ *   they read less than a quarter of the file's pages, and its whole view
+ *   the rest (its creation read the whole file before);
  * - a second section, the first still open, takes the pages the first
- *   read: its whole view takes less than a tenth of the first's;
- * - once both are closed, a third reads the file again; each view holds
- *   the pattern;
+ *   read: its whole view reads less than a tenth of the file's pages;
+ * - once both are closed, a third reads the whole file again (what the
+ *   second would do without the first's pages); each view holds the
+ *   pattern;
  * - a write to the file, then a new section: it sees the write;
  * - a copy-on-write view keeps its write to itself; a write in a shared
  *   view is seen by another view, and by another section of the file;
@@ -25,12 +26,20 @@
  * - C:\SECTION.BIN rewritten as a PE of 3 MiB (one section of the pattern):
  *   its image section (SEC_IMAGE) reads its headers only, and a fault in
  *   the middle of its view the file pages it needs, together less than a
- *   quarter of the walk through the whole view; while the section lives,
+ *   quarter of the file's, the walk through its view the rest; while the
+ *   section lives,
  *   the file opens for writing with ERROR_SHARING_VIOLATION and does not
  *   delete (ERROR_ACCESS_DENIED); the section gone, it writes again
  *   (MmFlushImageSection of NT).
- * Each step goes to the debug port (DbgPrint, a line each), with its time
- * (QueryPerformanceCounter). The program ends with EXIT_STATUS.
+ * What a step reads is counted, not timed: the pages faults read from
+ * files since the boot (PageReadCount of SystemPerformanceInformation), the
+ * same on any host. The count is the whole system's (the code of a DLL, of
+ * csrss, is read by faults too), hence the margins; a step that reads the
+ * file adds its 768 pages at least. Timed, the second section took 2 ms
+ * and the first 9 on a CI runner, which was not the tenth expected.
+ * Each step goes to the debug port (DbgPrint, a line each), with its pages
+ * read and its time (QueryPerformanceCounter). The program ends with
+ * EXIT_STATUS.
  *
  * Built by `cargo xtask` (xtask/src/native.rs) without a C runtime:
  * -nostdlib, entry point GuiStartup.
@@ -61,10 +70,16 @@ typedef void *HANDLE;
 #define FILE_MAP_READ 0x0004
 #define INVALID_HANDLE_VALUE ((HANDLE)(long)-1)
 #define SIZE (3 * 1024 * 1024)
+#define FILE_PAGES (SIZE / 4096)
 #define SHORT_SIZE 5000
+#define SYSTEM_PERFORMANCE_INFORMATION_CLASS 2
+#define SYSTEM_PERFORMANCE_LENGTH 312
+#define PAGE_READ_COUNT 0x50
 #define EXIT_STATUS 0x6015
 
 __declspec(dllimport) unsigned long __cdecl DbgPrint(const char *format, ...);
+__declspec(dllimport) long __stdcall NtQuerySystemInformation(DWORD class, void *information, DWORD length,
+                                                              DWORD *returned);
 
 __declspec(dllimport) BOOL __stdcall CloseHandle(HANDLE handle);
 __declspec(dllimport) HANDLE __stdcall CreateFileMappingW(HANDLE file, void *attributes, DWORD protect, DWORD high,
@@ -125,6 +140,20 @@ static DWORD elapsed_ms(LONGLONG since)
     return (DWORD)ticks / ((DWORD)rate / 1000);
 }
 
+/* The pages that faults read from files since the boot. */
+static DWORD pages_read(void)
+{
+    static DWORD counters[SYSTEM_PERFORMANCE_LENGTH / 4];
+    DWORD size = 0;
+    long status =
+        NtQuerySystemInformation(SYSTEM_PERFORMANCE_INFORMATION_CLASS, counters, sizeof(counters), &size);
+    if (status < 0) {
+        DbgPrint("[section] no performance counters (status %08lx)\n", status);
+        ExitProcess(1);
+    }
+    return counters[PAGE_READ_COUNT / 4];
+}
+
 static HANDLE open_file(const WCHAR *path, DWORD access)
 {
     return CreateFileW(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
@@ -156,14 +185,17 @@ static void unmap(HANDLE file, HANDLE mapping, const void *view)
         CloseHandle(file);
 }
 
-/* The whole view holds the pattern, timed in `ms`. */
-static int timed_pattern(const unsigned char *view, DWORD *ms)
+/* The whole view holds the pattern, timed in `ms`; `pages` read
+ * meanwhile. */
+static int timed_pattern(const unsigned char *view, DWORD *ms, DWORD *pages)
 {
     LONGLONG start;
+    DWORD before = pages_read();
     int holds;
     QueryPerformanceCounter(&start);
     holds = view && holds_pattern(view, 0);
     *ms = elapsed_ms(start);
+    *pages = pages_read() - before;
     return holds;
 }
 
@@ -325,12 +357,13 @@ static void image(void)
     HANDLE file, mapping, writer;
     const volatile unsigned char *view;
     LONGLONG start;
-    DWORD made, page, whole, write_error, delete_error;
+    DWORD made, page, whole, write_error, delete_error, before, some, rest;
     int middle, holds, deleted;
 
     image_headers(pattern);
     write_file(PATH, pattern, SIZE, CREATE_ALWAYS);
     file = open_file(PATH, GENERIC_READ);
+    before = pages_read();
     QueryPerformanceCounter(&start);
     mapping = CreateFileMappingW(file, 0, PAGE_READONLY | SEC_IMAGE, 0, 0, 0);
     made = elapsed_ms(start);
@@ -342,13 +375,16 @@ static void image(void)
     QueryPerformanceCounter(&start);
     middle = view[IMAGE_SECTION_RVA + SIZE / 2 + 123] == byte_at(IMAGE_HEADERS + SIZE / 2 + 123);
     page = elapsed_ms(start);
+    some = pages_read() - before;
     QueryPerformanceCounter(&start);
     holds = image_holds_pattern(view);
     whole = elapsed_ms(start);
-    DbgPrint("[section] image section: made in %lu ms, a byte in its middle %d, read in %lu ms, its bytes %d, in %lu ms\n",
-             made, middle, page, holds, whole);
+    rest = pages_read() - before - some;
+    DbgPrint("[section] image section: made in %lu ms, a byte in its middle %d, read in %lu ms, %lu pages read\n",
+             made, middle, page, some);
+    DbgPrint("[section] image section: its bytes %d, in %lu ms, %lu pages read\n", holds, whole, rest);
     DbgPrint("[section] the image section read its headers, a fault read its pages: %d\n",
-             middle && holds && (made + page) * 4 < whole);
+             middle && holds && some * 4 < FILE_PAGES && some + rest >= FILE_PAGES);
 
     writer = CreateFileW(PATH, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING,
                          FILE_ATTRIBUTE_NORMAL, 0);
@@ -373,7 +409,7 @@ DWORD __stdcall GuiStartup(void)
 {
     HANDLE file1, map1, file2, map2, file3, map3;
     const unsigned char *view1, *view2, *view3;
-    DWORD at, first, page, whole, second, second_whole, third;
+    DWORD at, first, page, whole, second, second_whole, third, before, some, rest;
     LONGLONG start;
     int middle;
 
@@ -383,31 +419,37 @@ DWORD __stdcall GuiStartup(void)
     write_file(PATH, pattern, SIZE, CREATE_ALWAYS);
     DbgPrint("[section] C:\\SECTION.BIN written: %lu bytes\n", (DWORD)SIZE);
 
+    before = pages_read();
     first = map(PATH, &file1, &map1, &view1);
     QueryPerformanceCounter(&start);
     middle = view1 && ((const volatile unsigned char *)view1)[SIZE / 2 + 123] == byte_at(SIZE / 2 + 123);
     page = elapsed_ms(start);
-    DbgPrint("[section] first section: made in %lu ms, a byte in its middle %d, read in %lu ms\n", first, middle,
-             page);
+    some = pages_read() - before;
+    DbgPrint("[section] first section: made in %lu ms, a byte in its middle %d, read in %lu ms, %lu pages read\n",
+             first, middle, page, some);
     {
         int found = middle;
-        middle = timed_pattern(view1, &whole);
-        DbgPrint("[section] first section: its bytes %d, in %lu ms\n", middle, whole);
-        /* Reading the whole file at the section's creation made `first`
-         * the cost of the file, and `whole` a walk through memory. */
+        middle = timed_pattern(view1, &whole, &rest);
+        DbgPrint("[section] first section: its bytes %d, in %lu ms, %lu pages read\n", middle, whole, rest);
+        /* A creation that reads the whole file gives its pages to `some`. */
         DbgPrint("[section] the section read nothing, a fault read its page: %d\n",
-                 found && (first + page) * 4 < whole);
+                 found && some * 4 < FILE_PAGES && some + rest >= FILE_PAGES);
     }
+    before = pages_read();
     second = map(PATH, &file2, &map2, &view2);
-    middle = timed_pattern(view2, &second_whole);
-    DbgPrint("[section] second section, the first open: its bytes %d, in %lu ms (made in %lu ms)\n", middle,
-             second_whole, second);
-    DbgPrint("[section] the second's pages are the first's: %d\n", second_whole * 10 < whole);
+    middle = timed_pattern(view2, &second_whole, &rest);
+    some = pages_read() - before;
+    DbgPrint("[section] second section, the first open: its bytes %d, in %lu ms (made in %lu ms), %lu pages read\n",
+             middle, second_whole, second, some);
+    DbgPrint("[section] the second's pages are the first's: %d\n", some * 10 < FILE_PAGES);
     unmap(file1, map1, view1);
     unmap(file2, map2, view2);
+    before = pages_read();
     map(PATH, &file3, &map3, &view3);
-    middle = timed_pattern(view3, &third);
-    DbgPrint("[section] both closed, a third: its bytes %d, in %lu ms\n", middle, third);
+    middle = timed_pattern(view3, &third, &rest);
+    some = pages_read() - before;
+    DbgPrint("[section] both closed, a third: its bytes %d, in %lu ms, %lu pages read\n", middle, third, some);
+    DbgPrint("[section] the third read the file again: %d\n", some >= FILE_PAGES);
 
     /* A write at its start, the third section still open: a new section
      * sees it. */

@@ -4,12 +4,14 @@
 # io::section_cache); a file is read in runs of sectors, an ATA command per
 # run of 256 sectors (io::fat, io::disk): tests/native/section1.c (MinGW,
 # ReactOS's kernel32) takes the place of winlogon.exe; C: is the ATA system
-# disk. It writes 3 MiB to C:\SECTION.BIN (the disk has 4 MiB free); a first
-# section of it and a byte in the middle of its view take less than a
-# quarter of the walk through its whole view, which reads the rest (reading
-# the whole file at the creation made it the reverse: 0 without ADR-024); a
-# second section, the first open, finds its pages read; a third, both
-# closed, reads the file again. The times are logged. Then the file,
+# disk. It writes 3 MiB (768 pages) to C:\SECTION.BIN (the disk has 4 MiB
+# free); a first section of it and a byte in the middle of its view read
+# less than a quarter of its pages, and the walk through its whole view the
+# rest (the creation read the whole file without ADR-024); a second section,
+# the first open, reads less than a tenth of them; a third, both closed,
+# reads the file again. The pages read are the kernel's count (PageReadCount
+# of SystemPerformanceInformation), so the verdicts do not depend on the
+# speed of the host; the times are only logged. Then the file,
 # rewritten as a PE of 3 MiB, mapped as an image (SEC_IMAGE): its section
 # reads its headers only, a fault the file pages it needs; while it lives,
 # its file neither opens for writing (ERROR_SHARING_VIOLATION, 32) nor
@@ -29,6 +31,7 @@ expect = [section] the section read nothing, a fault read its page: 1
 expect = [section] second section, the first open: its bytes 1, in
 expect = [section] the second's pages are the first's: 1
 expect = [section] both closed, a third: its bytes 1, in
+expect = [section] the third read the file again: 1
 # A write drops what the sections shared: a new section reads the file.
 expect = [section] after a write at its start, a new section sees it: 1
 expect = [section] a copy-on-write view keeps its write to itself: 1
@@ -36,6 +39,7 @@ expect = [section] a shared write is seen by the other view: 1, and by another s
 expect = [section] a file of 5000 bytes: its last byte 1, zeros after it 1, a view past its end refused 1
 # A section of \KnownDlls holds shell32.dll: its data section reads nothing.
 expect = [section] shell32.dll as a data file: MZ 1, in
+expect = [section] image section: its bytes 1, in
 expect = [section] the image section read its headers, a fault read its pages: 1
 expect = [section] the file of a mapped image: write error 32, delete error 5
 expect = [section] the image gone, its file opens for writing: 1
@@ -47,4 +51,5 @@ forbid = [section] no copy-on-write view
 forbid = [section] no shared view
 forbid = [section] no image view
 forbid = [section] the write failed
+forbid = [section] no performance counters
 forbid = not read for its section
