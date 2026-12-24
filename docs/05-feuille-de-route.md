@@ -199,9 +199,10 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   la pile épinglée ([une limite connue](compat/m8-direct3d.md#la-version-direct3d-9--le-compilateur-hlsl-une-limite-connue-de-la-pile-épinglée)) ;
   la version Direct3D 8 crée son device, puis meurt d'une récursion sans fin, le llvmpipe épinglé n'ayant pas de
   filtrage anisotrope ([le blocage](compat/m8-direct3d.md#la-version-direct3d-8--le-filtrage-anisotrope-de-llvmpipe)).
-  Avec Mesa 21.3.9 (ADR-027), la démo passe ce blocage, mais à 2,2 à 2,3 images par seconde, à quatre processeurs
-  comme à un seul, et à 5,4 avec QEMU tenu sur les cœurs de performance de l'hôte
-  ([la mesure du 2026-12-18](compat/m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)).
+  Avec Mesa 21.3.9 (ADR-027), la démo passe ce blocage. Les threads de llvmpipe tournant sur tous les processeurs
+  (ADR-031), elle fait, QEMU tenu sur les cœurs de performance de l'hôte, de 5,0 à 6,7 images par seconde à un
+  processeur et de 4,7 à 6,4 à quatre, deux runs identiques différant de 20 à 30 % : quatre processeurs ne font
+  pas mieux qu'un ([la mesure des 2026-12-23 et 24](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)).
 
 ## M9 — Matériel réel et réseau
 

@@ -864,14 +864,19 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   de l'hôte (les runs sans affinité ont le temps de ses cœurs d'efficacité) : le second critère n'est pas atteint.
   Le `DllMain` de l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre (`stw_tls_data_create` de Mesa) ; chacun devient
   un thread GUI, alors gardé sur le processeur de démarrage, les quatre threads de rastérisation de llvmpipe compris
-  (66 % de ce processeur ; les AP restent arrêtés). Une rastérisation répartie donnerait 4,5 à 5,4 images par
-  seconde sur les cœurs d'efficacité, 11 à 13 sur ceux de performance (estimé). Le verrou global de USER
+  (66 % de ce processeur ; les AP restent inactifs). Le verrou global de USER
   (`win32k::user_lock`, ADR-031 acceptée, comme UserEnterExclusive de ReactOS) libère les threads GUI : pris par
   `sys::dispatch` pour chaque service de win32k, par les rappels de fin de thread et de processus, par le thread
   d'entrée brute et le vidage du lot de GDI après un rappel ; rendu le temps d'un rappel en mode utilisateur et des
   deux attentes de win32k (`user_lock::leave_for`) ; plus de `pin_current_thread`. Scénario `gui-smp`
   (`tests/native/guismp1.c` : des threads GUI calculent en même temps, un thread GUI tenu sur un AP y reste, des
-  envois croisés pendant des calculs).
+  envois croisés pendant des calculs). Les threads libres, Quake ne va pas plus vite (2026-12-23 et 24,
+  [`docs/compat/m8-smp.md`](docs/compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)) : sur les cœurs de performance, 5,0 à 6,7
+  images par seconde à un processeur, 4,7 à 6,4 à quatre, deux runs identiques différant de 20 à 30 % ; à chaque
+  Lock et Unlock d'un tampon, wined3d attend son thread par Sleep(0) ; même répartie sans aucun coût, la
+  rastérisation donnerait au plus 14 images par seconde sur quatre cœurs, 10 sur les deux cœurs de performance de
+  l'hôte (estimé). Sous WHPX, le drapeau HLT du moniteur de QEMU ne dit rien des AP : un relevé s'attribue par
+  l'adresse.
   Le renommage des fichiers ([`docs/compat/applications.md`](docs/compat/applications.md), les installeurs) :
   NtSetInformationFile(FileRenameInformation) (`sys::file::rename_file` : un nom seul, un chemin complet ou relatif
   à RootDirectory ; `io_manager::Volume::rename`, comme vfatfs : remplacement, collision, l'objet fichier, ses

@@ -661,7 +661,8 @@ seul processeur, avec les réglages du jeu. Les suites possibles ; le mainteneur
 
 1. Le multiprocesseur avant le second critère, avancé du M10 au M8 : llvmpipe rastérise dans un thread par
    processeur. **Choisi le 2026-12-12** : le mainteneur a avancé le SMP au M8 (ADR-029). Mesuré le 2026-12-18 :
-   aucun gain, ce qui est expliqué dans la section suivante.
+   aucun gain, ce qui est expliqué dans la section suivante. Les threads de llvmpipe libérés, toujours aucun
+   (2026-12-24, plus bas).
 2. Les fautes de pages à zéro (14 %) et les commutations (7 %) : un gain borné, un quart d'images en plus au
    mieux.
 3. Un autre jeu, ou d'autres réglages : ce que le critère mesure change.
@@ -685,7 +686,9 @@ Le second critère n'est pas atteint, même sur les cœurs de performance.
 - **Pourquoi aucun gain.** Le `DllMain` de l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre
   (`stw_init_thread`, `stw_tls_data_create`). Ce crochet fait de chaque thread, dont les quatre de rastérisation de
   llvmpipe, un thread GUI, que Mino garde sur le processeur de démarrage (ADR-029). Les trois autres processeurs
-  sont arrêtés dans les 600 relevés de la machine virtuelle, pris pendant 63 s de la démo.
+  sont inactifs dans les 600 relevés de la machine virtuelle, pris pendant 63 s de la démo : leur adresse est dans
+  la boucle inactive (corrigé le 2026-12-24 : le drapeau HLT de QEMU, que la version précédente suivait, ne dit
+  rien sous WHPX).
 - **Ce que montrent les relevés du processeur de démarrage.** Les quatre threads de rastérisation en prennent 66 %
   et le thread de wined3d 24,8 %. Les fautes de pages à zéro prennent 5,3 %, la copie de StretchDIBits moins de 1 %
   et les traces environ 8 %. Les vidages de la scène ne se voient pas : ni les fonctions qui vident, ni ce que les
@@ -696,9 +699,33 @@ Le second critère n'est pas atteint, même sur les cœurs de performance.
   performance, où le run relevé donne les mêmes parts, on l'estime à 11 à 13 images par seconde, et le thread de
   wined3d borne vers 22. Un run à quatre processeurs sans affinité a fait 3,7 images par seconde : il a eu les cœurs
   de performance pendant une partie du run. Dans les runs relevés, aucun thread ne tourne sur les AP.
+  **Corrigé le 2026-12-24** : ces estimations sont réfutées par la mesure (la section suivante).
 
 Les suites possibles sont dans [`m8-smp.md`](m8-smp.md#étape-7--les-mesures-à-quatre-processeurs) : libérer les
 threads GUI du processeur de démarrage, corriger l'ICD, ou revoir le critère.
+
+### Les threads de llvmpipe libres (2026-12-23 et 24)
+
+Depuis le verrou de USER (ADR-031), les threads de rastérisation tournent sur tous les processeurs. Quinze runs de
+`quake-timedemo` avec WHPX, QEMU tenu sur les cœurs de l'hôte, sur un hôte que les autres processus ne chargeaient
+pas à plus de 10 % (le détail est dans [`m8-smp.md`](m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)) :
+
+- **à un processeur**, Quake fait de 5,0 à 6,7 images par seconde ; **à quatre**, de 4,7 à 6,4. Dans chaque série,
+  quatre processeurs ne font pas mieux qu'un. Deux runs identiques diffèrent de 20 à 30 %.
+- **Les cœurs de l'hôte.** `--host-cores performance` donne quatre processeurs logiques sur deux cœurs physiques à
+  deux threads (le masque 0xf). Le seul run sur quatre cœurs physiques distincts (le masque 0x35 : deux de
+  performance et deux d'efficacité) fait 5,4 images par seconde, dans l'écart.
+- **Où va le temps.** À un processeur, llvmpipe rastérise dans le thread de wined3d, et son code compilé à la volée
+  prend 71,5 % du processeur. À quatre, chaque processeur est inactif 35 à 38 % du temps, et ce code prend deux fois
+  plus de temps de processeur par image : deux processeurs virtuels se partagent chaque cœur.
+- **Le thread du moteur attend wined3d.** À chaque Lock et Unlock d'un tampon, `d3dwine.dll` attend son thread
+  par des Sleep(0) (dans `wined3d_resource_map` et `wined3d_resource_unmap`) : environ 120 ms par image, à un
+  processeur comme à quatre, et à quatre en 2 500 allers-retours environ.
+- **Une estimation, pas une mesure** : même répartie parfaitement, sans aucun coût du multiprocesseur, la
+  rastérisation donnerait au plus 14 images par seconde sur quatre cœurs entiers, 10 sur les deux cœurs de
+  performance de l'hôte.
+
+Le second critère n'est pas atteint.
 
 ### Les fautes de pages à zéro du thread de wined3d
 
