@@ -143,6 +143,8 @@
   - **Dans le jeu** (2026-12-24, trois essais de chaque noyau) : la part de `mm::vad` passe de 5 à 0,3 %, mais les images
     par seconde ne changent pas de façon mesurable (4,9 et 5,1), et les arrêts brefs restent
     ([la mesure](compat/ghost-recon.md#la-première-mission-finie-la-souris-corrigée-le-2026-12-23)).
+  - **Les longs arrêts du jeu** (400 ms ou plus) sont ceux de Mesa, qui compile ses shaders à leur premier usage. Sa
+    compilation rapide (`GALLIVM_PERF=nopt`) les raccourcit, mais coûte 16 % des images : pas retenue.
   - **Ce qui reste.** Mesurer dans Quake. Dans le jeu, sous VirtualBox, l'armement du minuteur de l'horloge
     (`hal::timer::arm`) prend 11 à 13 % des relevés.
 - **Le DMA des disques ATA** (`claude/hal-ata-dma`, M8, HAL).
