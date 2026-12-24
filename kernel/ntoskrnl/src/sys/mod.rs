@@ -793,7 +793,7 @@ fn return_aligned_information(
 }
 
 /// Le processus du thread courant, un thread de Ps.
-fn current_process() -> Arc<Object<EProcess>> {
+pub(crate) fn current_process() -> Arc<Object<EProcess>> {
     ps::ethread::current_thread().expect("a system service outside a Ps thread").process().clone()
 }
 

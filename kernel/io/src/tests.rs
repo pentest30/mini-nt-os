@@ -344,3 +344,43 @@ fn a_directory_is_enumerated() {
     let file = directory("\\BOOT.INI");
     assert_eq!(query(&file, false, None, true).err(), Some(STATUS_INVALID_PARAMETER));
 }
+
+/// A driver whose device opens by its own name, and under it only `\Wave`.
+struct Itself;
+
+struct Opened;
+
+impl crate::device_file::DeviceControl for Opened {
+    fn control(
+        &self,
+        _: &crate::device_file::Control,
+        _: &Arc<crate::request::Request>,
+    ) -> Result<crate::request::Io, NtStatus> {
+        Err(STATUS_INVALID_DEVICE_REQUEST)
+    }
+}
+
+impl crate::device_file::Driver for Itself {
+    fn create(&self, remaining: &str) -> Result<Arc<dyn crate::device_file::DeviceControl>, NtStatus> {
+        matches!(remaining, "" | "\\Wave")
+            .then(|| -> Arc<dyn crate::device_file::DeviceControl> { Arc::new(Opened) })
+            .ok_or(STATUS_OBJECT_NAME_NOT_FOUND)
+    }
+}
+
+#[test]
+fn the_name_of_a_driver_s_device_opens_only_when_asked() {
+    let namespace = Namespace::new();
+    let device: ObjectRef = Device::with_driver(Arc::new(Itself));
+    namespace.insert(&device, "\\Itself", None, 0).unwrap();
+    // A lookup finds the device, and its driver knows nothing of it.
+    let found = namespace.open("\\Itself", None, None, 0).unwrap();
+    assert!(Arc::ptr_eq(&found, &device));
+    let file: ObjectRef = downcast::<Device>(&found).unwrap().open_itself().unwrap();
+    assert!(file.is_type(&FILE_TYPE));
+    assert!(namespace.open("\\Itself\\Wave", None, Some(&FILE_TYPE), 0).is_ok());
+    assert_eq!(namespace.open("\\Itself\\Pin", None, None, 0).err(), Some(STATUS_OBJECT_NAME_NOT_FOUND));
+    // The device of a volume does not open that way yet.
+    let pipes = Device::with_named_pipes(crate::npfs::Npfs::new());
+    assert_eq!(pipes.open_itself().err(), Some(STATUS_OBJECT_TYPE_MISMATCH));
+}

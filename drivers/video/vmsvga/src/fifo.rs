@@ -46,6 +46,11 @@ impl Fifo {
         Ok(Self { memory, first, end, next: first, fences, last_fence: 0 })
     }
 
+    /// The FIFO's memory, once the card no longer uses it.
+    pub fn release(self) -> Memory {
+        self.memory
+    }
+
     /// Does the card write the fences it passes?
     pub fn has_fences(&self) -> bool {
         self.fences

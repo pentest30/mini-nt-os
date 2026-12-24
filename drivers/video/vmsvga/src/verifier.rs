@@ -47,8 +47,9 @@ use crate::shape::Region;
 use crate::vmware::d3::*;
 
 /// The most commands a process may give at once, in bytes: what Mesa's
-/// winsys gives (VMW_COMMAND_SIZE).
-pub const MAX_BYTES: usize = 64 * 1024;
+/// winsys gives (VMW_COMMAND_SIZE), less the header that shares their block
+/// ([`crate::command_buffer`]).
+pub const MAX_BYTES: usize = 64 * 1024 - 64;
 
 /// Why commands were refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +107,12 @@ impl Verified {
     /// until the card has gone through the commands.
     pub fn released(&self) -> &[Arc<Buffer>] {
         &self.released
+    }
+
+    /// The commands, the number of their DX context, the buffers they put out
+    /// of use.
+    pub(crate) fn into_parts(self) -> (Vec<u32>, Option<u32>, Vec<Arc<Buffer>>) {
+        (self.words, self.context, self.released)
     }
 }
 

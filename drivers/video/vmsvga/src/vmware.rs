@@ -187,6 +187,17 @@ pub const DEVCAP_DXCONTEXT: u32 = 95;
 pub const DEVCAP_DXFMT_B8G8R8A8_UNORM: u32 = 240;
 pub const DEVCAP_SM41: u32 = 244;
 pub const DEVCAP_SM5: u32 = 258;
+/// How many there are.
+pub const DEVCAP_MAX: u32 = 261;
+pub const DEVCAP_MAX_CONTEXT_IDS: u32 = 77;
+pub const DEVCAP_MAX_SURFACE_IDS: u32 = 78;
+/// What a surface of each format can be used for: two runs of capabilities,
+/// of masks where [`DXFMT_MULTISAMPLE`] is a use.
+pub const DEVCAP_DXFMT: [core::ops::RangeInclusive<u32>; 2] = [100..=243, 250..=257];
+pub const DXFMT_MULTISAMPLE: u32 = 1 << 9;
+/// Surfaces of several samples: twice, four times, at full quality, eight
+/// times.
+pub const DEVCAP_MULTISAMPLE: [u32; 4] = [245, 246, 247, 259];
 
 // ── The 3D commands (svga3d_cmd.h, svga3d_dx.h) ─────────────────────────────
 
@@ -303,10 +314,23 @@ pub mod d3 {
 
     /// A memory object described by its first page and its size.
     pub const MOBFMT_RANGE: u32 = 3;
+    /// By its only page; by a page of the numbers of its pages, 64 bits each;
+    /// by a page of the numbers of such pages.
+    pub const MOBFMT_PTDEPTH64_0: u32 = 4;
+    pub const MOBFMT_PTDEPTH64_1: u32 = 5;
+    pub const MOBFMT_PTDEPTH64_2: u32 = 6;
 
     /// The tables of objects that the card keeps in the guest's memory, by
     /// type.
     pub const OTABLE_TYPES: u32 = 6;
+    pub const OTABLE_MOB: u32 = 0;
+    pub const OTABLE_SURFACE: u32 = 1;
+    pub const OTABLE_DXCONTEXT: u32 = 5;
+    /// The size of an entry of each (SVGAOTableMobEntry,
+    /// SVGAOTableSurfaceEntry, SVGAOTableDXContextEntry).
+    pub const OTABLE_MOB_ENTRY_BYTES: u32 = 16;
+    pub const OTABLE_SURFACE_ENTRY_BYTES: u32 = 64;
+    pub const OTABLE_DXCONTEXT_ENTRY_BYTES: u32 = 8;
     /// The tables of a DX context, by type (render target views to shaders).
     pub const COTABLE_TYPES: u32 = 11;
     /// The size of a DX context's memory (SVGADXContextMobFormat).

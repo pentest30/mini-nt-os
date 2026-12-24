@@ -1,5 +1,10 @@
 //! La mémoire que le pilote partage avec la carte : contiguë, connue par son
-//! adresse physique, lue et écrite par mots volatils.
+//! adresse physique, lue et écrite par mots volatils. Elle est prise pour
+//! toujours ([`Memory::new`]) ou jusqu'à ce que ses morceaux disparaissent
+//! ([`Memory::owned`]).
+
+use alloc::sync::Arc;
+use core::any::Any;
 
 /// The size of a page, the unit in which the card names the guest's memory.
 pub const PAGE_SIZE: usize = 4096;
@@ -9,10 +14,12 @@ pub struct Memory {
     physical: u64,
     address: *mut u32,
     bytes: usize,
+    /// What gives the block back once all its parts are gone.
+    owner: Option<Arc<dyn Any + Send + Sync>>,
 }
 
-// SAFETY: the block belongs to this value for the system's life (`new`'s
-// contract), whichever thread holds it.
+// SAFETY: the block belongs to this value (`owned`'s contract), whichever
+// thread holds it.
 unsafe impl Send for Memory {}
 
 impl Memory {
@@ -22,7 +29,18 @@ impl Memory {
     /// for the system's life; only this value and the card use them.
     pub unsafe fn new(physical: u64, address: *mut u8, bytes: usize) -> Self {
         assert!(bytes.is_multiple_of(4) && physical.is_multiple_of(64), "card memory out of alignment");
-        Self { physical, address: address.cast(), bytes }
+        Self { physical, address: address.cast(), bytes, owner: None }
+    }
+
+    /// A block that lasts as long as `owner`, which goes with the last part
+    /// of it: whoever drops that part knows that the card is done with it.
+    ///
+    /// # Safety
+    /// As [`Self::new`], for as long as `owner` is alive.
+    pub unsafe fn owned(physical: u64, address: *mut u8, bytes: usize, owner: Arc<dyn Any + Send + Sync>) -> Self {
+        // SAFETY: the caller's contract; `owner` stays with every part.
+        let memory = unsafe { Self::new(physical, address, bytes) };
+        Self { owner: Some(owner), ..memory }
     }
 
     pub fn physical(&self) -> u64 {
@@ -45,7 +63,7 @@ impl Memory {
     /// The first `bytes` bytes of the block; the block keeps the rest.
     pub fn take(&mut self, bytes: usize) -> Memory {
         assert!(bytes <= self.bytes && bytes.is_multiple_of(64), "card memory split outside its block");
-        let taken = Memory { physical: self.physical, address: self.address, bytes };
+        let taken = Memory { physical: self.physical, address: self.address, bytes, owner: self.owner.clone() };
         self.physical += bytes as u64;
         self.address = self.address.wrapping_add(bytes / 4);
         self.bytes -= bytes;
@@ -57,7 +75,12 @@ impl Memory {
     #[cfg(any(test, feature = "self-test"))]
     pub(crate) fn window(&self, offset: usize, bytes: usize) -> Memory {
         assert!(offset + bytes <= self.bytes, "a window outside its block");
-        Memory { physical: self.physical + offset as u64, address: self.address.wrapping_add(offset / 4), bytes }
+        Memory {
+            physical: self.physical + offset as u64,
+            address: self.address.wrapping_add(offset / 4),
+            bytes,
+            owner: self.owner.clone(),
+        }
     }
 
     /// The word `index`.
@@ -114,6 +137,19 @@ pub(crate) mod tests {
         assert_eq!((first.page(), rest.page(), rest.bytes()), (0x100, 0x101, 2 * PAGE_SIZE));
         rest.fill(9);
         assert_eq!((first.read(PAGE_SIZE / 4 - 1), rest.read(0)), (7, 9));
+    }
+
+    #[test]
+    fn a_block_goes_back_with_its_last_part() {
+        let owner = Arc::new(());
+        let Memory { physical, address, bytes, .. } = block(2);
+        // SAFETY: `block`'s memory is there for good.
+        let mut rest = unsafe { Memory::owned(physical, address.cast(), bytes, owner.clone()) };
+        let first = rest.take(PAGE_SIZE);
+        drop(rest);
+        assert_eq!(Arc::strong_count(&owner), 2, "the first part still holds the block");
+        drop(first);
+        assert_eq!(Arc::strong_count(&owner), 1);
     }
 
     #[test]

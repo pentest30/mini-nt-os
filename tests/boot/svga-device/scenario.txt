@@ -1,0 +1,26 @@
+# \Device\Svga0 (M8, ADR-033, docs/compat/m8-carte-3d.md) where the card does
+# not draw: QEMU's `-vga vmware` has the SVGA II card, but no 3D. SVGA1.EXE
+# (tests/native/svga1.c, MinGW, linked to ReactOS's kernel32, user32 and gdi32)
+# takes the place of winlogon.exe: the kernel finds the card and does not
+# register the device, so NtCreateFile finds no such name, and the program
+# says so instead of drawing.
+#
+# The rest of the program (its triangle checked pixel by pixel, the commands
+# refused, a child killed while it draws) needs VirtualBox, by hand:
+#   cargo xtask image --initial-command SVGA1.EXE
+# in a machine with a VMSVGA or VBoxSVGA adapter, 3D on and 128 MiB of video
+# memory; its serial port must end with "[svga1] PASS".
+features = test-smss
+requires = userland, native
+initial-command = SVGA1.EXE
+cpus     = default
+vga      = vmware
+timeout  = 120
+
+expect = [boot] SVGA: VMware SVGA II at
+expect = [svga1] no \Device\Svga0 (c0000034): the card does not draw
+expect = [svga1] done
+
+forbid = [boot] SVGA: \Device\Svga0
+forbid = [svga1] FAIL
+forbid = *** STOP:
