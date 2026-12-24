@@ -39,6 +39,9 @@ vmw_winsys_destroy(struct vmw_winsys_screen *vws)
    vmw_ioctl_cleanup(vws);
    /* The kernel takes back what is left. */
    CloseHandle(screen->device);
+   for (unsigned i = 0; i < ARRAY_SIZE(screen->events); ++i)
+      if (screen->events[i])
+         CloseHandle(screen->events[i]);
    mtx_destroy(&vws->cs_mutex);
    cnd_destroy(&vws->cs_cond);
    mtx_destroy(&screen->mutex);
@@ -64,9 +67,14 @@ create(HANDLE device)
    mtx_init(&screen->mutex, mtx_plain);
    mtx_init(&vws->cs_mutex, mtx_plain);
    cnd_init(&vws->cs_cond);
-   if (vmw_ioctl_init(vws) && (vws->fence_ops = vmw_fence_ops_create(vws)) != NULL && vmw_pools_init(vws) &&
-       vmw_winsys_screen_init_svga(vws))
-      return vws;
+   screen->events[0] = CreateEventW(NULL, TRUE, FALSE, NULL);
+   if (screen->events[0] && vmw_ioctl_init(vws) && (vws->fence_ops = vmw_fence_ops_create(vws)) != NULL) {
+      if (!vmw_pools_init(vws))
+         /* It destroyed them, and left its pointers. */
+         memset(&vws->pools, 0, sizeof(vws->pools));
+      else if (vmw_winsys_screen_init_svga(vws))
+         return vws;
+   }
    vmw_winsys_destroy(vws);
    return NULL;
 }

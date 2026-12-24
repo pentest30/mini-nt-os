@@ -143,9 +143,6 @@ pub const PATCHES: &[Patch] = &[
              buffer = provider->create_buffer(provider, size, &desc.pb_desc);\n\n",
         count: 1,
     },
-    // The two commands that the driver gives with Direct3D 10 and that the
-    // kernel's list has not (`vmsvga::verifier`): the first is a hint, the
-    // second is what PRED_COPY_REGION does.
     // The image of a window is a surface shared with the window system, on
     // Linux: its memory comes from a pool without fences, and a read took
     // what the card had not written yet. Mino shares none.
@@ -156,6 +153,20 @@ pub const PATCHES: &[Patch] = &[
              surface->shared = FALSE;\n",
         count: 1,
     },
+    // A program that asks again and again whether a query is over: on a card
+    // that is lost its state never changes, and only its fence is passed.
+    Patch {
+        file: "src/gallium/drivers/svga/svga_pipe_query.c",
+        from: "       queryState == SVGA3D_QUERYSTATE_NEW) {\n      if (!wait)\n         return false;\n",
+        to: "       queryState == SVGA3D_QUERYSTATE_NEW) {\n      \
+             /* Mino: a lost card passes the fence and never ends the query. */\n      \
+             if (!wait && sws->fence_signalled(sws, sq->fence, SVGA_FENCE_FLAG_QUERY) != 0)\n         \
+             return false;\n",
+        count: 1,
+    },
+    // The two commands that the driver gives with Direct3D 10 and that the
+    // kernel's list has not (`vmsvga::verifier`): the first is a hint, the
+    // second is what PRED_COPY_REGION does.
     Patch {
         file: "src/gallium/drivers/svga/svga_resource_buffer_upload.c",
         from: "   if (sbuf->dma.flags.discard) {\n      struct svga_3d_invalidate_gb_image *cicmd",

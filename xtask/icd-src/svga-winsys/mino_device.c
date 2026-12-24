@@ -8,6 +8,7 @@
 #include "mino_device.h"
 
 #include "mino_winsys.h"
+#include "pipebuffer/pb_bufmgr.h"
 #include "svga3d_reg.h"
 #include "util/u_math.h"
 #include "util/u_memory.h"
@@ -104,6 +105,8 @@ struct vmw_region {
 #define MOST_COMPLAINTS 20
 /* One wait of the kernel; longer ones are made of several. */
 #define WAIT_US 1000000u
+/* Of an execution that finds no memory, a millisecond apart at least. */
+#define MOST_TRIES 1000
 
 void
 mino_log(const char *format, ...)
@@ -128,26 +131,31 @@ complain(struct mino_screen *screen, const char *what, LONG status)
       mino_log("%s: %08lx", what, (unsigned long)status);
 }
 
-/* Several threads make requests at once, each waiting on an event of its own:
-   those that are not in use. */
-static HANDLE volatile free_events[8];
-
+/* The event of one request. The screen was made with one: when the system has
+   no more to give, that of another thread comes back. */
 static HANDLE
-take_event(void)
+take_event(struct mino_screen *screen)
 {
-   for (unsigned i = 0; i < ARRAY_SIZE(free_events); ++i) {
-      HANDLE event = InterlockedExchangePointer(&free_events[i], NULL);
+   for (;;) {
+      HANDLE event;
+
+      for (unsigned i = 0; i < ARRAY_SIZE(screen->events); ++i) {
+         event = InterlockedExchangePointer(&screen->events[i], NULL);
+         if (event)
+            return event;
+      }
+      event = CreateEventW(NULL, TRUE, FALSE, NULL);
       if (event)
          return event;
+      Sleep(1);
    }
-   return CreateEventW(NULL, TRUE, FALSE, NULL);
 }
 
 static void
-give_event(HANDLE event)
+give_event(struct mino_screen *screen, HANDLE event)
 {
-   for (unsigned i = 0; i < ARRAY_SIZE(free_events); ++i)
-      if (!InterlockedCompareExchangePointer(&free_events[i], event, NULL))
+   for (unsigned i = 0; i < ARRAY_SIZE(screen->events); ++i)
+      if (!InterlockedCompareExchangePointer(&screen->events[i], event, NULL))
          return;
    CloseHandle(event);
 }
@@ -158,19 +166,24 @@ request(struct mino_screen *screen, ULONG code, const void *input, ULONG input_b
         ULONG output_bytes)
 {
    STATUS_BLOCK block = {0, 0};
-   HANDLE event = take_event();
+   HANDLE event = take_event(screen);
    LONG status;
 
-   if (!event)
-      return STATUS_NO_RESOURCES_;
    status = NtDeviceIoControlFile(screen->device, event, NULL, NULL, &block, code, input, input_bytes, output,
                                   output_bytes);
    if (status == STATUS_PENDING_) {
       WaitForSingleObject(event, INFINITE);
       status = *(volatile LONG *)&block.status;
    }
-   give_event(event);
+   give_event(screen, event);
    return status;
+}
+
+/* The kernel or the card has not enough of something now: later it may. */
+static bool
+is_short(LONG status)
+{
+   return status == STATUS_NO_MEMORY_ || status == STATUS_NO_RESOURCES_;
 }
 
 /* What a request says of the fences. */
@@ -219,7 +232,7 @@ mino_fence_passed(struct mino_screen *screen, uint64_t fence)
    status = request(screen, QUERY_FENCE, NULL, 0, &fences, sizeof(fences));
    if (status == 0)
       note_fences(screen, &fences);
-   else
+   else if (!is_short(status))
       lose(screen, status);
    return known_passed(screen, fence);
 }
@@ -233,20 +246,24 @@ mino_fence_wait(struct mino_screen *screen, uint64_t fence, uint64_t timeout_ns)
       const WAIT wait = {fence, (uint32_t)MIN2(left_us, WAIT_US), 0};
       FENCES fences;
       LONG status = request(screen, WAIT_FENCE, &wait, sizeof(wait), &fences, sizeof(fences));
+      uint64_t waited_us = wait.timeout_us;
 
       if (status == 0) {
          note_fences(screen, &fences);
-      } else if (status == STATUS_IO_TIMEOUT_) {
-         if (left_us != UINT64_MAX)
-            left_us -= wait.timeout_us;
-         if (!left_us)
-            return false;
-      } else if (status == STATUS_NO_RESOURCES_) {
+         continue;
+      }
+      if (is_short(status)) {
          /* Too many threads wait already. */
          Sleep(1);
-      } else {
+         waited_us = 1000;
+      } else if (status != STATUS_IO_TIMEOUT_) {
          lose(screen, status);
+         continue;
       }
+      if (left_us != UINT64_MAX)
+         left_us -= MIN2(left_us, waited_us);
+      if (!left_us)
+         return false;
    }
    return true;
 }
@@ -284,7 +301,7 @@ allocate(struct mino_screen *screen, ULONG code, const void *input, ULONG input_
 {
    LONG status = request(screen, code, input, input_bytes, output, output_bytes);
 
-   if (status == STATUS_NO_MEMORY_ || status == STATUS_NO_RESOURCES_) {
+   if (is_short(status)) {
       catch_up(screen);
       status = request(screen, code, input, input_bytes, output, output_bytes);
    }
@@ -426,11 +443,11 @@ vmw_ioctl_region_create(struct vmw_winsys_screen *vws, uint32_t size)
 
    if (!region)
       return NULL;
-   /* Refused for want of memory, Mesa's managers let go of what they keep and
-      ask again: not told. */
+   /* Refused for want of memory, the caller lets go of what Mesa keeps and
+      asks again: not told. */
    status = allocate(screen, CREATE_BUFFER, &size, sizeof(size), &buffer, sizeof(buffer));
    if (status != 0) {
-      if (status != STATUS_NO_MEMORY_ && status != STATUS_NO_RESOURCES_)
+      if (!is_short(status))
          complain(screen, "no buffer", status);
       FREE(region);
       return NULL;
@@ -538,8 +555,17 @@ vmw_ioctl_gb_surface_create(struct vmw_winsys_screen *vws, SVGA3dSurfaceAllFlags
       if (flags & SVGA3D_SURFACE_BIND_STREAM_OUTPUT)
          surface.bytes += sizeof(SVGA3dDXSOState);
       own = vmw_ioctl_region_create(vws, surface.bytes);
-      if (!own)
+      if (!own) {
+         /* The memory of the surfaces already deleted: Mesa keeps it until it
+            looks at their fences, and some of it to use again. Its managers
+            do this by themselves, but this buffer is not one of theirs. */
+         vws->pools.mob_fenced->flush(vws->pools.mob_fenced);
+         own = vmw_ioctl_region_create(vws, surface.bytes);
+      }
+      if (!own) {
+         complain(screen, "no memory for a surface", STATUS_NO_MEMORY_);
          goto no_bind;
+      }
       buffer_handle = own->handle;
    }
    {
@@ -579,27 +605,34 @@ vmw_ioctl_command(struct vmw_winsys_screen *vws, int32_t cid, uint32_t throttle_
 {
    struct mino_screen *screen = mino_screen(vws);
    FENCES fences;
-   LONG status;
+   bool lost;
 
-   /* No fence is a fence passed. */
-   if (fence)
-      *fence = NULL;
-   if (screen->lost)
-      return;
-   status = execute(screen, cid, commands, size, &fences);
-   if (status == STATUS_NO_MEMORY_ || status == STATUS_NO_RESOURCES_) {
-      catch_up(screen);
-      status = execute(screen, cid, commands, size, &fences);
+   mtx_lock(&screen->mutex);
+   lost = screen->lost;
+   /* The end of commands that are not drawn: that of all those before. */
+   fences.given = screen->given;
+   mtx_unlock(&screen->mutex);
+   if (!lost) {
+      LONG status = execute(screen, cid, commands, size, &fences);
+
+      for (unsigned tries = 0; is_short(status) && tries < MOST_TRIES; ++tries) {
+         catch_up(screen);
+         Sleep(1);
+         status = execute(screen, cid, commands, size, &fences);
+      }
+      if (status != 0) {
+         /* The kernel says which command, and why, in its own log. The driver
+            never gives them again: it counts on shaders, on views and on
+            surfaces bound to their memory that the card has not. Linux's
+            winsys ends the process there; here nothing more is drawn. */
+         mino_log("%u bytes of commands of the context %d refused: %08lx", size, cid, (unsigned long)status);
+         lose(screen, status);
+      } else if (screen->wait_each) {
+         mino_fence_wait(screen, fences.given, PIPE_TIMEOUT_INFINITE);
+      }
    }
-   if (status != 0) {
-      /* The kernel says which command, and why, in its own log. */
-      if (screen->wait_each)
-         mino_log("%u bytes of commands of the context %d refused", size, cid);
-      complain(screen, "commands refused", status);
-      return;
-   }
-   if (screen->wait_each)
-      mino_fence_wait(screen, fences.given, PIPE_TIMEOUT_INFINITE);
+   /* Always one: without a fence Mesa's buffers stay bound to this context,
+      and another that wants them waits for ever (fenced_buffer_fence). */
    if (fence) {
       *fence = mino_fence_create(fences.given);
       if (!*fence)

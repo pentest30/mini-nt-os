@@ -19,6 +19,9 @@ struct mino_screen {
    /* MINO_SVGA_WAIT: each execution is waited for, and its failure told with
       its size: the diagnostic mode. */
    bool wait_each;
+   /* Several threads make requests at once, each waiting on an event of its
+      own: those that are not in use. */
+   HANDLE volatile events[8];
    /* Protects what follows. */
    mtx_t mutex;
    /* The last fence given, and the last one known to be passed. */
