@@ -12,16 +12,28 @@
     : le service défait alors ce qu'il a commencé. Une attente en mode noyau doit être bornée par le noyau.
   - **Les régions critiques** de `sys/device.rs`, `sys/file.rs` et `vmsvga` sont retirées. Celle de
     `io::request::Deferred` reste, contre la suspension d'un thread qui doit finir les demandes des autres.
-  - **Vérifié** le 2026-12-24 : `thread-kill`, nouveau, échoue sur l'ancien noyau et passe sur AMD, sur Intel (0 octet de
-    plus après 432 fins de threads et 16 de processus) et sur quatre processeurs (32 octets, une fois). Dans VirtualBox,
-    `SVGA1.EXE` tue treize processus qui dessinent sans perdre une page, sans les régions critiques d'avant (un run). Les
-    tests hôte de Ke et de Lpc couvrent les attentes interrompues et le client parti en pleine connexion.
+  - **Vérifié** le 2026-12-24 :
+    - `thread-kill`, nouveau, échoue sur l'ancien noyau et passe sur AMD et Intel (0 octet de plus après 432 fins de
+      threads et 16 de processus). Sur quatre processeurs, trois runs : 0, 0 et 32 octets. Ces 32 octets sont sans doute
+      la liste du *reaper* qui passe de 4 à 8 places ; ce n'est pas prouvé.
+    - `SVGA1.EXE` dans VirtualBox, sans les régions critiques d'avant (un run) : treize processus tués pendant qu'ils
+      dessinent, pas une page perdue.
+    - Les tests hôte de Ke et de Lpc : les attentes interrompues, le client parti en pleine connexion.
+    - La CI, et 89 scénarios qu'elle ne lance pas, sur une branche jetable : 87 passent, dont `logon`, `rostests` et
+      `rostests-kernel32`. `session-work` et `section-cache` échouent, et de même sur `main` (plus bas).
+    - Sur le PC du mainteneur (AMD) : `app-7zip`, `app-keepass`, `app-winmerge`, `app-peazip` et `app-sumatrapdf`
+      passent. `app-notepadpp` échoue comme déjà noté plus bas pour `main` : la boîte Remplacer perd ses touches.
+  - **Pas vérifié** : `app-devcpp`, `app-gimp`, `app-abiword`, `app-openoffice` (le PC était pris par une autre session).
   - **À trancher par le mainteneur** : l'ADR-034.
   - **Vu en chemin, pas corrigé.**
     - Un mutex dont le dernier handle est fermé pendant qu'un thread le possède laisse 56 octets (`ex::mutant`, `Drop`,
       déjà documenté dans le code).
     - Un serveur LPC qui lâche le port d'un client accepté sans NtCompleteConnectPort laisse ce client attendre.
     - Un thread suspendu par un programme pendant qu'il accède à un autre processus peut retarder la fin de celui-ci.
+    - `session-work` échoue sur `main` (`1732a67e`), sur AMD et Intel : les pools grandissent de 111 Ko au tour 3, puis
+      ne bougent plus. À diagnostiquer. La CI ne lance pas ce scénario.
+    - `section-cache` échoue sur `main` : il veut que la seconde section se lise dix fois plus vite que la première, et
+      mesure 3 ms contre 10. La CI ne le lance pas non plus.
 - **`\Device\Svga0` : un programme dessine par la carte 3D de VirtualBox** (`claude/svga0-device`, M8, étape 1 du
   [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré) ;
   [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#le-fichier-de-périphérique), ADR-033).
