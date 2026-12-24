@@ -145,6 +145,16 @@ impl World {
         }
     }
 
+    /// The words of a page that is given.
+    pub fn page(&self, number: u64) -> &[u32] {
+        &self.live[&number][..]
+    }
+
+    /// The number of the last page given: it only grows.
+    pub fn last_page(&self) -> u64 {
+        self.next_page
+    }
+
     pub fn live_pages(&self) -> usize {
         self.live.len()
     }

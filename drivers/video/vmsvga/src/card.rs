@@ -695,6 +695,12 @@ impl<P: Ports> Card<P> {
         self.kernel([], Some(Gone::Owner(owner)));
     }
 
+    /// Leaves the card numbers for `most` contexts only.
+    #[cfg(test)]
+    pub fn limit_contexts(&mut self, most: u32) {
+        self.context_numbers.limit = most + 1;
+    }
+
     /// The memory objects, surfaces and contexts that have a number, and what
     /// all the objects take.
     #[cfg(test)]

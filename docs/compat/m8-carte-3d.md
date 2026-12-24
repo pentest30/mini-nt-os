@@ -199,15 +199,18 @@ QEMU, l'ouverture rend `STATUS_OBJECT_NAME_NOT_FOUND`, et l'ICD prendra llvmpipe
 **Un thread tué dans un service.** La première version perdait 256 pages, un tampon, à deux morts sur trois. Ps
 termine un thread par un APC noyau, qui peut tomber au milieu d'un service : sa pile noyau n'est pas déroulée, et ce
 que seule cette pile tient n'est jamais rendu. L'ouverture d'un fichier et un contrôle de périphérique se font donc dans
-une région critique (`ke::apc::in_critical_region`), sauf l'attente d'une demande. Le défaut reste entier pour les
-autres services : sous NT, l'APC de fin attend le retour en mode utilisateur. C'est une tâche à part.
+une région critique (`ke::apc::in_critical_region`), sauf l'attente d'une demande : un thread tué là perd encore la
+demande et l'objet fichier, quelques centaines d'octets, mais pas les tampons, que la fermeture du handle rend. Le
+défaut reste entier pour les autres services : sous NT, l'APC de fin attend le retour en mode utilisateur. C'est une
+tâche à part.
 
 **Les tests.**
 
-- *En CI*, 25 tests (`device/tests.rs`) contre une fausse carte (`fake.rs`), qui lit les pages qu'on lui nomme et crie
+- *En CI*, 31 tests (`device/tests.rs`) contre une fausse carte (`fake.rs`), qui lit les pages qu'on lui nomme et crie
   si Mm les a déjà reprises. L'un fait vivre trois programmes au hasard, 400 pas sous 40 graines, avec une carte en
-  retard. Un autre change les commandes du processus juste après la copie. Le scénario `svga-device` vérifie que QEMU
-  n'a pas le périphérique.
+  retard. Un autre change les commandes du processus juste après la copie. Soixante-six fautes introduites une à une
+  dans `card`, `device` et `mob` font échouer les tests, sauf trois : deux sans effet, et une échéance plus longue de
+  100 ns. Le scénario `svga-device` vérifie que QEMU n'a pas le périphérique.
 - *À la main*, dans VirtualBox : `SVGA1.EXE` (`tests/native/svga1.c`) dessine le triangle, le compare pixel par pixel
   (8 192 dedans, 57 344 dehors, à 0 près), fait sept demandes hostiles, change le mode de l'écran, puis tue treize fois
   un processus qui dessine. **Le 2026-12-24, VirtualBox 7.2.22, un et quatre processeurs : PASS.** Chaque ligne

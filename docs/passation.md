@@ -13,7 +13,7 @@
     milieu perdait ce que tenait sa pile noyau, un tampon de 1 Mio à deux morts sur trois.
   - **Vérifié** le 2026-12-24 dans VirtualBox 7.2.22, à un et à quatre processeurs : `SVGA1.EXE` dessine le triangle, le
     compare pixel par pixel (à 0 près), se fait refuser sept demandes hostiles, change le mode de l'écran, puis tue
-    treize fois un processus qui dessine ; le nombre de pages prises ne bouge pas. En CI : 25 tests sur une fausse
+    treize fois un processus qui dessine ; le nombre de pages prises ne bouge pas. En CI : 31 tests sur une fausse
     carte, et le scénario `svga-device` (QEMU, dont la carte ne dessine pas, n'a pas le périphérique).
   - **La suite** : l'étape 3, l'ICD `svga` sur cette interface
     ([ce qui manque pour elle](compat/m8-carte-3d.md#le-fichier-de-périphérique)). Aucun jeu ne se sert encore de la

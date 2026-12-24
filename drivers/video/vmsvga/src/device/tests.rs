@@ -18,6 +18,7 @@ use io_manager::request::Requester;
 use super::*;
 use crate::fake::{FakePorts, Machine};
 use crate::memory::PAGE_SIZE;
+use crate::mob::Pages;
 use crate::tests::{clock, pass};
 use crate::vmware::d3::*;
 use crate::vmware::*;
@@ -38,6 +39,8 @@ struct Caller {
     thread: u32,
     ended: Ended,
     times: Arc<AtomicU32>,
+    /// Its thread is ending.
+    gone: bool,
 }
 
 impl Requester for Caller {
@@ -45,7 +48,7 @@ impl Requester for Caller {
         self.thread
     }
     fn abandoned(&self) -> bool {
-        false
+        self.gone
     }
     fn deliver(&self, completed: &Completed, _increment: u8) {
         assert_eq!(self.times.fetch_add(1, Ordering::SeqCst), 0, "a request ends once");
@@ -54,8 +57,12 @@ impl Requester for Caller {
 }
 
 fn request_of(thread: u32) -> (Arc<Request>, Ended) {
+    request_by(thread, false)
+}
+
+fn request_by(thread: u32, gone: bool) -> (Arc<Request>, Ended) {
     let ended = Ended::new(KSpinLock::new(None));
-    let caller = Caller { thread, ended: ended.clone(), times: Arc::default() };
+    let caller = Caller { thread, ended: ended.clone(), times: Arc::default(), gone };
     (Request::new(1, Box::new(caller)), ended)
 }
 
@@ -233,7 +240,9 @@ fn the_card_is_on_only_for_files() {
     file.cleanup();
     drop(file);
     // Another file soon after finds it on.
-    bench.device.serve();
+    for _ in 0..3 {
+        assert!(bench.device.serve().is_some(), "it goes off later");
+    }
     let file = bench.open();
     assert_eq!(bench.machine.world().switches, 1);
     file.cleanup();
@@ -255,6 +264,9 @@ fn a_file_opened_while_the_card_goes_off_finds_its_tables() {
     // The tables are on their way out.
     assert_eq!(bench.device.serve(), Some(POLL));
     assert_eq!(bench.machine.world().pending(), 1);
+    // It stays on until it has given them back.
+    assert_eq!(bench.device.serve(), Some(POLL));
+    assert!(bench.machine.world().is_enabled());
     let file = bench.open();
     bench.machine.run(usize::MAX);
     assert_eq!(bench.machine.world().tables.len(), 3);
@@ -263,6 +275,15 @@ fn a_file_opened_while_the_card_goes_off_finds_its_tables() {
     bench.check();
     drop(file);
     bench.check_empty();
+}
+
+#[test]
+fn only_so_many_files_are_open() {
+    let bench = Bench::new();
+    let mut files: Vec<Opened> = (0..FILES).map(|_| bench.open()).collect();
+    assert_eq!(bench.device.driver().create("").err(), Some(STATUS_INSUFFICIENT_RESOURCES));
+    files.pop();
+    assert!(bench.device.driver().create("").is_ok());
 }
 
 #[test]
@@ -358,6 +379,34 @@ fn the_tables_of_a_buffer_name_its_pages_in_order() {
     }
 }
 
+/// Pages of these numbers.
+struct Numbered(Vec<u64>);
+
+impl Pages for Numbered {
+    fn numbers(&self) -> &[u64] {
+        &self.0
+    }
+
+    fn open(&self) -> Result<u32, NtStatus> {
+        Err(STATUS_NO_MEMORY)
+    }
+}
+
+#[test]
+fn a_memory_object_is_the_size_of_its_pages() {
+    let machine = Machine::new();
+    let mob = |pages: &[u64], bytes| Mob::new(&machine, Arc::new(Numbered(pages.to_vec())), bytes);
+    // The card would read past them, or past the end of their table.
+    for (pages, bytes) in [(&[5][..], 4097), (&[5, 6], 8193), (&[5, 6], 4096), (&[], 0), (&[5], 0)] {
+        assert_eq!(mob(pages, bytes).err(), Some(STATUS_INVALID_PARAMETER), "{bytes} bytes");
+    }
+    // The number of a page takes two words.
+    assert_eq!(mob(&[0x1_2345_6789], 4096).unwrap().base(), [0x2345_6789, 1]);
+    let two = mob(&[0x1_2345_6789, 7], 8192).unwrap();
+    let table = u64::from(two.base()[0]);
+    assert_eq!(machine.world().page(table)[..5], [0x2345_6789, 1, 7, 0, 0]);
+}
+
 #[test]
 fn the_pages_of_a_buffer_outlive_what_names_them() {
     let bench = Bench::slow();
@@ -446,9 +495,13 @@ fn a_refused_buffer_leaves_no_trace() {
         let input = SvgaExecution { commands, bytes, context: 0, flags: 0 }.to_bytes();
         ask(&file, IOCTL_SVGA_EXECUTE, &input, 16, &Process::with(&NOP)).0
     };
-    assert_eq!(refused(6, 0x1000), Err(STATUS_INVALID_PARAMETER));
+    // One word and a half: refused for its size, before any word is read.
+    assert_eq!(refused(6, 0x10), Err(STATUS_INVALID_PARAMETER));
     assert_eq!(refused(65476, 0x1000), Err(STATUS_INVALID_PARAMETER));
     assert_eq!(refused(8, 0x10), Err(STATUS_ACCESS_VIOLATION));
+    let flagged = SvgaExecution { commands: 0x1000, bytes: 8, context: 0, flags: 1 }.to_bytes();
+    let flagged = ask(&file, IOCTL_SVGA_EXECUTE, &flagged, 16, &Process::with(&NOP)).0;
+    assert_eq!(flagged, Err(STATUS_INVALID_PARAMETER));
     assert_eq!(bench.machine.world().done.len(), done);
     // The surface is not bound: the buffer goes at once.
     destroy(&file, IOCTL_SVGA_DESTROY_BUFFER, content).unwrap();
@@ -542,6 +595,22 @@ fn a_context_has_its_memory_and_its_tables() {
 }
 
 #[test]
+fn a_context_without_a_number_costs_nothing() {
+    let bench = Bench::new();
+    let file = bench.open();
+    bench.device.shared.state.lock().card.limit_contexts(1);
+    let only = context(&file).unwrap();
+    let live = bench.machine.world().live_pages();
+    assert_eq!(context(&file), Err(STATUS_INSUFFICIENT_RESOURCES));
+    assert_eq!(bench.machine.world().live_pages(), live);
+    assert_eq!(bench.machine.world().mobs.len(), 12);
+    destroy(&file, IOCTL_SVGA_DESTROY_CONTEXT, only).unwrap();
+    assert!(context(&file).is_ok());
+    drop(file);
+    bench.check_empty();
+}
+
+#[test]
 fn a_shader_keeps_its_code() {
     let bench = Bench::new();
     let file = bench.open();
@@ -549,6 +618,20 @@ fn a_shader_keeps_its_code() {
     let words = [CMD_DX_DEFINE_SHADER, 12, 3, SHADERTYPE_VS, 64, CMD_DX_BIND_SHADER, 16, drawing, 3, code, 0];
     execute(&file, drawing, &words).unwrap();
     destroy(&file, IOCTL_SVGA_DESTROY_BUFFER, code).unwrap();
+    assert_eq!(bench.machine.world().mobs.len(), 13);
+    destroy(&file, IOCTL_SVGA_DESTROY_CONTEXT, drawing).unwrap();
+    assert_eq!(bench.machine.world().mobs.len(), 0);
+    bench.check();
+}
+
+#[test]
+fn a_query_keeps_its_result() {
+    let bench = Bench::new();
+    let file = bench.open();
+    let (drawing, result) = (context(&file).unwrap(), buffer(&file, 4096).unwrap());
+    let words = [CMD_DX_DEFINE_QUERY, 12, 2, 3, 0, CMD_DX_BIND_QUERY, 8, 2, result];
+    execute(&file, drawing, &words).unwrap();
+    destroy(&file, IOCTL_SVGA_DESTROY_BUFFER, result).unwrap();
     assert_eq!(bench.machine.world().mobs.len(), 13);
     destroy(&file, IOCTL_SVGA_DESTROY_CONTEXT, drawing).unwrap();
     assert_eq!(bench.machine.world().mobs.len(), 0);
@@ -581,6 +664,9 @@ fn a_wait_ends_when_the_card_passes_the_fence() {
     assert!(matches!(wait(&file, second, 0).0, Ok(Io::Done(_))));
     // One that was never given would never be passed.
     assert_eq!(wait(&file, second + 1, 1000).0, Err(STATUS_INVALID_PARAMETER));
+    let flagged = SvgaWait { fence: second, timeout_us: 0, flags: 1 }.to_bytes();
+    let flagged = ask(&file, IOCTL_SVGA_WAIT_FENCE, &flagged, 16, &NoUserMemory).0;
+    assert_eq!(flagged, Err(STATUS_INVALID_PARAMETER));
     let fences = SvgaFences::from_bytes(&call(&file, IOCTL_SVGA_QUERY_FENCE, &[], 16).unwrap()).unwrap();
     assert_eq!(fences, SvgaFences { given: second, passed: second });
     // Nothing left to look at.
@@ -603,10 +689,26 @@ fn a_wait_is_cancelled_with_its_thread_or_its_file() {
     assert_eq!(status(&ended), None, "another file's thread");
     file.cancel(12);
     assert_eq!((status(&ended), status(&kept)), (Some(STATUS_CANCELLED), None));
+    // A thread already ending has cancelled its requests: no more of them.
+    let (late, late_ended) = request_by(12, true);
+    assert_eq!(file.control(&control, &late), Err(STATUS_CANCELLED));
+    assert_eq!(status(&late_ended), None);
     file.cleanup();
     assert_eq!(status(&kept), Some(STATUS_CANCELLED));
     assert_eq!(wait(&file, fence, 1000).0, Err(STATUS_INVALID_HANDLE));
     assert_eq!(buffer(&file, 4096), Err(STATUS_INVALID_HANDLE));
+}
+
+#[test]
+fn a_file_has_only_so_many_waits() {
+    let bench = Bench::slow();
+    let (file, other) = (bench.open(), bench.open());
+    let (fence, others) = (execute(&file, 0, &NOP).unwrap(), execute(&other, 0, &NOP).unwrap());
+    for _ in 0..WAITERS_PER_FILE {
+        assert_eq!(wait(&file, fence, u32::MAX).0, Ok(Io::Pending));
+    }
+    assert_eq!(wait(&file, fence, u32::MAX).0, Err(STATUS_INSUFFICIENT_RESOURCES));
+    assert_eq!(wait(&other, others, u32::MAX).0, Ok(Io::Pending));
 }
 
 #[test]
@@ -707,6 +809,24 @@ fn a_lost_card_keeps_the_memory_it_may_know() {
 }
 
 #[test]
+fn memory_that_the_card_does_not_give_back_is_kept() {
+    let bench = Bench::slow();
+    let file = bench.open();
+    let content = buffer(&file, 16384).unwrap();
+    bench.machine.run(usize::MAX);
+    bench.device.serve();
+    let live = bench.machine.world().live_pages();
+    bench.machine.world().refuses = Some(CMD_DESTROY_GB_MOB);
+    destroy(&file, IOCTL_SVGA_DESTROY_BUFFER, content).unwrap();
+    bench.machine.run(usize::MAX);
+    bench.device.serve();
+    // The card still has it, and nothing says for how long.
+    assert_eq!(bench.machine.world().live_pages(), live);
+    assert_eq!(buffer(&file, 4096), Err(STATUS_IO_DEVICE_ERROR));
+    bench.check();
+}
+
+#[test]
 fn a_buffer_that_cannot_be_made_costs_nothing() {
     let bench = Bench::new();
     let file = bench.open();
@@ -715,7 +835,9 @@ fn a_buffer_that_cannot_be_made_costs_nothing() {
         assert_eq!(buffer(&file, bytes), Err(STATUS_INVALID_PARAMETER));
     }
     // Over the budget of all the files, before Mm is asked for anything.
+    let last = bench.machine.world().last_page();
     assert_eq!(buffer(&file, 65 << 20), Err(STATUS_NO_MEMORY));
+    assert_eq!(bench.machine.world().last_page(), last);
     // Mm has no more pages, for the buffer, then for its table.
     for more in [3, 4] {
         bench.machine.world().most_pages = before + more;
