@@ -45,7 +45,7 @@ exclude = [
 version     = "0.1.0"
 edition     = "2021"
 authors     = ["micro-nt-os contributors"]
-license     = "MIT"
+license     = "Apache-2.0"
 
 # Shared kernel-mode profile: small, no unwind, abort on panic
 [profile.kernel]

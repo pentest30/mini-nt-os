@@ -161,7 +161,7 @@ ReactOS fournit tout cet espace utilisateur, écrit contre l'ABI d'un noyau NT. 
 
 ## ADR-007 — Licence du projet (À DÉCIDER)
 
-**Contexte.** Mino est aujourd'hui sous MIT. Les binaires ReactOS distribués avec l'image sont majoritairement sous GPL-2.0-or-later ou LGPL-2.1-or-later (à vérifier composant par composant). Surtout, **traduire en Rust du code noyau de ReactOS** produirait une œuvre dérivée, donc sous GPL.
+**Contexte.** Mino était sous MIT ; le mainteneur a mis la licence Apache 2.0 dans le dépôt (`LICENSE`) le 2026-12-24, l'option C ci-dessous. Les binaires ReactOS distribués avec l'image sont majoritairement sous GPL-2.0-or-later ou LGPL-2.1-or-later (à vérifier composant par composant). Surtout, **traduire en Rust du code noyau de ReactOS** produirait une œuvre dérivée, donc sous GPL.
 
 **Options.**
 
@@ -169,10 +169,15 @@ ReactOS fournit tout cet espace utilisateur, écrit contre l'ABI d'un noyau NT. 
 |---|---|---|
 | **A. GPL-2.0-or-later pour tout Mino** | Lire et porter librement le code ReactOS, noyau compris | Pas de réutilisation propriétaire du noyau Mino |
 | **B. Rester en MIT** | Licence permissive | ReactOS ne peut servir que de *spécification* : pas de traduction de code. Il faut documenter cette discipline. Les binaires ReactOS sont distribués comme un agrégat séparé, avec leurs sources. |
+| **C. Apache 2.0** | Licence permissive, comme B, avec une licence de brevets de chaque contributeur | La même discipline que B : aucun code de ReactOS ou de Wine traduit dans le noyau. Chaque fichier modifié le signale. Incompatible avec la GPL version 2 seule ; compatible avec la version 3 (position de la FSF et de la fondation Apache). |
 
-**Recommandation : A.** Pour un clone d'XP construit autour de ReactOS, la cohérence de licence évite un risque juridique permanent et autorise le portage d'algorithmes éprouvés (gestionnaire de mémoire, Cm, LPC).
+**Recommandation : C, sous réserve de la relecture ci-dessous ; sinon A.** La règle suivie depuis le M0 (ReactOS comme spécification) est celle que C demande. La raison de l'ancienne recommandation (A, pour porter le gestionnaire de mémoire, Cm ou LPC) compte moins : ces parties sont écrites. Par rapport à B, la licence de brevets protège ceux qui reprennent le code.
 
-**Dans les deux cas :** il faut fournir les sources correspondant aux binaires ReactOS distribués (lien vers le tag et l'archive), et appliquer la règle d'hygiène de [06 — Conventions](06-conventions.md) (aucun code Microsoft, y compris fuité).
+**Ce que C ferme.** Porter du code GPL-2.0-only dans le noyau (la plupart des pilotes de Linux : le spike S4 du M9 doit prendre des sources permissives). Porter du code GPL-2.0-or-later de ReactOS mettrait le noyau distribué sous GPL version 3.
+
+**À vérifier.** win32k suit souvent ReactOS fonction par fonction, et le dit dans ses commentaires. Aucun fichier du noyau ne se dit porté de ReactOS, mais cela ne prouve rien : une relecture dira si une partie en est une traduction plutôt qu'une réécriture d'après son comportement. Ce qui le serait est à réécrire avant de publier une version sous C, ou fait choisir A.
+
+**Dans tous les cas :** il faut fournir les sources correspondant aux binaires ReactOS distribués (lien vers le tag et l'archive), et appliquer la règle d'hygiène de [06 — Conventions](06-conventions.md) (aucun code Microsoft, y compris fuité).
 
 ---
 

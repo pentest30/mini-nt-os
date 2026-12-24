@@ -21,6 +21,13 @@
     un `main` plus ancien ; la part de chaque différence n'est pas mesurée, et c'est un seul run. Les 182 derniers
     blocs de `demo1.dem` (4 %) répètent une même image : l'image immobile des 31 dernières secondes.
   - **Ce qui reste.** KVM sous Linux, pas essayé. Le seuil de 20 images par seconde, au M10.
+- **La licence Apache 2.0 décrite** (`claude/licence-apache`, des docs ; l'ADR-007 reste **à décider** par le mainteneur).
+  - **Avant.** Le mainteneur a mis `LICENSE` (Apache 2.0) dans le dépôt le 2026-12-24 ; le README, le site et
+    `Cargo.toml` disaient encore MIT.
+  - **Ce qui change.** Les trois disent Apache 2.0, et le README ce qu'elle permet, ce qu'elle demande et ce qu'elle ne
+    couvre pas. L'ADR-007 a l'option C (Apache 2.0), recommandée sous réserve d'une relecture de win32k.
+  - **Ce qui reste.** La décision du mainteneur, puis la règle 1 de `CLAUDE.md` à accorder. La relecture : une partie
+    de win32k est-elle une traduction de ReactOS (GPL) ?
 - **Quake avec les threads GUI libres, et l'horloge à la demande avec WHPX** (`claude/docs-m8-quake-p5`, M8, des
   docs ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)).
   - **Mesuré** le 2026-12-23 (le point 4) et dans la nuit du 24 (p5, puis deux runs avec la PR 305), avec WHPX, QEMU
