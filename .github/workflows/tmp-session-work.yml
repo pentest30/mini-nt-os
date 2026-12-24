@@ -1,0 +1,61 @@
+# Throwaway: what grows in session-work (never merge).
+name: tmp session-work
+on:
+  push:
+    branches: ['tmp/do-not-merge-session-work']
+permissions:
+  contents: read
+jobs:
+  boot:
+    name: ${{ matrix.what }} ${{ matrix.cpu }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: diag, ref: cd42c030, cpu: default }
+          - { what: diag, ref: cd42c030, cpu: intel }
+          - { what: tiny-cache, ref: cd42c030, cpu: default }
+          - { what: tiny-cache, ref: cd42c030, cpu: intel }
+          - { what: before-cache, ref: '6e7f14aa~1', cpu: default }
+          - { what: before-cache, ref: '6e7f14aa~1', cpu: intel }
+          - { what: with-cache, ref: 6e7f14aa, cpu: default }
+          - { what: with-cache, ref: 6e7f14aa, cpu: intel }
+          - { what: m7-merge, ref: 6d460511, cpu: default }
+          - { what: dec-06, ref: 5eb8160e, cpu: default }
+          - { what: dec-23, ref: 8957c86b, cpu: default }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Sources of ${{ matrix.ref }}
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/p" && cp .github/tmp/* "$RUNNER_TEMP/p/"
+          git checkout -q --detach "$(git rev-parse '${{ matrix.ref }}')" && git log --oneline -1
+          case '${{ matrix.what }}' in
+            diag) git apply "$RUNNER_TEMP/p/diag.patch" ;;
+            tiny-cache)
+              sed -i 's/^pub const CAPACITY: usize = 2048;/pub const CAPACITY: usize = 16;/' kernel/io/src/sector_cache.rs
+              sed -i 's/^#define ROUNDS 4/#define ROUNDS 10/' tests/native/work1.c
+              sed -i 's/^timeout = .*/timeout = 3000/; s/round 4 done/round 10 done/' tests/boot/session-work/scenario.txt ;;
+          esac
+          git diff --stat
+      - run: rustup toolchain install && cargo --version
+      - run: >-
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 ovmf
+          gcc-mingw-w64-i686 clang lld llvm dosfstools
+      - uses: actions/cache@v4
+        with:
+          path: third_party/reactos/0.4.16/ReactOS-0.4.16-i386.zip
+          key: reactos-0.4.16-e5851510cf5b79ef51a76b8155dd5ef7faca1155f44d0a1d41c35b77ece4ce2a
+      - run: cargo xtask fetch-userland
+      - run: cargo xtask test --boot --scenario session-work --cpu ${{ matrix.cpu }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.what }}-${{ matrix.cpu }}
+          path: |
+            target/xtask/boot/*/serial*.log
+            target/xtask/boot/*/hang.txt
+          if-no-files-found: ignore
