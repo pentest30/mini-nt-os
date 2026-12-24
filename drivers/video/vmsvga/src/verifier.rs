@@ -111,7 +111,7 @@ impl Verified {
 
     /// The commands, the number of their DX context, the buffers they put out
     /// of use.
-    pub fn into_parts(self) -> (Vec<u32>, Option<u32>, Vec<Arc<Buffer>>) {
+    pub(crate) fn into_parts(self) -> (Vec<u32>, Option<u32>, Vec<Arc<Buffer>>) {
         (self.words, self.context, self.released)
     }
 }

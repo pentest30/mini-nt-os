@@ -37,10 +37,10 @@ use crate::command_buffer::CommandBuffer;
 use crate::fifo::Fifo;
 use crate::memory::Memory;
 use crate::mob::{Host, Mob};
-use crate::objects::Table;
+use crate::objects::{Buffer, Table};
 use crate::registers::{Offer, Ports, Registers};
 use crate::shape::Shape;
-use crate::verifier;
+use crate::verifier::{self, Verified};
 use crate::vmware::d3::*;
 use crate::vmware::*;
 use crate::{Clock, Error};
@@ -445,9 +445,11 @@ impl<P: Ports> Card<P> {
         fence
     }
 
-    /// Queues the commands of `owner`, which the verifier passed; their fence.
-    pub fn execute(&mut self, owner: Owner, context: Option<u32>, words: Vec<u32>) -> u64 {
-        self.push(Some(owner), context, words)
+    /// Queues the commands of `owner`: their fence, and the buffers they put
+    /// out of use. Of a process, only what the verifier passed comes here.
+    pub fn execute(&mut self, owner: Owner, commands: Verified) -> (u64, Vec<Arc<Buffer>>) {
+        let (words, context, released) = commands.into_parts();
+        (self.push(Some(owner), context, words), released)
     }
 
     /// The fences of `owner` that are not passed, from the first.

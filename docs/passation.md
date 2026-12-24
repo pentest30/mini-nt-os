@@ -1,5 +1,26 @@
 # Notes de passation
 
+- **`\Device\Svga0` : un programme dessine par la carte 3D de VirtualBox** (`claude/svga0-device`, M8, étape 1 du
+  [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré) ;
+  [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#le-fichier-de-périphérique), ADR-033).
+  - **Avant.** Le vérificateur savait juger les commandes d'un processus, mais aucun ne pouvait lui en donner.
+  - **Ce qui change.** Si la carte dessine, le noyau inscrit `\Device\Svga0`. Un fichier ouvert a ses contextes, ses
+    tampons (des sections de Mm) et ses surfaces ; ses commandes sont copiées une fois, vérifiées, puis mises en file.
+    Les pages d'un tampon ne reviennent à Mm qu'une fois que la carte les a oubliées. La fermeture du fichier, donc la
+    mort du processus, rend tout. La carte s'allume au premier fichier et s'éteint deux secondes après le dernier.
+  - **Aussi.** Io ouvre le périphérique d'un pilote par son seul nom (`Device::open_itself`). L'ouverture d'un fichier
+    et un contrôle de périphérique se font dans une région critique (`ke::apc::in_critical_region`) : un thread tué au
+    milieu perdait ce que tenait sa pile noyau, un tampon de 1 Mio à deux morts sur trois.
+  - **Vérifié** le 2026-12-24 dans VirtualBox 7.2.22, à un et à quatre processeurs : `SVGA1.EXE` dessine le triangle, le
+    compare pixel par pixel (à 0 près), se fait refuser sept demandes hostiles, change le mode de l'écran, puis tue
+    treize fois un processus qui dessine ; le nombre de pages prises ne bouge pas. En CI : 25 tests sur une fausse
+    carte, et le scénario `svga-device` (QEMU, dont la carte ne dessine pas, n'a pas le périphérique).
+  - **La suite** : l'étape 3, l'ICD `svga` sur cette interface
+    ([ce qui manque pour elle](compat/m8-carte-3d.md#le-fichier-de-périphérique)). Aucun jeu ne se sert encore de la
+    carte.
+  - **Vu en chemin, pas corrigé** : la fin d'un thread (l'APC noyau `exit_normal_routine` de `ps::ethread`) tombe au
+    milieu de n'importe quel service, et ce que tient sa pile noyau n'est jamais rendu. Seuls l'ouverture d'un fichier
+    et les contrôles de périphérique en sont protégés. Sous NT, elle attend le retour en mode utilisateur.
 - **Le vérificateur des commandes 3D d'un processus** (`claude/svga0-verifier`, M8, étape 2 du
   [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré) ; [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#le-vérificateur),
   ADR-033).
@@ -7,11 +28,9 @@
     pouvait donc lui en donner.
   - **Ce qui change.** `vmsvga::verifier` prend la copie des commandes, n'en laisse passer qu'une liste fermée de 68,
     contrôle chaque numéro et chaque taille, et met les numéros de la carte à la place des handles du fichier.
-    `vmsvga::shape` calcule ce qu'une surface occupe, `vmsvga::objects` tient les objets d'un fichier. Rien ne
-    l'appelle encore : un démarrage ne change pas.
+    `vmsvga::shape` calcule ce qu'une surface occupe, `vmsvga::objects` tient les objets d'un fichier.
   - **Vérifié** : les tests hostiles, tirés de la liste elle-même ; trente fautes introduites une à une, toutes vues
-    sauf une, sans effet ; les tailles comparées aux en-têtes de Mesa. Pas encore face à la carte.
-  - **La suite** : `\Device\Svga0` (étape 1), puis le triangle dessiné par un programme dans VirtualBox.
+    sauf une, sans effet ; les tailles comparées aux en-têtes de Mesa.
 - **La carte 3D de VirtualBox dessine un triangle pour Mino, un spike** (`claude/vmsvga-spike`, M8 ;
   [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md), ADR-033 acceptée).
   - **Avant.** Toute la 3D se calcule sur le processeur, par llvmpipe.

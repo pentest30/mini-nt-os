@@ -494,8 +494,7 @@ impl<P: Ports + Send> SvgaFile<P> {
                 }
                 STATUS_INVALID_PARAMETER
             })?;
-            let (words, context, released) = verified.into_parts();
-            let fence = state.card.execute(self.owner, context, words);
+            let (fence, released) = state.card.execute(self.owner, verified);
             state.retire(released);
             state.file(self.owner)?.given = fence;
             // Counted from the last one, this execution's own.

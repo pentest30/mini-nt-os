@@ -13,15 +13,17 @@
 //! Il sait aussi juger les commandes 3D qu'un processus compose (ADR-033) :
 //! [`verifier::verify`] n'en laisse passer qu'une liste fermée, dont chaque
 //! numéro est un objet du fichier du processus ([`objects::Objects`]) et
-//! chaque taille tient dans la forme de l'objet ([`shape::Shape`]). Aucun
-//! processus ne les lui donne encore : `\Device\Svga0` vient ensuite. Le
-//! pilote ne compose lui-même aucune commande de dessin, sauf celles de
-//! l'auto-test (feature `self-test`, jamais dans un noyau ordinaire) : un
-//! triangle dessiné par la carte, relu et vérifié pixel par pixel
-//! (`self_test`).
+//! chaque taille tient dans la forme de l'objet ([`shape::Shape`]). Un
+//! processus les donne par `\Device\Svga0` ([`device`]) ; [`card`] tient la
+//! file des tampons et la durée de vie de ce que la carte connaît, [`mob`]
+//! décrit à la carte les pages d'un tampon. Le pilote ne compose lui-même
+//! aucune commande de dessin, sauf celles de l'auto-test (feature `self-test`,
+//! jamais dans un noyau ordinaire) : un triangle dessiné par la carte, relu et
+//! vérifié pixel par pixel (`self_test`).
 //!
-//! Au démarrage, le noyau ne fait que lire ce que la carte offre : l'affichage
-//! reste à `bochs-dispi` ou à `gopfb`.
+//! Au démarrage, le noyau lit ce que la carte offre et ne l'allume pas :
+//! elle l'est du premier fichier ouvert à deux secondes après le dernier.
+//! L'affichage reste à `bochs-dispi` ou à `gopfb`.
 //!
 //! Le comportement de la carte vient de ses en-têtes (`vmware`) et de ce
 //! qu'on observe dans VirtualBox ; ses sources (GPL-3.0) ont servi de
