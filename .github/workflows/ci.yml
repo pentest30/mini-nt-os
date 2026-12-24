@@ -10,7 +10,10 @@
 # and two boots on an ATA system disk, a file and a registry value kept,
 # checked by fsck.vfat; and the sound of a session (M8): the services that
 # start, the kernel's sound filter, waveOut and DirectSound, whose tones
-# xtask finds in the sound.wav of QEMU's HD Audio card.
+# xtask finds in the sound.wav of QEMU's HD Audio card; and every other
+# scenario CI can run, grouped by subject. `cargo xtask lint` fails on a
+# scenario that is neither here, nor in need of what only the maintainer's PC
+# has, nor left out with its reason (xtask/src/ci.rs).
 name: CI
 
 on:
@@ -81,6 +84,7 @@ jobs:
   qemu:
     name: QEMU (${{ matrix.name }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -260,6 +264,101 @@ jobs:
             userland: true
             native: true
             fsck: true
+          # Groups of scenarios of one subject, a few minutes a job: each one
+          # boots even if the one before fails.
+          - name: "menus: in the desktop heap, popup, tracked, owner-drawn, the window's own (M6, M7)"
+            args: --scenario menu --scenario next-menu --scenario owner-draw-menu --scenario window-menu
+            userland: true
+            native: true
+          - name: windows minimized, maximized, moved by keys, closed; the caption (M6)
+            args: --scenario minmax --scenario foreground-minimized --scenario keyboard-move --scenario close-button --scenario caption
+            userland: true
+            native: true
+          - name: activation, Z order, parents, classes without an instance (M6)
+            args: --scenario activate-app --scenario async-activate --scenario enable-window --scenario zorder --scenario set-parent --scenario class-null-instance
+            userland: true
+            native: true
+          - name: messages sent and waited for, hooks, WH_CBT (M6, M7)
+            args: --scenario send-messages --scenario msg-wait --scenario hooks --scenario cbt-hook --scenario cbt-hook-wnd
+            userland: true
+            native: true
+          - name: timers, hot keys, shell hooks, DeferWindowPos, the work area (M6, M7)
+            args: --scenario timers --scenario hotkey --scenario shell-hooks --scenario defer-window-pos --scenario work-area
+            userland: true
+            native: true
+          - name: bitmaps of 1 to 32 bits, polygons, SaveDC and device contexts (M5, M7)
+            args: --scenario bitmap --scenario bitmap-16 --scenario bitmap-24 --scenario polygons --scenario save-restore-dc --scenario dc-reset
+            userland: true
+            native: true
+          - name: text, cursors, icons, the caret, the desktop's paint, monitors (M6, M7)
+            args: --scenario text --scenario cursor --scenario icons --scenario caret --scenario paint-desktop --scenario enum-monitors
+            userland: true
+            native: true
+          - name: scroll bars, scrolled windows, list views, the rebar (M6)
+            args: --scenario scroll --scenario scrollex --scenario scroll-control --scenario listview --scenario rebar
+            userland: true
+            native: true
+          - name: a first window, dialogs, ANSI controls, the desktop's controls (M6, M7)
+            args: --scenario gui --scenario dialog --scenario ansi-controls --scenario msi-dialog-text --scenario desktop-ui
+            userland: true
+            native: true
+          - name: keyboard and mouse to the windows, the report of the threads (M5, M6)
+            args: --scenario keyboard --scenario mouse --scenario mouse-windows --scenario thread-report
+            userland: true
+            native: true
+          - name: a console, cmd.exe typed in, a batch file (M5, M7)
+            args: --scenario cmd --scenario console --scenario batch-file
+            userland: true
+            native: true
+          - name: Notepad, its clipboard and its Save As dialog; tasklist (M6, M7)
+            args: --scenario notepad --scenario notepad-clipboard --scenario notepad-saveas --scenario tasklist
+            userland: true
+            native: true
+          - name: directories, file indexes and locks, the debug port, the UI language (M5, M7)
+            args: --scenario dir --scenario file-index --scenario file-lock --scenario process-debug-port --scenario ui-language
+            userland: true
+            native: true
+          - name: many threads, their priorities and stacks, what a process destroys (M6, M7)
+            args: --scenario many-threads --scenario thread-priority --scenario thread-stack --scenario destroy
+            userland: true
+            native: true
+          - name: "the installer: its pages, its copy, the reboot from the target"
+            args: --scenario installer-click --scenario installer-ui --scenario installer-finish
+            userland: true
+            native: true
+            fsck: true
+          - name: the installer's target disk, a system installed twice, the boot menu
+            args: --scenario installer-prepare --scenario installed-boot --scenario boot-menu-install --scenario boot-menu-live
+            userland: true
+            native: true
+            fsck: true
+          - name: 8 GiB of memory, the screen's resolutions
+            args: --scenario high-memory --scenario resolution
+          - name: sections of files read by faults, Direct3D without an ICD, the interactive probe (M7, M8)
+            args: --scenario section-cache --scenario d3d9-spike --scenario interactive
+            userland: true
+            native: true
+            fsck: true
+          - name: the Display panel, opened by a program and from the desktop (M6)
+            args: --scenario display-panel --scenario display-desktop
+            userland: true
+            native: true
+            fsck: true
+          - name: explorer's folders and Start menu, OLE's clipboard, Program Files (M6, M7)
+            args: --scenario folder-view --scenario start-programs --scenario ole-clipboard --scenario program-files
+            userland: true
+            native: true
+            fsck: true
+          - name: a logon, the account's privileges, a session that shuts down (M6, M7)
+            args: --scenario logon --scenario session-privileges --scenario session-shutdown
+            userland: true
+            native: true
+            fsck: true
+          - name: the ReactOS apitests of ntdll and kernel32, above their floors (M5)
+            args: --scenario rostests --scenario rostests-kernel32
+            userland: true
+            native: true
+            rostests: true
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain (rust-toolchain.toml)
@@ -277,13 +376,16 @@ jobs:
       - name: Fetch the ReactOS userland
         if: matrix.userland
         run: cargo xtask fetch-userland
-      # Without these compilers, xtask would skip the scenario: the install must
-      # succeed. MinGW for the C programs, clang and lld for the SEH test.
+      # MinGW for the C programs, clang and lld for the SEH test.
       - name: Install MinGW, clang, lld and llvm (tests/native)
         if: matrix.native
         run: |
           sudo apt-get install -y -qq gcc-mingw-w64-i686 clang lld llvm
           i686-w64-mingw32-gcc --version && clang --version && lld-link --version && command -v llvm-dlltool
+      # The pinned ReactOS sources of the apitests (xtask/src/rostests.rs).
+      - name: Fetch the ReactOS apitests
+        if: matrix.rostests
+        run: cargo xtask rostests-fetch
       # fsck.vfat checks the system disk after the boots (a warning without it).
       - name: Install dosfstools (fsck.vfat)
         if: matrix.fsck
@@ -292,10 +394,12 @@ jobs:
       - name: Install independent NTFS fixture tools
         if: matrix.ntfs
         run: sudo apt-get install -y -qq ntfs-3g
+      # `--no-skip`: a scenario that lacks a tool or a file fails, instead of
+      # being skipped by a job that would pass.
       - name: Boot and check serial markers
-        run: cargo xtask test --boot ${{ matrix.args }}
+        run: cargo xtask test --boot --no-skip ${{ matrix.args }}
       # The sound QEMU wrote (`audio = hda`) too: what a voice or a tone
-      # that fails holds is read there.
+      # that fails holds is read there; and the registers of a run that hung.
       - name: Upload serial and QEMU logs, and sound.wav
         if: always()
         uses: actions/upload-artifact@v4
@@ -304,5 +408,6 @@ jobs:
           path: |
             target/xtask/boot/*/serial*.log
             target/xtask/boot/*/qemu.log
+            target/xtask/boot/*/hang.txt
             target/xtask/boot/*/sound.wav
           if-no-files-found: ignore

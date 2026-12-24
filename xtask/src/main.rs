@@ -6,7 +6,7 @@
 //! cargo xtask lint
 //! cargo xtask run   [--cpu CPU] [--smp N] [--features F] [--memory MB] [--gdb] [--headless]
 //!                   [--add HOST_PATH:FAT_NAME]... [--data-dir DIR]
-//! cargo xtask test  [--host] [--boot] [--scenario NAME]... [--cpu CPU] [--smp N] [--timeout S]
+//! cargo xtask test  [--host] [--boot] [--scenario NAME]... [--cpu CPU] [--smp N] [--timeout S] [--no-skip]
 //! cargo xtask syscall-gen
 //! cargo xtask fetch-userland [--archive FILE] [--force]
 //! ```
@@ -25,6 +25,7 @@
 //! class of the host's cores, for measurements that repeat (Windows).
 
 mod apps;
+mod ci;
 mod docs;
 mod fat32;
 mod game;
@@ -84,8 +85,10 @@ commands:
                               the free room each installation needs; one not
                               fetched is skipped
           --app ID            only this application of the bench (repeatable)
-  lint    rustfmt --check, the generated service tables up to date, then
-          clippy -D warnings on the host and the bare-metal targets (06 §6)
+  lint    the docs a merge can damage, each boot scenario in CI or left
+          out with a reason, rustfmt --check, the generated service tables
+          up to date, then clippy -D warnings on the host and the bare-metal
+          targets (06 §6)
   run     build, then boot in QEMU with the serial port on stdio
           --image FILE        boot an existing image without rebuilding
           --cpu CPU           default | intel | QEMU -cpu model
@@ -106,6 +109,8 @@ commands:
           --smp N             processors of the scenarios without `smp =`
                               (QEMU -smp, 1 to 32; default 1)
           --timeout S         override the scenarios' timeout
+          --no-skip           fail if a scenario is skipped (a tool or a file
+                              it needs is missing): what CI asks
   syscall-gen
           regenerate abi/src/services.rs from the pinned ReactOS service
           lists (tools/syscall-gen, ADR-002)
@@ -230,9 +235,11 @@ const ALL_KERNEL_FEATURES: &str =
 /// code), the kernel with and without its features. `-D warnings` goes to
 /// clippy, not RUSTFLAGS, which would replace the target flags of
 /// .cargo/config.toml. First, the docs that a merge can damage without a
-/// conflict (`docs.rs`).
+/// conflict (`docs.rs`), and the boot scenarios that CI does not run
+/// (`ci.rs`).
 fn lint(ws: &Workspace) -> Result<()> {
     docs::check(&ws.root)?;
+    ci::check(&ws.root)?;
     cargo(ws, &["fmt", "--all", "--check"])?;
     cargo(ws, &["run", "--quiet", "-p", "syscall-gen", "--", "--check"])?;
     cargo(ws, &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])?;
@@ -430,6 +437,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
         .value("--timeout")?
         .map(|t| parse_number(&t, "--timeout").map(|s| Duration::from_secs(s.into())))
         .transpose()?;
+    let no_skip = args.flag("--no-skip");
     let options = qemu::Options::from_args(&mut args)?;
     args.finish()?;
 
@@ -444,17 +452,17 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
     let mut failures = Vec::new();
     let mut skipped = Vec::new();
     let mut runs = 0;
-    for sc in &scenarios {
+    let mut boot_scenario = |sc: &scenario::Scenario| -> Result<()> {
         if sc.missing_accelerator(options.accelerated()) {
             println!("xtask: SKIP {}: needs an accelerator (--accel whpx or kvm, or QEMU_ACCEL)", sc.name);
             skipped.push(sc.name.clone());
-            continue;
+            return Ok(());
         }
         if sc.ntfs_disk {
             if let Some(tool) = ntfs_disk::missing_tool() {
                 println!("xtask: SKIP {}: needs {tool} (ntfs-3g)", sc.name);
                 skipped.push(sc.name.clone());
-                continue;
+                return Ok(());
             }
         }
         let mut extra_files = Vec::new();
@@ -465,7 +473,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 None => {
                     println!("xtask: SKIP {}: needs the ReactOS userland (cargo xtask fetch-userland)", sc.name);
                     skipped.push(sc.name.clone());
-                    continue;
+                    return Ok(());
                 }
             }
         }
@@ -476,7 +484,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     let tool = native::missing_tool().unwrap_or("a compiler");
                     println!("xtask: SKIP {}: tests/native needs {tool} (MinGW, clang, lld, llvm)", sc.name);
                     skipped.push(sc.name.clone());
-                    continue;
+                    return Ok(());
                 }
             }
         }
@@ -493,7 +501,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     let what = rostests::missing(ws).unwrap_or_default();
                     println!("xtask: SKIP {}: rostests needs {what}", sc.name);
                     skipped.push(sc.name.clone());
-                    continue;
+                    return Ok(());
                 }
             }
         }
@@ -507,7 +515,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                         sc.name
                     );
                     skipped.push(sc.name.clone());
-                    continue;
+                    return Ok(());
                 }
             }
         } else {
@@ -521,7 +529,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 None => {
                     println!("xtask: SKIP {}: needs the reference game (cargo xtask fetch-game)", sc.name);
                     skipped.push(sc.name.clone());
-                    continue;
+                    return Ok(());
                 }
             }
         } else if sc.requires_ghost_recon_gog {
@@ -533,7 +541,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                         sc.name
                     );
                     skipped.push(sc.name.clone());
-                    continue;
+                    return Ok(());
                 }
             }
         } else {
@@ -549,7 +557,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                         sc.name
                     );
                     skipped.push(sc.name.clone());
-                    continue;
+                    return Ok(());
                 }
             }
         } else {
@@ -570,7 +578,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 None => {
                     println!("xtask: SKIP {}: needs {} (cargo xtask fetch-apps --app {})", sc.name, app.file, app.id);
                     skipped.push(sc.name.clone());
-                    continue;
+                    return Ok(());
                 }
             },
             None => None,
@@ -754,16 +762,29 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 failures.push(label);
             }
         }
+        Ok(())
+    };
+    let mut broken = Vec::new();
+    for sc in &scenarios {
+        // An error around a run (a build, a disk image, QEMU that does not
+        // start) fails its scenario; the next ones still boot.
+        if let Err(why) = boot_scenario(sc) {
+            println!("xtask: FAIL {}: {why}", sc.name);
+            broken.push(sc.name.clone());
+        }
     }
+    failures.extend(broken);
     if !skipped.is_empty() {
         println!("xtask: {} scenario(s) skipped: {}", skipped.len(), skipped.join(", "));
     }
-    if failures.is_empty() {
-        println!("xtask: {runs} boot run(s) passed");
-        Ok(())
-    } else {
-        Err(format!("{} of {runs} boot run(s) failed: {}", failures.len(), failures.join(", ")))
+    if !failures.is_empty() {
+        return Err(format!("{} failure(s), {runs} boot run(s): {}", failures.len(), failures.join(", ")));
     }
+    println!("xtask: {runs} boot run(s) passed");
+    if no_skip && !skipped.is_empty() {
+        return Err(format!("--no-skip: {} scenario(s) skipped: {}", skipped.len(), skipped.join(", ")));
+    }
+    Ok(())
 }
 
 /// The path of `winlogon.exe` on the ramdisk, which `smss` starts.
