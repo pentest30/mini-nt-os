@@ -6,13 +6,13 @@ use abi::ntstatus::{
 use abi::security::{SE_LOAD_DRIVER_PRIVILEGE, SE_SHUTDOWN_PRIVILEGE};
 use abi::system_information::{
     SystemBasicInformation32, SystemPoolTag32, SystemProcessInformation32, SystemProcessorInformation32,
-    SystemThreadInformation32, MAXIMUM_USER_MODE_ADDRESS, MINIMUM_USER_MODE_ADDRESS, PROCESSOR_ARCHITECTURE_INTEL,
-    SYSTEM_BASIC_INFORMATION, SYSTEM_EXTEND_SERVICE_TABLE_INFORMATION, SYSTEM_FILECACHE_INFORMATION,
-    SYSTEM_FIRMWARE_TABLE_INFORMATION, SYSTEM_FLAGS_INFORMATION, SYSTEM_HANDLE_INFORMATION, SYSTEM_NUMA_PROCESSOR_MAP,
-    SYSTEM_PERFORMANCE_INFORMATION, SYSTEM_POOL_TAG_INFORMATION, SYSTEM_PROCESSOR_INFORMATION,
-    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION, SYSTEM_PROCESS_INFORMATION, SYSTEM_PROCESS_INFORMATION_NAME_AT,
-    SYSTEM_RANGE_START, SYSTEM_RANGE_START_INFORMATION, SYSTEM_SESSION_CREATE, SYSTEM_SESSION_DETACH,
-    SYSTEM_THREAD_INFORMATION_SIZE, SYSTEM_TIME_OF_DAY_INFORMATION,
+    SystemThreadInformation32, MAXIMUM_USER_MODE_ADDRESS, MINIMUM_USER_MODE_ADDRESS, PERFORMANCE_AVAILABLE_PAGES,
+    PROCESSOR_ARCHITECTURE_INTEL, SYSTEM_BASIC_INFORMATION, SYSTEM_EXTEND_SERVICE_TABLE_INFORMATION,
+    SYSTEM_FILECACHE_INFORMATION, SYSTEM_FIRMWARE_TABLE_INFORMATION, SYSTEM_FLAGS_INFORMATION,
+    SYSTEM_HANDLE_INFORMATION, SYSTEM_NUMA_PROCESSOR_MAP, SYSTEM_PERFORMANCE_INFORMATION, SYSTEM_POOL_TAG_INFORMATION,
+    SYSTEM_PROCESSOR_INFORMATION, SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION, SYSTEM_PROCESS_INFORMATION,
+    SYSTEM_PROCESS_INFORMATION_NAME_AT, SYSTEM_RANGE_START, SYSTEM_RANGE_START_INFORMATION, SYSTEM_SESSION_CREATE,
+    SYSTEM_SESSION_DETACH, SYSTEM_THREAD_INFORMATION_SIZE, SYSTEM_TIME_OF_DAY_INFORMATION,
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 use ke::usermem::UserPtr;
@@ -92,7 +92,7 @@ pub(super) fn nt_shutdown_system(arguments: &[u32]) -> NtStatus {
 /// |---|---|
 /// | `SystemBasicInformation` (0) | page, pages physiques, plage du mode utilisateur, processeurs |
 /// | `SystemProcessorInformation` (1) | architecture, niveau, révision et fonctions du processeur |
-/// | `SystemPerformanceInformation` (2) | les compteurs, tous nuls tant que Ps ne les compte pas |
+/// | `SystemPerformanceInformation` (2) | les pages libres (`AvailablePages`) ; les autres compteurs nuls tant que Ps ne les compte pas |
 /// | `SystemProcessInformation` (5) | la liste des processus et de leurs threads ([`process_information`]) |
 /// | `SystemProcessorPerformanceInformation` (8) | les temps par processeur, tous nuls |
 /// | `SystemTimeOfDayInformation` (3) | l'heure du démarrage, l'heure, le fuseau (nul) ; les premiers octets que demande l'appelant, 48 au plus |
@@ -123,8 +123,14 @@ pub(super) fn nt_query_system_information(arguments: &[u32]) -> NtStatus {
             // Les compteurs, tous nuls tant que Ps ne les compte pas : les
             // structures que taskmgr relit avant chaque rafraîchissement.
             // La taille demandée, plafonnée à une page.
-            let zeros = alloc::vec![0u8; (length as usize).min(PAGE_SIZE as usize)];
-            super::return_information_flexible(&zeros, buffer, length, return_length)
+            let mut counters = alloc::vec![0u8; (length as usize).min(PAGE_SIZE as usize)];
+            if class == SYSTEM_PERFORMANCE_INFORMATION {
+                let at = PERFORMANCE_AVAILABLE_PAGES;
+                if let Some(available) = counters.get_mut(at..at + 4) {
+                    available.copy_from_slice(&(mm::pfn::stats().free as u32).to_le_bytes());
+                }
+            }
+            super::return_information_flexible(&counters, buffer, length, return_length)
         }
         SYSTEM_PROCESS_INFORMATION => {
             // La première lecture de la liste par un processus : le moment

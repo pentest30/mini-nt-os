@@ -7,10 +7,12 @@
 //! ([`create_thread`]). La pile utilisateur vient de l'appelant, comme le
 //! fait `RtlCreateUserThread` ; [`create_user_stack`] la prépare.
 //!
-//! Sa fin passe par un APC noyau ([`EThread::request_termination`]), qui
-//! appelle `crate::exit::exit_thread` dans son contexte. Une fois qu'il a
-//! quitté le processeur, le *reaper* rend sa pile noyau ; son thread Ke est
-//! libéré avec l'objet, à son dernier pointeur.
+//! Sa fin est demandée ([`EThread::request_termination`]), puis faite à son
+//! prochain retour en mode utilisateur (`crate::exit`, ADR-034) : le service
+//! où il se trouve finit d'abord, ses attentes interrompues, et rend ce que
+//! tient sa pile noyau. Une fois qu'il a quitté le processeur, le *reaper*
+//! rend cette pile ; son thread Ke est libéré avec l'objet, à son dernier
+//! pointeur.
 //!
 //! Sa suspension aussi ([`EThread::suspend`], KeSuspendThread) : un APC
 //! noyau dont la routine normale attend, dans son contexte, l'événement que
@@ -36,7 +38,9 @@ use abi::teb32::Teb32;
 use hal::sync::KSpinLock;
 use ke::apc::{ke_insert_queue_apc, KApc, NormalRoutine};
 use ke::context::{initial_user_context, sanitized_user_context, UserSelectors};
-use ke::dispatcher::{ke_wait_for_single_object, DispatcherHeader, ObjectType as KObjectType, ProcessorMode};
+use ke::dispatcher::{
+    ke_request_thread_end, ke_wait_for_single_object, DispatcherHeader, ObjectType as KObjectType, ProcessorMode,
+};
 use ke::sched::KePlatform;
 use mm::kstack::KernelStack;
 use mm::vad::PageProtect;
@@ -135,10 +139,11 @@ pub struct EThread {
     /// Le port LPC où csrss veut l'avis de sa fin
     /// (NtRegisterThreadTerminatePort), tant qu'il vit.
     terminate_port: KSpinLock<Option<ObjectRef>>,
-    /// Sa fin est demandée : l'APC de fin est en file, ou il se termine.
+    /// Sa fin est demandée, ou en cours.
     terminating: AtomicBool,
-    /// L'APC qui le termine, écrit une fois par qui pose `terminating`.
-    exit_apc: UnsafeCell<MaybeUninit<KApc>>,
+    /// Le statut de cette fin, écrit une fois par qui pose `terminating`,
+    /// avant que Ke n'en sache rien.
+    requested_status: AtomicU32,
     /// Sa suspension.
     suspension: KSpinLock<Suspension>,
     /// Signalé (synchronisation) quand le compte de suspensions retombe à 0 :
@@ -185,11 +190,9 @@ pub struct Impersonation {
     pub effective_only: bool,
 }
 
-// SAFETY: `exit_apc` n'est écrit qu'une fois, par qui fait passer
-// `terminating` à `true`, avant sa mise en file ; `suspend_apc` une fois,
-// sous le verrou `suspension`, avant que le thread soit prêt ; Ke n'y touche
-// ensuite que sous le verrou dispatcher. Le reste est immuable ou
-// synchronisé.
+// SAFETY: `suspend_apc` n'est écrit qu'une fois, sous le verrou `suspension`,
+// avant que le thread soit prêt ; Ke n'y touche ensuite que sous le verrou
+// dispatcher. Le reste est immuable ou synchronisé.
 unsafe impl Send for EThread {}
 // SAFETY: voir `Send`.
 unsafe impl Sync for EThread {}
@@ -287,9 +290,15 @@ impl EThread {
         ke::sched::thread_object(self.ke_tid()?)
     }
 
-    /// Met en file l'APC qui le terminera avec `status` : le thread s'arrête
-    /// à sa prochaine reprise sous APC_LEVEL, en mode utilisateur compris.
-    /// `false` si sa fin était déjà demandée, ou s'il n'est pas lancé.
+    /// PspTerminateThreadByPointer : demande sa fin avec `status`. Il se
+    /// termine à son prochain retour en mode utilisateur
+    /// (`crate::exit::end_current_thread`), avant sa première instruction s'il
+    /// n'y est jamais allé : d'ici là, ses attentes en mode utilisateur
+    /// finissent avec `STATUS_THREAD_IS_TERMINATING`, et le service où il se
+    /// trouve rend la main. Sa suspension est levée. Le thread courant peut
+    /// demander sa propre fin : l'appel revient, et la fin attend le retour
+    /// de son service. `false` si sa fin était déjà demandée, ou s'il n'est
+    /// pas lancé.
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL.
@@ -298,32 +307,20 @@ impl EThread {
         if self.terminating.swap(true, Ordering::AcqRel) {
             return false;
         }
+        self.requested_status.store(status.0, Ordering::Release);
         let kthread = ke::sched::kernel_thread(ke_tid).expect("a live thread without its Ke thread");
-        let apc = self.exit_apc.get().cast::<KApc>();
-        // SAFETY: seul l'appelant qui a posé `terminating` écrit l'APC, à
-        // l'adresse fixe du corps de l'objet ; le thread Ke vit tant que
-        // l'objet vit, et l'objet tant que le thread n'est pas récupéré.
-        unsafe {
-            apc.write(KApc::new(
-                kthread,
-                exit_kernel_routine,
-                None,
-                Some(NormalRoutine::Kernel(exit_normal_routine)),
-                ProcessorMode::Kernel,
-                core::ptr::null_mut(),
-            ));
-            // Relevé de 2, comme XP, pour qu'il se termine vite.
-            let queued = ke_insert_queue_apc::<KePlatform>(
-                apc,
-                core::ptr::without_provenance_mut(status.0 as usize),
-                core::ptr::null_mut(),
-                2,
-            );
-            // A suspended thread waits in its suspension's APC, before this
-            // one: it must go on to end.
-            self.force_resume();
-            queued
-        }
+        // SAFETY: le thread Ke vit tant que l'objet vit.
+        // Relevé de 2, comme XP, pour qu'il se termine vite.
+        let requested = unsafe { ke_request_thread_end::<KePlatform>(kthread, 2) };
+        // A suspended thread waits in kernel mode, in its suspension's APC:
+        // it must go on to end.
+        self.force_resume();
+        requested
+    }
+
+    /// Le statut avec lequel sa fin a été demandée.
+    pub(crate) fn requested_status(&self) -> NtStatus {
+        NtStatus(self.requested_status.load(Ordering::Acquire))
     }
 
     /// NtQueueApcThread : met en file pour le thread l'APC utilisateur qui
@@ -373,7 +370,7 @@ impl EThread {
         self.terminating.load(Ordering::Acquire)
     }
 
-    /// Le thread s'est terminé lui-même : plus d'APC de fin à mettre en file.
+    /// Le thread se termine : plus de fin à demander.
     pub(crate) fn mark_terminating(&self) {
         self.terminating.store(true, Ordering::Release);
     }
@@ -397,7 +394,9 @@ impl EThread {
             ));
         }
         suspension.apc_ready = true;
-        if suspended {
+        // Its end, requested meanwhile, resumes it once and for all
+        // (`force_resume`, under this lock): no suspension after that.
+        if suspended && !self.is_terminating() {
             suspension.count = 1;
             // SAFETY: l'APC vient d'être écrit ; il n'est pas en file.
             let queued =
@@ -418,10 +417,12 @@ impl EThread {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn suspend(&self) -> Result<u32, NtStatus> {
-        if self.terminating.load(Ordering::Acquire) {
+        let mut suspension = self.suspension.lock();
+        // Under the lock: its end, once requested, takes the lock to resume
+        // it, and a suspension that came after would never be undone.
+        if self.is_terminating() {
             return Err(STATUS_THREAD_IS_TERMINATING);
         }
-        let mut suspension = self.suspension.lock();
         if !suspension.apc_ready {
             return Err(STATUS_UNSUCCESSFUL);
         }
@@ -495,7 +496,7 @@ impl EThread {
     }
 
     /// NtRegisterThreadTerminatePort : le port LPC qui recevra l'avis de sa
-    /// fin (`LPC_CLIENT_DIED`, [`crate::exit_thread`]) ; le dernier
+    /// fin (`LPC_CLIENT_DIED`, `crate::exit::exit_thread`) ; le dernier
     /// enregistré remplace le précédent.
     ///
     /// # IRQL
@@ -519,7 +520,7 @@ impl EThread {
     }
 
     /// IrpList : ses E/S qui peuvent attendre ([`ThreadIo::track`]), que sa
-    /// fin annule ([`crate::exit_thread`]).
+    /// fin annule (`crate::exit::exit_thread`).
     pub fn io(&self) -> &ThreadIo {
         &self.io
     }
@@ -746,16 +747,6 @@ fn suspend_normal_routine(context: *mut c_void, _argument1: *mut c_void, _argume
     };
 }
 
-/// Routine noyau de l'APC de fin, à APC_LEVEL : la routine normale fera tout.
-fn exit_kernel_routine(
-    _apc: *mut KApc,
-    _normal_routine: &mut Option<NormalRoutine>,
-    _normal_context: &mut *mut c_void,
-    _argument1: &mut *mut c_void,
-    _argument2: &mut *mut c_void,
-) {
-}
-
 /// Routine noyau d'un APC de NtQueueApcThread, à APC_LEVEL : l'APC, sorti de
 /// la file, est libéré ; sa routine normale part en mode utilisateur.
 fn free_user_apc(
@@ -773,12 +764,6 @@ fn run_down_user_apc(apc: *mut KApc) {
     // SAFETY: boxed by `queue_user_apc`, and out of the queue: no one else
     // holds it.
     drop(unsafe { Box::from_raw(apc) });
-}
-
-/// Routine normale de l'APC de fin, à PASSIVE_LEVEL dans le thread : il se
-/// termine avec le statut passé en premier argument.
-fn exit_normal_routine(_context: *mut c_void, status: *mut c_void, _argument2: *mut c_void) {
-    crate::exit::exit_thread(NtStatus(status.addr() as u32));
 }
 
 /// PsLookupThreadByThreadId : le thread `tid`, tant que son objet vit.
@@ -998,7 +983,7 @@ fn start_thread(
             exit_time: AtomicU64::new(0),
             terminate_port: KSpinLock::new(None),
             terminating: AtomicBool::new(false),
-            exit_apc: UnsafeCell::new(MaybeUninit::uninit()),
+            requested_status: AtomicU32::new(STATUS_PENDING.0),
             suspension: KSpinLock::new(Suspension { count: 0, apc_ready: false }),
             resume_event: DispatcherEvent::new(KObjectType::SynchronizationEvent),
             suspend_apc: UnsafeCell::new(MaybeUninit::uninit()),
@@ -1062,7 +1047,7 @@ fn start_thread(
         thread.apply_affinity(process.affinity());
     }
     // Une fin du processus demandée avant que le thread Ke existe n'a pas pu
-    // lui envoyer son APC.
+    // demander la sienne.
     let terminating = process.threads.lock().terminating;
     if terminating {
         thread.request_termination(process.exit_status());

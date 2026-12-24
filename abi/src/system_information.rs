@@ -54,8 +54,12 @@ pub fn numa_processor_map(length: u32, nodes: u32) -> Option<(u32, u32)> {
 pub const SYSTEM_FIRMWARE_TABLE_INFORMATION: u32 = 76;
 
 /// SystemPerformanceInformation: the CPU, memory and IO counters, the ones
-/// taskmgr's header and graphs read ([`SystemPerformanceInformation32`]).
+/// taskmgr's header and graphs read.
 pub const SYSTEM_PERFORMANCE_INFORMATION: u32 = 2;
+
+/// `AvailablePages` in SYSTEM_PERFORMANCE_INFORMATION on i386 (after four
+/// 64-bit counters and three 32-bit ones), an ULONG: the free pages.
+pub const PERFORMANCE_AVAILABLE_PAGES: usize = 0x2C;
 
 /// SystemProcessInformation: every process and its threads, what a task
 /// manager lists ([`SystemProcessInformation32`]).

@@ -87,8 +87,8 @@ fn raise_at(frame: &mut KTrapFrame, code: NtStatus, address: u32, parameters: &[
 }
 
 /// Le processus ne reçoit pas l'exception `record` : il se termine avec
-/// `status`. Sans débogueur ni port d'exception pour le dire, le journal le
-/// dit.
+/// `status`, le thread courant à son retour en mode utilisateur. Sans
+/// débogueur ni port d'exception pour le dire, le journal le dit.
 fn unhandled(record: &ExceptionRecord32, status: NtStatus) {
     let pid = ps::ethread::current_thread().map_or(0, |thread| thread.pid());
     let count = (record.number_parameters as usize).min(EXCEPTION_MAXIMUM_PARAMETERS);
@@ -197,8 +197,8 @@ fn is_privileged_instruction(eip: u32) -> bool {
 /// des fautes du mode utilisateur et pour `hal::idt` (le noyau qui touche la
 /// mémoire utilisateur), dans une région critique : la page d'une section
 /// de fichier se lit à sa faute (ADR-024) et peut attendre le disque ; un APC
-/// noyau normal (la fin du thread) n'est livré qu'une fois la faute finie,
-/// quand rien de Mm (la section lue, ses pages) n'est plus sur la pile.
+/// noyau normal (la suspension du thread) n'est livré qu'une fois la faute
+/// finie, quand personne n'attend plus la page qu'il lit.
 ///
 /// # IRQL
 /// < DISPATCH_LEVEL (hal le vérifie pour une faute du noyau). Peut bloquer.

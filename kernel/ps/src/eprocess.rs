@@ -7,7 +7,7 @@
 //! ensuite ([`crate::ethread::create_thread`]).
 //!
 //! Il se termine quand son dernier thread se termine
-//! ([`crate::exit::exit_thread`]), ou à la demande
+//! (`crate::exit::exit_thread`), ou à la demande
 //! ([`crate::exit::terminate_process`]) : ses handles sont fermés (rundown),
 //! son espace d'adresses rendu à Mm, son statut de sortie fixé et son objet
 //! signalé. L'objet processus vit ensuite tant qu'on le référence, et rend

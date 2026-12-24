@@ -26,8 +26,8 @@ use abi::file::{
     FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT, FILE_WRITE_DATA, FILE_WRITE_THROUGH,
 };
 use abi::ntstatus::{
-    NtStatus, STATUS_ACCESS_DENIED, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_DEVICE_REQUEST,
-    STATUS_INVALID_PARAMETER, STATUS_IO_TIMEOUT, STATUS_SUCCESS, STATUS_TIMEOUT,
+    NtStatus, STATUS_ACCESS_DENIED, STATUS_CANCELLED, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_DEVICE_REQUEST,
+    STATUS_INVALID_PARAMETER, STATUS_IO_TIMEOUT, STATUS_SUCCESS, STATUS_TIMEOUT, STATUS_WAIT_0,
 };
 use abi::object::OBJ_INHERIT;
 use abi::pipe::{
@@ -268,11 +268,18 @@ fn fs_control_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
                 Wait::Ready => STATUS_SUCCESS,
                 // Waited here, whatever the file's mode (see the module).
                 Wait::Pending(due) => {
-                    // At its due time, the wait is withdrawn; unless an
-                    // instance took it meanwhile, which finishes it once
-                    // NPFS's lock is released: wait for that.
-                    if request.wait(due) == STATUS_TIMEOUT && !call.file.cancel_request(&request, STATUS_IO_TIMEOUT) {
-                        request.wait(None);
+                    // At its due time, or if the thread is to end, the wait
+                    // is withdrawn; unless an instance took it meanwhile,
+                    // which finishes it once NPFS's lock is released: wait
+                    // for that.
+                    let withdrawn = match request.wait(due) {
+                        STATUS_WAIT_0 => None,
+                        STATUS_TIMEOUT => Some(STATUS_IO_TIMEOUT),
+                        _ => Some(STATUS_CANCELLED),
+                    };
+                    if let Some(status) = withdrawn {
+                        call.file.cancel_request(&request, status);
+                        request.wait_cancelled();
                     }
                     request.take().expect("a finished wait keeps its end").status
                 }

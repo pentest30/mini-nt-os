@@ -72,7 +72,6 @@ use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, Ordering};
 use ex::event::{Event, EVENT_MODIFY_STATE, EVENT_TYPE};
 use io_manager::{File, FILE_TYPE};
-use ke::apc::in_critical_region;
 use ke::usermem::UserPtr;
 use ob::{AccessMask, Handle, HandleAttributes, Object, ObjectRef};
 
@@ -219,7 +218,7 @@ pub(super) fn nt_create_file(arguments: &[u32]) -> NtStatus {
         unreachable!("11 arguments")
     };
     let open = Open { desired, file_attributes, share, disposition, options, ea_length };
-    status(in_critical_region(|| create_file(out, attributes, iosb, open)))
+    status(create_file(out, attributes, iosb, open))
 }
 
 /// NtOpenFile(*FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock,
@@ -227,7 +226,7 @@ pub(super) fn nt_create_file(arguments: &[u32]) -> NtStatus {
 pub(super) fn nt_open_file(arguments: &[u32]) -> NtStatus {
     let [out, desired, attributes, iosb, share, options] = arguments[..6] else { unreachable!("6 arguments") };
     let open = Open { desired, file_attributes: 0, share, disposition: FILE_OPEN, options, ea_length: 0 };
-    status(in_critical_region(|| create_file(out, attributes, iosb, open)))
+    status(create_file(out, attributes, iosb, open))
 }
 
 /// Écrit `bytes` en `buffer`, d'au moins leur taille.

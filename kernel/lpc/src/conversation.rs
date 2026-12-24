@@ -22,8 +22,12 @@
 //! Pas encore : la section d'un serveur (`ServerView`), les rappels (une
 //! requête envoyée en réponse), le message `LPC_PORT_CLOSED` (le dernier
 //! handle d'un port client fermé), NtReadRequestData et NtWriteRequestData.
-//! Un thread qui se termine pendant son attente laisse son inscription,
-//! qu'écrase la suivante de son TID.
+//!
+//! Un thread dont la fin est demandée pendant son attente (en mode
+//! utilisateur) en sort comme un autre : il se désinscrit et laisse une
+//! attente finie, où que le serveur en soit. Pas encore acceptée, sa
+//! connexion ne peut plus l'être ; déjà acceptée, le serveur ne trouve plus
+//! personne à réveiller ([`complete`]).
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -46,7 +50,7 @@ use ke::sched::KePlatform;
 use mm::section::Section;
 use ob::Object;
 
-use crate::port::{next_message_id, Message, Port, PortKind, HEADER_LENGTH};
+use crate::port::{next_message_id, Message, Port, PortKind, ViewRelease, HEADER_LENGTH};
 
 /// La section qu'un client partage avec le serveur (PORT_VIEW de
 /// NtConnectPort).
@@ -130,8 +134,7 @@ impl Drop for Waiter {
 /// Les threads qui attendent, par TID.
 static WAITERS: KSpinLock<BTreeMap<u32, Arc<Waiter>>> = KSpinLock::new(BTreeMap::new());
 
-/// Inscrit `waiter` sous son TID ; une inscription laissée par un thread
-/// mort du même TID est remplacée.
+/// Inscrit `waiter` sous son TID.
 fn register(waiter: &Arc<Waiter>) {
     WAITERS.lock().insert(waiter.client.unique_thread, waiter.clone());
 }
@@ -158,10 +161,19 @@ fn waiter(client: ClientId32, message_id: u32) -> Result<Arc<Waiter>, NtStatus> 
 /// Le client de `waiter` a fini d'attendre : il se désinscrit et prend son
 /// état, en y laissant [`Waiting::Done`]. Un serveur qui l'a trouvé avant
 /// qu'il se désinscrive n'a pas encore son état (la recherche et l'état sont
-/// sous deux verrous) : il le trouvera fini.
+/// sous deux verrous) : il le trouvera fini. Accepté mais parti sans attendre
+/// d'être réveillé, il n'est plus parmi ceux que [`complete`] réveille.
 fn finish(waiter: &Arc<Waiter>) -> Waiting {
     unregister(waiter);
-    core::mem::replace(&mut *waiter.state.lock(), Waiting::Done)
+    let state = core::mem::replace(&mut *waiter.state.lock(), Waiting::Done);
+    if matches!(state, Waiting::Connection { answer: Answer::Accepted, .. }) {
+        let mut pending = PENDING_COMPLETIONS.lock();
+        let port = pending.iter().find(|(_, other)| Arc::ptr_eq(other, waiter)).map(|(&port, _)| port);
+        let left = port.and_then(|port| pending.remove(&port));
+        drop(pending);
+        drop(left);
+    }
+    state
 }
 
 /// Ce que le client de `waiter`, réveillé, reprend de sa connexion.
@@ -262,14 +274,17 @@ pub fn connect(
 /// `info` (tronquées à ce que le port admet), que le client reçoit. Refusée,
 /// le client est réveillé aussitôt, et rien n'est rendu ; acceptée, la
 /// section du client est projetée chez le serveur (`map`, qui rend
-/// l'adresse de la vue), et le port de communication du serveur, de
-/// contexte `context`, relié au port client, est rendu : le client attend
-/// [`complete`]. Une projection qui échoue refuse la connexion.
+/// l'adresse de la vue et de quoi la défaire), et le port de communication du
+/// serveur, de contexte `context`, relié au port client, est rendu : le
+/// client attend [`complete`]. La vue est défaite avec ce port
+/// ([`Port::set_view_release`]). Une projection qui échoue refuse la
+/// connexion.
 ///
 /// # Errors
 /// `STATUS_REPLY_MESSAGE_MISMATCH` si le thread n'attend pas cette
-/// connexion, si elle a déjà sa réponse, ou si le serveur n'est pas celui de
-/// son port ; celles de `map`.
+/// connexion, si elle a déjà sa réponse, si le serveur n'est pas celui de
+/// son port, ou si le thread est parti pendant la projection ; celles de
+/// `map`.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL (`map` projette une vue).
@@ -280,7 +295,7 @@ pub fn accept(
     info: &[u8],
     accept: bool,
     context: u32,
-    map: impl FnOnce(&ClientView) -> Result<u32, NtStatus>,
+    map: impl FnOnce(&ClientView) -> Result<(u32, ViewRelease), NtStatus>,
 ) -> Result<Option<Accepted>, NtStatus> {
     answer_connection(&waiter(client, message_id)?, server_pid, info, accept, context, map)
 }
@@ -294,7 +309,7 @@ fn answer_connection(
     info: &[u8],
     accept: bool,
     context: u32,
-    map: impl FnOnce(&ClientView) -> Result<u32, NtStatus>,
+    map: impl FnOnce(&ClientView) -> Result<(u32, ViewRelease), NtStatus>,
 ) -> Result<Option<Accepted>, NtStatus> {
     let mut state = waiter.state.lock();
     let Waiting::Connection { client_port, info: client_info, view, answer } = &mut *state else {
@@ -319,31 +334,37 @@ fn answer_connection(
         waiter.wake();
         return mapped.map(|_| None);
     }
-    let remote_base = mapped.expect("checked above");
     let server_port = Port::communication(PortKind::ServerCommunication, &connection);
     server_port.set_context(context);
+    let remote_base = mapped.expect("checked above").map(|(base, release)| {
+        server_port.set_view_release(release);
+        base
+    });
     server_port.connect_to(&client_port);
     client_port.connect_to(&server_port);
     {
-        // Still `Connection`: the client wakes only on a refusal (above) or
-        // through `complete`, which needs the entry inserted below; its wait
-        // has neither alert nor timeout, and a thread terminated in it never
-        // returns to `connect`.
         let mut state = waiter.state.lock();
-        if let Waiting::Connection { view, answer, .. } = &mut *state {
-            if let Some(view) = view {
-                view.remote_base = remote_base.unwrap_or(0);
-            }
-            *answer = Answer::Accepted;
+        // The client may have left while its view was mapped: its thread is
+        // to end. The server's port, dropped outside the lock, undoes the
+        // view.
+        let Waiting::Connection { view, answer, .. } = &mut *state else {
+            drop(state);
+            return Err(STATUS_REPLY_MESSAGE_MISMATCH);
+        };
+        if let Some(view) = view {
+            view.remote_base = remote_base.unwrap_or(0);
         }
+        *answer = Answer::Accepted;
+        // Under the client's lock: leaving after this, it finds its entry.
+        PENDING_COMPLETIONS.lock().insert(Arc::as_ptr(&server_port) as usize, waiter.clone());
     }
-    PENDING_COMPLETIONS.lock().insert(Arc::as_ptr(&server_port) as usize, waiter.clone());
     let client_view = view.zip(remote_base).map(|(view, base)| (base, view.size));
     Ok(Some(Accepted { port: server_port, client_view }))
 }
 
 /// Les clients acceptés qui attendent [`complete`], par port de
-/// communication du serveur (ClientThread).
+/// communication du serveur (ClientThread). Pris sous l'état d'un client,
+/// jamais l'inverse.
 static PENDING_COMPLETIONS: KSpinLock<BTreeMap<usize, Arc<Waiter>>> = KSpinLock::new(BTreeMap::new());
 
 /// NtCompleteConnectPort : réveille le client dont le serveur a accepté la
@@ -513,9 +534,73 @@ fn answer_request(waiter: &Arc<Waiter>, header: &PortMessage32, data: Vec<u8>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::sync::atomic::{AtomicU32, Ordering};
 
     fn header(data: u16, total: u16) -> PortMessage32 {
         PortMessage32 { data_length: data, total_length: total, ..PortMessage32::default() }
+    }
+
+    /// The mapping of a client without a section.
+    fn no_view(_: &ClientView) -> Result<(u32, ViewRelease), NtStatus> {
+        panic!("a client without a section has nothing to map")
+    }
+
+    /// A client that waits for its connection by the message `message_id`.
+    fn connecting(connection: &Arc<Object<Port>>, tid: u32, message_id: u32, view: Option<ClientView>) -> Arc<Waiter> {
+        let waiter = Waiter::new(
+            ClientId32 { unique_process: 20, unique_thread: tid },
+            message_id,
+            Waiting::Connection {
+                client_port: Port::communication(PortKind::Client, connection),
+                info: alloc::vec![],
+                view,
+                answer: Answer::Pending,
+            },
+        );
+        register(&waiter);
+        waiter
+    }
+
+    fn is_pending(waiter: &Arc<Waiter>) -> bool {
+        PENDING_COMPLETIONS.lock().values().any(|other| Arc::ptr_eq(other, waiter))
+    }
+
+    /// The client's thread is killed between NtAcceptConnectPort and
+    /// NtCompleteConnectPort: nothing keeps its wait, nor its port.
+    #[test]
+    fn a_client_that_leaves_once_accepted_is_forgotten() {
+        let connection = Port::create(0x10, 0x100, 16).expect("a port");
+        let waiter = connecting(&connection, 60, 17, None);
+        let server = accept(waiter.client, 17, 16, &[], true, 0x40, no_view).expect("accepted").expect("a port").port;
+        assert!(is_pending(&waiter), "accepted, waiting for the completion");
+        let port = Arc::downgrade(&take_connection(&waiter).expect("accepted").port);
+        assert!(!is_pending(&waiter), "nobody left to wake");
+        assert_eq!(Arc::strong_count(&waiter), 1, "nothing else keeps it");
+        assert!(port.upgrade().is_none() && server.connected().is_none(), "its port went with it");
+        assert_eq!(complete(&server).err(), Some(STATUS_INVALID_PARAMETER), "nobody waits");
+    }
+
+    /// The client's thread is killed while the server maps its section: the
+    /// connection is refused and the view undone, once.
+    #[test]
+    fn a_client_that_leaves_during_the_mapping_is_not_accepted() {
+        static RELEASED: AtomicU32 = AtomicU32::new(0);
+        let connection = Port::create(0x10, 0x100, 16).expect("a port");
+        let section = Section::create_pagefile(0x1000, mm::vad::PageProtect::READWRITE).expect("a section");
+        let view = ClientView { section, offset: 0, size: 0x1000, base: 0x10_0000, remote_base: 0 };
+        let waiter = connecting(&connection, 64, 19, Some(view));
+        let map = |_: &ClientView| {
+            assert!(take_connection(&waiter).is_err(), "not accepted yet");
+            let release: ViewRelease = Box::new(|| {
+                RELEASED.fetch_add(1, Ordering::Relaxed);
+            });
+            Ok((0x20_0000, release))
+        };
+        let refused = accept(waiter.client, 19, 16, &[], true, 0, map).err();
+        assert_eq!(refused, Some(STATUS_REPLY_MESSAGE_MISMATCH));
+        assert_eq!(RELEASED.load(Ordering::Relaxed), 1, "the server's view is undone");
+        assert!(!is_pending(&waiter));
+        assert_eq!(Arc::strong_count(&waiter), 1, "nothing else keeps it");
     }
 
     #[test]
@@ -543,24 +628,23 @@ mod tests {
         );
         register(&waiter);
         assert_eq!(
-            accept(client, 8, 16, &[], true, 0, |_| Ok(0)).err(),
+            accept(client, 8, 16, &[], true, 0, no_view).err(),
             Some(STATUS_REPLY_MESSAGE_MISMATCH),
             "another message"
         );
         let stranger = ClientId32 { unique_process: 28, unique_thread: 24 };
         assert_eq!(
-            accept(stranger, 7, 16, &[], true, 0, |_| Ok(0)).err(),
+            accept(stranger, 7, 16, &[], true, 0, no_view).err(),
             Some(STATUS_REPLY_MESSAGE_MISMATCH),
             "another process"
         );
         assert_eq!(
-            accept(client, 7, 12, &[], true, 0, |_| Ok(0)).err(),
+            accept(client, 7, 12, &[], true, 0, no_view).err(),
             Some(STATUS_REPLY_MESSAGE_MISMATCH),
             "another server"
         );
         let long = [9u8; 0x20];
-        let server =
-            accept(client, 7, 16, &long, true, 0x40, |_| Ok(0)).expect("accepted").expect("a server port").port;
+        let server = accept(client, 7, 16, &long, true, 0x40, no_view).expect("accepted").expect("a server port").port;
         assert_eq!((server.kind(), server.context()), (PortKind::ServerCommunication, 0x40));
         {
             let state = waiter.state.lock();
@@ -570,7 +654,7 @@ mod tests {
             assert!(Arc::ptr_eq(&server.connected().expect("connected"), client_port));
         }
         assert_eq!(
-            accept(client, 7, 16, &[], true, 0, |_| Ok(0)).err(),
+            accept(client, 7, 16, &[], true, 0, no_view).err(),
             Some(STATUS_REPLY_MESSAGE_MISMATCH),
             "answered once"
         );
@@ -637,7 +721,7 @@ mod tests {
             },
         );
         register(&waiter);
-        assert!(accept(client, 9, 16, &[7, 7], false, 0, |_| Ok(0)).expect("answered").is_none(), "no server port");
+        assert!(accept(client, 9, 16, &[7, 7], false, 0, no_view).expect("answered").is_none(), "no server port");
         {
             let state = waiter.state.lock();
             let Waiting::Connection { client_port, info, answer, .. } = &*state else { panic!("a connection") };
@@ -716,7 +800,7 @@ mod tests {
             },
         );
         register(&waiter);
-        let server = accept(client, 15, 16, &[], true, 0x40, |_| Ok(0)).expect("accepted").expect("a server port").port;
+        let server = accept(client, 15, 16, &[], true, 0x40, no_view).expect("accepted").expect("a server port").port;
         assert_eq!(complete(&server), Ok(()));
         // A reply and a second accept find the client, and are preempted.
         let found = super::waiter(client, 15).expect("still registered");
@@ -730,7 +814,7 @@ mod tests {
             "a reply to a connection"
         );
         assert_eq!(
-            answer_connection(&found, 16, &[], true, 0, |_| Ok(0)).err(),
+            answer_connection(&found, 16, &[], true, 0, no_view).err(),
             Some(STATUS_REPLY_MESSAGE_MISMATCH),
             "answered once"
         );

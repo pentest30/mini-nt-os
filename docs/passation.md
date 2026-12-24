@@ -1,5 +1,27 @@
 # Notes de passation
 
+- **Un thread tué rend ce que tient sa pile noyau** (`claude/thread-end-unwind`, Ps et Ke ;
+  [ADR-034](03-decisions.md#adr-034--la-fin-dun-thread-est-livrée-à-son-retour-en-mode-utilisateur--un-service-en-cours-rend-toujours-la-main),
+  proposée).
+  - **Avant.** La fin d'un thread tombait au milieu de n'importe quel service, qui ne rendait jamais la main : 27 sortes
+    de fins sur 33 laissaient de la mémoire dans le noyau, de 60 octets à 8,6 Kio par fin.
+  - **Ce qui change.** La fin est demandée par un drapeau du thread de Ke, qui interrompt ses attentes en mode
+    utilisateur ; le service rend la main, puis le thread se termine juste avant de revenir en mode utilisateur. Un
+    rappel de win32k finit d'abord. Une attente en mode noyau va à son terme.
+  - **À savoir pour écrire un service.** Une attente en mode utilisateur peut finir par `STATUS_THREAD_IS_TERMINATING`
+    : le service défait alors ce qu'il a commencé. Une attente en mode noyau doit être bornée par le noyau.
+  - **Les régions critiques** de `sys/device.rs`, `sys/file.rs` et `vmsvga` sont retirées. Celle de
+    `io::request::Deferred` reste, contre la suspension d'un thread qui doit finir les demandes des autres.
+  - **Vérifié** le 2026-12-24 : `thread-kill`, nouveau, échoue sur l'ancien noyau et passe sur AMD, sur Intel (0 octet de
+    plus après 432 fins de threads et 16 de processus) et sur quatre processeurs (32 octets, une fois). Dans VirtualBox,
+    `SVGA1.EXE` tue treize processus qui dessinent sans perdre une page, sans les régions critiques d'avant (un run). Les
+    tests hôte de Ke et de Lpc couvrent les attentes interrompues et le client parti en pleine connexion.
+  - **À trancher par le mainteneur** : l'ADR-034.
+  - **Vu en chemin, pas corrigé.**
+    - Un mutex dont le dernier handle est fermé pendant qu'un thread le possède laisse 56 octets (`ex::mutant`, `Drop`,
+      déjà documenté dans le code).
+    - Un serveur LPC qui lâche le port d'un client accepté sans NtCompleteConnectPort laisse ce client attendre.
+    - Un thread suspendu par un programme pendant qu'il accède à un autre processus peut retarder la fin de celui-ci.
 - **`\Device\Svga0` : un programme dessine par la carte 3D de VirtualBox** (`claude/svga0-device`, M8, étape 1 du
   [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré) ;
   [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#le-fichier-de-périphérique), ADR-033).
@@ -8,9 +30,7 @@
     tampons (des sections de Mm) et ses surfaces ; ses commandes sont copiées une fois, vérifiées, puis mises en file.
     Les pages d'un tampon ne reviennent à Mm qu'une fois que la carte les a oubliées. La fermeture du fichier, donc la
     mort du processus, rend tout. La carte s'allume au premier fichier et s'éteint deux secondes après le dernier.
-  - **Aussi.** Io ouvre le périphérique d'un pilote par son seul nom (`Device::open_itself`). L'ouverture d'un fichier
-    et un contrôle de périphérique se font dans une région critique (`ke::apc::in_critical_region`) : un thread tué au
-    milieu perdait ce que tenait sa pile noyau, un tampon de 1 Mio à deux morts sur trois.
+  - **Aussi.** Io ouvre le périphérique d'un pilote par son seul nom (`Device::open_itself`).
   - **Vérifié** le 2026-12-24 dans VirtualBox 7.2.22, à un et à quatre processeurs : `SVGA1.EXE` dessine le triangle, le
     compare pixel par pixel (à 0 près), se fait refuser sept demandes hostiles, change le mode de l'écran, puis tue
     treize fois un processus qui dessine ; le nombre de pages prises ne bouge pas. En CI : 32 tests sur une fausse
@@ -18,9 +38,8 @@
   - **La suite** : l'étape 3, l'ICD `svga` sur cette interface
     ([ce qui manque pour elle](compat/m8-carte-3d.md#le-fichier-de-périphérique)). Aucun jeu ne se sert encore de la
     carte.
-  - **Vu en chemin, pas corrigé** : la fin d'un thread (l'APC noyau `exit_normal_routine` de `ps::ethread`) tombe au
-    milieu de n'importe quel service, et ce que tient sa pile noyau n'est jamais rendu. Seuls l'ouverture d'un fichier
-    et les contrôles de périphérique en sont protégés. Sous NT, elle attend le retour en mode utilisateur.
+  - **Vu en chemin, corrigé depuis** : un thread tué au milieu d'un service perdait ce que tenait sa pile noyau, un
+    tampon de 1 Mio à deux morts sur trois (l'entrée au-dessus).
 - **Le vérificateur des commandes 3D d'un processus** (`claude/svga0-verifier`, M8, étape 2 du
   [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré) ; [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#le-vérificateur),
   ADR-033).

@@ -25,7 +25,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::ntstatus::{
     NtStatus, STATUS_ABANDONED_WAIT_0, STATUS_KERNEL_APC, STATUS_MUTANT_NOT_OWNED, STATUS_SEMAPHORE_LIMIT_EXCEEDED,
-    STATUS_SUCCESS, STATUS_TIMEOUT, STATUS_USER_APC, STATUS_WAIT_0,
+    STATUS_SUCCESS, STATUS_THREAD_IS_TERMINATING, STATUS_TIMEOUT, STATUS_USER_APC, STATUS_WAIT_0,
 };
 use hal::irql::Irql;
 
@@ -365,6 +365,10 @@ pub struct KThread {
     pub wait_irql: Irql,
     /// Des APC peuvent encore lui être mis en file : faux une fois terminé.
     pub apc_queueable: bool,
+    /// Sa fin est demandée ([`ke_request_thread_end`]) : ses attentes en mode
+    /// utilisateur finissent aussitôt, `STATUS_THREAD_IS_TERMINATING`.
+    /// Baissé quand elle commence (`ke::apc::ke_rundown_apcs`).
+    pub end_requested: bool,
 }
 
 impl KThread {
@@ -408,6 +412,7 @@ impl KThread {
             ptr::addr_of_mut!((*this).special_apc_disable).write(0);
             ptr::addr_of_mut!((*this).wait_irql).write(Irql::Passive);
             ptr::addr_of_mut!((*this).apc_queueable).write(true);
+            ptr::addr_of_mut!((*this).end_requested).write(false);
         }
     }
 }
@@ -641,6 +646,12 @@ unsafe fn ki_wait_test<P: Platform>(obj: *mut DispatcherHeader, increment: u8) {
 /// (STATUS_INVALID_PARAMETER_MIX côté Nt*). Sans objet, un WaitAny avec timeout
 /// n'attend que celui-ci ([`ke_delay_execution_thread`]).
 ///
+/// Une attente en mode utilisateur (`wait_mode`) d'un thread dont la fin est
+/// demandée ([`ke_request_thread_end`]) finit aussitôt avec
+/// `STATUS_THREAD_IS_TERMINATING`, sans rien consommer, même si un objet est
+/// signalé : le service rend la main et le thread se termine à son retour en
+/// mode utilisateur (ADR-034). Une attente en mode noyau va à son terme.
+///
 /// # Safety
 /// Les objets sont initialisés et restent valides pendant l'attente ; le thread
 /// courant a été initialisé par [`KThread::init`].
@@ -679,6 +690,14 @@ pub unsafe fn ke_wait_for_multiple_objects<P: Platform>(
         // SAFETY (jusqu'à la fin de l'itération) : verrou tenu ; les objets, le
         // thread et `blocks` (count blocs) sont valides (garanti par l'appelant).
         unsafe {
+            // Sa fin est demandée, avant l'attente ou pendant qu'un APC noyau
+            // l'interrompait (une suspension). Le mode d'abord : les tests
+            // hôte d'Io attendent en mode noyau sans thread courant.
+            if wait_mode == ProcessorMode::User && (*thread).end_requested {
+                DISPATCHER_LOCK.release::<P>(old_irql);
+                return STATUS_THREAD_IS_TERMINATING;
+            }
+
             // APC utilisateur en file : une attente alertable en mode
             // utilisateur retourne aussitôt, et le thread le recevra.
             if alertable
@@ -1071,6 +1090,44 @@ pub unsafe fn ki_thread_exit<P: Platform>(thread: *mut KThread) {
         }
         (*thread).header.signal_state = 1;
         ki_wait_test::<P>(ptr::addr_of_mut!((*thread).header), IO_NO_INCREMENT);
+    }
+}
+
+/// La fin de `thread` est demandée (PspTerminateThreadByPointer) : son attente
+/// en mode utilisateur, en cours ou à venir, finit avec
+/// `STATUS_THREAD_IS_TERMINATING`, et Ps le termine à son prochain retour en
+/// mode utilisateur (`ke::sched::current_thread_end_requested`), sa pile noyau
+/// déroulée. Un thread qui s'exécute sur un autre processeur en est tiré du
+/// mode utilisateur par une interruption. Le thread réveillé est relevé
+/// d'`increment`. `false`, sans effet, si sa fin était déjà demandée ou s'il
+/// se termine.
+///
+/// Mino tient cette demande dans un drapeau du thread, là où NT met en file
+/// un APC en mode utilisateur (ADR-034) : l'attente n'a pas à être alertable,
+/// et aucun APC d'un programme ne passe devant.
+///
+/// # Safety
+/// `thread` est valide.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub unsafe fn ke_request_thread_end<P: Platform>(thread: *mut KThread, increment: u8) -> bool {
+    // SAFETY: garanti par l'appelant ; verrou tenu de acquire à release.
+    unsafe {
+        let old_irql = DISPATCHER_LOCK.acquire::<P>();
+        let requested = (*thread).apc_queueable && !(*thread).end_requested;
+        if requested {
+            (*thread).end_requested = true;
+            if (*thread).state == ThreadState::Waiting {
+                if (*thread).wait_mode == ProcessorMode::User {
+                    ki_unwait_thread::<P>(thread, STATUS_THREAD_IS_TERMINATING, increment);
+                }
+            } else if (*thread).state == ThreadState::Running && thread != P::current_thread() {
+                P::request_remote_apc_interrupt(thread);
+            }
+        }
+        DISPATCHER_LOCK.release::<P>(old_irql);
+        requested
     }
 }
 

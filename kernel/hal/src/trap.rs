@@ -135,6 +135,40 @@ pub fn set_user_return_hook(hook: Option<TrapHook>) {
     USER_RETURN_HOOK.store(hook.map_or(0, |f| f as usize), Ordering::Release);
 }
 
+/// The last thing the kernel does before user mode: a `fn()`, or 0.
+static USER_EXIT_HOOK: AtomicUsize = AtomicUsize::new(0);
+
+/// Plugs `hook` into every way to user mode, once nothing is left on the
+/// kernel stack: after the return hook of a gate, a user exception or
+/// SYSENTER, after an interrupt taken in user mode (its EOI sent, the IRQL
+/// back to PASSIVE_LEVEL), and before a thread's first user instruction. It
+/// is called with interrupts masked, on the thread's kernel stack, and
+/// returns with interrupts masked; it may not return (the end of the thread).
+///
+/// # IRQL
+/// Any level.
+pub fn set_user_exit_hook(hook: Option<fn()>) {
+    USER_EXIT_HOOK.store(hook.map_or(0, |f| f as usize), Ordering::Release);
+}
+
+/// The exit hook ([`set_user_exit_hook`]), interrupts masked.
+pub(crate) fn user_exit() {
+    let hook = USER_EXIT_HOOK.load(Ordering::Acquire);
+    if hook != 0 {
+        // SAFETY: only `set_user_exit_hook` stores into USER_EXIT_HOOK,
+        // always a `fn()`.
+        let hook: fn() = unsafe { core::mem::transmute(hook) };
+        hook();
+    }
+}
+
+/// [`user_exit`], for the interrupt stubs.
+#[cfg(target_os = "none")]
+#[unsafe(no_mangle)]
+extern "sysv64" fn hal_user_exit() {
+    user_exit();
+}
+
 /// Called by the gates, the user exception stubs and SYSENTER with their
 /// frame, interrupts masked, at the IRQL of the interrupted user code
 /// (PASSIVE_LEVEL). A gate without a hook gives EAX
@@ -153,6 +187,9 @@ extern "sysv64" fn hal_trap_dispatch(frame: &mut KTrapFrame) {
         // always a `TrapHook`.
         let hook: TrapHook = unsafe { core::mem::transmute(hook) };
         hook(frame);
+    }
+    if frame.cs & 3 == 3 {
+        user_exit();
     }
 }
 
@@ -236,8 +273,9 @@ static HAL_ENTRY_HANDLERS: [core::sync::atomic::AtomicU64; 9] = [const { core::s
 /// IDT entry. From kernel mode, the stub jumps to the handler, the stack as
 /// the CPU left it. From user mode, it swaps GS first; for an interrupt, it
 /// also keeps the user's GS selector and gives the handler a kernel-mode
-/// frame, whose IRETQ comes back to the stub: it swaps GS again, loads the
-/// selector and returns with the CPU's frame.
+/// frame, whose IRETQ comes back to the stub: it calls the exit hook
+/// ([`set_user_exit_hook`]), swaps GS again, loads the selector and returns
+/// with the CPU's frame.
 #[cfg(target_os = "none")]
 pub(crate) fn entry_stub(entry: Entry, handler: u64) -> u64 {
     unsafe extern "C" {
@@ -445,6 +483,31 @@ core::arch::global_asm!(
     "   mov eax, cs",
     "   xchg rax, [rsp]",
     "   call 3f",
+    // The exit hook, which may end the thread: interrupts masked (the
+    // pushed RFLAGS), RSP on the slot, a multiple of 16. The user's
+    // registers a call may change are kept; the kernel has no SSE state.
+    "   push rax",
+    "   push rcx",
+    "   push rdx",
+    "   push rsi",
+    "   push rdi",
+    "   push r8",
+    "   push r9",
+    "   push r10",
+    "   push r11",
+    "   sub rsp, 8",
+    "   cld",
+    "   call hal_user_exit",
+    "   add rsp, 8",
+    "   pop r11",
+    "   pop r10",
+    "   pop r9",
+    "   pop r8",
+    "   pop rdi",
+    "   pop rsi",
+    "   pop rdx",
+    "   pop rcx",
+    "   pop rax",
     "   xchg rax, [rsp]",
     "   swapgs",
     "   mov gs, eax",
