@@ -1,5 +1,33 @@
 # Notes de passation
 
+- **Quake avec les threads GUI libres, et l'horloge à la demande avec WHPX** (`claude/docs-m8-quake-p5`, M8, des
+  docs ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)).
+  - **Mesuré** le 2026-12-23 (le point 4) et dans la nuit du 24 (p5, puis deux runs avec la PR 305), avec WHPX, QEMU
+    tenu sur les cœurs de l'hôte, sur secteur, sans autre QEMU, les autres processus à 6 % de l'hôte au plus :
+    quinze runs de `quake-timedemo`.
+  - **Quatre processeurs ne font pas mieux qu'un.** Sur les cœurs de performance : de 5,0 à 6,7 images par seconde à
+    un processeur, de 4,7 à 6,4 à quatre. Deux runs identiques diffèrent de 20 à 30 %. Le second critère du M8 n'est
+    pas atteint.
+  - **Deux lectures de « 4 cœurs de l'hôte ».** `--host-cores performance` (le masque 0xf) donne deux cœurs physiques
+    à deux threads ; le masque 0x35, quatre cœurs distincts de deux classes (un run : 5,4, dans l'écart).
+  - **Où va le temps.** À un processeur, le code de llvmpipe compilé à la volée prend environ 70 % du processeur ; à
+    quatre, chaque processeur est inactif 35 à 38 % du temps, et ce code prend environ 1,8 fois plus de processeur
+    par image (sans doute deux processeurs virtuels par cœur, une inférence). Le
+    thread du moteur attend wined3d à chaque Lock et Unlock (des Sleep(0) dans `wined3d_resource_map` et
+    `wined3d_resource_unmap`) : environ 120 ms par image, à un processeur comme à quatre.
+  - **Estimé** : même répartie sans aucun coût, la rastérisation donnerait au plus 14 images par seconde sur quatre
+    cœurs entiers, 10 sur les deux cœurs de performance.
+  - **La PR 305 avec WHPX** ([`compat/m8-timers.md`](compat/m8-timers.md#lhorloge-à-la-demande-2026-12-23)) :
+    environ 100 interruptions d'horloge par seconde et par processeur au lieu de 1 000 ; le débit dans l'écart (−2 %
+    à un processeur, +6 % à quatre).
+  - **Corrigé.** Sous WHPX, le drapeau HLT du moniteur de QEMU dit chaque AP arrêté et le processeur 0 actif, quoi
+    qu'ils fassent. Les conclusions de l'étape 7 de `m8-smp.md`, relues par l'adresse : les AP inactifs des runs 4s et
+    4p du 2026-12-18 et du troisième run de `d3d9-fps` tiennent ; l'estimation de 11 à 13 images par seconde est
+    réfutée. `CLAUDE.md`, `m8-direct3d.md`, cette page et la feuille de route (la mesure du
+    second critère seulement : la case reste vide, le seuil de 20 aussi) suivent.
+  - **Vérifié** : les traces du moteur, les compteurs du noyau et le masque 0x35 étaient des correctifs temporaires,
+    jamais commités ; la PR ne change que des docs.
+  - **Ce qui reste.** Le critère est au mainteneur.
 - **L'horloge n'interrompt que quand il le faut** (`claude/clock-one-shot`, M8, HAL et Ke ; ADR-028,
   acceptée le 2026-12-23 ; [`compat/m8-timers.md`](compat/m8-timers.md#lhorloge-à-la-demande-2026-12-23)).
   - **Avant.** 1 000 interruptions par seconde, même au repos. Pendant *Ghost Recon*, VirtualBox n'en livrait que 780 :
@@ -21,8 +49,8 @@
   - **Sous VirtualBox** (2026-12-23) : le mainteneur a joué une mission de *Ghost Recon*, le son est normal. La carte
     est à 100 % de sa vitesse, l'horloge virtuelle sans retard, pour 542 à 668 interruptions par seconde. C'est une
     seule mission, de cinq minutes environ.
-  - **Ce qui reste.** Mesurer avec WHPX. Un programme qui dort une milliseconde en boucle demande encore près de
-    1 000 interruptions par seconde.
+  - **Ce qui reste.** Un programme qui dort une milliseconde en boucle demande encore près de 1 000 interruptions
+    par seconde. Mesuré avec WHPX le 2026-12-24, sur Quake (l'entrée au-dessus).
 - **Un son sans trou** (`claude/hda-steady-stream`, M8, `hda`, Io, Ke, Ps).
   - **Avant.** Le son de *Ghost Recon* était haché sous VirtualBox : 107 silences en 19 s.
   - **Ce qui change.** Une voix continue tant qu'il reste 1 Kio devant la lecture ; 32 descripteurs de 4 Kio ; la
@@ -372,7 +400,7 @@
   - **Le second critère du M8 n'est pas atteint.** Les threads de llvmpipe sont des threads GUI : le `DllMain` de
     l'ICD pose un crochet WH_CALLWNDPROC sur chaque thread qui démarre (`stw_tls_data_create` de Mesa), et Mino
     garde les threads GUI sur le processeur de démarrage. Les relevés du processeur 0 par le moniteur de QEMU, les
-    trois AP restant arrêtés :
+    trois AP restant inactifs (par leur adresse ; corrigé le 2026-12-24) :
     - la rastérisation de llvmpipe, 66 % ;
     - le thread de wined3d, 24,8 % ;
     - les fautes de pages à zéro, 5,3 % ;
@@ -387,7 +415,8 @@
       démarrage que le temps d'un appel à win32k ;
     - un correctif de l'ICD, qui serait un contournement ;
     - revoir le critère : même répartie, la rastérisation ne donnerait que 4,5 à 5,4 images par seconde sur les
-      cœurs d'efficacité, 11 à 13 sur les deux cœurs de performance (estimé).
+      cœurs d'efficacité, 11 à 13 sur les deux cœurs de performance (estimé). Corrigé le 2026-12-24 : réfuté par
+      la mesure (l'entrée « Quake avec les threads GUI libres »).
 - ***Ghost Recon* depuis le CD du mainteneur, jusqu'au contrôle de SafeDisc** (`claude/m8-ghost-recon-safedisc`,
   M8, `xtask` et un banc ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#le-cd-du-mainteneur-safedisc-v2-le-2026-12-12)).

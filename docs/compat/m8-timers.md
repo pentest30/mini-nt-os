@@ -449,6 +449,21 @@ Ce que ces mesures ne disent pas :
 - le noyau à 78 % lisait le disque en PIO, celui-ci le lit par DMA. Le noyau à 100 interruptions par seconde de la
   première table, lui, était aussi en PIO : c'est lui qui désigne l'horloge.
 
+**Avec WHPX** (2026-12-24 ; Quake, `quake-timedemo`, QEMU tenu sur les cœurs de performance de l'hôte, un run par
+noyau ; [le détail](m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)). `main` 0ad08986 avec le code de la
+PR 305, comparé au même noyau sans elle, avec les mêmes traces et les mêmes compteurs temporaires :
+
+| | 1 000 par seconde (p5-1d, p5-4d) | à la demande (305-1, 305-4) |
+|---|---|---|
+| Interruptions d'horloge par seconde pendant la démo, un processeur | 1 000, par conception (pas compté) | 105 |
+| Les mêmes, par processeur, à quatre | 1 000, par conception (pas compté) | 93 à 96 |
+| IPI de l'horloge, sur tout le run à quatre processeurs | — | 19 |
+| Images par seconde, un processeur | 6,54 | 6,41 (−2 %) |
+| Images par seconde, quatre processeurs | 4,96 | 5,26 (+6 %) |
+
+Deux runs identiques de Quake diffèrent de 20 à 30 % : les écarts de débit sont dans ce bruit, et rien n'en est
+conclu.
+
 **Les auto-tests** (`ntoskrnl::clock_check`) :
 - *au repos* : le thread de démarrage attend 300 ms ; chaque processeur doit prendre au plus 250 interruptions par
   seconde (`smoke`, et `smp-boot` sur les quatre) ;
@@ -493,7 +508,7 @@ seconde), un timer périodique sans dérive.
 
 ## Pas encore
 
-- *Ghost Recon* n'a été rejoué que sur une mission dans la machine virtuelle du mainteneur, et l'horloge à la demande
-  n'a pas été mesurée avec WHPX.
+- *Ghost Recon* n'a été rejoué que sur une mission dans la machine virtuelle du mainteneur. Avec WHPX, l'horloge à
+  la demande n'a été mesurée que sur Quake, un run à un processeur et un à quatre.
 - Un programme qui dort une milliseconde en boucle demande encore près de 1 000 interruptions par seconde. VirtualBox
   peut prendre du retard avec lui.

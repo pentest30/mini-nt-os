@@ -17,6 +17,7 @@ par seconde sur un seul ([`m8-direct3d.md`](m8-direct3d.md)). L'ADR-029 fixe la 
 | 6. Le nombre annoncé | Plus bas : le nombre de processeurs et les affinités annoncés aux programmes | `smp-count` |
 | 7. Mesures | Plus bas : `d3d9-fps` et `quake-timedemo` à 1 et 4 processeurs avec WHPX ; le second critère du M8 n'est pas atteint | `d3d9-fps`, `quake-timedemo` |
 | 8. Le verrou de USER | Plus bas : les threads GUI sur tous les processeurs, win32k sous un verrou global (ADR-031) | `gui-smp` |
+| 9. Quake, les threads libres | Plus bas : `quake-timedemo` à 1 et 4 processeurs après l'étape 8, qui appelle Sleep(0), où va le temps ; quatre processeurs ne font pas mieux qu'un | `quake-timedemo` |
 
 ## Étape 3 : les AP démarrent
 
@@ -248,7 +249,10 @@ l'écran. Les traces de Quake (`+r_speeds 1 +host_speeds 1`) sont temporaires, j
   plus se synchroniser. Le troisième run le montre :
   - la sonde (`winlogon.exe` sur le disque de ce scénario) a dix threads GUI, dont neuf convertis par le crochet de
     Mesa ;
-  - dans les 57 relevés pris pendant ses mesures, les trois AP sont arrêtés.
+  - dans les relevés pris pendant ses mesures, les trois AP sont inactifs : dans les 139 relevés du run, chacun est
+    à une même adresse du noyau dans 136 à 139, où le processeur 0 est aussi dans 93, et jamais en mode
+    utilisateur (relu par l'adresse le 2026-12-24 ; le drapeau HLT de QEMU ne dit rien sous WHPX,
+    [étape 9](#étape-9--quake-avec-les-threads-gui-libres)).
 - **Les cœurs de l'hôte comptent.** Sur les cœurs de performance, la scène va 1,4 fois plus vite que sur les cœurs
   d'efficacité. Sans affinité, elle va moins vite que sur les uns et les autres, comme le 2026-12-17 : le processeur
   virtuel reste sur les cœurs d'efficacité et passe de l'un à l'autre. La charge de chaque processeur logique,
@@ -307,8 +311,9 @@ bas.
 **Où va le processeur de démarrage.** Le moniteur de QEMU a relevé 600 fois les registres de la machine virtuelle,
 toutes les 0,1 s pendant 63 s de la démo (run 4s). Les relevés sont attribués comme le 2026-12-11 : symboles du
 noyau, base des DLL, symboles du `libgallium_wgl.dll` construit, thread d'après la base de FS. Dans les 600, les
-trois AP sont arrêtés (HLT) : dans `ke::sched::idle_loop` pour 574 à 596 d'entre eux, le reste dans l'interruption
-de leur horloge. Le processeur 0 ne l'est jamais.
+trois AP sont inactifs : leur adresse est dans `ke::sched::idle_loop` pour 574 à 596 d'entre eux, le reste dans
+l'interruption de leur horloge. Le processeur 0 ne l'est jamais. (Corrigé le 2026-12-24 : cette lecture tient par
+l'adresse ; le drapeau HLT de QEMU, que la version précédente citait, ne dit rien sous WHPX, [étape 9](#étape-9--quake-avec-les-threads-gui-libres).)
 
 | Où | Part du processeur 0 |
 |---|---|
@@ -352,6 +357,10 @@ et 4d, à 2,2 et 2,3 images par seconde.
   traces, et le thread de wined3d borne vers 22. C'est un plafond : l'hôte n'a que deux cœurs de performance, et
   quatre processeurs virtuels s'y partageraient deux cœurs à deux threads chacun.
 
+**Corrigé le 2026-12-24 : cette estimation est réfutée.** Une fois les threads de rastérisation libres (étape 8),
+Quake fait de 4,7 à 6,4 images par seconde à quatre processeurs sur les cœurs de performance, pas plus qu'à un
+seul ([étape 9](#étape-9--quake-avec-les-threads-gui-libres)).
+
 Le critère demande une image toutes les 50 ms ; elle en prend 440 dans les runs sans affinité, 185 sur les cœurs de
 performance.
 
@@ -370,8 +379,9 @@ l'hôte.
   30 s vont de 165 à 226 ms, près de 4p (179 ms) et de 1p (194 ms), loin des 430 à 450 ms des runs sans affinité.
   Le changement est venu au milieu du run, pendant que d'autres sessions
   chargeaient l'hôte (leurs processus, de 4 à 15 %). Ce run n'a pas été relevé.
-- **Pas de threads sur les AP** : dans les 600 relevés du run 4p, les trois AP sont arrêtés, et quatre processeurs
-  n'y gagnent que 8 % sur un seul.
+- **Pas de threads sur les AP** : dans les 600 relevés du run 4p, chaque AP est à une même adresse du noyau dans 598
+  ou 599 relevés, et tous les threads de Mark V sont sur le processeur 0 (relu par l'adresse le 2026-12-24,
+  [étape 9](#étape-9--quake-avec-les-threads-gui-libres)). Quatre processeurs n'y gagnent que 8 % sur un seul.
 - **Ce qui reste inexpliqué.** Pendant 4a, la colonne de QEMU (la charge de l'hôte moins celle des autres
   processus) est montée d'environ un processeur virtuel, à 23 % en moyenne contre 12 à 14 % dans les autres runs.
   Ce n'est pas la vitesse du cœur : elle lit 12 et 12,5 % sur les deux classes de cœurs. Les processus courts des
@@ -398,6 +408,8 @@ du M8 et la première a été retenue : l'étape 8 la fait.
    Les leviers possibles : d'autres réglages du jeu, une autre scène de référence, un hôte plus rapide ou KVM (pas
    encore mesuré). Pour les mesures, QEMU tenu sur les cœurs de performance, ce que xtask ne fait pas. C'est à
    trancher.
+   **Corrigé le 2026-12-24** : les 11 à 13 images par seconde sont réfutées par la mesure, la rastérisation
+   répartie ([étape 9](#étape-9--quake-avec-les-threads-gui-libres)).
 
 ## Étape 8 : le verrou de USER, les threads GUI libres (ADR-031)
 
@@ -462,6 +474,188 @@ entrée au thread d'un crochet de bas niveau, et l'attente de la réponse (`sent
 - GDI est sous le même verrou : ReactOS met un verrou sur chaque objet de GDI et laisse GDI hors du verrou de USER.
   À reprendre si une mesure montre l'attente.
 - Le verrou n'hérite pas de priorité : le thread d'entrée brute peut attendre un thread de priorité normale.
+
+## Étape 9 : Quake avec les threads GUI libres
+
+Mesuré le 2026-12-23 (le « point 4 ») et dans la nuit du 24 (« p5 »), avec WHPX, sur l'hôte de l'étape 7 (Core
+i7-1355U, QEMU 11.1), sur secteur, sans autre QEMU. Depuis l'étape 8, les threads de rastérisation de llvmpipe
+tournent sur tous les processeurs.
+
+**Les noyaux.**
+- Point 4 : `main` c9efa068, avec trois branches fusionnées depuis : `claude/m8-host-cores` (PR 276),
+  `claude/ke-yield-boost` (PR 281) et `claude/ata-failure-log`. Le run 4n n'a pas la PR 281.
+- p5 : `main` 0ad08986. Les runs 305-1 et 305-4 ont en plus le code de la PR 305 (l'horloge à la demande, ADR-028),
+  sans ses docs.
+
+Chaque noyau avait des traces temporaires, jamais commitées : `+r_speeds 1 +host_speeds 1` pour le moteur
+(`+host_speeds 1` seul pour p5-4h, le journal le plus court) et, pour les runs marqués « compteurs », les compteurs
+du noyau décrits plus bas. Le masque 0x35 de p5-4e a été posé par un correctif temporaire de
+`xtask/src/host_cores.rs`, jamais commité.
+
+**La méthode.** Comme à l'étape 7. Chaque série attendait trois minutes calmes avant son premier run, puis une
+minute entre deux runs : les autres processus à 20 % de l'hôte au plus pour les runs 4a à 4n, à 10 % pour les
+autres. Pendant le run, leur charge était relevée toutes les 15 s. Un run était refait si elle dépassait ce
+seuil, si l'hôte s'était mis en veille, si les relevés de charge avaient un trou de plus de 45 s ou
+si le disque ATA avait une erreur. Le débit compte les images des 120 premières secondes de la démo, d'après
+`r_speeds` (d'après `host_speeds` pour p5-4h). Les runs « relevés » ont 600 relevés des registres par le moniteur de
+QEMU, un toutes les 0,1 s, attribués par l'adresse de chaque processeur : le drapeau HLT de QEMU est ignoré (voir
+plus bas).
+
+**Les deux lectures de « 4 cœurs de l'hôte ».** L'hôte a deux cœurs de performance à deux threads (les processeurs
+logiques 0 à 3) et huit cœurs d'efficacité (4 à 11).
+- `--host-cores performance` tient QEMU sur le masque 0xf : quatre processeurs logiques, mais **deux cœurs
+  physiques**, dont les deux threads se partagent les unités de calcul.
+- Le masque 0x35 (les processeurs logiques 0, 2, 4 et 5) donne **quatre cœurs physiques distincts, de deux
+  classes** : un thread de chaque cœur de performance et deux cœurs d'efficacité. Seul le run p5-4e le prend.
+
+**Les runs.**
+
+| Run | Début | Processeurs | Cœurs de l'hôte | Noyau | Images par seconde | R_RenderView, médiane |
+|---|---|---|---|---|---|---|
+| 4a | le 23, 12 h 26 | 4 | 0xf | point 4 | 4,68 | 190 ms |
+| 1a | le 23, 12 h 34 | 1 | 0xf | point 4 | 5,03 | 170 ms |
+| 1b | le 23, 12 h 53 | 1 | 0xf | point 4 | 5,69, indicatif | 165 ms |
+| 4s | le 23, 13 h 03 | 4 | 0xf | point 4, relevé | 5,36 | 153 ms |
+| 4n | le 23, 13 h 12 | 4 | 0xf | point 4 sans la PR 281 | 5,40 | 156 ms |
+| 4c | le 23, 13 h 32 | 4 | 0xf | point 4 | 5,73 | 136 ms |
+| 1c | le 23, 13 h 41 | 1 | 0xf | point 4 | 6,58 | 148 ms |
+| p5-1s | le 24, 0 h 06 | 1 | 0xf | p5, relevé | 6,65 | 146 ms |
+| p5-4s | le 24, 0 h 15 | 4 | 0xf | p5, relevé | 6,43 | 127 ms |
+| p5-4d | le 24, 0 h 23 | 4 | 0xf | p5, compteurs | 4,96 | 169 ms |
+| p5-4h | le 24, 0 h 32 | 4 | 0xf | p5, compteurs, journal court | 5,38 | 163 ms (`gfx` de `host_speeds`) |
+| p5-1d | le 24, 0 h 39 | 1 | 0xf | p5, compteurs | 6,54 | 148 ms |
+| p5-4e | le 24, 0 h 47 | 4 | 0x35 | p5, compteurs | 5,37 | 168 ms |
+| 305-1 | le 24, 0 h 58 | 1 | 0xf | p5 et la PR 305, compteurs | 6,41 | 151 ms |
+| 305-4 | le 24, 1 h 06 | 4 | 0xf | p5 et la PR 305, compteurs | 5,26 | 171,5 ms |
+
+Les autres processus prenaient de 2 à 6 % de l'hôte pendant le point 4, 1 ou 2 % pendant p5. Le run 4b et la fin de
+1a sont écartés à la main : le jeu du mainteneur tournait sur l'hôte (12 %). 1b n'est qu'indicatif, le jeu a pu
+tourner pendant ses 7 premières secondes. Chaque run finit sur le BELOW de la sonde : 300 s après le début de la
+démo, elle n'est pas finie (à 20 images par seconde, elle le serait en 227 s).
+
+**L'écart d'un run à l'autre.** Deux runs du même noyau, sur les mêmes cœurs, le même après-midi, diffèrent de 20 à
+30 % : 4,68 et 5,73 à quatre processeurs (22 %), 5,03 et 6,58 à un seul (31 %). Les runs du point 4 sont allés plus
+vite au fil de l'après-midi, sans cause trouvée : les autres processus sont seulement passés de 6 à 2 %. Une
+différence plus petite que cet écart n'est tenue pour rien.
+
+**Ce qui tient.**
+- **Quatre processeurs ne font pas mieux qu'un.** Dans chaque série, le meilleur run à quatre processeurs reste
+  sous le meilleur à un : 5,73 contre 6,58 au point 4, 6,43 contre 6,65 la nuit. Les runs faits l'un après l'autre
+  aussi : 4a (4,68) puis 1a (5,03) ; 4c (5,73) puis 1c (6,58) ; p5-1s (6,65) puis p5-4s (6,43) ; p5-1d (6,54)
+  entre les runs à quatre processeurs avec compteurs (4,96 à 5,38) ; 305-1 (6,41) puis 305-4 (5,26). Aucun gain ne
+  dépasse l'écart.
+- **Le second critère du M8 n'est pas atteint** : au mieux 6,7 images par seconde, le tiers des 20 demandées.
+
+**Ce qui reste dans l'écart, sans conclusion** : le coût des compteurs (p5-4s à 6,43 sans eux, de 4,96 à 5,38 avec
+eux), le journal court (p5-4h, 5,38, contre p5-4d, 4,96), les quatre cœurs distincts (p5-4e, 5,37), la PR 281 (4n,
+5,40, entre 4a et 4c) et la PR 305 (plus bas).
+
+**Où va le temps** (les runs relevés).
+- **À un processeur** (p5-1s), le processeur ne s'arrête jamais. Sans autre processeur, llvmpipe n'a pas de
+  threads de rastérisation : il rastérise dans le thread de wined3d, qui a 93 % des relevés. Dans ce thread, le
+  code qui n'est dans aucune DLL, celui que llvmpipe compile à la volée, prend environ 70 % du processeur ; le
+  noyau 18,5 % en tout, `mesaicd.dll` 9 % et Mark V 1 %.
+- **À quatre processeurs** (p5-4s), chaque processeur est inactif 35 à 38 % du temps (dans `ke::sched::idle_loop`).
+  L'attente du verrou dispatcher en prend 6 à 8 %, `hal::tlb::invalidate` 3 à 4 % et l'envoi des IPI 2 à 5 %. Les
+  quatre threads de rastérisation tournent sur les quatre processeurs, environ 0,3 processeur chacun. Le code que
+  llvmpipe compile à la volée (dans le thread de wined3d et ceux de rastérisation) prend environ 1,2 processeur, soit
+  environ 190 ms de processeur par image de 155 ms, contre 105 ms à un processeur. La cause probable, une inférence
+  et pas une mesure : sur le masque 0xf, deux processeurs virtuels se partagent chaque cœur.
+- **Le run 4s du point 4** donne la même image : les quatre processeurs inactifs 34 à 43 % du temps, chaque thread de
+  Quake sur les quatre. Par image, d'après ses 2 400 relevés (une estimation) : 290 ms de processeur inactif,
+  210 ms de rastérisation, 50 ms d'attente du verrou dispatcher, 28 ms de shootdowns, 22 ms d'IPI et 13 ms
+  d'écriture du journal du moteur sur le disque ATA.
+
+**Qui appelle Sleep(0).** Les compteurs relevaient l'adresse de retour et la chaîne des EBP des appels de
+NtDelayExecution d'un délai nul. Les adresses sont attribuées par la base des DLL et leurs exports, puis lues dans le
+code (`objdump -d` du `d3dwine.dll` épinglé, qui n'a pas de symboles). Les chaînes du thread du moteur sont les mêmes
+à un et à quatre processeurs : Mark V, puis `d3d8.dll` (Lock et Unlock d'une ressource), puis wined3d
+(`d3dwine.dll`), puis `Sleep` et `SleepEx` de `kernel32`. Trois boucles de wined3d y appellent Sleep(0) :
+- dans `wined3d_resource_map` (+0x19b) : tant qu'une commande en file se sert de la ressource (un compte lu par
+  `InterlockedCompareExchange`) ;
+- dans deux fonctions qui ne sont pas exportées (RVA 0x2a163 et 0x2a1f8), appelées par `wined3d_resource_map`
+  (+0x37f) et `wined3d_resource_unmap` (+0x30) : elles mettent une commande dans la file des projections du thread de
+  wined3d, puis l'attendent ;
+- cette attente (RVA 0x269fa) : tant que la file n'est pas vide, si l'appelant n'est pas le thread de wined3d.
+
+Chaque Lock et chaque Unlock est donc un aller-retour synchrone avec le thread de wined3d.
+
+**Par image, d'après les compteurs :**
+
+| | p5-1d, 1 processeur | p5-4d, 4 processeurs | 305-4, 4 processeurs |
+|---|---|---|---|
+| Appels de Sleep(0) du thread du moteur | 621 | 192 358 | 153 007 |
+| Ses attentes (suites d'appels) | 595 | 2 544 | 2 445 |
+| Son temps dans Sleep(0) | 120 ms | 119 ms | 110 ms |
+| Ses NtSetEvent, qui réveillent le thread de wined3d | 4 160, de 4 µs | 2 661, de 13 µs | 2 549, de 13 µs |
+| Les attentes du thread de wined3d (NtWaitForSingleObject) | 4 160, 13 ms | 2 673, 126 ms | 2 561, 124 ms |
+| Son StretchDIBits | 0,7 ms | 24 ms | 7,7 ms |
+| TLB shootdowns | 0 | 505, 33 ms | 492, 17 ms |
+| IPI de réordonnancement | 0 | 2 461 | 2 380 |
+| Verrou dispatcher disputé (somme des processeurs) | 0 | 7 982 fois, 44 ms | 10 559 fois, 41 ms |
+
+- **À un processeur**, l'attente du thread du moteur est le rendu lui-même : Sleep(0) cède le processeur au thread de
+  wined3d, qui rastérise. Il y a environ une attente de plus de 10 ms par image.
+- **À quatre**, le thread du moteur attend autant, en 2 500 allers-retours environ. Par image : environ 1 680
+  attentes de moins de 10 µs, 800 de 10 à 100 µs, 57 de 0,1 à 1 ms, 7 de 1 à 10 ms et une de plus de 10 ms. Ses
+  192 000 appels de Sleep(0) sont un symptôme, pas le coût : il tourne sur place quand aucun autre thread n'est prêt
+  sur son processeur.
+- **Ce que les compteurs ne disent pas.** Les 126 ms d'attente du thread de wined3d mêlent l'événement de sa file et
+  les threads de llvmpipe. Le nombre de projections par image n'est pas compté.
+
+**StretchDIBits selon la lecture.** La copie d'une image de 800×600 par le thread de wined3d prend de 7,7 à 24 ms
+sur le masque 0xf (305-4, p5-4h, p5-4d), 2,5 ms dans le seul run sur le masque 0x35 (p5-4e) et 0,7 ms à un
+processeur. Les shootdowns prennent de 17 à 33 ms par image sur 0xf, 14 ms sur 0x35. Un seul run sur 0x35 ne permet
+pas de conclure, et le débit n'en change pas.
+
+**Ce que donnerait une rastérisation répartie : une estimation, pas une mesure.** Elle suppose qu'à un processeur
+(p5-1s, 150 ms par image), les 105 ms du code compilé à la volée se répartissent parfaitement et que les 45 ms du reste
+ne se répartissent pas. Elle suppose aussi le multiprocesseur gratuit : ni attentes, ni shootdowns, ni verrou. Une
+image prendrait alors environ 45 + 105 / 4 = 71 ms sur quatre cœurs entiers, soit 14 images par seconde, et
+45 + 105 / 2 = 98 ms sur les deux cœurs physiques du masque 0xf, soit 10. Les deux restent sous 20. Les runs à
+quatre processeurs mesurent 4,7 à 6,4.
+
+**L'horloge à la demande (PR 305).** 305-1 se compare à p5-1d et 305-4 à p5-4d : les mêmes compteurs, les mêmes
+traces. Le débit fait 6,41 contre 6,54 (−2 %) et 5,26 contre 4,96 (+6 %) : dans l'écart. Il y a environ 100
+interruptions d'horloge par seconde et par processeur, au lieu de 1 000 par conception
+([`m8-timers.md`](m8-timers.md#lhorloge-à-la-demande-2026-12-23)).
+
+**Les compteurs** (temporaires, jamais commités) : des totaux du noyau, imprimés sur le port série toutes les 10 s du
+temps d'interruption :
+- les commutations ;
+- les shootdowns (appels, cibles, durée) ;
+- les IPI par sorte, et le temps de leur envoi ;
+- le verrou dispatcher disputé (fois, tours, durée) ;
+- par processeur, les threads que sa boucle inactive prend et les demandes de réordonnancement qu'il reçoit ;
+- par thread, les appels de NtDelayExecution d'un délai nul (appels, attentes, histogrammes), leurs appelants, et le
+  temps de chaque service ;
+- avec la PR 305, les interruptions d'horloge de chaque processeur.
+
+**Corrigé le 2026-12-24 : le drapeau HLT de QEMU sous WHPX.** Le relevé des registres par le moniteur de QEMU
+(`info registers -a`) dit HLT=1 dans chacun des 600 relevés de chaque AP, et HLT=0 dans chacun de ceux du processeur
+0, quoi qu'ils fassent. Dans p5-4s, les AP n'ont l'adresse de la boucle inactive que dans 211 à 230 relevés sur 600 :
+ils exécutent les threads de Quake dans les autres. Le processeur 0, lui, a cette adresse dans 210. Ce drapeau ne dit
+donc rien sous WHPX. Une première lecture du run 4s du point 4 le comptait et concluait que seul le processeur 0
+travaillait ; elle est retirée. Les conclusions de l'étape 7, relues par l'adresse :
+- **Le run 4s du 2026-12-18 tient** : de 574 à 596 relevés de chaque AP sont dans `ke::sched::idle_loop`, le reste
+  dans l'interruption de leur horloge. Les threads GUI étaient alors gardés sur le processeur de démarrage.
+- **Le run 4p tient aussi** : chaque AP est à une même adresse du noyau dans 598 ou 599 relevés sur 600, la même sur
+  les trois, et aucun relevé n'est en mode utilisateur. Tous les threads de Mark V sont vus sur le processeur 0
+  seulement.
+- **Le troisième run de `d3d9-fps` tient aussi** : dans ses 139 relevés, chaque AP est à une même adresse du noyau
+  dans 136 à 139, où le processeur 0 est aussi dans 93, et jamais en mode utilisateur.
+- **L'estimation de 11 à 13 images par seconde** sur les cœurs de performance, une fois la rastérisation répartie,
+  est réfutée par la mesure : libérés par l'étape 8, les threads de rastérisation tournent sur les quatre processeurs,
+  et Quake fait 4,7 à 6,4 images par seconde à quatre processeurs, pas plus qu'à un. Elle supposait des processeurs
+  virtuels qui vont chacun à la vitesse d'un cœur, et un multiprocesseur gratuit. Sur le masque 0xf, ils sont deux
+  par cœur, et les allers-retours de wined3d, les shootdowns et le verrou dispatcher prennent leur part.
+
+**Ce qui reste au mainteneur.** Le critère lui-même est à trancher : il demande 20 images par seconde sur 4 cœurs
+de l'hôte. Des pistes, aucune mesurée :
+- les allers-retours de wined3d à chaque Lock et Unlock, qui sont son comportement et non celui de Mino ;
+- le coût du multiprocesseur dans Mino : les shootdowns (505 par image ; les threads de llvmpipe et de wined3d rendent
+  de la mémoire des centaines de fois par image), le verrou dispatcher disputé, les réveils par IPI ;
+- un hôte à quatre cœurs de performance, ou KVM.
 
 ## Une lecture du disque qui échoue sous WHPX (2026-12-22, ouvert)
 
