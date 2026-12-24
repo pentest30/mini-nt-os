@@ -2134,38 +2134,6 @@ pub fn kernel_thread(tid: usize) -> Option<*mut KThread> {
     }
 }
 
-/// Termine tous les threads utilisateur, sauf le thread courant : le shell du
-/// noyau prend la console.
-///
-/// # IRQL
-/// PASSIVE_LEVEL.
-pub fn terminate_user_threads() {
-    // SAFETY: verrou tenu de acquire à release ; les threads enregistrés sont
-    // valides.
-    unsafe {
-        let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
-        let current = current_thread();
-        for tid in 0..(*threads()).tid_bound() {
-            let t = (*threads()).get(tid);
-            // Those of the old loader stay on the boot processor, the shell's:
-            // none runs elsewhere. A thread running on another processor
-            // could not end here.
-            if t.is_null()
-                || t == current
-                || !(*t).user_mode
-                || matches!((*t).tcb.state, ThreadState::Terminated | ThreadState::Running)
-            {
-                continue;
-            }
-            if (*t).tcb.state == ThreadState::Ready {
-                (*sched()).unready(t);
-            }
-            ki_thread_exit::<KePlatform>(ptr::addr_of_mut!((*t).tcb));
-        }
-        DISPATCHER_LOCK.release::<KePlatform>(old_irql);
-    }
-}
-
 /// Termine le thread courant : objet thread signalé, mutants abandonnés, puis
 /// commutation vers le suivant. Ne revient pas, sauf avant `init`.
 ///

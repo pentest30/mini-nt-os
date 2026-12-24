@@ -142,7 +142,7 @@ expect = [m4]   NtUserSwitchDesktop (0x122a):
 # (gopfb): the screen dump shows it.
 expect = win32k: display 1280x800 (Bgrx)
 expect = win32k: the desktop window of Winlogon erased (WM_ERASEBKGND), 1280x800
-expect = kernel_main: win32k owns the display: no launcher
+expect = kernel_main: win32k owns the display
 # Its corners: msgina's status window (its startup message) may already
 # cover the middle, depending on timing.
 screen = 0 0 5A7EDC

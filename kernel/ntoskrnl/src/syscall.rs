@@ -254,7 +254,7 @@ pub fn install(vad: mm::vad::VadTree, hhdm_offset: u64) {
     core::mem::forget(vad);
 }
 
-/// Return the HHDM offset from the syscall context (for launcher process setup).
+/// Return the HHDM offset from the syscall context.
 pub fn syscall_ctx_pub() -> Option<u64> {
     let guard = SYSCALL_CTX.lock();
     guard.as_ref().map(|c| c.hhdm_offset)
@@ -541,7 +541,7 @@ fn nt_read_file(args_ptr: u32) -> u32 {
         // SAFETY: no KSpinLock is held; safe to re-enable IRQs.
         x86_64::instructions::interrupts::enable();
         // Block until a byte arrives from serial or PS/2 keyboard.
-        // Skip PS/2 when the launcher has exclusive input focus.
+        // Skip PS/2 once win32k has the screen and the keyboard.
         let first = loop {
             if let Some(b) = hal::serial::try_read_byte() {
                 break b;
@@ -2352,7 +2352,7 @@ fn pump_serial_messages() {
     let hwnd = first_registered_window();
 
     // 1. PS/2 keyboard scancodes (from IRQ1 ring buffer)
-    //    Skip when launcher has exclusive input focus.
+    //    Skip once win32k has the screen and the keyboard.
     let mut n = 0u32;
     while n < 16 && !hal::fb::is_exclusive() {
         let sc = match hal::ps2::pop_scancode() {
