@@ -922,7 +922,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   alors à son menu principal, et le mainteneur y joue une mission, jouable et au son normal (VirtualBox, 2026-12-23) :
   **le premier critère du M8 est coché**.
   La carte 3D de la machine virtuelle, un spike ([`docs/compat/m8-carte-3d.md`](docs/compat/m8-carte-3d.md), ADR-033
-  proposée) : `drivers/video/vmsvga` trouve la SVGA II de VMware (VirtualBox, QEMU `-vga vmware`), la négocie et
+  acceptée) : `drivers/video/vmsvga` trouve la SVGA II de VMware (VirtualBox, QEMU `-vga vmware`), la négocie et
   journalise son offre au démarrage (`ntoskrnl::svga`), sans l'activer ; l'affichage reste à `bochs-dispi` ou `gopfb`.
   La feature `test-vmsvga` lui fait copier un rectangle, puis, dans VirtualBox avec la 3D, effacer une surface et
   dessiner un triangle relu pixel par pixel. Une soumission y coûte 52 à 101 µs en un accès aux ports, 320 à 327 en

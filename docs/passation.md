@@ -1,7 +1,7 @@
 # Notes de passation
 
 - **La carte 3D de VirtualBox dessine un triangle pour Mino, un spike** (`claude/vmsvga-spike`, M8 ;
-  [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md), ADR-033 proposée).
+  [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md), ADR-033 acceptée).
   - **Avant.** Toute la 3D se calcule sur le processeur, par llvmpipe.
   - **Ce qui change.** `drivers/video/vmsvga` trouve la carte SVGA II de VMware, négocie sa version et journalise son
     offre au démarrage. Il ne l'active pas : l'affichage ne change pas. La feature `test-vmsvga` ajoute un auto-test qui
@@ -12,10 +12,11 @@
     VMware ne sont pas essayés.
   - **Mesuré** en trois runs : 52 à 101 µs (médianes) pour une soumission en un accès aux ports, 320 à 327 en quatre ;
     1 ms environ pour relire une image de 800×600.
-  - **Ce qui reste.** L'ADR-033 est au mainteneur : l'interface entre l'ICD et le noyau, et la vérification des
-    commandes, sans laquelle un programme lirait toute la mémoire physique. Le plan chiffré est dans la page du spike ;
-    aucun jeu ne se sert encore de la carte. Le critère du M10 se mesure sous QEMU, dont la carte `vmware` n'a pas de
-    3D.
+  - **La décision.** Le mainteneur a accepté l'ADR-033 le 2026-12-24 : l'ICD joint le noyau par `\Device\Svga0`, et le
+    noyau vérifie chaque tampon de commandes, sans quoi un programme lirait toute la mémoire physique.
+  - **La suite** : les étapes 1 et 2 du [plan chiffré](compat/m8-carte-3d.md#la-suite-un-plan-chiffré), ensemble (le
+    fichier de périphérique et le vérificateur). Aucun jeu ne se sert encore de la carte. Le critère du M10 se mesure
+    sous QEMU, dont la carte `vmware` n'a pas de 3D.
   - **Vu en chemin, pas corrigé.**
     - `bochs-dispi` ne propose que trois modes sous VirtualBox : il y lit mal la taille de la mémoire vidéo
       ([pourquoi](compat/m8-carte-3d.md#pourquoi-trois-modes-seulement)).

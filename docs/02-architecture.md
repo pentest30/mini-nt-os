@@ -357,7 +357,7 @@ jeu D3D8/D3D9/DirectDraw
 ```
 
 - **Aucun code 3D dans le noyau.** La performance dépend du CPU, de la qualité du multithreading et de la vitesse des blits GDI.
-- **Plus tard** : accélération matérielle par le pilote Gallium `svga` en mode utilisateur et `drivers/video/vmsvga` dans le noyau (ADR-033, proposée). Le spike est fait : la carte de VirtualBox dessine un triangle ([`compat/m8-carte-3d.md`](compat/m8-carte-3d.md)).
+- **Plus tard** : accélération matérielle par le pilote Gallium `svga` en mode utilisateur et `drivers/video/vmsvga` dans le noyau (ADR-033). Le spike est fait : la carte de VirtualBox dessine un triangle ([`compat/m8-carte-3d.md`](compat/m8-carte-3d.md)).
 - **Son** : pilote HDA en Rust plus une interface pour `winmm` et `dsound`. Le modèle (*kernel streaming* comme ReactOS, ou interface simplifiée) fera l'objet d'une ADR à écrire au jalon M8.
 
 ---
@@ -428,7 +428,7 @@ mini-nt-os/
 │   ├── storage/{ata,virtio-blk,ahci,partmgr}
 │   ├── fs/{fat,iso9660,ntfs}
 │   ├── input/{i8042,kbdclass,mouclass}
-│   ├── video/{gopfb,bochs-dispi,vmsvga}   # vmsvga : la carte SVGA II des machines virtuelles (ADR-033, proposée)
+│   ├── video/{gopfb,bochs-dispi,vmsvga}   # vmsvga : la carte SVGA II des machines virtuelles (ADR-033)
 │   ├── audio/hda        # HD Audio (ICH6, ICH9) et son filtre de rendu (ADR-030)
 │   └── misc/{serial,acpi,pci,rtc}
 ├── libs/

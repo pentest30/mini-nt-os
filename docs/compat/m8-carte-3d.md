@@ -3,8 +3,8 @@
 Mino calcule toute sa 3D sur le processeur : wined3d, puis llvmpipe
 ([`m8-direct3d.md`](m8-direct3d.md)). Ce spike (2026-12-24) montre que Mino peut faire dessiner la carte graphique
 virtuelle de VirtualBox, qui passe le travail à la carte de l'hôte : **elle efface une surface et y dessine un
-triangle, relu et vérifié pixel par pixel**. Aucun jeu ne s'en sert encore. La décision proposée est
-l'[ADR-033](../03-decisions.md#adr-033--3d-accélérée--la-carte-svga-ii-de-la-machine-virtuelle-jointe-par-licd-par-un-fichier-de-périphérique-ses-commandes-vérifiées-par-le-noyau) ;
+triangle, relu et vérifié pixel par pixel**. Aucun jeu ne s'en sert encore. La décision pour la suite est
+l'[ADR-033](../03-decisions.md#adr-033--3d-accélérée--la-carte-svga-ii-de-la-machine-virtuelle-jointe-par-licd-par-un-fichier-de-périphérique-ses-commandes-vérifiées-par-le-noyau), acceptée le 2026-12-24 ;
 [le plan](#la-suite-un-plan-chiffré) est en fin de page.
 
 ## La carte
@@ -137,7 +137,8 @@ port 0x1CF. La correction ne fait pas partie de ce spike.
 
 ## La suite, un plan chiffré
 
-Rien de ceci n'est fait. Les tailles sont des estimations, avec leur base. L'ADR-033 est à trancher avant l'étape 1.
+Rien de ceci n'est fait. Les tailles sont des estimations, avec leur base. L'ADR-033, acceptée le 2026-12-24, en
+fixe l'interface.
 
 | Étape | Ce qu'elle livre | Taille estimée | Base | Vérifié par |
 |---|---|---|---|---|

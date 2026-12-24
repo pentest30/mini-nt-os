@@ -47,7 +47,7 @@ renumérote la sienne.
 | 030 | Son : le noyau sert à `mmixer` un sous-ensemble de *kernel streaming* | Acceptée |
 | 031 | win32k sur plusieurs processeurs : un verrou global de USER, les threads GUI libres | Acceptée |
 | 032 | Espace utilisateur : les défauts de ReactOS hors de portée du noyau corrigés sur une copie des binaires épinglés | Acceptée |
-| 033 | 3D accélérée : la carte SVGA II de la machine virtuelle, jointe par l'ICD par un fichier de périphérique, ses commandes vérifiées par le noyau | **Proposée** (le triangle depuis le mode utilisateur, puis `d3d9-triangle`) |
+| 033 | 3D accélérée : la carte SVGA II de la machine virtuelle, jointe par l'ICD par un fichier de périphérique, ses commandes vérifiées par le noyau | Acceptée |
 
 ---
 
@@ -1307,8 +1307,8 @@ copie corrigée, *Ghost Recon* crée son moteur 3D et arrive à son menu princip
 
 ## ADR-033 — 3D accélérée : la carte SVGA II de la machine virtuelle, jointe par l'ICD par un fichier de périphérique, ses commandes vérifiées par le noyau
 
-**Statut.** Proposée le 2026-12-24, après un spike : la carte de VirtualBox efface une surface et dessine un triangle,
-relu et vérifié ([`compat/m8-carte-3d.md`](compat/m8-carte-3d.md)). Elle planifie l'évolution que
+**Statut.** Acceptée par le mainteneur le 2026-12-24, après un spike : la carte de VirtualBox efface une surface et
+dessine un triangle, relu et vérifié ([`compat/m8-carte-3d.md`](compat/m8-carte-3d.md)). Elle planifie l'évolution que
 l'[ADR-006](#adr-006--graphisme-3d-entièrement-en-mode-utilisateur--wined3d-et-mesa) prévoyait (« pilote Gallium en
 mode utilisateur plus miniport Rust ») et ne la remplace pas.
 
@@ -1360,8 +1360,8 @@ de l'hôte.
   Linux fait 4 739 lignes, pour 177 commandes ; `svga` en émet 77 au plus, dont 38 pour les contextes DX.
 - ❌ La CI n'a pas de carte 3D (celle de QEMU ne fait que la 2D). Le rendu se vérifie sur un PC, dans VirtualBox ; le
   vérificateur et la couche de transport, par des tests hôte.
-- ❌ Le critère du M10 (20 images par seconde) se mesure sous QEMU, dont la carte `vmware` n'a pas de 3D : l'accélération ne le
-  coche pas tel qu'il est écrit. Le changer, ou non, revient au mainteneur.
+- ❌ Le critère du M10 (20 images par seconde) se mesure sous QEMU, dont la carte `vmware` n'a pas de 3D :
+  l'accélération ne le coche pas tel qu'il est écrit. Le changer, ou non, revient au mainteneur.
 - ❌ Rien pour un PC sans machine virtuelle : sa carte reste sans pilote 3D.
 - ⚠️ La carte n'annonce pas l'échec des commandes sur les objets en mémoire de l'invité. Une erreur se voit à l'image.
 - ⚠️ Les shaders d'un processus vont à l'hôte sans que Mino les juge : les défauts de l'analyseur de VirtualBox
