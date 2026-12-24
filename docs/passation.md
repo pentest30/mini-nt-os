@@ -1,5 +1,30 @@
 # Notes de passation
 
+- **L'ICD OpenGL dessine par la carte 3D de VirtualBox** (`claude/icd-svga-ae3a9d`, M8, étape 3 du
+  [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré) ;
+  [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#licd--svga-si-la-carte-dessine-llvmpipe-sinon), ADR-033).
+  - **Avant.** Un programme pouvait donner des commandes à la carte par `\Device\Svga0`, mais l'ICD n'avait que
+    llvmpipe : aucun programme OpenGL ne s'en servait.
+  - **Ce qui change.** `mesaicd.dll` a deux pilotes de Mesa 21.3.9. `svga` dessine si le périphérique s'ouvre,
+    llvmpipe sinon ; `GALLIUM_DRIVER=llvmpipe` force le second, `MINO_SVGA_WAIT=1` attend chaque exécution. Sa couche
+    système est de Mino (`xtask/icd-src/svga-winsys/`), le reste vient de VMware (MIT), avec quatorze modifications
+    (`icd::svga`). Le noyau ne change pas.
+  - **Aussi.** `cargo xtask image --icd` met l'ICD sur le disque d'une image, qui reçoit aussi les DLL qu'importent ses
+    programmes. `GL1.EXE` (`tests/native/gl1.c`) dessine un triangle en OpenGL, le vérifie pixel par pixel et dit quel
+    pilote l'a dessiné ; scénarios `opengl-triangle` (llvmpipe, sauté sans l'ICD) et `opengl-software` (le rendu
+    d'`opengl32`, en CI).
+  - **Vérifié** le 2026-12-24 dans VirtualBox 7.2.22, à un et à quatre processeurs : `GL1.EXE` dessine le triangle par
+    `svga` (« SVGA3D »), à 0 près, puis par llvmpipe. Sous QEMU, `opengl-triangle` et `d3d9-triangle` passent par
+    llvmpipe avec le même ICD, sur AMD et Intel. La CI, qui n'a pas l'ICD, ne vérifie ni l'un ni l'autre.
+  - **Trouvé en l'essayant** : une image de fenêtre se lisait avant que la carte l'ait finie (399 lectures fausses sur
+    400) ; le code de VMware ne fait pas attendre une surface partagée, et Mino n'en partage pas.
+  - **À faire après la fusion** : `cargo xtask icd-build` dans le checkout principal. Le tampon de l'ICD a changé ;
+    jusque-là, les scénarios `requires = icd` (`d3d9-triangle`, `d3d9-fps`, `quake-timedemo`, `ghost-recon-gog`) sont
+    sautés. LLVM ne se refait pas, Mesa si.
+  - **La suite** : l'étape 4, wined3d sur la carte (`d3d9-fps`, puis la comparaison de vitesse). La sonde de
+    `d3d9-triangle` y dessine déjà son triangle, au premier essai, en un run. Aucun jeu ne s'en sert encore.
+  - **Vu en chemin, pas corrigé** : win32k n'a pas SetDIBitsToDevice (`NtGdiSetDIBitsToDeviceInternal`), dont le rendu
+    logiciel d'`opengl32` se sert pour montrer une image : sans ICD, un programme OpenGL dessine mais ne montre rien.
 - **Un thread tué rend ce que tient sa pile noyau** (`claude/thread-end-unwind`, Ps et Ke ;
   [ADR-034](03-decisions.md#adr-034--la-fin-dun-thread-est-livrée-à-son-retour-en-mode-utilisateur--un-service-en-cours-rend-toujours-la-main),
   proposée).

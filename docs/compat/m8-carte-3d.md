@@ -4,9 +4,10 @@ Mino calcule toute sa 3D sur le processeur : wined3d, puis llvmpipe
 ([`m8-direct3d.md`](m8-direct3d.md)). Ce spike (2026-12-24) montre que Mino peut faire dessiner la carte graphique
 virtuelle de VirtualBox, qui passe le travail à la carte de l'hôte : **elle efface une surface et y dessine un
 triangle, relu et vérifié pixel par pixel**. Un programme le fait maintenant depuis le mode utilisateur, par
-[`\Device\Svga0`](#le-fichier-de-périphérique). Aucun jeu ne s'en sert encore. La décision pour la suite est
+[`\Device\Svga0`](#le-fichier-de-périphérique), et l'ICD OpenGL aussi, par
+[son pilote `svga`](#licd--svga-si-la-carte-dessine-llvmpipe-sinon). Aucun jeu ne s'en sert encore. La décision est
 l'[ADR-033](../03-decisions.md#adr-033--3d-accélérée--la-carte-svga-ii-de-la-machine-virtuelle-jointe-par-licd-par-un-fichier-de-périphérique-ses-commandes-vérifiées-par-le-noyau), acceptée le 2026-12-24 ;
-[le plan](#la-suite-un-plan-chiffré) est en fin de page.
+[le plan de la suite](#la-suite-un-plan-chiffré) est en fin de page.
 
 ## La carte
 
@@ -144,7 +145,8 @@ n'est pas ce qui limitera**.
 - **Une liste fermée de 68 commandes** : celles que `svga` émet pour Direct3D 10 (*shader model* 4.0). Une commande
   absente refuse le tampon entier. Les tables d'objets, les MOB, la création des surfaces et des contextes restent au
   noyau. *Shader model* 4.1 et 5, les commandes d'avant DX et les surfaces multi-échantillons sont refusés aussi :
-  l'étape 3 dira s'il en manque.
+  d'après le code de `svga`, il ne manque que deux commandes à
+  [l'ICD](#licd--svga-si-la-carte-dessine-llvmpipe-sinon), qui s'en passe.
 - **Chaque mot est déclaré** : un handle, une place dans une table du contexte, un nombre borné, un nombre que la
   fonction de contrôle de la commande juge, ou un nombre qui ne mène à aucune mémoire de l'invité.
 - **Ce qui mène à la mémoire de l'invité.** Un tampon lié à une surface contient toute la surface (`shape` calcule sa
@@ -166,7 +168,7 @@ contrôle la couvre.
 ## Le fichier de périphérique
 
 `\Device\Svga0` s'ouvre par NtCreateFile et répond à NtDeviceIoControlFile. Il n'existe que si la carte dessine : sous
-QEMU, l'ouverture rend `STATUS_OBJECT_NAME_NOT_FOUND`, et l'ICD prendra llvmpipe. L'interface est celle de Mino
+QEMU, l'ouverture rend `STATUS_OBJECT_NAME_NOT_FOUND`, et l'ICD prend llvmpipe. L'interface est celle de Mino
 (`abi::svga`) ; elle demande ce que demande `vmwgfx_drm.h`, sans en prendre les numéros ni les structures.
 
 | Demande | Ce qu'elle fait |
@@ -233,16 +235,104 @@ cargo xtask image --initial-command SVGA1.EXE --output target/svga1.img
 
 puis [la machine de l'auto-test](#lauto-test), avec cette image. Le journal série finit par « `[svga1] PASS` ».
 
-**Ce qui manque, pour l'étape 3.**
+**Les limites, dont l'ICD tient compte.**
 
 - Les tables d'un contexte ont une taille fixe (8 192 vues de textures et shaders, 2 048 cibles) : elles ne grandissent
   pas à la demande.
 - Pas de *screen target*, de surface à plusieurs échantillons, ni de surface définie par V3 ou V4.
-- Un tampon rendu compte dans la mémoire permise jusqu'à ce que la carte en ait fini. L'ICD devra réutiliser les siens,
-  ou attendre une barrière quand la création rend `STATUS_NO_MEMORY`.
+- Un tampon rendu compte dans la mémoire permise jusqu'à ce que la carte en ait fini. Un programme réutilise les siens,
+  ou attend une barrière quand la création rend `STATUS_NO_MEMORY`.
 - Ce que contient une surface neuve vient de l'hôte ; qu'il la mette à zéro n'est pas vérifié.
 - Après une commande refusée, VirtualBox continue avec les tampons suivants. Une carte de VMware arrêterait le contexte
   de la file, que le pilote ne sait pas relancer.
+
+## L'ICD : `svga` si la carte dessine, llvmpipe sinon
+
+`mesaicd.dll` a maintenant deux pilotes de Mesa 21.3.9 (étape 3 du [plan](#la-suite-un-plan-chiffré)). Au premier
+contexte ou format de pixels demandé, il ouvre `\Device\Svga0`. S'il y arrive, `svga` dessine par la carte ; sinon,
+llvmpipe dessine sur le processeur, comme avant. Rien ne change donc sous QEMU ni sur un PC sans cette carte.
+
+| Variable d'environnement | Effet |
+|---|---|
+| `GALLIUM_DRIVER=llvmpipe`, ou `LIBGL_ALWAYS_SOFTWARE=1` | llvmpipe, même si la carte est là : pour comparer |
+| `MINO_SVGA_WAIT=1` | chaque exécution est attendue avant la suivante : pour trouver laquelle bloque ou se trompe |
+
+`GL_RENDERER` dit lequel dessine : « SVGA3D; … » ou « llvmpipe (LLVM 11.1.0, 128 bits) ». Les lignes « `mesaicd:` » du
+port série viennent de la couche système : un périphérique qui ne s'ouvre pas, une demande refusée (les vingt premières),
+la carte perdue. Le noyau écrit à côté quelle commande il a refusée, et pourquoi (« `vmsvga: commands of file` »).
+
+**Ce qui vient de Mesa, et ce qui est de Mino.**
+
+- `svga` et huit fichiers de sa couche système (`winsys/svga/drm` : tampons, surfaces, requêtes, shaders, lots de
+  commandes) servent tels que VMware les a écrits, sous MIT, à quatorze modifications près (`icd::svga::PATCHES`).
+- Les fichiers qui parlaient à Linux sont remplacés par ceux de Mino (`xtask/icd-src/svga-winsys/`, un millier de
+  lignes de C) : les demandes de `\Device\Svga0` (`mino_device.c`), les barrières (`mino_fence.c`), l'image vers la
+  fenêtre (`mino_present.c`), l'ouverture (`mino_screen.c`). `icd-build` les copie dans l'arbre de Mesa.
+- **La licence** : `icd-build` tire des fichiers de VMware leurs lignes de copyright et leur texte, et en fait
+  `SVGA.TXT`, le quatrième avis de `WINDOWS\LICENCES`. Celui de Mesa ne nomme pas VMware.
+- **Le tampon** de `mesaicd.dll` nomme aussi ces modifications et ces fichiers. L'ICD d'avant ne va donc plus sur le
+  disque : les scénarios `requires = icd` sont sautés jusqu'au prochain `cargo xtask icd-build`.
+- `icd::svga::check` refuse une DLL à qui manque un des deux pilotes.
+
+**Le noyau n'a pas changé.** Des commandes que `svga` peut émettre pour Direct3D 10, deux ne sont pas dans la liste du
+[vérificateur](#le-vérificateur), et Mesa s'en passe :
+
+- `INVALIDATE_GB_IMAGE` dit à la carte que l'ancien contenu d'un tampon ne sert plus. Ce n'est qu'une indication : elle
+  n'est plus donnée.
+- `SURFACE_COPY`, d'avant Direct3D 10, copie entre deux surfaces. `PRED_COPY_REGION` le fait à sa place, ou un dessin
+  quand elle ne peut pas.
+
+**Comment la couche système tient compte des [limites du fichier](#le-fichier-de-périphérique).**
+
+- Un lot de commandes fait au plus 65 472 octets, ce qu'une exécution accepte.
+- Mesa garde ses tampons et les réutilise (ses gestionnaires `pb_cache` et `pb_slab`). Quand le noyau n'a plus de
+  mémoire ou de numéros à donner, la couche attend la dernière barrière, puis redemande une fois.
+- Trop d'exécutions d'avance (`STATUS_DEVICE_BUSY`) : elle redemande chaque milliseconde.
+- Une surface est liée à sa mémoire par une exécution à part, avant tout lot qui s'en sert, comme le fait le pilote de
+  Linux.
+- Ce qu'elle annonce à `svga` est ce que le vérificateur laisse passer : *shader model* 4.0, pas de surface à
+  plusieurs échantillons, pas de `SURFACE_DMA`.
+- Aucune surface n'est « partagée ». Sur Linux, l'image d'une fenêtre l'est avec le serveur d'affichage, et le code de
+  VMware prend alors sa mémoire dans une réserve sans barrière : la lire n'attend pas la carte. Le premier essai le
+  montrait : 399 `glReadPixels` sur 400 rendaient l'image d'avant, ou un morceau de la nouvelle ; aucun depuis.
+- Une carte perdue passe toutes ses barrières : le programme continue sans image, il ne se fige pas.
+
+**L'image va à l'écran par la relecture**, comme l'ADR-033 le veut pour commencer : la surface revient dans son tampon
+(`READBACK_GB_IMAGE`), puis StretchDIBits la peint.
+
+**Vérifié.** `GL1.EXE` (`tests/native/gl1.c`) ouvre une fenêtre, dit quel pilote dessine, puis :
+
+1. dessine un triangle et compare chaque pixel relu à un calcul du processeur (8 192 dedans, à 2 près) ; le même
+   contrôle, sur le fond seul, doit échouer ;
+2. le montre et relit six points de la fenêtre ;
+3. dessine soixante images de couleurs différentes, chacune relue aussitôt puis vue dans la fenêtre : une image lue ou
+   montrée avant d'être finie se voit ;
+4. refait dix de ces images dans une fenêtre de 880×660 : au-delà de 2 Mio, le code de VMware prend la mémoire d'une
+   image par un autre chemin, qu'aucune fenêtre plus petite n'emprunte ;
+5. recommence tout dans un second processus, avec `GALLIUM_DRIVER=llvmpipe`.
+
+**Le 2026-12-24, VirtualBox 7.2.22 : PASS** par `svga` puis par llvmpipe, en trois runs (deux à quatre processeurs, un
+à un seul). Sous QEMU, `opengl-triangle` et `d3d9-triangle` passent par llvmpipe avec la même DLL, sur AMD et Intel.
+Cent images de 256×256 prennent de 430 à 1 092 ms par la carte, de 978 à 1 212 ms par llvmpipe : sur un hôte chargé et
+une si petite image, cela ne compare rien. L'étape 4 mesurera la vitesse, sur une vraie scène.
+
+**Direct3D 9 aussi, au premier essai** : la sonde de `d3d9-triangle` (`D3D1.EXE`), lancée une fois de la même façon,
+dessine son triangle par la carte, que wined3d reconnaît (« VMware SVGA 3D »). Rien de plus n'est essayé : c'est l'étape 4.
+
+| Où | Quel pilote | Comment |
+|---|---|---|
+| VirtualBox, à la main | `svga`, puis llvmpipe | la commande ci-dessous, et [la machine de l'auto-test](#lauto-test) |
+| QEMU, sur un PC qui a l'ICD | llvmpipe | scénario `opengl-triangle` (sauté sans l'ICD) |
+| La CI, qui n'a pas l'ICD | le rendu d'`opengl32` | scénario `opengl-software` : un plancher |
+
+```bash
+cargo xtask image --icd --initial-command GL1.EXE --output target/gl1.img
+```
+
+**La CI ne vérifie donc ni `svga` ni llvmpipe** : elle n'a pas l'ICD, que `icd-build` met plus d'une heure à
+construire. Elle vérifie que le programme se compile et se lance, et le contenu des modifications et des avis. Le rendu
+d'`opengl32` n'y montre rien : son `SwapBuffers` passe par SetDIBitsToDevice, que win32k n'a pas encore. Le programme le
+dit (« `BLOCKED` ») et vérifie le reste.
 
 ## Pourquoi trois modes seulement
 
@@ -254,8 +344,8 @@ port 0x1CF. La correction ne fait pas partie de ce spike.
 
 ## La suite, un plan chiffré
 
-Les étapes 1 et 2 sont faites ([le fichier](#le-fichier-de-périphérique), [le vérificateur](#le-vérificateur)) ;
-l'étape 3 vient ensuite. Les tailles sont des estimations, avec leur base. L'ADR-033, acceptée le 2026-12-24, en fixe
+Les étapes 1 à 3 sont faites ([le fichier](#le-fichier-de-périphérique), [le vérificateur](#le-vérificateur),
+[l'ICD](#licd--svga-si-la-carte-dessine-llvmpipe-sinon)) ; l'étape 4, wined3d, vient ensuite. Les tailles sont des estimations, avec leur base. L'ADR-033, acceptée le 2026-12-24, en fixe
 l'interface.
 
 | Étape | Ce qu'elle livre | Taille estimée | Base | Vérifié par |
@@ -268,7 +358,8 @@ l'interface.
 | 6. La présentation directe | la carte copie vers l'écran, sans relecture | 500 à 1 000 lignes | | à faire seulement si la mesure le demande |
 
 Les étapes 1 et 2 allaient ensemble : un fichier de périphérique sans vérificateur ouvrirait la mémoire physique à tout
-programme. Elles font près de 5 000 lignes de Rust, tests et fausse carte compris, pour 3 000 à 4 500 estimées.
+programme. Elles font près de 5 000 lignes de Rust, tests et fausse carte compris, pour 3 000 à 4 500 estimées. L'étape 3
+fait un millier de lignes de C et 400 de Rust, sur huit fichiers de VMware pris tels quels à trois endroits près.
 
 **Ce que Quake y gagnerait, une estimation et pas une mesure.** À un processeur, une image des 120 premières secondes
 de la démo prend 150 ms, dont 105 de code compilé par llvmpipe

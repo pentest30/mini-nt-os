@@ -186,10 +186,11 @@ L'ICD va sur le disque d'un scénario, et la sonde de `d3d9-spike` va jusqu'au t
 le 2026-12-06).
 
 - **`requires = icd`** (`xtask/src/scenario.rs`, avec `requires = userland`) : `icd::disk_files` donne la DLL que
-  `icd-build` a vérifiée, si son tampon est encore l'empreinte de ses octets, et les trois avis de licence ; sinon
+  `icd-build` a vérifiée, si son tampon est encore l'empreinte de ses octets, et ses avis de licence ; sinon
   le scénario est sauté (« needs the Mesa ICD »). `icd_disk` (`xtask/src/main.rs`) écrit un disque système `C:` à
   part par `tools/mkfat` : les fichiers du disque RAM, `WINDOWS\SYSTEM32\MESAICD.DLL`, `WINDOWS\LICENCES\MESA.TXT`,
-  `LLVM.TXT`, `ZLIB.TXT`, et 32 Mio libres. `requires = icd` refuse `app =` et tout autre `disk` : il apporte le sien.
+  `LLVM.TXT`, `ZLIB.TXT` (et `SVGA.TXT` depuis que l'ICD a
+  [un second pilote](m8-carte-3d.md#licd--svga-si-la-carte-dessine-llvmpipe-sinon)), et 32 Mio libres. `requires = icd` refuse `app =` et tout autre `disk` : il apporte le sien.
 - **Avant** : le même scénario avec un disque système sans la DLL échoue sur « Could not load the ICD DLL:
   mesaicd.dll. » ; `opengl32` garde son rendu logiciel, la sonde voit 36 formats, tous génériques.
 - **Avec l'ICD** : 132 formats de pixel, dont 36 génériques (les 96 autres sont ceux de l'ICD, sans
