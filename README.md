@@ -84,4 +84,21 @@ The [`CLAUDE.md`](https://github.com/pentest30/mini-nt-os/blob/main/CLAUDE.md) f
 
 ## License
 
-MIT for now. The final licensing decision remains open (ADR-007).
+Mino's own code is licensed under the [Apache License, Version 2.0](LICENSE).
+
+- **You may** use, study, modify, and redistribute it, commercially or not, including in closed-source products.
+- **You must** pass on a copy of the license, keep the existing notices, and mark the files you changed.
+- **Patents**: every contributor grants a license to the patents their contribution uses. It ends for anyone who sues over a patent in Mino.
+- **No warranty**: the software is provided "as is".
+
+The other components keep their own licenses, and the Apache License does not cover them:
+
+| **Component** | **License** | **In this repository** |
+| --- | --- | --- |
+| ReactOS 0.4.16 user space (including its Wine DLLs) | Mostly GPL and LGPL | No binaries; the service lists in `tools/syscall-gen/reactos/` are copied from it |
+| Mesa (software OpenGL) | MIT | No, only our patches to it |
+| LLVM (used by Mesa) | Apache 2.0 with the LLVM exception | No |
+
+An image you distribute contains these components: ship their licenses with it, and offer the source of the ReactOS binaries.
+
+Because of this license, ReactOS and Wine serve as a specification for the kernel: their code must not be ported into it (ADR-007).

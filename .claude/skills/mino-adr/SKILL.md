@@ -66,7 +66,7 @@ des réserves).
 ```
 
 Pour une ADR « À décider », la décision laisse place à un tableau **Options** (option, ce qu'elle permet, ce qu'elle
-impose) et à une **Recommandation** argumentée (voir l'ADR-007).
+impose) et à une **Recommandation** argumentée (l'ADR-007, acceptée depuis, garde ce tableau).
 
 Style : en français, des phrases courtes, comme le reste de `docs/`. Une ADR, une décision : deux choix
 indépendants font deux ADR. Le titre affirme la décision (« Polices : rastériseur TrueType en Rust dans win32k »).

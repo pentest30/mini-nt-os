@@ -23,6 +23,22 @@
     - Un démarrage sur neuf dans VirtualBox s'est arrêté avant l'auto-test de la carte, sur celui de Ke
       (`boost_self_test`, STOP 0x1E, « the boost did not decay by one level at the end of the quantum », la priorité à
       7 au lieu de 8). Une pause de l'hôte pendant le test est la cause probable, pas vérifiée.
+- **Le nouveau logo au démarrage, et la fin du vieux lanceur** (`claude/boot-logo`, HAL et ntoskrnl ; demandé par le
+  mainteneur le 2026-12-24).
+  - **Avant.** Le rideau de démarrage montrait un carré bleu et un « M » sur fond noir. Quand win32k n'avait pas pris
+    l'écran à la fin de la phase 1 (sans espace utilisateur), le lanceur de jeux de l'ancienne architecture
+    s'affichait, avec un shell du noyau derrière sa touche D.
+  - **Ce qui change.**
+    - `hal::splash` : le logo donné par le mainteneur (`splash/logo.qoi`, lu par `splash::logo` sans allocation), sur
+      son fond (un dégradé et une vague calculés, à la taille de l'écran), la barre aux coins ronds, la licence Apache
+      en deux lignes. Rien ne s'affiche sous 640×480.
+    - `launcher.rs`, le shell du noyau, `ke::sched::terminate_user_threads` et les fonctions de `hal::fb` qui ne
+      servaient qu'à eux n'existent plus. Le thread de démarrage reste au repos dans tous les cas.
+    - Sans dessin de win32k, le rideau se lève à la fin de la phase 1 et le journal prend l'écran
+      (`hal::fb::show_console`) : un système qui n'arrive pas au bureau montre pourquoi.
+  - **Vérifié** : les tests hôte du rideau ; en QEMU, `boot-splash` (les couleurs du logo dans une capture), `smoke`
+    sur AMD et Intel, `smss` sur AMD ; `cargo xtask lint`. Le reste passe en CI.
+  - **Ce qui reste.** L'installateur (`tests/native/theme.c`) garde l'ancien logo ; le site avait déjà le nouveau.
 - **Le second critère du M8 changé, et coché : Quake joue sa démo jusqu'au bout** (`claude/m8-quake-demo-end`, M8 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)).
   - **La décision.** Le 2026-12-24, le mainteneur a changé le critère des 20 images par seconde (« Le changer »). Quake
@@ -44,6 +60,15 @@
     un `main` plus ancien ; la part de chaque différence n'est pas mesurée, et c'est un seul run. Les 182 derniers
     blocs de `demo1.dem` (4 %) répètent une même image : l'image immobile des 31 dernières secondes.
   - **Ce qui reste.** KVM sous Linux, pas essayé. Le seuil de 20 images par seconde, au M10.
+- **Mino est sous licence Apache 2.0** (`claude/licence-apache`, des docs ; l'ADR-007 acceptée par le mainteneur le
+  2026-12-24, « Accepter Apache »).
+  - **Avant.** Le mainteneur a mis `LICENSE` (Apache 2.0) dans le dépôt le 2026-12-24 ; le README, le site et
+    `Cargo.toml` disaient encore MIT.
+  - **Ce qui change.** Les trois disent Apache 2.0, et le README ce qu'elle permet, ce qu'elle demande et ce qu'elle ne
+    couvre pas. ReactOS reste une spécification : son code ne se porte pas dans le noyau (ADR-007, règle 1 de
+    `CLAUDE.md`). Le spike S4 du M9 doit prendre des sources permissives.
+  - **Ce qui reste.** Avant de publier une version, relire win32k, qui suit souvent ReactOS (GPL) fonction par fonction :
+    une partie en est-elle une traduction ? Ce qui le serait est à réécrire.
 - **Quake avec les threads GUI libres, et l'horloge à la demande avec WHPX** (`claude/docs-m8-quake-p5`, M8, des
   docs ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)).
   - **Mesuré** le 2026-12-23 (le point 4) et dans la nuit du 24 (p5, puis deux runs avec la PR 305), avec WHPX, QEMU
@@ -4793,11 +4818,10 @@ aussi (étape 8). `NtOpenKey`, `NtQueryValueKey`, `NtOpenDirectoryObject`, `NtOp
   #GP, #PF et `int 2Ch`).
 - KiDispatchException : si la pile utilisateur ne reçoit pas le contexte, le processus se termine avec le code de
   l'exception d'origine (XP lèverait plutôt l'exception de l'écriture sur la pile).
-- Avant de supprimer l'ancien code (Win32 dans `syscall.rs`, stubs de `loader.rs`, `launcher.rs`, `win32/*`,
-  `directx/*`), extraire la connaissance utile dans `docs/compat/` (audit §5).
+- Avant de supprimer l'ancien code (Win32 dans `syscall.rs`, stubs de `loader.rs`, `win32/*`, `directx/*`), extraire la connaissance utile dans `docs/compat/` (audit §5).
 - Idée tracée, pas une décision : réutiliser des pilotes de Linux ou d'un BSD sous une couche d'émulation, pour le
   matériel qu'on n'écrira pas en Rust (Wi-Fi, GPU moderne). Spike S4, optionnel, au M9
-  ([05](05-feuille-de-route.md#m9--matériel-réel-et-réseau)) : préalables (ADR-007 tranchée, ADR qui remplace
+  ([05](05-feuille-de-route.md#m9--matériel-réel-et-réseau)) : préalables (sources permissives, ADR-007 ; ADR qui remplace
   l'ADR-008 pour ces pilotes), licence, critères. Rien à faire avant le M9.
 
 ## Reprendre

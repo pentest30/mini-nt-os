@@ -17,7 +17,6 @@ mod disk;
 mod dma;
 mod hardware;
 mod input;
-mod launcher;
 mod lazy_writer;
 mod pnp;
 mod shared_data;
@@ -188,9 +187,9 @@ pub unsafe extern "C" fn kernel_main(boot_info_ptr: *const BootInfo) -> ! {
     // Init before the first log::info! so kernel messages appear on screen.
     // The GOP framebuffer is reachable at hhdm_offset + framebuffer.base:
     // inside the HHDM on QEMU/VBox, mapped there by the bootloader on a PC
-    // whose graphics aperture lies above 4 GiB. The boot splash takes the screen at
-    // once: the journal keeps going to COM1 alone until win32k, the launcher
-    // or a fatal screen takes over.
+    // whose graphics aperture lies above 4 GiB. The boot splash takes the
+    // screen at once: the journal keeps going to COM1 alone until win32k or a
+    // fatal screen takes over, or the end of phase 1 without win32k.
     hal::fb::init(&boot_info.framebuffer, boot_info.hhdm_offset);
     hal::splash::show();
 
@@ -567,9 +566,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     //
     // We no longer call jump_to_ring3_32() directly here; instead the scheduler
     // handles the ring-0→ring-3 transition via ring3_iretq_trampoline when it
-    // first context-switches to this thread.  This allows the boot thread to
-    // re-run (e.g. as a kernel shell) after the user-mode process exits via
-    // NtTerminateProcess → ke::sched::terminate_current_thread().
+    // first context-switches to this thread, and the boot thread stays idle.
     let (entry_point, stack_top) = ring3_ctx;
 
     log::info!("kernel_main: spawning user thread  entry={:#010x}  usp={:#010x}", entry_point, stack_top,);
@@ -577,28 +574,19 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     let user_tid = spawn_user_thread(entry_point, stack_top)
         .expect("kernel_main: scheduler full — cannot spawn initial user thread");
 
-    log::info!("kernel_main: user thread TID={} spawned — launching Mino UI", user_tid);
+    log::info!("kernel_main: user thread TID={} spawned", user_tid);
 
-    // win32k owns the screen once it has drawn on it (an input desktop):
-    // the old launcher and kernel shell, which draw on the whole screen,
-    // stay away; the boot thread idles.
+    // win32k owns the screen once it has drawn on it (an input desktop).
+    // Without the user land nothing draws: the splash gives the screen to the
+    // journal. Either way the boot thread idles.
     if win32k::display::acquired() {
-        log::info!("kernel_main: win32k owns the display: no launcher");
-        loop {
-            x86_64::instructions::hlt();
-        }
+        log::info!("kernel_main: win32k owns the display");
+    } else {
+        hal::fb::show_console();
+        log::info!("kernel_main: win32k has not drawn: the journal takes the screen");
     }
-    // Show the game launcher immediately. CMD.EXE (user thread) continues
-    // running in the background; its framebuffer output is suppressed by
-    // EXCLUSIVE=true inside launcher::run(). When the user presses D we
-    // drop to the kernel debug shell.
     loop {
-        launcher::run();
-        // Kill all user-mode threads (CMD.EXE etc.) so the kernel shell has
-        // exclusive console input — no thread races for serial/PS2 keystrokes.
-        ke::sched::terminate_user_threads();
-        // kernel_shell returns when ESC is pressed → back to launcher.
-        kernel_shell(boot_info.hhdm_offset);
+        x86_64::instructions::hlt();
     }
 }
 
@@ -10107,7 +10095,7 @@ fn try_run_hello_exe(hhdm_offset: u64) {
 
     x86_64::instructions::interrupts::disable();
     set_kernel_segments();
-    let tid = shell_load_and_spawn("/HELLO.EXE", hhdm_offset);
+    let tid = load_and_spawn("/HELLO.EXE", hhdm_offset);
     x86_64::instructions::interrupts::enable();
 
     match tid {
@@ -10531,215 +10519,15 @@ fn build_test_pe32(image_base: u32, entry_rva: u32) -> alloc::vec::Vec<u8> {
     buf
 }
 
-// ── Kernel shell ──────────────────────────────────────────────────────────────
-//
-// A minimal ring-0 interactive shell over serial.
-// Commands: ls [path], cat <file>, run <file>, help.
-//
-// The shell runs as the boot thread (TID 0) after the initial user process
-// exits.  Interrupts must stay enabled so the APIC timer can preempt child
-// processes while the shell is waiting for them.
-
-/// Write to both serial (COM1) and the framebuffer console.
-fn shell_write(s: &str) {
-    hal::serial::write_str(s);
-    hal::fb::write_str(s);
-}
-
-fn kernel_shell(hhdm_offset: u64) {
-    // Clear the framebuffer and enter text-console mode.
-    let (w, h) = hal::fb::screen_dims();
-    hal::fb::draw_rect(0, 0, w, h, 0x00_00_00_00);
-
-    shell_write("\n  Mino NT Shell  --  type 'help'  (ESC = back to launcher)\n\n");
-    let mut line_buf = [0u8; 128];
-    loop {
-        shell_write("$ ");
-        let n = shell_read_line(&mut line_buf);
-        // ESC pressed during read → return to launcher
-        if n == 1 && line_buf[0] == 0x1B {
-            return;
-        }
-        let cmd = core::str::from_utf8(&line_buf[..n]).unwrap_or("").trim();
-        if cmd.is_empty() {
-            continue;
-        }
-
-        if cmd == "help" {
-            shell_write("  ls [path]   list directory\n");
-            shell_write("  cat <file>  print file contents\n");
-            shell_write("  run <file>  load and exec PE32 image\n");
-            shell_write("  help        this message\n");
-            shell_write("  ESC         back to launcher\n");
-        } else if cmd == "ls" || cmd.starts_with("ls ") {
-            let path = if cmd.len() > 3 { cmd[3..].trim() } else { "/" };
-            shell_ls(path);
-        } else if let Some(path) = cmd.strip_prefix("cat ") {
-            shell_cat(path.trim());
-        } else if let Some(path) = cmd.strip_prefix("run ") {
-            shell_run(path.trim(), hhdm_offset);
-        } else {
-            shell_write("Unknown command. Type 'help'.\n");
-        }
-    }
-}
-
-/// Read one line from serial (echo back, handle backspace).
-/// Returns byte count (without the newline).
-fn shell_read_line(buf: &mut [u8]) -> usize {
-    let max = buf.len().saturating_sub(1);
-    let mut n = 0usize;
-    loop {
-        // HLT-based read so timer interrupts can run while we wait.
-        // Poll both COM1 and PS/2 keyboard so the shell works via QEMU keyboard.
-        let b = loop {
-            if let Some(byte) = hal::serial::try_read_byte() {
-                break byte;
-            }
-            // PS/2: read from IRQ1 ring buffer, convert scancode to ASCII.
-            if let Some(sc) = hal::ps2::pop_scancode() {
-                if let Some(ascii) = hal::ps2::scancode_to_ascii_pub(sc) {
-                    break ascii;
-                }
-                continue; // key release or unmapped — try again
-            }
-            x86_64::instructions::hlt();
-        };
-        match b {
-            0x1B => {
-                // ESC — return immediately so caller can go back to launcher
-                buf[0] = 0x1B;
-                return 1;
-            }
-            b'\r' | b'\n' => {
-                hal::serial::write_byte(b'\r');
-                hal::serial::write_byte(b'\n');
-                hal::fb::write_byte(b'\n');
-                break;
-            }
-            // Not a match guard: on an empty line, DEL (0x7F) would fall
-            // through to the printable arm below.
-            #[expect(clippy::collapsible_match, reason = "a backspace on an empty line must be ignored")]
-            0x08 | 0x7F => {
-                if n > 0 {
-                    n -= 1;
-                    hal::serial::write_byte(0x08);
-                    hal::serial::write_byte(b' ');
-                    hal::serial::write_byte(0x08);
-                    hal::fb::write_byte(0x08); // backspace on screen
-                }
-            }
-            b if b >= 0x20 && n < max => {
-                buf[n] = b;
-                n += 1;
-                hal::serial::write_byte(b);
-                hal::fb::write_byte(b); // echo to screen
-            }
-            _ => {}
-        }
-    }
-    n
-}
-
-/// `ls [path]` — list a FAT32 directory.
-fn shell_ls(path: &str) {
-    let norm = shell_norm_path(path);
-    match io_manager::list_fat_dir(&norm) {
-        Ok(entries) => {
-            for e in &entries {
-                if e.attr & 0x10 != 0 {
-                    shell_write("[DIR] ");
-                } else {
-                    shell_write("      ");
-                }
-                shell_write(&e.name);
-                if e.attr & 0x10 == 0 {
-                    shell_write("  ");
-                    serial_write_u32(e.file_size);
-                    shell_write(" B");
-                }
-                shell_write("\n");
-            }
-            shell_write("  (");
-            serial_write_u32(entries.len() as u32);
-            shell_write(" entries)\n");
-        }
-        Err(e) => {
-            hal::serial::write_fmt(core::format_args!("ls: {:?}\n", e));
-            hal::fb::write_str("ls: error\n");
-        }
-    }
-}
-
-/// `cat <file>` — dump a FAT32 file to serial + framebuffer.
-fn shell_cat(path: &str) {
-    let norm = shell_norm_path(path);
-    let mut file = match io_manager::open_fat_file(&norm) {
-        Ok(f) => f,
-        Err(e) => {
-            hal::serial::write_fmt(core::format_args!("cat: {:?}\n", e));
-            hal::fb::write_str("cat: not found\n");
-            return;
-        }
-    };
-    let size = file.file_size as usize;
-    if size == 0 || size > 512 * 1024 {
-        shell_write("cat: file empty or > 512 KiB\n");
-        return;
-    }
-    let mut buf = alloc::vec![0u8; size];
-    match io_manager::read_fat_file(&mut file, &mut buf) {
-        Ok(n) => {
-            for &b in &buf[..n] {
-                hal::serial::write_byte(b);
-                if b == b'\n' || b >= 0x20 {
-                    hal::fb::write_byte(b);
-                }
-            }
-            shell_write("\n");
-        }
-        Err(e) => {
-            hal::serial::write_fmt(core::format_args!("cat: {:?}\n", e));
-            hal::fb::write_str("cat: read error\n");
-        }
-    }
-}
-
-/// `run <file>` — load a PE32 image and wait for it to exit.
-fn shell_run(path: &str, hhdm_offset: u64) {
-    let norm = shell_norm_path(path);
-    shell_write("[shell] loading ");
-    shell_write(&norm);
-    shell_write("\n");
-
-    x86_64::instructions::interrupts::disable();
-    set_kernel_segments();
-    let tid = shell_load_and_spawn(&norm, hhdm_offset);
-    x86_64::instructions::interrupts::enable();
-
-    match tid {
-        Some(t) => {
-            shell_write("[shell] running...\n");
-            while ke::sched::is_thread_running(t) {
-                x86_64::instructions::hlt();
-            }
-            shell_write("[shell] process exited\n");
-        }
-        None => {
-            shell_write("[shell] failed to load image\n");
-        }
-    }
-}
-
 /// Load a PE32 from FAT32, set up PEB/TEB, spawn as a scheduler user thread.
 /// Returns the scheduler TID, or None on any failure.
 ///
 /// # IRQL: PASSIVE_LEVEL (interrupts disabled by caller for page-table safety)
-fn shell_load_and_spawn(fat_path: &str, hhdm_offset: u64) -> Option<usize> {
+fn load_and_spawn(fat_path: &str, hhdm_offset: u64) -> Option<usize> {
     let mut file = io_manager::open_fat_file(fat_path).ok()?;
     let size = file.file_size as usize;
     if !(64..=512 * 1024).contains(&size) {
-        log::warn!("shell_load_and_spawn: bad size {}", size);
+        log::warn!("load_and_spawn: bad size {}", size);
         return None;
     }
     let mut bytes = alloc::vec![0u8; size];
@@ -10753,9 +10541,9 @@ fn shell_load_and_spawn(fat_path: &str, hhdm_offset: u64) -> Option<usize> {
 
     // Use a fresh PID for each spawned process (start at 8 to avoid colliding
     // with the initial smoke-test process which used PID=4).
-    static SHELL_NEXT_PID: hal::sync::KSpinLock<u32> = hal::sync::KSpinLock::new(8);
+    static NEXT_PID: hal::sync::KSpinLock<u32> = hal::sync::KSpinLock::new(8);
     let pid = {
-        let mut p = SHELL_NEXT_PID.lock();
+        let mut p = NEXT_PID.lock();
         let out = *p;
         *p = p.wrapping_add(4);
         out
@@ -10769,43 +10557,6 @@ fn shell_load_and_spawn(fat_path: &str, hhdm_offset: u64) -> Option<usize> {
     set_legacy_shared_data(&mapper.pt, hhdm_offset);
 
     spawn_user_thread(img.entry_point as u32, ctx.stack_top)
-}
-
-/// Normalise a shell path argument → FAT-style "/NAME.EXT" uppercase.
-fn shell_norm_path(s: &str) -> alloc::string::String {
-    let s = s.trim();
-    if s.is_empty() || s == "/" {
-        return alloc::string::String::from("/");
-    }
-    let mut out = alloc::string::String::new();
-    if !s.starts_with('/') {
-        out.push('/');
-    }
-    for ch in s.chars() {
-        if ch == '\\' {
-            out.push('/');
-        } else {
-            out.push(ch.to_ascii_uppercase());
-        }
-    }
-    out
-}
-
-/// Write a u32 to serial in decimal (no heap allocation).
-fn serial_write_u32(mut n: u32) {
-    if n == 0 {
-        hal::serial::write_byte(b'0');
-        return;
-    }
-    let mut buf = [0u8; 10];
-    let mut i = 10usize;
-    while n > 0 {
-        i -= 1;
-        buf[i] = b'0' + (n % 10) as u8;
-        n /= 10;
-    }
-    // SAFETY: buf[i..] contains only ASCII digits.
-    unsafe { hal::serial::write_str(core::str::from_utf8_unchecked(&buf[i..])) };
 }
 
 /// A `panic!` is a violated invariant (06 §5): it stops the system through

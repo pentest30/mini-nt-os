@@ -22,8 +22,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
 
 1. **Hygiène juridique** (06 §1) : ne jamais consulter, copier ni paraphraser de code Microsoft, y compris les sources fuitées d'XP
    et de Server 2003 et les WRK. Aucun binaire ni aucune ressource Microsoft. Pas de marque « Windows » : on dit « compatible XP ».
-   Le code porté de ReactOS ou de Wine indique en en-tête son origine (fichier, commit) et sa licence. Tant que l'ADR-007 (licence)
-   n'est pas tranchée, ReactOS sert de spécification : on ne porte pas son code noyau.
+   Le code porté de ReactOS ou de Wine indique en en-tête son origine (fichier, commit) et sa licence. Mino est sous licence
+   Apache 2.0 (ADR-007) : ReactOS (GPL) sert de spécification, on ne porte pas son code dans le noyau.
 2. **`no_std`** dans les crates noyau et pilotes ; dépendances limitées à la liste de l'ADR-016.
 3. **`unsafe`** (06 §3) : `// SAFETY:` qui énonce l'invariant ; `#![deny(unsafe_op_in_unsafe_fn)]`. La mémoire utilisateur ne
    s'atteint que par `ke::usermem` (`UserPtr<T>`, `copy_from_user`, `copy_to_user`, `probe_*`).
@@ -247,7 +247,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   le tas du bureau, handle dans la table USER de la section partagée, `win32k::handles` ; DesktopWindowProc côté
   serveur : WM_PAINT, WM_ERASEBKGND), montrée et peinte à NtUserSwitchDesktop ; files de messages (`win32k::queue`,
   `sys::message` : PostThreadMessage, PeekMessage, GetMessage qui attend, WM_QUIT, GetQueueStatus, bits de réveil dans
-  le `CLIENTTHREADINFO`) ; l'ancien lanceur s'efface devant win32k ; `screen = X Y RRGGBB` dans un scénario vérifie des
+  le `CLIENTTHREADINFO`) ; `screen = X Y RRGGBB` dans un scénario vérifie des
   pixels d'une capture de QEMU (`xtask/src/screen.rs`). Rappels en mode utilisateur (KeUserModeCallback :
   `ps::callback`, `ke::callout`, `hal::callout` ; NtCallbackReturn, `int 2Bh`) : la pile initiale du thread descend
   sous ses trames, les rappels s'emboîtent, la pile noyau grandit en place jusqu'à 72 Kio (`mm::kstack::grow`) ;
@@ -929,8 +929,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   quatre. La 3D ne se vérifie qu'à la main ; scénario `vmsvga-2d` pour la 2D. Aucun jeu ne s'en sert encore : l'ICD
   reste llvmpipe.
   Suite : [`docs/passation.md`](docs/passation.md).
+- L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
+  licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
+  prend l'écran à la fin de la phase 1 (`hal::fb::show_console`, scénario `smoke`).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
-  le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
+  le générateur de stubs de `kernel/ps/src/loader.rs`, `win32/*`, `directx/*`.
   Avant de les supprimer, extraire la connaissance utile dans `docs/compat/` (audit §5).
 
 ## Commandes

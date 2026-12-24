@@ -97,6 +97,8 @@ jobs:
             args: --scenario timer-resolution
             userland: true
             native: true
+          - name: the boot splash, Mino's logo and its backdrop
+            args: --scenario boot-splash
           - name: kernel stack overflow, STOP screen
             args: --scenario stack-overflow
           - name: event ping-pong between two kernel threads (M1)

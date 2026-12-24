@@ -99,7 +99,7 @@ Légende :
 | `kernel/src/main.rs` (shell, démos, `build_test_pe32`) | ~700 | 📚 | `tests/boot/` | `build_test_pe32` est utile comme générateur de PE de test pour les scénarios QEMU |
 | `kernel/src/syscall.rs`, partie NT (~l. 1–1 370) | ~1 400 | 🔧 | `kernel/{ps,io,mm}/` | La logique de `nt_create_file`, `nt_read_file` et `nt_allocate_virtual_memory` sert de base. Les handlers sont réécrits sur les primitives de sonde et la table générée. |
 | `kernel/src/syscall.rs`, Win32, UCRT, advapi, registre factice, vk (~l. 1 370–4 646) | ~3 300 | ❌ | — | Remplacés par les DLL ReactOS. Les **quirks** sont reportés dans `docs/compat/ghost-recon.md`. |
-| `kernel/src/launcher.rs` | 423 | ❌ | — | Le lanceur natif n'a plus de raison d'être (ADR-019) |
+| `kernel/src/launcher.rs` | 423 | ❌ | — | Le lanceur natif n'a plus de raison d'être (ADR-019). Supprimé le 2026-12-24, avec le shell du noyau. |
 | `win32/*`, `directx/*` | 1 060 | ❌ | — | Code mort qui casse `cargo check --workspace`. À retirer du workspace dès maintenant. |
 | `tools/mkfat` | 1 133 | ✅ | `tools/mkimage` | L'étendre à GPT, ESP et volume système |
 | `tools/pe-loader` | 95 | ✅ | `tools/pe-inspect` | Basculer sur `libs/pe` |

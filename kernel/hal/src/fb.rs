@@ -16,13 +16,10 @@ use crate::sync::IrqLock;
 use abi::{FramebufferInfo, PixelFormat};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-/// When true, `write_log_record` is silenced — the launcher owns the screen.
+/// When true, the console is silenced: a display driver owns the screen.
 static EXCLUSIVE: AtomicBool = AtomicBool::new(false);
 
-/// Switch the display between log-mirror mode and exclusive launcher mode.
-///
-/// Set `on=true` before drawing the launcher UI; `on=false` when returning to
-/// the serial debug shell so kernel log messages appear on screen again.
+/// Gives the screen to a display driver (`on`), or back to the console.
 ///
 /// # IRQL: PASSIVE_LEVEL
 pub fn set_exclusive(on: bool) {
@@ -32,7 +29,7 @@ pub fn set_exclusive(on: bool) {
     EXCLUSIVE.store(on, Ordering::Relaxed);
 }
 
-/// Returns true if the launcher owns the screen (and PS/2 input).
+/// Returns true if a display driver owns the screen, and win32k the keyboard.
 pub fn is_exclusive() -> bool {
     EXCLUSIVE.load(Ordering::Relaxed)
 }
@@ -312,6 +309,20 @@ impl Console {
         }
     }
 
+    /// Draw a row of pixels from (x, y). The colours are 0x00_RR_GG_BB.
+    fn draw_row(&mut self, x: u32, y: u32, pixels: &[u32]) {
+        if y >= self.height {
+            return;
+        }
+        for (&color, x) in pixels.iter().zip(x..self.width) {
+            let native = self.to_native(color);
+            // SAFETY: x, y are bounds-checked against framebuffer dims.
+            unsafe {
+                self.fb.add((y * self.stride + x) as usize).write_volatile(native);
+            }
+        }
+    }
+
     /// Draw a character at pixel position (px, py) with explicit fg/bg.
     /// Each source pixel is rendered as a `scale × scale` block.
     fn draw_glyph_px(&mut self, px: u32, py: u32, ch: u8, fg: u32, bg: u32, scale: u32) {
@@ -336,20 +347,6 @@ impl Console {
                     }
                 }
             }
-        }
-    }
-
-    /// Draw a string at pixel position (px, py). Clips at screen right edge.
-    fn draw_str_px(&mut self, mut px: u32, py: u32, s: &str, fg: u32, bg: u32, scale: u32) {
-        let gw = GW * scale;
-        for ch in s.bytes() {
-            if px + gw > self.width {
-                break;
-            }
-            if (0x20..0x80).contains(&ch) {
-                self.draw_glyph_px(px, py, ch, fg, bg, scale);
-            }
-            px += gw;
         }
     }
 }
@@ -545,6 +542,18 @@ pub fn write_str(s: &str) {
     });
 }
 
+/// Lifts the boot splash, if it is up, off an empty console: the journal goes
+/// to the screen again.
+///
+/// # IRQL
+/// Any level.
+pub fn show_console() {
+    if crate::splash::hide() {
+        let (width, height) = dimensions();
+        draw_rect(0, 0, width, height, BG);
+    }
+}
+
 /// Write a string to the framebuffer console for a fatal error screen.
 ///
 /// Ignores exclusive mode, and skips the output instead of waiting when the
@@ -554,10 +563,7 @@ pub fn write_str(s: &str) {
 /// # IRQL
 /// Any level.
 pub fn write_str_fatal(s: &str) {
-    if crate::splash::hide() {
-        let (width, height) = dimensions();
-        draw_rect(0, 0, width, height, BG);
-    }
+    show_console();
     CONSOLE.try_with(|console| {
         if let Some(c) = console {
             c.write_str_inner(s);
@@ -586,11 +592,6 @@ pub fn fb_ptr_addr() -> u64 {
     CONSOLE.with(|console| console.as_ref().map_or(0, |c| c.fb as u64))
 }
 
-/// Framebuffer dimensions `(width, height)`. Returns `(0, 0)` if not yet init.
-pub fn screen_dims() -> (u32, u32) {
-    dimensions()
-}
-
 /// Fill a rectangle with `color` (0x00_RR_GG_BB).
 ///
 /// # IRQL: PASSIVE_LEVEL
@@ -602,25 +603,30 @@ pub fn draw_rect(x: u32, y: u32, w: u32, h: u32, color: u32) {
     });
 }
 
-/// Draw a string at pixel coordinates with explicit foreground/background.
-///
-/// Only ASCII 0x20-0x7F is rendered; other bytes are skipped.
-/// `scale` — pixel multiplier: 1 = 8×8 glyphs, 2 = 16×16, 3 = 24×24.
+/// Draw a row of pixels (0x00_RR_GG_BB) from (x, y), clipped to the screen.
 ///
 /// # IRQL: PASSIVE_LEVEL
-pub fn draw_text_at(x: u32, y: u32, text: &str, fg: u32, bg: u32, scale: u32) {
+pub fn draw_pixels(x: u32, y: u32, pixels: &[u32]) {
     CONSOLE.with(|console| {
         if let Some(c) = console {
-            c.draw_str_px(x, y, text, fg, bg, scale);
+            c.draw_row(x, y, pixels);
         }
     });
+}
+
+/// The 8 rows of a character, bit 0 on the left; a space if the font has not it.
+///
+/// # IRQL
+/// Any level.
+pub fn glyph(character: u8) -> [u8; 8] {
+    FONT.get(usize::from(character.wrapping_sub(0x20))).copied().unwrap_or_default()
 }
 
 /// Write a formatted log record to the framebuffer.
 ///
 /// Called by `SerialLogger::log` so every `log::*` macro appears on screen.
 /// The format mirrors serial: `[LEVEL] message\n`.
-/// No-op when exclusive (launcher) mode is active, or while the boot splash
+/// No-op when a display driver owns the screen, or while the boot splash
 /// owns the screen (the journal keeps going to COM1 alone).
 pub fn write_log_record(level: &str, args: &core::fmt::Arguments<'_>) {
     if EXCLUSIVE.load(Ordering::Relaxed) || crate::splash::active() {
