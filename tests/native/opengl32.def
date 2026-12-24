@@ -1,0 +1,20 @@
+; The exports of opengl32.dll (ReactOS 0.4.16, i386) that the OpenGL test
+; program calls (gl1.c, M8), for its import library (`cargo xtask` builds it
+; with dlltool --kill-at). A program that imports it brings opengl32 to the
+; boot disk through the import closure; opengl32 loads the ICD by its name.
+LIBRARY opengl32.dll
+EXPORTS
+glBegin@4
+glClear@4
+glClearColor@16
+glColor3f@12
+glEnd@0
+glFinish@0
+glGetError@0
+glGetString@4
+glReadPixels@28
+glVertex2f@8
+glViewport@16
+wglCreateContext@4
+wglDeleteContext@4
+wglMakeCurrent@8

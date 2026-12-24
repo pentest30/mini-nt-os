@@ -1,0 +1,36 @@
+# OpenGL through the Mesa ICD where no card draws (M8, ADR-033,
+# docs/compat/m8-carte-3d.md): the ICD has two drivers, `svga` for the card
+# of the virtual machine and llvmpipe. GL1.EXE (tests/native/gl1.c, MinGW,
+# linked to ReactOS's opengl32) takes the place of winlogon.exe and starts
+# itself twice. Without \Device\Svga0 the ICD's own choice must be llvmpipe,
+# as when GALLIUM_DRIVER asks for it: the same triangle as SVGA1.EXE's, by
+# glBegin, each pixel read back by glReadPixels and checked, then the window
+# by GetPixel, then 60 frames that differ, each read and seen in time, 100
+# timed, and 10 that differ in a window past 2 MiB.
+#
+# `requires = icd`: the DLL that `cargo xtask icd-build` built and checked;
+# without it (the CI) the scenario is skipped, and opengl-software runs the
+# same program. By the card it is run by hand in VirtualBox:
+#   cargo xtask image --icd --initial-command GL1.EXE
+# whose serial port must end with "[gl1] PASS drawn by svga, then by llvmpipe".
+features = test-smss, interactive
+requires = userland, native, icd
+initial-command = GL1.EXE
+cpus = default, intel
+timeout = 300
+
+expect = [gl1] llvmpipe: GL_RENDERER "llvmpipe
+expect = [gl1] llvmpipe: the triangle is right in the back buffer
+expect = [gl1] llvmpipe: SCREEN: the window shows it
+expect = [gl1] llvmpipe: 60 frames of 256x256 that differ, each read and shown in time
+expect = [gl1] llvmpipe: the triangle is right after them
+expect = [gl1] llvmpipe: 10 frames of 880x660 that differ, each read and shown in time
+expect = [gl1] PASS drawn by llvmpipe
+expect = [gl1] done
+
+forbid = Could not load the ICD DLL
+forbid = mismatch between registry
+forbid = [gl1] svga
+forbid = [gl1] software
+forbid = [gl1] FAIL
+forbid = *** STOP:
