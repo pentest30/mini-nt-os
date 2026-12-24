@@ -334,14 +334,14 @@ static PREPARE_LOCK: Exclusive = Exclusive(AtomicU8::new(0));
 /// Fait tourner `work`, le travail du moteur, sur le thread courant : le
 /// verrou exclusif tenu, dans une région critique (KeEnterCriticalRegion,
 /// comme un système de fichiers sous FsRtlEnterFileSystem). Un APC noyau
-/// normal — la fin du thread que demandent NtTerminateProcess et
-/// NtTerminateThread — attend la sortie de la région, une fois le verrou
-/// rendu : le travail va au bout. Sans la région, le thread terminé sortait
-/// au milieu de la copie, laissait le verrou pris pour de bon (tout appel
-/// suivant : `Busy`) et le volume cible à moitié écrit. La région entoure le
-/// verrou : aucun APC ne tombe entre sa prise et le travail, ni entre le
-/// travail et son retour. Le début du travail est une étape du moteur
-/// ([`last_step_time`]).
+/// normal — la suspension du thread, NtSuspendThread — attend la sortie de
+/// la région, une fois le verrou rendu : le travail va au bout. Sans la
+/// région, le thread suspendu au milieu de la copie garderait le verrou
+/// (tout appel suivant : `Busy`) et laisserait le volume cible à moitié
+/// écrit. La fin du thread, elle, attend toujours qu'il ait rendu la main
+/// (ADR-034). La région entoure le verrou : aucun APC ne tombe entre sa prise
+/// et le travail, ni entre le travail et son retour. Le début du travail est
+/// une étape du moteur ([`last_step_time`]).
 ///
 /// # Errors
 /// [`PrepareError::Busy`] si le verrou est pris ; sinon, ce que rend `work`.
@@ -358,7 +358,8 @@ pub fn run_exclusive<T>(work: impl FnOnce() -> Result<T, PrepareError>) -> Resul
     } else {
         Err(PrepareError::Busy)
     };
-    // Une fin demandée pendant le travail est livrée ici, le verrou rendu.
+    // Une suspension demandée pendant le travail est livrée ici, le verrou
+    // rendu.
     ke_leave_critical_region::<KePlatform>();
     result
 }

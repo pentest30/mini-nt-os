@@ -31,9 +31,7 @@ use abi::ntstatus::{
 };
 use abi::object::OBJ_INHERIT;
 use io_manager::device_file::{Control, UserMemory};
-use io_manager::request::{Io, Request};
 use io_manager::DeviceFile;
-use ke::apc::in_critical_region;
 use ke::usermem::UserPtr;
 use ob::{AccessMask, Handle, HandleAttributes, Object};
 
@@ -173,31 +171,14 @@ fn control(
     (input, input_length): (u32, u32),
     (output, output_length): (u32, u32),
 ) -> Result<NtStatus, NtStatus> {
-    // A thread killed midway leaves what its kernel stack holds, such as what
-    // the driver is making for it: its end waits for the driver's answer to
-    // reach the caller. Not for the end of a request that waits.
-    let started = in_critical_region(|| {
-        let input = capture(input, input_length)?;
-        let output_bytes_given = capture(output, output_length)?;
-        if output_length != 0 {
-            ke::usermem::probe_for_write(u64::from(output), output_length as usize, 1)?;
-        }
-        let call = Call::start(file, event, apc, iosb, (output, output_length as usize))?;
-        let request = call.request();
-        let control = Control { code, input: &input, output: &output_bytes_given, user: &Caller };
-        Ok(match call.file.control().control(&control, &request) {
-            Ok(Io::Pending) => Started::Waits(call, request),
-            ended => Started::Ended(call.finish(ended, &request)),
-        })
-    })?;
-    Ok(match started {
-        Started::Ended(status) => status,
-        Started::Waits(call, request) => call.finish(Ok(Io::Pending), &request),
-    })
-}
-
-/// Un contrôle que le pilote a reçu : fini, ou en attente.
-enum Started {
-    Ended(NtStatus),
-    Waits(Call<DeviceFile>, Arc<Request>),
+    let input = capture(input, input_length)?;
+    let output_bytes_given = capture(output, output_length)?;
+    if output_length != 0 {
+        ke::usermem::probe_for_write(u64::from(output), output_length as usize, 1)?;
+    }
+    let call = Call::start(file, event, apc, iosb, (output, output_length as usize))?;
+    let request = call.request();
+    let control = Control { code, input: &input, output: &output_bytes_given, user: &Caller };
+    let result = call.file.control().control(&control, &request);
+    Ok(call.finish(result, &request))
 }

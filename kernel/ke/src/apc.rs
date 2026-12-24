@@ -32,6 +32,7 @@
 //! Ps).
 
 use core::ffi::c_void;
+use core::marker::PhantomData;
 use core::ptr;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -269,7 +270,8 @@ pub unsafe fn ke_remove_queue_apc<P: Platform>(apc: *mut KApc) -> bool {
 /// file, noyau puis utilisateur, en est retiré puis passé à sa routine de
 /// rundown s'il en a une, verrou relâché. Un APC sans routine de rundown est
 /// seulement retiré : il revient à qui l'a fourni. Rend le nombre d'APC
-/// retirés.
+/// retirés. La demande de sa fin est satisfaite (`KThread::end_requested`
+/// baissé) : ce que fait encore le thread peut attendre.
 ///
 /// # Safety
 /// `thread` est valide ; les APC en file le sont aussi (contrat de
@@ -285,6 +287,7 @@ pub unsafe fn ke_rundown_apcs<P: Platform>(thread: *mut KThread) -> usize {
         let apc = unsafe {
             let old_irql = DISPATCHER_LOCK.acquire::<P>();
             (*thread).apc_queueable = false;
+            (*thread).end_requested = false;
             let mut apc = ptr::null_mut::<KApc>();
             for mode in [ProcessorMode::Kernel, ProcessorMode::User] {
                 let head = ptr::addr_of_mut!((*thread).apc_list_head[mode as usize]);
@@ -595,26 +598,41 @@ pub fn ke_leave_critical_region<P: Platform>() {
     });
 }
 
-/// Appelle `work` dans une région critique : le thread n'est ni terminé ni
-/// suspendu au milieu, mais à sa sortie. Sa fin ne déroule pas sa pile noyau,
-/// donc un objet que seule cette pile tient ne serait jamais rendu. `work`
-/// n'attend rien qui dépende d'un programme : le thread ne se termine pas
-/// pendant ce temps.
+/// Une région critique du thread courant, de [`CriticalRegion::enter`] à son
+/// `Drop` : il n'est pas suspendu au milieu. À prendre là où d'autres threads
+/// attendent qu'il finisse ce qu'il a commencé. La fin d'un thread n'est pas
+/// une raison : elle attend toujours qu'il ait rendu ce que tient sa pile
+/// (ADR-034).
 ///
 /// Sans thread de Ke qui s'exécute (les tests hôte des crates qui s'en
-/// servent), `work` seul.
-///
-/// # IRQL
-/// <= APC_LEVEL.
-pub fn in_critical_region<R>(work: impl FnOnce() -> R) -> R {
-    use crate::sched::{try_current_tid, KePlatform};
-    if try_current_tid().is_none() {
-        return work();
+/// servent), elle ne fait rien.
+#[must_use = "the region ends when this is dropped"]
+pub struct CriticalRegion {
+    entered: bool,
+    /// Celle d'un thread : elle n'en change pas.
+    _thread: PhantomData<*mut ()>,
+}
+
+impl CriticalRegion {
+    /// KeEnterCriticalRegion.
+    ///
+    /// # IRQL
+    /// <= APC_LEVEL, à l'entrée comme à la sortie.
+    pub fn enter() -> Self {
+        let entered = crate::sched::try_current_tid().is_some();
+        if entered {
+            ke_enter_critical_region::<crate::sched::KePlatform>();
+        }
+        Self { entered, _thread: PhantomData }
     }
-    ke_enter_critical_region::<KePlatform>();
-    let result = work();
-    ke_leave_critical_region::<KePlatform>();
-    result
+}
+
+impl Drop for CriticalRegion {
+    fn drop(&mut self) {
+        if self.entered {
+            ke_leave_critical_region::<crate::sched::KePlatform>();
+        }
+    }
 }
 
 /// KeEnterGuardedRegion : tous les APC noyau du thread courant attendent

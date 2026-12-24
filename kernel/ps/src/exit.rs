@@ -1,5 +1,16 @@
 //! Fin des threads et des processus.
 //!
+//! - [`terminate_process`] et [`terminate_thread`] (NtTerminateProcess,
+//!   NtTerminateThread) demandent la fin de chaque thread visé, eux-mêmes
+//!   compris ([`EThread::request_termination`]) et rendent la main : un
+//!   thread ne se termine jamais au milieu d'un service, dont la pile noyau
+//!   tient des références, de la mémoire et des verrous (ADR-034).
+//! - [`end_current_thread`] : juste avant de revenir en mode utilisateur, un
+//!   thread dont la fin est demandée se termine. Son service a rendu la
+//!   main : rien n'est plus sur sa pile noyau. S'il est dans un rappel en
+//!   mode utilisateur (`crate::callback`), le rappel finit d'abord, avec
+//!   `STATUS_THREAD_IS_TERMINATING`, et le service qui l'a fait rend la main
+//!   à son tour.
 //! - [`exit_thread`] (PspExitThread) : le thread courant se termine. Il passe
 //!   dans l'espace du système, fait le rundown de ses APC, quitte la liste
 //!   de son processus, annule ses E/S en attente (IoCancelThreadIo :
@@ -9,10 +20,6 @@
 //!   processus : rundown de la table de handles, espace d'adresses rendu une
 //!   fois finis les accès en cours, objet processus signalé. Le thread se
 //!   confie ensuite au *reaper*, puis quitte le processeur pour de bon.
-//! - [`terminate_process`] et [`terminate_thread`] (NtTerminateProcess,
-//!   NtTerminateThread) : chaque thread visé reçoit un APC noyau qui appelle
-//!   [`exit_thread`] dans son contexte ; un thread qui se vise lui-même se
-//!   termine en dernier.
 //! - Le *reaper* (PspReaper, sur un thread système en attendant les files de
 //!   travail d'Ex) attend que chaque thread terminé ait quitté le
 //!   processeur, puis rend sa pile noyau et lâche l'objet thread ; à son
@@ -206,8 +213,34 @@ fn critical_break(message: &str, kind: u64, object: *const u8, image: &str) {
     )
 }
 
+/// Termine le thread courant, dont la fin est demandée
+/// ([`EThread::request_termination`],
+/// `ke::sched::current_thread_end_requested`), avec le statut demandé.
+/// Appelé à la fin de chaque chemin du noyau vers le mode utilisateur (le
+/// retour d'un service, d'une exception ou d'une interruption, le premier
+/// passage d'un thread), quand plus rien n'est à rendre sur sa pile noyau.
+///
+/// Dans un rappel en mode utilisateur, le thread ne se termine pas encore :
+/// le rappel finit avec `STATUS_THREAD_IS_TERMINATING`, le service qui l'a
+/// fait rend la main, et son propre retour en mode utilisateur revient ici.
+///
+/// # Panics
+/// Hors d'un thread de Ps.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, interruptions actives. Ne revient pas.
+pub fn end_current_thread() -> ! {
+    if ke::callout::in_callback() {
+        crate::callback::callback_return(0, 0, STATUS_THREAD_IS_TERMINATING);
+        unreachable!("a callback in progress did not come back");
+    }
+    let status = ethread::current_thread().expect("the end of a thread out of Ps").requested_status();
+    exit_thread(status)
+}
+
 /// PspExitThread : termine le thread courant avec `status`. Un thread noyau
-/// ou de l'ancien chargeur se termine directement dans Ke. Sa fin est
+/// ou de l'ancien chargeur se termine directement dans Ke. Un thread de Ps
+/// n'y vient que par [`end_current_thread`]. Sa fin est
 /// annoncée par `LPC_CLIENT_DIED` ([`notify_client_died`]) ; ses E/S qui
 /// attendent sont annulées ([`EThread::io`]). La fin d'un thread
 /// critique, ou du dernier thread d'un processus critique, arrête le système
@@ -216,8 +249,9 @@ fn critical_break(message: &str, kind: u64, object: *const u8, image: &str) {
 /// ([`set_win32_callouts`]).
 ///
 /// # IRQL
-/// PASSIVE_LEVEL.
-pub fn exit_thread(status: NtStatus) -> ! {
+/// PASSIVE_LEVEL. Les trames au-dessus de l'appel sont abandonnées : elles ne
+/// tiennent rien.
+fn exit_thread(status: NtStatus) -> ! {
     let Some(thread) = ethread::current_thread() else {
         ke::sched::terminate_current_thread();
         unreachable!("a terminated thread was resumed");
@@ -301,9 +335,9 @@ fn run_down_process(process: &EProcess) {
 /// devient son statut de sortie. Un processus sans thread rend ses
 /// ressources tout de suite.
 ///
-/// Le thread appelant, s'il en fait partie, se termine en dernier : l'appel
-/// ne revient pas. C'est pourquoi il prend la référence de l'appelant, qui
-/// ne doit rien tenir d'autre qui possède de la mémoire.
+/// Chaque thread se termine à son prochain retour en mode utilisateur,
+/// l'appelant compris s'il en fait partie : l'appel revient toujours, et son
+/// service aussi.
 ///
 /// Terminer un processus critique arrête le système
 /// (CRITICAL_OBJECT_TERMINATION).
@@ -334,18 +368,8 @@ pub fn terminate_process(process: Arc<Object<EProcess>>, status: NtStatus) -> Re
         process.signal_exited();
         return Ok(());
     }
-    let current = ethread::current_thread();
-    let mut ends_self = false;
     for thread in &threads {
-        if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, thread)) {
-            ends_self = true;
-        } else {
-            thread.request_termination(status);
-        }
-    }
-    if ends_self {
-        drop((threads, current, process));
-        exit_thread(status);
+        thread.request_termination(status);
     }
     Ok(())
 }
@@ -365,24 +389,23 @@ pub fn terminate_other_threads(status: NtStatus) {
     }
 }
 
-/// Termine le processus du thread courant avec `status` (un thread noyau ou
-/// de l'ancien chargeur se termine seul).
+/// Termine le processus du thread courant avec `status` : l'appel revient, et
+/// le thread se termine à son retour en mode utilisateur (voir
+/// [`terminate_process`]). Un thread noyau ou de l'ancien chargeur, qui n'a
+/// pas de processus de Ps, se termine seul et tout de suite.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL.
-pub fn terminate_current_process(status: NtStatus) -> ! {
-    if let Some(thread) = ethread::current_thread() {
-        let process = thread.process().clone();
-        drop(thread);
-        // It returns only if the current thread already left its process.
-        let _ = terminate_process(process, status);
-    }
-    exit_thread(status);
+pub fn terminate_current_process(status: NtStatus) {
+    let Some(thread) = ethread::current_thread() else { exit_thread(status) };
+    // It cannot fail: the current thread keeps its process from exiting.
+    let _ = terminate_process(thread.process().clone(), status);
 }
 
-/// NtTerminateThread : termine `thread` avec `status`. S'il s'agit du thread
-/// appelant, l'appel ne revient pas (voir [`terminate_process`]). Terminer un
-/// thread critique arrête le système (CRITICAL_OBJECT_TERMINATION).
+/// NtTerminateThread : termine `thread` avec `status`, à son prochain retour
+/// en mode utilisateur ; s'il s'agit du thread appelant, l'appel revient
+/// aussi. Terminer un thread critique arrête le système
+/// (CRITICAL_OBJECT_TERMINATION).
 ///
 /// # Errors
 /// `STATUS_THREAD_IS_TERMINATING` si sa fin est déjà demandée.
@@ -397,10 +420,6 @@ pub fn terminate_thread(thread: Arc<Object<EThread>>, status: NtStatus) -> Resul
             Arc::as_ptr(&thread).cast(),
             thread.process().image_file_name(),
         );
-    }
-    if ethread::current_thread().is_some_and(|current| Arc::ptr_eq(&current, &thread)) {
-        drop(thread);
-        exit_thread(status);
     }
     if thread.request_termination(status) {
         Ok(())

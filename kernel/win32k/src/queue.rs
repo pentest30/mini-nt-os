@@ -798,12 +798,14 @@ pub fn input_event(thread: &ThreadInfo, wake_mask: u32) -> u32 {
 /// attente du mode utilisateur, que la fin du thread interrompt).
 ///
 /// # Errors
-/// Le statut d'une attente qui finit autrement.
+/// Le statut d'une attente qui finit autrement ;
+/// `STATUS_THREAD_IS_TERMINATING` ([`check_end`]).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans le thread.
 pub fn get(thread: &ThreadInfo, filter: &Filter) -> Result<Msg32, NtStatus> {
     loop {
+        check_end()?;
         if let Some(message) = peek(thread, filter, true) {
             return Ok(message);
         }
@@ -818,13 +820,15 @@ pub fn get(thread: &ThreadInfo, filter: &Filter) -> Result<Msg32, NtStatus> {
 /// sans la finir.
 ///
 /// # Errors
-/// Le statut d'une attente qui finit autrement.
+/// Le statut d'une attente qui finit autrement ;
+/// `STATUS_THREAD_IS_TERMINATING` ([`check_end`]).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans le thread.
 pub fn wait_message(thread: &ThreadInfo) -> Result<(), NtStatus> {
     let waking = QS_POSTMESSAGE | QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON | QS_PAINT | QS_TIMER;
     loop {
+        check_end()?;
         // A message sent while the thread waits is handled here, and the
         // wait goes on: its sender may need it to post what ends the wait.
         // So are the events (its activation).
@@ -838,6 +842,20 @@ pub fn wait_message(thread: &ThreadInfo) -> Result<(), NtStatus> {
         }
         wait(thread)?;
     }
+}
+
+/// `STATUS_THREAD_IS_TERMINATING` si la fin du thread courant est demandée. À
+/// chaque tour d'une boucle de messages : une file qui n'est jamais vide
+/// n'attend jamais, et une fenêtre dont la procédure n'est plus appelée ne se
+/// peint plus, son WM_PAINT revient toujours.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn check_end() -> Result<(), NtStatus> {
+    if ke::sched::current_thread_end_requested() {
+        return Err(abi::ntstatus::STATUS_THREAD_IS_TERMINATING);
+    }
+    Ok(())
 }
 
 /// Attend l'événement de la file du thread courant `thread`, le verrou de

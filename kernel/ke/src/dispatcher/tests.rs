@@ -39,6 +39,8 @@ std::thread_local! {
     static APC_PENDING: Cell<bool> = const { Cell::new(false) };
     /// Les fois où le thread courant a cédé le reste de son quantum.
     static YIELDS: Cell<u32> = const { Cell::new(0) };
+    /// Les threads interrompus sur un autre processeur.
+    static REMOTE: RefCell<Vec<*mut KThread>> = const { RefCell::new(Vec::new()) };
 }
 
 /// L'interruption APC, comme la HAL : à APC_LEVEL, tant qu'elle est demandée,
@@ -122,6 +124,10 @@ unsafe impl Platform for Sim {
             run_apc();
         }
     }
+
+    unsafe fn request_remote_apc_interrupt(thread: *mut KThread) {
+        REMOTE.with_borrow_mut(|r| r.push(thread));
+    }
 }
 
 // ── Outils ───────────────────────────────────────────────────────────────────
@@ -197,6 +203,7 @@ fn setup() -> *mut KThread {
     ACTIONS.with_borrow_mut(VecDeque::clear);
     READIED.with_borrow_mut(Vec::clear);
     APC_PENDING.set(false);
+    REMOTE.with_borrow_mut(Vec::clear);
     YIELDS.set(0);
     TABLE.set(Box::leak(Box::new(TimerTable::new())));
     IRQL.set(Irql::Passive);
@@ -1109,6 +1116,100 @@ fn a_terminated_thread_takes_no_apc() {
     let ended = new_thread();
     exit_thread(ended);
     assert!(!queue(normal(ended), 1));
+    finish();
+}
+
+// ── La fin demandée d'un thread (ADR-034) ────────────────────────────────────
+
+fn request_end(t: *mut KThread) -> bool {
+    // SAFETY: thread initialisé du test.
+    unsafe { ke_request_thread_end::<Sim>(t, 2) }
+}
+
+fn user_wait(obj: *mut DispatcherHeader) -> NtStatus {
+    // SAFETY: objet initialisé, thread courant initialisé.
+    unsafe { ke_wait_for_single_object::<Sim>(obj, ProcessorMode::User, false, None) }
+}
+
+#[test]
+fn a_requested_end_ends_a_user_mode_wait_alertable_or_not() {
+    let waiter = apc_setup();
+    let other = new_thread();
+    let e = event(ObjectType::SynchronizationEvent, false);
+    then(move || {
+        run_as(other);
+        assert!(request_end(waiter));
+        assert!(!request_end(waiter), "requested once");
+    });
+    assert_eq!(user_wait(hdr(e)), STATUS_THREAD_IS_TERMINATING);
+    assert!(no_waiter(hdr(e)), "out of the object's list");
+    assert_eq!((readied(), increments()), (std::vec![waiter], std::vec![2]));
+    finish();
+}
+
+#[test]
+fn a_requested_end_ends_the_next_user_mode_wait_before_it_starts() {
+    let t = apc_setup();
+    let e = event(ObjectType::SynchronizationEvent, true);
+    assert!(request_end(t), "its own: it goes on until it leaves its service");
+    assert!(REMOTE.with_borrow(Vec::is_empty), "no interrupt to itself");
+    assert_eq!(user_wait(hdr(e)), STATUS_THREAD_IS_TERMINATING);
+    assert_eq!(signal_state(e), 1, "nothing consumed");
+    finish();
+}
+
+#[test]
+fn a_requested_end_leaves_a_kernel_mode_wait_to_its_end() {
+    let waiter = apc_setup();
+    let other = new_thread();
+    let e = event(ObjectType::SynchronizationEvent, false);
+    then(move || {
+        run_as(other);
+        assert!(request_end(waiter));
+        assert_eq!(state(waiter), ThreadState::Waiting, "the kernel ends this wait");
+        set(e);
+    });
+    assert_eq!(wait_one(hdr(e), None), STATUS_WAIT_0);
+    finish();
+}
+
+#[test]
+fn a_wait_that_resumes_after_a_kernel_apc_sees_the_end_requested_meanwhile() {
+    let waiter = apc_setup();
+    let other = new_thread();
+    let e = event(ObjectType::SynchronizationEvent, false);
+    let a = normal(waiter);
+    then(move || {
+        run_as(other);
+        assert!(queue(a, 1));
+        // The waiter is ready: the wait is already undone, for the APC.
+        assert!(request_end(waiter));
+    });
+    assert_eq!(user_wait(hdr(e)), STATUS_THREAD_IS_TERMINATING, "not waited for again");
+    assert_eq!(ran_list(), [Ran::Kernel(1, Irql::Apc), Ran::Normal(1, Irql::Passive)], "the APC first");
+    finish();
+}
+
+#[test]
+fn a_requested_end_interrupts_a_thread_that_runs_elsewhere() {
+    apc_setup();
+    let elsewhere = new_thread();
+    // SAFETY: thread du test, que rien d'autre ne touche.
+    unsafe { (*elsewhere).state = ThreadState::Running };
+    assert!(request_end(elsewhere));
+    assert_eq!(REMOTE.with_borrow(Vec::clone), [elsewhere]);
+    finish();
+}
+
+#[test]
+fn a_thread_that_ends_waits_again_and_takes_no_other_request() {
+    let t = apc_setup();
+    let e = event(ObjectType::SynchronizationEvent, true);
+    assert!(request_end(t));
+    // SAFETY: the test's current thread.
+    unsafe { ke_rundown_apcs::<Sim>(t) };
+    assert_eq!(user_wait(hdr(e)), STATUS_WAIT_0, "its end may wait");
+    assert!(!request_end(t), "it is ending");
     finish();
 }
 

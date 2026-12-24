@@ -4,24 +4,38 @@
 //! `ntdll!KiUserApcDispatcher`, après `int 2Eh` comme après SYSENTER.
 
 use abi::ntstatus::{NtStatus, STATUS_SUCCESS};
-use hal::trap::{set_user_return_hook, KTrapFrame};
+use hal::trap::{set_user_exit_hook, set_user_return_hook, KTrapFrame};
 use ke::dispatcher::IO_NO_INCREMENT;
 use ke::sched::KePlatform;
 use ps::ethread::THREAD_SET_CONTEXT;
 
-/// Branche la livraison des APC utilisateur au retour en mode utilisateur.
+/// Branche la livraison des APC utilisateur au retour en mode utilisateur,
+/// et la fin d'un thread, qui passe après elle.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, au démarrage.
 pub fn install() {
     set_user_return_hook(Some(user_return));
+    set_user_exit_hook(Some(user_exit));
+}
+
+/// La dernière chose que fait un thread avant le mode utilisateur, d'où
+/// qu'il y parte, interruptions masquées : se terminer, si sa fin est
+/// demandée. Demandée juste après depuis un autre processeur, elle envoie
+/// une interruption, prise en mode utilisateur, dont le retour revient ici.
+fn user_exit() {
+    if ke::sched::current_thread_end_requested() {
+        x86_64::instructions::interrupts::enable();
+        ps::end_current_thread();
+    }
 }
 
 /// Le retour en mode utilisateur d'un thread de Ps, interruptions masquées :
 /// le premier APC utilisateur qu'il doit recevoir. Une pile qui ne reçoit pas
-/// le contexte lève l'exception de la copie.
+/// le contexte lève l'exception de la copie. Un thread dont la fin est
+/// demandée n'en reçoit plus.
 fn user_return(frame: &mut KTrapFrame) {
-    if ke::sched::current_thread_owner().is_null() {
+    if ke::sched::current_thread_owner().is_null() || ke::sched::current_thread_end_requested() {
         return;
     }
     x86_64::instructions::interrupts::enable();

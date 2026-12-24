@@ -27,8 +27,9 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ptr;
 
-use abi::ntstatus::{NtStatus, STATUS_CANCELLED};
+use abi::ntstatus::{NtStatus, STATUS_CANCELLED, STATUS_WAIT_0};
 use hal::sync::KSpinLock;
+use ke::apc::CriticalRegion;
 use ke::dispatcher::{
     ke_initialize_event, ke_reset_event, ke_set_event, ke_wait_for_single_object, DispatcherHeader, KEvent,
     ObjectType as KObjectType, ProcessorMode, EVENT_INCREMENT, IO_NO_INCREMENT,
@@ -233,27 +234,57 @@ impl Request {
         self.result.lock().take()
     }
 
-    /// Attend sa fin, sans alerte, jusqu'à `timeout` (format NT) s'il y en
-    /// a une : `STATUS_SUCCESS` (STATUS_WAIT_0) ou `STATUS_TIMEOUT`.
+    /// Attend sa fin en mode utilisateur, sans alerte, jusqu'à `timeout`
+    /// (format NT) s'il y en a une : `STATUS_WAIT_0`, `STATUS_TIMEOUT`, ou
+    /// `STATUS_THREAD_IS_TERMINATING` si la fin du thread est demandée. Sans
+    /// `STATUS_WAIT_0`, la demande attend encore : l'appelant l'annule, puis
+    /// [`wait_cancelled`](Self::wait_cancelled).
     ///
     /// # IRQL
     /// PASSIVE_LEVEL. Peut attendre.
     pub fn wait(&self, timeout: Option<i64>) -> NtStatus {
+        self.wait_in(ProcessorMode::User, timeout)
+    }
+
+    /// Attend la fin de la demande, une fois annulée (IopSynchronousServiceTail
+    /// après IoCancelIrp) : en mode noyau, car un autre thread peut être en
+    /// train de la finir, hors du verrou du pilote. Rien ne l'interrompt.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL. Peut attendre.
+    pub fn wait_cancelled(&self) {
+        let status = self.wait_in(ProcessorMode::Kernel, None);
+        debug_assert_eq!(status, STATUS_WAIT_0, "a kernel-mode wait without a timeout");
+    }
+
+    fn wait_in(&self, mode: ProcessorMode, timeout: Option<i64>) -> NtStatus {
         // SAFETY: l'événement vit autant que `self`, que l'appelant tient
         // pendant l'attente.
-        unsafe { ke_wait_for_single_object::<KePlatform>(self.done.header(), ProcessorMode::User, false, timeout) }
+        unsafe { ke_wait_for_single_object::<KePlatform>(self.done.header(), mode, false, timeout) }
     }
 }
 
 /// Les demandes qu'un pilote a terminées sous son verrou : finies une fois
 /// le verrou rendu (NpCompleteDeferredIrps). Celles qui sont seulement
 /// retirées (abandonnées) finissent aussi hors du verrou, annulées.
-#[derive(Default)]
+///
+/// De sa création à la fin de la dernière demande, le thread est dans une
+/// région critique : suspendu entre les deux, il laisserait sans fin des
+/// demandes qu'aucune annulation ne trouve plus, celles d'autres threads
+/// comprises.
 #[must_use = "the requests finish once the lock is released"]
 pub struct Deferred {
     finished: Vec<(Arc<Request>, Completed)>,
     dropped: Vec<Arc<Request>>,
     increment: u8,
+    /// Last: left once the requests are finished.
+    region: CriticalRegion,
+}
+
+impl Default for Deferred {
+    fn default() -> Self {
+        Self { finished: Vec::new(), dropped: Vec::new(), increment: 0, region: CriticalRegion::enter() }
+    }
 }
 
 impl Deferred {
@@ -298,11 +329,13 @@ impl Deferred {
     /// # IRQL
     /// PASSIVE_LEVEL, sans verrou.
     pub fn run(self) {
-        for (request, completed) in self.finished {
-            request.finish(completed, self.increment);
+        let Self { finished, dropped, increment, region } = self;
+        for (request, completed) in finished {
+            request.finish(completed, increment);
         }
-        for request in self.dropped {
+        for request in dropped {
             request.finish(Completed::status(STATUS_CANCELLED, 0), IO_NO_INCREMENT);
         }
+        drop(region);
     }
 }

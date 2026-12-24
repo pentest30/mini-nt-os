@@ -886,6 +886,7 @@ fn only(message: u32) -> Filter {
 /// finit) ou si la propriétaire ou la fenêtre du menu courant n'est plus.
 fn next_message(thread: &ThreadInfo, tracker: &Tracker, idle_sent: &mut bool) -> Option<Msg32> {
     loop {
+        crate::queue::check_end().ok()?;
         if let Some(mut message) = crate::queue::peek(thread, &Filter { hwnd: 0, min: 0, max: 0 }, false) {
             if crate::hook::call_msg_filter(thread, &mut message, MSGF_MENU as i32) == 0 {
                 return Some(message);

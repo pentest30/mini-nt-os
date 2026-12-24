@@ -25,7 +25,7 @@ use alloc::sync::{Arc, Weak};
 use core::mem::size_of;
 
 use abi::file::IoStatusBlock32;
-use abi::ntstatus::{NtStatus, STATUS_PENDING};
+use abi::ntstatus::{NtStatus, STATUS_PENDING, STATUS_WAIT_0};
 use ex::event::{Event, EVENT_MODIFY_STATE, EVENT_TYPE};
 use io_manager::request::{Completed, Io, IoEvent, Request, Requester};
 use io_manager::{DeviceFile, PipeFile};
@@ -184,7 +184,12 @@ impl<F: IoFile> Call<F> {
             Err(status) => status,
             Ok(Io::Done(completed)) => self.complete(&completed),
             Ok(Io::Pending) if self.file.is_synchronous() => {
-                request.wait(None);
+                if request.wait(None) != STATUS_WAIT_0 {
+                    // The thread is to end (ADR-034): its request ends
+                    // first, cancelled, or by who took it meanwhile.
+                    self.file.cancel(current_thread().tid());
+                    request.wait_cancelled();
+                }
                 let completed = request.take().expect("a finished request keeps its end");
                 self.complete(&completed)
             }

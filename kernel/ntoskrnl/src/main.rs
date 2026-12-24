@@ -594,15 +594,21 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
 
 /// A user-mode exception that has no trap frame (`hal::idt`, interrupts
 /// masked: #NM, which nothing raises since CR0.TS is never set): the process
-/// of a Ps thread ends with the code, as an unhandled exception would end it;
-/// a thread of the legacy loader just ends.
+/// of a Ps thread ends with the code, as an unhandled exception would end it,
+/// and the thread at once: there is no frame to go back with; a thread of the
+/// legacy loader just ends.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, from user mode.
+/// PASSIVE_LEVEL, from user mode. Does not return.
 fn user_fault(exception: abi::ntstatus::NtStatus) {
     // Ps runs the process down with interrupts enabled, as from a system call.
     x86_64::instructions::interrupts::enable();
     ps::terminate_current_process(exception);
+    // Its end is requested, or being requested by another processor.
+    while !ke::sched::current_thread_end_requested() {
+        core::hint::spin_loop();
+    }
+    ps::end_current_thread();
 }
 
 /// Spawns a ring-3 thread on a fresh guarded kernel stack (`mm::kstack`).
