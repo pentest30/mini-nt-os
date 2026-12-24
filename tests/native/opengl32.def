@@ -5,14 +5,23 @@
 LIBRARY opengl32.dll
 EXPORTS
 glBegin@4
+glBindTexture@8
 glClear@4
 glClearColor@16
 glColor3f@12
+glDeleteTextures@8
+glDisable@4
+glEnable@4
 glEnd@0
 glFinish@0
+glGenTextures@8
 glGetError@0
 glGetString@4
 glReadPixels@28
+glTexCoord2f@8
+glTexEnvi@12
+glTexImage2D@36
+glTexParameteri@12
 glVertex2f@8
 glViewport@16
 wglCreateContext@4

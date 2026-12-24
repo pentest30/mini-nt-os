@@ -23,8 +23,10 @@
    Each also draws 60 frames of different colours, read at once and seen in
    the window: a driver that does not wait for the card gives the frame
    before, which the same triangle again and again would hide. Then 100 frames
-   are drawn, shown and timed; and the window grows past 2 MiB, where `svga`
-   gives a frame its memory another way. Each line goes to the debug port. */
+   are drawn, shown and timed; the window grows past 2 MiB, where `svga` gives
+   a frame its memory another way; and textures are drawn, deleted and made
+   again, by the card as many as its memory holds. Each line goes to the debug
+   port. */
 #include "app_probe.h"
 #include <GL/gl.h>
 
@@ -35,6 +37,12 @@
 /* A frame past 2 MiB, on a screen of 1024x768. */
 #define WIDE 880
 #define HIGH 660
+/* Textures of 8 MiB: `\Device\Svga0` gives half of the machine's memory, 248
+   MiB in a machine of 512. */
+#define TEXTURES 64
+#ifndef ROUNDS
+#define ROUNDS 3
+#endif
 /* 0.2, 0.4, 0.8. */
 #define RED 51
 #define GREEN 102
@@ -196,6 +204,92 @@ static void each_frame_is_seen(HDC dc, int width, int height, int frames, BOOL s
              shows ? "read and shown in time" : "read in time");
 }
 
+/* The two colours of a texture, one on each half. */
+static COLORREF texture_colour(int round, int number, int side)
+{
+    return side ? RGB(200, round * 60 + number, 255 - number * 4) : RGB(number * 3, 255 - round * 60, 30);
+}
+
+/* A new texture; FALSE if there is no memory for it. */
+static BOOL make_texture(GLuint texture, int width, int height, DWORD *texels, int round, int number)
+{
+    GLenum error;
+    int texel;
+    for (texel = 0; texel < width * height; texel++)
+        texels[texel] = texture_colour(round, number, texel % width >= width / 2);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels);
+    error = glGetError();
+    if (error == GL_NO_ERROR) return TRUE;
+    if (error == GL_OUT_OF_MEMORY) return FALSE;
+    fail("glTexImage2D", error);
+    return FALSE;
+}
+
+/* Rounds, as a game that changes its level: textures are made, all drawn in
+   one frame, a cell each, which is read, then all deleted. A round may stop
+   where the memory ends (`fills`), and what it deletes must come back at once:
+   the next make as many, but for what the driver keeps, 16 MiB of deleted
+   surfaces to use again and the last one drawn, 3 of 8 MiB. */
+static void textures(int most, int width, int height, BOOL fills)
+{
+    const DWORD bytes = width * height * 4;
+    const int cell = SIZE / 8;
+    DWORD *texels = VirtualAlloc(0, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    GLuint names[TEXTURES];
+    int round, number, side, count = most, first = most;
+    if (!texels) fail("VirtualAlloc", bytes);
+    glEnable(GL_TEXTURE_2D);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    for (round = 0; round < ROUNDS; round++) {
+        count = most;
+        glGenTextures(count, names);
+        for (number = 0; number < count; number++) {
+            if (make_texture(names[number], width, height, texels, round, number)) continue;
+            if (!fills || !number || (round && number < first - 3)) {
+                DbgPrint(TAG "FAIL (%s) round %d: no memory for the texture %d of %d\n", name, round, number, first);
+                ExitProcess(FAILED);
+            }
+            glDeleteTextures(count - number, names + number);
+            count = number;
+        }
+        if (!round) first = count;
+        for (number = 0; number < count; number++) {
+            glViewport(number % 8 * cell, number / 8 * cell, cell, cell);
+            glBindTexture(GL_TEXTURE_2D, names[number]);
+            glBegin(GL_QUADS);
+            glTexCoord2f(0.0f, 0.0f);
+            glVertex2f(-1.0f, -1.0f);
+            glTexCoord2f(1.0f, 0.0f);
+            glVertex2f(1.0f, -1.0f);
+            glTexCoord2f(1.0f, 1.0f);
+            glVertex2f(1.0f, 1.0f);
+            glTexCoord2f(0.0f, 1.0f);
+            glVertex2f(-1.0f, 1.0f);
+            glEnd();
+        }
+        glReadPixels(0, 0, SIZE, SIZE, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        glDeleteTextures(count, names);
+        check_gl("the textures");
+        for (number = 0; number < count; number++)
+            for (side = 0; side < 2; side++) {
+                const int x = number % 8 * cell + cell / 4 + side * cell / 2, y = number / 8 * cell + cell / 2;
+                const BYTE *found = pixels + 4 * (y * SIZE + x);
+                const COLORREF wanted = texture_colour(round, number, side);
+                if (same(RGB(found[0], found[1], found[2]), wanted)) continue;
+                DbgPrint(TAG "FAIL (%s) round %d, texture %d, half %d: %06lx for %06lx\n", name, round, number, side,
+                         RGB(found[0], found[1], found[2]), wanted);
+                ExitProcess(FAILED);
+            }
+    }
+    glDisable(GL_TEXTURE_2D);
+    VirtualFree(texels, 0, MEM_RELEASE);
+    DbgPrint(TAG "%s: %d rounds of textures of %dx%d, drawn and read: %d in the first, %d in the last\n", name, ROUNDS,
+             width, height, first, count);
+}
+
 static void pump(DWORD ms)
 {
     DWORD start = GetTickCount();
@@ -314,6 +408,10 @@ static void child(BOOL forced)
     glViewport(0, 0, WIDE, HIGH);
     if (!SwapBuffers(dc) && shows) fail("SwapBuffers of the large window", 0);
     each_frame_is_seen(dc, WIDE, HIGH, FRAMES / 6, shows);
+    if (driver == SVGA)
+        textures(TEXTURES, 2048, 1024, TRUE);
+    else
+        textures(2, SIZE, SIZE, FALSE);
 
     if (!wglMakeCurrent(0, 0) || !wglDeleteContext(context)) fail("the end of the context", 0);
     DbgPrint(TAG "%s: ends\n", name);

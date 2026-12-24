@@ -6,7 +6,8 @@
 # as when GALLIUM_DRIVER asks for it: the same triangle as SVGA1.EXE's, by
 # glBegin, each pixel read back by glReadPixels and checked, then the window
 # by GetPixel, then 60 frames that differ, each read and seen in time, 100
-# timed, and 10 that differ in a window past 2 MiB.
+# timed, 10 that differ in a window past 2 MiB, and textures drawn, deleted
+# and made again.
 #
 # `requires = icd`: the DLL that `cargo xtask icd-build` built and checked;
 # without it (the CI) the scenario is skipped, and opengl-software runs the
@@ -25,6 +26,7 @@ expect = [gl1] llvmpipe: SCREEN: the window shows it
 expect = [gl1] llvmpipe: 60 frames of 256x256 that differ, each read and shown in time
 expect = [gl1] llvmpipe: the triangle is right after them
 expect = [gl1] llvmpipe: 10 frames of 880x660 that differ, each read and shown in time
+expect = [gl1] llvmpipe: 3 rounds of textures of 256x256, drawn and read: 2 in the first, 2 in the last
 expect = [gl1] PASS drawn by llvmpipe
 expect = [gl1] done
 

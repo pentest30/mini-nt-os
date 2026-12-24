@@ -264,7 +264,7 @@ la carte perdue. Le noyau écrit à côté quelle commande il a refusée, et pou
 **Ce qui vient de Mesa, et ce qui est de Mino.**
 
 - `svga` et huit fichiers de sa couche système (`winsys/svga/drm` : tampons, surfaces, requêtes, shaders, lots de
-  commandes) servent tels que VMware les a écrits, sous MIT, à quatorze modifications près (`icd::svga::PATCHES`).
+  commandes) servent tels que VMware les a écrits, sous MIT, à quinze modifications près (`icd::svga::PATCHES`).
 - Les fichiers qui parlaient à Linux sont remplacés par ceux de Mino (`xtask/icd-src/svga-winsys/`, un millier de
   lignes de C) : les demandes de `\Device\Svga0` (`mino_device.c`), les barrières (`mino_fence.c`), l'image vers la
   fenêtre (`mino_present.c`), l'ouverture (`mino_screen.c`). `icd-build` les copie dans l'arbre de Mesa.
@@ -286,7 +286,10 @@ la carte perdue. Le noyau écrit à côté quelle commande il a refusée, et pou
 
 - Un lot de commandes fait au plus 65 472 octets, ce qu'une exécution accepte.
 - Mesa garde ses tampons et les réutilise (ses gestionnaires `pb_cache` et `pb_slab`). Quand le noyau n'a plus de
-  mémoire ou de numéros à donner, la couche attend la dernière barrière, puis redemande une fois.
+  mémoire ou de numéros à donner, la couche attend la dernière barrière, puis redemande une fois. Une surface de 2 Mio
+  et plus prend sa mémoire sans passer par ces gestionnaires : si elle manque, la couche leur fait d'abord rendre celle
+  des surfaces effacées. Sans cela, un programme qui effaçait toutes ses textures pour en charger d'autres n'en obtenait
+  plus une seule.
 - Trop d'exécutions d'avance (`STATUS_DEVICE_BUSY`) : elle redemande chaque milliseconde.
 - Une surface est liée à sa mémoire par une exécution à part, avant tout lot qui s'en sert, comme le fait le pilote de
   Linux.
@@ -295,6 +298,9 @@ la carte perdue. Le noyau écrit à côté quelle commande il a refusée, et pou
 - Aucune surface n'est « partagée ». Sur Linux, l'image d'une fenêtre l'est avec le serveur d'affichage, et le code de
   VMware prend alors sa mémoire dans une réserve sans barrière : la lire n'attend pas la carte. Le premier essai le
   montrait : 399 `glReadPixels` sur 400 rendaient l'image d'avant, ou un morceau de la nouvelle ; aucun depuis.
+- Un lot refusé perd la carte : `svga` ne le redonne jamais, et compte ensuite sur des shaders et des surfaces que la
+  carte n'a pas. Sous Linux, le programme s'arrête là. Ici, le port série le dit (« `the card is lost` ») et plus rien
+  n'est dessiné.
 - Une carte perdue passe toutes ses barrières : le programme continue sans image, il ne se fige pas.
 
 **L'image va à l'écran par la relecture**, comme l'ADR-033 le veut pour commencer : la surface revient dans son tampon
@@ -309,7 +315,9 @@ la carte perdue. Le noyau écrit à côté quelle commande il a refusée, et pou
    montrée avant d'être finie se voit ;
 4. refait dix de ces images dans une fenêtre de 880×660 : au-delà de 2 Mio, le code de VMware prend la mémoire d'une
    image par un autre chemin, qu'aucune fenêtre plus petite n'emprunte ;
-5. recommence tout dans un second processus, avec `GALLIUM_DRIVER=llvmpipe`.
+5. remplit la mémoire de la carte de textures de 8 Mio, les dessine toutes dans une image, la relit, les efface toutes
+   et recommence deux fois : la mémoire doit revenir, aux 24 Mio près que Mesa garde ;
+6. recommence tout dans un second processus, avec `GALLIUM_DRIVER=llvmpipe` (et deux petites textures par tour).
 
 **Le 2026-12-24, VirtualBox 7.2.22 : PASS** par `svga` puis par llvmpipe, en trois runs (deux à quatre processeurs, un
 à un seul). Sous QEMU, `opengl-triangle` et `d3d9-triangle` passent par llvmpipe avec la même DLL, sur AMD et Intel.

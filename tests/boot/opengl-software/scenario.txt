@@ -21,6 +21,7 @@ expect = [gl1] software: BLOCKED: SwapBuffers fails, error 120
 expect = [gl1] software: 60 frames of 256x256 that differ, each read in time
 expect = [gl1] software: the triangle is right after them
 expect = [gl1] software: 10 frames of 880x660 that differ, each read in time
+expect = [gl1] software: 3 rounds of textures of 256x256, drawn and read: 2 in the first, 2 in the last
 expect = [gl1] PASS drawn by the software renderer
 expect = [gl1] done
 
