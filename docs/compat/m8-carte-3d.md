@@ -1,0 +1,182 @@
+# La carte 3D de la machine virtuelle (M8) — VMware SVGA II
+
+Mino calcule toute sa 3D sur le processeur : wined3d, puis llvmpipe
+([`m8-direct3d.md`](m8-direct3d.md)). Ce spike (2026-12-24) montre que Mino peut faire dessiner la carte graphique
+virtuelle de VirtualBox, qui passe le travail à la carte de l'hôte : **elle efface une surface et y dessine un
+triangle, relu et vérifié pixel par pixel**. Aucun jeu ne s'en sert encore. La décision pour la suite est
+l'[ADR-033](../03-decisions.md#adr-033--3d-accélérée--la-carte-svga-ii-de-la-machine-virtuelle-jointe-par-licd-par-un-fichier-de-périphérique-ses-commandes-vérifiées-par-le-noyau), acceptée le 2026-12-24 ;
+[le plan](#la-suite-un-plan-chiffré) est en fin de page.
+
+## La carte
+
+La carte SVGA II de VMware a un protocole public. Trois machines virtuelles la présentent :
+
+| Carte | PCI | 3D | Essayée |
+|---|---|---|---|
+| VirtualBox, contrôleur `vboxsvga` | 80EE:BEEF, qui est aussi le VGA de `bochs-dispi` | oui, avec `--accelerate3d on` | oui, 7.2.22 |
+| VirtualBox, contrôleur `vmsvga` | 15AD:0405 | oui | non |
+| QEMU, `-vga vmware` | 15AD:0405 | non | oui, 11.1.0 |
+
+Ce qu'elles répondent au démarrage (lignes `[boot] SVGA`) :
+
+| | VirtualBox, `vboxsvga`, 3D | QEMU |
+|---|---|---|
+| Version de l'interface | `0x90000002` | `0x90000002` |
+| Mémoire vidéo, file de commandes | 128 Mio, 2 Mio | 16 Mio, 64 Kio |
+| 2D | copie de rectangles, curseurs, *screen objects* | copie de rectangles, curseur |
+| Barrières, tampons de commandes | oui | non |
+| 3D | contextes DX, *shader model* 5, 8 cibles, textures de 16 384, objets de 1 Gio (1 Gio en tout) | aucune |
+
+## Ce que le noyau fait
+
+`drivers/video/vmsvga` trouve la carte sur le PCI, négocie sa version et lit ce qu'elle offre. Il sait poser sa file de
+commandes et ses barrières (`fifo`), et lui soumettre des tampons de commandes (`command_buffer`).
+
+- **Un démarrage ordinaire ne change rien** : `ntoskrnl::svga::start` lit et journalise l'offre. Il n'active pas la
+  carte. L'affichage reste à `bochs-dispi`, ou à `gopfb`.
+- **Le noyau transporte des commandes, il n'en dessine pas** (ADR-006). Le triangle, ses shaders et les commandes DX
+  sont du code de test, sous la feature `self-test` de la crate (`test-vmsvga` du noyau).
+
+**L'origine.** Les constantes et les structures viennent des en-têtes de VMware, sous licence MIT, que Mesa 21.3.9
+distribue ; quelques noms plus récents, de l'en-tête que distribue VirtualBox (« GPL-2.0 OR MIT », pris sous MIT). Le
+module `vmware` porte l'origine et la licence. Les mots des commandes de test (`mesa_words.in`) sont ceux que donnent
+les structures C de Mesa, comparés un à un. Le code de VirtualBox (GPL-3.0) a servi de spécification du comportement ;
+rien n'en est copié.
+
+## L'auto-test
+
+Sept étapes, chacune relue. La mémoire à relire reçoit d'abord un motif : une relecture qui n'a pas eu lieu se voit.
+
+1. La carte prend la file du pilote.
+2. Elle copie un rectangle de son framebuffer.
+3. Elle passe une barrière.
+4. Elle traite un tampon de commandes.
+5. Une surface prend son contenu de la mémoire du système, et l'y rend.
+6. Elle efface une surface de 256×256 par un contexte DX.
+7. Elle y dessine un triangle : chaque pixel est comparé à un calcul du processeur (8 192 dedans, 57 344 dehors, les
+   couleurs à 0 près). L'affichage est ensuite rendu au VGA, et le triangle y est montré.
+
+Le même noyau sans la commande de dessin (un NOP à sa place) échoue : « 8192 wrong pixels, the first at (127, 65) ».
+
+**Où chaque chose se vérifie.**
+
+| | Tests hôte (CI) | QEMU, scénario `vmsvga-2d` (CI) | VirtualBox (à la main) |
+|---|---|---|---|
+| Négociation, accès aux ports, file, tampons | oui, sur une fausse carte qui répond comme la vraie | la négociation et la file | oui |
+| Mots des commandes et des shaders | oui | non | oui |
+| Copie d'un rectangle | non | oui | oui |
+| Barrières, tampons de commandes | oui, sur la fausse carte | non : la carte n'en a pas | oui |
+| Effacement, triangle | la vérification des pixels | non | **oui, seulement là** |
+
+`vga = vmware` dans un scénario donne `-vga vmware` à QEMU. `bochs-dispi` n'y trouve pas sa carte et l'affichage va à
+`gopfb`, en 1280×800. La CI n'a pas VirtualBox : un défaut du chemin 3D ne s'y verra pas.
+
+**Le refaire dans VirtualBox.** L'hôte doit avoir la 3D. Le verdict est sur COM1 (« [vmsvga] PASS »), dont le journal
+demande un chemin complet.
+
+```bash
+cargo xtask image --features test-vmsvga --output target/svga.img
+VBoxManage convertfromraw --format VDI target/svga.img svga.vdi
+VBoxManage createvm --name Mino-SVGA --ostype Other_64 --register
+VBoxManage modifyvm Mino-SVGA --memory 512 --firmware efi --graphicscontroller vboxsvga --accelerate3d on --vram 128 \
+  --ioapic on --uart1 0x3F8 4 --uartmode1 file 'C:\mino\serial.log'
+VBoxManage storagectl Mino-SVGA --name IDE --add ide --controller PIIX4
+VBoxManage storageattach Mino-SVGA --storagectl IDE --port 0 --device 0 --type hdd --medium svga.vdi
+VBoxManage startvm Mino-SVGA
+```
+
+## Ce que la carte de VirtualBox impose
+
+- Ses deux ports n'acceptent que des accès de 32 bits. Elle garde le registre choisi, et la moitié haute de l'adresse
+  d'un tampon : une soumission peut se faire en un seul accès au lieu de quatre (`Registers::submit`).
+- L'activer (`ENABLE`) met à zéro les 512 premiers Kio de la mémoire vidéo ; la désactiver les remet et rend
+  l'écran au VGA.
+- Elle ne traite rien tant qu'elle n'est pas activée, avec une file valide annoncée (`CONFIG_DONE`).
+- La copie de rectangle ne fait rien, sans erreur, tant que largeur, hauteur et profondeur n'ont pas été écrites :
+  l'écran 0 n'existe pas avant. C'est le seul défaut que l'auto-test ait trouvé dans le pilote.
+- **Les commandes sur les objets en mémoire de l'invité échouent en silence.** Celles des contextes DX rendent une
+  erreur et sa place dans le tampon. D'où l'étape 5, avant tout dessin.
+- La première table d'objets donnée doit se dire vide (`validSizeInBytes` à 0).
+- Une surface se relit par lignes serrées, sans remplissage. Un contexte garde 32 tampons en attente au plus.
+
+## Ce que coûte la carte
+
+Mesuré le 2026-12-24 par l'auto-test (`Bench::measure`), sur l'hôte de développement (Core i7-1355U, sur secteur),
+VirtualBox 7.2.22 à travers Hyper-V, un processeur. Trois runs, chaque mesure prise 100 fois par run. En
+microsecondes : la médiane de chaque run, puis le plus court et le plus long des trois runs.
+
+| | Run 1 | Run 2 | Run 3 | Extrêmes |
+|---|---|---|---|---|
+| Lire un registre (1 accès) | 75 | 28 | 74 | 22 à 1 716 |
+| Barrière par la file (1 accès) | 98 | 99 | 99 | 30 à 808 |
+| Soumettre 1 commande en 4 accès, jusqu'à son état | 321 | 325 | 327 | 95 à 3 042 |
+| Soumettre 1 commande en 1 accès, jusqu'à son état | 52 | 101 | 83 | 29 à 846 |
+| Soumettre 1 000 commandes vides en 1 accès | 84 | 86 | 111 | 33 à 834 |
+| 1 dessin en 800×600 | 103 | 107 | 86 | 31 à 846 |
+| 1 dessin en 800×600, pixels relus | 1 189 | 1 025 | 982 | 747 à 11 429 |
+| 400 dessins avec leurs états, pixels relus | 5 306 | 2 808 | 2 648 | 1 982 à 7 624 |
+
+- **Un accès à un port coûte de 30 à 100 µs**, le prix d'un arrêt du processeur virtuel à travers Hyper-V. Tout le
+  reste d'une soumission est petit devant : 1 000 commandes ne coûtent guère plus qu'une.
+- **Un accès au lieu de quatre** divise la soumission par 3 à 6, dans chaque run.
+- **Relire une image de 800×600 coûte environ 1 ms**, dessin compris.
+- **Un dessin de plus, avec ses états, coûte de 4 à 10 µs** (la différence des deux dernières lignes, sur 399).
+- **Les extrêmes sont ceux de l'hôte.** Deux runs d'avant, qui ne donnaient que des moyennes, ont vu l'accès à 97 puis
+  à 7 µs. Les 7 µs ne se sont pas reproduits : une seule mesure ne prouve rien ici.
+
+À 20 images par seconde, une image a 50 ms. Dix soumissions et une relecture en prennent 2 environ : **le transport
+n'est pas ce qui limitera**.
+
+## Pourquoi trois modes seulement
+
+Dans VirtualBox, le démarrage dit « VirtualBox VBoxVGA (Bochs DISPI), 3 MiB, 3 modes », alors que la carte a 128 Mio.
+Cela n'a pas de rapport avec la 3D. `bochs-dispi` demande la taille de la mémoire au registre DISPI 0xA, qui est celui
+de QEMU. Chez VirtualBox, ce registre a un autre sens et rend 0. Le pilote ne garde alors que la mémoire du mode du
+firmware (1024×768 à 32 bits, 3 Mio), donc trois modes. VirtualBox donne la vraie taille par une lecture de 32 bits du
+port 0x1CF. La correction ne fait pas partie de ce spike.
+
+## La suite, un plan chiffré
+
+Rien de ceci n'est fait. Les tailles sont des estimations, avec leur base. L'ADR-033, acceptée le 2026-12-24, en
+fixe l'interface.
+
+| Étape | Ce qu'elle livre | Taille estimée | Base | Vérifié par |
+|---|---|---|---|---|
+| 1. Le fichier de périphérique | `\Device\Svga0` : contextes, tampons (des sections de Mm), surfaces, barrières, attente sans tourner, fin d'un processus | 1 500 à 2 500 lignes de Rust, tests compris | `kernel/ks` et ce qui le sert font 1 600 lignes | un programme de `tests/native/` dessine le triangle, puis est tué au milieu (VirtualBox) |
+| 2. Le vérificateur | chaque tampon copié, ses commandes et ses numéros contrôlés | 1 500 à 2 000 lignes | Linux : 4 739 lignes pour 177 commandes ; `svga` en émet 77 au plus | tests hôte avec des tampons hostiles (CI) |
+| 3. La couche système et l'ICD | `winsys/svga/drm` porté sur ces demandes, `svga` ajouté à `icd-build`, llvmpipe gardé en repli | 1 000 à 1 500 lignes de C, sur 8 721 reprises | VirtualBox en reprend neuf fichiers tels quels, et en écrit trois | `icd::check` ; un programme OpenGL dessine le triangle (VirtualBox) |
+| 4. wined3d | `d3d9-triangle` et `d3d9-fps` sur la carte | inconnue : des défauts à trouver | `d3d9-triangle` a demandé plusieurs étapes avec llvmpipe | les deux sondes, dans VirtualBox |
+| 5. Les jeux | *Ghost Recon*, puis Quake, avec et sans la carte | inconnue | | la mission du mainteneur ; la démo de Quake jusqu'au bout |
+| 6. La présentation directe | la carte copie vers l'écran, sans relecture | 500 à 1 000 lignes | | à faire seulement si la mesure le demande |
+
+Les étapes 1 et 2 vont ensemble : un fichier de périphérique sans vérificateur ouvrirait la mémoire physique à tout
+programme. L'étape 3 peut commencer en parallèle, contre l'interface de l'ADR.
+
+**Ce que Quake y gagnerait, une estimation et pas une mesure.** À un processeur, une image des 120 premières secondes
+de la démo prend 150 ms, dont 105 de code compilé par llvmpipe
+([la mesure](m8-smp.md#étape-9--quake-avec-les-threads-gui-libres), sous QEMU avec WHPX). Sans ces 105 ms, il en
+reste 45, auxquels s'ajoutent les soumissions et la relecture : une vingtaine d'images par seconde au mieux. Cela suppose
+que `svga` ne coûte pas plus au processeur que le reste de llvmpipe, et que VirtualBox va aussi vite que QEMU. Ni l'un
+ni l'autre n'est mesuré.
+
+***Ghost Recon*** affiche de 7 à 19 images par seconde dans VirtualBox, avec des arrêts de 400 ms et plus que LLVM
+prend pour compiler les shaders de llvmpipe ([la mesure](ghost-recon.md#la-première-mission-finie-la-souris-corrigée-le-2026-12-23)).
+`svga` ne les compile pas pour le processeur : il les traduit, et l'hôte les compile. Ces arrêts-là devraient donc
+disparaître ; ceux de l'hôte, s'il y en a, sont à mesurer.
+
+**Les risques, du plus lourd au plus léger.**
+
+1. **La sécurité.** La carte lit la mémoire physique qu'on lui nomme. Un oubli du vérificateur donne tout le système à
+   un programme. C'est la part à relire avec le plus de soin.
+2. **Le processeur, et non la carte, qui limite.** wined3d attend son thread à chaque Lock et Unlock, et *Ghost Recon*
+   calcule beaucoup. La carte n'y change rien. L'étape 4 le dira tôt : si `d3d9-fps` ne gagne pas, s'arrêter là.
+3. **Les erreurs silencieuses.** Une commande fausse sur un objet ne rend rien. Garder la relecture de l'auto-test, et
+   un mode de l'ICD qui attend chaque soumission.
+4. **La CI aveugle.** Le rendu ne se vérifie que sur un PC avec VirtualBox. Un défaut entré par une autre PR s'y verra
+   tard.
+5. **wined3d et les versions d'OpenGL.** `svga` n'annonce pas les mêmes extensions que llvmpipe : wined3d prendra
+   d'autres chemins, jamais essayés sous Mino.
+6. **Mesa 21.3.9.** L'arbre de VirtualBox a la version 24.0.2 de `svga` (2026-12-24). Celle que Mino épingle est plus
+   ancienne ; en changer relève de l'ADR-027.
+7. **Le critère du M10** se mesure sous QEMU, dont la carte `vmware` n'a pas de 3D : cette voie ne le coche pas tel
+   qu'il est écrit. QEMU a une autre carte 3D (`virtio-vga-gl`, virgl), pas essayée.

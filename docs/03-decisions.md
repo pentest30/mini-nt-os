@@ -47,6 +47,7 @@ renumérote la sienne.
 | 030 | Son : le noyau sert à `mmixer` un sous-ensemble de *kernel streaming* | Acceptée |
 | 031 | win32k sur plusieurs processeurs : un verrou global de USER, les threads GUI libres | Acceptée |
 | 032 | Espace utilisateur : les défauts de ReactOS hors de portée du noyau corrigés sur une copie des binaires épinglés | Acceptée |
+| 033 | 3D accélérée : la carte SVGA II de la machine virtuelle, jointe par l'ICD par un fichier de périphérique, ses commandes vérifiées par le noyau | Acceptée |
 
 ---
 
@@ -1317,3 +1318,92 @@ adresse de retour ([`compat/corrections-reactos.md`](compat/corrections-reactos.
 
 **À valider.** `display-mode` (EnumDisplayDevicesA avec 168, 296 et 424 octets, AMD et Intel). Vu le 2026-12-23 : avec la
 copie corrigée, *Ghost Recon* crée son moteur 3D et arrive à son menu principal (VirtualBox, un processeur).
+
+---
+
+## ADR-033 — 3D accélérée : la carte SVGA II de la machine virtuelle, jointe par l'ICD par un fichier de périphérique, ses commandes vérifiées par le noyau
+
+**Statut.** Acceptée par le mainteneur le 2026-12-24, après un spike : la carte de VirtualBox efface une surface et
+dessine un triangle, relu et vérifié ([`compat/m8-carte-3d.md`](compat/m8-carte-3d.md)). Elle planifie l'évolution que
+l'[ADR-006](#adr-006--graphisme-3d-entièrement-en-mode-utilisateur--wined3d-et-mesa) prévoyait (« pilote Gallium en
+mode utilisateur plus miniport Rust ») et ne la remplace pas.
+
+**Contexte.** Toute la 3D de Mino se calcule sur le processeur (llvmpipe, ADR-027) : la démo de Quake va jusqu'au bout
+à 9,4 images par seconde (un run sous QEMU avec WHPX, 2026-12-24). Une machine virtuelle peut faire dessiner la carte
+de l'hôte.
+- VirtualBox présente la carte SVGA II de VMware, 3D comprise : contextes DX, *shader model* 5. Son propre pilote
+  OpenGL pour ses invités est le pilote Gallium `svga` de Mesa, sur une couche système à lui. Mesa 21.3.9, que
+  l'ADR-027 épingle, contient ce pilote, et son `meson.build` le prévoit sans la couche de Linux pour la plateforme de
+  l'ICD. Le construire n'est pas encore essayé.
+- `svga` ne touche pas la carte : il passe par une couche système (*winsys*). Celle de Linux
+  (`winsys/svga/drm`, 8 721 lignes, MIT) demande tout à son pilote noyau par des IOCTL (`vmwgfx_drm.h`).
+- La carte lit et écrit la mémoire **physique** que ses objets nomment (MOB, tables d'objets). Un processus qui lui
+  donnerait ses commandes sans contrôle lirait et écrirait celle du noyau et des autres processus.
+- Les appels système privés sont interdits (ADR-002, règle 6 de `CLAUDE.md`), et ReactOS n'a pas d'interface 3D à
+  servir : aucun composant épinglé ne parle à une telle carte. L'interface est donc entre deux composants de Mino,
+  l'ICD et le noyau.
+
+**Décision.**
+- **La carte visée** est la SVGA II, avec ses objets en mémoire de l'invité (*guest-backed objects*) et ses contextes
+  DX. VirtualBox est la cible vérifiée. Sans elle, sans 3D sur l'hôte ou sans contextes DX, l'ICD garde llvmpipe.
+- **Le partage du travail reste celui de l'ADR-006.** Les états, les shaders et la traduction d'OpenGL sont en mode
+  utilisateur (`svga`). `drivers/video/vmsvga` transporte des commandes et les vérifie ; il n'en compose aucune qui
+  dessine. Le triangle est du code de test (feature `self-test`), absent d'un noyau ordinaire.
+- **L'interface est un fichier de périphérique**, `\Device\Svga0`, ouvert par NtCreateFile et servi par
+  NtDeviceIoControlFile, comme `kernel/ks` (ADR-030). Ses demandes ont le sens de celles de `vmwgfx_drm.h`, pour que
+  la couche système soit un portage de `winsys/svga/drm` : ce que la carte offre, contextes, tampons, surfaces,
+  exécution, barrières (une douzaine de demandes). Leurs structures sont dans `abi`, avec leurs assertions de taille.
+- **Le noyau possède tout ce qui nomme de la mémoire physique** : les tables d'objets, les MOB et leurs pages, les
+  tables d'un contexte, le framebuffer, les registres et la file.
+  - Un processus reçoit des handles propres à son fichier. Le noyau met à leur place les numéros de la carte.
+  - Un tampon est une section de Mm : le processus en a une vue, le noyau en donne les pages à la carte.
+  - Une page n'est rendue à Mm qu'une fois passée la barrière de la dernière commande qui la nomme.
+- **Chaque tampon de commandes est copié, puis vérifié dans la copie**, avant d'aller à la carte. Seules passent les
+  commandes d'une liste : celles qui créent un MOB, un contexte ou une table d'objets n'y sont pas. Chaque numéro
+  d'objet, chaque taille est contrôlé ; une commande inconnue fait refuser le tampon entier.
+- **La fermeture du fichier rend tout** (contextes, surfaces, tampons), aussi quand le processus meurt.
+- **La présentation commence par le chemin d'aujourd'hui** : la surface relue, puis StretchDIBits. Une copie directe
+  de la carte vers l'écran viendra ensuite, bornée par la région visible que win32k donne.
+
+**Conséquences.**
+- ✅ Les jeux gardent la même pile (wined3d, `opengl32`, l'ICD) : seul le pilote Gallium change.
+- ✅ La couche système et la vérification ont un modèle éprouvé dont la licence permet le portage : `winsys/svga/drm`
+  est sous MIT, et le pilote noyau de Linux (`vmwgfx`) sous « GPL-2.0 OR MIT ».
+- ✅ Soumettre coûte peu devant une image : 52 à 101 µs en médiane quand un seul accès à un port suffit, 320 à 327 µs
+  avec quatre (trois runs, VirtualBox à travers Hyper-V). Une image à 20 par seconde a 50 000 µs.
+- ❌ Le noyau connaît les commandes de la carte, leurs tailles et la place de leurs numéros d'objets : plus que le
+  « aucun code 3D » de l'ADR-006 pris à la lettre. C'est le prix de l'isolation entre processus. Le vérificateur de
+  Linux fait 4 739 lignes, pour 177 commandes ; `svga` en émet 77 au plus, dont 38 pour les contextes DX.
+- ❌ La CI n'a pas de carte 3D (celle de QEMU ne fait que la 2D). Le rendu se vérifie sur un PC, dans VirtualBox ; le
+  vérificateur et la couche de transport, par des tests hôte.
+- ❌ Le critère du M10 (20 images par seconde) se mesure sous QEMU, dont la carte `vmware` n'a pas de 3D :
+  l'accélération ne le coche pas tel qu'il est écrit. Le changer, ou non, revient au mainteneur.
+- ❌ Rien pour un PC sans machine virtuelle : sa carte reste sans pilote 3D.
+- ⚠️ La carte n'annonce pas l'échec des commandes sur les objets en mémoire de l'invité. Une erreur se voit à l'image.
+- ⚠️ Les shaders d'un processus vont à l'hôte sans que Mino les juge : les défauts de l'analyseur de VirtualBox
+  restent à sa charge.
+- ⚠️ Le code de VirtualBox (GPL-3.0) ne se porte pas : il sert de spécification.
+
+**Alternatives écartées.**
+- *Le tampon de commandes projeté dans le processus, sans vérification* : le plus rapide et le plus court, mais tout
+  programme lirait et écrirait toute la mémoire physique.
+- *NtGdiExtEscape*, le chemin d'un ICD d'XP vers son pilote d'affichage : chaque appel prend le verrou global de USER
+  (ADR-031) et fait du thread un thread GUI, au milieu du rendu.
+- *Un appel système privé* : interdit (ADR-002).
+- *virgl* (virtio-gpu), la 3D de QEMU : VirtualBox ne l'a pas, et c'est dans VirtualBox que le mainteneur joue. Le
+  QEMU 11.1 de l'hôte de développement a cette carte (`virtio-vga-gl`), et Mesa son pilote ; rien n'en est essayé.
+  C'est la voie à reprendre si le critère du M10 doit passer par une carte : une partie de l'interface décidée ici
+  (un fichier, des tampons, des barrières) lui servirait.
+- *Une carte de l'hôte passée directement à la machine virtuelle* : il faudrait un pilote pour cette carte-là, bien
+  plus grand que celui-ci, et une carte que l'hôte n'utilise plus.
+- *L'interface de Vista* (WDDM, `D3DKMT*`), celle du pilote de VirtualBox : absente d'XP et de ReactOS épinglé, et
+  bien plus large que le besoin.
+- *Le Direct3D 9 de Mesa* (`nine`) à la place de wined3d : une pile de plus à côté de celle de l'ADR-006, sans
+  Direct3D 8 ni DirectDraw. À revoir si wined3d devient le frein.
+
+**À valider.**
+1. Le vérificateur, par des tests hôte avec des tampons hostiles : une commande interdite, une taille fausse, un
+   numéro d'un autre fichier, une copie changée après la vérification.
+2. Le triangle du spike dessiné par un programme en mode utilisateur, à travers `\Device\Svga0`, et tout rendu quand
+   il est tué au milieu.
+3. `d3d9-triangle`, puis `d3d9-fps`, avec l'ICD `svga` dans VirtualBox.

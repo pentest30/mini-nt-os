@@ -88,6 +88,8 @@
 //! - `smp = N`: the guest has N processors (QEMU's `-smp`, 1 to 32,
 //!   ADR-029); without it, those of `cargo xtask test --smp`, else one. The
 //!   key `cpus` names CPU models (`default`, `intel`), not a number.
+//! - `vga = vmware`: the guest has the VMware SVGA II card of QEMU (`-vga
+//!   vmware`, 2D only) instead of the standard VGA (`vmsvga-2d`).
 //! - `power-cut = BOOT => MARKER => …` (BOOT before the last): that boot ends
 //!   with a power cut instead of a reset: once the markers are in its serial
 //!   log, in this order, QEMU is killed, and what the guest had not written
@@ -131,7 +133,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::qemu::Cpu;
+use crate::qemu::{Cpu, Vga};
 use crate::Result;
 
 /// The sound card of a scenario (`audio`).
@@ -202,6 +204,9 @@ pub struct Scenario {
     /// directory, or `audio = hda-duplex` (its duplex codec, an input that
     /// captures silence).
     pub audio: Option<Audio>,
+    /// The guest's graphics card: `vga = vmware` (QEMU's `-vga vmware`, the
+    /// VMware SVGA II), or the standard VGA without it.
+    pub vga: Vga,
     /// The tones the guest must play, in order (`sound = HZ MS`), checked in
     /// `sound.wav` once QEMU has ended (`crate::wav`).
     pub sound: Vec<crate::wav::Tone>,
@@ -408,6 +413,7 @@ impl Scenario {
             memory_mb: None,
             smp: None,
             audio: None,
+            vga: Vga::Standard,
             sound: Vec::new(),
             sound_gap_ms: None,
             voices: Vec::new(),
@@ -530,6 +536,10 @@ impl Scenario {
                     "hda" => sc.audio = Some(Audio::Hda),
                     "hda-duplex" => sc.audio = Some(Audio::HdaDuplex),
                     _ => return Err(format!("{}: unknown audio `{value}`", at())),
+                },
+                "vga" => match value {
+                    "vmware" => sc.vga = Vga::Vmware,
+                    _ => return Err(format!("{}: unknown vga `{value}`", at())),
                 },
                 "sound" => sc.sound.push(crate::wav::Tone::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "voice" => sc.voices.push(crate::wav::Voice::parse(value).map_err(|e| format!("{}: {e}", at()))?),
@@ -973,6 +983,14 @@ requires = userland
         let duplex = Scenario::parse("x", "expect = a\naudio = hda-duplex").unwrap();
         assert_eq!(duplex.audio, Some(Audio::HdaDuplex));
         assert!(Scenario::parse("x", &format!("{voices}audio = hda-duplex")).is_err(), "no sound.wav to check");
+    }
+
+    #[test]
+    fn the_graphics_card_is_the_standard_vga_or_vmwares() {
+        let vga = |line: &str| Scenario::parse("x", &format!("expect = a\n{line}")).map(|sc| sc.vga);
+        assert_eq!(vga(""), Ok(Vga::Standard));
+        assert_eq!(vga("vga = vmware"), Ok(Vga::Vmware));
+        assert!(vga("vga = cirrus").is_err());
     }
 
     #[test]

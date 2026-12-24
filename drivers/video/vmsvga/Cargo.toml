@@ -1,0 +1,15 @@
+[package]
+name    = "vmsvga"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "vmsvga"
+
+[features]
+# The card's self-test (ADR-006: no 3D code in the kernel): the 3D commands, the
+# two shaders, the triangle and its measures. The driver itself does without.
+self-test = []
+
+[dependencies]
+hal = { path = "../../../kernel/hal" }

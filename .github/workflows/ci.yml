@@ -89,6 +89,8 @@ jobs:
             args: --scenario smoke --cpu default
           - name: smoke, Intel CPU, SYSENTER
             args: --scenario smoke --cpu intel
+          - name: the VMware SVGA II card in 2D, QEMU's -vga vmware (M8)
+            args: --scenario vmsvga-2d
           - name: the clock against the RTC, the timer calibrated on three clocks (M8)
             args: --scenario clock-rtc
           - name: Sleep(1), a wait and a multimedia timer of 1 ms (M8, ADR-028)

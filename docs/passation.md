@@ -1,5 +1,28 @@
 # Notes de passation
 
+- **La carte 3D de VirtualBox dessine un triangle pour Mino, un spike** (`claude/vmsvga-spike`, M8 ;
+  [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md), ADR-033 acceptée).
+  - **Avant.** Toute la 3D se calcule sur le processeur, par llvmpipe.
+  - **Ce qui change.** `drivers/video/vmsvga` trouve la carte SVGA II de VMware, négocie sa version et journalise son
+    offre au démarrage. Il ne l'active pas : l'affichage ne change pas. La feature `test-vmsvga` ajoute un auto-test qui
+    copie un rectangle, efface une surface, y dessine un triangle et compare chaque pixel. Nouvelle clé de scénario
+    `vga = vmware`, et scénario `vmsvga-2d`.
+  - **Vérifié** le 2026-12-24 : le triangle dans VirtualBox 7.2.22, à chacun des six runs où l'auto-test a eu lieu ; le
+    même noyau sans la commande de dessin échoue. `vmsvga-2d` sous QEMU 11.1. Le contrôleur `vmsvga` de VirtualBox et
+    VMware ne sont pas essayés.
+  - **Mesuré** en trois runs : 52 à 101 µs (médianes) pour une soumission en un accès aux ports, 320 à 327 en quatre ;
+    1 ms environ pour relire une image de 800×600.
+  - **La décision.** Le mainteneur a accepté l'ADR-033 le 2026-12-24 : l'ICD joint le noyau par `\Device\Svga0`, et le
+    noyau vérifie chaque tampon de commandes, sans quoi un programme lirait toute la mémoire physique.
+  - **La suite** : les étapes 1 et 2 du [plan chiffré](compat/m8-carte-3d.md#la-suite-un-plan-chiffré), ensemble (le
+    fichier de périphérique et le vérificateur). Aucun jeu ne se sert encore de la carte. Le critère du M10 se mesure
+    sous QEMU, dont la carte `vmware` n'a pas de 3D.
+  - **Vu en chemin, pas corrigé.**
+    - `bochs-dispi` ne propose que trois modes sous VirtualBox : il y lit mal la taille de la mémoire vidéo
+      ([pourquoi](compat/m8-carte-3d.md#pourquoi-trois-modes-seulement)).
+    - Un démarrage sur neuf dans VirtualBox s'est arrêté avant l'auto-test de la carte, sur celui de Ke
+      (`boost_self_test`, STOP 0x1E, « the boost did not decay by one level at the end of the quantum », la priorité à
+      7 au lieu de 8). Une pause de l'hôte pendant le test est la cause probable, pas vérifiée.
 - **Le nouveau logo au démarrage, et la fin du vieux lanceur** (`claude/boot-logo`, HAL et ntoskrnl ; demandé par le
   mainteneur le 2026-12-24).
   - **Avant.** Le rideau de démarrage montrait un carré bleu et un « M » sur fond noir. Quand win32k n'avait pas pris

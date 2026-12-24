@@ -260,6 +260,7 @@ dependencies = [
  "regf",
  "se",
  "vboxmouse",
+ "vmsvga",
  "win32k",
  "x86_64",
 ]
@@ -494,6 +495,13 @@ name = "vboxmouse"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "hal",
+]
+
+[[package]]
+name = "vmsvga"
+version = "0.1.0"
+dependencies = [
  "hal",
 ]
 

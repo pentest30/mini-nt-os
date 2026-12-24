@@ -221,7 +221,7 @@ fn dispatch(mut args: Args) -> Result<()> {
 const ALL_KERNEL_FEATURES: &str =
     "trace-syscalls,test-stack-overflow,test-ke-events,test-fpu,test-clock-rtc,test-bugcheck,test-ke-starvation,\
      test-page-fault-irql,test-page-fault-access-violation,test-critical-process,\
-     test-critical-thread,heartbeat";
+     test-critical-thread,test-vmsvga,heartbeat";
 
 /// `cargo fmt --check`, the service tables generated from the pinned ReactOS
 /// lists up to date (`syscall-gen --check`), then clippy with warnings
@@ -361,6 +361,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
             system_disk: None,
             boot_disk: Some(image),
             sound: None,
+            vga: qemu::Vga::default(),
         };
         return run_machine(&machine, &options, headless, gdb);
     }
@@ -386,6 +387,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
         system_disk: None,
         boot_disk: None,
         sound: None,
+        vga: qemu::Vga::default(),
     };
     run_machine(&machine, &options, headless, gdb)
 }
@@ -656,6 +658,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     boot_disk: attached_disk.clone(),
                     system_disk: None,
                     sound: sc.audio.map(|audio| audio.card(&run_dir)),
+                    vga: sc.vga,
                 })
             } else {
                 None
@@ -676,6 +679,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 },
                 system_disk: if sc.installed_disk && boot_image.is_none() { None } else { attached_disk.clone() },
                 sound: sc.audio.map(|audio| audio.card(&run_dir)),
+                vga: sc.vga,
             };
             let ntfs_hash =
                 if sc.ntfs_disk { Some(ntfs_disk::digest(attached_disk.as_ref().expect("NTFS disk"))?) } else { None };

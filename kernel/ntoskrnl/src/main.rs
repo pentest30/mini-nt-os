@@ -23,6 +23,7 @@ mod shared_data;
 mod smp;
 mod sound;
 mod srm;
+mod svga;
 mod sys;
 mod syscall;
 mod userland;
@@ -376,6 +377,8 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
             None => log::info!("[boot] no display: no GOP framebuffer of a known format"),
         }
     }
+    // What the SVGA II card offers (VirtualBox's, 3D included), if there is one.
+    svga::start();
     hal::idt::set_user_fault_hook(Some(user_fault));
     // What NtShutdownSystem(ShutdownPowerOff) needs to power the machine off.
     match hal::acpi::init(boot_info.rsdp_phys) {
@@ -480,6 +483,8 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     if cfg!(feature = "test-ke-starvation") {
         starvation_test();
     }
+    #[cfg(feature = "test-vmsvga")]
+    svga::self_test();
     if cfg!(feature = "test-bugcheck") {
         bugcheck_test_outer();
     }
