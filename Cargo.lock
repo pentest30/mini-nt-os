@@ -502,7 +502,11 @@ dependencies = [
 name = "vmsvga"
 version = "0.1.0"
 dependencies = [
+ "abi",
  "hal",
+ "io-manager",
+ "ke",
+ "log",
 ]
 
 [[package]]

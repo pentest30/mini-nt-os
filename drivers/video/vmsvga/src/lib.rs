@@ -36,11 +36,14 @@
 
 extern crate alloc;
 
+pub mod card;
 pub mod command_buffer;
 #[cfg(any(test, feature = "self-test"))]
 pub mod commands;
+pub mod device;
 pub mod fifo;
 pub mod memory;
+pub mod mob;
 pub mod objects;
 pub mod registers;
 #[cfg(any(test, feature = "self-test"))]
@@ -167,6 +170,9 @@ impl Adapter {
 }
 
 #[cfg(test)]
+pub(crate) mod fake;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use core::cell::Cell;
 
@@ -183,6 +189,11 @@ pub(crate) mod tests {
             now.set(now.get() + 1);
             now.get()
         })
+    }
+
+    /// Moves [`clock`] on by `time`.
+    pub(crate) fn pass(time: u64) {
+        NOW.with(|now| now.set(now.get() + time));
     }
 
     #[test]

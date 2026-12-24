@@ -122,3 +122,5 @@ SetEndOfFile@4
 lstrcpynA@12
 lstrlenA@4
 DeviceIoControl@32
+MulDiv@12
+OpenEventW@12

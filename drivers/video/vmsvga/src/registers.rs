@@ -104,7 +104,7 @@ impl<P: Ports> Registers<P> {
     }
 
     /// The 3D capability `index` (with [`CAP_GBOBJECTS`]).
-    fn device_capability(&mut self, index: u32) -> u32 {
+    pub(crate) fn device_capability(&mut self, index: u32) -> u32 {
         self.write(REG_DEV_CAP, index);
         self.read(REG_DEV_CAP)
     }
