@@ -190,11 +190,24 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   VirtualBox, le jeu s'installe, arrive à son menu principal, et le mainteneur y joue une mission, avec le son
   ([le récit](compat/ghost-recon.md#le-jeu-gog-installé-au-menu-puis-en-mission-le-2026-12-23)), d'abord ralenti ;
   l'horloge à la demande (ADR-028) l'a corrigé.
-- [ ] Un jeu libre de référence, en Direct3D 9 ou 8 ([Quake : LibreQuake sous Mark V en Direct3D 8](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10),
-  choisi le 2026-12-10), affiche au moins 20 images par seconde en 800×600 sous QEMU avec un accélérateur
-  (WHPX sous Windows, KVM sous Linux, ce dernier pas encore mesuré : sous TCG, le critère est hors de portée ;
-  précisé le 2026-12-10, [la mesure](compat/m8-direct3d.md#le-débit-à-800600-scénario-d3d9-fps)), sur 4 cœurs de
-  l'hôte. Reformulé le 2026-12-10 pour accepter Direct3D 8 : `d3d8` passe par le même wined3d et le même llvmpipe
+- [x] Un jeu libre de référence, en Direct3D 9 ou 8 ([Quake : LibreQuake sous Mark V en Direct3D 8](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10),
+  choisi le 2026-12-10), joue sa démo jusqu'au bout en 800×600 sous QEMU avec un accélérateur (WHPX sous Windows,
+  KVM sous Linux, ce dernier pas encore essayé), sur 4 cœurs de l'hôte, sans plantage ; sa vitesse est notée
+  (scénario `quake-timedemo`).
+  Coché le 2026-12-24 ([le run](compat/m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)) : avec WHPX, quatre processeurs, QEMU tenu sur les cœurs de
+  performance de l'hôte, `main` fe83857e et la sonde qui attend la fin de la démo, la démo va au bout. Le journal
+  série du run : « [quake] timedemo demo1: 4527 frames 479.2 seconds 9.4 fps », « [quake] the demo moved: its image
+  changed 222 times », « [quake] PASS », puis « xtask: PASS quake-timedemo (default, 4 CPUs) in 500.8 s » ; ni
+  erreur ATA, ni STOP. Sa vitesse : 9,4 images par seconde, la moyenne du moteur sur toute la démo, en un run (au
+  moins 9,0 à l'horloge de l'hôte, d'après la durée du run). Elle ne se compare pas aux mesures des 120 premières
+  secondes, plus bas : le débit de la démo monte au fil des minutes.
+  **Changé par le mainteneur le 2026-12-24.** À la question de ce qu'il fallait faire du critère des 20 images par
+  seconde, il a répondu « Le changer ». Le critère demandait qu'un tel jeu affiche au moins 20 images par seconde en
+  800×600 sous QEMU avec un accélérateur, sur 4 cœurs de l'hôte (sous TCG, il était hors de portée ; précisé le
+  2026-12-10, [la mesure](compat/m8-direct3d.md#le-débit-à-800600-scénario-d3d9-fps)). Ce seuil devient un critère
+  du M10, le jalon des verrous plus fins : le jalon proposé au mainteneur, qui ne l'a pas nommé. La raison : les
+  mesures, et une estimation, résumées à la fin de ce paragraphe. Le chemin jusque-là : reformulé le 2026-12-10
+  pour accepter Direct3D 8 : `d3d8` passe par le même wined3d et le même llvmpipe
   que `d3d9`, et c'est le chemin de *Ghost Recon*. La version Direct3D 9 de Mark V s'arrête au compilateur HLSL de
   la pile épinglée ([une limite connue](compat/m8-direct3d.md#la-version-direct3d-9--le-compilateur-hlsl-une-limite-connue-de-la-pile-épinglée)) ;
   la version Direct3D 8 crée son device, puis meurt d'une récursion sans fin, le llvmpipe épinglé n'ayant pas de
@@ -203,6 +216,8 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   (ADR-031), elle fait, QEMU tenu sur les cœurs de performance de l'hôte, de 5,0 à 6,7 images par seconde à un
   processeur et de 4,7 à 6,4 à quatre, deux runs identiques différant de 20 à 30 % : quatre processeurs ne font
   pas mieux qu'un ([la mesure des 2026-12-23 et 24](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)).
+  Même répartie parfaitement, sans aucun coût du multiprocesseur, la rastérisation n'en donnerait que 10 à 14 sur
+  l'hôte des mesures (une estimation, sur les mêmes 120 secondes).
 
 ## M9 — Matériel réel et réseau
 
@@ -254,3 +269,17 @@ Linux n'a pas. Ce spike ne conditionne pas la sortie du M9.
 - Fichier d'échange (ADR-010), NTFS en écriture.
 - Installeur graphique.
 - Remplacement progressif de DLL ReactOS par du Rust (`userland/`), au cas par cas et seulement si la mesure le justifie.
+
+**Critères de sortie**
+- [ ] Le jeu de référence du M8 ([Quake : LibreQuake sous Mark V en Direct3D 8](compat/m8-direct3d.md#le-jeu-de-référence-du-second-critère-choisi-le-2026-12-10))
+  affiche au moins 20 images par seconde en 800×600 sous QEMU avec un accélérateur (WHPX sous Windows, KVM sous
+  Linux), sur 4 cœurs de l'hôte. Le second critère du M8 jusqu'au 2026-12-24, que le mainteneur a changé ; rangé
+  ici, à côté des verrous plus fins, comme proposé au mainteneur, qui n'a pas nommé le jalon. Mesuré au M8 : de 4,7
+  à 6,4 images par seconde à quatre processeurs, pas plus qu'à un, sur les 120 premières secondes de la démo et avec
+  les traces du moteur ([la mesure](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)) ; même répartie
+  sans aucun coût, la rastérisation n'en donnerait que 10 à 14 sur ces secondes-là (estimé). Sur toute la démo,
+  9,4 en un run ([le run](compat/m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)) : le débit de la démo monte au fil des minutes, et les
+  deux chiffres ne se comparent pas.
+  Les pistes, aucune mesurée : les allers-retours de wined3d à chaque Lock et Unlock d'un tampon, le coût du
+  multiprocesseur dans Mino (les shootdowns, le verrou dispatcher disputé, les réveils par IPI), un hôte à quatre
+  cœurs de performance, ou KVM.

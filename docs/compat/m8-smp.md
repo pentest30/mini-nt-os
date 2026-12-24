@@ -544,7 +544,9 @@ différence plus petite que cet écart n'est tenue pour rien.
   aussi : 4a (4,68) puis 1a (5,03) ; 4c (5,73) puis 1c (6,58) ; p5-1s (6,65) puis p5-4s (6,43) ; p5-1d (6,54)
   entre les runs à quatre processeurs avec compteurs (4,96 à 5,38) ; 305-1 (6,41) puis 305-4 (5,26). Aucun gain ne
   dépasse l'écart.
-- **Le second critère du M8 n'est pas atteint** : au mieux 6,7 images par seconde, le tiers des 20 demandées.
+- **Le second critère du M8, tel qu'il était, n'est pas atteint** : au mieux 6,7 images par seconde, le tiers des
+  20 demandées. Le mainteneur l'a changé le 2026-12-24 ; la démo jouée jusqu'au bout l'a coché le même jour
+  ([le run](m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)).
 
 **Ce qui reste dans l'écart, sans conclusion** : le coût des compteurs (p5-4s à 6,43 sans eux, de 4,96 à 5,38 avec
 eux), le journal court (p5-4h, 5,38, contre p5-4d, 4,96), les quatre cœurs distincts (p5-4e, 5,37), la PR 281 (4n,
@@ -614,6 +616,10 @@ ne se répartissent pas. Elle suppose aussi le multiprocesseur gratuit : ni atte
 image prendrait alors environ 45 + 105 / 4 = 71 ms sur quatre cœurs entiers, soit 14 images par seconde, et
 45 + 105 / 2 = 98 ms sur les deux cœurs physiques du masque 0xf, soit 10. Les deux restent sous 20. Les runs à
 quatre processeurs mesurent 4,7 à 6,4.
+**Le 2026-12-24**, la démo entière a fait 9,4 images par seconde à quatre processeurs, en un run, sans les traces
+([le run](m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)). Ce chiffre ne se compare pas à
+l'estimation : il couvre toute la démo, dont le débit monte au fil des minutes (de 6,5 à 9,0 images par seconde
+d'une minute à l'autre dans p5-4s), et l'estimation porte sur les 120 premières secondes.
 
 **L'horloge à la demande (PR 305).** 305-1 se compare à p5-1d et 305-4 à p5-4d : les mêmes compteurs, les mêmes
 traces. Le débit fait 6,41 contre 6,54 (−2 %) et 5,26 contre 4,96 (+6 %) : dans l'écart. Il y a environ 100
@@ -650,8 +656,11 @@ travaillait ; elle est retirée. Les conclusions de l'étape 7, relues par l'adr
   virtuels qui vont chacun à la vitesse d'un cœur, et un multiprocesseur gratuit. Sur le masque 0xf, ils sont deux
   par cœur, et les allers-retours de wined3d, les shootdowns et le verrou dispatcher prennent leur part.
 
-**Ce qui reste au mainteneur.** Le critère lui-même est à trancher : il demande 20 images par seconde sur 4 cœurs
-de l'hôte. Des pistes, aucune mesurée :
+**Ce qui restait au mainteneur.** Le critère lui-même était à trancher : il demandait 20 images par seconde sur
+4 cœurs de l'hôte. **Tranché le 2026-12-24** : le mainteneur l'a changé. Quake doit jouer sa démo jusqu'au bout,
+sans plantage, sa vitesse notée ; les 20 images par seconde deviennent un critère du M10
+([la démo jusqu'au bout](m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)). Des pistes pour
+ce seuil, aucune mesurée :
 - les allers-retours de wined3d à chaque Lock et Unlock, qui sont son comportement et non celui de Mino ;
 - le coût du multiprocesseur dans Mino : les shootdowns (505 par image ; les threads de llvmpipe et de wined3d rendent
   de la mémoire des centaines de fois par image), le verrou dispatcher disputé, les réveils par IPI ;

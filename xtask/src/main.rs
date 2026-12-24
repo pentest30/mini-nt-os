@@ -443,6 +443,11 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
     let mut skipped = Vec::new();
     let mut runs = 0;
     for sc in &scenarios {
+        if sc.missing_accelerator(options.accelerated()) {
+            println!("xtask: SKIP {}: needs an accelerator (--accel whpx or kvm, or QEMU_ACCEL)", sc.name);
+            skipped.push(sc.name.clone());
+            continue;
+        }
         if sc.ntfs_disk {
             if let Some(tool) = ntfs_disk::missing_tool() {
                 println!("xtask: SKIP {}: needs {tool} (ntfs-3g)", sc.name);

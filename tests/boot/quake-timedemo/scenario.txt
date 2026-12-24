@@ -5,30 +5,31 @@
 # (tests/native/quake1.c) starts the engine windowed at 800x600 on the
 # timedemo of demo1, relays its console log, and prints the result of the
 # demo, or what stops the engine before it (its error dialog, or the
-# exception it dies of), or BELOW when the result has not come 300 s after
-# the demo started: its 4533 frames take 227 s at the criterion's 20 fps.
-# BELOW only while the demo moves: the launcher samples the engine's image
-# every 2 s, and one that has not changed for 120 s is a demo that stopped
-# (FAIL), not a slow one.
+# exception it dies of), or BELOW when the result has not come 2400 s after
+# the demo started: its 4533 frames need 1.9 fps. BELOW only while the demo
+# moves: the launcher samples the engine's image every 2 s, and one that has
+# not changed for 120 s is a demo that stopped (FAIL), not a slow one.
 #
-# A floor, the blocker that follows the anisotropic filtering of llvmpipe
-# (Mesa 21.3.9, ADR-027): the engine starts, makes its 800x600 window and a
-# Direct3D 8 device on wined3d and llvmpipe, and plays demo1, but at about
-# one frame per second (0.5 to 1 s each, measured with an accelerator): the
-# timedemo would take more than an hour. The frames are rendered by llvmpipe
-# in the thread of wined3d, on Mino's single processor, where llvmpipe has no
-# threads of its own. The blocker of Mesa 20.3.5 (no anisotropic filtering:
+# The second criterion of M8, as the maintainer changed it on 2026-12-24
+# (docs/05-feuille-de-route.md): the demo plays to its end at 800x600 on 4
+# processors without a crash, and its speed is noted; the 20 fps went to M10.
+# Expect "[quake] PASS", the engine's own result ("N frames S seconds F fps")
+# and the frame rate. The blocker of Mesa 20.3.5 (no anisotropic filtering:
 # Mark V's callback recursed until its stack overflowed) must not come back.
-# When the frame rate rises, the timedemo ends in time: expect "[quake] PASS"
-# and the frame rate, then a floor of 20 fps (the criterion), measured with
-# an accelerator (`cargo xtask test --accel whpx`, `kvm` on Linux): under
-# TCG, it is out of reach.
+# Run it with an accelerator (`cargo xtask test --boot --scenario
+# quake-timedemo --accel whpx --host-cores performance`, `--accel kvm` on
+# Linux): on 2026-12-24, 9.4 fps over the whole demo on the host's
+# performance cores, the demo in 479 s, the run in 501 s. Without one, the
+# scenario is skipped (`requires = accelerator`): under TCG the demo is far
+# slower (the d3d9-fps scene makes about one frame per second there), and
+# it would end on BELOW after 40 minutes. The game is not in the CI either.
 features = test-smss, interactive
-requires = userland, native, icd, game
+requires = userland, native, icd, game, accelerator
 initial-command = QUAKE1.EXE
 cpus = default
+smp = 4
 memory = 512
-timeout = 1800
+timeout = 3600
 expect = [quake] the launcher starts
 expect = [quake] APPDATA: C:\QUAKE\Application Data
 expect = [quake] the engine starts
@@ -40,11 +41,13 @@ expect = GL_RENDERER "llvmpipe
 expect = log: GL_VENDOR: NVIDIA GeForce GTX 470
 expect = log: Input initialized
 expect = log: Playing demo from demo1.dem.
-expect = s after the demo started (its 4533 frames take 227 s at 20 fps)
-expect = [quake] the demo moves: its image changed
-expect = [quake] BELOW
+expect = [quake] timedemo demo1:
+expect = [quake] the frame rate:
+expect = [quake] the demo moved: its image changed
+expect = [quake] PASS
 expect = [quake] the launcher ends
 forbid = anisotropic filtering locked by driver
 forbid = [quake] BLOCKED
 forbid = [quake] FAIL
+forbid = [quake] BELOW
 forbid = *** STOP:

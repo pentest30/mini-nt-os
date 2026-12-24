@@ -745,8 +745,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   débit comparé à 20.3.5 n'est pas tranché (le bruit d'un hôte chargé domine). Mark V passe la boucle de
   l'anisotropie et joue la démo, mais à une image par seconde environ : llvmpipe dessine dans le thread de wined3d,
   sans threads à lui sur le seul processeur de Mino, et ce thread passe 14 % du processeur en fautes de pages à zéro
-  (400 relevés des registres par le moniteur de QEMU). `quake-timedemo` est un plancher à ce blocage : la sonde dit
-  BELOW 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. Le
+  (400 relevés des registres par le moniteur de QEMU). `quake-timedemo` était un plancher à ce blocage : la sonde
+  disait BELOW 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. Le
   mainteneur a avancé le multiprocesseur du M10 au M8 le 2026-12-12 (ADR-029 acceptée, qui remplace l'ADR-015 :
   les processeurs de la MADT, files prêtes communes sous le verrou dispatcher global, IPI, TLB shootdown).
   Les timers d'une milliseconde ([`docs/compat/m8-timers.md`](docs/compat/m8-timers.md), ADR-028 acceptée) : le
@@ -876,7 +876,13 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   Lock et Unlock d'un tampon, wined3d attend son thread par Sleep(0) ; même répartie sans aucun coût, la
   rastérisation donnerait au plus 14 images par seconde sur quatre cœurs, 10 sur les deux cœurs de performance de
   l'hôte (estimé). Sous WHPX, le drapeau HLT du moniteur de QEMU ne dit rien des AP : un relevé s'attribue par
-  l'adresse.
+  l'adresse. Le mainteneur a changé le second critère le 2026-12-24 : la démo jusqu'au bout en 800×600 sur 4 cœurs
+  de l'hôte, sans plantage, sa vitesse notée ; les 20 images par seconde passent au M10. `quake-timedemo`
+  (`smp = 4` ; la sonde attend la fin de la démo 2 400 s au plus, et dit PASS) passe avec WHPX : « 4527 frames
+  479.2 seconds 9.4 fps », en un run (la moyenne de toute la démo, dont le débit monte au fil des minutes : elle ne se
+  compare pas aux 4,7 à 6,4 des runs de mesure, sur 120 s et avec les traces du moteur)
+  ([`docs/compat/m8-direct3d.md`](docs/compat/m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)) :
+  **les deux critères du M8 sont cochés**.
   Le renommage des fichiers ([`docs/compat/applications.md`](docs/compat/applications.md), les installeurs) :
   NtSetInformationFile(FileRenameInformation) (`sys::file::rename_file` : un nom seul, un chemin complet ou relatif
   à RootDirectory ; `io_manager::Volume::rename`, comme vfatfs : remplacement, collision, l'objet fichier, ses
@@ -973,6 +979,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   et les données de LibreQuake, épinglés, que `cargo xtask fetch-game` vérifie et déballe) va dans `C:\QUAKE` du
   disque de l'ICD, avec tout l'arbre de ReactOS (le moteur charge des DLL par leur nom) ; sans lui, le scénario est
   sauté (scénario `quake-timedemo`).
+- `requires = accelerator` : sans accélérateur de QEMU (`--accel`, ou `QEMU_ACCEL`), le scénario est sauté
+  (`quake-timedemo`, dont la démo finirait sous TCG sur BELOW, après 40 minutes).
 - `requires = ghost-recon` (avec `requires = userland, native`) : les fichiers du CD de *Ghost Recon* du mainteneur, que
   `cargo xtask fetch-ghost-recon --from DIR` (ou `MINO_GHOST_RECON_CD`) a vérifiés et copiés, vont dans `C:\GRECON` d'un
   disque système à part, qui porte aussi l'arbre entier de ReactOS et laisse la place d'installer le jeu ; sans eux, le

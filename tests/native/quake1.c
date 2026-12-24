@@ -12,7 +12,8 @@
    terminated: BLOCKED, how the game stops before its timedemo), when the
    engine ends (on an exception, its code an NTSTATUS error: BLOCKED too;
    otherwise FAIL), DEMO_LIMIT_MS after the demo starts without its result
-   (BELOW: the frame rate is under the criterion's, the engine terminated),
+   (BELOW: the demo is too slow to end within the limit, the engine
+   terminated),
    when the image of the demo stops changing (FAIL: a demo that no longer
    moves is not a slow one, the engine terminated), or after LIMIT_MS
    (FAIL). Each window of the engine is printed when it first shows.
@@ -24,16 +25,21 @@
 #include "app_probe.h"
 
 #define TAG "[quake] "
-#define LIMIT_MS 1500000
+#define LIMIT_MS 2700000
 #define POLL_MS 500
 
 /* The frames of the timedemo: the message blocks of demo1.dem in the pinned
    pak0.pak of LibreQuake (a timedemo reads one per frame, CL_GetMessage).
-   At the criterion's 20 fps they take 227 s; DEMO_LIMIT_MS adds the load of
-   the demo's level. */
+   The criterion asks for the whole demo, its speed noted (changed by the
+   maintainer on 2026-12-24; the 20 fps went to M10). DEMO_LIMIT_MS fits the
+   4533 frames at 1.9 fps: 4.7 to 6.4 were measured with an accelerator on
+   the host's performance cores, 2.2 without affinity (docs/compat/m8-smp.md,
+   steps 7 and 9). LIMIT_MS adds the start of the engine and the load of the
+   demo's level. */
 #define DEMO_FRAMES 4533u
-#define CRITERION_FPS 20u
-#define DEMO_LIMIT_MS 300000u
+#define DEMO_LIMIT_MS 2400000u
+/* The frame rate the limit needs, in tenths of fps, rounded up. */
+#define NEEDED_TENTHS ((DEMO_FRAMES * 100000u / DEMO_LIMIT_MS + 9u) / 10u)
 
 /* The demo must move. Once it plays, the launcher samples the engine's image
    every SAMPLE_MS: GRID x GRID pixels of its window's client area, read from
@@ -312,6 +318,8 @@ DWORD WINAPI GuiStartup(void)
             DWORD fps = fps_tenths(result);
             DbgPrint(TAG "timedemo demo1: %s\n", result);
             DbgPrint(TAG "the frame rate: %lu.%lu fps\n", fps / 10, fps % 10);
+            DbgPrint(TAG "the demo moved: its image changed %lu times, the last %lu s ago\n", image_changes,
+                     (GetTickCount() - image_changed) / 1000);
             TerminateProcess(process.hProcess, 0);
             finish("PASS");
         }
@@ -344,9 +352,9 @@ DWORD WINAPI GuiStartup(void)
         }
         if (demo_playing && GetTickCount() - demo_started > DEMO_LIMIT_MS) {
             if (pending_length) line_done();
-            DbgPrint(TAG "+%lu s no timedemo %lu s after the demo started (its %u frames take %u s at %u fps)\n",
+            DbgPrint(TAG "+%lu s no timedemo %lu s after the demo started (its %u frames need %lu.%lu fps)\n",
                      elapsed_tenths() / 10, (DWORD)(DEMO_LIMIT_MS / 1000), DEMO_FRAMES,
-                     (DEMO_FRAMES + CRITERION_FPS - 1) / CRITERION_FPS, CRITERION_FPS);
+                     (DWORD)(NEEDED_TENTHS / 10u), (DWORD)(NEEDED_TENTHS % 10u));
             DbgPrint(TAG "the demo moves: its image changed %lu times, the last %lu s ago\n", image_changes,
                      (GetTickCount() - image_changed) / 1000);
             TerminateProcess(process.hProcess, 1);
