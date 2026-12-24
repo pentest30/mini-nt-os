@@ -97,6 +97,10 @@ VBoxManage startvm Mino-SVGA
 - **Les commandes sur les objets en mémoire de l'invité échouent en silence.** Celles des contextes DX rendent une
   erreur et sa place dans le tampon. D'où l'étape 5, avant tout dessin.
 - La première table d'objets donnée doit se dire vide (`validSizeInBytes` à 0).
+- Un MOB peut nommer des pages dispersées, par une table de pages de un ou deux niveaux (`PTDEPTH64_1`,
+  `PTDEPTH64_2`) ; une fois détruit, la carte n'y écrit plus. Une surface définie par `DEFINE_GB_SURFACE_V2` se relit
+  juste. Essayées de même, V3 et V4 ont rendu une image fausse ; la cause n'est pas cherchée.
+- Une commande inconnue, ou plus longue que le tampon, rend une erreur ; les tampons suivants passent quand même.
 - Une surface se relit par lignes serrées, sans remplissage. Un contexte garde 32 tampons en attente au plus.
 
 ## Ce que coûte la carte
@@ -127,6 +131,36 @@ microsecondes : la médiane de chaque run, puis le plus court et le plus long de
 À 20 images par seconde, une image a 50 ms. Dix soumissions et une relecture en prennent 2 environ : **le transport
 n'est pas ce qui limitera**.
 
+## Le vérificateur
+
+`vmsvga::verifier` juge les commandes qu'un processus compose, pour l'étape 2 du plan. Aucun processus ne lui en donne
+encore : `\Device\Svga0` est l'étape 1.
+
+- **Ce qui entre et ce qui sort.** `verify` prend la copie que le noyau a faite des commandes, la contrôle, y met les
+  numéros de la carte à la place des handles du fichier, et rend un `Verified`. Rien d'autre ne construit ce type, et
+  la file des soumissions n'acceptera que lui.
+- **Une liste fermée de 68 commandes** : celles que `svga` émet pour Direct3D 10 (*shader model* 4.0). Une commande
+  absente refuse le tampon entier. Les tables d'objets, les MOB, la création des surfaces et des contextes restent au
+  noyau. *Shader model* 4.1 et 5, les commandes d'avant DX et les surfaces multi-échantillons sont refusés aussi :
+  l'étape 3 dira s'il en manque.
+- **Chaque mot est déclaré** : un handle, une place dans une table du contexte, un nombre borné, un nombre que la
+  fonction de contrôle de la commande juge, ou un nombre qui ne mène à aucune mémoire de l'invité.
+- **Ce qui mène à la mémoire de l'invité.** Un tampon lié à une surface contient toute la surface (`shape` calcule sa
+  taille, format par format). Le code d'un shader et le résultat d'une requête tiennent dans le leur. Une image et une
+  boîte tiennent dans leur surface.
+- **Tout ou rien** : un tampon refusé ne change rien à ce que le noyau suit.
+- **Un tampon reste en vie** tant qu'une surface, un shader ou une requête y a son contenu, même rendu par le processus
+  (`objects`). Les vues et les liaisons d'un contexte ne sont pas suivies : les numéros de la carte resteront à un
+  fichier jusqu'à sa fermeture, et une vue oubliée ne mène donc qu'à ses propres objets.
+
+**Les tests** (`verifier/tests.rs`, en CI) tirent leurs tampons hostiles de la liste elle-même. Pour chaque commande :
+un mot de moins, un de plus, une liste trop longue, un en-tête faux ; à la place de chaque handle, un handle fermé,
+jamais donné, d'un autre type, ou un numéro de la carte ; à chaque place, une place hors de sa table. S'y ajoutent les numéros de 0 à 4 999 absents de la liste, un autre fichier aux mêmes handles,
+et 100 000 tampons changés au hasard, dont tout ce qui passe ne nomme que des objets du fichier. Les tailles des
+structures et la place de leurs numéros sont comparées à celles que donnent les en-têtes de Mesa 21.3.9 compilés en C.
+Trente fautes introduites une à une dans le vérificateur font échouer les tests, sauf une, sans effet : un second
+contrôle la couvre.
+
 ## Pourquoi trois modes seulement
 
 Dans VirtualBox, le démarrage dit « VirtualBox VBoxVGA (Bochs DISPI), 3 MiB, 3 modes », alors que la carte a 128 Mio.
@@ -137,7 +171,8 @@ port 0x1CF. La correction ne fait pas partie de ce spike.
 
 ## La suite, un plan chiffré
 
-Rien de ceci n'est fait. Les tailles sont des estimations, avec leur base. L'ADR-033, acceptée le 2026-12-24, en
+L'étape 2 est faite ([le vérificateur](#le-vérificateur)) ; l'étape 1 vient ensuite, et rien ne sert à un programme
+avant elle. Les tailles sont des estimations, avec leur base. L'ADR-033, acceptée le 2026-12-24, en
 fixe l'interface.
 
 | Étape | Ce qu'elle livre | Taille estimée | Base | Vérifié par |

@@ -1,5 +1,17 @@
 # Notes de passation
 
+- **Le vérificateur des commandes 3D d'un processus** (`claude/svga0-verifier`, M8, étape 2 du
+  [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré) ; [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#le-vérificateur),
+  ADR-033).
+  - **Avant.** Le noyau savait transporter des commandes jusqu'à la carte SVGA II, sans les juger : aucun programme ne
+    pouvait donc lui en donner.
+  - **Ce qui change.** `vmsvga::verifier` prend la copie des commandes, n'en laisse passer qu'une liste fermée de 68,
+    contrôle chaque numéro et chaque taille, et met les numéros de la carte à la place des handles du fichier.
+    `vmsvga::shape` calcule ce qu'une surface occupe, `vmsvga::objects` tient les objets d'un fichier. Rien ne
+    l'appelle encore : un démarrage ne change pas.
+  - **Vérifié** : les tests hostiles, tirés de la liste elle-même ; trente fautes introduites une à une, toutes vues
+    sauf une, sans effet ; les tailles comparées aux en-têtes de Mesa. Pas encore face à la carte.
+  - **La suite** : `\Device\Svga0` (étape 1), puis le triangle dessiné par un programme dans VirtualBox.
 - **La carte 3D de VirtualBox dessine un triangle pour Mino, un spike** (`claude/vmsvga-spike`, M8 ;
   [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md), ADR-033 acceptée).
   - **Avant.** Toute la 3D se calcule sur le processeur, par llvmpipe.

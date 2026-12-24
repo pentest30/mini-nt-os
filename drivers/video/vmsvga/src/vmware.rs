@@ -5,7 +5,8 @@
 //! Origine : Mesa 21.3.9 (celui de l'ICD, ADR-027),
 //! `src/gallium/drivers/svga/include/` : `svga_reg.h` (registres, file,
 //! tampons de commandes), `svga3d_cmd.h`, `svga3d_dx.h`, `svga3d_types.h`,
-//! `svga3d_devcaps.h` (commandes 3D) et `VGPU10ShaderTokens.h` (shaders).
+//! `svga3d_devcaps.h`, `svga3d_limits.h`, `svga3d_surfacedefs.h` (commandes 3D,
+//! limites, formats) et `VGPU10ShaderTokens.h` (shaders).
 //! Les noms que ces en-têtes n'ont pas encore ([`CAP_DX`],
 //! [`CAP2_DX2`], [`CAP2_DX3`], [`CB_FLAG_DX_CONTEXT`], les champs `offset` et
 //! `dx_context` de [`CommandBufferHeader`]) viennent de la version suivante du
@@ -187,41 +188,117 @@ pub const DEVCAP_DXFMT_B8G8R8A8_UNORM: u32 = 240;
 pub const DEVCAP_SM41: u32 = 244;
 pub const DEVCAP_SM5: u32 = 258;
 
-// ── The 3D commands, for the self-test (svga3d_cmd.h, svga3d_dx.h) ──────────
+// ── The 3D commands (svga3d_cmd.h, svga3d_dx.h) ─────────────────────────────
 
-/// The commands, objects and values the self-test's triangle needs.
-#[cfg(any(test, feature = "self-test"))]
+/// The commands, objects and values of the 3D commands: those the verifier
+/// lets through, those only the kernel may give, and those of the self-test's
+/// triangle.
 pub mod d3 {
+    pub const CMD_DESTROY_GB_MOB: u32 = 1094;
+    pub const CMD_DESTROY_GB_SURFACE: u32 = 1098;
     pub const CMD_BIND_GB_SURFACE: u32 = 1099;
+    pub const CMD_UPDATE_GB_IMAGE: u32 = 1101;
     pub const CMD_UPDATE_GB_SURFACE: u32 = 1102;
+    pub const CMD_READBACK_GB_IMAGE: u32 = 1103;
     pub const CMD_READBACK_GB_SURFACE: u32 = 1104;
+    pub const CMD_INVALIDATE_GB_SURFACE: u32 = 1106;
     pub const CMD_SET_OTABLE_BASE64: u32 = 1115;
     pub const CMD_NOP: u32 = 1119;
     pub const CMD_DEFINE_GB_SURFACE_V2: u32 = 1134;
     pub const CMD_DEFINE_GB_MOB64: u32 = 1135;
     pub const CMD_DX_DEFINE_CONTEXT: u32 = 1143;
+    pub const CMD_DX_DESTROY_CONTEXT: u32 = 1144;
     pub const CMD_DX_BIND_CONTEXT: u32 = 1145;
+    pub const CMD_DX_SET_SINGLE_CONSTANT_BUFFER: u32 = 1148;
+    pub const CMD_DX_SET_SHADER_RESOURCES: u32 = 1149;
     pub const CMD_DX_SET_SHADER: u32 = 1150;
+    pub const CMD_DX_SET_SAMPLERS: u32 = 1151;
     pub const CMD_DX_DRAW: u32 = 1152;
+    pub const CMD_DX_DRAW_INDEXED: u32 = 1153;
+    pub const CMD_DX_DRAW_INSTANCED: u32 = 1154;
+    pub const CMD_DX_DRAW_INDEXED_INSTANCED: u32 = 1155;
+    pub const CMD_DX_DRAW_AUTO: u32 = 1156;
     pub const CMD_DX_SET_INPUT_LAYOUT: u32 = 1157;
     pub const CMD_DX_SET_VERTEX_BUFFERS: u32 = 1158;
+    pub const CMD_DX_SET_INDEX_BUFFER: u32 = 1159;
     pub const CMD_DX_SET_TOPOLOGY: u32 = 1160;
     pub const CMD_DX_SET_RENDERTARGETS: u32 = 1161;
     pub const CMD_DX_SET_BLEND_STATE: u32 = 1162;
     pub const CMD_DX_SET_DEPTHSTENCIL_STATE: u32 = 1163;
     pub const CMD_DX_SET_RASTERIZER_STATE: u32 = 1164;
+    pub const CMD_DX_DEFINE_QUERY: u32 = 1165;
+    pub const CMD_DX_DESTROY_QUERY: u32 = 1166;
+    pub const CMD_DX_BIND_QUERY: u32 = 1167;
+    pub const CMD_DX_SET_QUERY_OFFSET: u32 = 1168;
+    pub const CMD_DX_BEGIN_QUERY: u32 = 1169;
+    pub const CMD_DX_END_QUERY: u32 = 1170;
+    pub const CMD_DX_READBACK_QUERY: u32 = 1171;
+    pub const CMD_DX_SET_PREDICATION: u32 = 1172;
+    pub const CMD_DX_SET_SOTARGETS: u32 = 1173;
     pub const CMD_DX_SET_VIEWPORTS: u32 = 1174;
+    pub const CMD_DX_SET_SCISSORRECTS: u32 = 1175;
     pub const CMD_DX_CLEAR_RENDERTARGET_VIEW: u32 = 1176;
+    pub const CMD_DX_CLEAR_DEPTHSTENCIL_VIEW: u32 = 1177;
+    pub const CMD_DX_PRED_COPY_REGION: u32 = 1178;
+    pub const CMD_DX_GENMIPS: u32 = 1181;
+    pub const CMD_DX_UPDATE_SUBRESOURCE: u32 = 1182;
+    pub const CMD_DX_READBACK_SUBRESOURCE: u32 = 1183;
+    pub const CMD_DX_DEFINE_SHADERRESOURCE_VIEW: u32 = 1185;
+    pub const CMD_DX_DESTROY_SHADERRESOURCE_VIEW: u32 = 1186;
     pub const CMD_DX_DEFINE_RENDERTARGET_VIEW: u32 = 1187;
+    pub const CMD_DX_DESTROY_RENDERTARGET_VIEW: u32 = 1188;
+    pub const CMD_DX_DEFINE_DEPTHSTENCIL_VIEW: u32 = 1189;
+    pub const CMD_DX_DESTROY_DEPTHSTENCIL_VIEW: u32 = 1190;
     pub const CMD_DX_DEFINE_ELEMENTLAYOUT: u32 = 1191;
+    pub const CMD_DX_DESTROY_ELEMENTLAYOUT: u32 = 1192;
     pub const CMD_DX_DEFINE_BLEND_STATE: u32 = 1193;
+    pub const CMD_DX_DESTROY_BLEND_STATE: u32 = 1194;
     pub const CMD_DX_DEFINE_DEPTHSTENCIL_STATE: u32 = 1195;
+    pub const CMD_DX_DESTROY_DEPTHSTENCIL_STATE: u32 = 1196;
     pub const CMD_DX_DEFINE_RASTERIZER_STATE: u32 = 1197;
+    pub const CMD_DX_DESTROY_RASTERIZER_STATE: u32 = 1198;
+    pub const CMD_DX_DEFINE_SAMPLER_STATE: u32 = 1199;
+    pub const CMD_DX_DESTROY_SAMPLER_STATE: u32 = 1200;
     pub const CMD_DX_DEFINE_SHADER: u32 = 1201;
+    pub const CMD_DX_DESTROY_SHADER: u32 = 1202;
     pub const CMD_DX_BIND_SHADER: u32 = 1203;
+    pub const CMD_DX_DEFINE_STREAMOUTPUT: u32 = 1204;
+    pub const CMD_DX_DESTROY_STREAMOUTPUT: u32 = 1205;
+    pub const CMD_DX_SET_STREAMOUTPUT: u32 = 1206;
     pub const CMD_DX_SET_COTABLE: u32 = 1207;
+    pub const CMD_DX_BUFFER_COPY: u32 = 1209;
+    pub const CMD_DX_TRANSFER_FROM_BUFFER: u32 = 1210;
+    /// Then the pixel and the geometry shader's.
+    pub const CMD_DX_SET_VS_CONSTANT_BUFFER_OFFSET: u32 = 1220;
+    pub const CMD_DX_SET_PS_CONSTANT_BUFFER_OFFSET: u32 = 1221;
+    pub const CMD_DX_SET_GS_CONSTANT_BUFFER_OFFSET: u32 = 1222;
 
-    /// "No object" (SVGA3D_INVALID_ID).
+    /// The largest command (SVGA_CB_MAX_COMMAND_SIZE), in bytes.
+    pub const MAX_COMMAND_BYTES: u32 = 32 * 1024;
+
+    // The slots of a DX context (svga3d_dx.h).
+    pub const MAX_VERTEX_BUFFERS: u32 = 32;
+    pub const MAX_STREAM_OUTPUT_TARGETS: u32 = 4;
+    pub const MAX_SHADER_RESOURCES: u32 = 128;
+    pub const MAX_CONSTANT_BUFFERS: u32 = 16;
+    pub const MAX_CONSTANT_BUFFER_BYTES: u32 = 4096 * 4 * 4;
+    pub const MAX_SAMPLERS: u32 = 16;
+    pub const MAX_VIEWPORTS: u32 = 16;
+    pub const MAX_SCISSOR_RECTS: u32 = 16;
+    pub const MAX_RENDER_TARGETS: u32 = 8;
+    pub const MAX_VERTEX_ELEMENTS: u32 = 32;
+    pub const MAX_STREAM_OUTPUT_DECLARATIONS: usize = 64;
+
+    /// The layers of a surface, up to shader model 4.
+    pub const MAX_LAYERS: u32 = 512;
+
+    /// The size of what the card writes for a query of each type
+    /// (SVGA3D_QUERYTYPE_*, up to DX10), after the state of the query. The
+    /// disjoint timestamp counts with the padding that a C compiler gives it.
+    pub const QUERY_RESULT_BYTES: [u32; 8] = [4, 8, 16, 88, 4, 16, 4, 8];
+    /// SVGA3dQueryState.
+    pub const QUERY_STATE_BYTES: u32 = 4;
+
     pub const INVALID_ID: u32 = u32::MAX;
 
     /// A memory object described by its first page and its size.
@@ -235,14 +312,56 @@ pub mod d3 {
     /// The size of a DX context's memory (SVGADXContextMobFormat).
     pub const DX_CONTEXT_BYTES: usize = 8192;
 
+    pub const SURFACE_CUBEMAP: u32 = 1 << 0;
+    pub const SURFACE_HINT_STATIC: u32 = 1 << 1;
+    pub const SURFACE_HINT_DYNAMIC: u32 = 1 << 2;
+    pub const SURFACE_HINT_INDEXBUFFER: u32 = 1 << 3;
     pub const SURFACE_HINT_VERTEXBUFFER: u32 = 1 << 4;
+    pub const SURFACE_HINT_TEXTURE: u32 = 1 << 5;
     pub const SURFACE_HINT_RENDERTARGET: u32 = 1 << 6;
+    pub const SURFACE_HINT_DEPTHSTENCIL: u32 = 1 << 7;
+    pub const SURFACE_HINT_WRITEONLY: u32 = 1 << 8;
+    pub const SURFACE_VOLUME: u32 = 1 << 15;
+    pub const SURFACE_1D: u32 = 1 << 18;
+    pub const SURFACE_ARRAY: u32 = 1 << 19;
     pub const SURFACE_BIND_VERTEX_BUFFER: u32 = 1 << 20;
+    pub const SURFACE_BIND_INDEX_BUFFER: u32 = 1 << 21;
+    pub const SURFACE_BIND_CONSTANT_BUFFER: u32 = 1 << 22;
+    pub const SURFACE_BIND_SHADER_RESOURCE: u32 = 1 << 23;
     pub const SURFACE_BIND_RENDER_TARGET: u32 = 1 << 24;
+    pub const SURFACE_BIND_DEPTH_STENCIL: u32 = 1 << 25;
+    pub const SURFACE_BIND_STREAM_OUTPUT: u32 = 1 << 26;
+    pub const SURFACE_STAGING_UPLOAD: u32 = 1 << 27;
+    pub const SURFACE_STAGING_DOWNLOAD: u32 = 1 << 28;
+    pub const SURFACE_HINT_INDIRECT_UPDATE: u32 = 1 << 29;
+    pub const SURFACE_TRANSFER_FROM_BUFFER: u32 = 1 << 30;
 
     pub const FORMAT_BUFFER: u32 = 37;
     pub const FORMAT_R32G32B32A32_FLOAT: u32 = 122;
     pub const FORMAT_B8G8R8A8_UNORM: u32 = 141;
+
+    /// The side of a block of each format, in pixels, and its size in bytes
+    /// (svga3d_surface_descs, svga3d_surfacedefs.h). 0 bytes: a format that is
+    /// not one, or whose planes have sizes of their own (video), that no
+    /// surface of a process may have.
+    #[rustfmt::skip]
+    pub const FORMAT_BLOCKS: [(u8, u8); 145] = [
+        (1, 0), (1, 4), (1, 4), (1, 2), (1, 2), (1, 2), (1, 2), (1, 4), (1, 2), (1, 4),
+        (1, 2), (1, 1), (1, 1), (1, 2), (1, 2), (4, 8), (4, 16), (4, 16), (4, 16), (4, 16),
+        (1, 2), (1, 2), (1, 4), (1, 0), (1, 8), (1, 16), (1, 4), (1, 2), (1, 4), (1, 2),
+        (1, 4), (1, 4), (1, 1), (1, 2), (1, 4), (1, 4), (1, 8), (1, 1), (1, 4), (1, 4),
+        (1, 4), (1, 8), (1, 0), (1, 0), (1, 0), (1, 0), (1, 16), (1, 16), (1, 16), (1, 12),
+        (1, 12), (1, 12), (1, 12), (1, 8), (1, 8), (1, 8), (1, 8), (1, 8), (1, 8), (1, 8),
+        (1, 8), (1, 8), (1, 8), (1, 8), (1, 4), (1, 4), (1, 4), (1, 4), (1, 4), (1, 4),
+        (1, 4), (1, 4), (1, 4), (1, 4), (1, 4), (1, 4), (1, 4), (1, 4), (1, 4), (1, 4),
+        (1, 4), (1, 4), (1, 4), (1, 2), (1, 2), (1, 2), (1, 2), (1, 2), (1, 2), (1, 2),
+        (1, 2), (1, 2), (1, 1), (1, 1), (1, 1), (1, 1), (1, 1), (1, 1), (1, 4), (1, 2),
+        (1, 2), (4, 8), (4, 8), (4, 16), (4, 16), (4, 16), (4, 16), (4, 8), (4, 8), (4, 8),
+        (4, 16), (4, 16), (4, 16), (1, 4), (1, 4), (1, 4), (1, 4), (1, 4), (1, 2), (1, 4),
+        (1, 4), (1, 0), (1, 16), (1, 8), (1, 8), (1, 8), (1, 4), (1, 4), (1, 4), (1, 4),
+        (1, 4), (1, 4), (1, 2), (1, 2), (1, 2), (1, 1), (4, 8), (4, 16), (4, 16), (1, 2),
+        (1, 2), (1, 4), (1, 4), (4, 8), (4, 16),
+    ];
 
     pub const RESOURCE_TEXTURE2D: u32 = 3;
     pub const PRIMITIVE_TRIANGLELIST: u32 = 1;
@@ -250,6 +369,7 @@ pub mod d3 {
 
     pub const SHADERTYPE_VS: u32 = 1;
     pub const SHADERTYPE_PS: u32 = 2;
+    pub const SHADERTYPE_GS: u32 = 3;
 
     pub const FILLMODE_FILL: u8 = 3;
     pub const CULL_NONE: u8 = 1;

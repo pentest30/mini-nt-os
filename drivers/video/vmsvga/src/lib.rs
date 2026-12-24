@@ -8,11 +8,17 @@
 //! Le pilote trouve la carte ([`Adapter::probe`]), négocie sa version et lit
 //! ce qu'elle offre ([`registers::Offer`]) ; il sait poser sa file de
 //! commandes et ses barrières ([`fifo::Fifo`]), et lui soumettre des tampons
-//! de commandes ([`command_buffer::CommandBuffer`]). Il transporte les
-//! commandes sans les connaître : l'ADR-006 garde la 3D hors du noyau. Les
-//! seules commandes 3D sont celles de l'auto-test (feature `self-test`,
-//! jamais dans un noyau ordinaire) : un triangle dessiné par la carte, relu
-//! et vérifié pixel par pixel (`self_test`).
+//! de commandes ([`command_buffer::CommandBuffer`]).
+//!
+//! Il sait aussi juger les commandes 3D qu'un processus compose (ADR-033) :
+//! [`verifier::verify`] n'en laisse passer qu'une liste fermée, dont chaque
+//! numéro est un objet du fichier du processus ([`objects::Objects`]) et
+//! chaque taille tient dans la forme de l'objet ([`shape::Shape`]). Aucun
+//! processus ne les lui donne encore : `\Device\Svga0` vient ensuite. Le
+//! pilote ne compose lui-même aucune commande de dessin, sauf celles de
+//! l'auto-test (feature `self-test`, jamais dans un noyau ordinaire) : un
+//! triangle dessiné par la carte, relu et vérifié pixel par pixel
+//! (`self_test`).
 //!
 //! Au démarrage, le noyau ne fait que lire ce que la carte offre : l'affichage
 //! reste à `bochs-dispi` ou à `gopfb`.
@@ -28,7 +34,6 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-#[cfg(any(test, feature = "self-test"))]
 extern crate alloc;
 
 pub mod command_buffer;
@@ -36,13 +41,16 @@ pub mod command_buffer;
 pub mod commands;
 pub mod fifo;
 pub mod memory;
+pub mod objects;
 pub mod registers;
 #[cfg(any(test, feature = "self-test"))]
 pub mod self_test;
 #[cfg(any(test, feature = "self-test"))]
 pub mod shader;
+pub mod shape;
 #[cfg(any(test, feature = "self-test"))]
 pub mod triangle;
+pub mod verifier;
 pub mod vmware;
 
 use core::fmt;
