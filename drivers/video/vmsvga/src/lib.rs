@@ -8,14 +8,22 @@
 //! Le pilote trouve la carte ([`Adapter::probe`]), négocie sa version et lit
 //! ce qu'elle offre ([`registers::Offer`]) ; il sait poser sa file de
 //! commandes et ses barrières ([`fifo::Fifo`]), et lui soumettre des tampons
-//! de commandes ([`command_buffer::CommandBuffer`]). Il transporte les
-//! commandes sans les connaître : l'ADR-006 garde la 3D hors du noyau. Les
-//! seules commandes 3D sont celles de l'auto-test (feature `self-test`,
-//! jamais dans un noyau ordinaire) : un triangle dessiné par la carte, relu
-//! et vérifié pixel par pixel (`self_test`).
+//! de commandes ([`command_buffer::CommandBuffer`]).
 //!
-//! Au démarrage, le noyau ne fait que lire ce que la carte offre : l'affichage
-//! reste à `bochs-dispi` ou à `gopfb`.
+//! Il sait aussi juger les commandes 3D qu'un processus compose (ADR-033) :
+//! [`verifier::verify`] n'en laisse passer qu'une liste fermée, dont chaque
+//! numéro est un objet du fichier du processus ([`objects::Objects`]) et
+//! chaque taille tient dans la forme de l'objet ([`shape::Shape`]). Un
+//! processus les donne par `\Device\Svga0` ([`device`]) ; [`card`] tient la
+//! file des tampons et la durée de vie de ce que la carte connaît, [`mob`]
+//! décrit à la carte les pages d'un tampon. Le pilote ne compose lui-même
+//! aucune commande de dessin, sauf celles de l'auto-test (feature `self-test`,
+//! jamais dans un noyau ordinaire) : un triangle dessiné par la carte, relu et
+//! vérifié pixel par pixel (`self_test`).
+//!
+//! Au démarrage, le noyau lit ce que la carte offre et ne l'allume pas :
+//! elle l'est du premier fichier ouvert à deux secondes après le dernier.
+//! L'affichage reste à `bochs-dispi` ou à `gopfb`.
 //!
 //! Le comportement de la carte vient de ses en-têtes (`vmware`) et de ce
 //! qu'on observe dans VirtualBox ; ses sources (GPL-3.0) ont servi de
@@ -28,21 +36,26 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-#[cfg(any(test, feature = "self-test"))]
 extern crate alloc;
 
+pub mod card;
 pub mod command_buffer;
 #[cfg(any(test, feature = "self-test"))]
 pub mod commands;
+pub mod device;
 pub mod fifo;
 pub mod memory;
+pub mod mob;
+pub mod objects;
 pub mod registers;
 #[cfg(any(test, feature = "self-test"))]
 pub mod self_test;
 #[cfg(any(test, feature = "self-test"))]
 pub mod shader;
+pub mod shape;
 #[cfg(any(test, feature = "self-test"))]
 pub mod triangle;
+pub mod verifier;
 pub mod vmware;
 
 use core::fmt;
@@ -159,6 +172,9 @@ impl Adapter {
 }
 
 #[cfg(test)]
+pub(crate) mod fake;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use core::cell::Cell;
 
@@ -175,6 +191,11 @@ pub(crate) mod tests {
             now.set(now.get() + 1);
             now.get()
         })
+    }
+
+    /// Moves [`clock`] on by `time`.
+    pub(crate) fn pass(time: u64) {
+        NOW.with(|now| now.set(now.get() + time));
     }
 
     #[test]

@@ -595,6 +595,28 @@ pub fn ke_leave_critical_region<P: Platform>() {
     });
 }
 
+/// Appelle `work` dans une région critique : le thread n'est ni terminé ni
+/// suspendu au milieu, mais à sa sortie. Sa fin ne déroule pas sa pile noyau,
+/// donc un objet que seule cette pile tient ne serait jamais rendu. `work`
+/// n'attend rien qui dépende d'un programme : le thread ne se termine pas
+/// pendant ce temps.
+///
+/// Sans thread de Ke qui s'exécute (les tests hôte des crates qui s'en
+/// servent), `work` seul.
+///
+/// # IRQL
+/// <= APC_LEVEL.
+pub fn in_critical_region<R>(work: impl FnOnce() -> R) -> R {
+    use crate::sched::{try_current_tid, KePlatform};
+    if try_current_tid().is_none() {
+        return work();
+    }
+    ke_enter_critical_region::<KePlatform>();
+    let result = work();
+    ke_leave_critical_region::<KePlatform>();
+    result
+}
+
 /// KeEnterGuardedRegion : tous les APC noyau du thread courant attendent
 /// jusqu'à la sortie correspondante.
 ///

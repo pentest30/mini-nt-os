@@ -927,7 +927,17 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   La feature `test-vmsvga` lui fait copier un rectangle, puis, dans VirtualBox avec la 3D, effacer une surface et
   dessiner un triangle relu pixel par pixel. Une soumission y coûte 52 à 101 µs en un accès aux ports, 320 à 327 en
   quatre. La 3D ne se vérifie qu'à la main ; scénario `vmsvga-2d` pour la 2D. Aucun jeu ne s'en sert encore : l'ICD
-  reste llvmpipe.
+  reste llvmpipe. Les commandes 3D qu'un processus compose sont jugées par `vmsvga::verifier` (une liste fermée,
+  chaque numéro et chaque taille contrôlés dans la copie du noyau, tests hostiles en CI). Il les donne par
+  `\Device\Svga0` (`vmsvga::device`, `abi::svga`, inscrit seulement si la carte dessine : contextes, tampons qui sont
+  des sections de Mm, surfaces, exécution, barrières) ; `vmsvga::card` tient la file des commandes et ne rend une page
+  à Mm qu'après la barrière de la commande qui la fait oublier à la carte ; la fermeture du fichier rend tout. Une
+  attente finit par le thread `ntoskrnl::svga::serve`. La carte s'allume au premier fichier et s'éteint deux secondes
+  après le dernier. `tests/native/svga1.c` (`cargo xtask image --initial-command SVGA1.EXE`, à la main dans VirtualBox)
+  dessine le triangle, le vérifie et tue un processus qui dessine ; scénario `svga-device` (QEMU : pas de
+  périphérique). La fin d'un thread tombe au milieu d'un service et perd ce que tient sa pile noyau : l'ouverture
+  d'un fichier et un contrôle de périphérique se font dans une région critique (`ke::apc::in_critical_region`), pas
+  encore les autres services.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal

@@ -12,4 +12,8 @@ name = "vmsvga"
 self-test = []
 
 [dependencies]
-hal = { path = "../../../kernel/hal" }
+abi        = { path = "../../../abi" }
+hal        = { path = "../../../kernel/hal" }
+io-manager = { path = "../../../kernel/io" }
+ke         = { path = "../../../kernel/ke" }
+log        = { workspace = true }

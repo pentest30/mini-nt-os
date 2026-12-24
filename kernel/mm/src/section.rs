@@ -940,6 +940,32 @@ impl Section {
         })
     }
 
+    /// Les pages de la section, toutes créées, dans l'ordre : pour un
+    /// périphérique qui les atteint par leur adresse physique (la carte SVGA
+    /// II, `drivers/video/vmsvga`). Elles restent à la section jusqu'à sa
+    /// disparition : l'appelant la garde tant que le périphérique peut les
+    /// lire ou les écrire. Une vue les partage avec lui.
+    ///
+    /// # Errors
+    /// `STATUS_INVALID_PARAMETER` pour une autre section que du fichier
+    /// d'échange, ou réservée ; `STATUS_NO_MEMORY` sans assez de pages libres
+    /// (celles déjà créées restent à la section).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn all_pages(&self) -> Result<Vec<Pfn>, NtStatus> {
+        if self.kind != SectionKind::Pagefile || self.is_reserve() {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        let count = self.size.div_ceil(PAGE);
+        let mut pages = Vec::new();
+        pages.try_reserve_exact(count as usize).map_err(|_| STATUS_NO_MEMORY)?;
+        for index in 0..count {
+            pages.push(self.page(index)?.ok_or(STATUS_INVALID_PARAMETER)?);
+        }
+        Ok(pages)
+    }
+
     /// Parcourt les `length` octets de la section en `offset`, page par page :
     /// `f` reçoit le début de la page (par le HHDM), l'octet où commencer
     /// dans la page et ce qui est déjà fait ; il rend ce qu'il a fait, jusqu'à
@@ -1243,6 +1269,15 @@ mod tests {
         assert_eq!(Section::create_image(Arc::from(&b"MZ"[..])).err(), Some(STATUS_INVALID_IMAGE_NOT_MZ));
         let image = Section::create_image(Arc::from(image())).unwrap();
         assert_eq!((image.kind(), image.size(), image.protect()), (SectionKind::Image, 0x6000, EWC));
+    }
+
+    #[test]
+    fn only_shared_memory_gives_all_its_pages() {
+        // An image's are copied on write, a reservation's are not there.
+        let image = Section::create_image(Arc::from(image())).unwrap();
+        assert_eq!(image.all_pages().err(), Some(STATUS_INVALID_PARAMETER));
+        let file = Section::create_data_file(Arc::from(&b"0123456789"[..]), 0, RO).unwrap();
+        assert_eq!(file.all_pages().err(), Some(STATUS_INVALID_PARAMETER));
     }
 
     #[test]

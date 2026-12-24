@@ -65,6 +65,19 @@ impl Device {
         create_object(&DEVICE_TYPE, Device { kind: DeviceKind::Driver(driver) })
     }
 
+    /// Le fichier du périphérique lui-même, qu'ouvre son nom sans suite
+    /// (IRP_MJ_CREATE avec un nom vide) ; `STATUS_OBJECT_TYPE_MISMATCH` pour
+    /// celui d'un volume ou des tubes : pas encore.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn open_itself(&self) -> Result<Arc<Object<DeviceFile>>, NtStatus> {
+        match &self.kind {
+            DeviceKind::Driver(driver) => Ok(DeviceFile::create(driver.create("")?)),
+            DeviceKind::Volume(_) | DeviceKind::NamedPipe(_) => Err(STATUS_OBJECT_TYPE_MISMATCH),
+        }
+    }
+
     /// Le volume qu'il porte, s'il en porte un.
     pub fn volume(&self) -> Option<&Arc<Volume>> {
         match &self.kind {
@@ -118,7 +131,8 @@ pub fn dos_drive_type(object: &ObjectRef) -> u8 {
 
 /// La procédure *parse* des périphériques : le fichier que désigne la suite
 /// du nom sur le volume, l'objet fichier de NPFS, le fichier que le pilote
-/// ouvre, ou le périphérique sans suite.
+/// ouvre, ou le périphérique sans suite : une recherche ne l'ouvre pas, c'est
+/// NtCreateFile qui le demande ([`Device::open_itself`]).
 fn parse_device(object: &ObjectRef, remaining: &str) -> Result<Parsed, NtStatus> {
     let device = downcast::<Device>(object).ok_or(STATUS_OBJECT_TYPE_MISMATCH)?;
     if remaining.is_empty() {

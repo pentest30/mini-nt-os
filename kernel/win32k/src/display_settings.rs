@@ -187,6 +187,7 @@ pub fn switch(mode: Mode, flags: u32, registry_written: bool) -> i32 {
         crate::timer::wake_expirer();
     }
     if let Some(after) = after.filter(|after| switched || before != Some(*after)) {
+        crate::display::mode_changed(after);
         apply(&after);
         broadcast(&after);
     }

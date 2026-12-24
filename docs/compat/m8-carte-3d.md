@@ -3,7 +3,8 @@
 Mino calcule toute sa 3D sur le processeur : wined3d, puis llvmpipe
 ([`m8-direct3d.md`](m8-direct3d.md)). Ce spike (2026-12-24) montre que Mino peut faire dessiner la carte graphique
 virtuelle de VirtualBox, qui passe le travail à la carte de l'hôte : **elle efface une surface et y dessine un
-triangle, relu et vérifié pixel par pixel**. Aucun jeu ne s'en sert encore. La décision pour la suite est
+triangle, relu et vérifié pixel par pixel**. Un programme le fait maintenant depuis le mode utilisateur, par
+[`\Device\Svga0`](#le-fichier-de-périphérique). Aucun jeu ne s'en sert encore. La décision pour la suite est
 l'[ADR-033](../03-decisions.md#adr-033--3d-accélérée--la-carte-svga-ii-de-la-machine-virtuelle-jointe-par-licd-par-un-fichier-de-périphérique-ses-commandes-vérifiées-par-le-noyau), acceptée le 2026-12-24 ;
 [le plan](#la-suite-un-plan-chiffré) est en fin de page.
 
@@ -32,8 +33,9 @@ Ce qu'elles répondent au démarrage (lignes `[boot] SVGA`) :
 `drivers/video/vmsvga` trouve la carte sur le PCI, négocie sa version et lit ce qu'elle offre. Il sait poser sa file de
 commandes et ses barrières (`fifo`), et lui soumettre des tampons de commandes (`command_buffer`).
 
-- **Un démarrage ordinaire ne change rien** : `ntoskrnl::svga::start` lit et journalise l'offre. Il n'active pas la
-  carte. L'affichage reste à `bochs-dispi`, ou à `gopfb`.
+- **Un démarrage ordinaire n'active pas la carte** : `ntoskrnl::svga::start` lit et journalise l'offre. Si la carte
+  dessine en 3D, `register` inscrit `\Device\Svga0` ; elle s'allume au premier fichier ouvert. L'affichage reste à
+  `bochs-dispi`, ou à `gopfb`.
 - **Le noyau transporte des commandes, il n'en dessine pas** (ADR-006). Le triangle, ses shaders et les commandes DX
   sont du code de test, sous la feature `self-test` de la crate (`test-vmsvga` du noyau).
 
@@ -97,6 +99,10 @@ VBoxManage startvm Mino-SVGA
 - **Les commandes sur les objets en mémoire de l'invité échouent en silence.** Celles des contextes DX rendent une
   erreur et sa place dans le tampon. D'où l'étape 5, avant tout dessin.
 - La première table d'objets donnée doit se dire vide (`validSizeInBytes` à 0).
+- Un MOB peut nommer des pages dispersées, par une table de pages de un ou deux niveaux (`PTDEPTH64_1`,
+  `PTDEPTH64_2`) ; une fois détruit, la carte n'y écrit plus. Une surface définie par `DEFINE_GB_SURFACE_V2` se relit
+  juste. Essayées de même, V3 et V4 ont rendu une image fausse ; la cause n'est pas cherchée.
+- Une commande inconnue, ou plus longue que le tampon, rend une erreur ; les tampons suivants passent quand même.
 - Une surface se relit par lignes serrées, sans remplissage. Un contexte garde 32 tampons en attente au plus.
 
 ## Ce que coûte la carte
@@ -127,6 +133,114 @@ microsecondes : la médiane de chaque run, puis le plus court et le plus long de
 À 20 images par seconde, une image a 50 ms. Dix soumissions et une relecture en prennent 2 environ : **le transport
 n'est pas ce qui limitera**.
 
+## Le vérificateur
+
+`vmsvga::verifier` juge les commandes qu'un processus compose et donne par
+[`\Device\Svga0`](#le-fichier-de-périphérique).
+
+- **Ce qui entre et ce qui sort.** `verify` prend la copie que le noyau a faite des commandes, la contrôle, y met les
+  numéros de la carte à la place des handles du fichier, et rend un `Verified`. Rien d'autre ne construit ce type, et
+  la file de la carte n'accepte d'un processus que lui (`Card::execute`).
+- **Une liste fermée de 68 commandes** : celles que `svga` émet pour Direct3D 10 (*shader model* 4.0). Une commande
+  absente refuse le tampon entier. Les tables d'objets, les MOB, la création des surfaces et des contextes restent au
+  noyau. *Shader model* 4.1 et 5, les commandes d'avant DX et les surfaces multi-échantillons sont refusés aussi :
+  l'étape 3 dira s'il en manque.
+- **Chaque mot est déclaré** : un handle, une place dans une table du contexte, un nombre borné, un nombre que la
+  fonction de contrôle de la commande juge, ou un nombre qui ne mène à aucune mémoire de l'invité.
+- **Ce qui mène à la mémoire de l'invité.** Un tampon lié à une surface contient toute la surface (`shape` calcule sa
+  taille, format par format). Le code d'un shader et le résultat d'une requête tiennent dans le leur. Une image et une
+  boîte tiennent dans leur surface.
+- **Tout ou rien** : un tampon refusé ne change rien à ce que le noyau suit.
+- **Un tampon reste en vie** tant qu'une surface, un shader ou une requête y a son contenu, même rendu par le processus
+  (`objects`). Les vues et les liaisons d'un contexte ne sont pas suivies : les numéros de la carte restent à un
+  fichier jusqu'à sa fermeture, et une vue oubliée ne mène donc qu'à ses propres objets.
+
+**Les tests** (`verifier/tests.rs`, en CI) tirent leurs tampons hostiles de la liste elle-même. Pour chaque commande :
+un mot de moins, un de plus, une liste trop longue, un en-tête faux ; à la place de chaque handle, un handle fermé,
+jamais donné, d'un autre type, ou un numéro de la carte ; à chaque place, une place hors de sa table. S'y ajoutent les numéros de 0 à 4 999 absents de la liste, un autre fichier aux mêmes handles,
+et 100 000 tampons changés au hasard, dont tout ce qui passe ne nomme que des objets du fichier. Les tailles des
+structures et la place de leurs numéros sont comparées à celles que donnent les en-têtes de Mesa 21.3.9 compilés en C.
+Trente fautes introduites une à une dans le vérificateur font échouer les tests, sauf une, sans effet : un second
+contrôle la couvre.
+
+## Le fichier de périphérique
+
+`\Device\Svga0` s'ouvre par NtCreateFile et répond à NtDeviceIoControlFile. Il n'existe que si la carte dessine : sous
+QEMU, l'ouverture rend `STATUS_OBJECT_NAME_NOT_FOUND`, et l'ICD prendra llvmpipe. L'interface est celle de Mino
+(`abi::svga`) ; elle demande ce que demande `vmwgfx_drm.h`, sans en prendre les numéros ni les structures.
+
+| Demande | Ce qu'elle fait |
+|---|---|
+| `GET_PARAMETER`, `GET_CAPABILITIES` | la version, les limites, ce que la carte offre ; ce que le vérificateur refuse y est à 0 |
+| `CREATE_CONTEXT`, `DESTROY_CONTEXT` | un contexte DX, avec sa mémoire et ses onze tables, que le processus ne voit pas |
+| `CREATE_BUFFER`, `DESTROY_BUFFER` | un tampon : une section de Mm, dont le processus reçoit un handle et qu'il projette |
+| `CREATE_SURFACE`, `DESTROY_SURFACE` | une surface, et la taille du tampon qu'elle demande |
+| `EXECUTE` | des commandes, copiées une fois, vérifiées dans la copie, puis mises en file ; rend leur barrière |
+| `WAIT_FENCE`, `QUERY_FENCE` | attendre une barrière, avec un délai ; savoir où en est la carte |
+
+- **Des handles propres au fichier.** Un handle ne vaut rien dans un autre fichier, même du même processus. Les numéros
+  de la carte ne sortent pas du noyau.
+- **Une seule file** (`vmsvga::card`) porte les commandes des processus et celles du noyau, dans l'ordre. Rendre un
+  tampon est une commande de plus : ses pages ne reviennent à Mm qu'une fois passée la barrière de cette commande, donc
+  après toutes celles qui le nomment.
+- **La fermeture rend tout**, et la mort d'un processus ferme ses fichiers. Ses commandes que la carte n'a pas encore
+  reçues ne partent pas.
+- **Une attente ne tourne pas.** La demande reste en attente ; un thread du noyau (`ntoskrnl::svga::serve`) regarde la
+  carte toutes les millisecondes tant qu'elle travaille, et dort sinon. Une barrière peut donc se voir passée une
+  milliseconde trop tard : les interruptions de la carte ne servent pas encore.
+- **Un fichier ne prend pas toute la carte** : 32 exécutions d'avance (la suivante attend, la soixante-cinquième est
+  refusée), 32 contextes, 256 attentes, et la moitié des numéros de tampons et de surfaces. Pour tous les fichiers
+  ensemble : 64 fichiers, et la moitié de la mémoire du système. Deux fichiers peuvent donc encore, à eux deux, prendre
+  tous les numéros ou toute cette mémoire.
+- **Des commandes que la carte refuse** malgré le vérificateur condamnent leur fichier, pas les autres. Une commande du
+  noyau qui échoue condamne la carte jusqu'au redémarrage, et la mémoire qu'elle peut connaître est gardée.
+- **La carte n'est allumée que pour ses fichiers**, jusqu'à deux secondes après le dernier. Le début du framebuffer,
+  qu'elle perd en s'allumant et en s'éteignant, est gardé puis remis. Un changement de mode de l'écran la suit.
+
+**Un thread tué dans un service.** La première version perdait 256 pages, un tampon, à deux morts sur trois. Ps
+termine un thread par un APC noyau, qui peut tomber au milieu d'un service : sa pile noyau n'est pas déroulée, et ce
+que seule cette pile tient n'est jamais rendu. L'ouverture d'un fichier et un contrôle de périphérique se font donc dans
+une région critique (`ke::apc::in_critical_region`), sauf l'attente d'une demande. Un thread tué pendant cette attente,
+sur un fichier synchrone, laisse encore dans le pool sa demande, et avec elle l'objet fichier et l'objet du thread ; les
+tampons, eux, sont rendus par la fermeture du handle. `SVGA1.EXE` ouvre un fichier asynchrone et n'exerce pas ce cas. Le
+défaut reste entier pour les autres services : sous NT, l'APC de fin attend le retour en mode utilisateur. C'est une
+tâche à part.
+
+**Les tests.**
+
+- *En CI*, 32 tests (`device/tests.rs`) contre une fausse carte (`fake.rs`), qui lit les pages qu'on lui nomme et crie
+  si Mm les a déjà reprises. L'un fait vivre trois programmes au hasard, 400 pas sous 40 graines, avec une carte en
+  retard. Un autre change les commandes du processus juste après la copie. Soixante-six fautes introduites une à une
+  dans `card`, `device` et `mob` font échouer les tests, sauf trois : deux sans effet, et une échéance plus longue de
+  100 ns. Le scénario `svga-device` vérifie que QEMU n'a pas le périphérique.
+- *À la main*, dans VirtualBox : `SVGA1.EXE` (`tests/native/svga1.c`) dessine le triangle, le compare pixel par pixel
+  (8 192 dedans, 57 344 dehors, à 0 près), fait sept demandes hostiles, change le mode de l'écran, puis tue treize fois
+  un processus qui dessine. **Le 2026-12-24, VirtualBox 7.2.22, un et quatre processeurs : PASS.** Chaque ligne
+  « `[svga] the card is off` » après une mort donne le même nombre de pages, 1 769 de sections et 66 de tampons. Rien
+  ne le vérifie tout seul : c'est à lire dans le journal, car `SystemPerformanceInformation` rend encore des zéros au
+  programme. Le témoin : le même noyau sans la région critique du contrôle de périphérique finit à 3 858 pages de
+  sections, 2 089 perdues en treize morts, et le programme dit quand même PASS.
+
+Une image de 256×256 dessinée, attendue et relue prend 1,9 ms en moyenne à un processeur (un run), 3,0 à 3,8 à
+quatre (trois runs), sur 200 images par run.
+
+```bash
+cargo xtask image --initial-command SVGA1.EXE --output target/svga1.img
+```
+
+puis [la machine de l'auto-test](#lauto-test), avec cette image. Le journal série finit par « `[svga1] PASS` ».
+
+**Ce qui manque, pour l'étape 3.**
+
+- Les tables d'un contexte ont une taille fixe (8 192 vues de textures et shaders, 2 048 cibles) : elles ne grandissent
+  pas à la demande.
+- Pas de *screen target*, de surface à plusieurs échantillons, ni de surface définie par V3 ou V4.
+- Un tampon rendu compte dans la mémoire permise jusqu'à ce que la carte en ait fini. L'ICD devra réutiliser les siens,
+  ou attendre une barrière quand la création rend `STATUS_NO_MEMORY`.
+- Ce que contient une surface neuve vient de l'hôte ; qu'il la mette à zéro n'est pas vérifié.
+- Après une commande refusée, VirtualBox continue avec les tampons suivants. Une carte de VMware arrêterait le contexte
+  de la file, que le pilote ne sait pas relancer.
+
 ## Pourquoi trois modes seulement
 
 Dans VirtualBox, le démarrage dit « VirtualBox VBoxVGA (Bochs DISPI), 3 MiB, 3 modes », alors que la carte a 128 Mio.
@@ -137,8 +251,9 @@ port 0x1CF. La correction ne fait pas partie de ce spike.
 
 ## La suite, un plan chiffré
 
-Rien de ceci n'est fait. Les tailles sont des estimations, avec leur base. L'ADR-033, acceptée le 2026-12-24, en
-fixe l'interface.
+Les étapes 1 et 2 sont faites ([le fichier](#le-fichier-de-périphérique), [le vérificateur](#le-vérificateur)) ;
+l'étape 3 vient ensuite. Les tailles sont des estimations, avec leur base. L'ADR-033, acceptée le 2026-12-24, en fixe
+l'interface.
 
 | Étape | Ce qu'elle livre | Taille estimée | Base | Vérifié par |
 |---|---|---|---|---|
@@ -149,8 +264,8 @@ fixe l'interface.
 | 5. Les jeux | *Ghost Recon*, puis Quake, avec et sans la carte | inconnue | | la mission du mainteneur ; la démo de Quake jusqu'au bout |
 | 6. La présentation directe | la carte copie vers l'écran, sans relecture | 500 à 1 000 lignes | | à faire seulement si la mesure le demande |
 
-Les étapes 1 et 2 vont ensemble : un fichier de périphérique sans vérificateur ouvrirait la mémoire physique à tout
-programme. L'étape 3 peut commencer en parallèle, contre l'interface de l'ADR.
+Les étapes 1 et 2 allaient ensemble : un fichier de périphérique sans vérificateur ouvrirait la mémoire physique à tout
+programme. Elles font près de 5 000 lignes de Rust, tests et fausse carte compris, pour 3 000 à 4 500 estimées.
 
 **Ce que Quake y gagnerait, une estimation et pas une mesure.** À un processeur, une image des 120 premières secondes
 de la démo prend 150 ms, dont 105 de code compilé par llvmpipe

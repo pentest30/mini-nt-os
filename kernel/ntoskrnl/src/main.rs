@@ -523,6 +523,8 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     // The sound card, its filter and its interfaces (ADR-030), once the
     // SYSTEM hive is there.
     sound::start();
+    // What draws through the SVGA II card, if it does (ADR-033).
+    svga::register();
     userland::install_fonts();
     if cfg!(feature = "test-persistence") {
         persistence_test();

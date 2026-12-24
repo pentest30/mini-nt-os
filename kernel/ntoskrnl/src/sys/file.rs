@@ -72,8 +72,9 @@ use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, Ordering};
 use ex::event::{Event, EVENT_MODIFY_STATE, EVENT_TYPE};
 use io_manager::{File, FILE_TYPE};
+use ke::apc::in_critical_region;
 use ke::usermem::UserPtr;
-use ob::{AccessMask, Handle, HandleAttributes, Object};
+use ob::{AccessMask, Handle, HandleAttributes, Object, ObjectRef};
 
 use super::object::{capture_attributes, capture_raw_attributes, capture_unicode_string, give_handle};
 
@@ -108,9 +109,20 @@ struct Open {
     ea_length: u32,
 }
 
+/// Le fichier que désigne `name` : le nom d'un périphérique de pilote, sans
+/// suite, ouvre le périphérique lui-même (`\Device\Svga0`).
+fn open_name(name: &str, root: Option<&ObjectRef>, attributes: u32) -> Result<ObjectRef, NtStatus> {
+    let object = ob::namespace().open(name, root, None, attributes)?;
+    if let Some(device) = ob::downcast::<io_manager::Device>(&object) {
+        return device.open_itself().map(|file| -> ObjectRef { file });
+    }
+    object.is_type(&FILE_TYPE).then_some(object).ok_or(STATUS_OBJECT_TYPE_MISMATCH)
+}
+
 /// IoCreateFile : ouvre le fichier que désignent les attributs en
 /// `attributes` selon `open`, met son handle en `out` (0 d'abord) et le bloc
-/// d'état en `iosb`.
+/// d'état en `iosb`. Dans une région critique : un thread tué entre
+/// l'ouverture et son handle laisserait un fichier que rien ne fermerait.
 fn create_file(out: u32, attributes: u32, iosb: u32, open: Open) -> Result<(), NtStatus> {
     let both = FILE_DIRECTORY_FILE | FILE_NON_DIRECTORY_FILE;
     // FILE_DELETE_ON_CLOSE needs DELETE in the desired access, else
@@ -144,7 +156,7 @@ fn create_file(out: u32, attributes: u32, iosb: u32, open: Open) -> Result<(), N
     };
     let root = captured.root.as_ref();
     let namespace = ob::namespace();
-    let (file, information, granted) = match namespace.open(&name, root, Some(&FILE_TYPE), attributes) {
+    let (file, information, granted) = match open_name(&name, root, attributes) {
         Ok(object) => {
             if let Some(pipe) = ob::downcast::<io_manager::PipeFile>(&object) {
                 return super::pipe::open(pipe, &out, iosb, open.desired, open.options, attributes);
@@ -206,12 +218,8 @@ pub(super) fn nt_create_file(arguments: &[u32]) -> NtStatus {
     else {
         unreachable!("11 arguments")
     };
-    status(create_file(
-        out,
-        attributes,
-        iosb,
-        Open { desired, file_attributes, share, disposition, options, ea_length },
-    ))
+    let open = Open { desired, file_attributes, share, disposition, options, ea_length };
+    status(in_critical_region(|| create_file(out, attributes, iosb, open)))
 }
 
 /// NtOpenFile(*FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock,
@@ -219,7 +227,7 @@ pub(super) fn nt_create_file(arguments: &[u32]) -> NtStatus {
 pub(super) fn nt_open_file(arguments: &[u32]) -> NtStatus {
     let [out, desired, attributes, iosb, share, options] = arguments[..6] else { unreachable!("6 arguments") };
     let open = Open { desired, file_attributes: 0, share, disposition: FILE_OPEN, options, ea_length: 0 };
-    status(create_file(out, attributes, iosb, open))
+    status(in_critical_region(|| create_file(out, attributes, iosb, open)))
 }
 
 /// Écrit `bytes` en `buffer`, d'au moins leur taille.

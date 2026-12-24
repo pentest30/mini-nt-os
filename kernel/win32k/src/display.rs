@@ -326,6 +326,41 @@ pub fn draw(mut draw: impl FnMut(&mut Bitmap<'_>)) -> bool {
     true
 }
 
+/// Appelle `work` pendant que rien ne se dessine à l'écran, sans le prendre :
+/// pour un pilote qui touche au framebuffer hors de GDI (la carte SVGA II
+/// quand elle s'allume ou s'éteint, `drivers/video/vmsvga`), et qui y laisse
+/// ce qu'il y trouve.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL (`work` y tourne).
+pub fn hold(work: impl FnOnce()) {
+    let _drawing = DRAWING.lock();
+    work();
+}
+
+/// Ce qu'on appelle après chaque changement de mode ([`set_mode_hook`]).
+static MODE_HOOK: Once<fn(Mode)> = Once::new();
+
+/// `hook` est appelé, avec le nouveau mode, après chaque changement que fait
+/// un programme et avant que rien ne soit redessiné : pour une carte qui doit
+/// aussi l'apprendre. Le premier reste.
+///
+/// # IRQL
+/// Tout niveau ; `hook` est appelé à PASSIVE_LEVEL.
+pub fn set_mode_hook(hook: fn(Mode)) {
+    MODE_HOOK.call_once(|| hook);
+}
+
+/// Annonce `mode` à qui l'a demandé ([`set_mode_hook`]).
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub(crate) fn mode_changed(mode: Mode) {
+    if let Some(hook) = MODE_HOOK.get() {
+        hook(mode);
+    }
+}
+
 /// Change le mode de l'écran pour `width` × `height` (PDEVOBJ_bSwitchMode) ;
 /// `false` sans pilote ou quand le matériel ne suit pas. Le curseur est
 /// retiré avant et remis après, à sa place, gardée dans le nouvel écran. La
