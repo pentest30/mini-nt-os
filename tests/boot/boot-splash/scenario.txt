@@ -1,0 +1,23 @@
+# Le rideau de démarrage (hal::splash) : la capture se fait dès les premiers
+# messages du noyau, pendant que le rideau tient l'écran. Le logo de Mino au
+# milieu de l'écran du micrologiciel (1280x800), son fond, la mention de la
+# licence. Sans l'espace utilisateur.
+cpus    = default
+timeout = 60
+
+expect = BootInfo: kernel=
+
+# The icon's four quarters and its M, then the M of the word MINO.
+screen = 580 260 307FEC
+screen = 640 244 72A5EF
+screen = 640 404 FBCD30
+screen = 640 444 DA1A26
+screen = 640 324 F3F7FC
+screen = 500 524 0E2C69
+# The backdrop, light up to the corner.
+screen = 0 0 FEFFFF
+# The licence, at the bottom: the A of « Apache », the R of « ReactOS ».
+screen = 178 760 0E2C69
+screen = 26 772 0E2C69
+
+forbid = *** STOP:

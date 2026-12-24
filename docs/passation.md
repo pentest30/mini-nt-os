@@ -1,5 +1,21 @@
 # Notes de passation
 
+- **Le nouveau logo au démarrage, et la fin du vieux lanceur** (`claude/boot-logo`, HAL et ntoskrnl ; demandé par le
+  mainteneur le 2026-12-24).
+  - **Avant.** Le rideau de démarrage montrait un carré bleu et un « M » sur fond noir. Quand win32k n'avait pas pris
+    l'écran à la fin de la phase 1 (sans espace utilisateur), le lanceur de jeux de l'ancienne architecture
+    s'affichait, avec un shell du noyau derrière sa touche D.
+  - **Ce qui change.**
+    - `hal::splash` : le logo donné par le mainteneur (`splash/logo.qoi`, lu par `splash::logo` sans allocation), sur
+      son fond (un dégradé et une vague calculés, à la taille de l'écran), la barre aux coins ronds, la licence Apache
+      en deux lignes. Rien ne s'affiche sous 640×480.
+    - `launcher.rs`, le shell du noyau, `ke::sched::terminate_user_threads` et les fonctions de `hal::fb` qui ne
+      servaient qu'à eux n'existent plus. Le thread de démarrage reste au repos dans tous les cas.
+    - Sans dessin de win32k, le rideau se lève à la fin de la phase 1 et le journal prend l'écran
+      (`hal::fb::show_console`) : un système qui n'arrive pas au bureau montre pourquoi.
+  - **Vérifié** : les tests hôte du rideau ; en QEMU, `boot-splash` (les couleurs du logo dans une capture), `smoke`
+    sur AMD et Intel, `smss` sur AMD ; `cargo xtask lint`. Le reste passe en CI.
+  - **Ce qui reste.** L'installateur (`tests/native/theme.c`) garde l'ancien logo ; le site avait déjà le nouveau.
 - **Le second critère du M8 changé, et coché : Quake joue sa démo jusqu'au bout** (`claude/m8-quake-demo-end`, M8 ;
   [`compat/m8-direct3d.md`](compat/m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)).
   - **La décision.** Le 2026-12-24, le mainteneur a changé le critère des 20 images par seconde (« Le changer »). Quake
@@ -4770,8 +4786,7 @@ aussi (étape 8). `NtOpenKey`, `NtQueryValueKey`, `NtOpenDirectoryObject`, `NtOp
   #GP, #PF et `int 2Ch`).
 - KiDispatchException : si la pile utilisateur ne reçoit pas le contexte, le processus se termine avec le code de
   l'exception d'origine (XP lèverait plutôt l'exception de l'écriture sur la pile).
-- Avant de supprimer l'ancien code (Win32 dans `syscall.rs`, stubs de `loader.rs`, `launcher.rs`, `win32/*`,
-  `directx/*`), extraire la connaissance utile dans `docs/compat/` (audit §5).
+- Avant de supprimer l'ancien code (Win32 dans `syscall.rs`, stubs de `loader.rs`, `win32/*`, `directx/*`), extraire la connaissance utile dans `docs/compat/` (audit §5).
 - Idée tracée, pas une décision : réutiliser des pilotes de Linux ou d'un BSD sous une couche d'émulation, pour le
   matériel qu'on n'écrira pas en Rust (Wi-Fi, GPU moderne). Spike S4, optionnel, au M9
   ([05](05-feuille-de-route.md#m9--matériel-réel-et-réseau)) : préalables (ADR-007 tranchée, ADR qui remplace

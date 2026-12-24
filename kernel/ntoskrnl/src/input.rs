@@ -7,8 +7,8 @@
 //! L'interruption du clavier (`hal::ps2`) appelle [`notify`], qui met un
 //! DPC dans la file ; le DPC signale l'événement qu'attend le thread, à la
 //! priorité de ReactOS (LOW_REALTIME_PRIORITY + 3). Le thread ne vide le
-//! clavier qu'une fois que win32k a pris l'écran : avant, ce qui le lisait
-//! (l'ancien lanceur, `syscall.rs`) le garde.
+//! clavier qu'une fois que win32k a pris l'écran : avant, l'ancien
+//! chargeur (`syscall.rs`) le garde.
 //!
 //! Les deux interruptions (IRQ1, IRQ12) appellent le même [`notify`].
 //!

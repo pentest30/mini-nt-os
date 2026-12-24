@@ -462,7 +462,7 @@ static SC1_TO_ASCII: [u8; 89] = {
     t
 };
 
-/// Public wrapper for the launcher's `read_key()`.
+/// The character of a scancode; `None` for a release or a key without one.
 pub fn scancode_to_ascii_pub(sc: u8) -> Option<u8> {
     if sc & 0x80 != 0 {
         return None;

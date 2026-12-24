@@ -69,6 +69,10 @@ expect = [smoke] FPU: state kept across switches
 expect = [smoke] FAT read probe hit
 expect = [smoke] Mm: PFN database consistent at the end of phase 1
 expect = kernel: phase 1 done
+# Without the user land, nothing of win32k draws: the splash is lifted, the
+# journal has the screen (its last corner is empty).
+expect = kernel_main: win32k has not drawn: the journal takes the screen
+screen = 1279 799 000000
 expect = [smoke] int2e write path hit
 expect = [smoke] IAT NtWriteFile path hit
 expect = [smoke] NtCreateProcess ok

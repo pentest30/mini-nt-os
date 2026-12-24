@@ -247,7 +247,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   le tas du bureau, handle dans la table USER de la section partagée, `win32k::handles` ; DesktopWindowProc côté
   serveur : WM_PAINT, WM_ERASEBKGND), montrée et peinte à NtUserSwitchDesktop ; files de messages (`win32k::queue`,
   `sys::message` : PostThreadMessage, PeekMessage, GetMessage qui attend, WM_QUIT, GetQueueStatus, bits de réveil dans
-  le `CLIENTTHREADINFO`) ; l'ancien lanceur s'efface devant win32k ; `screen = X Y RRGGBB` dans un scénario vérifie des
+  le `CLIENTTHREADINFO`) ; `screen = X Y RRGGBB` dans un scénario vérifie des
   pixels d'une capture de QEMU (`xtask/src/screen.rs`). Rappels en mode utilisateur (KeUserModeCallback :
   `ps::callback`, `ke::callout`, `hal::callout` ; NtCallbackReturn, `int 2Bh`) : la pile initiale du thread descend
   sous ses trames, les rappels s'emboîtent, la pile noyau grandit en place jusqu'à 72 Kio (`mm::kstack::grow`) ;
@@ -922,8 +922,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   alors à son menu principal, et le mainteneur y joue une mission, jouable et au son normal (VirtualBox, 2026-12-23) :
   **le premier critère du M8 est coché**.
   Suite : [`docs/passation.md`](docs/passation.md).
+- L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
+  licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
+  prend l'écran à la fin de la phase 1 (`hal::fb::show_console`, scénario `smoke`).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
-  le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
+  le générateur de stubs de `kernel/ps/src/loader.rs`, `win32/*`, `directx/*`.
   Avant de les supprimer, extraire la connaissance utile dans `docs/compat/` (audit §5).
 
 ## Commandes
