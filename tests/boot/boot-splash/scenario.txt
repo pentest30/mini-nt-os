@@ -16,7 +16,8 @@ screen = 640 324 F3F7FC
 screen = 500 524 0E2C69
 # The backdrop, light up to the corner.
 screen = 0 0 FEFFFF
-# The A of « Apache License ».
-screen = 26 760 0E2C69
+# The licence, at the bottom: the A of « Apache », the R of « ReactOS ».
+screen = 178 760 0E2C69
+screen = 26 772 0E2C69
 
 forbid = *** STOP:

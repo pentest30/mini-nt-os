@@ -38,6 +38,10 @@ const WHITE: u32 = 0x00_FF_FF_FF;
 const BLOCK_COLOR: u32 = 0x00_00_A4_FF;
 const NAVY: u32 = 0x00_0E_2C_69;
 
+/// La licence : celle du code de Mino (`LICENSE`), puis ce qui n'en relève pas.
+const LICENSE: [&str; 2] =
+    ["Licensed under the Apache License, Version 2.0", "ReactOS and other components keep their own licenses"];
+
 /// La barre : 240 × 20, cadre de 2 px.
 const BAR: (u32, u32) = (240, 20);
 /// L'illustration : sa largeur, et la hauteur du milieu de ce que le rideau en
@@ -82,7 +86,9 @@ pub fn show() {
         });
     }
     // Les mentions du bas, comme il se doit.
-    draw_mention(&backdrop, 24, height - 40, "Apache License");
+    for (line, y) in LICENSE.iter().zip((height - 40..).step_by(12)) {
+        draw_mention(&backdrop, 24, y, line);
+    }
     let name = "MINO OS";
     draw_mention(&backdrop, width - 24 - 8 * name.len() as u32, height - 40, name);
     BEATS.store(0, Ordering::Relaxed);
@@ -332,6 +338,9 @@ mod tests {
             let (_, bar) = bar_place(width, height);
             assert!(left + logo::WIDTH <= width && top + logo::HEIGHT < bar, "{width}x{height}");
             assert!(bar + BAR.1 <= height - 40, "{width}x{height}: the bar above the mentions");
+            // The licence ends before the name on the right.
+            let longest = LICENSE.iter().map(|line| line.len() as u32).max().unwrap();
+            assert!(24 + 8 * longest < width - 24 - 8 * 7, "{width}x{height}: the mentions side by side");
             // The wave's table up to the last column.
             (0..width).for_each(|x| assert!(backdrop.wave(x, 440) <= 16));
         }
