@@ -447,6 +447,26 @@ Le parcours a disparu, mais le jeu n'en est pas plus rapide de façon mesurable 
 restent. Le parcours y pesait trois fois moins que dans la partie du mainteneur (17 %), où le gain n'est pas mesuré. Ce
 qui pèse le plus dans le noyau ici est l'horloge : l'armement de son minuteur prend 11 à 13 % des relevés.
 
+**Les longs arrêts : Mesa compile ses shaders.** Sur les six essais ci-dessus, 17 arrêts durent 400 ms ou plus (jusqu'à
+981 ms), la plupart dans les trois premières secondes. Les adresses relevées, comparées aux symboles de l'ICD, montrent le
+compilateur de LLVM dans les 17 : 35 % des relevés pendant ces arrêts, 0,2 % le reste du temps. llvmpipe compile un
+shader à son premier usage, et l'image l'attend. Dans la partie du mainteneur, un arrêt de 437 ms est de ce type ; deux
+autres, d'environ 300 ms, n'ont pas d'explication.
+
+**La compilation rapide de Mesa** (`GALLIVM_PERF=nopt` : ni passes d'optimisation, ni optimisation du code machine),
+essayée le 2026-12-24 dans les mêmes conditions, trois essais de chaque réglage en alternance, les autres programmes du
+PC à 8 % au plus :
+
+| | Compilation normale | Rapide |
+|---|---|---|
+| Images par seconde | 6,0, 6,1 et 6,3 | 5,0, 5,4 et 5,0 |
+| L'arrêt le plus long | 741, 706 et 659 ms | 573, 526 et 546 ms |
+| Temps passé dans les arrêts de 400 ms ou plus, sur 60 s | 2,1, 1,3 et 1,3 s | 0,6, 0,9 et 1,0 s |
+
+Les arrêts raccourcissent sans disparaître, et le jeu perd 16 % de ses images : le réglage n'est pas retenu. Garder les
+shaders compilés sur le disque éviterait de les recompiler à la partie suivante, mais Mesa 21.3.9 n'a pas ce cache sous
+Windows (`src/util/disk_cache_os.c`, « TODO »).
+
 ## Ce qu'a montré l'ancienne architecture
 
 Observé entre les commits `bc5bdd4` et `6d3e235`, avec des stubs Win32 dans le noyau.
