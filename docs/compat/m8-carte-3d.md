@@ -188,9 +188,10 @@ QEMU, l'ouverture rend `STATUS_OBJECT_NAME_NOT_FOUND`, et l'ICD prendra llvmpipe
 - **Une attente ne tourne pas.** La demande reste en attente ; un thread du noyau (`ntoskrnl::svga::serve`) regarde la
   carte toutes les millisecondes tant qu'elle travaille, et dort sinon. Une barrière peut donc se voir passée une
   milliseconde trop tard : les interruptions de la carte ne servent pas encore.
-- **Un programme ne prend pas toute la carte** : 32 exécutions d'avance (la suivante attend, la soixante-cinquième est
-  refusée), 32 contextes et 256 attentes par fichier, 64 fichiers ; pour tous les fichiers ensemble, la moitié de la
-  mémoire du système.
+- **Un fichier ne prend pas toute la carte** : 32 exécutions d'avance (la suivante attend, la soixante-cinquième est
+  refusée), 32 contextes, 256 attentes, et la moitié des numéros de tampons et de surfaces. Pour tous les fichiers
+  ensemble : 64 fichiers, et la moitié de la mémoire du système. Deux fichiers peuvent donc encore, à eux deux, prendre
+  tous les numéros ou toute cette mémoire.
 - **Des commandes que la carte refuse** malgré le vérificateur condamnent leur fichier, pas les autres. Une commande du
   noyau qui échoue condamne la carte jusqu'au redémarrage, et la mémoire qu'elle peut connaître est gardée.
 - **La carte n'est allumée que pour ses fichiers**, jusqu'à deux secondes après le dernier. Le début du framebuffer,
@@ -199,14 +200,15 @@ QEMU, l'ouverture rend `STATUS_OBJECT_NAME_NOT_FOUND`, et l'ICD prendra llvmpipe
 **Un thread tué dans un service.** La première version perdait 256 pages, un tampon, à deux morts sur trois. Ps
 termine un thread par un APC noyau, qui peut tomber au milieu d'un service : sa pile noyau n'est pas déroulée, et ce
 que seule cette pile tient n'est jamais rendu. L'ouverture d'un fichier et un contrôle de périphérique se font donc dans
-une région critique (`ke::apc::in_critical_region`), sauf l'attente d'une demande : un thread tué là perd encore la
-demande et l'objet fichier, quelques centaines d'octets, mais pas les tampons, que la fermeture du handle rend. Le
+une région critique (`ke::apc::in_critical_region`), sauf l'attente d'une demande. Un thread tué pendant cette attente,
+sur un fichier synchrone, laisse encore dans le pool sa demande, et avec elle l'objet fichier et l'objet du thread ; les
+tampons, eux, sont rendus par la fermeture du handle. `SVGA1.EXE` ouvre un fichier asynchrone et n'exerce pas ce cas. Le
 défaut reste entier pour les autres services : sous NT, l'APC de fin attend le retour en mode utilisateur. C'est une
 tâche à part.
 
 **Les tests.**
 
-- *En CI*, 31 tests (`device/tests.rs`) contre une fausse carte (`fake.rs`), qui lit les pages qu'on lui nomme et crie
+- *En CI*, 32 tests (`device/tests.rs`) contre une fausse carte (`fake.rs`), qui lit les pages qu'on lui nomme et crie
   si Mm les a déjà reprises. L'un fait vivre trois programmes au hasard, 400 pas sous 40 graines, avec une carte en
   retard. Un autre change les commandes du processus juste après la copie. Soixante-six fautes introduites une à une
   dans `card`, `device` et `mob` font échouer les tests, sauf trois : deux sans effet, et une échéance plus longue de
@@ -215,10 +217,12 @@ tâche à part.
   (8 192 dedans, 57 344 dehors, à 0 près), fait sept demandes hostiles, change le mode de l'écran, puis tue treize fois
   un processus qui dessine. **Le 2026-12-24, VirtualBox 7.2.22, un et quatre processeurs : PASS.** Chaque ligne
   « `[svga] the card is off` » après une mort donne le même nombre de pages, 1 769 de sections et 66 de tampons. Rien
-  ne le vérifie tout seul : c'est à lire dans le journal.
+  ne le vérifie tout seul : c'est à lire dans le journal, car `SystemPerformanceInformation` rend encore des zéros au
+  programme. Le témoin : le même noyau sans la région critique du contrôle de périphérique finit à 3 858 pages de
+  sections, 2 089 perdues en treize morts, et le programme dit quand même PASS.
 
-Une image de 256×256 dessinée, attendue et relue prend 1,9 ms en moyenne à un processeur, 3,5 à 3,8 à quatre (200
-images par run, un run ou deux).
+Une image de 256×256 dessinée, attendue et relue prend 1,9 ms en moyenne à un processeur (un run), 3,0 à 3,8 à
+quatre (trois runs), sur 200 images par run.
 
 ```bash
 cargo xtask image --initial-command SVGA1.EXE --output target/svga1.img

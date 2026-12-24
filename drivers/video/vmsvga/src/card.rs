@@ -53,6 +53,9 @@ pub const LOST_FRAMEBUFFER: usize = 512 * 1024;
 const MOBS: u32 = 16384;
 const SURFACES: u32 = 16384;
 const CONTEXTS: u32 = 256;
+/// The numbers of memory objects, and of surfaces, that one file may hold: a
+/// half, or one could leave the others without a context.
+pub const NUMBERS_PER_FILE: u32 = MOBS / 2;
 
 /// The command buffers the card has at once; it takes 32.
 const SLOTS: usize = 16;
@@ -147,11 +150,29 @@ impl Numbers {
     }
 }
 
-/// The numbers of a file that name nothing at the moment.
+/// The numbers of one kind that a file holds, until it closes.
 #[derive(Default)]
-struct Spare {
-    mobs: Vec<u32>,
-    surfaces: Vec<u32>,
+struct Held {
+    count: u32,
+    /// Those that name nothing at the moment.
+    spare: Vec<u32>,
+}
+
+impl Held {
+    fn take(&mut self, numbers: &mut Numbers) -> Option<u32> {
+        self.spare.pop().or_else(|| {
+            let number = (self.count < NUMBERS_PER_FILE).then(|| numbers.take())??;
+            self.count += 1;
+            Some(number)
+        })
+    }
+}
+
+/// The numbers that a file holds.
+#[derive(Default)]
+struct FileNumbers {
+    mobs: Held,
+    surfaces: Held,
 }
 
 /// What only a card that is on has.
@@ -199,7 +220,7 @@ pub struct Card<P> {
     mob_numbers: Numbers,
     surface_numbers: Numbers,
     context_numbers: Numbers,
-    spare: BTreeMap<Owner, Spare>,
+    held: BTreeMap<Owner, FileNumbers>,
     used: Budget,
 }
 
@@ -255,7 +276,7 @@ impl<P: Ports> Card<P> {
             mob_numbers: Numbers::new(MOBS),
             surface_numbers: Numbers::new(SURFACES),
             context_numbers: Numbers::new(CONTEXTS),
-            spare: BTreeMap::new(),
+            held: BTreeMap::new(),
             used: Budget { memory: 0, surfaces: 0 },
         }
     }
@@ -535,21 +556,21 @@ impl<P: Ports> Card<P> {
         match gone {
             Gone::Mob { owner, id, mob } => {
                 self.used.memory -= mob.footprint();
-                if let Some(spare) = self.spare.get_mut(&owner) {
-                    spare.mobs.push(id);
+                if let Some(held) = self.held.get_mut(&owner) {
+                    held.mobs.spare.push(id);
                 }
             }
             Gone::Surface { owner, id, bytes } => {
                 self.used.surfaces -= bytes;
-                if let Some(spare) = self.spare.get_mut(&owner) {
-                    spare.surfaces.push(id);
+                if let Some(held) = self.held.get_mut(&owner) {
+                    held.surfaces.spare.push(id);
                 }
             }
             Gone::Context { id } => self.context_numbers.free.push(id),
             Gone::Owner(owner) => {
-                if let Some(spare) = self.spare.remove(&owner) {
-                    self.mob_numbers.free.extend(spare.mobs);
-                    self.surface_numbers.free.extend(spare.surfaces);
+                if let Some(held) = self.held.remove(&owner) {
+                    self.mob_numbers.free.extend(held.mobs.spare);
+                    self.surface_numbers.free.extend(held.surfaces.spare);
                 }
             }
         }
@@ -567,7 +588,7 @@ impl<P: Ports> Card<P> {
     }
 
     fn mob_number(&mut self, owner: Owner) -> Option<u32> {
-        self.spare.entry(owner).or_default().mobs.pop().or_else(|| self.mob_numbers.take())
+        self.held.entry(owner).or_default().mobs.take(&mut self.mob_numbers)
     }
 
     /// Makes `mob` known to the card; its number.
@@ -609,8 +630,8 @@ impl<P: Ports> Card<P> {
         if self.used.surfaces + bytes > self.budget.surfaces {
             return Err(STATUS_NO_MEMORY);
         }
-        let spare = self.spare.entry(owner).or_default().surfaces.pop();
-        let id = spare.or_else(|| self.surface_numbers.take()).ok_or(STATUS_INSUFFICIENT_RESOURCES)?;
+        let held = &mut self.held.entry(owner).or_default().surfaces;
+        let id = held.take(&mut self.surface_numbers).ok_or(STATUS_INSUFFICIENT_RESOURCES)?;
         let d = shape.description();
         let [width, height, depth] = d.size;
         let body = [id, d.flags, d.format, d.levels, 0, 0, width, height, depth, d.layers, 0];
@@ -643,7 +664,7 @@ impl<P: Ports> Card<P> {
         let Some(context) = context else {
             // Never told to the card: the file may take them for something
             // else.
-            self.spare.entry(owner).or_default().mobs.extend(ids);
+            self.held.entry(owner).or_default().mobs.spare.extend(ids);
             return Err(STATUS_INSUFFICIENT_RESOURCES);
         };
         for (&id, mob) in ids.iter().zip(memory.0) {

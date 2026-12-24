@@ -16,6 +16,7 @@ use io_manager::device_file::{NoUserMemory, UserMemory};
 use io_manager::request::Requester;
 
 use super::*;
+use crate::card::NUMBERS_PER_FILE;
 use crate::fake::{FakePorts, Machine};
 use crate::memory::PAGE_SIZE;
 use crate::mob::Pages;
@@ -591,6 +592,31 @@ fn a_context_has_its_memory_and_its_tables() {
     }
     assert_eq!(context(&file), Err(STATUS_INSUFFICIENT_RESOURCES));
     drop(file);
+    bench.check_empty();
+}
+
+#[test]
+fn a_file_leaves_numbers_to_the_others() {
+    let bench = Bench::new();
+    let (greedy, other) = (bench.open(), bench.open());
+    let point = SvgaSurfaceRequest {
+        format: FORMAT_B8G8R8A8_UNORM,
+        width: 1,
+        height: 1,
+        depth: 1,
+        levels: 1,
+        layers: 1,
+        flags: 0,
+    };
+    let point = || call(&greedy, IOCTL_SVGA_CREATE_SURFACE, &point.to_bytes(), 8);
+    for _ in 0..NUMBERS_PER_FILE {
+        buffer(&greedy, 1).unwrap();
+        point().unwrap();
+    }
+    assert_eq!(buffer(&greedy, 1), Err(STATUS_INSUFFICIENT_RESOURCES));
+    assert_eq!(point(), Err(STATUS_INSUFFICIENT_RESOURCES));
+    assert!(context(&other).is_ok() && surface(&other).is_ok());
+    drop((greedy, other));
     bench.check_empty();
 }
 
