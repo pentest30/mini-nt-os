@@ -71,7 +71,11 @@ Ces règles s'appliquent à tout le code, qu'il soit écrit à la main ou avec C
 | Conformance | `rostests` dans l'image | À partir de M5, avec un taux de réussite suivi |
 
 - Un bogue corrigé s'accompagne d'un test qui l'aurait détecté.
-- La CI exécute `cargo fmt --check`, `cargo clippy -D warnings`, les tests hôte et les scénarios QEMU de base.
+- La CI exécute `cargo fmt --check`, `cargo clippy -D warnings`, les tests hôte et tous les scénarios QEMU qui n'ont pas
+  besoin du PC du mainteneur. `cargo xtask lint` signale un scénario qui manque à la CI sans raison écrite
+  (`xtask/src/ci.rs`).
+- Un scénario juge un fait (un compte, un état, un pixel) plutôt qu'une durée : les machines de la CI n'ont pas la
+  vitesse du PC où il a été écrit.
 
 ## 7. Git et revues
 

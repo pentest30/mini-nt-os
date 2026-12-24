@@ -1,5 +1,24 @@
 # Notes de passation
 
+- **La CI lance tout scénario qui n'a pas besoin du PC du mainteneur** (PR 324, `xtask` et Mm).
+  - **Avant.** Sur 167 scénarios, 91 que la CI pouvait lancer n'y étaient pas. Deux échouaient sur `main` sans que
+    rien ne le signale : `section-cache` et `session-work`.
+  - **Ce qui change.** 90 de ces scénarios sont dans 22 nouveaux jobs de `ci.yml`, groupés par sujet, `rostests` et
+    `rostests-kernel32` compris. Dans un job, un scénario qui échoue n'arrête plus les suivants. La CI passe `--no-skip`
+    à `cargo xtask test` : un scénario sauté, faute d'un outil dans le job, y est un échec.
+  - **La garde.** `cargo xtask lint` (`xtask/src/ci.rs`) refuse un scénario qui n'est ni dans `ci.yml`, ni lié à un
+    fichier du PC du mainteneur (installeurs du banc, ICD, jeux) ou à un accélérateur, ni dans `LEFT_OUT` avec sa raison.
+  - **`section-cache`** jugeait le partage des sections par des durées, trop courtes sur les machines de la CI. Il
+    compte maintenant les pages lues du fichier, que le noyau donne dans `SystemPerformanceInformation`
+    (`PageReadCount`, `PageReadIoCount`, et `AvailablePages`). Une troisième section, après une écriture, doit relire
+    tout le fichier : la preuve que le compteur voit bien une lecture.
+  - **Vérifié** le 2026-12-24 : les tests unitaires de la garde, et un nom retiré puis mal écrit dans `ci.yml`, que
+    `cargo xtask lint` signale tous les deux. À l'essai fait en CI avant ce changement, 87 des 89 scénarios essayés
+    passaient ; `interactive` et `d3d9-spike` n'y étaient pas. La PR 324 a été fusionnée avant la fin de sa CI : les
+    nouveaux jobs se jugent sur les runs de `main` et de la PR de cette entrée.
+  - **Pas encore** : `session-work`, seul dans `LEFT_OUT`. Les pools y grandissent de 111 Ko au troisième tour, sur
+    AMD et Intel. Qui le répare le retire de `LEFT_OUT` et l'ajoute à un job de `ci.yml`.
+  - **À savoir** : chaque push d'une branche qui a une PR lance la CI deux fois (`push` et `pull_request`).
 - **Un thread tué rend ce que tient sa pile noyau** (`claude/thread-end-unwind`, Ps et Ke ;
   [ADR-034](03-decisions.md#adr-034--la-fin-dun-thread-est-livrée-à-son-retour-en-mode-utilisateur--un-service-en-cours-rend-toujours-la-main),
   proposée).
