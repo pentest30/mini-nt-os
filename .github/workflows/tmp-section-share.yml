@@ -1,0 +1,56 @@
+# Throwaway: section-cache must fail when its sections share nothing, or read
+# their file when they are made. Never merge.
+name: tmp section-share mutations
+on:
+  push:
+    branches: ['tmp/do-not-merge-section-share']
+permissions:
+  contents: read
+jobs:
+  mutation:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: no segment shared
+            file: kernel/io/src/file.rs
+            sed: 's/let key = self.cache_key(&node);/let key: Option<crate::section_cache::Key> = None;/'
+            line: "the second's pages are the first's: 0"
+          - name: a data section reads its file when made
+            file: kernel/ntoskrnl/src/sys/section.rs
+            sed: 's/Section::create_paged_data_file(segment, size, protect)?/{ for page in 0..segment.size().div_ceil(4096) { segment.read_in(page)?; } Section::create_paged_data_file(segment, size, protect)? }/'
+            line: 'the section read nothing, a fault read its page: 0'
+          - name: an image section reads its file when made
+            file: kernel/ntoskrnl/src/sys/section.rs
+            sed: 's/Section::create_paged_image(&head, segment, /{ for page in 0..segment.size().div_ceil(4096) { segment.read_in(page)?; } }; Section::create_paged_image(\&head, segment, /'
+            line: 'the image section read its headers, a fault read its pages: 0'
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install && cargo --version
+      - run: >-
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 ovmf
+          gcc-mingw-w64-i686 clang lld llvm dosfstools
+      - uses: actions/cache@v4
+        with:
+          path: third_party/reactos/0.4.16/ReactOS-0.4.16-i386.zip
+          key: reactos-0.4.16-e5851510cf5b79ef51a76b8155dd5ef7faca1155f44d0a1d41c35b77ece4ce2a
+      - run: cargo xtask fetch-userland
+      - name: Mutate
+        env:
+          SED: ${{ matrix.sed }}
+        run: |
+          sed -i "$SED" ${{ matrix.file }}
+          git diff --stat --exit-code && { echo "nothing mutated"; exit 1; }
+          git diff | cat
+      - name: The scenario must fail on its line
+        shell: bash
+        env:
+          LINE: ${{ matrix.line }}
+        run: |
+          cargo xtask test --boot --no-skip --scenario section-cache --cpu default --timeout 90 2>&1 | tee run.log || true
+          grep -F "[section]" run.log
+          grep -qF "xtask: FAIL section-cache" run.log
+          grep -qF "$LINE" run.log && echo "[mutation] caught"
