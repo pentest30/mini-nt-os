@@ -965,10 +965,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
 `cargo xtask` (02 §9.2, `xtask/`) :
 
 ```bash
-cargo xtask lint                                     # docs abîmées par une fusion, cargo fmt --check, clippy -D warnings
+cargo xtask lint                                     # docs abîmées par une fusion, scénarios absents de la CI, cargo fmt --check, clippy -D warnings
 cargo xtask test                                     # tests hôte, puis scénarios de démarrage QEMU (tests/boot/)
 cargo xtask test --boot --scenario smoke --cpu intel # un scénario, un CPU
 cargo xtask test --boot --scenario smoke --smp 4     # avec 4 processeurs (QEMU -smp, ADR-029)
+cargo xtask test --boot --no-skip --scenario smss    # un scénario sauté (outil absent) est un échec, comme en CI
 cargo xtask run [--cpu intel] [--smp N] [--gdb] [--headless] # démarre dans QEMU, port série sur stdio
 cargo xtask test --boot --scenario d3d9-fps --accel whpx  # avec un accélérateur de QEMU (whpx, kvm ; QEMU_ACCEL)
 cargo xtask test --boot --scenario quake-timedemo --accel whpx --host-cores performance  # QEMU tenu sur une classe de cœurs de l'hôte (Windows)
@@ -1083,3 +1084,7 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   `--cpu intel` exerce le chemin SYSENTER.
 - Formatage : `cargo fmt --all` (rustfmt.toml). Un lint justifié à garder se marque `#[expect(clippy::…, reason = "…")]`.
 - La CI (`.github/workflows/ci.yml`) exécute `cargo xtask lint` et `cargo xtask test`, avec les builds bare-metal sans warning.
+- **Un nouveau scénario va dans un job de `ci.yml`** (la matrice `qemu`, `--scenario NOM`), dans la même PR. Seuls en
+  sont dispensés ceux qui ont besoin du PC du mainteneur (`app`, `requires = icd`, `game`, `accelerator`,
+  `ghost-recon`, `ghost-recon-gog`) et ceux de `LEFT_OUT` (`xtask/src/ci.rs`), chacun avec sa raison ;
+  `cargo xtask lint` refuse les autres.
