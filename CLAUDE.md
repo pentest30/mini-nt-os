@@ -22,8 +22,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
 
 1. **Hygiène juridique** (06 §1) : ne jamais consulter, copier ni paraphraser de code Microsoft, y compris les sources fuitées d'XP
    et de Server 2003 et les WRK. Aucun binaire ni aucune ressource Microsoft. Pas de marque « Windows » : on dit « compatible XP ».
-   Le code porté de ReactOS ou de Wine indique en en-tête son origine (fichier, commit) et sa licence. Tant que l'ADR-007 (licence)
-   n'est pas tranchée, ReactOS sert de spécification : on ne porte pas son code noyau.
+   Le code porté de ReactOS ou de Wine indique en en-tête son origine (fichier, commit) et sa licence. Mino est sous licence
+   Apache 2.0 (ADR-007) : ReactOS (GPL) sert de spécification, on ne porte pas son code dans le noyau.
 2. **`no_std`** dans les crates noyau et pilotes ; dépendances limitées à la liste de l'ADR-016.
 3. **`unsafe`** (06 §3) : `// SAFETY:` qui énonce l'invariant ; `#![deny(unsafe_op_in_unsafe_fn)]`. La mémoire utilisateur ne
    s'atteint que par `ke::usermem` (`UserPtr<T>`, `copy_from_user`, `copy_to_user`, `probe_*`).
