@@ -1,0 +1,20 @@
+# The VMware SVGA II card in 2D (M8, docs/compat/m8-carte-3d.md), on QEMU's
+# `-vga vmware`: drivers/video/vmsvga finds it on the PCI, negotiates the
+# version 2 of its interface, gives it a FIFO, and the card copies a rectangle
+# of its framebuffer, whose pixels are read back (the self-test of the feature
+# test-vmsvga). QEMU's card has neither fences, nor command buffers, nor 3D:
+# the triangle that the card draws is only checked under VirtualBox, by hand.
+features = test-vmsvga
+cpus     = default
+vga      = vmware
+timeout  = 120
+
+expect = [boot] SVGA: VMware SVGA II at
+expect = version 0x90000002
+expect = [vmsvga] the FIFO is laid out
+expect = [vmsvga] the card copied a rectangle of its framebuffer
+expect = [vmsvga] the card does not draw in 3D
+expect = [vmsvga] PASS
+
+forbid = [vmsvga] FAIL
+forbid = *** STOP:

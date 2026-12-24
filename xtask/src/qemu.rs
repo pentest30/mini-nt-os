@@ -210,6 +210,16 @@ pub fn parse_smp(value: &str) -> Result<u32> {
         .ok_or_else(|| format!("smp `{value}` is not a number of processors from 1 to {MAX_PROCESSORS}"))
 }
 
+/// The graphics card of the guest (`vga =` of a scenario).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Vga {
+    /// QEMU's own, the standard VGA with the Bochs DISPI interface.
+    #[default]
+    Standard,
+    /// `-vga vmware`: the VMware SVGA II, in 2D.
+    Vmware,
+}
+
 /// A virtual machine booting the ESP.
 pub struct Machine {
     pub firmware: Firmware,
@@ -227,6 +237,7 @@ pub struct Machine {
     pub boot_disk: Option<PathBuf>,
     /// A sound card, QEMU's Intel HDA (ICH6) and a codec; none without it.
     pub sound: Option<SoundCard>,
+    pub vga: Vga,
 }
 
 /// The codec of the sound card, and where its sound goes.
@@ -302,6 +313,9 @@ impl Machine {
                 ]);
             }
             None => {}
+        }
+        if self.vga == Vga::Vmware {
+            cmd.args(["-vga", "vmware"]);
         }
         cmd.args(["-m", &format!("{}M", self.memory_mb), "-no-reboot"]);
         Ok(cmd)
@@ -663,17 +677,17 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 
 #[cfg(test)]
 mod tests {
-    use super::{accelerator, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, Firmware, Machine, Options};
+    use super::{accelerator, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, Firmware, Machine, Options, Vga};
     use std::path::PathBuf;
 
     /// QEMU's arguments for a machine booting the `esp` directory, with
     /// `accel`.
     fn arguments(accel: Option<&str>) -> Vec<String> {
-        arguments_with(accel, 1)
+        arguments_with(accel, 1, Vga::Standard)
     }
 
-    /// The same, with `processors` processors.
-    fn arguments_with(accel: Option<&str>, processors: u32) -> Vec<String> {
+    /// The same, with `processors` processors and the card `vga`.
+    fn arguments_with(accel: Option<&str>, processors: u32, vga: Vga) -> Vec<String> {
         // Any existing file stands for QEMU: the command is not run.
         let qemu = std::env::current_exe().expect("the test's executable");
         let options = Options {
@@ -694,6 +708,7 @@ mod tests {
             system_disk: None,
             boot_disk: None,
             sound: None,
+            vga,
         };
         let command = machine.command(&options).expect("a command");
         command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()
@@ -701,13 +716,21 @@ mod tests {
 
     #[test]
     fn several_processors_go_to_qemu_and_one_is_its_default() {
-        let four = arguments_with(None, 4);
+        let four = arguments_with(None, 4, Vga::Standard);
         assert!(four.windows(2).any(|pair| pair == ["-smp", "4"]), "{four:?}");
-        let one = arguments_with(None, 1);
+        let one = arguments_with(None, 1, Vga::Standard);
         assert!(!one.iter().any(|arg| arg == "-smp"), "QEMU's default is one: {one:?}");
         assert_eq!(parse_smp("1"), Ok(1));
         assert_eq!(parse_smp("32"), Ok(32));
         assert!(parse_smp("0").is_err() && parse_smp("33").is_err() && parse_smp("").is_err());
+    }
+
+    #[test]
+    fn the_vmware_card_goes_to_qemu_and_the_standard_vga_is_its_default() {
+        let vmware = arguments_with(None, 1, Vga::Vmware);
+        assert!(vmware.windows(2).any(|pair| pair == ["-vga", "vmware"]), "{vmware:?}");
+        let standard = arguments_with(None, 1, Vga::Standard);
+        assert!(!standard.iter().any(|arg| arg == "-vga"), "{standard:?}");
     }
 
     #[test]
