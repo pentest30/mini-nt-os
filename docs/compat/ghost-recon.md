@@ -432,7 +432,20 @@ les 54 ms :
 - le jeu affiche de 7 à 19 images par seconde (cette mesure n'en voit pas plus de 18,5) ;
 - sur les 200 dernières secondes, trois arrêts de 280 à 440 ms ;
 - 17 % du processeur vont aux suites de pages de `mm::vad`, parcourues depuis la première à chaque faute de page et à
-  chaque commit. La PR 308 les cherche directement ; son gain dans le jeu n'est pas encore mesuré.
+  chaque commit. La PR 308 les cherche directement.
+
+**Le gain de la PR 308**, mesuré le 2026-12-24 sur une copie du disque, sans fenêtre : la mission rapide MP06, la vue
+tournée sans arrêt pendant 60 s, trois essais de chaque noyau, en alternance. Les deux ne diffèrent que par cette PR.
+
+| | Sans la PR 308 | Avec |
+|---|---|---|
+| Part de `mm::vad` | 6,0, 4,9 et 5,1 % | 0,3, 0,3 et 0,2 % |
+| Images par seconde | 5,0, 4,7 et 5,1 | 5,1, 5,0 et 5,1 |
+| Intervalles de 200 ms ou plus entre deux images | 135, 167 et 145 | 127, 152 et 129 |
+
+Le parcours a disparu, mais le jeu n'en est pas plus rapide de façon mesurable dans cette mission, et les arrêts brefs
+restent. Le parcours y pesait trois fois moins que dans la partie du mainteneur (17 %), où le gain n'est pas mesuré. Ce
+qui pèse le plus dans le noyau ici est l'horloge : l'armement de son minuteur prend 11 à 13 % des relevés.
 
 ## Ce qu'a montré l'ancienne architecture
 
