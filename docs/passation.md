@@ -9,7 +9,8 @@
   - **Fait.** La sonde (`tests/native/quake1.c`) attend le résultat du moteur 2 400 s au plus après le début de la démo
     (1,9 image par seconde), et 2 700 s au plus en tout ; une image qui ne change plus pendant 120 s reste un échec. Le
     scénario donne quatre processeurs, attend PASS, la ligne du moteur et le débit, interdit BELOW, et se lance avec
-    un accélérateur (sous TCG, BELOW ; pas dans la CI, faute du jeu).
+    un accélérateur ; sans lui, il est sauté (`requires = accelerator`, `Scenario::missing_accelerator` : sous TCG,
+    il finirait sur BELOW après 40 minutes). La CI le saute aussi, faute du jeu.
   - **Vérifié** : un run avec WHPX, quatre processeurs, QEMU tenu sur les cœurs de performance de l'hôte, sur `main`
     fe83857e et la sonde, sans correctif temporaire, sur un hôte au repos (les autres processus à 2 %) : « 4527 frames
     479.2 seconds 9.4 fps », « [quake] PASS », « xtask: PASS quake-timedemo (default, 4 CPUs) in 500.8 s » ; ni
@@ -19,9 +20,6 @@
     débit y montait au fil des minutes (de 6,5 à 9,0 dans p5-4s). Ces runs avaient aussi les traces du moteur et
     un `main` plus ancien ; la part de chaque différence n'est pas mesurée, et c'est un seul run. Les 182 derniers
     blocs de `demo1.dem` (4 %) répètent une même image : l'image immobile des 31 dernières secondes.
-  - **Sous TCG**, sur un PC où le jeu est là (`third_party/game`), le scénario finit maintenant sur BELOW et
-    échoue, 40 minutes au moins après son début (BELOW vient 2 400 s après celui de la démo) ; le plancher d'avant
-    passait en quelques minutes. Un `cargo xtask test` sans accélérateur y échoue donc.
   - **Ce qui reste.** KVM sous Linux, pas essayé. Le seuil de 20 images par seconde, au M10.
 - **Quake avec les threads GUI libres, et l'horloge à la demande avec WHPX** (`claude/docs-m8-quake-p5`, M8, des
   docs ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)).

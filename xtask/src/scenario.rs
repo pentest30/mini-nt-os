@@ -56,6 +56,9 @@
 //!     `requires = icd`: the game draws through wined3d), which also gets
 //!     the rest of the ReactOS tree and room for the installation (no
 //!     `game`).
+//!   - `accelerator`: QEMU with an accelerator (`--accel`, or
+//!     `QEMU_ACCEL`); under TCG, the scenario is skipped (`quake-timedemo`,
+//!     whose demo would end on BELOW after 40 minutes there).
 //! - `apitests-floor = N` (with `requires = rostests`, and only then): at
 //!   least N apitests must pass, the count of the last measurement; the
 //!   share of passing tests is also compared to the M5 threshold, and only
@@ -171,6 +174,8 @@ pub struct Scenario {
     /// Ghost Recon's GOG installer (`requires = ghost-recon-gog`) in
     /// `C:\GOG` of the ICD's disk.
     pub requires_ghost_recon_gog: bool,
+    /// An accelerator of QEMU (`requires = accelerator`): skipped under TCG.
+    pub requires_accelerator: bool,
     /// Les apitests qui doivent passer au moins (`apitests-floor`) : ceux
     /// qui passaient à la dernière mesure.
     pub apitests_floor: Option<u32>,
@@ -372,6 +377,12 @@ pub enum Verdict {
 }
 
 impl Scenario {
+    /// The scenario needs an accelerator of QEMU (`requires = accelerator`)
+    /// and this run has none: QEMU would emulate the processor (TCG).
+    pub fn missing_accelerator(&self, accelerated: bool) -> bool {
+        self.requires_accelerator && !accelerated
+    }
+
     pub fn parse(name: &str, text: &str) -> Result<Self> {
         let mut sc = Scenario {
             name: name.to_string(),
@@ -385,6 +396,7 @@ impl Scenario {
             requires_game: false,
             requires_ghost_recon: false,
             requires_ghost_recon_gog: false,
+            requires_accelerator: false,
             apitests_floor: None,
             system_disk: false,
             ntfs_disk: false,
@@ -549,6 +561,7 @@ impl Scenario {
                                 sc.system_disk = true;
                             }
                             "ghost-recon-gog" => sc.requires_ghost_recon_gog = true,
+                            "accelerator" => sc.requires_accelerator = true,
                             _ => return Err(format!("{}: unknown requirement `{requirement}`", at())),
                         }
                     }
@@ -748,6 +761,16 @@ forbid = PANIC
 forbid-line-start = [sys]
 requires = userland
 ";
+
+    #[test]
+    fn a_scenario_that_requires_an_accelerator_is_skipped_under_tcg() {
+        let sc = Scenario::parse("x", "expect = a\nrequires = accelerator").unwrap();
+        assert!(sc.requires_accelerator);
+        assert!(sc.missing_accelerator(false), "TCG: skipped");
+        assert!(!sc.missing_accelerator(true), "--accel or QEMU_ACCEL: run");
+        let any = Scenario::parse("x", "expect = a").unwrap();
+        assert!(!any.missing_accelerator(false) && !any.missing_accelerator(true));
+    }
 
     #[test]
     fn parses_every_key() {

@@ -963,8 +963,9 @@ seconds F fps »), le débit, l'image qui a changé pendant la démo et « [quak
 une erreur), « [quake] FAIL » (le lanceur qui échoue, le moteur qui finit sans `timedemo`, une image qui ne change
 plus pendant 120 s, la limite de 2 700 s), « [quake] BELOW » (pas de résultat 2 400 s après le début de la démo :
 ses 4 533 images y tiennent à 1,9 image par seconde) et un STOP. Il se lance avec un accélérateur
-(`--accel whpx --host-cores performance`) : sous TCG, la démo est bien plus lente, et le run finit sur BELOW. Le jeu
-n'est pas dans la CI, où le scénario est sauté. Jusqu'au 2026-12-24, c'était un plancher au débit : « [quake]
+(`--accel whpx --host-cores performance`) ; sans accélérateur, il est sauté (`requires = accelerator`) : sous TCG,
+la démo est bien plus lente, et le run finirait sur BELOW. Le jeu n'est pas dans la CI, où le scénario est sauté
+aussi. Jusqu'au 2026-12-24, c'était un plancher au débit : « [quake]
 BELOW » 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. Jusqu'au
 2026-12-11, il finissait sur le débordement de pile de Mesa 20.3.5 (c00000fd, « [quake] BLOCKED ») ; jusqu'à la
 décision du 2026-12-10, il lançait la version Direct3D 9, au plancher de son blocage au compilateur HLSL.

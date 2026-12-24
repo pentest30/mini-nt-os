@@ -89,6 +89,11 @@ impl Options {
         })
     }
 
+    /// An accelerator was given (`--accel` or `QEMU_ACCEL`); TCG otherwise.
+    pub fn accelerated(&self) -> bool {
+        self.accel.is_some()
+    }
+
     /// Holds a QEMU just started on the host's cores of `--host-cores`, and
     /// says so; without the option, nothing. A QEMU that could not be held
     /// is ended: the run would not measure what it claims.

@@ -979,6 +979,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   et les données de LibreQuake, épinglés, que `cargo xtask fetch-game` vérifie et déballe) va dans `C:\QUAKE` du
   disque de l'ICD, avec tout l'arbre de ReactOS (le moteur charge des DLL par leur nom) ; sans lui, le scénario est
   sauté (scénario `quake-timedemo`).
+- `requires = accelerator` : sans accélérateur de QEMU (`--accel`, ou `QEMU_ACCEL`), le scénario est sauté
+  (`quake-timedemo`, dont la démo finirait sous TCG sur BELOW, après 40 minutes).
 - `requires = ghost-recon` (avec `requires = userland, native`) : les fichiers du CD de *Ghost Recon* du mainteneur, que
   `cargo xtask fetch-ghost-recon --from DIR` (ou `MINO_GHOST_RECON_CD`) a vérifiés et copiés, vont dans `C:\GRECON` d'un
   disque système à part, qui porte aussi l'arbre entier de ReactOS et laisse la place d'installer le jeu ; sans eux, le

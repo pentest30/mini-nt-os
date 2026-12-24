@@ -18,12 +18,13 @@
 # Mark V's callback recursed until its stack overflowed) must not come back.
 # Run it with an accelerator (`cargo xtask test --boot --scenario
 # quake-timedemo --accel whpx --host-cores performance`, `--accel kvm` on
-# Linux): 4.7 to 6.4 fps on the host's performance cores, the demo in 12 to
-# 16 minutes. Under TCG the demo is far slower (the d3d9-fps scene makes
-# about one frame per second there): BELOW, and the run fails. The game is
-# not in the CI, where the scenario is skipped.
+# Linux): on 2026-12-24, 9.4 fps over the whole demo on the host's
+# performance cores, the demo in 479 s, the run in 501 s. Without one, the
+# scenario is skipped (`requires = accelerator`): under TCG the demo is far
+# slower (the d3d9-fps scene makes about one frame per second there), and
+# it would end on BELOW after 40 minutes. The game is not in the CI either.
 features = test-smss, interactive
-requires = userland, native, icd, game
+requires = userland, native, icd, game, accelerator
 initial-command = QUAKE1.EXE
 cpus = default
 smp = 4
