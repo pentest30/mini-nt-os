@@ -39,9 +39,6 @@ The system boots into a ReactOs desktop (taskbar, Start menu, file explorer, Con
 | [05 — Roadmap](https://github.com/pentest30/mini-nt-os/blob/main/docs/05-feuille-de-route.md) | Milestones M0–M10 and completion criteria |
 | [06 — Conventions](https://github.com/pentest30/mini-nt-os/blob/main/docs/06-conventions.md) | Development guidelines (legal compliance, `unsafe`, IRQL, testing, Git) |
 
-**Current milestone: M1 — Ke Kernel** (M0 is complete).
-
-The current codebase still follows the previous architecture, in which Win32 functionality was reimplemented inside the kernel. The migration to the target architecture is described in the audit document.
 
 ## Quick Start
 
