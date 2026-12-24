@@ -21,10 +21,7 @@ const WORKFLOW: &str = ".github/workflows/ci.yml";
 
 /// The scenarios CI could run and does not, each with its reason. A fixed
 /// scenario leaves this list for a job of [`WORKFLOW`].
-const LEFT_OUT: [(&str, &str); 1] = [(
-    "session-work",
-    "fails on main: the kernel's pools grow by 111 KB in its third round (1732a67e, 2026-12-24), not yet explained",
-)];
+const LEFT_OUT: [(&str, &str); 0] = [];
 
 /// Checks the workflow of the workspace at `root` against its scenarios; the
 /// error lists each problem.
