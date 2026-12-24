@@ -48,6 +48,7 @@ renumérote la sienne.
 | 031 | win32k sur plusieurs processeurs : un verrou global de USER, les threads GUI libres | Acceptée |
 | 032 | Espace utilisateur : les défauts de ReactOS hors de portée du noyau corrigés sur une copie des binaires épinglés | Acceptée |
 | 033 | 3D accélérée : la carte SVGA II de la machine virtuelle, jointe par l'ICD par un fichier de périphérique, ses commandes vérifiées par le noyau | Acceptée |
+| 034 | La fin d'un thread est livrée à son retour en mode utilisateur : un service en cours rend toujours la main | Proposée (scénario `thread-kill`) |
 
 ---
 
@@ -1407,3 +1408,74 @@ de l'hôte.
 2. Le triangle du spike dessiné par un programme en mode utilisateur, à travers `\Device\Svga0`, et tout rendu quand
    il est tué au milieu.
 3. `d3d9-triangle`, puis `d3d9-fps`, avec l'ICD `svga` dans VirtualBox.
+
+---
+
+## ADR-034 — La fin d'un thread est livrée à son retour en mode utilisateur : un service en cours rend toujours la main
+
+**Statut.** Proposée. Le scénario `thread-kill` la confirme ou l'infirme ; l'accepter revient au mainteneur.
+
+**Contexte.** La fin d'un thread était un APC noyau normal, dont la routine appelait `exit_thread` et ne revenait
+jamais. Un tel APC est livré dès que l'IRQL le permet : au milieu de n'importe quel service, attentes comprises. La
+pile noyau n'était pas déroulée, et ce que ses variables Rust tenaient (`Arc`, `Box`, `Vec`, gardes de verrou) n'était
+jamais rendu.
+- Mesuré le 2026-12-24 par le scénario `thread-kill` (`tests/native/killthr1.c`, QEMU, un processeur), qui termine des
+  threads et des processus dans des services et compare les totaux du pool : 27 des 33 sortes de fins laissaient de la
+  mémoire. Par fin : 136 octets dans l'attente d'un événement, 2 013 dans la lecture synchrone d'un tube, 639 dans une
+  connexion LPC acceptée, 968 dans SendMessage, 1 816 dans un menu, 7,3 à 9 Kio pour un processus. En tout, 766 Kio de
+  pool et 169 pages pour ce seul programme.
+- La perte n'est pas que de la mémoire : un objet retenu garde son nom, son handle chez un autre, sa place dans une
+  file.
+- `\Device\Svga0` (ADR-033) l'évitait par des régions critiques autour de l'ouverture d'un fichier et du contrôle d'un
+  périphérique. Tous les autres services gardaient le défaut.
+- D'après la documentation publique de NT et ReactOS (spécification), la fin d'un thread est livrée par un APC en mode
+  utilisateur : elle interrompt les attentes en mode utilisateur, jamais celles en mode noyau, et ne prend effet qu'au
+  retour en mode utilisateur.
+- Rien ne déroule une pile noyau en Rust sans que ses fonctions reviennent : le noyau est construit avec
+  `panic = "abort"`.
+
+**Décision.**
+- **Un thread ne se termine qu'à la frontière du mode utilisateur**, quand plus rien n'est sur sa pile noyau. Terminer
+  un thread (`ps::ethread::EThread::request_termination`), soi-même compris, note le statut, demande la fin à Ke et
+  revient.
+- **Ke porte la demande** : un drapeau du thread (`ke::dispatcher::KThread::end_requested`), sous le verrou dispatcher.
+  Une attente en mode utilisateur finit avec `STATUS_THREAD_IS_TERMINATING`, qu'elle soit en cours, reprise après un APC
+  noyau ou à venir. Une attente en mode noyau va à son terme.
+- **Chaque chemin vers le mode utilisateur regarde le drapeau en dernier**, interruptions masquées
+  (`hal::trap::set_user_exit_hook`) : le retour d'un service, d'une exception, d'une interruption, et le premier
+  passage d'un thread. Demandée après ce regard par un autre processeur, la fin y envoie une interruption, dont le
+  retour regarde à nouveau.
+- **Un rappel en mode utilisateur finit** : le thread qui devait se terminer dans un rappel de win32k en sort par
+  `STATUS_THREAD_IS_TERMINATING`, le service qui l'a fait rend la main, et ainsi de suite jusqu'au premier. Aucun rappel
+  ne commence après la demande.
+- **Un service qui attend en mode utilisateur défait ce qu'il a commencé** avant de revenir : une E/S synchrone est
+  annulée puis attendue en mode noyau, une requête LPC désinscrite, un message envoyé retiré. Une boucle de messages du
+  noyau (menu, déplacement) s'arrête dès que la fin est demandée.
+- **Une attente en mode noyau est bornée par le noyau**, jamais par un programme : elle retient la fin du thread.
+
+**Conséquences.**
+- ✅ Les destructeurs de Rust suffisent : un service n'a rien à prévoir pour la mort de son thread, sauf autour d'une
+  attente en mode utilisateur.
+- ✅ Les verrous tenus au moment de la demande sont rendus par le code qui les a pris, celui de USER (ADR-031) compris.
+- ✅ Les régions critiques posées contre cette perte n'ont plus cette raison d'être.
+- ❌ Un service long retarde la fin du thread de toute sa durée, et une attente en mode noyau sans borne la bloquerait
+  pour toujours. L'ancien noyau terminait le thread quand même.
+- ❌ Chaque retour en mode utilisateur lit un drapeau de plus, interruptions comprises.
+- ⚠️ Toute nouvelle attente en mode utilisateur doit traiter une troisième issue, ni réussite ni échéance. La traiter
+  comme une réussite est un `panic!` ou un état faux.
+- ⚠️ La suspension reste un APC noyau normal, livré au milieu d'un service : un thread peut être suspendu en tenant un
+  verrou. Une région critique garde là son utilité.
+
+**Alternatives écartées.**
+- *Un APC en mode utilisateur de Ps*, comme NT : le même effet, mais il faudrait le mettre devant les APC du programme,
+  le rendre livrable sans alerte, le livrer sans passer par le répartiteur de ntdll et le retrouver dans un rappel. Le
+  drapeau dit la même chose en un bit, qu'aucun programme ne peut retarder.
+- *Une région critique autour de chaque service* : la fin attendrait aussi les attentes sans borne, et le thread ne se
+  terminerait plus.
+- *Un registre par thread de ce que tient sa pile*, rendu à sa fin : chaque `Arc` et chaque `Vec` d'un service devrait
+  s'y inscrire, et un oubli serait silencieux.
+- *Dérouler la pile par les tables d'exceptions* (`panic = "unwind"`) : un dérouleur `no_std` de plus, des tables dans
+  l'image du noyau, et un déroulement qui partirait d'une instruction quelconque, ce que Rust ne permet pas.
+
+**À valider.** Le scénario `thread-kill` : aucune des 33 sortes de fins ne laisse de mémoire, et chaque thread terminé
+finit dans son délai. Sur l'ancien noyau, il échoue.
