@@ -61,6 +61,13 @@ pub const SYSTEM_PERFORMANCE_INFORMATION: u32 = 2;
 /// 64-bit counters and three 32-bit ones), an ULONG: the free pages.
 pub const PERFORMANCE_AVAILABLE_PAGES: usize = 0x2C;
 
+/// `PageReadCount`, nine ULONGs after `AvailablePages`: the pages that
+/// faults read from files since the boot.
+pub const PERFORMANCE_PAGE_READ_COUNT: usize = 0x50;
+
+/// `PageReadIoCount`, the next ULONG: the reads that brought them.
+pub const PERFORMANCE_PAGE_READ_IO_COUNT: usize = 0x54;
+
 /// SystemProcessInformation: every process and its threads, what a task
 /// manager lists ([`SystemProcessInformation32`]).
 pub const SYSTEM_PROCESS_INFORMATION: u32 = 5;

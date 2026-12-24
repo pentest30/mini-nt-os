@@ -534,10 +534,10 @@ vues : il se défera difficilement.
 - *Paginer les images sans tenir leur fichier* : une DLL chargée changerait sous ses vues si son fichier était
   réécrit.
 
-**À valider.** Le scénario `section-cache` (un fichier de 16 Mio : la section et la faute d'une page en moins de
-200 ms, le partage entre sections, la copie sur écriture, l'écriture partagée, un fichier qui finit dans une page ;
-une image de 3 Mio dont la section et une faute coûtent moins du quart de toute la vue, et dont le fichier ne s'écrit
-ni ne s'efface tant qu'elle vit)
+**À valider.** Le scénario `section-cache` (un fichier de 3 Mio : la section et la faute d'une page lisent moins du
+quart de ses pages, une seconde section moins du dixième ; la copie sur écriture, l'écriture partagée, un fichier qui
+finit dans une page ; une image de 3 Mio dont la section et une faute lisent moins du quart des pages du fichier, qui ne
+s'écrit ni ne s'efface tant qu'elle vit ; des pages comptées par le noyau, pas des durées, depuis le 2026-12-24)
 et le scénario `folder-apps` (`explorer` ouvre `C:\APPS` et montre l'icône de l'installeur d'OpenOffice) ; les
 scénarios qui chargent des images (`smss`, `logon`, `notepad`, `app-*`) ne régressent pas.
 

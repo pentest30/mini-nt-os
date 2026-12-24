@@ -406,12 +406,25 @@ pub const READ_CLUSTER_PAGES: u64 = 16;
 /// Les pages lues des fichiers pour leurs segments, depuis le démarrage.
 static FILE_PAGES_READ: AtomicU64 = AtomicU64::new(0);
 
-/// Les pages lues des fichiers pour leurs segments depuis le démarrage.
+/// Les lectures des fichiers qui ont donné ces pages.
+static FILE_READS: AtomicU64 = AtomicU64::new(0);
+
+/// Les pages lues des fichiers pour leurs segments depuis le démarrage
+/// (`PageReadCount` de SystemPerformanceInformation).
 ///
 /// # IRQL
 /// Tout niveau.
 pub fn file_pages_read() -> u64 {
     FILE_PAGES_READ.load(Ordering::Relaxed)
+}
+
+/// Les lectures des fichiers pour leurs segments depuis le démarrage, une
+/// par suite de pages ([`missing_run`]) (`PageReadIoCount`).
+///
+/// # IRQL
+/// Tout niveau.
+pub fn file_reads() -> u64 {
+    FILE_READS.load(Ordering::Relaxed)
 }
 
 /// Le segment d'un fichier : ses pages lues, que partagent toutes ses
@@ -512,6 +525,7 @@ impl FileSegment {
         if wanted != 0 {
             // Fewer bytes than asked (the file got shorter): zeros after.
             self.reader.read(from, &mut buffer[..wanted as usize]).map_err(|_| STATUS_IN_PAGE_ERROR)?;
+            FILE_READS.fetch_add(1, Ordering::Relaxed);
         }
         let hhdm = crate::HHDM_OFFSET.load(Ordering::Acquire);
         let mut frames = Vec::with_capacity((end - first) as usize);
@@ -1416,6 +1430,8 @@ mod tests {
     #[test]
     fn a_data_section_of_a_file_reads_nothing_until_a_fault_reads_its_page_in() {
         let (segment, bytes, reads, _) = segment(300 * 1024);
+        // The counters of the whole system: other tests add to them too.
+        let (pages_before, reads_before) = (file_pages_read(), file_reads());
         let section = Section::create_paged_data_file(segment.clone(), 0, RO).unwrap();
         assert_eq!((section.kind(), section.size()), (SectionKind::DataFile, 300 * 1024));
         assert!(reads.lock().unwrap().is_empty(), "nothing read at its creation");
@@ -1429,7 +1445,8 @@ mod tests {
         section.read_in(20).unwrap();
         section.read_in(31).unwrap();
         assert_eq!(reads.lock().unwrap().len(), 1, "read once");
-        assert!(file_pages_read() >= 16);
+        assert!(file_pages_read() >= pages_before + 16, "PageReadCount");
+        assert!(file_reads() > reads_before, "PageReadIoCount");
     }
 
     #[test]
