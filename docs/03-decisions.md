@@ -1422,8 +1422,8 @@ jamais rendu.
 - Mesuré le 2026-12-24 par le scénario `thread-kill` (`tests/native/killthr1.c`, QEMU, un processeur), qui termine des
   threads et des processus dans des services et compare les totaux du pool : 27 des 33 sortes de fins laissaient de la
   mémoire. Par fin : 136 octets dans l'attente d'un événement, 2 013 dans la lecture synchrone d'un tube, 639 dans une
-  connexion LPC acceptée, 968 dans SendMessage, 1 816 dans un menu, 7,3 à 9 Kio pour un processus. En tout, 766 Kio de
-  pool et 169 pages pour ce seul programme.
+  connexion LPC acceptée, 968 dans SendMessage, 1 200 dans un menu, 7,3 à 8,6 Kio pour un processus. En tout, 367 Kio de
+  pool et 83 pages pour 432 fins de threads et 16 de processus.
 - La perte n'est pas que de la mémoire : un objet retenu garde son nom, son handle chez un autre, sa place dans une
   file.
 - `\Device\Svga0` (ADR-033) l'évitait par des régions critiques autour de l'ouverture d'un fichier et du contrôle d'un

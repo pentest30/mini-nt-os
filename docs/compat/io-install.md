@@ -313,9 +313,9 @@ sans avance.
   verrou couvre l'accès exclusif. Préparation, formatage et copie passent
   par `io::install::run_exclusive`, qui tient le verrou **dans une région
   critique** (`ke_enter_critical_region`, comme un système de fichiers sous
-  FsRtlEnterFileSystem) : la fin du thread (l'APC noyau normal de
-  NtTerminateProcess et NtTerminateThread) attend la fin du travail et le
-  verrou rendu. Avant, un `SETUP1.EXE` terminé pendant la copie sortait au
+  FsRtlEnterFileSystem) : un APC noyau normal (la suspension du thread, et
+  sa fin avant l'ADR-034) attend la fin du travail et le verrou rendu. Avant,
+  un `SETUP1.EXE` terminé pendant la copie sortait au
   milieu, laissait le verrou pris pour de bon (tout appel suivant : `Busy`)
   et le volume à moitié écrit. Self-test de phase 1 (`install_lock_self_test`,
   scénario `smoke`) : un APC noyau normal mis en file pendant le travail ne

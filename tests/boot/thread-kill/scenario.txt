@@ -1,6 +1,18 @@
 # What a killed thread leaves in the kernel (tests/native/killthr1.c, MinGW,
 # linked to ReactOS's kernel32 and user32): KILLTHR1.EXE takes the place of
-# winlogon.exe.
+# winlogon.exe. It ends 432 threads of 29 kinds and 16 processes of 4 kinds:
+# in Ke's waits, a pipe's I/O, LPC, win32k's waits, loops and callbacks, or
+# anywhere in a service that never waits. The kernel's pools must hold no
+# more after them than before (ADR-034).
+#
+# The kernel before ADR-034 fails: the end of a thread cut its service short,
+# whose kernel stack was never unwound. 27 of the 33 kinds left memory: 136
+# bytes for a wait for an event, 2,013 for a pipe's read, 968 for
+# SendMessage, 7,437 for a process; 375,744 bytes and 83 pages in all. Since:
+# 0 bytes.
+#
+# CI also runs it on four processors (`--smp 4`), where the thread to end may
+# be running on another one.
 features = test-smss, interactive
 requires = userland, native
 initial-command = KILLTHR1.EXE
