@@ -707,8 +707,8 @@ threads GUI du processeur de démarrage, corriger l'ICD, ou revoir le critère.
 ### Les threads de llvmpipe libres (2026-12-23 et 24)
 
 Depuis le verrou de USER (ADR-031), les threads de rastérisation tournent sur tous les processeurs. Quinze runs de
-`quake-timedemo` avec WHPX, QEMU tenu sur les cœurs de l'hôte, sur un hôte que les autres processus ne chargeaient
-pas à plus de 10 % (le détail est dans [`m8-smp.md`](m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)) :
+`quake-timedemo` avec WHPX, QEMU tenu sur les cœurs de l'hôte, les autres processus à 6 % de l'hôte au plus (le
+détail est dans [`m8-smp.md`](m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)) :
 
 - **à un processeur**, Quake fait de 5,0 à 6,7 images par seconde ; **à quatre**, de 4,7 à 6,4. Dans chaque série,
   quatre processeurs ne font pas mieux qu'un. Deux runs identiques diffèrent de 20 à 30 %.
@@ -716,8 +716,9 @@ pas à plus de 10 % (le détail est dans [`m8-smp.md`](m8-smp.md#étape-9--quake
   deux threads (le masque 0xf). Le seul run sur quatre cœurs physiques distincts (le masque 0x35 : deux de
   performance et deux d'efficacité) fait 5,4 images par seconde, dans l'écart.
 - **Où va le temps.** À un processeur, llvmpipe rastérise dans le thread de wined3d, et son code compilé à la volée
-  prend 71,5 % du processeur. À quatre, chaque processeur est inactif 35 à 38 % du temps, et ce code prend deux fois
-  plus de temps de processeur par image : deux processeurs virtuels se partagent chaque cœur.
+  prend environ 70 % du processeur. À quatre, chaque processeur est inactif 35 à 38 % du temps, et ce code prend
+  environ 1,8 fois plus de temps de processeur par image, sans doute parce que deux processeurs virtuels se
+  partagent chaque cœur (une inférence).
 - **Le thread du moteur attend wined3d.** À chaque Lock et Unlock d'un tampon, `d3dwine.dll` attend son thread
   par des Sleep(0) (dans `wined3d_resource_map` et `wined3d_resource_unmap`) : environ 120 ms par image, à un
   processeur comme à quatre, et à quatre en 2 500 allers-retours environ.

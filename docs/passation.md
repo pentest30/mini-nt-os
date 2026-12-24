@@ -3,15 +3,16 @@
 - **Quake avec les threads GUI libres, et l'horloge à la demande avec WHPX** (`claude/docs-m8-quake-p5`, M8, des
   docs ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)).
   - **Mesuré** le 2026-12-23 (le point 4) et dans la nuit du 24 (p5, puis deux runs avec la PR 305), avec WHPX, QEMU
-    tenu sur les cœurs de l'hôte, sur secteur, sans autre QEMU, les autres processus à 10 % de l'hôte au plus :
-    quinze runs de `quake-timedemo` comptés.
+    tenu sur les cœurs de l'hôte, sur secteur, sans autre QEMU, les autres processus à 6 % de l'hôte au plus :
+    quinze runs de `quake-timedemo`.
   - **Quatre processeurs ne font pas mieux qu'un.** Sur les cœurs de performance : de 5,0 à 6,7 images par seconde à
     un processeur, de 4,7 à 6,4 à quatre. Deux runs identiques diffèrent de 20 à 30 %. Le second critère du M8 n'est
     pas atteint.
   - **Deux lectures de « 4 cœurs de l'hôte ».** `--host-cores performance` (le masque 0xf) donne deux cœurs physiques
     à deux threads ; le masque 0x35, quatre cœurs distincts de deux classes (un run : 5,4, dans l'écart).
-  - **Où va le temps.** À un processeur, le code de llvmpipe compilé à la volée prend 71,5 % du processeur ; à quatre,
-    chaque processeur est inactif 35 à 38 % du temps, et ce code prend deux fois plus de processeur par image. Le
+  - **Où va le temps.** À un processeur, le code de llvmpipe compilé à la volée prend environ 70 % du processeur ; à
+    quatre, chaque processeur est inactif 35 à 38 % du temps, et ce code prend environ 1,8 fois plus de processeur
+    par image (sans doute deux processeurs virtuels par cœur, une inférence). Le
     thread du moteur attend wined3d à chaque Lock et Unlock (des Sleep(0) dans `wined3d_resource_map` et
     `wined3d_resource_unmap`) : environ 120 ms par image, à un processeur comme à quatre.
   - **Estimé** : même répartie sans aucun coût, la rastérisation donnerait au plus 14 images par seconde sur quatre
@@ -21,8 +22,8 @@
     à un processeur, +6 % à quatre).
   - **Corrigé.** Sous WHPX, le drapeau HLT du moniteur de QEMU dit chaque AP arrêté et le processeur 0 actif, quoi
     qu'ils fassent. Les conclusions de l'étape 7 de `m8-smp.md`, relues par l'adresse : les AP inactifs des runs 4s et
-    4p du 2026-12-18 tiennent ; la phrase des 57 relevés, sans fondement connu, est retirée ; l'estimation de 11 à
-    13 images par seconde est réfutée. `CLAUDE.md`, `m8-direct3d.md`, cette page et la feuille de route (la mesure du
+    4p du 2026-12-18 et du troisième run de `d3d9-fps` tiennent ; l'estimation de 11 à 13 images par seconde est
+    réfutée. `CLAUDE.md`, `m8-direct3d.md`, cette page et la feuille de route (la mesure du
     second critère seulement : la case reste vide, le seuil de 20 aussi) suivent.
   - **Vérifié** : les traces du moteur, les compteurs du noyau et le masque 0x35 étaient des correctifs temporaires,
     jamais commités ; la PR ne change que des docs.

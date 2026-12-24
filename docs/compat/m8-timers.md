@@ -462,7 +462,7 @@ PR 305, comparé au même noyau sans elle, avec les mêmes traces et les mêmes 
 | Images par seconde, quatre processeurs | 4,96 | 5,26 (+6 %) |
 
 Deux runs identiques de Quake diffèrent de 20 à 30 % : les écarts de débit sont dans ce bruit, et rien n'en est
-conclu. Un processeur occupé interrompt environ 100 fois par seconde : le tick de 10 ms, et quelques échéances.
+conclu.
 
 **Les auto-tests** (`ntoskrnl::clock_check`) :
 - *au repos* : le thread de démarrage attend 300 ms ; chaque processeur doit prendre au plus 250 interruptions par
