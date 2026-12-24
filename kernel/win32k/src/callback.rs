@@ -12,9 +12,10 @@
 //!   procédure est dans le client (`window::send_message`).
 //!
 //! Chaque rappel est un appel en mode utilisateur du thread courant : son
-//! appelant ne tient ni verrou tournant ni rien qu'il faille rendre si le
-//! thread se termine pendant le rappel (ses trames sont alors abandonnées).
-//! Le verrou de USER est rendu le temps du rappel ([`user_mode_callback`]).
+//! appelant ne tient pas de verrou tournant. Si la fin du thread est demandée
+//! avant ou pendant le rappel, il finit avec `STATUS_THREAD_IS_TERMINATING` et
+//! le service rend la main, sans autre rappel ni attente. Le verrou de USER
+//! est rendu le temps du rappel ([`user_mode_callback`]).
 
 use alloc::vec::Vec;
 use core::mem::{offset_of, size_of};

@@ -78,9 +78,9 @@ fn dispatcher_frame(index: u32, argument: u32, length: u32) -> [u8; 16] {
 /// Hors d'un thread de Ps.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, dans un service système, sans rien tenir qu'il faille
-/// rendre si le thread se termine pendant le rappel (ses trames sont
-/// alors abandonnées : `ke::callout`). Peut ne pas revenir.
+/// PASSIVE_LEVEL, dans un service système. Revient toujours : la fin du
+/// thread, demandée pendant le rappel, le finit
+/// (`STATUS_THREAD_IS_TERMINATING`, `crate::exit::end_current_thread`).
 pub fn user_mode_callback(index: u32, argument: &[u8], max_output: usize) -> Result<Vec<u8>, NtStatus> {
     let dispatcher =
         crate::system_dll::current().map(|dll| dll.user_callback_dispatcher).ok_or(STATUS_ENTRYPOINT_NOT_FOUND)?;
@@ -126,9 +126,12 @@ pub fn user_mode_callback_through(
     callback.rip = u64::from(dispatcher);
     callback.rsp = u64::from(esp);
     // SAFETY: a thread of Ps in a service, at PASSIVE_LEVEL, interrupts on
-    // (`sys`); `callback` is the service's frame, for user mode; this frame
-    // holds nothing that a thread ending in its callback must give back.
+    // (`sys`); `callback` is the service's frame, for user mode.
     let CallbackReturn { output, length, status } = unsafe { ke::callout::call_user_mode(&callback) };
+    // It will not run in user mode again: its TEB and its batch are nobody's.
+    if ke::sched::current_thread_end_requested() {
+        return Err(STATUS_THREAD_IS_TERMINATING);
+    }
 
     if status != STATUS_CALLBACK_POP_STACK {
         UserPtr::<u32>::new(teb).write(&exception_list)?;

@@ -315,18 +315,19 @@ pub(super) fn nt_accept_connect_port(arguments: &[u32]) -> NtStatus {
         // A BOOLEAN, in the low byte of its argument.
         let accept = accept as u8 != 0;
         let server = super::current_process().pid();
-        let map = |view: &lpc::ClientView| map_view(&view.section, view.offset, view.size).map(|(base, _)| base);
+        let map = |view: &lpc::ClientView| {
+            let (base, _) = map_view(&view.section, view.offset, view.size)?;
+            let process = super::current_process();
+            let release: lpc::ViewRelease = alloc::boxed::Box::new(move || {
+                let _ = process.with_space(|space| space.unmap_view(u64::from(base)));
+            });
+            Ok((base, release))
+        };
         let Some(accepted) = lpc::accept(header.client_id, header.message_id, server, &info, accept, context, map)?
         else {
             return Ok(STATUS_SUCCESS);
         };
         let port = accepted.port.clone();
-        if let Some((base, _)) = accepted.client_view {
-            let process = super::current_process();
-            port.set_view_release(alloc::boxed::Box::new(move || {
-                let _ = process.with_space(|space| space.unmap_view(u64::from(base)));
-            }));
-        }
         let handle = insert_port(accepted.port)?;
         if context == 0 {
             port.set_context(handle.0);

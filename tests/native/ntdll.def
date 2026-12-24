@@ -7,6 +7,7 @@ EXPORTS
 DbgPrint
 NtClose@4
 NtDeviceIoControlFile@40
+NtFsControlFile@40
 NtOpenFile@24
 NtQuerySystemInformation@16
 NtShutdownSystem@4
@@ -46,3 +47,16 @@ NtCreateSection@28
 NtQueryTimerResolution@12
 NtSetTimerResolution@12
 NtAllocateVirtualMemory@24
+NtQueryAttributesFile@8
+NtSuspendThread@8
+NtCreatePort@20
+NtConnectPort@32
+NtReplyWaitReceivePort@16
+NtAcceptConnectPort@24
+NtCompleteConnectPort@4
+NtRequestWaitReplyPort@12
+NtReplyPort@8
+NtCreateKeyedEvent@16
+NtWaitForKeyedEvent@16
+NtCreateIoCompletion@16
+NtRemoveIoCompletion@20

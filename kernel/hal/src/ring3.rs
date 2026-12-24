@@ -35,7 +35,8 @@ const _: () = assert!(USER_RFLAGS & (3 << 12) == 0, "user mode must run with IOP
 // Execution:
 //   0. `call ring3_thread_first_lower` — down to PASSIVE_LEVEL through
 //      `irql::lower`, which runs the thread's pending kernel APCs (its
-//      suspension, its end) before any user instruction
+//      suspension), then its end if it is requested, before any user
+//      instruction
 //   1. `pop rax` — FS selector → rax; RSP advances to RIP slot
 //   2. `mov fs, ax` — load TEB segment into FS
 //   3. load DS and ES from the user SS selector in the IRET frame
@@ -68,13 +69,15 @@ core::arch::global_asm!(
 /// [`lower`](crate::irql::lower), which runs the DISPATCH and APC interrupts
 /// requested meanwhile (this thread may be switched out, or wait in a kernel
 /// APC); then interrupts off again until IRETQ, which turns them back on in
-/// user mode.
+/// user mode. A thread whose end is already requested ends here
+/// ([`trap::user_exit`](crate::trap)).
 ///
 /// # IRQL: DISPATCH_LEVEL on entry, PASSIVE_LEVEL on return.
 extern "C" fn ring3_thread_first_lower() {
     x86_64::instructions::interrupts::enable();
     crate::irql::lower(crate::irql::Irql::Passive);
     x86_64::instructions::interrupts::disable();
+    crate::trap::user_exit();
 }
 
 /// Exported symbol from the `ring3_iretq_trampoline` global_asm above.

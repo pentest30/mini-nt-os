@@ -79,6 +79,7 @@ VirtualFree@12
 VirtualQuery@12
 WaitForMultipleObjects@16
 WaitForSingleObject@8
+ReleaseMutex@4
 WaitNamedPipeW@8
 WriteConsoleW@20
 WriteFile@20
@@ -124,3 +125,4 @@ lstrlenA@4
 DeviceIoControl@32
 MulDiv@12
 OpenEventW@12
+ResumeThread@4

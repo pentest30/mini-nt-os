@@ -11,14 +11,16 @@
 //! donné. Les rappels s'emboîtent : chaque [`Callout`], dans la pile noyau,
 //! garde la pile initiale d'avant et le rappel qui l'englobe.
 //!
-//! Un thread qui se termine pendant un rappel le fait sur la pile du rappel
-//! (comme NT) : les trames des rappels en cours sont abandonnées, sans que
-//! ce qu'elles possèdent soit rendu.
+//! Un thread dont la fin est demandée pendant un rappel n'est pas terminé
+//! sur la pile du rappel : le rappel finit, `STATUS_THREAD_IS_TERMINATING`
+//! (`ps::end_current_thread`), et chaque service en cours rend la main à son
+//! tour, ce que tiennent ses trames rendu (ADR-034). Un rappel qui
+//! commencerait après la demande ne part pas en mode utilisateur.
 
 use core::ffi::c_void;
 use core::mem::size_of;
 
-use abi::ntstatus::{NtStatus, STATUS_CALLBACK_POP_STACK, STATUS_NO_CALLBACK_ACTIVE};
+use abi::ntstatus::{NtStatus, STATUS_CALLBACK_POP_STACK, STATUS_NO_CALLBACK_ACTIVE, STATUS_THREAD_IS_TERMINATING};
 use hal::trap::KTrapFrame;
 
 use crate::sched;
@@ -48,29 +50,38 @@ struct Callout {
 /// KiCallUserMode : le thread courant exécute en mode utilisateur la trame
 /// `frame` (en général, celle de son service, dont EIP et ESP mènent au
 /// répartiteur des rappels de ntdll) jusqu'à son NtCallbackReturn ; rend ce
-/// que celui-ci a donné.
+/// que celui-ci a donné. Si la fin du thread est demandée, avant ou pendant
+/// le rappel, rend `STATUS_THREAD_IS_TERMINATING`.
 ///
 /// # Safety
 /// Le thread courant est un thread utilisateur, dans un service système,
 /// à PASSIVE_LEVEL, interruptions actives ; `frame` le mène en mode
-/// utilisateur (RPL 3). S'il se termine pendant le rappel, ses trames sont
-/// abandonnées : l'appelant ne tient rien qui doive être rendu à ce
-/// moment-là (verrou, objet attendu par d'autres).
+/// utilisateur (RPL 3).
 ///
 /// # IRQL
-/// PASSIVE_LEVEL. Peut ne pas revenir.
+/// PASSIVE_LEVEL.
 pub unsafe fn call_user_mode(frame: &KTrapFrame) -> CallbackReturn {
     debug_assert_eq!(frame.cs & 3, 3, "a callback to kernel mode");
     let (initial_stack, previous) = sched::current_callout_state();
     let mut callout = Callout { resume: 0, initial_stack, previous, result: None };
     let callout = &raw mut callout;
-    x86_64::instructions::interrupts::without_interrupts(|| {
+    let entered = x86_64::instructions::interrupts::without_interrupts(|| {
+        // Looked at with interrupts masked until the IRETQ: an end requested
+        // later, from another processor, sends an interrupt that user mode
+        // takes.
+        if sched::current_thread_end_requested() {
+            return false;
+        }
         // SAFETY: interrupts masked; `frame` goes to user mode (contract);
         // `on_switch` installs the initial stack it gets; `callout` lives in
         // this frame, which stays as it is until `callback_return` comes
         // back to it.
         unsafe { hal::callout::enter(frame, &raw mut (*callout).resume, on_switch, callout.cast()) };
+        true
     });
+    if !entered {
+        return CallbackReturn { output: 0, length: 0, status: STATUS_THREAD_IS_TERMINATING };
+    }
     // SAFETY: `callback_return` wrote the result before coming back.
     unsafe { (*callout).result }.expect("a callback came back without its result")
 }
@@ -93,8 +104,10 @@ extern "sysv64" fn on_switch(context: *mut c_void, initial_stack: u64) {
 ///
 /// # Safety
 /// Appelé dans le service (ou l'`int 2Bh`) d'un thread utilisateur, sur la
-/// trame de trap de cette entrée ; les trames de l'appel sont abandonnées :
-/// rien de ce qu'elles possèdent ne doit l'être encore.
+/// trame de trap de cette entrée ; sans `STATUS_CALLBACK_POP_STACK`, aussi
+/// dans une interruption qui l'a pris en mode utilisateur, finie. Les trames
+/// de l'appel sont abandonnées : rien de ce qu'elles possèdent ne doit l'être
+/// encore.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL.

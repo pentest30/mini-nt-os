@@ -197,14 +197,17 @@ QEMU, l'ouverture rend `STATUS_OBJECT_NAME_NOT_FOUND`, et l'ICD prendra llvmpipe
 - **La carte n'est allumée que pour ses fichiers**, jusqu'à deux secondes après le dernier. Le début du framebuffer,
   qu'elle perd en s'allumant et en s'éteignant, est gardé puis remis. Un changement de mode de l'écran la suit.
 
-**Un thread tué dans un service.** La première version perdait 256 pages, un tampon, à deux morts sur trois. Ps
-termine un thread par un APC noyau, qui peut tomber au milieu d'un service : sa pile noyau n'est pas déroulée, et ce
-que seule cette pile tient n'est jamais rendu. L'ouverture d'un fichier et un contrôle de périphérique se font donc dans
-une région critique (`ke::apc::in_critical_region`), sauf l'attente d'une demande. Un thread tué pendant cette attente,
-sur un fichier synchrone, laisse encore dans le pool sa demande, et avec elle l'objet fichier et l'objet du thread ; les
-tampons, eux, sont rendus par la fermeture du handle. `SVGA1.EXE` ouvre un fichier asynchrone et n'exerce pas ce cas. Le
-défaut reste entier pour les autres services : sous NT, l'APC de fin attend le retour en mode utilisateur. C'est une
-tâche à part.
+**Un thread tué dans un service.** La première version perdait 256 pages, un tampon, à deux morts sur trois : Ps
+terminait un thread par un APC noyau, qui pouvait tomber au milieu d'un service, et ce que tenait sa pile noyau n'était
+jamais rendu. Des régions critiques autour de l'ouverture d'un fichier et du contrôle d'un périphérique l'évitaient
+ici. La cause est corrigée depuis pour tous les services
+([ADR-034](../03-decisions.md#adr-034--la-fin-dun-thread-est-livrée-à-son-retour-en-mode-utilisateur--un-service-en-cours-rend-toujours-la-main),
+proposée) : la fin attend le retour en mode utilisateur, une attente interrompue annule sa demande, et ces régions sont
+retirées. Il en reste une, dans `io::request::Deferred`, contre la suspension, qui tombe encore au milieu d'un service :
+un thread suspendu avant d'avoir fini les demandes des autres les laisserait attendre. Le scénario `thread-kill` le
+vérifie sous QEMU pour les fichiers, les tubes et les autres services. Pour `\Device\Svga0`, que QEMU n'a pas,
+`SVGA1.EXE` a été rejoué dans VirtualBox sans ces régions (un run, un processeur) : 1 769 pages de sections après le
+premier des treize processus tués, 1 769 après le dernier.
 
 **Les tests.**
 
@@ -216,10 +219,10 @@ tâche à part.
 - *À la main*, dans VirtualBox : `SVGA1.EXE` (`tests/native/svga1.c`) dessine le triangle, le compare pixel par pixel
   (8 192 dedans, 57 344 dehors, à 0 près), fait sept demandes hostiles, change le mode de l'écran, puis tue treize fois
   un processus qui dessine. **Le 2026-12-24, VirtualBox 7.2.22, un et quatre processeurs : PASS.** Chaque ligne
-  « `[svga] the card is off` » après une mort donne le même nombre de pages, 1 769 de sections et 66 de tampons. Rien
-  ne le vérifie tout seul : c'est à lire dans le journal, car `SystemPerformanceInformation` rend encore des zéros au
-  programme. Le témoin : le même noyau sans la région critique du contrôle de périphérique finit à 3 858 pages de
-  sections, 2 089 perdues en treize morts, et le programme dit quand même PASS.
+  « `[svga] the card is off` » après une mort donne le même nombre de pages, 1 769 de sections et 66 de tampons. Le
+  programme ne le vérifie pas : c'est à lire dans le journal. Le témoin, avant l'ADR-034 : le même noyau sans la région
+  critique du contrôle de périphérique finissait à 3 858 pages de sections, 2 089 perdues en treize morts, et le
+  programme disait quand même PASS.
 
 Une image de 256×256 dessinée, attendue et relue prend 1,9 ms en moyenne à un processeur (un run), 3,0 à 3,8 à
 quatre (trois runs), sur 200 images par run.

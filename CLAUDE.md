@@ -87,7 +87,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   d'adresses neuf, image projetée, PEB en `0x7FFDF000`, table de handles, threads vivants, objet attendable) ;
   ETHREAD (TEB sous le PEB, pile noyau, thread Ke 32 bits dans l'espace du processus : `ke::sched::create_user_thread`,
   le descripteur du TEB suit chaque commutation, `hal::gdt::set_teb_base`) ; pile utilisateur avec garde
-  (`create_user_stack`). Fin par APC noyau normal (`exit_thread`) : passage dans l'espace du système, rundown des APC
+  (`create_user_stack`). Fin demandée par un drapeau du thread de Ke (`ke_request_thread_end`, ADR-034 proposée), qui
+  finit ses attentes en mode utilisateur, et faite à son retour en mode utilisateur (`ps::end_current_thread`), le
+  service déroulé ; scénario `thread-kill`. Puis passage dans l'espace du système, rundown des APC
   (`ke_rundown_apcs`) ; le dernier thread ferme les handles et rend l'espace d'adresses, une fois finis les accès
   protégés (`rundown::RundownRef`), puis l'objet processus est signalé ; le *reaper* (thread système) rend piles noyau
   et threads Ke (`ke::sched::delete_thread`). La pile utilisateur grandit par sa garde
@@ -935,9 +937,14 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   attente finit par le thread `ntoskrnl::svga::serve`. La carte s'allume au premier fichier et s'éteint deux secondes
   après le dernier. `tests/native/svga1.c` (`cargo xtask image --initial-command SVGA1.EXE`, à la main dans VirtualBox)
   dessine le triangle, le vérifie et tue un processus qui dessine ; scénario `svga-device` (QEMU : pas de
-  périphérique). La fin d'un thread tombe au milieu d'un service et perd ce que tient sa pile noyau : l'ouverture
-  d'un fichier et un contrôle de périphérique se font dans une région critique (`ke::apc::in_critical_region`), pas
-  encore les autres services.
+  périphérique).
+  La fin d'un thread ne tombe plus au milieu d'un service (ADR-034 proposée) : un service en cours rend toujours la
+  main et ses destructeurs passent. Toute attente en mode utilisateur (`ProcessorMode::User`) a donc une issue de plus,
+  `STATUS_THREAD_IS_TERMINATING`, où le service défait ce qu'il a commencé (une E/S annulée puis attendue par
+  `Request::wait_cancelled`, un client LPC désinscrit) ; une attente en mode noyau doit être bornée par le noyau ; une
+  boucle modale de win32k passe par `queue::check_end`. Un APC noyau normal, donc la suspension, tombe encore au milieu
+  d'un service : `ke::apc::CriticalRegion` là où d'autres threads attendent la suite (`io::request::Deferred`).
+  Scénario `thread-kill` (`tests/native/killthr1.c` : 33 sortes de fins, les pools et les pages libres avant et après).
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal

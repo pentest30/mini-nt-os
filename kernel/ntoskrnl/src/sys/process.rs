@@ -79,8 +79,9 @@ fn image_file_name(section: &Section) -> &str {
 /// NtTerminateProcess(ProcessHandle, ExitStatus) :
 /// - NULL : les autres threads du processus courant se terminent ;
 /// - `NtCurrentProcess()` ou un handle avec `PROCESS_TERMINATE` : le
-///   processus se termine avec `ExitStatus`, et l'appel ne revient pas s'il
-///   s'agit de celui de l'appelant.
+///   processus se termine avec `ExitStatus`. S'il s'agit de celui de
+///   l'appelant, son thread se termine au retour du service, et ne revient
+///   pas en mode utilisateur.
 pub(super) fn nt_terminate_process(arguments: &[u32]) -> NtStatus {
     let (handle, status) = (arguments[0], NtStatus(arguments[1]));
     if handle == 0 {
@@ -91,8 +92,6 @@ pub(super) fn nt_terminate_process(arguments: &[u32]) -> NtStatus {
         Ok(process) => process,
         Err(status) => return status,
     };
-    // Ends the calling thread if the process is its own: nothing on this
-    // stack may own memory by then.
     match ps::terminate_process(process, status) {
         Ok(()) => STATUS_SUCCESS,
         Err(status) => status,
@@ -257,8 +256,8 @@ pub(super) fn nt_resume_thread(arguments: &[u32]) -> NtStatus {
 }
 
 /// NtTerminateThread(ThreadHandle, ExitStatus) : termine le thread
-/// (`THREAD_TERMINATE`, ou `NtCurrentThread()`) ; l'appel ne revient pas
-/// s'il s'agit de l'appelant. NULL désigne le thread courant, sauf s'il est
+/// (`THREAD_TERMINATE`, ou `NtCurrentThread()`) ; l'appelant se termine au
+/// retour du service. NULL désigne le thread courant, sauf s'il est
 /// le dernier de son processus (`STATUS_CANT_TERMINATE_SELF` : c'est au
 /// processus de se terminer).
 pub(super) fn nt_terminate_thread(arguments: &[u32]) -> NtStatus {
@@ -274,8 +273,6 @@ pub(super) fn nt_terminate_thread(arguments: &[u32]) -> NtStatus {
             }
             _ => super::reference_thread(handle, THREAD_TERMINATE)?,
         };
-        // Ends the calling thread if it is the one: nothing on this stack may
-        // own memory by then.
         ps::terminate_thread(thread, exit_status).map(|()| STATUS_SUCCESS)
     };
     status(terminate())

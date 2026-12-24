@@ -13,11 +13,12 @@
 //! Il est rendu le temps d'un rappel en mode utilisateur
 //! ([`crate::callback`], [`crate::hook`]) et des deux attentes de win32k
 //! (la file d'un thread, `queue::wait` ; la réponse à un message envoyé,
-//! `sent`) : [`leave_for`]. Un thread qui se termine pendant un rappel ne le
-//! tient donc pas.
+//! `sent`) : [`leave_for`]. Un thread dont la fin est demandée le reprend en
+//! sortant du rappel ou de l'attente, puis le rend avec son service : il ne
+//! se termine jamais en le tenant (ADR-034).
 //!
 //! C'est un [`KGuardedMutex`] : son détenteur est en région gardée, aucun
-//! APC noyau ne le prend ni ne le termine. Le verrou retient son
+//! APC noyau ne le prend ni ne le suspend. Le verrou retient son
 //! propriétaire (le TID de Ke) : le prendre deux fois dans un thread, ou le
 //! rendre sans le tenir, est un invariant violé (écran STOP).
 //!
@@ -94,8 +95,7 @@ pub fn enter() -> UserLock {
 }
 
 /// UserLeave le temps de `f`, puis UserEnterExclusive : un rappel en mode
-/// utilisateur ou une attente. Si `f` ne revient pas (le thread se termine
-/// pendant un rappel), le verrou reste rendu.
+/// utilisateur ou une attente.
 ///
 /// # Panics
 /// Si le thread courant ne le tient pas.

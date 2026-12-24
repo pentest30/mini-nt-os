@@ -28,7 +28,6 @@ use abi::ntstatus::{
 use abi::svga::*;
 use io_manager::device_file::{Control, DeviceControl, Driver};
 use io_manager::request::{Completed, Deferred, Io, IoEvent, Request};
-use ke::apc::in_critical_region;
 use ke::guarded_mutex::KGuardedMutex;
 
 use crate::card::{Budget, Card, ContextMemory, Owner};
@@ -173,38 +172,34 @@ struct Shared<P> {
 
 impl<P: Ports> Shared<P> {
     /// Does `work` under the lock, then what follows from it: the queue goes
-    /// on, the requests that end are ended, outside the lock. In a critical
-    /// region: the end of a thread killed meanwhile comes after all of it, or
-    /// requests taken off the list would never end.
+    /// on, the requests that end are ended, outside the lock.
     fn with<R>(&self, work: impl FnOnce(&mut State<P>) -> R) -> R {
-        in_critical_region(|| {
-            let mut state = self.state.lock();
-            let result = work(&mut state);
-            let ended = state.advance((self.clock)());
-            let to_do = state.card.is_busy() || !state.waiters.is_empty();
-            let wake = state.asleep && to_do;
-            state.asleep &= !wake;
-            drop(state);
-            ended.run();
-            if wake {
-                self.wake.set();
-            }
-            result
-        })
+        let mut state = self.state.lock();
+        let result = work(&mut state);
+        // Until it has run, the thread cannot be suspended: neither the
+        // requests off the list nor the serving thread wait for its resume.
+        let ended = state.advance((self.clock)());
+        let to_do = state.card.is_busy() || !state.waiters.is_empty();
+        let wake = state.asleep && to_do;
+        state.asleep &= !wake;
+        drop(state);
+        if wake {
+            self.wake.set();
+        }
+        ended.run();
+        result
     }
 
     fn close(&self, owner: Owner) {
-        in_critical_region(|| {
-            self.with(|state| {
-                let Some(_) = state.files.remove(&owner) else { return };
-                state.card.close(owner);
-                if state.files.is_empty() {
-                    state.closed_at = (self.clock)();
-                }
-            });
-            // Even if the card has nothing to do: it goes off later.
-            self.wake.set();
+        self.with(|state| {
+            let Some(_) = state.files.remove(&owner) else { return };
+            state.card.close(owner);
+            if state.files.is_empty() {
+                state.closed_at = (self.clock)();
+            }
         });
+        // Even if the card has nothing to do: it goes off later.
+        self.wake.set();
     }
 }
 
@@ -564,19 +559,17 @@ impl<P: Ports + Send> DeviceControl for SvgaFile<P> {
     }
 
     fn cancel(&self, thread: u32) {
-        in_critical_region(|| {
-            let mut cancelled = Deferred::new();
-            self.shared.with(|state| {
-                state.waiters.retain(|waiter| {
-                    let theirs = waiter.owner == self.owner && waiter.request.requester().thread_id() == thread;
-                    if theirs {
-                        cancelled.finish_status(waiter.request.clone(), STATUS_CANCELLED, 0);
-                    }
-                    !theirs
-                });
+        let mut cancelled = Deferred::new();
+        self.shared.with(|state| {
+            state.waiters.retain(|waiter| {
+                let theirs = waiter.owner == self.owner && waiter.request.requester().thread_id() == thread;
+                if theirs {
+                    cancelled.finish_status(waiter.request.clone(), STATUS_CANCELLED, 0);
+                }
+                !theirs
             });
-            cancelled.run();
         });
+        cancelled.run();
     }
 
     fn cleanup(&self) {

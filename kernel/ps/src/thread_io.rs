@@ -3,7 +3,7 @@
 //!
 //! Le gestionnaire d'E/S confie au thread qui fait une demande ce qu'il faut
 //! pour l'annuler ([`PendingIo`]) ; Ps n'en sait pas plus. À la fin du
-//! thread ([`crate::exit_thread`]), chaque demande qui attend encore est
+//! thread (`crate::exit::exit_thread`), chaque demande qui attend encore est
 //! annulée : elle finit tout de suite, `STATUS_CANCELLED`, ses événements
 //! signalés, au lieu d'attendre des données qui ne viendront peut-être pas
 //! (une lecture de tube) ou d'être jouée (une écriture du son). Un autre

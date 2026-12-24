@@ -63,7 +63,7 @@ use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::ptr;
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use abi::fpu::FxSaveArea;
 use abi::ntstatus::NtStatus;
@@ -1676,6 +1676,29 @@ pub fn current_thread_owner() -> *const c_void {
     // SAFETY: le thread courant vit tant qu'il s'exécute ; `owner` ne change
     // plus après sa création.
     unsafe { (*current_thread()).owner }
+}
+
+/// La fin du thread courant est demandée
+/// (`dispatcher::ke_request_thread_end`) et n'a pas commencé : ses attentes en
+/// mode utilisateur n'attendent plus, et il se termine à son retour en mode
+/// utilisateur. Une boucle qui rend la main au programme pour chaque message
+/// ou chaque rappel la regarde à chaque tour. Faux sans thread de Ke qui
+/// s'exécute (les tests hôte des crates qui s'en servent).
+///
+/// Lu sans verrou : demandée depuis un autre processeur juste après cette
+/// lecture, elle envoie une IPI, que celui-ci prend au plus tard en mode
+/// utilisateur, d'où il revient par la même lecture.
+///
+/// # IRQL
+/// Tout niveau.
+pub fn current_thread_end_requested() -> bool {
+    if prcb::try_current().is_none() || current_thread().is_null() {
+        return false;
+    }
+    // SAFETY: le thread courant vit tant qu'il s'exécute ; un `bool` aligné,
+    // que d'autres processeurs écrivent sous le verrou dispatcher, lu par un
+    // atomique.
+    unsafe { AtomicBool::from_ptr(ptr::addr_of_mut!((*current_thread()).tcb.end_requested)) }.load(Ordering::Acquire)
 }
 
 /// La pile initiale du thread courant et son rappel en mode utilisateur le
