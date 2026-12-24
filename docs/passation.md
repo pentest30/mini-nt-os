@@ -119,7 +119,11 @@
   - **Ce qui change.** Les suites sont dans un `BTreeMap` clé sur leur début.
   - **Vérifié.** Les 190 tests de `mm` ; à part, sur l'hôte, un décommit, un commit et une recherche parmi 4 000 suites
     passent de 67 à 2,3 µs.
-  - **Ce qui reste.** Mesurer le gain dans le jeu et dans Quake.
+  - **Dans le jeu** (2026-12-24, trois essais de chaque noyau) : la part de `mm::vad` passe de 5 à 0,3 %, mais les images
+    par seconde ne changent pas de façon mesurable (4,9 et 5,1), et les arrêts brefs restent
+    ([la mesure](compat/ghost-recon.md#la-première-mission-finie-la-souris-corrigée-le-2026-12-23)).
+  - **Ce qui reste.** Mesurer dans Quake. Dans le jeu, sous VirtualBox, l'armement du minuteur de l'horloge
+    (`hal::timer::arm`) prend 11 à 13 % des relevés.
 - **Le DMA des disques ATA** (`claude/hal-ata-dma`, M8, HAL).
   - **Avant.** Même par blocs de 16 secteurs, 128 Kio prenaient 45 accès aux ports, et chacun arrête un processeur
     virtuel (0,2 ms sous VirtualBox à travers Hyper-V) : il restait arrêté les deux tiers du temps pendant
