@@ -921,6 +921,13 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   [`docs/compat/corrections-reactos.md`](docs/compat/corrections-reactos.md)) ; scénario `display-mode`. Le jeu arrive
   alors à son menu principal, et le mainteneur y joue une mission, jouable et au son normal (VirtualBox, 2026-12-23) :
   **le premier critère du M8 est coché**.
+  La carte 3D de la machine virtuelle, un spike ([`docs/compat/m8-carte-3d.md`](docs/compat/m8-carte-3d.md), ADR-033
+  proposée) : `drivers/video/vmsvga` trouve la SVGA II de VMware (VirtualBox, QEMU `-vga vmware`), la négocie et
+  journalise son offre au démarrage (`ntoskrnl::svga`), sans l'activer ; l'affichage reste à `bochs-dispi` ou `gopfb`.
+  La feature `test-vmsvga` lui fait copier un rectangle, puis, dans VirtualBox avec la 3D, effacer une surface et
+  dessiner un triangle relu pixel par pixel. Une soumission y coûte 52 à 101 µs en un accès aux ports, 320 à 327 en
+  quatre. La 3D ne se vérifie qu'à la main ; scénario `vmsvga-2d` pour la 2D. Aucun jeu ne s'en sert encore : l'ICD
+  reste llvmpipe.
   Suite : [`docs/passation.md`](docs/passation.md).
 - Le code actuel suit l'ancienne architecture (Win32 dans le noyau). **Ne pas étendre** : la partie Win32 de `kernel/ntoskrnl/src/syscall.rs`,
   le générateur de stubs de `kernel/ps/src/loader.rs`, `kernel/ntoskrnl/src/launcher.rs`, `win32/*`, `directx/*`.
@@ -1008,6 +1015,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   disque, et `smss` le lance comme commande initiale (avec `requires = userland, native`).
 - `smp = N` : N processeurs (`-smp` de QEMU, 1 à 32, ADR-029) ; sans elle, ceux de `cargo xtask test --smp N`,
   sinon un. La clé `cpus` nomme les modèles de CPU (`default`, `intel`), pas un nombre.
+- `vga = vmware` : la carte SVGA II de QEMU (`-vga vmware`, en 2D seulement) à la place du VGA standard ; l'affichage
+  va alors à `gopfb` (scénario `vmsvga-2d`).
 - `audio = hda` : la carte son HD Audio de QEMU (`intel-hda`, l'ICH6, et le codec `hda-output`), dont QEMU écrit
   le son dans `sound.wav` du répertoire du run (ADR-030, scénario `sound-devices`).
 - `audio = hda-duplex` : la même carte avec le codec `hda-duplex` sur le pilote audio `none`, dont l'entrée donne du
