@@ -121,6 +121,14 @@ jobs:
             args: --scenario critical-process
           - name: a critical thread ends, CRITICAL_OBJECT_TERMINATION (M5)
             args: --scenario critical-thread
+          - name: threads and processes killed in their services, no memory lost (ADR-034, AMD + Intel)
+            args: --scenario thread-kill
+            userland: true
+            native: true
+          - name: threads killed on four processors, no memory lost (ADR-034)
+            args: --scenario thread-kill --cpu default --smp 4
+            userland: true
+            native: true
           - name: four processors start, smp = 4 (M8, ADR-029)
             args: --scenario smp-boot
           - name: TLB shootdown, both halves of the address space, smp = 3 (M8, ADR-029)

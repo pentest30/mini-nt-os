@@ -1,0 +1,15 @@
+# What a killed thread leaves in the kernel (tests/native/killthr1.c, MinGW,
+# linked to ReactOS's kernel32 and user32): KILLTHR1.EXE takes the place of
+# winlogon.exe.
+features = test-smss, interactive
+requires = userland, native
+initial-command = KILLTHR1.EXE
+cpus     = default, intel
+timeout  = 900
+
+expect = [kill] ready:
+expect = [kill] in all: the pools hold
+expect = [kill] PASS: no end leaves memory in the kernel
+
+forbid = *** STOP:
+forbid = [kill] FAIL
