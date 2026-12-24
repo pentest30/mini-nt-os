@@ -14,11 +14,14 @@
     fe83857e et la sonde, sans correctif temporaire, sur un hôte au repos (les autres processus à 2 %) : « 4527 frames
     479.2 seconds 9.4 fps », « [quake] PASS », « xtask: PASS quake-timedemo (default, 4 CPUs) in 500.8 s » ; ni
     erreur ATA ni STOP. La case est cochée : les deux critères du M8 le sont.
-  - **Ce que ce run ne dit pas.** 9,4 images par seconde sur toute la démo, contre 4,7 à 6,4 sur les 120 premières
-    secondes des runs de mesure, qui avaient les traces du moteur et un `main` plus ancien : la part de chaque
-    différence n'est pas mesurée, et c'est un seul run. L'image n'a pas changé dans les 31 dernières secondes de la
-    démo (seuil : 120 s), ce qui n'a pas été regardé. L'estimation de 10 et 14 images par seconde pour une
-    rastérisation répartie partait des runs avec les traces : elle est à refaire.
+  - **La vitesse.** 9,4 images par seconde, la moyenne du moteur sur toute la démo (au moins 9,0 à l'horloge de
+    l'hôte). Elle ne se compare pas aux 4,7 à 6,4 des runs de mesure, comptés sur les 120 premières secondes : le
+    débit y montait au fil des minutes (de 6,5 à 9,0 dans p5-4s). Ces runs avaient aussi les traces du moteur et
+    un `main` plus ancien ; la part de chaque différence n'est pas mesurée, et c'est un seul run. Les 182 derniers
+    blocs de `demo1.dem` (4 %) répètent une même image : l'image immobile des 31 dernières secondes.
+  - **Sous TCG**, sur un PC où le jeu est là (`third_party/game`), le scénario finit maintenant sur BELOW et
+    échoue, 40 minutes au moins après son début (BELOW vient 2 400 s après celui de la démo) ; le plancher d'avant
+    passait en quelques minutes. Un `cargo xtask test` sans accélérateur y échoue donc.
   - **Ce qui reste.** KVM sous Linux, pas essayé. Le seuil de 20 images par seconde, au M10.
 - **Quake avec les threads GUI libres, et l'horloge à la demande avec WHPX** (`claude/docs-m8-quake-p5`, M8, des
   docs ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)).

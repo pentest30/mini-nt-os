@@ -879,8 +879,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   l'adresse. Le mainteneur a changé le second critère le 2026-12-24 : la démo jusqu'au bout en 800×600 sur 4 cœurs
   de l'hôte, sans plantage, sa vitesse notée ; les 20 images par seconde passent au M10. `quake-timedemo`
   (`smp = 4` ; la sonde attend la fin de la démo 2 400 s au plus, et dit PASS) passe avec WHPX : « 4527 frames
-  479.2 seconds 9.4 fps », en un run (plus que les 4,7 à 6,4 des runs de mesure, sur 120 s et avec les traces du
-  moteur, dont partait l'estimation de 10 à 14, à refaire)
+  479.2 seconds 9.4 fps », en un run (la moyenne de toute la démo, dont le débit monte au fil des minutes : elle ne se
+  compare pas aux 4,7 à 6,4 des runs de mesure, sur 120 s et avec les traces du moteur)
   ([`docs/compat/m8-direct3d.md`](docs/compat/m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)) :
   **les deux critères du M8 sont cochés**.
   Le renommage des fichiers ([`docs/compat/applications.md`](docs/compat/applications.md), les installeurs) :

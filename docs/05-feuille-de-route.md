@@ -198,7 +198,9 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   performance de l'hôte, `main` fe83857e et la sonde qui attend la fin de la démo, la démo va au bout. Le journal
   série du run : « [quake] timedemo demo1: 4527 frames 479.2 seconds 9.4 fps », « [quake] the demo moved: its image
   changed 222 times », « [quake] PASS », puis « xtask: PASS quake-timedemo (default, 4 CPUs) in 500.8 s » ; ni
-  erreur ATA, ni STOP. Sa vitesse : 9,4 images par seconde sur toute la démo, en un run.
+  erreur ATA, ni STOP. Sa vitesse : 9,4 images par seconde, la moyenne du moteur sur toute la démo, en un run (au
+  moins 9,0 à l'horloge de l'hôte, d'après la durée du run). Elle ne se compare pas aux mesures des 120 premières
+  secondes, plus bas : le débit de la démo monte au fil des minutes.
   **Changé par le mainteneur le 2026-12-24.** À la question de ce qu'il fallait faire du critère des 20 images par
   seconde, il a répondu « Le changer ». Le critère demandait qu'un tel jeu affiche au moins 20 images par seconde en
   800×600 sous QEMU avec un accélérateur, sur 4 cœurs de l'hôte (sous TCG, il était hors de portée ; précisé le
@@ -215,8 +217,7 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   processeur et de 4,7 à 6,4 à quatre, deux runs identiques différant de 20 à 30 % : quatre processeurs ne font
   pas mieux qu'un ([la mesure des 2026-12-23 et 24](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)).
   Même répartie parfaitement, sans aucun coût du multiprocesseur, la rastérisation n'en donnerait que 10 à 14 sur
-  l'hôte des mesures : une estimation tirée de ces runs, qui avaient les traces du moteur. Sans elles, la démo entière
-  fait 9,4 images par seconde (le run qui coche la case) : l'estimation est à refaire.
+  l'hôte des mesures (une estimation, sur les mêmes 120 secondes).
 
 ## M9 — Matériel réel et réseau
 
@@ -275,9 +276,10 @@ Linux n'a pas. Ce spike ne conditionne pas la sortie du M9.
   Linux), sur 4 cœurs de l'hôte. Le second critère du M8 jusqu'au 2026-12-24, que le mainteneur a changé ; rangé
   ici, à côté des verrous plus fins, comme proposé au mainteneur, qui n'a pas nommé le jalon. Mesuré au M8 : de 4,7
   à 6,4 images par seconde à quatre processeurs, pas plus qu'à un, sur les 120 premières secondes de la démo et avec
-  les traces du moteur ([la mesure](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)) ; 9,4 sur toute la
-  démo, sans les traces, en un run ([le run](compat/m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)). L'estimation de 10 à 14 images par seconde
-  pour une rastérisation répartie sans aucun coût partait des runs avec les traces : elle est à refaire.
+  les traces du moteur ([la mesure](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)) ; même répartie
+  sans aucun coût, la rastérisation n'en donnerait que 10 à 14 sur ces secondes-là (estimé). Sur toute la démo,
+  9,4 en un run ([le run](compat/m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)) : le débit de la démo monte au fil des minutes, et les
+  deux chiffres ne se comparent pas.
   Les pistes, aucune mesurée : les allers-retours de wined3d à chaque Lock et Unlock d'un tampon, le coût du
   multiprocesseur dans Mino (les shootdowns, le verrou dispatcher disputé, les réveils par IPI), un hôte à quatre
   cœurs de performance, ou KVM.

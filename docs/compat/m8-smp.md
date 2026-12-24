@@ -616,9 +616,10 @@ ne se répartissent pas. Elle suppose aussi le multiprocesseur gratuit : ni atte
 image prendrait alors environ 45 + 105 / 4 = 71 ms sur quatre cœurs entiers, soit 14 images par seconde, et
 45 + 105 / 2 = 98 ms sur les deux cœurs physiques du masque 0xf, soit 10. Les deux restent sous 20. Les runs à
 quatre processeurs mesurent 4,7 à 6,4.
-**À refaire (2026-12-24)** : ces runs avaient les traces du moteur, deux lignes de journal par image écrites sur
-le disque. Sans elles, la démo entière fait 9,4 images par seconde à quatre processeurs, en un run
-([le run](m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)) : l'estimation en partait.
+**Le 2026-12-24**, la démo entière a fait 9,4 images par seconde à quatre processeurs, en un run, sans les traces
+([le run](m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)). Ce chiffre ne se compare pas à
+l'estimation : il couvre toute la démo, dont le débit monte au fil des minutes (de 6,5 à 9,0 images par seconde
+d'une minute à l'autre dans p5-4s), et l'estimation porte sur les 120 premières secondes.
 
 **L'horloge à la demande (PR 305).** 305-1 se compare à p5-1d et 305-4 à p5-4d : les mêmes compteurs, les mêmes
 traces. Le débit fait 6,41 contre 6,54 (−2 %) et 5,26 contre 4,96 (+6 %) : dans l'écart. Il y a environ 100

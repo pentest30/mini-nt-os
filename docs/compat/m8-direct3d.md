@@ -758,16 +758,25 @@ Ni erreur ATA, ni STOP, ni échec de WHPX dans le journal de QEMU. Le moteur com
 4 533 blocs de messages.
 
 **Ce que ce run dit, et ce qu'il ne dit pas.**
-- **La vitesse** : 9,4 images par seconde sur toute la démo, d'après le moteur. Les runs de mesure des 23 et 24
-  décembre donnaient de 4,7 à 6,4 images par seconde à quatre processeurs, mais sur leurs 120 premières
-  secondes seulement. Ils avaient en plus les traces du moteur (deux lignes de journal par image, écrites sur le
-  disque), et un `main` plus ancien (0ad08986 ou c9efa068 : sans la PR 308, et sans la PR 305 sauf dans deux
-  runs). Ce run ne dit pas la part de chacune de ces différences. C'est un seul run, et deux runs identiques de
-  Quake diffèrent de 20 à 30 %. L'estimation de 10 et 14 images par seconde pour une rastérisation répartie sans
-  aucun coût (plus haut) partait des runs avec les traces : elle est à refaire.
-- **L'image** a changé dans 222 des relevés de la sonde (un toutes les 2 s), mais pas dans les 31 dernières
-  secondes de la démo. Le seuil d'échec est de 120 s. Ce qui reste immobile à la fin de la démo n'a pas été
-  regardé : aucune capture n'a été prise.
+- **La vitesse** : 9,4 images par seconde, la moyenne du moteur sur toute la démo (4 527 images en 479,2 s de son
+  temps). L'horloge de l'hôte la borne : le run entier, démarrage compris, a pris 500,8 s d'après `xtask`, soit au
+  moins 9,0 images par seconde. C'est un seul run, et deux runs identiques de Quake diffèrent de 20 à 30 %.
+- **Elle ne se compare pas** aux 4,7 à 6,4 images par seconde des runs de mesure des 23 et 24 décembre, comptées
+  sur les 120 premières secondes de la démo. Dans ces runs, le débit monte au fil des minutes : 6,5, 6,3, 6,5, 7,7
+  puis 9,0 images par seconde d'une minute à l'autre (p5-4s, à quatre processeurs), 5,6, 5,8, 5,6, 5,6 puis 6,9
+  (p4-4c). Les 120 premières secondes sont parmi les plus lentes de la démo.
+- **Ce qui reste à expliquer.** Au rythme de p5-4s sur ses 300 premières secondes (2 164 images), ce run aurait fait
+  le reste de la démo à environ 13 images par seconde, plus que la dernière minute mesurée (9,0). Les runs de
+  mesure avaient aussi les traces du moteur (deux lignes de journal par image, écrites sur le disque), et un `main`
+  plus ancien (0ad08986 ou c9efa068 : sans la PR 308, et sans la PR 305 sauf dans deux runs). Soit le débit monte
+  encore après 300 s, soit ces différences coûtaient plus que les 13 ms de processeur par image estimées pour le
+  journal (les attentes du disque n'y sont pas), soit les deux : la part de chacun n'est pas mesurée. L'estimation
+  de 10 et 14 images par seconde pour une rastérisation répartie sans aucun coût (plus haut) porte sur les
+  120 premières secondes : ce run ne la confirme ni ne la dément.
+- **L'image** a changé dans 222 des relevés de la sonde (un toutes les 2 s), et plus dans les 31 dernières
+  secondes. Les 182 derniers blocs de `demo1.dem` (4 % des images) répètent le même message, le temps du serveur
+  arrêté à 151,5 s (lu dans le fichier) : la fin de la démo est une image immobile. Rendus en 31 s environ, à
+  6 images par seconde, ces blocs ne relèvent pas la moyenne. Le seuil d'échec est de 120 s.
 - **Pas encore** : KVM sous Linux ; le masque 0x35 (quatre cœurs physiques distincts) ; le run sans affinité.
 
 ### Les fautes de pages à zéro du thread de wined3d
