@@ -18,12 +18,14 @@ jobs:
           - { what: diag, ref: cd42c030, cpu: intel }
           - { what: tiny-cache, ref: cd42c030, cpu: default }
           - { what: tiny-cache, ref: cd42c030, cpu: intel }
+          - { what: m7-merge-187, ref: 6d460511, cpu: default }
           - { what: before-cache, ref: '6e7f14aa~1', cpu: default }
-          - { what: before-cache, ref: '6e7f14aa~1', cpu: intel }
           - { what: with-cache, ref: 6e7f14aa, cpu: default }
-          - { what: with-cache, ref: 6e7f14aa, cpu: intel }
-          - { what: m7-merge, ref: 6d460511, cpu: default }
-          - { what: dec-06, ref: 5eb8160e, cpu: default }
+          - { what: before-247, ref: 318b9b68, cpu: default }
+          - { what: after-247, ref: 14b6e6f9, cpu: default }
+          - { what: before-262, ref: d2b46996, cpu: default }
+          - { what: after-262, ref: 393f0875, cpu: default }
+          - { what: after-263, ref: 4d3889d3, cpu: default }
           - { what: dec-23, ref: 8957c86b, cpu: default }
     steps:
       - uses: actions/checkout@v4
@@ -36,10 +38,10 @@ jobs:
           case '${{ matrix.what }}' in
             diag) git apply "$RUNNER_TEMP/p/diag.patch" ;;
             tiny-cache)
-              sed -i 's/^pub const CAPACITY: usize = 2048;/pub const CAPACITY: usize = 16;/' kernel/io/src/sector_cache.rs
-              sed -i 's/^#define ROUNDS 4/#define ROUNDS 10/' tests/native/work1.c
-              sed -i 's/^timeout = .*/timeout = 3000/; s/round 4 done/round 10 done/' tests/boot/session-work/scenario.txt ;;
+              sed -i 's/^pub const CAPACITY: usize = 2048;/pub const CAPACITY: usize = 16;/' kernel/io/src/sector_cache.rs ;;
           esac
+          sed -i 's/^#define ROUNDS 4/#define ROUNDS 10/' tests/native/work1.c
+          sed -i 's/^timeout = .*/timeout = 3000/; s/round 4 done/round 10 done/' tests/boot/session-work/scenario.txt
           git diff --stat
       - run: rustup toolchain install && cargo --version
       - run: >-
