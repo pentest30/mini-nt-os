@@ -691,8 +691,9 @@ pub unsafe fn ke_wait_for_multiple_objects<P: Platform>(
         // thread et `blocks` (count blocs) sont valides (garanti par l'appelant).
         unsafe {
             // Sa fin est demandée, avant l'attente ou pendant qu'un APC noyau
-            // l'interrompait (une suspension).
-            if (*thread).end_requested && wait_mode == ProcessorMode::User {
+            // l'interrompait (une suspension). Le mode d'abord : les tests
+            // hôte d'Io attendent en mode noyau sans thread courant.
+            if wait_mode == ProcessorMode::User && (*thread).end_requested {
                 DISPATCHER_LOCK.release::<P>(old_irql);
                 return STATUS_THREAD_IS_TERMINATING;
             }
