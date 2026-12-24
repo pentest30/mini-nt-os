@@ -726,7 +726,49 @@ détail est dans [`m8-smp.md`](m8-smp.md#étape-9--quake-avec-les-threads-gui-li
   rastérisation donnerait au plus 14 images par seconde sur quatre cœurs entiers, 10 sur les deux cœurs de
   performance de l'hôte.
 
-Le second critère n'est pas atteint.
+Le second critère, tel qu'il était (20 images par seconde), n'est pas atteint.
+
+### La démo jusqu'au bout, le critère changé le 2026-12-24
+
+**La décision.** Le 2026-12-24, à la question de ce qu'il fallait faire du critère des 20 images par seconde, le
+mainteneur a répondu « Le changer ». Le second critère du M8 demande maintenant que Quake joue sa démo jusqu'au
+bout en 800×600, avec un accélérateur, sur 4 cœurs de l'hôte, sans plantage, et que sa vitesse soit notée. Les 20
+images par seconde deviennent un critère du M10 ([la feuille de route](../05-feuille-de-route.md#m10--maturité)).
+
+**La sonde.** Aucun run n'était allé au bout : la sonde arrêtait le moteur 300 s après le début de la démo. Elle
+attend maintenant son résultat 2 400 s au plus (les 4 533 images y tiennent à 1,9 image par seconde) ; une image
+qui ne change plus pendant 120 s reste un échec. Le scénario donne quatre processeurs (`smp = 4`) et attend
+« [quake] PASS » ([le scénario](#le-scénario)).
+
+**Le run.** Le 2026-12-24 de 9 h 31 à 9 h 44, avec WHPX, QEMU tenu sur les cœurs de performance de l'hôte (le
+masque 0xf), sur secteur, sans autre QEMU ; les autres processus prenaient 2 % de l'hôte. Le noyau : `main`
+fe83857e (avec les PR 305 et 308) et la sonde, sans correctif temporaire. Le journal série :
+
+```
+[quake] +4.1 s log: Playing demo from demo1.dem.
+[quake] +484.4 s log: 4527 frames 479.2 seconds   9.4 fps
+[quake] timedemo demo1: 4527 frames 479.2 seconds   9.4 fps
+[quake] the frame rate: 9.4 fps
+[quake] the demo moved: its image changed 222 times, the last 31 s ago
+[quake] PASS
+xtask: PASS quake-timedemo (default, 4 CPUs) in 500.8 s
+```
+
+Ni erreur ATA, ni STOP, ni échec de WHPX dans le journal de QEMU. Le moteur compte 4 527 images ; `demo1.dem` a
+4 533 blocs de messages.
+
+**Ce que ce run dit, et ce qu'il ne dit pas.**
+- **La vitesse** : 9,4 images par seconde sur toute la démo, d'après le moteur. Les runs de mesure des 23 et 24
+  décembre donnaient de 4,7 à 6,4 images par seconde à quatre processeurs, mais sur leurs 120 premières
+  secondes seulement. Ils avaient en plus les traces du moteur (deux lignes de journal par image, écrites sur le
+  disque), et un `main` plus ancien (0ad08986 ou c9efa068 : sans la PR 308, et sans la PR 305 sauf dans deux
+  runs). Ce run ne dit pas la part de chacune de ces différences. C'est un seul run, et deux runs identiques de
+  Quake diffèrent de 20 à 30 %. L'estimation de 10 et 14 images par seconde pour une rastérisation répartie sans
+  aucun coût (plus haut) partait des runs avec les traces : elle est à refaire.
+- **L'image** a changé dans 222 des relevés de la sonde (un toutes les 2 s), mais pas dans les 31 dernières
+  secondes de la démo. Le seuil d'échec est de 120 s. Ce qui reste immobile à la fin de la démo n'a pas été
+  regardé : aucune capture n'a été prise.
+- **Pas encore** : KVM sous Linux ; le masque 0x35 (quatre cœurs physiques distincts) ; le run sans affinité.
 
 ### Les fautes de pages à zéro du thread de wined3d
 
@@ -903,18 +945,20 @@ absente, versions différentes, échappement promis sans réponse). Retirer Wind
 llvmpipe comme renderer, chaque appel de la sonde à 0 jusqu'à la trame présentée, et interdit « Could not load
 the ICD DLL », un refus de version et un STOP ; puis quatre pixels de la capture (`screen`).
 
-`quake-timedemo` (`requires = icd, game`) est un plancher au blocage de la version Direct3D 8 du jeu de référence qui
-suit Mesa 21.3.9 (le débit) : il attend APPDATA donné, la console de Mark V (sa version, son tas), la fenêtre de
-800×600, wined3d sur llvmpipe, la carte que wined3d en tire (« NVIDIA GeForce GTX 470 »), « Input initialized »,
-« Playing demo from demo1.dem. », puis, 300 s plus tard, sans résultat, « [quake] BELOW » et l'image de la démo qui
-change encore (« [quake] the demo moves ») ; il interdit l'anisotropie « locked by driver » (le blocage de Mesa 20.3.5),
-« [quake] BLOCKED » (le moteur mort d'une exception ou arrêté par une erreur), « [quake] FAIL » (le lanceur qui échoue,
-le moteur qui finit sans `timedemo`, une image qui ne change plus pendant 120 s, la limite de 1 500 s) et un STOP. Les
-300 s viennent du critère : les 4 533 images de la démo en prennent 227 à 20 images par seconde, le chargement de son
-niveau le reste. Quand le débit montera, le `timedemo` finira avant : on le montera alors à « [quake] PASS » et au
-débit, puis au plancher de 20 images par seconde. Jusqu'au 2026-12-11, il finissait sur le débordement de pile de Mesa
-20.3.5 (c00000fd, « [quake] BLOCKED ») ; jusqu'à la décision du 2026-12-10, il lançait la version Direct3D 9, au
-plancher de son blocage au compilateur HLSL.
+`quake-timedemo` (`requires = icd, game`, `smp = 4`) vérifie le second critère du M8 tel que le mainteneur l'a
+changé le 2026-12-24 : il attend APPDATA donné, la console de Mark V (sa version, son tas), la fenêtre de 800×600,
+wined3d sur llvmpipe, la carte que wined3d en tire (« NVIDIA GeForce GTX 470 »), « Input initialized »,
+« Playing demo from demo1.dem. », puis la ligne du moteur à la fin de la démo (« [quake] timedemo demo1: N frames S
+seconds F fps »), le débit, l'image qui a changé pendant la démo et « [quake] PASS ». Il interdit l'anisotropie
+« locked by driver » (le blocage de Mesa 20.3.5), « [quake] BLOCKED » (le moteur mort d'une exception ou arrêté par
+une erreur), « [quake] FAIL » (le lanceur qui échoue, le moteur qui finit sans `timedemo`, une image qui ne change
+plus pendant 120 s, la limite de 2 700 s), « [quake] BELOW » (pas de résultat 2 400 s après le début de la démo :
+ses 4 533 images y tiennent à 1,9 image par seconde) et un STOP. Il se lance avec un accélérateur
+(`--accel whpx --host-cores performance`) : sous TCG, la démo est bien plus lente, et le run finit sur BELOW. Le jeu
+n'est pas dans la CI, où le scénario est sauté. Jusqu'au 2026-12-24, c'était un plancher au débit : « [quake]
+BELOW » 300 s après le début de la démo, dont les 4 533 images prennent 227 s à 20 images par seconde. Jusqu'au
+2026-12-11, il finissait sur le débordement de pile de Mesa 20.3.5 (c00000fd, « [quake] BLOCKED ») ; jusqu'à la
+décision du 2026-12-10, il lançait la version Direct3D 9, au plancher de son blocage au compilateur HLSL.
 
 `d3d9-fps` (`requires = icd`) lance `D3D2.EXE` : il attend la zone cliente de 800×600 en (4, 24), la fin de chacune
 des quatre mesures et la réussite, interdit « [fps] FAIL » et un STOP, puis vérifie quatre cases du damier de la

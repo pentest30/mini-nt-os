@@ -1,5 +1,25 @@
 # Notes de passation
 
+- **Le second critère du M8 changé, et coché : Quake joue sa démo jusqu'au bout** (`claude/m8-quake-demo-end`, M8 ;
+  [`compat/m8-direct3d.md`](compat/m8-direct3d.md#la-démo-jusquau-bout-le-critère-changé-le-2026-12-24)).
+  - **La décision.** Le 2026-12-24, le mainteneur a changé le critère des 20 images par seconde (« Le changer »). Quake
+    doit jouer sa démo jusqu'au bout en 800×600, avec un accélérateur, sur 4 cœurs de l'hôte, sans plantage, et sa
+    vitesse est notée. Les 20 images par seconde deviennent un critère du M10, à côté des verrous plus fins : le jalon
+    proposé au mainteneur, qui ne l'a pas nommé. Les ADR ne changent pas.
+  - **Fait.** La sonde (`tests/native/quake1.c`) attend le résultat du moteur 2 400 s au plus après le début de la démo
+    (1,9 image par seconde), et 2 700 s au plus en tout ; une image qui ne change plus pendant 120 s reste un échec. Le
+    scénario donne quatre processeurs, attend PASS, la ligne du moteur et le débit, interdit BELOW, et se lance avec
+    un accélérateur (sous TCG, BELOW ; pas dans la CI, faute du jeu).
+  - **Vérifié** : un run avec WHPX, quatre processeurs, QEMU tenu sur les cœurs de performance de l'hôte, sur `main`
+    fe83857e et la sonde, sans correctif temporaire, sur un hôte au repos (les autres processus à 2 %) : « 4527 frames
+    479.2 seconds 9.4 fps », « [quake] PASS », « xtask: PASS quake-timedemo (default, 4 CPUs) in 500.8 s » ; ni
+    erreur ATA ni STOP. La case est cochée : les deux critères du M8 le sont.
+  - **Ce que ce run ne dit pas.** 9,4 images par seconde sur toute la démo, contre 4,7 à 6,4 sur les 120 premières
+    secondes des runs de mesure, qui avaient les traces du moteur et un `main` plus ancien : la part de chaque
+    différence n'est pas mesurée, et c'est un seul run. L'image n'a pas changé dans les 31 dernières secondes de la
+    démo (seuil : 120 s), ce qui n'a pas été regardé. L'estimation de 10 et 14 images par seconde pour une
+    rastérisation répartie partait des runs avec les traces : elle est à refaire.
+  - **Ce qui reste.** KVM sous Linux, pas essayé. Le seuil de 20 images par seconde, au M10.
 - **Quake avec les threads GUI libres, et l'horloge à la demande avec WHPX** (`claude/docs-m8-quake-p5`, M8, des
   docs ; [`compat/m8-smp.md`](compat/m8-smp.md#étape-9--quake-avec-les-threads-gui-libres)).
   - **Mesuré** le 2026-12-23 (le point 4) et dans la nuit du 24 (p5, puis deux runs avec la PR 305), avec WHPX, QEMU
