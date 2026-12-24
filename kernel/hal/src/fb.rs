@@ -312,6 +312,20 @@ impl Console {
         }
     }
 
+    /// Draw a row of pixels from (x, y). The colours are 0x00_RR_GG_BB.
+    fn draw_row(&mut self, x: u32, y: u32, pixels: &[u32]) {
+        if y >= self.height {
+            return;
+        }
+        for (&color, x) in pixels.iter().zip(x..self.width) {
+            let native = self.to_native(color);
+            // SAFETY: x, y are bounds-checked against framebuffer dims.
+            unsafe {
+                self.fb.add((y * self.stride + x) as usize).write_volatile(native);
+            }
+        }
+    }
+
     /// Draw a character at pixel position (px, py) with explicit fg/bg.
     /// Each source pixel is rendered as a `scale × scale` block.
     fn draw_glyph_px(&mut self, px: u32, py: u32, ch: u8, fg: u32, bg: u32, scale: u32) {
@@ -600,6 +614,25 @@ pub fn draw_rect(x: u32, y: u32, w: u32, h: u32, color: u32) {
             c.fill_rect(x, y, w, h, color);
         }
     });
+}
+
+/// Draw a row of pixels (0x00_RR_GG_BB) from (x, y), clipped to the screen.
+///
+/// # IRQL: PASSIVE_LEVEL
+pub fn draw_pixels(x: u32, y: u32, pixels: &[u32]) {
+    CONSOLE.with(|console| {
+        if let Some(c) = console {
+            c.draw_row(x, y, pixels);
+        }
+    });
+}
+
+/// The 8 rows of a character, bit 0 on the left; a space if the font has not it.
+///
+/// # IRQL
+/// Any level.
+pub fn glyph(character: u8) -> [u8; 8] {
+    FONT.get(usize::from(character.wrapping_sub(0x20))).copied().unwrap_or_default()
 }
 
 /// Draw a string at pixel coordinates with explicit foreground/background.
