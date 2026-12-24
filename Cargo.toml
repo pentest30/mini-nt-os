@@ -22,6 +22,7 @@ members = [
     "drivers/input/vboxmouse",
     "drivers/video/gopfb",
     "drivers/video/bochs-dispi",
+    "drivers/video/vmsvga",
     "libs/fatfs",
     "libs/ntfs",
     "libs/gpt",

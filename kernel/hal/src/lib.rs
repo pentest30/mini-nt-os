@@ -34,6 +34,7 @@ pub mod rtc;
 pub mod serial;
 pub mod smp;
 pub mod splash;
+pub mod svga;
 pub mod symbols;
 pub mod sync;
 pub mod sysenter;
