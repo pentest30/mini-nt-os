@@ -286,7 +286,8 @@ la carte perdue. Le noyau écrit à côté quelle commande il a refusée, et pou
 
 - Un lot de commandes fait au plus 65 472 octets, ce qu'une exécution accepte.
 - Mesa garde ses tampons et les réutilise (ses gestionnaires `pb_cache` et `pb_slab`). Quand le noyau n'a plus de
-  mémoire ou de numéros à donner, la couche attend la dernière barrière, puis redemande une fois. Une surface de 2 Mio
+  mémoire ou de numéros à donner, la couche attend la dernière barrière, puis redemande : une fois pour un objet, une
+  seconde au moins pour un lot de commandes, qu'elle ne peut pas abandonner. Une surface de 2 Mio
   et plus prend sa mémoire sans passer par ces gestionnaires : si elle manque, la couche leur fait d'abord rendre celle
   des surfaces effacées. Sans cela, un programme qui effaçait toutes ses textures pour en charger d'autres n'en obtenait
   plus une seule.
@@ -316,16 +317,33 @@ la carte perdue. Le noyau écrit à côté quelle commande il a refusée, et pou
 4. refait dix de ces images dans une fenêtre de 880×660 : au-delà de 2 Mio, le code de VMware prend la mémoire d'une
    image par un autre chemin, qu'aucune fenêtre plus petite n'emprunte ;
 5. remplit la mémoire de la carte de textures de 8 Mio, les dessine toutes dans une image, la relit, les efface toutes
-   et recommence deux fois : la mémoire doit revenir, aux 24 Mio près que Mesa garde ;
+   et recommence deux fois : la mémoire doit revenir, à trois textures près ;
 6. recommence tout dans un second processus, avec `GALLIUM_DRIVER=llvmpipe` (et deux petites textures par tour).
 
-**Le 2026-12-24, VirtualBox 7.2.22 : PASS** par `svga` puis par llvmpipe, en trois runs (deux à quatre processeurs, un
-à un seul). Sous QEMU, `opengl-triangle` et `d3d9-triangle` passent par llvmpipe avec la même DLL, sur AMD et Intel.
-Cent images de 256×256 prennent de 430 à 1 092 ms par la carte, de 978 à 1 212 ms par llvmpipe : sur un hôte chargé et
-une si petite image, cela ne compare rien. L'étape 4 mesurera la vitesse, sur une vraie scène.
+**Le 2026-12-25, VirtualBox 7.2.22 : PASS** par `svga` puis par llvmpipe, un run à quatre processeurs et un à un seul,
+avec l'ICD qu'`icd-build` a construit d'une traite. La mémoire (248 Mio, dans une machine de 512) tient 29 textures au
+premier tour et 26 au dernier ; quatre tours, dans un essai à part, n'en perdent pas plus : ce n'est pas une fuite. Que
+les trois autres soient des surfaces gardées par Mesa se déduit de son code (un cache de 16 Mio et la dernière texture
+dessinée), ce n'est pas mesuré. Sous QEMU, `opengl-triangle` et `d3d9-triangle` passent par llvmpipe avec la même DLL,
+sur AMD et Intel.
 
-**Direct3D 9 aussi, au premier essai** : la sonde de `d3d9-triangle` (`D3D1.EXE`), lancée une fois de la même façon,
-dessine son triangle par la carte, que wined3d reconnaît (« VMware SVGA 3D »). Rien de plus n'est essayé : c'est l'étape 4.
+**Pas de gain de vitesse ici** : cent images de 256×256 prennent 554 ms par la carte et 664 par llvmpipe à quatre
+processeurs, 314 et 244 à un seul (un run chacun). Une si petite image coûte surtout sa relecture. L'étape 4 mesurera
+une vraie scène.
+
+**Une carte perdue** n'a été essayée que simulée, par un ICD modifié pour l'essai : deux contextes partagent une
+texture, et chaque lot est refusé à partir du soixantième. Le programme se figeait ; il va au bout depuis. Aucun test
+du dépôt ne le rejoue.
+
+**Corrigé à la lecture, sans essai** : un manque d'événements ne perd plus la carte ; une attente bornée compte le temps
+passé à redemander ; les réserves de tampons ne sont plus détruites deux fois quand leur création échoue ; les événements
+sont fermés avec l'écran. **Vu, pas corrigé**, dans les fichiers de Mesa : `vmw_mob_pools_init` détruit deux fois une
+réserve si l'une de ses petites allocations échoue, et `wgl.c` ne rend pas la couche logicielle (quelques octets) quand
+`svga` est choisi.
+
+**Direct3D 9 aussi, au premier essai** : la sonde de `d3d9-triangle` (`D3D1.EXE`), lancée de la même façon, dessine son
+triangle par la carte, que wined3d reconnaît (« VMware SVGA 3D »), en deux runs sur deux. Rien de plus n'est essayé :
+c'est l'étape 4.
 
 | Où | Quel pilote | Comment |
 |---|---|---|
