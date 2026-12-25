@@ -85,6 +85,8 @@ commands:
                               the free room each installation needs; one not
                               fetched is skipped
           --app ID            only this application of the bench (repeatable)
+          --icd               the Mesa ICD (icd-build) and its licence notices
+                              on C:, for a program that draws with OpenGL
   lint    the docs a merge can damage, each boot scenario in CI or left
           out with a reason, rustfmt --check, the generated service tables
           up to date, then clippy -D warnings on the host and the bare-metal
@@ -268,6 +270,7 @@ fn install_image(ws: &Workspace, mut args: Args) -> Result<()> {
     // The installers of the M7 bench, which a person starts from the desktop.
     let all_apps = args.flag("--apps");
     let app_ids = args.values("--app")?;
+    let icd = args.flag("--icd");
     args.finish()?;
     let apps =
         (all_apps || !app_ids.is_empty()).then(|| apps::select(if all_apps { &[] } else { &app_ids })).transpose()?;
@@ -278,25 +281,39 @@ fn install_image(ws: &Workspace, mut args: Args) -> Result<()> {
     let files = if apps.is_some() { shell_userland_files(ws)? } else { userland_files(ws)? };
     let mut files = files.ok_or("fetch ReactOS first: cargo xtask fetch-userland")?;
     let apps = apps.map(|apps| apps::fetched(ws, &apps, "image"));
+    let icd_files = icd
+        .then(|| icd::disk_files(ws).ok_or("image: --icd needs the ICD of the pinned sources (cargo xtask icd-build)"))
+        .transpose()?;
     let artifacts = build(ws, Some(&features))?;
     // Even with the real winlogon: it starts MINOINIT.EXE at the first boot.
     let native = native::build(ws)?
         .ok_or_else(|| format!("image: the native programs need {}", native::missing_tool().unwrap_or("a compiler")))?;
     add_image_programs(&mut files, native, &initial_command)?;
+    // The DLLs that they import and that the userland's closure has not
+    // (opengl32, d3d9), as for a scenario.
+    let imported = userland::program_imports(ws, &files);
+    files.extend(imported);
     let run_dir = ws.target.join("xtask").join("image-source");
     let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &files)?;
-    // With the bench, `C:` is a disk of its own, larger than the ramdisk the
-    // loader takes (64 MiB at most), as for a scenario `app = ID`.
-    let system = match &apps {
-        Some(apps) => {
+    // With the bench or the ICD, `C:` is a disk of its own, larger than the
+    // ramdisk the loader takes (64 MiB at most), as for a scenario `app = ID`
+    // or `requires = icd`.
+    let on_disk = icd_disk_lines(&files, icd_files.as_deref().unwrap_or_default());
+    let system = match (&apps, &icd_files) {
+        (Some(apps), _) => {
             let image = run_dir.join("system.img");
             let free_mib = apps.iter().map(|(app, _)| app.free_mib).sum();
             let names: Vec<&str> = apps.iter().map(|(app, _)| app.id).collect();
             println!("xtask: image: C:\\APPS: {}", if names.is_empty() { "none".into() } else { names.join(", ") });
-            apps_disk(ws, &run_dir, &image, &files, &image_apps(apps), free_mib)?;
+            apps_disk(ws, &run_dir, &image, &on_disk, &image_apps(apps), free_mib)?;
             image
         }
-        None => esp.join("fat.img"),
+        (None, Some(icd_files)) => {
+            let image = run_dir.join("system.img");
+            icd_disk(ws, &run_dir, &image, &files, icd_files)?;
+            image
+        }
+        (None, None) => esp.join("fat.img"),
     };
     if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
