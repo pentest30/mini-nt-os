@@ -358,6 +358,11 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: a session that works until its pools hold, no leak (M7, AMD + Intel)
+            args: --scenario session-work
+            userland: true
+            native: true
+            fsck: true
           - name: the ReactOS apitests of ntdll and kernel32, above their floors (M5)
             args: --scenario rostests --scenario rostests-kernel32
             userland: true

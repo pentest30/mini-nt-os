@@ -427,7 +427,9 @@ fuite de pool mesurable ».
 pool paginé et le non paginé (`mm::pool::Pool::tag_records`, `mm::pool::merged_tags`, `abi::SystemPoolTag32`).
 Presque tout le noyau alloue par l'allocateur de Rust, sous « Rust ».
 
-Le scénario `session-work` (`tests/native/work1.c` comme shell d'`Administrator`) fait quatre tours de travail :
+Le scénario `session-work` (`tests/native/work1.c` comme shell d'`Administrator`) fait des tours d'un même travail
+(quatre le 2026-11-24 ; jusqu'à ce que les pools tiennent, depuis [le
+2026-12-24](#cent-onze-kilo-octets-dun-coup-le-2026-12-24)) :
 - un fichier écrit ;
 - `cmd.exe /c copy` (un processus console) ;
 - `notepad.exe` qui l'ouvre, puis se ferme sur WM_CLOSE.
@@ -435,8 +437,8 @@ Le scénario `session-work` (`tests/native/work1.c` comme shell d'`Administrator
 Après chaque tour, il lit les pools une fois qu'ils ne bougent plus : trois lectures à 500 ms d'écart qui
 s'accordent. Ce qui finit après un processus a eu lieu à ce moment-là : les piles du *reaper*, le ménage de `csrss`
 pour un client mort, et les octets d'image que tenait la section de `notepad.exe` (344 Ko, qui allaient et venaient
-avec une attente fixe). Le premier tour remplit les caches. De la fin du tour 2 à celle du tour 4, les pools peuvent
-grandir de 256 octets au plus. Puis ExitWindowsEx arrête le système (`session-shutdown`).
+avec une attente fixe). Le premier tour remplissait les caches, et de la fin du tour 2 à celle du tour 4 les pools
+pouvaient grandir de 256 octets au plus. Puis ExitWindowsEx arrête le système (`session-shutdown`).
 
 **Les fuites trouvées**, environ 49 Ko par tour au départ, chacune trouvée par des traces temporaires jamais
 commitées (le nombre d'objets de chaque type d'Ob, les allocations vivantes de Rust par taille, la pile d'appels
@@ -462,6 +464,82 @@ Vérifié par mutation : sans le filtre de la sonde, les pools grandissent de 97
 **Vu, gardé comme ReactOS.** Le thread d'entrée des consoles de `consrv` ferme, en partant, le handle de son propre
 bureau. NtUserCloseDesktop le refuse (`ERROR_BUSY`), comme celui de ReactOS. Chaque console qui part laisse donc un
 handle de bureau chez `csrss`, sans croissance du pool mesurée sur quatre tours.
+
+### Cent onze kilo-octets d'un coup (le 2026-12-24)
+
+**Le constat.** Sur `main` (`1732a67e`), `session-work` échoue sur AMD et Intel : les pools prennent 111 Ko au tour 3,
+puis ne bougent plus au tour 4. La CI ne lançait pas ce scénario.
+
+**La méthode.** Un noyau de diagnostic, jamais fusionné, garde la pile d'appels de chaque bloc vivant et dit après
+chaque tour ce qui a changé. La sonde fait 10 tours, puis 40. En CI, dix autres noyaux, choisis dans l'histoire de
+`main`, font 10 tours chacun.
+
+**La cause : un cache qui finit de se remplir, pas une fuite.** Un volume FAT monté garde 2 048 secteurs en mémoire
+(`io::sector_cache`). Il les prenait un par un, et `C:` en tenait 1 861 à la fin du tour 2. Quand
+l'écrivain paresseux réécrit les ruches (SYSTEM fait 200 Ko, SOFTWARE 692 Ko), les 190 places qui restent se prennent
+d'un coup : 187 places et leur index font 101 696 des 108 794 octets de ce tour, en CI. À 2 048 le cache est plein, et
+en 40 tours le saut ne revient pas. Avec un cache de 16 secteurs, le même tour ne prend plus que 7 098 octets.
+
+**Depuis quand.** Le tour 3 de chaque noyau, sur AMD, en CI :
+
+| Noyau | Tour 3 | Paliers ensuite |
+|---|---|---|
+| `6d460511` (la mesure du M7, 2026-11-25) | 0 | un de 480 octets au tour 7 |
+| avant `6e7f14aa` | +146 | le même |
+| `6e7f14aa` (le cache, PR 232, 2026-12-10) | +266 944 | le même |
+| avant la PR 247 | +272 434 | ± 480 |
+| PR 247 (les services démarrent, 2026-12-13) | +271 560 | 1,5 à 2,4 Ko tous les deux tours |
+| PR 263 (2026-12-17) | +115 026 | les mêmes |
+
+Le commit est `6e7f14aa`. Le saut est plus petit depuis la PR 263 : le cache est plus rempli quand la session s'ouvre.
+Les 269 536 octets vus une fois le 2026-12-11 (la PR 251) ont la taille, le tour et la date de ce remplissage ; leur
+journal n'existe plus, c'est une déduction.
+
+**Un second palier, plus petit.** Depuis la PR 247, `userinit` annonce la session à PlugPlay (CMP_Report_LogOn, par
+RPC). `umpnpmgr` demande alors l'identité de l'appelant (FSCTL_PIPE_IMPERSONATE), que NPFS ne sait pas donner. Il
+refuse, et `userinit` recommence toutes les 5 s, 30 fois au plus. Les cinq premiers appels font chacun démarrer un
+thread à la réserve de `ntdll` dans `svchost`, 2 Ko environ par thread. Elle s'arrête à cinq, sa règle
+(`WORKERTHREAD_CREATION_THRESHOLD`) : aucun de plus dans les 140 s suivantes. Après son dernier essai, `userinit` se
+termine, et les pools perdent 84 Ko.
+
+**Les corrections.**
+1. **Le cache prend sa mémoire au montage** (`State::new`) : ses places, et une table de listes au lieu d'un
+   `BTreeMap`. Lire ou écrire n'alloue plus rien, ce qui se faisait sous un verrou tournant. Chaque volume FAT monté
+   coûte donc 1,1 Mio tout de suite ; un volume dont on se sert y arrivait déjà.
+2. **La mesure cherche ce qui revient à chaque tour.** Aucun tour fixé d'avance ne convient : ceux où démarrent les
+   threads de `svchost` changent avec la vitesse de l'hôte. `work1.c` travaille donc jusqu'à ce que les pools tiennent
+   dans 384 octets pendant six tours de suite, et échoue s'ils n'y arrivent pas en 48 tours. Les lectures de tubes qui
+   attendent dans les services font varier les pools de 320 octets au plus, dans les deux sens, et peuvent cacher une
+   partie d'une fuite. Une fuite de 118 octets par tour est donc toujours vue ; l'ancienne mesure en laissait passer
+   128. Ce qui ne revient que tous les sept tours ou plus peut échapper à la mesure.
+
+**Les vérifications** (le 2026-12-24 et le 25, sur le PC du mainteneur, sous TCG) :
+
+| Noyau et limite | AMD | Intel |
+|---|---|---|
+| corrigé, 512 octets | passe au tour 12 | passe au tour 16 |
+| corrigé, 384 octets (deux runs) | passe aux tours 18 et 19 | passe au tour 19, deux fois |
+| la vue d'un client laissée chez `csrss` (512) | échoue : +11 024 octets en six tours | |
+| la sonde de `smss` garde chaque processus (512) | échoue : +295 240 octets en six tours | |
+| 96 octets perdus par tour (512) | **passe** au tour 31 : la fuite n'est pas vue | |
+| 96 octets perdus par tour (384) | échoue, en 32 tours et en 48 | |
+
+La limite était d'abord de 512 octets. La fuite de 96 octets y échappait : une lecture de tube finie dans la fenêtre
+en cachait 64. Une fenêtre plus longue la verrait aussi, mais une session sans fuite y échouerait parfois, d'après
+des simulations sur les séries mesurées. Tests hôte d'Io : le cache n'alloue qu'à sa création (l'ancien échoue), et
+rend ce que tient le disque après 20 000 lectures et écritures au hasard.
+
+Le plafond était d'abord de 32 tours. Deux marches qui ne viennent qu'une fois coupent les tours calmes : la table de
+handles vers le tour 25, puis la fin de `userinit`. Un hôte lent aurait pu manquer de tours ; 48 en laissent assez.
+
+**Vu en chemin, pas corrigé.**
+- FSCTL_PIPE_IMPERSONATE manque à NPFS : d'où les 30 essais de `userinit`, ses cinq threads dans `svchost`, et les
+  premiers tours agités.
+- L'index des pages d'une section d'image prend un nœud (192 octets) tous les sept tours environ : une de ses pages est
+  lue pour la première fois à chaque tour à peu près. Chaque page ne l'est qu'une fois, donc la taille de l'image borne
+  cette croissance. C'est une déduction : la trace couvrait l'autre chemin de `Section::page`, et n'y a rien montré.
+- Un palier de 3 Ko environ vers le tour 25 : une table de handles qui double, sans doute celle de `csrss`, où chaque
+  console laisse un handle de bureau (comme ReactOS). Pas vérifié.
 
 ## La suite
 
