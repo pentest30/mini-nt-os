@@ -320,6 +320,36 @@ pub unsafe fn start_processor(_base: u64, _start: &Start, _main: ProcessorMain) 
     false
 }
 
+/// Retire pour toujours le processeur courant, le numéro `number`, le dernier
+/// démarré : son horloge arrêtée, il quitte les processeurs démarrés
+/// ([`crate::pcr::active_count`] en compte un de moins), puis s'arrête,
+/// interruptions masquées. Plus rien ne lui est demandé : ni thread, ni TLB
+/// shootdown. Les traductions que garde son TLB ne servent plus qu'à son code
+/// et à sa pile, qui restent projetés.
+///
+/// # Panics
+/// Si le processeur n'est pas le dernier démarré, ou s'il est celui de
+/// démarrage.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, avant que le processeur entre dans l'ordonnancement de Ke.
+#[cfg(target_os = "none")]
+pub fn retire(number: u32) -> ! {
+    assert_eq!(crate::pcr::current_number(), number, "a processor retires itself");
+    x86_64::instructions::interrupts::disable();
+    crate::timer::stop_processor_clock();
+    // Under the shootdown lock: those in progress get their answer (the lock
+    // polls the requests), the next ones do not count this processor.
+    crate::tlb::exclusive(|| crate::pcr::withdraw(number));
+    crate::ipi::freeze()
+}
+
+/// Host build (tests, `cargo check`): no processor to retire.
+#[cfg(not(target_os = "none"))]
+pub fn retire(number: u32) -> ! {
+    unreachable!("processor {number} never started")
+}
+
 /// L'entrée d'un AP dans la moitié haute, appelée par le trampoline sur sa
 /// pile, interruptions masquées, sur les tables du trampoline.
 #[cfg(target_os = "none")]

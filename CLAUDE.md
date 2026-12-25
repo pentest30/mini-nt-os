@@ -961,8 +961,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   une scène de 340 dessins (`tests/native/d3d3.c`, scénario `d3d9-draws`, par llvmpipe) de 3,4–7,2 à 18–20, sa plus
   longue trame de 769–899 ms à 70–84. Aucun jeu n'y est encore essayé.
   Un défaut de VirtualBox avec Hyper-V : dans une machine à plusieurs processeurs, son horloge virtuelle s'arrête tant
-  qu'un thread occupe le dernier (`docs/compat/vbox.md`) ; rien n'est contourné, une machine à un processeur ne l'a
-  pas. Scénario `smp-clock` (`tests/native/smpclk1.c`), qui passe sous QEMU.
+  qu'un thread occupe le dernier (`docs/compat/vbox.md`). Mino l'essaie au démarrage, dans VirtualBox seulement, et
+  retire ce processeur si l'horloge s'arrête (`ntoskrnl::smp::retire_the_clock_processor`, `hal::smp::retire`) : il en
+  reste un de moins. Scénarios `smp-clock` (`tests/native/smpclk1.c`) et `retire-processor`, sous QEMU.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal

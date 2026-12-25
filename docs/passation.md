@@ -1,5 +1,23 @@
 # Notes de passation
 
+- **L'horloge de VirtualBox à plusieurs processeurs : contournée** (`claude/gracious-benz-014c67`, M8, `hal::smp` et
+  `ntoskrnl::smp` ;
+  [`compat/vbox.md`](compat/vbox.md#contourné--lhorloge-virtuelle-sarrête-quand-un-thread-occupe-le-dernier-processeur-hyper-v)).
+  - **Avant.** À travers Hyper-V, l'horloge d'une machine à plusieurs processeurs s'arrêtait tant qu'un thread occupait le
+    dernier, jusqu'à 2 000 ms sur 2 000.
+  - **Ce qui change.** Au démarrage, dans VirtualBox seulement, le dernier processeur calcule et regarde l'horloge ; si
+    elle s'arrête trois fois de suite, il est retiré. Rien ne change ailleurs, ni dans l'ordonnanceur.
+  - **Le prix.** Un processeur virtuel, et 0,3 à 0,4 s au démarrage. Rien par appel système.
+  - **Les autres voies, mesurées** : une lecture de l'APIC au retour en mode utilisateur coûte 3 à 7 % d'un appel court et
+    laisse un calcul arrêter l'horloge ; une horloge propre au dernier processeur n'y fait rien ; un processeur qui guette
+    marche, mais occupe un cœur de l'hôte ; aucun réglage essayé de VirtualBox n'y fait rien.
+  - **Vérifié** le 2026-12-25 : dans VirtualBox, `SMPCLK1.EXE` passe à quatre processeurs (trois utilisés) et à cinq
+    (quatre) ; à quatre, `D3D2.EXE` va enfin au bout par la carte (un run). Sous QEMU :
+    `retire-processor` (nouveau) et `smp-boot`. `cargo xtask lint` et les tests hôte de `hal`. Le reste en CI.
+  - **Pas vérifié** : un VirtualBox qui a VT-x pour lui, où l'essai doit garder tous les processeurs ; la scène de jeu
+    de `D3D3.EXE` à quatre processeurs.
+  - **Au choix du mainteneur** : garder ce contournement ou s'en tenir à un processeur, et signaler le défaut à VirtualBox
+    (la cause et la sonde sont dans la page).
 - **Direct3D 9 par la carte 3D de VirtualBox, comparé à llvmpipe** (`claude/wined3d-svga-d54ac0`, M8, étape 4 du
   [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré) ;
   [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#wined3d-par-la-carte)).
@@ -8,8 +26,8 @@
     `d3d9-fps` ; 18 à 20 contre 3,4 à 7,2 dans une scène de 340 dessins, dont la plus longue trame passe de 769–899 ms à
     70–84. Aucun défaut de Mino n'était à corriger.
   - **À plusieurs processeurs**, l'horloge de VirtualBox s'arrête tant qu'un programme occupe le dernier
-    ([`compat/vbox.md`](compat/vbox.md#ouvert--lhorloge-virtuelle-sarrête-quand-un-thread-occupe-le-dernier-processeur-hyper-v)).
-    Rien n'est contourné ; trois voies y sont décrites, au choix du mainteneur.
+    ([`compat/vbox.md`](compat/vbox.md#contourné--lhorloge-virtuelle-sarrête-quand-un-thread-occupe-le-dernier-processeur-hyper-v)).
+    Contourné depuis (l'entrée au-dessus).
   - **Ce qui change.** `D3D3.EXE` (`tests/native/d3d3.c`, scénario `d3d9-draws`, sauté sans l'ICD) mesure le premier
     dessin d'un shader ou d'un état, et une scène de jeu. `D3D2.EXE` dit quel pilote dessine et sa plus longue trame ; sa
     borne de 500 tours ne vaut plus qu'à un processeur par llvmpipe. `SMPCLK1.EXE` (`tests/native/smpclk1.c`, scénario

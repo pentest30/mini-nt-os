@@ -139,6 +139,8 @@ jobs:
             native: true
           - name: four processors start, smp = 4 (M8, ADR-029)
             args: --scenario smp-boot
+          - name: the last of four processors retires, as in VirtualBox (M8, ADR-029)
+            args: --scenario retire-processor
           - name: TLB shootdown, both halves of the address space, smp = 3 (M8, ADR-029)
             args: --scenario tlb-shootdown
           - name: four threads computing at once on four processors (M8, ADR-029)

@@ -12,6 +12,10 @@
 //! prêts que leur affinité lui permet (ADR-029). Un thread noyau par AP, que
 //! son affinité y mène, vérifie qu'ils s'exécutent tous à la fois
 //! ([`check_scheduling`]).
+//!
+//! Dans VirtualBox seulement, le dernier processeur est retiré avant s'il
+//! arrête l'horloge de la machine quand il calcule
+//! ([`retire_the_clock_processor`]).
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -101,11 +105,134 @@ pub fn start(rsdp: u64) {
     check_clocks();
     check_shootdown();
     check_batched_shootdown();
+    let retired = retire_the_clock_processor();
     if hal::pcr::active_count() > 1 {
         SCHEDULING.store(true, Ordering::Release);
         check_scheduling();
-        crate::clock_check::at_rest("smp");
+        crate::clock_check::at_rest("smp", if retired { REST_MEASURES_AFTER_STOP } else { 1 });
         check_short_waits();
+    }
+}
+
+/// Un silence de l'horloge du processeur de démarrage qui la dit arrêtée, en
+/// millisecondes : elle interrompt au moins toutes les 10 ms.
+const STOPPED_CLOCK_MS: u64 = 100;
+
+/// Le temps qu'a le dernier processeur pour voir ce silence, en
+/// millisecondes : l'horloge de VirtualBox s'arrête jusqu'à 150 ms après
+/// qu'il s'est mis à calculer.
+const CLOCK_STOP_ROUND_MS: u64 = 500;
+
+/// Les essais, tous nécessaires pour retirer un processeur : un hôte chargé
+/// peut arrêter une fois le processeur de démarrage 100 ms.
+const CLOCK_STOP_ROUNDS: u32 = 3;
+
+/// Les mesures de l'horloge au repos après ces essais, qui l'ont arrêtée : 300
+/// ms chacune, le temps que VirtualBox rattrape son retard.
+const REST_MEASURES_AFTER_STOP: u32 = 5;
+
+/// Aucun processeur n'est à retirer.
+const NO_PROCESSOR: u32 = u32::MAX;
+
+/// Le processeur qui doit se retirer ([`processor_main`]).
+static RETIRING: AtomicU32 = AtomicU32::new(NO_PROCESSOR);
+
+/// Contourne un défaut de VirtualBox (docs/compat/vbox.md, « Contourné :
+/// l'horloge virtuelle s'arrête ») : quand il passe par Hyper-V, l'horloge
+/// d'une machine à plusieurs processeurs s'arrête tant que le dernier
+/// calcule. Le thread de l'hôte qui exécute ce processeur fait avancer tous
+/// les timers, et rien ne l'en fait sortir. Si le dernier processeur démarré
+/// le montre ([`clock_stops_while_busy`]), il est retiré : arrêté, il laisse
+/// ce thread aux timers.
+///
+/// Hors de VirtualBox, ne fait rien. Dans un VirtualBox sans ce défaut
+/// (l'accélération sans Hyper-V, une version corrigée), tous les processeurs
+/// restent. La feature `test-retire-processor` fait l'essai puis le retrait
+/// partout, quoi que dise l'essai (scénario `retire-processor`).
+///
+/// Rend `true` si le processeur est retiré. Sans TSC étalonné
+/// (`hal::timer::one_shot`), ne fait rien non plus : l'essai lirait l'heure
+/// de l'horloge arrêtée, sans fin.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage, avant que les autres
+/// ordonnancent.
+fn retire_the_clock_processor() -> bool {
+    let forced = cfg!(feature = "test-retire-processor");
+    let count = hal::pcr::active_count();
+    if count < 2 || !hal::timer::one_shot() || !(forced || hal::vmmdev::find().is_some()) {
+        return false;
+    }
+    let last = count - 1;
+    let (start, frequency) = hal::timer::performance_counter();
+    let stops = clock_stops_while_busy(last);
+    let elapsed_ms = hal::timer::performance_counter().0.saturating_sub(start) / (frequency / 1_000).max(1);
+    match stops {
+        Some(true) => log::warn!(
+            "[smp] the clock stops while processor {last} computes, seen in {elapsed_ms} ms: a defect of VirtualBox (docs/compat/vbox.md)"
+        ),
+        Some(false) => log::info!("[smp] the clock runs while processor {last} computes, seen in {elapsed_ms} ms"),
+        None => log::error!("[smp] processor {last} did not say whether the clock runs while it computes"),
+    }
+    (stops == Some(true) || forced) && retire(last)
+}
+
+/// L'horloge du processeur de démarrage s'arrête tant que le processeur
+/// `last`, inactif, calcule : [`CLOCK_STOP_ROUNDS`] essais de suite le
+/// disent. `None` s'il n'a pas répondu.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage.
+fn clock_stops_while_busy(last: u32) -> Option<bool> {
+    for _ in 0..CLOCK_STOP_ROUNDS {
+        if run_on_within(last, clock_stops, 0, CLOCK_STOP_ROUND_MS + WORK_TIMEOUT_MS)? == 0 {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// Fait se retirer le processeur `last`, le dernier démarré, inactif
+/// (`hal::smp::retire`) : il ne compte plus parmi les processeurs. `false`
+/// s'il n'a pas répondu : il reste.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sur le processeur de démarrage, avant que les autres
+/// ordonnancent.
+fn retire(last: u32) -> bool {
+    let retired = || hal::pcr::active_count() == last;
+    RETIRING.store(last, Ordering::Release);
+    if !wait_for(retired) {
+        // Withdrawn, unless the processor has just taken it.
+        if RETIRING.compare_exchange(last, NO_PROCESSOR, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            log::error!("[smp] processor {last} did not retire");
+            return false;
+        }
+        while !retired() {
+            core::hint::spin_loop();
+        }
+    }
+    log::warn!("[smp] processor {last} retired: {last} left");
+    true
+}
+
+/// Sur le dernier processeur : calcule, sans rien qui rende la main à
+/// l'hyperviseur, jusqu'à voir l'horloge du processeur de démarrage arrêtée
+/// ([`STOPPED_CLOCK_MS`]) : 1 ; ou pendant [`CLOCK_STOP_ROUND_MS`] : 0.
+fn clock_stops(_: u64) -> u64 {
+    let interrupts = || hal::pcr::processor(0).map_or(0, hal::pcr::Kpcr::clock_interrupts);
+    let (start, frequency) = hal::timer::performance_counter();
+    let millisecond = frequency / 1_000;
+    let mut silence = hal::clock::ClockSilence::new(start, interrupts(), millisecond);
+    loop {
+        let (now, _) = hal::timer::performance_counter();
+        if silence.observe(now, interrupts()) >= STOPPED_CLOCK_MS * millisecond {
+            return 1;
+        }
+        if now.saturating_sub(start) >= CLOCK_STOP_ROUND_MS * millisecond {
+            return 0;
+        }
+        core::hint::spin_loop();
     }
 }
 
@@ -325,6 +452,9 @@ fn processor_main(number: u32) -> ! {
         // clock does at every tick of 10 ms.
         x86_64::instructions::interrupts::enable_and_hlt();
         do_work(number);
+        if RETIRING.compare_exchange(number, NO_PROCESSOR, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+            hal::smp::retire(number);
+        }
     }
     x86_64::instructions::interrupts::disable();
     // SAFETY: once, on this processor, its number; after `ke::init`; on its

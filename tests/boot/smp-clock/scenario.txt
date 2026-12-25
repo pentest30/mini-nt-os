@@ -4,8 +4,9 @@
 # thread computes, then calls Sleep(0) again and again; the tick count, that
 # the clock interrupt of the first processor moves, must not stay the same
 # for more than a second, three rounds at most on a loaded host. Under
-# VirtualBox through Hyper-V, by hand, it does stay the same while the last
-# processor is busy: its virtual clock stops (docs/compat/vbox.md).
+# VirtualBox through Hyper-V, by hand, it did stay the same while the last
+# processor was busy: its virtual clock stops, and Mino now retires that
+# processor there (docs/compat/vbox.md, the scenario retire-processor).
 features = test-smss, interactive
 requires = userland, native
 initial-command = SMPCLK1.EXE

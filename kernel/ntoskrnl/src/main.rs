@@ -416,7 +416,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     quantum_self_test();
     dpc_self_test();
     ke_self_test();
-    clock_check::at_rest("smoke");
+    clock_check::at_rest("smoke", 1);
     clock_check::check_short_waits("smoke", 0, clock_check::measure_short_waits());
     clock_check::check_periodic_timer("smoke");
     boost_self_test();

@@ -139,7 +139,7 @@ pub fn freeze_others() {
 }
 
 /// This processor stops: interrupts masked, halted.
-fn freeze() -> ! {
+pub(crate) fn freeze() -> ! {
     loop {
         x86_64::instructions::interrupts::disable();
         x86_64::instructions::hlt();

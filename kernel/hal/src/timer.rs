@@ -527,6 +527,18 @@ pub unsafe fn init_processor() {
     arm_processor_clock(now);
 }
 
+/// Stops for good the clock of a processor other than the boot one, which
+/// runs this (`smp::retire`).
+///
+/// # IRQL
+/// Interrupts masked, on that processor.
+#[cfg(target_os = "none")]
+pub(crate) fn stop_processor_clock() {
+    // SAFETY: the processor's APIC is set up (`init_processor`); a masked
+    // timer raises nothing.
+    unsafe { apic_write(APIC_TIMER_LVT, LVT_MASKED | TIMER_VECTOR) };
+}
+
 /// The identifier of the local APIC of the processor that runs this: the
 /// destination of its IPIs.
 ///

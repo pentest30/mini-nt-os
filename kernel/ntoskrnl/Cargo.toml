@@ -52,6 +52,10 @@ test-critical-process = []
 # that is not: the thread's end stops the system (M5; scenario
 # tests/boot/critical-thread).
 test-critical-thread = []
+# Checks on every machine, as Mino does in VirtualBox, whether the clock runs
+# while the last processor computes, then retires that processor whatever the
+# answer (M8, docs/compat/vbox.md; scenario tests/boot/retire-processor).
+test-retire-processor = []
 # Starts ReactOS's smss.exe under the system DLL after the S1 programs and
 # logs the system services it calls and how it ends (M4 discovery probe;
 # scenario tests/boot/smss, which needs the userland).

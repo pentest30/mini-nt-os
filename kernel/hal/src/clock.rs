@@ -149,6 +149,51 @@ impl NextInterrupt {
     }
 }
 
+/// How long another processor's clock stays without an interrupt, as a
+/// processor that computes sees it (`docs/compat/vbox.md`: VirtualBox stops
+/// its virtual clock while the last processor computes).
+///
+/// The processor that watches calls [`observe`](Self::observe) in a loop,
+/// without leaving it. If the host takes that processor away for a while, the
+/// time it lost counts for one `longest_step` at most: it saw nothing of it.
+pub struct ClockSilence {
+    /// The clock's interrupts at the last observation.
+    interrupts: u64,
+    /// The time of the last observation.
+    last: u64,
+    /// The time seen since the clock's last interrupt.
+    silence: u64,
+    longest_step: u64,
+}
+
+impl ClockSilence {
+    /// Starts to watch, at `now`, a clock that has interrupted `interrupts`
+    /// times. Times are in the unit of the caller's counter.
+    ///
+    /// # IRQL
+    /// Any level.
+    pub const fn new(now: u64, interrupts: u64, longest_step: u64) -> Self {
+        Self { interrupts, last: now, silence: 0, longest_step }
+    }
+
+    /// The clock has interrupted `interrupts` times at `now`: returns the time
+    /// seen since its last interrupt.
+    ///
+    /// # IRQL
+    /// Any level.
+    pub fn observe(&mut self, now: u64, interrupts: u64) -> u64 {
+        let step = now.saturating_sub(self.last).min(self.longest_step);
+        self.last = now;
+        if interrupts == self.interrupts {
+            self.silence += step;
+        } else {
+            self.interrupts = interrupts;
+            self.silence = 0;
+        }
+        self.silence
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use core::cell::Cell;
@@ -255,6 +300,25 @@ mod tests {
         };
         assert_eq!(next.choose(T0, timers), T0 + 2 * MS);
         assert_eq!(next.target(), T0 + 2 * MS);
+    }
+
+    #[test]
+    fn a_silence_lasts_from_one_interrupt_to_the_next() {
+        let mut silence = ClockSilence::new(100, 7, 50);
+        assert_eq!(silence.observe(110, 7), 10);
+        assert_eq!(silence.observe(135, 7), 35);
+        assert_eq!(silence.observe(140, 8), 0, "an interrupt ends it");
+        assert_eq!(silence.observe(150, 8), 10, "the next one starts there");
+    }
+
+    /// The host runs something else on the watching processor for 10,000: the
+    /// clock may have interrupted meanwhile or not, it did not look.
+    #[test]
+    fn a_stop_of_the_watching_processor_counts_for_one_step() {
+        let mut silence = ClockSilence::new(0, 1, 50);
+        assert_eq!(silence.observe(10_000, 1), 50);
+        assert_eq!(silence.observe(10_010, 1), 60);
+        assert_eq!(silence.observe(10_005, 1), 60, "a counter read a little back");
     }
 
     /// QEMU's APIC timer: 62 500 ticks per millisecond.
