@@ -731,6 +731,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`Dib::from_bits`) et, peinte 1:1 sur une surface qui n'est pas monochrome, se copie par lignes
   (`gdi::dibits::paint_direct`, `Bitmap::copy_bgra_row`), les pixels du cas général (`paint_stretched`) : la copie du
   SwapBuffers de l'ICD passe de 7 à 13 ms à 3 ou 4 avec WHPX ; la scène n'en change pas de façon mesurable.
+  SetDIBitsToDevice (NtGdiSetDIBitsToDeviceInternal, `gdi::dibits::set_dibits_to_device`) prend les mêmes chemins :
+  le SwapBuffers du rendu logiciel d'`opengl32`, et SetDIBits ; ses lignes tombent où l'API les veut
+  (`dibits::ToDevice` : un écart voulu avec le noyau de ReactOS) ; scénario `bitmap`.
   Le jeu de référence du second critère (Quake : LibreQuake sous Mark V) épinglé (`cargo xtask fetch-game`,
   `xtask/src/game.rs`, `requires = game`) et essayé (scénario `quake-timedemo`, `tests/native/quake1.c` : APPDATA
   donné au moteur, son `timedemo` à 800×600). En Direct3D 9, le `d3dcompiler_43` épinglé ne compile pas le vertex
