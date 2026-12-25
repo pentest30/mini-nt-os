@@ -502,6 +502,41 @@ Les parts ne s'ajoutent pas : l'interruption contient son acquittement et la plu
 remplace ces accès par des MSR, n'est pas annoncé par VirtualBox sur ce PC, même avec `--x2apic on`. L'horloge reste
 comme elle est.
 
+## Le jeu par la carte 3D, le 2026-12-25
+
+***Ghost Recon* dessine par la carte graphique virtuelle de VirtualBox**, que l'ICD de Mesa atteint par
+`\Device\Svga0`. Mino n'a rien eu à corriger. Dans la mission rapide MP06, la vue tournée pendant 60 s, trois essais de
+chaque pilote (la méthode, les autres façons de démarrer la machine et où va le temps :
+[`m8-carte-3d.md`](m8-carte-3d.md#ghost-recon-par-la-carte)) :
+
+| La machine tenue sur les cœurs rapides de l'hôte | Carte | llvmpipe |
+|---|---|---|
+| Images par seconde | 45,3, 44,2 et 43,4 | 36,4, 32,5 et 36,5 |
+| L'image la plus longue | 51, 51 et 51 ms | 111, 128 et 108 ms |
+
+Démarrée par `VBoxManage startvm`, comme dans les essais sans fenêtre plus haut, la machine fait 29 à 32 images par seconde par
+la carte, et 6 à 10 par llvmpipe. C'est là seulement que llvmpipe s'arrête encore 400 ms et plus. Pourquoi n'est pas
+établi.
+
+**Pour y jouer par la carte**, la machine virtuelle éteinte :
+
+```bash
+VBoxManage modifyvm MACHINE --cpus 1 --graphicscontroller vboxsvga --accelerate3d on --vram 128
+```
+
+- Le disque doit porter un noyau et un ICD (`WINDOWS\SYSTEM32\MESAICD.DLL`) d'après la PR 326. Une machine installée
+  avant dessine encore par llvmpipe, sans le dire à l'écran. `Ike.log`, dans le répertoire du jeu, nomme l'adaptateur :
+  « VMware SVGA 3D » par la carte, « NVIDIA GeForce GTX 470 » par llvmpipe (le nom que wined3d lui donne).
+- Sur un PC qui a des cœurs rapides et des cœurs lents, démarrer la machine directement et la tenir sur les rapides. Sur
+  celui du mainteneur, ce sont les processeurs logiques 0 à 3, le masque `f` :
+
+```powershell
+cmd --% /c start "" /affinity f "C:\Program Files\Oracle\VirtualBox\VirtualBoxVM.exe" --startvm MACHINE
+```
+
+**Pas vérifié** : une mission de la campagne, la partie du mainteneur, une autre résolution que 640×480, le débit de la
+machine dans sa fenêtre, et le son, que ces essais jouent dans le vide.
+
 ## Ce qu'a montré l'ancienne architecture
 
 Observé entre les commits `bc5bdd4` et `6d3e235`, avec des stubs Win32 dans le noyau.
