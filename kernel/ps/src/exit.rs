@@ -87,9 +87,13 @@ fn reaper_main(_context: *mut c_void) {
     loop {
         events.work.wait();
         loop {
-            let next = REAPER_LIST.lock().pop();
-            let Some(thread) = next else { break };
-            reap(thread);
+            // The whole list, with the room it took: a burst of ends leaves
+            // nothing behind.
+            let ended = core::mem::take(&mut *REAPER_LIST.lock());
+            if ended.is_empty() {
+                break;
+            }
+            ended.into_iter().for_each(reap);
         }
         let list = REAPER_LIST.lock();
         if list.is_empty() {

@@ -64,6 +64,9 @@ pub static PORT_TYPE: ObjectType = ObjectType::new(
 /// Les messages en file d'un port, au plus.
 const MAXIMUM_QUEUED: i32 = i32::MAX;
 
+/// La place que garde la file vide d'un port, en messages.
+const KEPT_ROOM: usize = 4;
+
 /// LpcpNextMessageId : l'identifiant du prochain message, jamais 0.
 static NEXT_MESSAGE_ID: AtomicU32 = AtomicU32::new(1);
 
@@ -340,10 +343,22 @@ impl Port {
                 return Err(waited);
             }
             // The semaphore counts the queued messages: one is there.
-            if let Some(message) = self.queue.lock().pop_front() {
+            if let Some(message) = self.take_first() {
                 return Ok(message);
             }
         }
+    }
+
+    /// Retire le plus ancien message de la file. Vidée, elle rend la place
+    /// qu'une rafale lui a donnée (la fin d'un processus de plusieurs threads
+    /// en met une au port de `csrss`), sauf [`KEPT_ROOM`].
+    fn take_first(&self) -> Option<Message> {
+        let mut queue = self.queue.lock();
+        let message = queue.pop_front();
+        if queue.is_empty() && queue.capacity() > KEPT_ROOM {
+            queue.shrink_to(KEPT_ROOM);
+        }
+        message
     }
 
     /// Les messages en file.
@@ -432,10 +447,31 @@ mod tests {
         assert_ne!(first, second, "each message has its id");
         assert_eq!(port.request(&[0; 9]), Err(STATUS_PORT_MESSAGE_TOO_LONG), "past the port's message length");
         assert_eq!(port.queued(), 2);
-        let message = port.queue.lock().pop_front().expect("the first");
+        let message = port.take_first().expect("the first");
         assert_eq!((message.header.data_length, message.header.total_length), (4, 0x1C));
         assert_eq!(message.header.kind, LPC_DATAGRAM | LPC_KERNELMODE_MESSAGE);
         assert_eq!(&message.to_bytes()[0x18..], b"Mino");
+    }
+
+    #[test]
+    fn a_burst_leaves_no_room_behind() {
+        let port = Port::create(0, 0x20, 16).expect("a port");
+        let room = |port: &Port| port.queue.lock().capacity();
+        for _ in 0..9 {
+            port.request(b"Mino").expect("a datagram");
+        }
+        assert!(room(&port) >= 9);
+        for _ in 0..8 {
+            port.take_first().expect("a message");
+        }
+        assert!(room(&port) >= 9, "a message still waits");
+        port.take_first().expect("the last");
+        assert_eq!(room(&port), KEPT_ROOM);
+        assert!(port.take_first().is_none());
+        // One message at a time needs no more.
+        port.request(b"Mino").expect("a datagram");
+        port.take_first().expect("a message");
+        assert_eq!(room(&port), KEPT_ROOM);
     }
 
     #[test]
