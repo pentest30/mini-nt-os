@@ -910,6 +910,21 @@ requires = userland
         assert_eq!(sc.check("ready\nskipped"), Verdict::Pass);
     }
 
+    /// `cmd` failed in CI on 2026-12-25 with nothing wrong: it forbade `1601`
+    /// anywhere in the log, and the frequency of the TSC was 2596160169 Hz.
+    /// A date of 1601 in what `dir` prints still fails it, with the separator
+    /// of en-US or with one outside ASCII, which DbgPrint shows as `?`.
+    #[test]
+    fn cmd_forbids_a_date_of_1601_not_any_number_that_holds_it() {
+        let sc = Scenario::parse("cmd", include_str!("../../tests/boot/cmd/scenario.txt")).unwrap();
+        let tsc = "[INFO] HAL timer: 3 PIT windows of 25 ms in 3: APIC 62499..62500 ticks/ms, TSC 2596112315..2596160169 Hz\n";
+        assert_eq!(sc.forbidden(tsc), None);
+        for date in ["01/01/1601  12:00 AM", "01???01???1601  12:00 AM"] {
+            let line = format!("[INFO] DbgPrint 44.280: [concmd] DIR.TXT 8: {date}    <DIR>          WINDOWS\n");
+            assert!(sc.forbidden(&line).is_some(), "{date}");
+        }
+    }
+
     #[test]
     fn forbidden_markers_fail_at_once() {
         let sc = Scenario::parse("sample", SAMPLE).unwrap();

@@ -105,4 +105,8 @@ forbid = the summary does not count what is listed
 forbid = too long, cut at
 # No free space: cmd right-aligns the number in 15 columns after Dir(s).
 forbid = Dir(s)               0 bytes free
-forbid = 1601
+# A date of 1601 (no time in the file's entry), with its separator: 1601 alone
+# is also in other numbers of the log, such as a TSC of 2596160169 Hz. DbgPrint
+# shows a separator outside ASCII as `?`.
+forbid = /1601
+forbid = ?1601
