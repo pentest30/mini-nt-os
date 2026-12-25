@@ -379,6 +379,15 @@ pub fn processor(number: u32) -> Option<&'static Kpcr> {
     (number < active_count()).then(|| &PCRS[number as usize])
 }
 
+/// Le KPCR du processeur démarré dont l'APIC local a cet identifiant : celui du
+/// processeur courant là où GS n'est pas sûr (un NMI, `nmi`).
+///
+/// # IRQL
+/// Tout niveau.
+pub(crate) fn by_apic_id(apic_id: u32) -> Option<&'static Kpcr> {
+    PCRS[..active_count() as usize].iter().find(|pcr| pcr.apic_id() == apic_id)
+}
+
 /// Le KPCR du processeur courant, par `gs:[0]`. Sur l'hôte (tests), celui du
 /// processeur de démarrage.
 ///

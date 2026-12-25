@@ -144,6 +144,7 @@ const APIC_TIMER_LVT: u64 = 0x320; // Timer Local Vector Table entry
 const APIC_TIMER_INIT: u64 = 0x380; // Initial count register
 const APIC_TIMER_CURRENT: u64 = 0x390; // Current count register (read-only)
 const APIC_TIMER_DIVIDE: u64 = 0x3E0; // Divide configuration register
+const APIC_ISR: u64 = 0x100; // In-Service Registers (8 of 32 bits)
 const APIC_IRR: u64 = 0x200; // Interrupt Request Registers (8 of 32 bits)
 
 /// Vector of the clock interrupt (APIC timer). Its priority class, 13, is
@@ -824,6 +825,58 @@ pub fn clock_interrupt_pending() -> bool {
     bits & (1 << (CLOCK_VECTOR % 32)) != 0
 }
 
+/// The highest interrupt that this processor's local APIC holds pending (its
+/// IRR), for `nmi`.
+///
+/// # IRQL
+/// Any level, once [`init`] has run.
+pub(crate) fn highest_pending_vector() -> Option<u8> {
+    // SAFETY: the APIC is mapped, or in x2APIC mode, once `init` has run;
+    // the IRR is read-only.
+    highest_vector(|index| unsafe { apic_read(APIC_IRR + 0x10 * index) })
+}
+
+/// The highest interrupt in service on this processor (its local APIC's ISR:
+/// taken, its EOI not sent yet), for `nmi`.
+///
+/// # IRQL
+/// Any level, once [`init`] has run.
+pub(crate) fn highest_vector_in_service() -> Option<u8> {
+    // SAFETY: as above; the ISR is read-only.
+    highest_vector(|index| unsafe { apic_read(APIC_ISR + 0x10 * index) })
+}
+
+/// The highest bit set in the eight 32-bit registers that `register` reads,
+/// the lowest vectors first.
+fn highest_vector(register: impl Fn(u64) -> u32) -> Option<u8> {
+    (0..8).rev().find_map(|index| {
+        let bits = register(index);
+        (bits != 0).then(|| (index * 32 + u64::from(bits.ilog2())) as u8)
+    })
+}
+
+/// The clock of the processor of `pcr`, which runs this, for `nmi`: the
+/// clock interrupts it took, the interrupt time and the time now, what its
+/// timer still counts, and the time the boot processor's is armed for.
+///
+/// # IRQL
+/// Any level, once [`init`] has run.
+pub(crate) fn write_clock(pcr: &crate::pcr::Kpcr, out: &mut dyn core::fmt::Write) -> core::fmt::Result {
+    // SAFETY: as in `highest_pending_vector`; the current count is read-only.
+    let count = unsafe { apic_read(APIC_TIMER_CURRENT) };
+    write!(
+        out,
+        "clock: {} interrupts, interrupt time {} us, now {} us, timer count {count}",
+        pcr.clock_interrupts(),
+        interrupt_time() / 10,
+        precise_time() / 10,
+    )?;
+    if pcr.number() == 0 && one_shot() {
+        write!(out, ", armed for {} us", NEXT_INTERRUPT.target() / 10)?;
+    }
+    Ok(())
+}
+
 /// What [`watch_clock_interrupt`] saw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClockWatch {
@@ -1292,6 +1345,20 @@ mod tests {
         assert_eq!(x2apic_msr(APIC_TIMER_CURRENT), 0x839);
         assert_eq!(x2apic_msr(APIC_TIMER_DIVIDE), 0x83E);
         assert_eq!(x2apic_msr(APIC_IRR + 0x10 * u64::from(CLOCK_VECTOR / 32)), 0x826);
+        assert_eq!(x2apic_msr(APIC_ISR + 0x10 * 7), 0x817);
+    }
+
+    #[test]
+    fn the_highest_vector_is_that_of_the_last_register_with_a_bit() {
+        let registers = |set: &'static [u8]| {
+            move |index: u64| {
+                set.iter().filter(|v| u64::from(**v) / 32 == index).fold(0, |bits, v| bits | 1u32 << (v % 32))
+            }
+        };
+        assert_eq!(highest_vector(registers(&[])), None);
+        assert_eq!(highest_vector(registers(&[0x30])), Some(0x30));
+        assert_eq!(highest_vector(registers(&[0x30, CLOCK_VECTOR, 0xC1])), Some(CLOCK_VECTOR));
+        assert_eq!(highest_vector(registers(&[0, 0xFF])), Some(0xFF));
     }
 
     /// A Raptor Lake laptop (i7-1355U: 38.4 MHz crystal, TSC ratio 136/2),

@@ -1340,6 +1340,7 @@ pub unsafe fn init(idle_stack_top: u64) {
     drop(unused);
     crate::timer::init::<KePlatform>();
     hal::timer::set_processor_clock_hook(Some(processor_clock));
+    hal::nmi::set_describer(describe_processor);
     log::info!("Ke scheduler: initialised (boot TID=0, idle TID=1, {} priorities)", PRIORITY_LEVELS);
 }
 
@@ -2041,6 +2042,34 @@ pub(crate) fn tid_bound() -> usize {
         DISPATCHER_LOCK.release::<KePlatform>(old_irql);
         bound
     }
+}
+
+/// Ce qu'un processeur dit de son thread courant à un NMI
+/// (`hal::nmi::set_describer`) : son TID de Ke, son état, sa priorité, son
+/// propriétaire, un APC noyau en attente ; et si le verrou dispatcher est tenu.
+/// Sans prendre ce verrou, que le code interrompu tient peut-être : les champs
+/// peuvent changer pendant la lecture.
+///
+/// # Safety
+/// `thread` est le thread courant du processeur que le NMI interrompt : un
+/// [`Thread`] enregistré, que le reaper ne libère qu'une fois quitté.
+unsafe fn describe_processor(thread: *mut c_void, out: &mut dyn core::fmt::Write) {
+    let thread: *mut Thread = thread.cast();
+    // SAFETY: garanti par l'appelant ; `owner` reste valide tant que son
+    // thread est enregistré (`report::OwnerDescriber`).
+    unsafe {
+        let _ = write!(out, "ke {} {:?} prio {}", (*thread).tid, (*thread).tcb.state, (*thread).priority);
+        let owner = (*thread).owner;
+        if let (Some(describe), false) = (crate::report::owner_describer(), owner.is_null()) {
+            let _ = out.write_str(" (");
+            describe(owner, out);
+            let _ = out.write_str(")");
+        }
+        if (*thread).tcb.kernel_apc_pending {
+            let _ = out.write_str(", a kernel APC waits");
+        }
+    }
+    let _ = out.write_str(if DISPATCHER_LOCK.is_held() { "; dispatcher lock held" } else { "; dispatcher lock free" });
 }
 
 /// Le relevé du thread `tid` ([`crate::report`]), copié sous le verrou

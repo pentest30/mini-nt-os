@@ -411,29 +411,34 @@ pub const NMI: &str = "nmi";
 /// the balance set manager passes every second.
 const NMI_REPORT_WAIT: Duration = Duration::from_secs(3);
 
-/// What the processor of the QEMU whose monitor listens on `monitor` is
-/// doing, into `file`: `samples` answers of `info registers`, a tenth of a
-/// second apart, each with the instructions at its program counter and the
-/// 32 quadwords under its stack pointer. Enough to tell an idle processor
+/// What the processors of the QEMU whose monitor listens on `monitor` are
+/// doing, into `file`: `samples` answers of `info registers` for each, a tenth
+/// of a second apart, each with the instructions at its program counter and
+/// the 32 quadwords under its stack pointer. Enough to tell an idle processor
 /// (the idle thread's `hlt`) from a loop, and where the loop is: the
 /// kernel's addresses symbolize from its ELF (`llvm-symbolizer`), a user
 /// address is in the process of CR3. Then an NMI, and the time for the
-/// kernel's thread report to reach the serial log: who waits on what.
+/// kernel's reports to reach the serial log: what each processor does, at
+/// once (`hal::nmi`), then who waits on what (`ke::report`).
 pub fn record_state(monitor: &Monitor, file: &Path, samples: usize) -> Result<()> {
     let mut session = Session::open(monitor)?;
+    let processors = processor_count(&answer(&session.command("info cpus")?));
     let mut record = String::new();
     for sample in 0..samples {
         if sample > 0 {
             std::thread::sleep(STATE_INTERVAL);
         }
-        record.push_str(&format!("--- sample {sample}\n"));
-        let registers = answer(&session.command("info registers")?);
-        record.push_str(&registers);
-        record.push_str(&answer(&session.command("x /6i $pc")?));
-        // HMP has no name for the stack pointer of long mode: its value
-        // (ESP when the processor runs 32-bit code).
-        if let Some(rsp) = register(&registers, "RSP").or_else(|| register(&registers, "ESP")) {
-            record.push_str(&answer(&session.command(&format!("x /32gx {rsp:#x}"))?));
+        for processor in 0..processors {
+            record.push_str(&format!("--- sample {sample}, processor {processor}\n"));
+            session.command(&format!("cpu {processor}"))?;
+            let registers = answer(&session.command("info registers")?);
+            record.push_str(&registers);
+            record.push_str(&answer(&session.command("x /6i $pc")?));
+            // HMP has no name for the stack pointer of long mode: its value
+            // (ESP when the processor runs 32-bit code).
+            if let Some(rsp) = register(&registers, "RSP").or_else(|| register(&registers, "ESP")) {
+                record.push_str(&answer(&session.command(&format!("x /32gx {rsp:#x}"))?));
+            }
         }
     }
     std::fs::write(file, record).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -448,6 +453,11 @@ fn answer(text: &str) -> String {
     let body = text.split_once('\n').map_or("", |(_, rest)| rest);
     let body = body.strip_suffix("(qemu) ").unwrap_or(body);
     body.replace('\r', "")
+}
+
+/// The processors that the answer of `info cpus` lists, one at least.
+fn processor_count(cpus: &str) -> usize {
+    cpus.lines().filter(|line| line.contains("CPU #")).count().max(1)
 }
 
 /// The value of `name` (`RSP`, `RIP`…) in the answer of `info registers`.
@@ -487,6 +497,16 @@ ESP=00210000",
             ),
             Some(0x0021_0000)
         );
+    }
+
+    #[test]
+    fn a_hang_is_recorded_on_every_processor() {
+        assert_eq!(
+            processor_count("* CPU #0: thread_id=4211\n  CPU #1: thread_id=4212\n  CPU #2: thread_id=4213\n"),
+            3
+        );
+        assert_eq!(processor_count("* CPU #0: thread_id=4211\n"), 1);
+        assert_eq!(processor_count("unknown command: 'info cpus'\n"), 1);
     }
 
     #[test]

@@ -350,11 +350,18 @@ pub fn assemble_esp(ws: &Workspace, run_dir: &Path, artifacts: &Artifacts, extra
     Ok(esp)
 }
 
-/// Adds QEMU's monitor to `command` for the screen checks, and where to
-/// reach it: a Unix socket of the run directory where they exist, a TCP
-/// port of localhost reserved for the machine on Windows.
+/// Adds QEMU's monitor to `command`, and where to reach it: a Unix socket of
+/// the run directory where they exist, a TCP port of localhost reserved for
+/// the machine on Windows. The screen checks and the keys of a scenario use
+/// it, and any run that times out ([`record_hang`]).
+///
+/// The socket's path is given from the current directory, which QEMU
+/// inherits, when the run directory is under it: the address of a Unix socket
+/// holds 107 bytes, fewer than the full path of a scenario with a long name.
 #[cfg(unix)]
 fn monitor(command: &mut Command, run_dir: &Path) -> Result<crate::screen::Monitor> {
+    let here = std::env::current_dir().unwrap_or_default();
+    let run_dir = run_dir.strip_prefix(&here).unwrap_or(run_dir);
     let endpoint = crate::screen::Monitor::Unix(run_dir.join("monitor.sock"));
     command.arg("-monitor").arg(endpoint.qemu_argument());
     Ok(endpoint)
@@ -470,12 +477,7 @@ fn boot_once(
     serial.push(serial_log);
 
     let mut command = machine.command(opts)?;
-    // Screen checks and injected keys share QEMU's monitor.
-    let monitor = if scenario.screen.is_empty() && scenario.keys.is_empty() {
-        None
-    } else {
-        Some(monitor(&mut command, run_dir)?)
-    };
+    let monitor = monitor(&mut command, run_dir)?;
     let mut child = command
         .arg("-serial")
         .arg(serial)
@@ -509,8 +511,7 @@ fn boot_once(
         let exited = child.try_wait().map_err(|e| format!("QEMU: {e}"))?;
         let this_boot = read_lossy(serial_log);
         while let Some(keys) = scenario.keys.get(typed).filter(|keys| this_boot.contains(&keys.after)) {
-            let monitor = monitor.as_ref().expect("built when keys are typed");
-            if let Err(why) = crate::screen::send_keys(monitor, &keys.keys) {
+            if let Err(why) = crate::screen::send_keys(&monitor, &keys.keys) {
                 eprintln!("xtask: keys after `{}`: {why}", keys.after);
             }
             typed += 1;
@@ -539,7 +540,7 @@ fn boot_once(
                     End::PowerCut(after) => format!("`{after}`"),
                     _ => "the machine reset".to_string(),
                 };
-                let state = record_hang(monitor.as_ref(), &hang);
+                let state = record_hang(&monitor, &hang);
                 break (false, format!("timeout ({} s) before {what}{state}", timeout.as_secs()));
             }
             continue;
@@ -549,9 +550,8 @@ fn boot_once(
             // again until it shows the pixels, for `screen-wait` at most.
             Verdict::Pass if !scenario.screen.is_empty() => {
                 let dump = run_dir.join("screen.ppm");
-                let monitor = monitor.as_ref().expect("built when the screen is checked");
                 let found = *markers_found.get_or_insert_with(Instant::now);
-                let checked = crate::screen::capture(monitor, &dump)
+                let checked = crate::screen::capture(&monitor, &dump)
                     .and_then(|image| image.check_all(scenario.screen_size, &scenario.screen));
                 match checked {
                     Ok(()) => break (true, String::new()),
@@ -571,7 +571,7 @@ fn boot_once(
                     break (false, format!("QEMU exited ({status}); missing: {}", missing.join("; ")));
                 }
                 if start.elapsed() >= timeout {
-                    let state = record_hang(monitor.as_ref(), &hang);
+                    let state = record_hang(&monitor, &hang);
                     break (
                         false,
                         format!("timeout ({} s); missing: {}{state}", timeout.as_secs(), missing.join("; ")),
@@ -599,15 +599,14 @@ fn boot_once(
     Ok(Outcome { passed, reason, elapsed, serial_log: serial_log.to_path_buf() })
 }
 
-/// On a timeout, what the processor was doing ([`crate::screen::record_state`]),
-/// into `file` when the machine has a monitor (a scenario with keys or screen
-/// checks), and the kernel's thread report in the serial log; rends what to
-/// add to the reason.
-fn record_hang(monitor: Option<&crate::screen::Monitor>, file: &Path) -> String {
-    let Some(monitor) = monitor else { return String::new() };
+/// On a timeout, what the processors were doing
+/// ([`crate::screen::record_state`]), into `file`, and the kernel's reports of
+/// its processors and threads in the serial log; rends what to add to the
+/// reason.
+fn record_hang(monitor: &crate::screen::Monitor, file: &Path) -> String {
     match crate::screen::record_state(monitor, file, HANG_SAMPLES) {
-        Ok(()) => format!("; the processor's state in {}, the threads in the serial log", file.display()),
-        Err(why) => format!("; the processor's state not recorded: {why}"),
+        Ok(()) => format!("; the processors' state in {}, the threads in the serial log", file.display()),
+        Err(why) => format!("; the processors' state not recorded: {why}"),
     }
 }
 
