@@ -151,6 +151,10 @@ jobs:
             args: --scenario smp-count
             userland: true
             native: true
+          - name: the clock moves whichever of four processors is busy (M8, ADR-028, ADR-029)
+            args: --scenario smp-clock
+            userland: true
+            native: true
           - name: GUI threads on four processors, the USER lock (M8, ADR-031)
             args: --scenario gui-smp
             userland: true

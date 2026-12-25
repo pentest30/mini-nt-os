@@ -1,5 +1,29 @@
 # Notes de passation
 
+- **Direct3D 9 par la carte 3D de VirtualBox, comparé à llvmpipe** (`claude/wined3d-svga-d54ac0`, M8, étape 4 du
+  [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré) ;
+  [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#wined3d-par-la-carte)).
+  - **Avant.** wined3d avait dessiné un triangle par la carte ; ni sa vitesse, ni une vraie scène n'étaient mesurées.
+  - **Le résultat, à un processeur**, trois runs de chaque : 49 à 54 images par seconde contre 18 à 19 dans la scène de
+    `d3d9-fps` ; 18 à 20 contre 3,4 à 7,2 dans une scène de 340 dessins, dont la plus longue trame passe de 769–899 ms à
+    70–84. Aucun défaut de Mino n'était à corriger.
+  - **À plusieurs processeurs**, l'horloge de VirtualBox s'arrête tant qu'un programme occupe le dernier
+    ([`compat/vbox.md`](compat/vbox.md#ouvert--lhorloge-virtuelle-sarrête-quand-un-thread-occupe-le-dernier-processeur-hyper-v)).
+    Rien n'est contourné ; trois voies y sont décrites, au choix du mainteneur.
+  - **Ce qui change.** `D3D3.EXE` (`tests/native/d3d3.c`, scénario `d3d9-draws`, sauté sans l'ICD) mesure le premier
+    dessin d'un shader ou d'un état, et une scène de jeu. `D3D2.EXE` dit quel pilote dessine et sa plus longue trame ; sa
+    borne de 500 tours ne vaut plus qu'à un processeur par llvmpipe. `SMPCLK1.EXE` (`tests/native/smpclk1.c`, scénario
+    `smp-clock`, en CI) vérifie que l'horloge avance quel que soit le processeur occupé.
+  - **Aussi** : `opengl-software` attend maintenant que la fenêtre montre l'image. Les PR 326 et 329 fusionnées, il
+    faisait échouer la CI de `main`.
+  - **Vérifié** le 2026-12-25 : `cargo xtask lint` et les tests hôte ; dans VirtualBox par la carte, `D3D2.EXE` et
+    `D3D3.EXE` à un processeur, `D3D1.EXE` à quatre, aucune commande refusée par le noyau ; `SMPCLK1.EXE` y échoue à
+    quatre processeurs, comme prévu, et passe à un. Sous QEMU : `d3d9-triangle` (AMD et Intel), `d3d9-fps`,
+    `d3d9-draws`, `opengl-triangle`, `opengl-software` et `smp-clock`.
+  - **La suite, au choix du mainteneur** : la mesure recommande l'étape 5, par *Ghost Recon*, à un processeur. L'étape 6
+    (montrer sans relire) n'y gagnerait qu'un quart au plus. Aucun jeu n'a encore été lancé par la carte.
+  - **Pas vérifié** : trois runs à quatre processeurs étaient sur batterie (marqués dans le tableau), comme les relevés de
+    « Où va le temps ». Un run de llvmpipe s'est figé à la création du device, sans explication.
 - **SetDIBitsToDevice** (`claude/set-dibits-to-device`, win32k ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 50).
   - **Avant.** Sans l'ICD Mesa, un programme OpenGL dessinait mais sa fenêtre restait vide : le SwapBuffers du rendu
@@ -11,10 +35,9 @@
   - **Vérifié** le 2026-12-25 : les tests hôte de win32k, et quatorze mutations du calcul, toutes vues ; `bitmap`,
     étendu, sur AMD et Intel. Avec la [PR 326](https://github.com/pentest30/mini-nt-os/pull/326) fusionnée
     dans un worktree jetable, `GL1.EXE` montre son triangle sans ICD, et chaque image à temps.
-  - **À faire quand la PR 326 et celle-ci seront toutes deux dans `main`** : `opengl-software` attend encore
-    « `BLOCKED: SwapBuffers fails, error 120` », une ligne qui ne paraît plus. **La seconde des deux à fusionner doit
-    d'abord changer ce scénario, sinon la CI de `main` échoue.** Le changement est prêt et essayé, dans la description
-    de la PR : il retire le cas `BLOCKED` de `gl1.c` et attend « `SCREEN: the window shows it` ».
+  - **Fait depuis** : les PR 326 et 329 fusionnées, la CI de `main` échouait sur `opengl-software`, qui attendait encore
+    « `BLOCKED: SwapBuffers fails, error 120` ». Il attend maintenant « `SCREEN: the window shows it` », et `gl1.c` n'a
+    plus ce cas.
   - **Vu en chemin, pas corrigé** : le `gdi32` de ReactOS perd des lignes sans appeler le noyau (une bande qui n'est pas
     celle du haut, une image plus basse que le rectangle demandé, plus de 6 000 lignes). Une correction de sa copie
     (ADR-032) les rendrait ; aucune application connue n'en a besoin.
@@ -74,8 +97,6 @@
   - **La suite** : l'étape 4, wined3d sur la carte (`d3d9-fps`, puis la comparaison de vitesse). La sonde de
     `d3d9-triangle` y dessine déjà son triangle, au premier essai. Aucun jeu ne s'en sert encore.
   - **Vu en chemin, pas corrigé** :
-    - win32k n'a pas SetDIBitsToDevice (`NtGdiSetDIBitsToDeviceInternal`), dont le rendu logiciel d'`opengl32` se sert
-      pour montrer une image : sans ICD, un programme OpenGL dessine mais ne montre rien ;
     - deux défauts de Mesa sans effet visible : une double destruction dans `vmw_mob_pools_init` si une petite
       allocation échoue, et quelques octets perdus dans `wgl.c` quand `svga` est choisi.
 - **La CI lance tout scénario qui n'a pas besoin du PC du mainteneur** (PR 324, `xtask` et Mm).

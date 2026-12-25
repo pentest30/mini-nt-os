@@ -1,6 +1,6 @@
 /* M8: the frame rate of Direct3D 9 under Mino at 800x600, through the
-   pinned ReactOS stack and the Mesa ICD (llvmpipe), and where a frame's
-   time goes. Four measures, each a warm-up frame, then frames until 8 s
+   pinned ReactOS stack and the Mesa ICD (llvmpipe, or the card of the
+   virtual machine), and where a frame's time goes. Four measures, each a warm-up frame, then frames until 8 s
    (4 s for StretchDIBits; at least 3, at most 120), each frame waited for
    by an event query (wined3d renders in a thread of its own):
    - StretchDIBits of an 800x600 DIB of 32 bits to the window: the copy the
@@ -10,7 +10,8 @@
      40x30 cells (2400 triangles) in a red and green checkerboard;
    - the scene with Present: what a game's frame costs.
    Before the device, it prints what one call to QueryPerformanceCounter,
-   GetTickCount and Sleep(0) costs, and each measure the turns of its wait.
+   GetTickCount and Sleep(0) costs, and each measure the turns of its wait
+   and its longest frame.
    It replaces winlogon (initial-command), taking WinSta0\Default. */
 #define COBJMACROS
 #include "app_probe.h"
@@ -27,6 +28,9 @@
 #define FRAME_LIMIT_MS 120000
 #define CALLS 10000
 #define MAX_TURNS 500
+/* The name wined3d gives to the card of the virtual machine; llvmpipe has
+   that of a card of wined3d's table. */
+#define CARD "VMware SVGA 3D"
 
 typedef struct {
     float x, y, z, rhw;
@@ -37,6 +41,12 @@ static Vertex quad[6];
 static Vertex grid[CELLS_X * CELLS_Y * 6];
 static DWORD bits[WIDTH * HEIGHT];
 static ULONGLONG frequency;
+
+static BOOL starts_with(const char *text, const char *start)
+{
+    while (*start) if (*text++ != *start++) return FALSE;
+    return TRUE;
+}
 
 static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
@@ -127,11 +137,16 @@ static void build_scene(void)
 /* Turns of wait_frame's loop since the measure began its frames. */
 static ULONG turns;
 
+/* wined3d's thread computes the frame, on the probe's own processor: only
+   then do the turns of the wait tell whether Sleep(0) gives it up. */
+static BOOL shares_the_processor;
+
 /* Issues an event query and waits for it: the frame went through wined3d's
    thread. Sleep(0) leaves the processor to that thread, which also does
    llvmpipe's work (on one processor, llvmpipe has no threads of its own):
    a turn of the loop lasts about a quantum of that thread, and the turns
-   of a frame stay few. A frame not done in FRAME_LIMIT_MS (as d3d1.c waits
+   of a frame stay few. With the card, or several processors, there is
+   nothing to give the processor to, and the loop turns. A frame not done in FRAME_LIMIT_MS (as d3d1.c waits
    for its one frame) fails the probe at once, rather than at the
    scenario's timeout. The tick count times it, as in d3d1.c. A
    QueryPerformanceCounter each turn would cost the frame nothing
@@ -203,26 +218,26 @@ static void check_ticks(const char *name, ULONG total, ULONG ticks)
     }
 }
 
-/* Prints a measure: its frames, the time of each, the frames a second,
-   and how the time splits between making the calls and waiting for
+/* Prints a measure: its frames, the time of each, the longest, the frames a
+   second, and how the time splits between making the calls and waiting for
    wined3d's thread, with the turns of the wait a frame (to a tenth); then
    the tick count over the same frames, which must follow the performance
    counter (check_ticks). */
-static void report(const char *name, ULONG first, ULONG frames, ULONG total, ULONG calls, ULONG ticks)
+static void report(const char *name, ULONG first, ULONG frames, ULONG total, ULONG longest, ULONG calls, ULONG ticks)
 {
     ULONG each = total / frames, rate = (ULONG)divide((ULONGLONG)frames * 100000000ULL, total ? total : 1);
     ULONG tenths = turns * 10 / frames;
-    DbgPrint(TAG "%s: first %lu ms; %lu frames in %lu ms: %lu.%03lu ms each, %lu.%02lu a second; "
+    DbgPrint(TAG "%s: first %lu ms; %lu frames in %lu ms: %lu.%03lu ms each, the longest %lu.%03lu, %lu.%02lu a second; "
                  "calls %lu ms, wait %lu ms (%lu.%lu turns a frame); tick count %lu ms\n",
-             name, first / 1000, frames, total / 1000, each / 1000, each % 1000, rate / 100, rate % 100,
-             calls / 1000, (total - calls) / 1000, tenths / 10, tenths % 10, ticks);
+             name, first / 1000, frames, total / 1000, each / 1000, each % 1000, longest / 1000, longest % 1000,
+             rate / 100, rate % 100, calls / 1000, (total - calls) / 1000, tenths / 10, tenths % 10, ticks);
     check_ticks(name, total, ticks);
 }
 
 static void measure(const char *name, IDirect3DDevice9 *device, IDirect3DQuery9 *query, BOOL scene, BOOL present)
 {
     ULONGLONG start = now(), calls = 0, mark;
-    ULONG first, frames = 0, total, tick;
+    ULONG first, frames = 0, total = 0, longest = 0, tick;
     frame(device, scene, present);
     wait_frame(query);
     first = micros(now() - start);
@@ -235,15 +250,17 @@ static void measure(const char *name, IDirect3DDevice9 *device, IDirect3DQuery9 
         calls += now() - mark;
         wait_frame(query);
         ++frames;
-        total = micros(now() - start);
+        mark = now();
+        if (micros(mark - start) - total > longest) longest = micros(mark - start) - total;
+        total = micros(mark - start);
     } while (frames < MAX_FRAMES && (frames < MIN_FRAMES || total < MEASURE_MS * 1000UL));
-    report(name, first, frames, total, micros(calls), GetTickCount() - tick);
+    report(name, first, frames, total, longest, micros(calls), GetTickCount() - tick);
     /* Sleep(0) gives the processor to wined3d's thread: a turn of the wait
        lasts about a quantum of that thread, and a frame takes a few turns
        (up to 11 seen under WHPX, 56 under TCG). If it gave nothing, the
        loop would turn until the end of its own quantum: 5805 turns an empty
        frame under WHPX, with a kernel whose Sleep(0) yields nothing. */
-    if (turns / frames > MAX_TURNS) {
+    if (shares_the_processor && turns / frames > MAX_TURNS) {
         DbgPrint(TAG "%lu turns of the wait a frame, more than %lu\n", turns / frames, (ULONG)MAX_TURNS);
         finish("FAIL Sleep(0) does not leave the processor to wined3d's thread");
     }
@@ -329,7 +346,9 @@ DWORD WINAPI GuiStartup(void)
     IDirect3D9 *d3d;
     IDirect3DDevice9 *device = 0;
     IDirect3DQuery9 *query = 0;
+    D3DADAPTER_IDENTIFIER9 adapter;
     D3DPRESENT_PARAMETERS pp;
+    SYSTEM_INFO system;
     HRESULT hr;
 
     app_desktop();
@@ -358,6 +377,12 @@ DWORD WINAPI GuiStartup(void)
 
     d3d = Direct3DCreate9(D3D_SDK_VERSION);
     if (!d3d) finish("FAIL Direct3DCreate9");
+    hr = IDirect3D9_GetAdapterIdentifier(d3d, D3DADAPTER_DEFAULT, 0, &adapter);
+    if (FAILED(hr)) finish("FAIL GetAdapterIdentifier");
+    GetSystemInfo(&system);
+    shares_the_processor = system.dwNumberOfProcessors == 1 && !starts_with(adapter.Description, CARD);
+    DbgPrint(TAG "adapter: %s, by %s; processors: %lu\n", adapter.Description,
+             starts_with(adapter.Description, CARD) ? "the card" : "llvmpipe", system.dwNumberOfProcessors);
     memset(&pp, 0, sizeof(pp));
     pp.Windowed = TRUE;
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;

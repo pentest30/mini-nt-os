@@ -5,7 +5,9 @@ Mino calcule toute sa 3D sur le processeur : wined3d, puis llvmpipe
 virtuelle de VirtualBox, qui passe le travail à la carte de l'hôte : **elle efface une surface et y dessine un
 triangle, relu et vérifié pixel par pixel**. Un programme le fait maintenant depuis le mode utilisateur, par
 [`\Device\Svga0`](#le-fichier-de-périphérique), et l'ICD OpenGL aussi, par
-[son pilote `svga`](#licd--svga-si-la-carte-dessine-llvmpipe-sinon). Aucun jeu ne s'en sert encore. La décision est
+[son pilote `svga`](#licd--svga-si-la-carte-dessine-llvmpipe-sinon). Direct3D 9 passe par lui, et va
+[2,5 à 6 fois plus vite que llvmpipe](#wined3d-par-la-carte) dans une scène de jeu. Aucun jeu ne s'en sert encore. La
+décision est
 l'[ADR-033](../03-decisions.md#adr-033--3d-accélérée--la-carte-svga-ii-de-la-machine-virtuelle-jointe-par-licd-par-un-fichier-de-périphérique-ses-commandes-vérifiées-par-le-noyau), acceptée le 2026-12-24 ;
 [le plan de la suite](#la-suite-un-plan-chiffré) est en fin de page.
 
@@ -342,23 +344,145 @@ réserve si l'une de ses petites allocations échoue, et `wgl.c` ne rend pas la 
 `svga` est choisi.
 
 **Direct3D 9 aussi, au premier essai** : la sonde de `d3d9-triangle` (`D3D1.EXE`), lancée de la même façon, dessine son
-triangle par la carte, que wined3d reconnaît (« VMware SVGA 3D »), en deux runs sur deux. Rien de plus n'est essayé :
-c'est l'étape 4.
+triangle par la carte, que wined3d reconnaît (« VMware SVGA 3D »), en deux runs sur deux. La suite est dans
+[« wined3d par la carte »](#wined3d-par-la-carte).
 
 | Où | Quel pilote | Comment |
 |---|---|---|
 | VirtualBox, à la main | `svga`, puis llvmpipe | la commande ci-dessous, et [la machine de l'auto-test](#lauto-test) |
 | QEMU, sur un PC qui a l'ICD | llvmpipe | scénario `opengl-triangle` (sauté sans l'ICD) |
-| La CI, qui n'a pas l'ICD | le rendu d'`opengl32` | scénario `opengl-software` : un plancher |
+| La CI, qui n'a pas l'ICD | le rendu d'`opengl32` | scénario `opengl-software` : lu, et vu dans la fenêtre |
 
 ```bash
 cargo xtask image --icd --initial-command GL1.EXE --output target/gl1.img
 ```
 
 **La CI ne vérifie donc ni `svga` ni llvmpipe** : elle n'a pas l'ICD, que `icd-build` met plus d'une heure à
-construire. Elle vérifie que le programme se compile et se lance, et le contenu des modifications et des avis. Le rendu
-d'`opengl32` n'y montre rien : son `SwapBuffers` passe par SetDIBitsToDevice, que win32k n'a pas encore. Le programme le
-dit (« `BLOCKED` ») et vérifie le reste.
+construire. Elle vérifie que le programme se compile et se lance, le contenu des modifications et des avis, et que la
+fenêtre montre le triangle du rendu d'`opengl32`, dont le `SwapBuffers` passe par SetDIBitsToDevice
+([étape 50 de `m6-fenetres.md`](m6-fenetres.md#étape-50--setdibitstodevice-le-swapbuffers-du-rendu-logiciel-dopengl32-setdibits)).
+
+## wined3d par la carte
+
+**Direct3D 9 dessine par la carte, et y gagne nettement dans une machine à un processeur** (étape 4 du
+[plan](#la-suite-un-plan-chiffré), le 2026-12-25, VirtualBox 7.2.22, trois runs de chaque pilote) :
+
+- **2,7 fois plus d'images par seconde** dans la scène de `d3d9-fps` : 49 à 54, contre 18 à 19 par llvmpipe ;
+- **2,5 à 6 fois plus** dans une scène faite comme un jeu : 18 à 20, contre 3,4 à 7,2 ;
+- **les arrêts de compilation disparaissent presque** : la plus longue trame de cette scène prend 70 à 84 ms, contre
+  769 à 899.
+
+**À plusieurs processeurs, la comparaison n'a pas de sens telle quelle** : l'horloge de VirtualBox s'y arrête tant
+qu'un programme occupe le dernier processeur ([le défaut](vbox.md#ouvert--lhorloge-virtuelle-sarrête-quand-un-thread-occupe-le-dernier-processeur-hyper-v)),
+et la carte, qui attend plus qu'elle ne calcule, en souffre le plus. La machine du mainteneur a un processeur.
+
+**Le rendu est juste.** `D3D1.EXE` et `D3D2.EXE` passent par la carte, que wined3d nomme « VMware SVGA 3D ». Le noyau
+n'a refusé aucune commande. L'image de la scène de jeu est celle de llvmpipe : sur 480 000 pixels, 476 755 sont à 2
+près et un seul s'écarte de plus de 32. **Aucun défaut n'était à corriger**, ni dans le noyau, ni dans l'ICD ; seule la
+borne de 500 tours de `D3D2.EXE` était fausse pour la carte (elle suppose que le thread qui attend prend le processeur
+de celui qui dessine).
+
+### Le débit
+
+`D3D2.EXE` : 800×600, 2 400 triangles, une texture. Les trois runs, dans l'ordre :
+
+| Pilote | Scène, images par seconde | Scène, ms | Sa plus longue trame, ms | Sans Present, ms | Vide, ms | StretchDIBits seul, ms |
+|---|---|---|---|---|---|---|
+| carte | 49,3 / 50,6 / 54,4 | 20,3 / 19,8 / 18,4 | 40 / 39 / 34 | 2,4 / 2,5 / 2,5 | 12,9 / 12,9 / 11,5 | 6,2 / 6,6 / 6,1 |
+| llvmpipe | 18,9 / 18,2 / 18,3 | 53,0 / 54,9 / 54,5 | 70 / 68 / 66 | 36,2 / 38,3 / 39,2 | 17,8 / 18,2 / 17,7 | 6,1 / 6,4 / 5,5 |
+
+« Sans Present » dessine sans montrer. « Vide » montre sans dessiner. La carte dessine donc la scène en 2,5 ms ; le
+reste de ses 20 ms sert à montrer l'image.
+
+**La méthode.** Un démarrage neuf par mesure, les pilotes en alternance, le PC sur secteur, le même noyau
+(`eeb2f579`), le même ICD et la même machine virtuelle (`Mino-ICDSVGA`, 512 Mio). Un petit programme pose
+`GALLIUM_DRIVER=llvmpipe`, ou rien, avant de lancer la sonde. Trois runs du dernier tour sont à part (b, plus bas).
+Au repos, le PC occupait déjà 11 à 22 % de ses processeurs, surtout par son antivirus ; aucune autre machine virtuelle
+ni aucune compilation ne tournait.
+
+### Les arrêts : ce que coûte un shader ou un état jamais vu
+
+*Ghost Recon* s'arrête 400 ms et plus quand LLVM compile les shaders de llvmpipe. `D3D3.EXE` (`tests/native/d3d3.c`)
+mesure ce coût seul : douze *pixel shaders* neufs, puis douze réglages neufs des étages de texture, puis douze réglages
+de mélange et de profondeur. Chacun est dessiné et montré, deux fois. Les moyennes en millisecondes, et entre
+parenthèses le plus long :
+
+| Pilote | Shader neuf | Réglage de textures neuf | Mélange neuf | Déjà vus (moyenne) |
+|---|---|---|---|---|
+| carte | 41 (49) / 38 (55) / 40 (46) | 28 (41) / 30 (43) / 29 (48) | 16 (22) / 19 (31) / 17 (29) | 17 / 16 / 17 |
+| llvmpipe | 202 (218) / 194 (227) / 62 (125) | 402 (471) / 400 (424) / 240 (422) | 128 (246) / 123 (208) / 45 (112) | 20 / 20 / 11 |
+
+La sonde passe ensuite à une scène faite comme un jeu : 340 dessins, 28 880 triangles, deux textures, du brouillard et 40
+rectangles transparents, pendant huit secondes.
+
+| Pilote | Images par seconde | Une trame, ms | La première, ms | La plus longue ensuite, ms | Le device créé en, ms |
+|---|---|---|---|---|---|
+| carte | 20,1 / 19,7 / 17,9 | 50 / 51 / 56 | 126 / 101 / 135 | 70 / 70 / 84 | 2 047 / 1 837 / 2 195 |
+| llvmpipe | 3,4 / 3,6 / 7,2 | 294 / 276 / 138 | 1 800 / 1 703 / 1 707 | 899 / 812 / 769 | 4 592 / 4 575 / 4 307 |
+
+- **Un shader neuf coûte 20 ms de plus qu'un dessin déjà vu par la carte**, et 170 à 180 par llvmpipe dans ses deux
+  premiers runs ; un réglage de textures neuf, 12 à 16 contre 380 ; un mélange neuf, 1 à 2 contre 105.
+- **Le troisième run de llvmpipe dessine deux fois plus vite que les deux autres**, sans explication. Un cœur plus rapide
+  de l'hôte n'y suffit pas : ce que LLVM compile (le device, la première trame, la plus longue) y prend presque le même
+  temps. Même ce run reste 2,5 fois plus lent que la carte.
+
+### À quatre processeurs
+
+| Machine | Carte | llvmpipe |
+|---|---|---|
+| 4 processeurs, scène de `D3D2.EXE` | deux runs sur trois pas finis en 110 s ; le troisième a une trame de 53 **secondes** | 17,6 / 18,4 / 23,1 images par seconde |
+| 4 processeurs, scène de jeu | aucun run fini ; un shader neuf a pris 69 secondes | 1,6 / 1,9 / 1,7 |
+| 4, la sonde tenue hors du dernier, `D3D2.EXE` | 38,2 / 40,3 / 53,2 | 18,4 / 19,6 / 15,3 (b) |
+| 4, la sonde tenue hors du dernier, scène de jeu | 11,1 / 11,6 / 9,3 (b) | 1,8 / 1,8 / 1,3 (b) |
+
+(b) : le PC a été débranché à 13 h 22, pendant le premier de ces trois runs et avant les deux autres. Ils ne comptent pas
+comme des runs sur secteur : il en reste deux pour ces cases, et non trois. Tous les autres, dont ceux à un processeur,
+étaient finis avant.
+
+- **La première ligne mesure le défaut de VirtualBox**, pas la carte. Les deux dernières comparent les pilotes : la carte
+  y gagne de 2 à 6 fois sur secteur, comme à un processeur.
+- **Aucun pilote ne gagne nettement à avoir quatre processeurs**, et la scène de jeu y va deux fois moins vite. Un
+  StretchDIBits de 800×600 y prend le plus souvent 13 à 20 ms, contre 6 à un seul. Pourquoi n'a pas été cherché.
+- **Deux runs ont été refaits sans être expliqués**, par llvmpipe hors du dernier processeur : l'un s'est arrêté dans le
+  firmware de VirtualBox, avant Mino, l'autre à la création du device.
+
+### Où va le temps
+
+Dans la scène de `D3D2.EXE`, montrer l'image prend 17 des 20 ms : 6 pour StretchDIBits, 9 pour attendre que la carte
+ait rendu la surface (relevé avec un noyau instrumenté) ; les 2 ou 3 autres ne sont pas attribuées.
+
+Dans la scène de jeu, une sonde à part a joué la même scène avec et sans Present, dans le même démarrage, deux fois de
+suite, à un processeur. Le PC était sur batterie, donc plus lent que dans les tableaux : seules les parts comptent.
+
+| Par trame, ms | Carte | llvmpipe |
+|---|---|---|
+| Avec Present | 67 / 67 | 285 / 289 |
+| Sans Present | 52 / 52 | 261 / 276 |
+| **Montrer l'image** (la différence) | **15 (23 %)** | 13 à 24 |
+| Les appels Direct3D du programme | 15 | 110 |
+| Le thread de wined3d, le pilote et la carte | 37 | 151 à 160 |
+
+- **L'exécution des dessins, hors de Mino, semble prendre le plus** : VirtualBox les traduit et les donne à la carte de
+  l'hôte. Avec un noyau instrumenté, la même scène sans Present fait trois soumissions par trame. Le noyau en vérifie et
+  en donne une en 1,4 à 1,8 ms, soit 5 ms par trame. Il voit un lot fini 34 à 37 ms après son départ : presque toute
+  l'attente. C'est une borne haute de ce que prend VirtualBox, au plus un dixième de milliseconde par dessin.
+- **Une fin de lot peut être vue en retard**, et ce retard est compris dans ces 34 à 37 ms. Le thread qui la guette chaque
+  milliseconde ne passe que toutes les 4,5 ms, parce que VirtualBox livre l'interruption d'horloge 2,9 ms en retard en
+  moyenne. L'attente du SwapBuffers en dépend.
+- **Un relevé des adresses du processeur n'a pas aidé** : il s'arrête de préférence là où la machine virtuelle rend la
+  main à VirtualBox, et met 13 % du temps de llvmpipe dans l'armement du minuteur.
+
+### La recommandation
+
+**Continuer, par l'étape 5, et par *Ghost Recon*.** La condition d'arrêt du plan (« si `d3d9-fps` ne gagne pas »)
+n'est pas remplie, et la carte retire justement ce qui gêne dans ce jeu : les arrêts. Trois précisions :
+
+1. **L'étape 6 (montrer sans relire) après, si le jeu le demande.** Elle ferait gagner au plus 15 ms sur 67 dans une scène
+   de jeu, un quart. Elle ne vaut beaucoup que pour des images très simples.
+2. **Dans une machine à un processeur**, tant que le défaut de VirtualBox n'est ni corrigé ni contourné.
+3. **Ce que ces chiffres ne promettent pas** : le même gain au jeu. *Ghost Recon* passe par Direct3D 8 et calcule
+   beaucoup. Et si le coût de VirtualBox suit le nombre de dessins, ce qui n'est pas mesuré, mille par trame prendraient
+   jusqu'à une centaine de millisecondes.
 
 ## Pourquoi trois modes seulement
 
@@ -370,8 +494,9 @@ port 0x1CF. La correction ne fait pas partie de ce spike.
 
 ## La suite, un plan chiffré
 
-Les étapes 1 à 3 sont faites ([le fichier](#le-fichier-de-périphérique), [le vérificateur](#le-vérificateur),
-[l'ICD](#licd--svga-si-la-carte-dessine-llvmpipe-sinon)) ; l'étape 4, wined3d, vient ensuite. Les tailles sont des estimations, avec leur base. L'ADR-033, acceptée le 2026-12-24, en fixe
+Les étapes 1 à 4 sont faites ([le fichier](#le-fichier-de-périphérique), [le vérificateur](#le-vérificateur),
+[l'ICD](#licd--svga-si-la-carte-dessine-llvmpipe-sinon), [wined3d](#wined3d-par-la-carte)) ; l'étape 5, les jeux, attend
+la décision du mainteneur. Les tailles sont des estimations, avec leur base. L'ADR-033, acceptée le 2026-12-24, en fixe
 l'interface.
 
 | Étape | Ce qu'elle livre | Taille estimée | Base | Vérifié par |
@@ -386,6 +511,7 @@ l'interface.
 Les étapes 1 et 2 allaient ensemble : un fichier de périphérique sans vérificateur ouvrirait la mémoire physique à tout
 programme. Elles font près de 5 000 lignes de Rust, tests et fausse carte compris, pour 3 000 à 4 500 estimées. L'étape 3
 fait un millier de lignes de C et 400 de Rust, sur huit fichiers de VMware pris tels quels à trois endroits près.
+L'étape 4 n'a demandé aucune correction de Mino, seulement ses sondes.
 
 **Ce que Quake y gagnerait, une estimation et pas une mesure.** À un processeur, une image des 120 premières secondes
 de la démo prend 150 ms, dont 105 de code compilé par llvmpipe
@@ -404,7 +530,8 @@ disparaître ; ceux de l'hôte, s'il y en a, sont à mesurer.
 1. **La sécurité.** La carte lit la mémoire physique qu'on lui nomme. Un oubli du vérificateur donne tout le système à
    un programme. C'est la part à relire avec le plus de soin.
 2. **Le processeur, et non la carte, qui limite.** wined3d attend son thread à chaque Lock et Unlock, et *Ghost Recon*
-   calcule beaucoup. La carte n'y change rien. L'étape 4 le dira tôt : si `d3d9-fps` ne gagne pas, s'arrêter là.
+   calcule beaucoup. La carte n'y change rien. L'étape 4 devait le dire tôt : si `d3d9-fps` ne gagnait pas, s'arrêter
+   là. [Il gagne](#le-débit) ; pour un jeu, le risque reste entier.
 3. **Les erreurs silencieuses.** Une commande fausse sur un objet ne rend rien. Garder la relecture de l'auto-test, et
    un mode de l'ICD qui attend chaque soumission.
 4. **La CI aveugle.** Le rendu ne se vérifie que sur un PC avec VirtualBox. Un défaut entré par une autre PR s'y verra
