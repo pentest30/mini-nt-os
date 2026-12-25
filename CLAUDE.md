@@ -948,7 +948,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `Request::wait_cancelled`, un client LPC désinscrit) ; une attente en mode noyau doit être bornée par le noyau ; une
   boucle modale de win32k passe par `queue::check_end`. Un APC noyau normal, donc la suspension, tombe encore au milieu
   d'un service : `ke::apc::CriticalRegion` là où d'autres threads attendent la suite (`io::request::Deferred`).
-  Scénario `thread-kill` (`tests/native/killthr1.c` : 33 sortes de fins, les pools et les pages libres avant et après).
+  Scénario `thread-kill` (`tests/native/killthr1.c` : 33 sortes de fins, les pools et les pages libres avant et après,
+  moins ce qu'un processus vivant garde, ses événements, par SystemHandleInformation, et ses threads GUI, par leur TEB).
+  Une référence prise sous un verrou par `Weak::upgrade` peut être la dernière : la lâcher une fois le verrou rendu, si
+  sa destruction le prend (`ps::ethread::client_exists`).
   L'ICD a deux pilotes : `svga` de Mesa dessine par `\Device\Svga0` s'il s'ouvre, llvmpipe sinon
   (`GALLIUM_DRIVER=llvmpipe` le force, `MINO_SVGA_WAIT=1` attend chaque exécution ; `xtask/src/icd/svga.rs` :
   les modifications de Mesa, l'avis `SVGA.TXT` ; `xtask/icd-src/svga-winsys/` : la couche système de Mino).
