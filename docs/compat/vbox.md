@@ -403,3 +403,52 @@ RTC, à 0,1 % et dans les deux sens, mais il ne tourne qu'en CI, pas à chaque d
 
 **Ce qui reste.** Sur un tel hôte, une interruption levée à DISPATCH_LEVEL ou plus peut attendre une dizaine de
 millisecondes après la baisse de l'IRQL. Les minuteries et le son peuvent y être moins réguliers ; ce n'est pas mesuré.
+
+## Ouvert : l'horloge virtuelle s'arrête quand un thread occupe le dernier processeur (Hyper-V)
+
+Vu le 2026-12-25 sous VirtualBox 7.2.22, le même hôte Windows 11 que ci-dessus, une machine à quatre processeurs. Le
+défaut est dans VirtualBox, pas dans Mino. **Une machine à un processeur ne l'a pas** ; celle du mainteneur en a un.
+
+**Le symptôme.** Direct3D 9 par la carte 3D : une trame vide prenait 673 ms à quatre processeurs, 13 à un seul
+([`m8-carte-3d.md`](m8-carte-3d.md#wined3d-par-la-carte)). Le thread de rendu attendait l'autre par `Sleep(0)`, comme le
+font les jeux, et l'interruption d'horloge du premier processeur arrivait jusqu'à 3,3 secondes en retard.
+
+**Ce que montre une sonde sans 3D.** Un thread, tenu par son affinité sur chaque processeur à son tour, l'occupe
+pendant 2,5 s. Le plus long temps sans que l'horloge avance, en millisecondes :
+
+| Processeur occupé | Calcul seul | `Sleep(0)` | QueryPerformanceCounter | PeekMessage |
+|---|---|---|---|---|
+| 0, sur quatre | 15 | 34 | 19 | 17 |
+| 1 | 14 | 15 | 15 | 18 |
+| 2 | 17 | 15 | 19 | 15 |
+| **3, le dernier** | **2 484** | **2 494** | **2 469** | **2 500** |
+| 0, dans une machine à un seul | 36 | 31 | 35 | 31 |
+
+Un second run à quatre processeurs dit la même chose : 14 à 27 ms sur les trois premiers, 1 125 à 2 241 sur le dernier.
+
+**La cause, vue de l'hôte** (`VBoxManage debugvm Mino-ICDSVGA info activetimers`). Pendant que le dernier processeur
+calcule, le timer de l'APIC du premier est bien armé : Mino a fait ce qu'il devait. Mais l'horloge virtuelle dont ces
+timers dépendent (« VrSy ») n'avance que de 15 ms en 1 139 ms réelles ; avec elle s'arrêtent les timers de tous les
+APIC, le PIT et le RTC. VirtualBox semble donc traiter ses minuteurs dans le thread d'un seul processeur virtuel, le
+dernier, et seulement quand celui-ci lui rend la main. Ni un calcul ni un appel système ne la lui rend, puisque Hyper-V
+les exécute sans lui. C'est déduit des mesures, pas lu dans son code.
+
+**La preuve de bout en bout.** Le même programme Direct3D, tenu sur les trois premiers processeurs
+(SetProcessAffinityMask), passe de 673 à 21,9 ms par trame vide, et le plus long retard de l'horloge de 3,3 s à 15 ms.
+
+**Ce que cela touche.** Dans une machine à plusieurs processeurs, sur un hôte où Hyper-V garde VT-x : toute attente
+bornée, les minuteries et le son, dès qu'un programme occupe le dernier processeur sans attendre. Les threads de
+llvmpipe le font aussi.
+
+**Rien n'est contourné dans le noyau.** Trois voies, à trancher par le mainteneur :
+
+1. garder un processeur dans les machines VirtualBox de ce PC (rien à écrire) ;
+2. ne pas donner le dernier processeur aux programmes quand Mino reconnaît VirtualBox : un processeur de perdu ;
+3. rendre la main à VirtualBox au retour en mode utilisateur, quand l'horloge a dépassé son échéance (une lecture de
+   l'APIC) : un thread qui calcule sans jamais appeler le noyau l'arrêterait encore.
+
+La sonde est dans le dépôt : `SMPCLK1.EXE` (`tests/native/smpclk1.c`), scénario `smp-clock`, qui passe sous QEMU et
+qui, lancé à la main dans VirtualBox à quatre processeurs, dit « FAIL the clock stops while processor 3 is busy ».
+
+**À deux processeurs**, la même machine ne démarre pas : le firmware de VirtualBox s'arrête avant Mino (« X64 Exception
+Type - 0D », dans `CpuDxe`), deux fois sur deux.

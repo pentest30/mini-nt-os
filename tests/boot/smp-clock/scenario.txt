@@ -1,0 +1,22 @@
+# The clock while a processor is busy (M8, ADR-028 and ADR-029;
+# tests/native/smpclk1.c, MinGW, linked to ReactOS's kernel32): SMPCLK1.EXE
+# takes the place of winlogon.exe, on four processors. On each in turn, a
+# thread computes, then calls Sleep(0) again and again; the tick count, that
+# the clock interrupt of the first processor moves, must not stay the same
+# for more than a second, three rounds at most on a loaded host. Under
+# VirtualBox through Hyper-V, by hand, it does stay the same while the last
+# processor is busy: its virtual clock stops (docs/compat/vbox.md).
+features = test-smss
+requires = userland, native
+initial-command = SMPCLK1.EXE
+smp      = 4
+cpus     = default
+timeout  = 300
+
+expect = [smp] 4 processors schedule
+expect = [smpclk] 4 processors
+expect = [smpclk] processor 3, Sleep(0): the tick count moved
+expect = [smpclk] PASS the clock moves whichever processor is busy
+
+forbid = *** STOP:
+forbid = [smpclk] FAIL

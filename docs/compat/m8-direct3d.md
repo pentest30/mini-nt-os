@@ -229,8 +229,11 @@ compte de ticks au plus (au-delà, la sonde échoue) :
 Elle mesure par le compteur de performance (QueryPerformanceCounter) et rend aussi le temps passé dans les appels de
 Direct3D (le thread de la sonde) et dans l'attente de la requête (le thread de wined3d et llvmpipe), avec les tours
 de la boucle d'attente par trame. Avant le device, elle imprime ce que coûte un appel à QueryPerformanceCounter, à
-GetTickCount et à Sleep(0). Une trame dont l'attente tourne plus de 500 fois la fait échouer : Sleep(0) ne
-laisserait plus le processeur au thread de wined3d (voir « Vu en chemin »).
+GetTickCount et à Sleep(0). À un processeur et par llvmpipe, une trame dont l'attente tourne plus de 500 fois la fait
+échouer : Sleep(0) ne laisserait plus le processeur au thread de wined3d (voir « Vu en chemin »). Par la carte 3D de
+VirtualBox, ou à plusieurs processeurs, personne n'attend ce processeur, et la boucle tourne librement. La sonde dit
+aussi quel pilote dessine (le nom de l'adaptateur) et la plus longue trame de chaque mesure
+([les deux pilotes comparés](m8-carte-3d.md#wined3d-par-la-carte)).
 
 Sur cet hôte (Core i7-1355U, 10 cœurs, QEMU 11.1 ; Mino est monoprocesseur), en images par seconde :
 
@@ -939,7 +942,8 @@ leur échappe.
   sur batterie qui faisait tourner les QEMU d'autres sessions. Dans le run d'alors avec QueryPerformanceCounter,
   StretchDIBits allait vite (8,8 ms), mais toutes les mesures de Direct3D étaient lentes. **À voir** sur un hôte
   calme : si ces chutes viennent de l'hôte, qui prive le processeur virtuel de temps. La sonde compte désormais les
-  tours de son attente, imprime le coût d'un appel, et échoue si une trame tourne plus de 500 fois.
+  tours de son attente, imprime le coût d'un appel, et échoue si une trame tourne plus de 500 fois (à un processeur, par
+  llvmpipe).
 
 ## Le scénario
 
