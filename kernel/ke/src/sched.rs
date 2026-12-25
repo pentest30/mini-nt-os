@@ -1073,6 +1073,29 @@ pub fn spinning_quantum_ends(charged: u64, ticks: u64) -> core::ops::RangeInclus
     charged / quantum..=ticks / quantum + 1
 }
 
+/// Les priorités que peut montrer un thread réveillé un niveau au-dessus de
+/// `waker`, la priorité du thread qui l'a réveillé, avec une base un niveau
+/// au-dessous, une fois que celui-ci a repris le processeur ; les deux
+/// calculent sans attendre, et `charged` interruptions d'horloge ont imputé le
+/// quantum depuis le réveil (`hal::timer::tick_interrupts`).
+/// - Le thread réveillé garde le processeur jusqu'à la fin de son quantum, qui
+///   lui retire un niveau : il est à `waker`.
+/// - Il ne tombe à sa base qu'à une seconde fin de quantum. Il doit d'abord
+///   reprendre le processeur, donc l'autre thread finir le sien : trois fins,
+///   et chacune demande une interruption, quel que soit le nombre de ticks
+///   qu'une interruption tardive impute.
+///
+/// Un thread qui perdrait deux niveaux d'un coup serait à sa base après une ou
+/// deux interruptions (l'auto-test des relèvements de `smoke`).
+///
+/// # IRQL
+/// Tout niveau.
+pub fn decayed_boost(waker: u8, charged: u64) -> core::ops::RangeInclusive<u8> {
+    const ENDS_TO_BASE: u64 = 3;
+    let lowest = if charged < ENDS_TO_BASE { waker } else { waker - 1 };
+    lowest..=waker
+}
+
 /// Nombre de commutations depuis le démarrage.
 ///
 /// # IRQL
@@ -2776,6 +2799,45 @@ mod tests {
         assert_eq!(s.dispatch(0, QUANTUM_TICKS), Some(boot), "back at its base, below the boot thread");
         assert_eq!(priority(woken), NORMAL_PRIORITY - 1);
         assert_eq!(priority(boot), NORMAL_PRIORITY, "an unboosted thread keeps its priority");
+    }
+
+    /// What `boost_self_test` asserts at boot holds at any instant where
+    /// the waker runs again, whatever the interrupts charge and whatever the
+    /// waker had left of its quantum: every sequence of up to six interrupts
+    /// charging one to three ticks each, after `pending` ticks charged to the
+    /// waker as it is preempted. An equality with the waker's priority, the
+    /// old judgement, is wrong from the third interrupt on.
+    #[test]
+    fn the_decayed_boost_bounds_hold_whenever_the_waker_runs() {
+        let mut at_base = 0;
+        for code in 0..3u32.pow(6) {
+            let charges = [0, 1, 2, 3, 4, 5].map(|i| code / 3u32.pow(i) % 3 + 1);
+            for (left, pending) in (1..=QUANTUM).flat_map(|left| [0, 1, 2].map(|pending| (left, pending))) {
+                let (mut s, boot) = scheduler();
+                let woken = thread(NORMAL_PRIORITY - 1);
+                // SAFETY: test threads; the woken one is in no queue.
+                unsafe {
+                    (*boot).quantum = left;
+                    s.ready_unwaited(woken, 2);
+                }
+                assert_eq!(priority(woken), NORMAL_PRIORITY + 1);
+                assert_eq!(s.dispatch(0, pending), Some(woken), "it preempts its waker");
+                for (charged, ticks) in (1..).zip(charges) {
+                    s.dispatch(0, ticks);
+                    if s.current[0] == boot {
+                        let expected = decayed_boost(NORMAL_PRIORITY, charged);
+                        let seen = priority(woken);
+                        assert!(expected.contains(&seen), "{charges:?}, {left} left: {seen} after {charged}");
+                        at_base += u32::from(seen < NORMAL_PRIORITY);
+                    }
+                }
+            }
+        }
+        assert!(at_base > 0, "the woken thread never went down to its base");
+        for charged in 0..3 {
+            let expected = decayed_boost(NORMAL_PRIORITY, charged);
+            assert_eq!(expected, NORMAL_PRIORITY..=NORMAL_PRIORITY, "two levels lost in one quantum are seen");
+        }
     }
 
     fn quantum(t: *mut Thread) -> i32 {

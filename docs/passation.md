@@ -29,6 +29,50 @@
       une suspension peut tarder (`ke::apc`, lu dans le code).
     - L'auto-test du relèvement (`boost_self_test`, au démarrage) laisse 10 ms à un thread pour atteindre son attente. Un
       hôte chargé peut le faire échouer (STOP 0x1E, vu une fois sur le PC avec trois QEMU et une compilation).
+- ***Ghost Recon* par la carte 3D de VirtualBox** (`claude/ghost-recon-svga-d54ac0`, M8, étape 5 du
+  [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré), des mesures et de la documentation, sans code ;
+  [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#ghost-recon-par-la-carte)).
+  - **Avant.** Aucun jeu n'avait été lancé par la carte.
+  - **Le résultat.** Le jeu y dessine juste, sans correction de Mino. À un processeur, la machine démarrée directement et
+    tenue sur les cœurs rapides de l'hôte : 43 à 45 images par seconde contre 33 à 37 par llvmpipe, l'image la plus longue
+    de 51 ms contre 108 à 128. Par `VBoxManage startvm` : 29 à 32 contre 6 à 10. Dix minutes de jeu, puis une sortie propre.
+  - **Une réserve sur les chiffres de l'étape 4** : ils passaient par `startvm`, où llvmpipe est bien plus lent, sans que
+    la cause soit établie.
+  - **Où va le temps** : dans le processeur (wined3d et le jeu), pas dans la carte, d'après un seul essai compté. L'étape 6
+    (montrer sans relire) ne semble pas demandée.
+  - **Vérifié** le 2026-12-25 dans VirtualBox (les tableaux de la page) ; `cargo xtask lint`.
+  - **La suite, au choix du mainteneur** : sa mission par la carte, puis la démo de Quake.
+  - **Pas vérifié** : la campagne, une autre résolution que 640×480, le débit de la machine dans sa fenêtre, le son pendant
+    ces essais ; les deux sondes de l'étape 4 par la carte sur les cœurs rapides ; `VBoxHeadless` sans choisir les cœurs.
+- **Un auto-test de Ke arrêtait un démarrage sain** (`claude/ecstatic-liskov-c7883f`, M1, `ntoskrnl` et `ke::sched`).
+  - **Avant.** `boost_self_test` arrêtait parfois la phase 1 dans VirtualBox : STOP 0x1E, « the boost did not decay by
+    one level at the end of the quantum », la priorité à 7 au lieu de 8. Environ un démarrage sur quarante pendant les
+    mesures de *Ghost Recon* du 2026-12-25 ; trois journaux gardés, des 24 et 25 décembre.
+  - **La cause est dans le test, pas dans l'ordonnanceur.** Le thread réveillé, à 9, perd un niveau à la fin de son
+    quantum et rend le processeur au thread de démarrage, à 8 comme lui. Si un tick finit le quantum de celui-ci avant
+    qu'il lise la priorité, le thread réveillé fait un second quantum et descend à 7, comme il le doit. Le test
+    exigeait 8.
+  - **Ce qui change.** Le test ne compte plus sur une durée. 8 est toujours juste ; 7 ne l'est qu'après trois fins de
+    quantum (le thread réveillé, le thread de démarrage, encore le premier), donc trois interruptions d'horloge au
+    moins depuis le réveil, même si une interruption tardive impute plusieurs ticks (`ke::sched::decayed_boost`). Le
+    thread de démarrage perd d'abord ses propres relèvements, et la priorité relevée se lit à DISPATCH_LEVEL.
+  - **Écarté** : faire noter au thread réveillé la première priorité qu'il se voit. Une interruption qui impute deux
+    ticks avant son premier tour de boucle lui montrerait 7 d'emblée.
+  - **Vérifié** le 2026-12-25.
+    - Un test hôte de Ke rejoue toutes les suites de six interruptions d'un à trois ticks : l'ordonnanceur sain y donne
+      bien 7 au retour du thread de démarrage, jamais avant la troisième.
+    - En CI, `smoke` sur AMD et Intel passe, et cinq mutations de l'ordonnanceur l'arrêtent dans ce test avec le bon
+      message : aucun relèvement ne descend ; celui d'un thread sous la priorité normale ne descend pas ; une fin de
+      quantum retire deux niveaux ; un quantum finit deux fois ; un réveil ne relève pas.
+    - Dans VirtualBox, où le défaut a été vu, un noyau de mesure (pas gardé) a refait ce réveil 600 fois : l'ancien
+      jugement s'est trompé une fois (7 après cinq interruptions), la nouvelle règle jamais. Avec 30 ms d'attente avant la
+      lecture : l'ancien 20 fois sur 20, la nouvelle jamais.
+  - **Les autres auto-tests de la phase 1**, relus, sans les changer : aucun n'échoue pour un tick mal placé. Il leur
+    faudrait une pause de l'hôte à un instant précis, jamais vue dans les journaux : 30 à 100 ms (`copy_race_self_test`,
+    `address_space_self_test`, `suspend_self_test`, les attentes de 50 ms des ports, des événements et des APC), une
+    seconde pour `ke_self_test`.
+  - **Ce qui reste.** Une pause de l'hôte de 4 s pendant ce test ferait encore relever le thread réveillé contre la
+    famine, et le test échouerait.
 - **L'horloge de VirtualBox à plusieurs processeurs : contournée** (`claude/gracious-benz-014c67`, M8, `hal::smp` et
   `ntoskrnl::smp` ;
   [`compat/vbox.md`](compat/vbox.md#contourné--lhorloge-virtuelle-sarrête-quand-un-thread-occupe-le-dernier-processeur-hyper-v)).
@@ -68,7 +112,8 @@
     quatre processeurs, comme prévu, et passe à un. Sous QEMU : `d3d9-triangle` (AMD et Intel), `d3d9-fps`,
     `d3d9-draws`, `opengl-triangle`, `opengl-software` et `smp-clock`.
   - **La suite, au choix du mainteneur** : la mesure recommande l'étape 5, par *Ghost Recon*, à un processeur. L'étape 6
-    (montrer sans relire) n'y gagnerait qu'un quart au plus. Aucun jeu n'a encore été lancé par la carte.
+    (montrer sans relire) n'y gagnerait qu'un quart au plus. *Ghost Recon* est fait depuis
+    (l'entrée au-dessus).
   - **Pas vérifié** : trois runs à quatre processeurs étaient sur batterie (marqués dans le tableau), comme les relevés de
     « Où va le temps ». Un run de llvmpipe s'est figé à la création du device, sans explication.
 - **SetDIBitsToDevice** (`claude/set-dibits-to-device`, win32k ;
@@ -248,7 +293,7 @@
       ([pourquoi](compat/m8-carte-3d.md#pourquoi-trois-modes-seulement)).
     - Un démarrage sur neuf dans VirtualBox s'est arrêté avant l'auto-test de la carte, sur celui de Ke
       (`boost_self_test`, STOP 0x1E, « the boost did not decay by one level at the end of the quantum », la priorité à
-      7 au lieu de 8). Une pause de l'hôte pendant le test est la cause probable, pas vérifiée.
+      7 au lieu de 8). C'était le test, corrigé depuis (« Un auto-test de Ke arrêtait un démarrage sain », plus haut).
 - **Le nouveau logo au démarrage, et la fin du vieux lanceur** (`claude/boot-logo`, HAL et ntoskrnl ; demandé par le
   mainteneur le 2026-12-24).
   - **Avant.** Le rideau de démarrage montrait un carré bleu et un « M » sur fond noir. Quand win32k n'avait pas pris
@@ -1215,7 +1260,8 @@
     - `smp-boot` passe sur AMD et Intel (10 à 24 interruptions par processeur, en 20 à 200 ms selon la charge).
     - Mutation : sans `hal::timer::init_processor` sur les AP, `smp-boot` échoue (« a clock stopped »).
     - `smoke` à un processeur passe. Un premier `smp-boot` sur AMD s'était arrêté dans `boost_self_test` (test de
-      temps de la phase 1, d'avant les AP, hôte chargé) : relancé seul, il passe.
+      temps de la phase 1, d'avant les AP, hôte chargé) : relancé seul, il passe. Ce test est corrigé depuis le
+      2026-12-25 (« Un auto-test de Ke arrêtait un démarrage sain », plus haut).
   - **Pas encore** : IPI et TLB shootdown (la PR suivante, `claude/m8-smp-tlb`), puis Ke sur N processeurs, les
     affinités, le nombre de processeurs annoncé, et les mesures de Quake.
 - **Une course de Lpc : une seconde réponse au même message réussissait** (`claude/lpc-reply-race`, M5, étape 7,
