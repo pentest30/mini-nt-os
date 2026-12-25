@@ -150,7 +150,7 @@ dans Mino n'imitera (les règles plus haut).
 - aucune fenêtre en 240 s (« BLOCKED »), puis la fin des deux processus, que le banc termine.
 
 Un NMI à « BLOCKED » fait relever les threads sous TCG ou KVM ; sous WHPX, il ne donne rien, et le plancher ne
-l'attend pas. Il donne aussi au run un moniteur : un run qui expire laisse `hang.txt`.
+l'attend pas. Un run qui expire laisse `hang.txt`.
 
 Une fenêtre du jeu, sa fin, un FAIL du banc ou un écran STOP le font échouer : le plancher se déplace alors vers le
 nouveau blocage. Le scénario n'est pas dans la CI, puisque les fichiers du CD restent sur le PC du mainteneur.
