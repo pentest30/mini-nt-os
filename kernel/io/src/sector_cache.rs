@@ -16,9 +16,14 @@
 //! reste). Une lecture du disque commencée avant une écriture ne remplit
 //! rien : elle pourrait rendre le secteur d'avant l'écriture.
 //!
-//! [`CAPACITY`] secteurs au plus, pris à la demande ; au-delà, un secteur
-//! s'en va par l'algorithme de l'horloge (une seconde chance aux secteurs lus
-//! depuis le dernier passage).
+//! [`CAPACITY`] octets de secteurs, tous pris au montage, avec la table qui les
+//! retrouve : lire ou écrire n'alloue plus rien, ce qui se faisait sous le
+//! verrou du cache. Pris à la demande, le cache finissait de se remplir à la
+//! première longue écriture (une ruche réécrite), à n'importe quel moment d'une
+//! session : les pools y grandissaient d'un coup de 110 à 270 Ko, comme par
+//! une fuite (scénario `session-work`). Quand toutes ses places servent, un
+//! secteur s'en va par l'algorithme de l'horloge (une seconde chance aux
+//! secteurs lus depuis le dernier passage).
 //!
 //! Le disque ne doit être écrit que par ce volume tant qu'il est monté : une
 //! écriture qui passerait à côté du cache le laisserait périmé. C'est le cas
@@ -26,17 +31,16 @@
 //! les autres accès directs ne font que lire.
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
-use alloc::vec::Vec;
+use alloc::vec;
 
 use hal::sync::KSpinLock;
 
 use crate::fat::{BlockDevice, FatError};
 
-/// Le plus de secteurs que garde un volume : 1 Mio de secteurs de 512 octets.
-/// La fin de Dev-C++ (ses INI réécrits clé par clé, les répertoires de
-/// leurs chemins) en touche quelques centaines.
-pub const CAPACITY: usize = 2048;
+/// Ce que garde un volume, en octets : 2 048 secteurs de 512 octets. La fin de
+/// Dev-C++ (ses INI réécrits clé par clé, les répertoires de leurs chemins) en
+/// touche quelques centaines.
+pub const CAPACITY: usize = 1024 * 1024;
 
 /// Le plus de secteurs d'une lecture du disque qui entrent en mémoire :
 /// 32 Kio.
@@ -45,40 +49,55 @@ pub const FILL_LIMIT: usize = 64;
 /// Un périphérique de blocs et les secteurs qu'on y a lus ou écrits.
 pub struct SectorCache<D> {
     device: D,
-    capacity: usize,
+    /// La taille d'un secteur du périphérique, en octets.
+    size: usize,
     state: KSpinLock<State>,
 }
 
-#[derive(Default)]
 struct State {
-    /// La place de chaque secteur en mémoire.
-    places: BTreeMap<u64, usize>,
-    /// Les places, prises une à une jusqu'à la capacité.
-    slots: Vec<Slot>,
-    /// La prochaine place que l'horloge regarde.
+    /// La table des secteurs en mémoire : le secteur `lba` est dans la liste
+    /// `lba` modulo leur nombre, dont voici la première place. Autant de
+    /// listes que de places : des secteurs qui se suivent en ont chacun une.
+    lists: Box<[Option<u32>]>,
+    /// Les places, toutes prises à la création.
+    slots: Box<[Slot]>,
+    /// Combien de places tiennent un secteur.
+    kept: usize,
+    /// La prochaine place que l'horloge regarde : au début, les places vides
+    /// l'une après l'autre.
     hand: usize,
     /// Les écritures faites : une lecture du disque ne remplit le cache que
     /// si aucune n'a eu lieu pendant elle.
     writes: u64,
 }
 
-/// Une place : un secteur, ou aucun (son écriture a échoué).
+/// Une place : un secteur, ou aucun (pas encore, ou son écriture a échoué).
 struct Slot {
     lba: Option<u64>,
+    /// La place suivante de sa liste, si elle tient un secteur.
+    next: Option<u32>,
     /// Lu depuis le dernier passage de l'horloge.
     referenced: bool,
     bytes: Box<[u8]>,
 }
 
 impl<D: BlockDevice> SectorCache<D> {
-    /// `device`, avec un cache de [`CAPACITY`] secteurs.
+    /// `device`, avec un cache de [`CAPACITY`] octets.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL : c'est ici que le cache prend sa mémoire.
     pub fn new(device: D) -> Self {
-        Self::with_capacity(device, CAPACITY)
+        let sectors = CAPACITY / (device.sector_size() as usize).max(512);
+        Self::with_capacity(device, sectors)
     }
 
     /// `device`, avec un cache de `capacity` secteurs (des tests).
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
     pub fn with_capacity(device: D, capacity: usize) -> Self {
-        Self { device, capacity: capacity.max(1), state: KSpinLock::new(State::default()) }
+        let size = device.sector_size() as usize;
+        Self { device, size, state: KSpinLock::new(State::new(capacity.max(1), size)) }
     }
 
     /// Le périphérique en dessous.
@@ -91,7 +110,7 @@ impl<D: BlockDevice> SectorCache<D> {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn len(&self) -> usize {
-        self.state.lock().places.len()
+        self.state.lock().kept
     }
 
     /// Aucun secteur n'est en mémoire.
@@ -101,75 +120,104 @@ impl<D: BlockDevice> SectorCache<D> {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-
-    fn size(&self) -> usize {
-        self.device.sector_size() as usize
-    }
 }
 
 impl State {
+    /// `capacity` places vides pour des secteurs de `size` octets.
+    fn new(capacity: usize, size: usize) -> Self {
+        let slot = || Slot { lba: None, next: None, referenced: false, bytes: vec![0; size].into() };
+        Self {
+            lists: vec![None; capacity].into(),
+            slots: (0..capacity).map(|_| slot()).collect(),
+            kept: 0,
+            hand: 0,
+            writes: 0,
+        }
+    }
+
+    /// La liste du secteur `lba`.
+    fn list(&self, lba: u64) -> usize {
+        (lba % self.lists.len() as u64) as usize
+    }
+
+    /// La place du secteur `lba`, s'il est en mémoire.
+    fn find(&self, lba: u64) -> Option<usize> {
+        let mut place = self.lists[self.list(lba)];
+        while let Some(at) = place {
+            let slot = &self.slots[at as usize];
+            if slot.lba == Some(lba) {
+                return Some(at as usize);
+            }
+            place = slot.next;
+        }
+        None
+    }
+
     /// Copie dans `out` les secteurs à partir de `lba`, s'ils sont tous en
     /// mémoire.
     fn copy_out(&mut self, lba: u64, out: &mut [u8], size: usize) -> bool {
-        let count = out.len() / size;
-        if (0..count as u64).any(|i| !self.places.contains_key(&(lba + i))) {
+        let count = (out.len() / size) as u64;
+        if (0..count).any(|i| self.find(lba + i).is_none()) {
             return false;
         }
-        for (i, sector) in out.chunks_exact_mut(size).enumerate() {
-            let slot = &mut self.slots[self.places[&(lba + i as u64)]];
-            sector.copy_from_slice(&slot.bytes);
-            slot.referenced = true;
+        for (lba, sector) in (lba..).zip(out.chunks_exact_mut(size)) {
+            if let Some(place) = self.find(lba) {
+                let slot = &mut self.slots[place];
+                sector.copy_from_slice(&slot.bytes);
+                slot.referenced = true;
+            }
         }
         true
     }
 
     /// Met `data` en mémoire comme le secteur `lba` : à sa place s'il y est,
-    /// sinon à une place neuve, ou à celle que l'horloge reprend.
-    fn store(&mut self, lba: u64, data: &[u8], capacity: usize) {
-        let place = match self.places.get(&lba) {
-            Some(&place) => place,
-            None if self.slots.len() < capacity => {
-                self.slots.push(Slot { lba: None, referenced: false, bytes: data.into() });
-                self.slots.len() - 1
-            }
-            None => {
-                // L'horloge : un secteur lu depuis le dernier passage a une
-                // seconde chance.
-                while self.slots[self.hand].referenced {
-                    self.slots[self.hand].referenced = false;
-                    self.hand = (self.hand + 1) % self.slots.len();
-                }
-                let place = self.hand;
+    /// sinon à celle que l'horloge reprend.
+    fn store(&mut self, lba: u64, data: &[u8]) {
+        let place = self.find(lba).unwrap_or_else(|| {
+            // L'horloge : un secteur lu depuis le dernier passage a une
+            // seconde chance.
+            while self.slots[self.hand].referenced {
+                self.slots[self.hand].referenced = false;
                 self.hand = (self.hand + 1) % self.slots.len();
-                if let Some(old) = self.slots[place].lba.take() {
-                    self.places.remove(&old);
-                }
-                place
             }
-        };
-        let slot = &mut self.slots[place];
-        if slot.bytes.len() == data.len() {
-            slot.bytes.copy_from_slice(data);
-        } else {
-            slot.bytes = data.into();
-        }
-        slot.lba = Some(lba);
-        self.places.insert(lba, place);
+            let place = self.hand;
+            self.hand = (self.hand + 1) % self.slots.len();
+            if let Some(old) = self.slots[place].lba {
+                self.forget(old);
+            }
+            let list = self.list(lba);
+            self.slots[place].lba = Some(lba);
+            self.slots[place].next = self.lists[list].replace(place as u32);
+            self.kept += 1;
+            place
+        });
+        self.slots[place].bytes.copy_from_slice(data);
     }
 
-    /// Retire le secteur `lba` de la mémoire ; sa place, sans secteur, est la
-    /// première que l'horloge reprendra.
+    /// Retire le secteur `lba` de la mémoire ; sa place, vide, ressert quand
+    /// l'horloge y passe.
     fn forget(&mut self, lba: u64) {
-        if let Some(place) = self.places.remove(&lba) {
-            self.slots[place].lba = None;
-            self.slots[place].referenced = false;
+        let Some(place) = self.find(lba) else { return };
+        let next = self.slots[place].next.take();
+        self.slots[place].lba = None;
+        self.slots[place].referenced = false;
+        self.kept -= 1;
+        // Ce qui la précède dans sa liste mène à ce qui la suit.
+        let list = self.list(lba);
+        let mut link = &mut self.lists[list];
+        while let Some(at) = *link {
+            if at as usize == place {
+                *link = next;
+                return;
+            }
+            link = &mut self.slots[at as usize].next;
         }
     }
 }
 
 impl<D: BlockDevice> BlockDevice for SectorCache<D> {
     fn sector_size(&self) -> u32 {
-        self.device.sector_size()
+        self.size as u32
     }
 
     fn read_sector(&self, lba: u64, out: &mut [u8]) -> Result<(), FatError> {
@@ -183,7 +231,7 @@ impl<D: BlockDevice> BlockDevice for SectorCache<D> {
     /// # IRQL
     /// <= DISPATCH_LEVEL (le disque peut attendre activement).
     fn read_sectors(&self, lba: u64, out: &mut [u8]) -> Result<(), FatError> {
-        let size = self.size();
+        let size = self.size;
         if size == 0 || out.is_empty() || !out.len().is_multiple_of(size) {
             return Err(FatError::Io);
         }
@@ -201,7 +249,7 @@ impl<D: BlockDevice> BlockDevice for SectorCache<D> {
             let mut state = self.state.lock();
             if state.writes == writes {
                 for (i, sector) in out.chunks_exact(size).enumerate() {
-                    state.store(lba + i as u64, sector, self.capacity);
+                    state.store(lba + i as u64, sector);
                 }
             }
         }
@@ -224,7 +272,7 @@ impl<D: BlockDevice> BlockDevice for SectorCache<D> {
     /// # IRQL
     /// <= DISPATCH_LEVEL (le disque peut attendre activement).
     fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
-        let size = self.size();
+        let size = self.size;
         if size == 0 || data.is_empty() || !data.len().is_multiple_of(size) {
             return Err(FatError::Io);
         }
@@ -233,7 +281,7 @@ impl<D: BlockDevice> BlockDevice for SectorCache<D> {
         let written = self.device.write_sectors(lba, data);
         for (i, sector) in data.chunks_exact(size).enumerate() {
             match written {
-                Ok(()) => state.store(lba + i as u64, sector, self.capacity),
+                Ok(()) => state.store(lba + i as u64, sector),
                 Err(_) => state.forget(lba + i as u64),
             }
         }
@@ -247,10 +295,15 @@ impl<D: BlockDevice> BlockDevice for SectorCache<D> {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use alloc::sync::Arc;
     use alloc::vec;
     use alloc::vec::Vec;
+    use core::alloc::{GlobalAlloc, Layout};
+    use core::cell::Cell;
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    use std::alloc::System;
 
     use hal::sync::KSpinLock;
 
@@ -406,6 +459,83 @@ mod tests {
         disk.reads.store(0, Relaxed);
         assert_eq!(read(&cache, 1, FILL_LIMIT - 1), disk.bytes.lock()[512..FILL_LIMIT * 512]);
         assert_eq!(disk.reads.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn after_many_reads_and_writes_it_gives_what_the_disk_holds() {
+        // Five places and as many lists for 256 sectors: the lists get long,
+        // and lose sectors at their start, in their middle and at their end.
+        let disk = Disk::new();
+        let cache = SectorCache::with_capacity(disk.clone(), 5);
+        let mut random = 1u32;
+        let mut below = |limit: u32| {
+            random = random.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            u64::from((random >> 16) % limit)
+        };
+        for step in 0..20_000 {
+            let (lba, count) = (below(16) * below(16), 1 + below(4) as usize);
+            match below(8) {
+                0..=2 => {
+                    let data = vec![step as u8; count * 512];
+                    *disk.failing.lock() = (below(4) == 0).then_some(lba + 1);
+                    let failed = count > 1 && *disk.failing.lock() == Some(lba + 1);
+                    assert_eq!(cache.write_sectors(lba, &data).is_err(), failed, "step {step}");
+                }
+                _ => {
+                    let held: Vec<u8> = (lba..).take(count).flat_map(|lba| disk.sector(lba)).collect();
+                    assert_eq!(read(&cache, lba, count), held, "step {step}, sector {lba}");
+                }
+            }
+            let state = cache.state.lock();
+            let kept: Vec<u64> = state.slots.iter().filter_map(|slot| slot.lba).collect();
+            assert_eq!(state.kept, kept.len(), "step {step}");
+            assert!(kept.iter().all(|&lba| state.find(lba).is_some()), "step {step}: a sector lost from its list");
+        }
+    }
+
+    /// The allocator of the host, which counts what each thread allocates.
+    struct Counting;
+
+    std::thread_local! {
+        static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    // SAFETY: every call goes to the host's allocator with the arguments it
+    // came with; the count is a thread's own and allocates nothing.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            ALLOCATIONS.with(|count| count.set(count.get() + 1));
+            // SAFETY: the caller's contract is the one of `System`.
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            // SAFETY: `ptr` came from `alloc` above, so from `System`.
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    #[global_allocator]
+    static COUNTING: Counting = Counting;
+
+    #[test]
+    fn it_takes_its_memory_once_when_it_is_made() {
+        // Taken sector by sector, its memory looked like a leak of the pools
+        // that came back at some later write (session-work): what it holds
+        // must not depend on what the volume has done since its mount.
+        let disk = Disk::new();
+        let cache = SectorCache::with_capacity(disk.clone(), 16);
+        let mut out = vec![0u8; 8 * 512];
+        let before = ALLOCATIONS.with(Cell::get);
+        assert_ne!(before, 0, "the allocations of this thread are counted");
+        for lba in 0..240 {
+            cache.read_sectors(lba, &mut out).unwrap();
+            cache.write_sector(lba ^ 0x55, &out[..512]).unwrap();
+        }
+        *disk.failing.lock() = Some(100);
+        assert_eq!(cache.write_sectors(98, &out), Err(FatError::Io));
+        cache.read_sectors(98, &mut out).unwrap();
+        assert_eq!(ALLOCATIONS.with(Cell::get) - before, 0, "allocations after the cache was made");
+        assert_eq!(cache.len(), 16);
     }
 
     #[test]

@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 137 | 296 |
-| win32k | 236 | 737 |
+| win32k | 237 | 737 |
 
 ## ntoskrnl
 
@@ -586,7 +586,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x110b` | `NtGdiSetColorAdjustment` | 2 |  |
 | `0x110c` | `NtGdiSetColorSpace` | 2 |  |
 | `0x110d` | `NtGdiSetDeviceGammaRamp` | 2 |  |
-| `0x110e` | `NtGdiSetDIBitsToDeviceInternal` | 16 |  |
+| `0x110e` | `NtGdiSetDIBitsToDeviceInternal` | 16 | ✅ |
 | `0x110f` | `NtGdiSetFontEnumeration` | 1 |  |
 | `0x1110` | `NtGdiSetFontXform` | 3 |  |
 | `0x1111` | `NtGdiSetIcmMode` | 3 |  |

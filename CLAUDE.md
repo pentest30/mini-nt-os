@@ -631,10 +631,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   ferme la session puis appelle NtShutdownSystem ; scénario `session-shutdown` (`tests/native/shutdn1.c`). La pile
   d'un thread fini est rendue quand il l'a demandé (`FreeStackOnTermination` : `ps::ethread::delete_teb`) ; scénario
   `thread-stack` (`tests/native/thrstk1.c`). NtQuerySystemInformation(SystemPoolTagInformation) (`mm::pool`, les
-  totaux par étiquette) mesure le pool d'une session : scénario `session-work` (`tests/native/work1.c` : quatre
-  tours de travail, au plus 256 octets de plus du tour 2 au tour 4, puis l'arrêt) ; la sonde de `smss` ne garde plus
-  que ses enfants, la vue de la section d'un client chez `csrss` part avec le port du serveur
-  (`lpc::Port::set_view_release`) : **le second critère du M7 est coché**.
+  totaux par étiquette) mesure le pool d'une session : scénario `session-work` (`tests/native/work1.c` : des
+  tours de travail jusqu'à ce que les pools tiennent dans 384 octets pendant six tours, 48 au plus, puis l'arrêt) ;
+  la sonde de `smss` ne garde plus que ses enfants, la vue de la section d'un client chez `csrss` part avec le port
+  du serveur (`lpc::Port::set_view_release`) : **le second critère du M7 est coché**.
   La barre des tâches d'`explorer` montre ses boutons : les
   crochets du shell (`win32k::shellhook` : RegisterShellHookWindow, le message « SHELLHOOK » à chaque fenêtre de premier
   niveau montrée, cachée, détruite, renommée ou activée ; SetTaskmanWindow), SPI_GET/SETMINIMIZEDMETRICS (`ARW_HIDE` :
@@ -681,11 +681,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   écriture ajoute : une ligne d'un INI fait deux transferts au lieu de cinq, une réécriture coûte deux à trois fois
   moins. La fin de Dev-C++ prend alors 11 s environ sur l'hôte au repos, où `app-devcpp` passe sur AMD ; sur un hôte
   1,4 fois plus lent, il échouait encore, sur AMD et Intel. Un volume FAT monté garde ensuite ses secteurs lus et
-  écrits (`io::sector_cache` : 2 048 secteurs, à écriture immédiate, le disque recevant les mêmes écritures dans le
-  même ordre ; la FAT lue au montage par suites de 128 Kio), et un cluster libre se cherche après le dernier pris,
-  comme vfatfs (`FatVolume::allocate_cluster`, LastAvailableCluster : la recherche repartait du cluster 2 pour chaque
-  INI vidé, 5,4 des 7,2 s de ses écritures). La fin de Dev-C++ ne lit plus un secteur du disque, ses services prennent
-  1,9 à 2,2 s au lieu de 12,8 à 14 s, et elle finit en 6,3 s sur AMD, 9,6 s sur Intel, sur un hôte 1,4 et 1,8 fois
+  écrits (`io::sector_cache` : 2 048 secteurs, pris au montage, à écriture immédiate, le disque recevant les mêmes
+  écritures dans le même ordre ; la FAT lue au montage par suites de 128 Kio), et un cluster libre se cherche après
+  le dernier pris, comme vfatfs (`FatVolume::allocate_cluster`, LastAvailableCluster : la recherche repartait du
+  cluster 2 pour chaque INI vidé, 5,4 des 7,2 s de ses écritures). La fin de Dev-C++ ne lit plus un secteur du disque,
+  ses services prennent 1,9 à 2,2 s au lieu de 12,8 à 14 s, et elle finit en 6,3 s sur AMD, 9,6 s sur Intel, sur un hôte 1,4 et 1,8 fois
   plus lent que l'hôte au repos, où `main` dépasse les 15 s : `app-devcpp` passe sur AMD et Intel.
   `minoinit` enregistre `ole32` d'abord, comme EarlyRegisterDlls de `syssetup.inf` (le proxy et le stub
   d'IDataObject : sans eux, OleSetClipboard rendait E_NOINTERFACE après avoir vidé le presse-papiers, et le Ctrl+C de
@@ -731,6 +731,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`Dib::from_bits`) et, peinte 1:1 sur une surface qui n'est pas monochrome, se copie par lignes
   (`gdi::dibits::paint_direct`, `Bitmap::copy_bgra_row`), les pixels du cas général (`paint_stretched`) : la copie du
   SwapBuffers de l'ICD passe de 7 à 13 ms à 3 ou 4 avec WHPX ; la scène n'en change pas de façon mesurable.
+  SetDIBitsToDevice (NtGdiSetDIBitsToDeviceInternal, `gdi::dibits::set_dibits_to_device`) prend les mêmes chemins :
+  le SwapBuffers du rendu logiciel d'`opengl32`, et SetDIBits ; ses lignes tombent où l'API les veut
+  (`dibits::ToDevice` : un écart voulu avec le noyau de ReactOS) ; scénario `bitmap`.
   Le jeu de référence du second critère (Quake : LibreQuake sous Mark V) épinglé (`cargo xtask fetch-game`,
   `xtask/src/game.rs`, `requires = game`) et essayé (scénario `quake-timedemo`, `tests/native/quake1.c` : APPDATA
   donné au moteur, son `timedemo` à 800×600). En Direct3D 9, le `d3dcompiler_43` épinglé ne compile pas le vertex

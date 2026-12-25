@@ -29,6 +29,15 @@
 //! pixel. C'est la copie que fait le SwapBuffers de l'ICD Mesa à chaque
 //! trame. Les pixels sont ceux du cas général, que les tests comparent.
 //!
+//! SetDIBitsToDevice (NtGdiSetDIBitsToDeviceInternal : [`set_dibits_to_device`])
+//! peint 1:1 des lignes qui se suivent d'une DIB, par les mêmes chemins ;
+//! SetDIBits de `gdi32` passe par lui, et le SwapBuffers du rendu logiciel
+//! d'`opengl32`. [`ToDevice`] dit où elles tombent. Un écart voulu avec
+//! ReactOS : son noyau compte `ySrc` depuis le haut des lignes données et
+//! `iStartScan` depuis le haut de la destination, ce qui décale les lignes
+//! quand l'un des deux n'est pas nul ; ici, elles tombent où l'API les veut,
+//! d'après ce que son `gdi32` passe (`docs/compat/m6-fenetres.md`, étape 50).
+//!
 //! GetDIBits (NtGdiGetDIBitsInternal, GreGetDIBitsInternal) fait l'inverse :
 //! des lignes d'un bitmap en DIB de 1 bit (noir 0, blanc 1, la table de deux
 //! couleurs), de 4 ou 8 bits (la table de la DIB section indexée de même
@@ -61,7 +70,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::gdi::{BitmapInfoHeader32, BI_BITFIELDS, BI_RGB, DIB_RGB_COLORS};
-use abi::winerror::{ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_PARAMETER};
+use abi::winerror::{ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER};
 
 use super::dc;
 use super::dib::{Bitmap, ColorRef, Rect};
@@ -123,9 +132,7 @@ impl DibFormat {
         let bitfields = compression == BI_BITFIELDS && matches!(bit_count, 16 | 32) && size != CORE_HEADER_SIZE;
         if (compression != BI_RGB && !bitfields) || usage != DIB_RGB_COLORS {
             if !COMPRESSION_REPORTED.swap(true, Ordering::Relaxed) {
-                log::warn!(
-                    "win32k: StretchDIBits of a DIB of {bit_count} bits, compression {compression}, usage {usage}: not yet"
-                );
+                log::warn!("win32k: a DIB of {bit_count} bits, compression {compression}, usage {usage}: not yet");
             }
             return Err(ERROR_CALL_NOT_IMPLEMENTED);
         }
@@ -162,6 +169,12 @@ impl DibFormat {
     /// Les octets d'une de ses lignes, alignés sur 32 bits.
     pub fn stride(&self) -> usize {
         (self.width as usize * usize::from(self.bit_count)).div_ceil(32) * 4
+    }
+
+    /// Le nombre de ses lignes, entières, que `size` octets tiennent ; au
+    /// plus [`MAX_SIDE`], même si l'image en a moins.
+    pub fn lines_in(&self, size: usize) -> u32 {
+        (size / self.stride()).min(MAX_SIDE as usize) as u32
     }
 
     /// Les octets de ses lignes, toutes.
@@ -213,8 +226,8 @@ impl Dib {
         Some(Self { width: format.width, height: format.height, pixels })
     }
 
-    /// Les pixels de `format` dans `bits`, lus en couleurs ; `None` si `bits`
-    /// ne tient pas ses lignes, ou qu'un index sort de sa table.
+    /// Les pixels de `format` dans `bits`, lus en couleurs (noir pour un index
+    /// qui sort de sa table) ; `None` si `bits` ne tient pas ses lignes.
     pub fn decode(format: &DibFormat, bits: &[u8]) -> Option<Self> {
         let (width, height, stride) = (format.width as usize, format.height as usize, format.stride());
         if bits.len() < format.bits_size() {
@@ -235,7 +248,8 @@ impl Dib {
                         let depth = usize::from(format.bit_count);
                         let bit = x * depth;
                         let index = (row[bit / 8] >> (8 - depth - bit % 8)) & ((1u16 << depth) - 1) as u8;
-                        *format.palette.get(usize::from(index))?
+                        // Black past a table shorter than the indices.
+                        format.palette.get(usize::from(index)).copied().unwrap_or(ColorRef::rgb(0, 0, 0))
                     }
                     16 | 32 if format.masks.is_some() => {
                         let [red, green, blue] = format.masks.unwrap_or_default();
@@ -369,30 +383,36 @@ pub fn stretch_dibits(
     if width == 0 || height == 0 || width_src == 0 || height_src == 0 {
         return Ok(0);
     }
-    let state = dc.state();
+    paint_on(&dc.state(), (x, y), (width, height), (x_src, y_src, width_src, height_src), dib);
+    Ok(height_src)
+}
+
+/// Le rectangle `src` (`x`, `y`, largeur, hauteur, depuis le coin en haut à
+/// gauche) de `dib` peint sur le DC `state`, là où il peint, dans le
+/// rectangle de coin logique (`x`, `y`) et de `width` × `height` pixels.
+fn paint_on(
+    state: &dc::DcState,
+    (x, y): (i32, i32),
+    (width, height): (i32, i32),
+    src: (i32, i32, i32, i32),
+    dib: &Dib,
+) {
     let monochrome = state.bitmap.as_ref().is_some_and(|selected| selected.surface.is_monochrome());
     // A bitmap of 32 bits keeps the alpha byte (a trivial translation).
     let keep_alpha = state.bitmap.as_ref().is_some_and(|selected| selected.surface.bit_count() == 32);
-    let (ox, oy) = dc::logical_origin(&state, None);
+    let (ox, oy) = dc::logical_origin(state, None);
     let left = x.saturating_add(ox);
     let top = y.saturating_add(oy);
     let rect = Rect::new(left, top, left.saturating_add(width), top.saturating_add(height));
     let clip: Vec<Rect> = state.rao().rects().iter().map(|visible| visible.intersect(&rect)).collect();
-    let placement = Placement {
-        dst: (left, top, width, height),
-        src: (x_src, y_src, width_src, height_src),
-        monochrome,
-        keep_alpha,
-    };
+    let placement = Placement { dst: (left, top, width, height), src, monochrome, keep_alpha };
     state.draw(|surface| paint(surface, &clip, &placement, dib));
-    Ok(height_src)
 }
 
-/// Où et comment StretchDIBits peint une DIB : le rectangle de la
-/// destination (son coin sur la surface, puis sa largeur et sa hauteur),
-/// celui de la source (depuis le coin en haut à gauche de la DIB), et la
-/// surface : monochrome (chaque couleur en noir ou blanc), ou de 32 bits
-/// (l'alpha de la DIB gardé).
+/// Où et comment peindre une DIB : le rectangle de la destination (son coin
+/// sur la surface, puis sa largeur et sa hauteur), celui de la source (depuis
+/// le coin en haut à gauche de la DIB), et la surface : monochrome (chaque
+/// couleur en noir ou blanc), ou de 32 bits (l'alpha de la DIB gardé).
 #[derive(Clone, Copy, Debug)]
 struct Placement {
     dst: (i32, i32, i32, i32),
@@ -469,6 +489,127 @@ fn paint_direct(surface: &mut Bitmap<'_>, clip: &[Rect], placement: &Placement, 
     true
 }
 
+/// Ce que SetDIBitsToDevice peint, et où, tel que `gdi32` le passe à
+/// NtGdiSetDIBitsToDeviceInternal.
+///
+/// L'image a la largeur et la hauteur de l'en-tête ; l'appelant n'en donne
+/// que des lignes qui se suivent. Comme dans l'API de XP, `src` est son coin
+/// en bas à gauche et les lignes se comptent depuis celle du bas (`start`),
+/// quel que soit leur ordre en mémoire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToDevice {
+    /// Le coin en haut à gauche de la destination (`xDst`, `yDst`), logique.
+    pub dst: (i32, i32),
+    /// La taille du rectangle (`cx`, `cy`), en pixels du périphérique.
+    pub extent: (u32, u32),
+    /// Le coin en bas à gauche de la partie montrée de l'image (`xSrc`,
+    /// `ySrc`) ; voir [`ToDevice::scan_above`] pour un `ySrc` nul.
+    pub src: (i32, i32),
+    /// La première ligne donnée, depuis le bas de l'image (`iStartScan`).
+    pub start: u32,
+    /// `cNumScan` : 0 ne peint rien. Ce n'est pas le nombre de lignes du
+    /// tampon, `gdi32` y ajoute `ySrc` : ce nombre vient de sa taille.
+    pub lines: u32,
+}
+
+/// Où tombe la partie des lignes données qu'un [`ToDevice`] montre : son coin
+/// (logique) sur la destination, son coin en haut à gauche parmi ces lignes,
+/// et sa taille, la même des deux côtés.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ToDevicePlacement {
+    corner: (i32, i32),
+    source: (i32, i32),
+    size: (i32, i32),
+}
+
+impl ToDevice {
+    /// La ligne de l'image, depuis le bas, juste au-dessus de la partie
+    /// montrée : `ySrc + cy`.
+    ///
+    /// Quand `yDst` n'est pas négatif, `gdi32` met parfois `ySrc` à 0, après
+    /// l'avoir ajouté à `cNumScan`, qui vaut alors `cy + ySrc` ; sans cet
+    /// ajout, `cNumScan` ne passe pas `cy`. Une bande de moins de
+    /// `cy - 2 * ySrc` lignes fait exception : elle tombe trop bas, de
+    /// quelques lignes.
+    fn scan_above(&self) -> i64 {
+        let height = i64::from(self.extent.1);
+        if self.dst.1 >= 0 && self.src.1 == 0 {
+            height.max(i64::from(self.lines))
+        } else {
+            i64::from(self.src.1) + height
+        }
+    }
+
+    /// Où tombe ce que montrent les `given` lignes données de l'image
+    /// `format` ; `None` si rien n'en est visible.
+    fn placement(&self, format: &DibFormat, given: u32) -> Option<ToDevicePlacement> {
+        if self.lines_set(format, given) == 0 {
+            return None;
+        }
+        let (given, start) = (i64::from(given), i64::from(self.start));
+        // Among the lines given, from the top one: the one that falls on the
+        // first row of the destination, then the visible ones. No row shows
+        // a line above the image, which only bottom-up lines could give.
+        let first = start + given - self.scan_above();
+        let above_image = if format.bottom_up { start + given - i64::from(format.height) } else { 0 };
+        let top = first.max(above_image).max(0);
+        let bottom = given.min(first + i64::from(self.extent.1));
+        let x_src = i64::from(self.src.0);
+        let left = x_src.max(0);
+        let right = i64::from(format.width).min(x_src + i64::from(self.extent.0));
+        if left >= right || top >= bottom {
+            return None;
+        }
+        // In 64 bits: a corner that 32 bits do not hold is off any surface.
+        let narrow = |value: i64| i32::try_from(value).ok();
+        Some(ToDevicePlacement {
+            corner: (narrow(i64::from(self.dst.0) + left - x_src)?, narrow(i64::from(self.dst.1) + top - first)?),
+            source: (narrow(left)?, narrow(top)?),
+            size: (narrow(right - left)?, narrow(bottom - top)?),
+        })
+    }
+
+    /// Le nombre de lignes que SetDIBitsToDevice rend pour `given` lignes
+    /// données de l'image `format`, visibles ou non : au plus celles de
+    /// l'image au-dessus de `start` si elles montent ; toutes si elles
+    /// descendent. 0 sans ligne, ou à partir d'une ligne au-dessus de l'image.
+    fn lines_set(&self, format: &DibFormat, given: u32) -> u32 {
+        if self.lines == 0 || self.start >= format.height {
+            return 0;
+        }
+        if format.bottom_up {
+            given.min(format.height - self.start)
+        } else {
+            given
+        }
+    }
+}
+
+/// NtGdiSetDIBitsToDeviceInternal : les lignes `bits` de l'image `format`,
+/// celles que `call` montre, peintes 1:1 sur le DC `hdc`, là où il peint. Le
+/// nombre de lignes données vient de la taille de `bits` ; une ligne
+/// incomplète ne compte pas. Rend le nombre de lignes prises, même si aucune
+/// n'est visible (0 : aucune). `Err` : l'erreur de Win32,
+/// `ERROR_INVALID_HANDLE` pour un DC qui n'est pas au processus.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans un service système, sans rien tenir.
+pub fn set_dibits_to_device(hdc: u32, call: &ToDevice, format: &DibFormat, bits: Vec<u8>) -> Result<i32, u32> {
+    let given = format.lines_in(bits.len());
+    let lines = call.lines_set(format, given);
+    if lines == 0 {
+        return Ok(0);
+    }
+    let dc = dc::lock(hdc).ok_or(ERROR_INVALID_HANDLE)?;
+    if let Some(ToDevicePlacement { corner, source, size }) = call.placement(format, given) {
+        // The lines given are a DIB of their own.
+        let block = DibFormat { height: given, ..format.clone() };
+        let dib = Dib::from_bits(&block, bits).ok_or(ERROR_INVALID_PARAMETER)?;
+        paint_on(&dc.state(), corner, size, (source.0, source.1, size.0, size.1), &dib);
+    }
+    Ok(lines as i32)
+}
+
 /// CBM_INIT : CreateDIBitmap initialise le bitmap des lignes données.
 pub const CBM_INIT: u32 = 4;
 /// CBM_CREATDIB (non documenté) : un bitmap du format de la DIB, et non de
@@ -515,7 +656,7 @@ pub fn create_dibitmap(
     let dc_monochrome = match hdc {
         0 => true,
         hdc => {
-            let dc = dc::lock(hdc).ok_or(abi::winerror::ERROR_INVALID_HANDLE)?;
+            let dc = dc::lock(hdc).ok_or(ERROR_INVALID_HANDLE)?;
             let state = dc.state();
             state.bitmap.as_ref().is_some_and(|selected| selected.surface.is_monochrome())
         }
@@ -866,7 +1007,8 @@ mod tests {
         assert!(!format.bottom_up);
         assert_eq!(Dib::decode(&format, &[0x10, 0, 0, 0]).and_then(|dib| dib.pixel(0, 0)), Some(red));
         let format = DibFormat::parse(&info(2, -1, 4, &[BLACK, red]), DIB_RGB_COLORS).expect("valid");
-        assert_eq!(Dib::decode(&format, &[0x20, 0, 0, 0]), None, "an index past the table");
+        let past = Dib::decode(&format, &[0x21, 0, 0, 0]).expect("a table shorter than the indices");
+        assert_eq!((past.pixel(0, 0), past.pixel(1, 0)), (Some(BLACK), Some(red)), "black past the table");
         let format = DibFormat::parse(&info(1, 1, 24, &[]), DIB_RGB_COLORS).expect("valid");
         assert_eq!(
             Dib::decode(&format, &[0x30, 0x20, 0x10, 0]).and_then(|dib| dib.pixel(0, 0)),
@@ -1184,6 +1326,173 @@ mod tests {
         paint(&mut surface, &all, &monochrome, &kept);
         assert!(pixels.iter().all(|&pixel| pixel == 0 || pixel == 0x00FF_FFFF), "black or white: {pixels:x?}");
         assert!(pixels.contains(&0) && pixels.contains(&0x00FF_FFFF), "both");
+    }
+
+    /// Ce que SetDIBitsToDevice peint d'une DIB de `width` × |`height`|
+    /// pixels dont l'appelant donne `given` lignes, sur une surface de 4 × 8 :
+    /// chaque pixel de la DIB vaut `ligne * 16 + colonne + 1`, `ligne` étant
+    /// sa place dans le tampon ; 0 là où rien n'est peint.
+    fn to_device(call: &ToDevice, (width, height): (i32, i32), given: u32) -> [[u32; 4]; 8] {
+        let format = DibFormat::parse(&info(width, height, 32, &[]), DIB_RGB_COLORS).expect("valid");
+        let bits = (0..given).flat_map(|line| (0..width as u32).flat_map(move |x| (line * 16 + x + 1).to_le_bytes()));
+        let block = DibFormat { height: given, ..format.clone() };
+        let dib = Dib::from_bits(&block, bits.collect()).expect("the lines given");
+        let mut pixels = [0u32; 32];
+        if let Some(ToDevicePlacement { corner, source, size }) = call.placement(&format, given) {
+            let placement = Placement {
+                dst: (corner.0, corner.1, size.0, size.1),
+                src: (source.0, source.1, size.0, size.1),
+                monochrome: false,
+                keep_alpha: false,
+            };
+            let clip = Rect::new(corner.0, corner.1, corner.0 + size.0, corner.1 + size.1);
+            let mut surface = Bitmap::new(&mut pixels, 4, 8, 4, PixelLayout::Bgrx).expect("a surface");
+            paint(&mut surface, &[clip], &placement, &dib);
+        }
+        core::array::from_fn(|y| core::array::from_fn(|x| pixels[4 * y + x]))
+    }
+
+    /// Les lignes du tampon que chaque ligne de la surface montre ([`to_device`],
+    /// première colonne) ; `None` là où rien n'est peint.
+    fn lines_shown(call: &ToDevice, size: (i32, i32), given: u32) -> [Option<u32>; 8] {
+        to_device(call, size, given).map(|row| row[0].checked_sub(1).map(|value| value / 16))
+    }
+
+    /// Un appel d'une DIB large d'un pixel, à la colonne 0.
+    const fn call(y: i32, height: u32, y_src: i32, start: u32, lines: u32) -> ToDevice {
+        ToDevice { dst: (0, y), extent: (1, height), src: (0, y_src), start, lines }
+    }
+
+    #[test]
+    fn set_dibits_to_device_shows_a_whole_image() {
+        // The call of a SwapBuffers: every line of the image, 1:1.
+        let whole = call(0, 8, 0, 0, 8);
+        let from_the_bottom = [7, 6, 5, 4, 3, 2, 1, 0].map(Some);
+        assert_eq!(lines_shown(&whole, (1, 8), 8), from_the_bottom, "bottom-up: the first line is the bottom one");
+        assert_eq!(lines_shown(&whole, (1, -8), 8), [0, 1, 2, 3, 4, 5, 6, 7].map(Some), "top-down");
+        let n = None;
+        let lower = call(3, 2, 0, 0, 2);
+        assert_eq!(lines_shown(&lower, (1, 2), 2), [n, n, n, Some(1), Some(0), n, n, n], "at its place");
+    }
+
+    #[test]
+    fn set_dibits_to_device_puts_a_band_at_its_scan() {
+        let n = None;
+        // An image of 8 lines in two bands: the scans count from the bottom,
+        // whatever the order of the lines. The upper band, scans 5 to 7:
+        let upper = call(0, 8, 0, 5, 3);
+        assert_eq!(lines_shown(&upper, (1, 8), 3), [Some(2), Some(1), Some(0), n, n, n, n, n]);
+        assert_eq!(lines_shown(&upper, (1, -8), 3), [Some(0), Some(1), Some(2), n, n, n, n, n]);
+        // The lower one, scans 0 to 4.
+        let lower = call(0, 8, 0, 0, 5);
+        assert_eq!(lines_shown(&lower, (1, 8), 5), [n, n, n, Some(4), Some(3), Some(2), Some(1), Some(0)]);
+        assert_eq!(lines_shown(&lower, (1, -8), 5), [n, n, n, Some(0), Some(1), Some(2), Some(3), Some(4)]);
+    }
+
+    #[test]
+    fn set_dibits_to_device_shows_a_part_of_the_image() {
+        let n = None;
+        // SetDIBitsToDevice(0, 4, 1, 3, 0, 2, 0, 8) of 8 lines, bottom-up:
+        // scans 2 to 4. gdi32 gives the 5 lines from the bottom up to there,
+        // and keeps ySrc.
+        let kept = call(4, 3, 2, 0, 5);
+        assert_eq!(lines_shown(&kept, (1, 8), 5), [n, n, n, n, Some(4), Some(3), Some(2), n]);
+        // The same at y = 0: gdi32 puts 0 for ySrc, which it has added to
+        // the count of lines (3 + 2).
+        let zeroed = call(0, 3, 0, 0, 5);
+        assert_eq!(lines_shown(&zeroed, (1, 8), 5), [Some(4), Some(3), Some(2), n, n, n, n, n]);
+        // Top-down, gdi32 gives all the lines: scan 4 is the line 3.
+        assert_eq!(lines_shown(&kept, (1, -8), 8), [n, n, n, n, Some(3), Some(4), Some(5), n]);
+        assert_eq!(lines_shown(&zeroed, (1, -8), 8), [Some(3), Some(4), Some(5), n, n, n, n, n]);
+        // The bottom of the image, ySrc = 0: the count is the height's.
+        let bottom = call(0, 3, 0, 0, 3);
+        assert_eq!(lines_shown(&bottom, (1, 8), 3), [Some(2), Some(1), Some(0), n, n, n, n, n]);
+        assert_eq!(lines_shown(&bottom, (1, -8), 8), [Some(5), Some(6), Some(7), n, n, n, n, n]);
+    }
+
+    #[test]
+    fn set_dibits_to_device_past_the_edges() {
+        let n = None;
+        // Above the surface (y = -2): gdi32 gives every line, ySrc kept.
+        let above = call(-2, 8, 0, 0, 8);
+        assert_eq!(lines_shown(&above, (1, 8), 8), [Some(5), Some(4), Some(3), Some(2), Some(1), Some(0), n, n]);
+        let part = call(-1, 4, 2, 0, 8);
+        assert_eq!(lines_shown(&part, (1, 8), 8), [Some(4), Some(3), Some(2), n, n, n, n, n], "scans 5 to 2");
+        // A rectangle higher than the image shows it at its bottom, and no
+        // line past the image even if the buffer has some (with bit fields,
+        // gdi32 gives 8 lines of an image of 5).
+        assert_eq!(
+            lines_shown(&call(0, 8, 0, 0, 8), (1, 5), 8),
+            [n, n, n, Some(4), Some(3), Some(2), Some(1), Some(0)]
+        );
+        // Below the image (ySrc = -2): the first scans are none of its own.
+        assert_eq!(lines_shown(&call(0, 5, -2, 0, 3), (1, 8), 3), [Some(2), Some(1), Some(0), n, n, n, n, n]);
+        // Columns: from xSrc, none before the first or past the last.
+        let columns = |x, width, x_src| {
+            let call = ToDevice { dst: (x, 0), extent: (width, 1), src: (x_src, 0), start: 0, lines: 1 };
+            to_device(&call, (3, 1), 1)[0]
+        };
+        assert_eq!(columns(0, 3, 0), [1, 2, 3, 0]);
+        assert_eq!(columns(0, 4, 1), [2, 3, 0, 0], "from the second");
+        assert_eq!(columns(1, 2, 0), [0, 1, 2, 0], "two of them");
+        assert_eq!(columns(0, 4, -1), [0, 1, 2, 3], "one to the right");
+        assert_eq!(columns(-1, 3, 0), [2, 3, 0, 0], "one off the surface");
+    }
+
+    #[test]
+    fn set_dibits_to_device_takes_any_number() {
+        let image = DibFormat::parse(&info(4, 8, 32, &[]), DIB_RGB_COLORS).expect("valid");
+        let top_down = DibFormat { bottom_up: false, ..image.clone() };
+        let numbers = [i32::MIN, -1, 0, 1, i32::MAX];
+        let counts = [0, 1, 8, i32::MAX as u32, u32::MAX];
+        let mut visible = 0;
+        for format in [&image, &top_down] {
+            for (at, &y) in numbers.iter().enumerate() {
+                let x = numbers[(at + 2) % numbers.len()];
+                for y_src in numbers {
+                    for height in counts {
+                        for start in counts {
+                            for lines in counts {
+                                let call = ToDevice {
+                                    dst: (x, y),
+                                    extent: (height, height),
+                                    src: (y_src, y_src),
+                                    start,
+                                    lines,
+                                };
+                                for given in [1, 8, MAX_SIDE] {
+                                    let Some(placement) = call.placement(format, given) else { continue };
+                                    visible += 1;
+                                    let (left, top) = placement.source;
+                                    let (width, height) = placement.size;
+                                    assert!(left >= 0 && width > 0 && left + width <= 4, "{call:?}: {placement:?}");
+                                    assert!(top >= 0 && height > 0, "{call:?}: {placement:?}");
+                                    assert!((top + height) as u32 <= given, "{call:?}: {placement:?}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(visible > 100, "some of them show lines: {visible}");
+    }
+
+    #[test]
+    fn set_dibits_to_device_gives_the_lines_set() {
+        let format = |height| DibFormat::parse(&info(1, height, 32, &[]), DIB_RGB_COLORS).expect("valid");
+        assert_eq!(call(0, 8, 0, 0, 8).lines_set(&format(8), 8), 8);
+        assert_eq!(call(0, 8, 0, 5, 3).lines_set(&format(8), 3), 3, "a band");
+        assert_eq!(call(4, 3, 2, 0, 7).lines_set(&format(8), 5), 5, "those given, not the count gdi32 enlarged");
+        assert_eq!(call(0, 8, 0, 0, 8).lines_set(&format(5), 8), 5, "no more than the image has");
+        assert_eq!(call(0, 8, 0, 1, 12).lines_set(&format(-8), 12), 12, "top-down: as given");
+        assert_eq!(call(0, 8, 0, 8, 1).lines_set(&format(8), 1), 0, "from past the image");
+        assert_eq!(call(0, 8, 0, 8, 1).lines_set(&format(-8), 1), 0);
+        assert_eq!(call(0, 8, 0, 0, 0).lines_set(&format(8), 8), 0, "no line asked for");
+        assert_eq!(call(0, 8, 0, 0, 8).lines_set(&format(8), 0), 0, "none given");
+        // The lines given are those the buffer holds whole.
+        assert_eq!([0, 3, 4, 31, 32, 400].map(|size| format(8).lines_in(size)), [0, 0, 1, 7, 8, 100]);
+        assert_eq!(format(8).lines_in(usize::MAX), MAX_SIDE);
     }
 
     #[test]

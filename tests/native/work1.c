@@ -8,24 +8,34 @@
    2. has cmd.exe copy it (`cmd /c copy`): a console process, made and ended;
    3. opens it in notepad.exe, waits for its window, closes it (WM_CLOSE)
       and waits for its end.
-   The first round warms the caches (fonts, sections, the console's); a
-   leak is what the pools grow by from the second round to the last, read
-   once they hold still after each round (three readings 500 ms apart that
-   agree: what is finished after a process ends — the reaper's stacks,
-   csrss's clean-up of a dead client, the image contents its section held —
-   is done by then).
-   The program prints the totals of each round, the growth and the tags that
-   grew, says PASS if it is at most LEAK_LIMIT bytes and FAIL otherwise, then
-   ends the session as shutdn1.c does: its window, then
+   They are read once they hold still after each round (three readings 500 ms
+   apart that agree: what is finished after a process ends — the reaper's
+   stacks, csrss's clean-up of a dead client, the image contents its section
+   held — is done by then).
+   A leak comes back at every round; the session itself does not stop growing
+   at a given one. Its services still start threads in the first rounds: the
+   pool of ntdll in PlugPlay's svchost.exe goes up to five, one every 5 s,
+   for the calls userinit makes every 5 s (CMP_Report_LogOn, refused until
+   NPFS has FSCTL_PIPE_IMPERSONATE). The rounds that see those threads depend
+   on the speed of the host. So the program works until the pools hold within
+   LEAK_LIMIT bytes over HELD_ROUNDS rounds in a row, and says PASS; it says
+   FAIL, with the tags that grew, if they never do in MAX_ROUNDS rounds. Then
+   it ends the session as shutdn1.c does: its window, then
    ExitWindowsEx(EWX_SHUTDOWN | EWX_POWEROFF). */
 #include "app_probe.h"
 
 #define TAG "[work] "
-#define ROUNDS 4
-/* What the pools may grow by from round 2 to the last: none was measured; a
-   leaked block, a section's page table (a client's view at csrss) or a VAD
-   node per round (a thread's stack), goes past it. */
-#define LEAK_LIMIT 256
+/* Two steps that come once cut the calm rounds: a handle table that doubles
+   (3 KB, about round 25), and userinit's end, which gives 84 KB back. */
+#define MAX_ROUNDS 48
+#define HELD_ROUNDS 6
+/* How far apart the totals of the HELD_ROUNDS + 1 readings may be. Without a
+   leak they still move, both ways: the pipe reads that wait in the services
+   (up to 320 bytes), a node of a table (up to 480). Those reads can hide part
+   of a small leak: one of 118 bytes a round is always seen (6 * 118 - 320 is
+   over the limit), one of 96 most of the time. With 512, a run missed 96. A
+   client's view left at csrss is 992. */
+#define LEAK_LIMIT 384
 
 __declspec(dllimport) LONG NTAPI RtlAdjustPrivilege(ULONG, BOOLEAN, BOOLEAN, PBOOLEAN);
 __declspec(dllimport) LONG NTAPI NtQuerySystemInformation(ULONG, PVOID, ULONG, PULONG);
@@ -46,7 +56,7 @@ typedef struct {
     POOL_TAG tags[MAX_TAGS];
 } POOL;
 
-static POOL rounds[ROUNDS + 1];
+static POOL rounds[MAX_ROUNDS + 1];
 
 /* The pools now, into `pool`; FALSE if the query fails. */
 static BOOL read_pools(POOL *pool)
@@ -84,6 +94,19 @@ static DWORD total(const POOL *pool)
     DWORD bytes = 0;
     for (DWORD i = 0; i < pool->count && i < MAX_TAGS; ++i) bytes += pool->tags[i].paged_used + pool->tags[i].non_paged_used;
     return bytes;
+}
+
+/* How far apart the totals of round `last` and of the HELD_ROUNDS before it
+   are: what the pools gained is not hidden by what they lost. */
+static DWORD spread(int last)
+{
+    DWORD least = total(&rounds[last]), most = least;
+    for (int round = last - HELD_ROUNDS; round < last; ++round) {
+        DWORD bytes = total(&rounds[round]);
+        if (bytes < least) least = bytes;
+        if (bytes > most) most = bytes;
+    }
+    return most - least;
 }
 
 static const POOL_TAG *find(const POOL *pool, DWORD tag)
@@ -212,15 +235,19 @@ DWORD WINAPI GuiStartup(void)
     DbgPrint(TAG "in the session\n");
     if (!read_pools(&rounds[0])) ExitProcess(1);
     DbgPrint(TAG "pools after the logon: %lu bytes in %lu tags\n", total(&rounds[0]), rounds[0].count);
-    for (int round = 1; round <= ROUNDS; ++round) {
-        if (!work(round) || !settled_pools(&rounds[round])) ExitProcess(1);
-        const POOL_TAG *rust = find(&rounds[round], 0x74737552); /* "Rust" */
-        DbgPrint(TAG "round %d done: pools %lu bytes in %lu tags (Rust %lu)\n", round, total(&rounds[round]),
-                 rounds[round].count, rust ? rust->non_paged_used : 0);
+    int last = 0;
+    BOOL held = FALSE;
+    while (last < MAX_ROUNDS && !held) {
+        ++last;
+        if (!work(last) || !settled_pools(&rounds[last])) ExitProcess(1);
+        const POOL_TAG *rust = find(&rounds[last], 0x74737552); /* "Rust" */
+        DbgPrint(TAG "round %d done: pools %lu bytes in %lu tags (Rust %lu)\n", last, total(&rounds[last]),
+                 rounds[last].count, rust ? rust->non_paged_used : 0);
+        held = last > HELD_ROUNDS && spread(last) <= LEAK_LIMIT;
     }
-    const POOL *from = &rounds[2], *to = &rounds[ROUNDS];
-    LONG growth = (LONG)(total(to) - total(from));
-    DbgPrint(TAG "growth from round 2 to round %d: %ld bytes\n", ROUNDS, growth);
+    const POOL *from = &rounds[last - HELD_ROUNDS], *to = &rounds[last];
+    DbgPrint(TAG "growth from round %d to round %d: %ld bytes\n", last - HELD_ROUNDS, last,
+             (LONG)(total(to) - total(from)));
     for (DWORD i = 0; i < to->count && i < MAX_TAGS; ++i) {
         const POOL_TAG *now = &to->tags[i], *before = find(from, now->tag);
         LONG paged = (LONG)(now->paged_used - (before ? before->paged_used : 0));
@@ -229,12 +256,12 @@ DWORD WINAPI GuiStartup(void)
             DbgPrint(TAG "  %s: paged %+ld, non-paged %+ld (allocations %lu, frees %lu)\n", tag_name(now->tag), paged,
                      non_paged, now->non_paged_allocs + now->paged_allocs, now->non_paged_frees + now->paged_frees);
     }
-    if (growth <= LEAK_LIMIT)
-        DbgPrint(TAG "PASS: the pools grew by %ld bytes from round 2 to round %d (at most %d)\n", growth, ROUNDS,
-                 LEAK_LIMIT);
+    if (held)
+        DbgPrint(TAG "PASS: the pools held within %lu bytes from round %d to round %d (at most %d)\n", spread(last),
+                 last - HELD_ROUNDS, last, LEAK_LIMIT);
     else
-        DbgPrint(TAG "FAIL: the pools grew by %ld bytes from round 2 to round %d (at most %d)\n", growth, ROUNDS,
-                 LEAK_LIMIT);
+        DbgPrint(TAG "FAIL: the pools never held within %d bytes over %d rounds, in %d rounds\n", LEAK_LIMIT,
+                 HELD_ROUNDS, MAX_ROUNDS);
     DbgPrint(TAG "work done\n");
 
     WNDCLASSW class = {0};

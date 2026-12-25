@@ -482,8 +482,8 @@ La mesure (la trace temporaire des services win32k de l'installateur : 52 526 ap
 par les services déjà faits (BitBlt 398, StretchDIBits 149, IntersectClipRect 717, GetRandomRgn 687) et les
 manquants du symptôme sont **NtGdiSaveDC, NtGdiRestoreDC, NtGdiExtCreatePen** (faits le 2026-11-21, plus
 haut), puis NtGdiGetTransform (10 appels), NtGdiSetLayout (7), NtUserSetClassLong, NtUserCallOneParam
-0x20/0x28, NtGdiSetDIBitsToDeviceInternal, NtUserSelectPalette, NtGdiGetDCforBitmap. **NtGdiSaveDC et
-NtGdiRestoreDC** : la pile d'états du DC (`gdi::dc::save_state`/`restore_state`, d'après DC_vRestoreDC de
+0x20/0x28, NtGdiSetDIBitsToDeviceInternal (fait le 2026-12-25), NtUserSelectPalette, NtGdiGetDCforBitmap.
+**NtGdiSaveDC et NtGdiRestoreDC** : la pile d'états du DC (`gdi::dc::save_state`/`restore_state`, d'après DC_vRestoreDC de
 ReactOS comme spécification) — les niveaux relatifs négatifs, les poses d'après effacées, la région visible
 hors de l'état sauvé (« Get/SetDCState() don't change hVisRgn field », DC_vCopyState), le bitmap seulement
 pour un DC en mémoire. **NtGdiExtCreatePen** (`Pen::ext_create`) : PS_NULL et BS_NULL rendent le stylo nul,
@@ -1021,8 +1021,8 @@ Scénario `polygons` (`tests/native/poly1.c`, AMD et Intel) : les étapes de GDI
 peinte par bandes de Polygon, un menu montré par-dessus puis détruit : l'écran montre de nouveau les bandes.
 
 **Pas encore** : ExtCreateRegion (VCL se replie sur CreateRectRgn et CombineRgn), les chemins (BeginPath, EndPath,
-PathToRegion, SelectClipPath), les ellipses, SetDIBitsToDevice, GetTransform, le DC propre d'une fenêtre ou de sa
-classe.
+PathToRegion, SelectClipPath), les ellipses, SetDIBitsToDevice (fait le 2026-12-25), GetTransform, le DC propre d'une
+fenêtre ou de sa classe.
 
 ### Le parcours d'AbiWord, le 2026-11-27
 
@@ -1548,7 +1548,8 @@ garde les secteurs qu'il lit et écrit, comme vfatfs, qui passe par le gestionna
 FAT et ses fichiers. Le cache est à écriture immédiate : chaque écriture va au disque dans l'appel même et dans le
 même ordre, et ce que tient le disque après une coupure de courant ne change pas. Une écriture qui échoue retire son
 secteur. Une lecture du disque qu'une écriture double ne remplit rien, une lecture de plus de 64 secteurs non
-plus. Le cache garde 2 048 secteurs au plus, repris par l'horloge. La FAT se lit au montage par suites de
+plus. Le cache garde 2 048 secteurs au plus, repris par l'horloge (pris à la demande jusqu'au 2026-12-24, au montage
+depuis : [pourquoi](m6-logon.md#cent-onze-kilo-octets-dun-coup-le-2026-12-24)). La FAT se lit au montage par suites de
 128 Kio : une commande ATA par suite au lieu d'une par secteur, et des suites trop longues pour remplir le cache.
 
 Profilé, l'hôte proche du repos (NtQueryDebugFilterState à 1,1 µs), la fin de Dev-C++ ne lit plus un secteur du

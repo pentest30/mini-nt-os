@@ -467,6 +467,41 @@ Les arrêts raccourcissent sans disparaître, et le jeu perd 16 % de ses images 
 shaders compilés sur le disque éviterait de les recompiler à la partie suivante, mais Mesa 21.3.9 n'a pas ce cache sous
 Windows (`src/util/disk_cache_os.c`, « TODO »).
 
+**Un ou quatre processeurs**, essayés les 2026-12-24 et 25 dans les mêmes conditions (`main` `a82bb438`, la mission MP06,
+60 s), trois essais de chaque réglage de la machine virtuelle, les autres programmes du PC à 10 % au plus :
+
+| | 1 processeur | 4 processeurs |
+|---|---|---|
+| Images par seconde | 5,1, 5,3 et 6,6 | 7,0, 5,3 et 6,1 |
+| L'arrêt le plus long | 753, 850 et 866 ms | 1 057, 1 929 et 1 243 ms |
+| Intervalles de 200 ms ou plus entre deux images | 162, 123 et 88 | 90, 98 et 96 |
+
+- **Pas de gain net.** D'un essai à l'autre, un même réglage varie autant que l'écart entre les deux. Un essai de plus à
+  un processeur, écarté parce que le PC compilait (14 %), donnait 6,9 images.
+- **Le plus long arrêt est plus long à quatre**, dans les trois essais. La cause n'est pas cherchée.
+- **À quatre, le processeur de démarrage**, le seul que ces relevés montrent, est inactif un tiers du temps. Il en passe
+  près de 40 % dans les interruptions entre processeurs, l'horloge et le verrou de l'ordonnanceur, et 15 % dans les
+  programmes.
+- **Deux processeurs n'ont pas été mesurés** : en quatre démarrages, la machine n'est jamais arrivée au jeu. Le journal
+  gardé d'un de ces démarrages montre le firmware EFI de VirtualBox 7.2.22 arrêté avant Mino, sur une exception #GP de
+  son module `CpuDxe` (RCX = 0x210).
+
+La machine du mainteneur reste donc à un processeur.
+
+**Ce que coûte l'horloge.** Un noyau d'essai l'a comptée lui-même au TSC, dans la même mission, à un processeur (un
+essai) : environ 12 % du temps, et non les 20 % que suggéraient les relevés pris de l'extérieur.
+
+| | Par seconde | Part du temps |
+|---|---|---|
+| Écrire le compte du minuteur de l'APIC | 410 | 7 % |
+| Acquitter l'interruption (EOI) | 335 | 4,5 % |
+| L'interruption entière, acquittement compris | 335 | 10,7 % |
+
+Les parts ne s'ajoutent pas : l'interruption contient son acquittement et la plupart des écritures. Une écriture prend
+170 µs environ et un acquittement 130, le prix d'un arrêt du processeur virtuel à travers Hyper-V. Le mode x2APIC, qui
+remplace ces accès par des MSR, n'est pas annoncé par VirtualBox sur ce PC, même avec `--x2apic on`. L'horloge reste
+comme elle est.
+
 ## Ce qu'a montré l'ancienne architecture
 
 Observé entre les commits `bc5bdd4` et `6d3e235`, avec des stubs Win32 dans le noyau.
