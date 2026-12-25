@@ -1207,26 +1207,43 @@ fn ke_self_test() {
 }
 
 /// Checks wait boosts (M1, `ke::sched`): a thread of base priority 7, woken
-/// through an event with the increment that lifts it one level above the boot
-/// thread (itself at 8, or above while a boost of its own lasts), preempts it
-/// before `ke_set_event` returns; one quantum later, its boost has decayed by
-/// one level, to the boot thread's priority, and the boot thread gets the
-/// processor back while the woken thread still spins.
+/// through an event by the boot thread, at 8, with an increment of 2, is
+/// raised to 9 and preempts its waker once the IRQL allows it; one quantum
+/// later, its boost has decayed by one level, to the boot thread's priority,
+/// and the boot thread gets the processor back while the woken thread still
+/// spins.
+///
+/// Nothing here counts on a duration: the host can stop the processor, or
+/// raise the clock interrupt late, at any instruction.
+/// - The boot thread first loses the boosts of its earlier waits: at its base,
+///   its priority stays the same until it waits.
+/// - The sleeper starts above it, so it waits before its creation returns;
+///   only then does its base go down to 7.
+/// - The raised priority is read at DISPATCH_LEVEL, before the sleeper runs.
+/// - The decayed one is judged on the clock interrupts that charged the quantum
+///   since the wake (`ke::sched::decayed_boost`). A single tick between the
+///   boot thread's return and the read can end its quantum: the sleeper then
+///   runs a second one and goes down to 7, as it should. Asserting 8 there
+///   stopped about one boot in forty in VirtualBox (2026-12-25).
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, interrupts enabled.
+/// PASSIVE_LEVEL, interrupts enabled, before the other processors start.
 fn boost_self_test() {
-    use abi::ntstatus::{STATUS_SUCCESS, STATUS_WAIT_0};
+    use abi::ntstatus::STATUS_WAIT_0;
     use core::ffi::c_void;
-    use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    use core::sync::atomic::{AtomicBool, Ordering};
+    use hal::irql::{Irql, IrqlGuard};
+    use hal::timer::tick_interrupts;
     use ke::dispatcher::{
-        ke_delay_execution_thread, ke_initialize_event, ke_set_event, ke_wait_for_single_object, KEvent, ObjectType,
-        ProcessorMode,
+        ke_initialize_event, ke_set_event, ke_wait_for_single_object, KEvent, ObjectType, ProcessorMode,
     };
-    use ke::sched::{KePlatform, LOW_REALTIME_PRIORITY, NORMAL_PRIORITY};
+    use ke::sched::{KePlatform, NORMAL_PRIORITY};
 
     const MS: i64 = 10_000;
-    static WOKEN_AT: AtomicU8 = AtomicU8::new(0);
+    const INCREMENT: u8 = 2;
+    /// Clock interrupts that charge a quantum, far more than any boost lasts:
+    /// seven levels at most, two each.
+    const LONGEST_BOOST: u64 = 100;
     static RELEASE: AtomicBool = AtomicBool::new(false);
     fn sleeper(event: *mut c_void) {
         let event = event.cast::<KEvent>();
@@ -1240,35 +1257,38 @@ fn boost_self_test() {
             )
         };
         assert_eq!(status, STATUS_WAIT_0);
-        WOKEN_AT.store(ke::sched::current_priority(), Ordering::Relaxed);
         while !RELEASE.load(Ordering::Acquire) {
             core::hint::spin_loop();
         }
     }
 
+    let start = tick_interrupts();
+    while ke::sched::current_priority() > NORMAL_PRIORITY {
+        assert!(tick_interrupts() - start < LONGEST_BOOST, "the boot thread's own boost does not decay");
+        core::hint::spin_loop();
+    }
     let event = alloc::boxed::Box::into_raw(alloc::boxed::Box::<KEvent>::new_uninit()).cast::<KEvent>();
     // SAFETY: fresh memory at a fixed address, never freed.
     unsafe { ke_initialize_event(event, ObjectType::SynchronizationEvent, false) };
-    let tid = spawn_kernel_thread(NORMAL_PRIORITY - 1, sleeper, event.cast());
-    // Below the boot thread, the sleeper runs, and starts waiting, only while
-    // the boot thread waits.
-    // SAFETY: on the boot thread.
-    let delay = unsafe { ke_delay_execution_thread::<KePlatform>(ProcessorMode::Kernel, false, -10 * MS) };
-    assert_eq!(delay, STATUS_SUCCESS);
-    assert_eq!(WOKEN_AT.load(Ordering::Relaxed), 0, "the sleeper did not wait");
-    let waker = ke::sched::current_priority();
-    assert!((NORMAL_PRIORITY..LOW_REALTIME_PRIORITY - 1).contains(&waker), "boot thread at {waker}");
-    // SAFETY: the event is initialised and never freed.
-    unsafe { ke_set_event::<KePlatform>(event, waker + 1 - (NORMAL_PRIORITY - 1)) };
-    assert_eq!(
-        WOKEN_AT.load(Ordering::Relaxed),
-        waker + 1,
-        "the woken thread did not run boosted before its waker resumed"
-    );
-    assert_eq!(
-        ke::sched::thread_priority(tid),
-        Some(waker),
-        "the boost did not decay by one level at the end of the quantum"
+    let tid = spawn_kernel_thread(NORMAL_PRIORITY + 1, sleeper, event.cast());
+    ke::sched::set_base_priority(tid, NORMAL_PRIORITY - 1);
+    let (raised, woken) = {
+        let _dispatch = IrqlGuard::raise(Irql::Dispatch);
+        // SAFETY: the event is initialised and never freed.
+        unsafe { ke_set_event::<KePlatform>(event, INCREMENT) };
+        (ke::sched::thread_priority(tid), tick_interrupts())
+    };
+    // The woken thread ran as the IRQL dropped; the boot thread is back. The
+    // interrupts are counted after the priority is read: at least those that
+    // made it.
+    let decayed = ke::sched::thread_priority(tid);
+    let charged = tick_interrupts() - woken;
+    assert_eq!(raised, Some(NORMAL_PRIORITY + 1), "the wake did not raise the thread by its increment");
+    let expected = ke::sched::decayed_boost(NORMAL_PRIORITY, charged);
+    assert!(
+        decayed.is_some_and(|priority| expected.contains(&priority)),
+        "the boost did not decay by one level at the end of the quantum: {decayed:?} when the waker runs again, \
+         {charged} clock interrupts after the wake, {expected:?} expected"
     );
     RELEASE.store(true, Ordering::Release);
     let thread = ke::sched::thread_object(tid).expect("thread object");
@@ -1276,7 +1296,9 @@ fn boost_self_test() {
     let end =
         unsafe { ke_wait_for_single_object::<KePlatform>(thread, ProcessorMode::Kernel, false, Some(-1000 * MS)) };
     assert_eq!(end, STATUS_WAIT_0, "the woken thread did not end");
-    log::info!("[smoke] Ke: wait boost preempts the waker, then decays one level per quantum");
+    log::info!(
+        "[smoke] Ke: wait boost preempts the waker, then decays one level per quantum ({charged} clock interrupts)"
+    );
 }
 
 /// Checks kernel APCs on real threads (M1, `ke::apc`): a special APC queued to
