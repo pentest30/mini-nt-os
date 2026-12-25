@@ -631,10 +631,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   ferme la session puis appelle NtShutdownSystem ; scénario `session-shutdown` (`tests/native/shutdn1.c`). La pile
   d'un thread fini est rendue quand il l'a demandé (`FreeStackOnTermination` : `ps::ethread::delete_teb`) ; scénario
   `thread-stack` (`tests/native/thrstk1.c`). NtQuerySystemInformation(SystemPoolTagInformation) (`mm::pool`, les
-  totaux par étiquette) mesure le pool d'une session : scénario `session-work` (`tests/native/work1.c` : quatre
-  tours de travail, au plus 256 octets de plus du tour 2 au tour 4, puis l'arrêt) ; la sonde de `smss` ne garde plus
-  que ses enfants, la vue de la section d'un client chez `csrss` part avec le port du serveur
-  (`lpc::Port::set_view_release`) : **le second critère du M7 est coché**.
+  totaux par étiquette) mesure le pool d'une session : scénario `session-work` (`tests/native/work1.c` : des
+  tours de travail jusqu'à ce que les pools tiennent dans 384 octets pendant six tours, 48 au plus, puis l'arrêt) ;
+  la sonde de `smss` ne garde plus que ses enfants, la vue de la section d'un client chez `csrss` part avec le port
+  du serveur (`lpc::Port::set_view_release`) : **le second critère du M7 est coché**.
   La barre des tâches d'`explorer` montre ses boutons : les
   crochets du shell (`win32k::shellhook` : RegisterShellHookWindow, le message « SHELLHOOK » à chaque fenêtre de premier
   niveau montrée, cachée, détruite, renommée ou activée ; SetTaskmanWindow), SPI_GET/SETMINIMIZEDMETRICS (`ARW_HIDE` :
@@ -681,11 +681,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   écriture ajoute : une ligne d'un INI fait deux transferts au lieu de cinq, une réécriture coûte deux à trois fois
   moins. La fin de Dev-C++ prend alors 11 s environ sur l'hôte au repos, où `app-devcpp` passe sur AMD ; sur un hôte
   1,4 fois plus lent, il échouait encore, sur AMD et Intel. Un volume FAT monté garde ensuite ses secteurs lus et
-  écrits (`io::sector_cache` : 2 048 secteurs, à écriture immédiate, le disque recevant les mêmes écritures dans le
-  même ordre ; la FAT lue au montage par suites de 128 Kio), et un cluster libre se cherche après le dernier pris,
-  comme vfatfs (`FatVolume::allocate_cluster`, LastAvailableCluster : la recherche repartait du cluster 2 pour chaque
-  INI vidé, 5,4 des 7,2 s de ses écritures). La fin de Dev-C++ ne lit plus un secteur du disque, ses services prennent
-  1,9 à 2,2 s au lieu de 12,8 à 14 s, et elle finit en 6,3 s sur AMD, 9,6 s sur Intel, sur un hôte 1,4 et 1,8 fois
+  écrits (`io::sector_cache` : 2 048 secteurs, pris au montage, à écriture immédiate, le disque recevant les mêmes
+  écritures dans le même ordre ; la FAT lue au montage par suites de 128 Kio), et un cluster libre se cherche après
+  le dernier pris, comme vfatfs (`FatVolume::allocate_cluster`, LastAvailableCluster : la recherche repartait du
+  cluster 2 pour chaque INI vidé, 5,4 des 7,2 s de ses écritures). La fin de Dev-C++ ne lit plus un secteur du disque,
+  ses services prennent 1,9 à 2,2 s au lieu de 12,8 à 14 s, et elle finit en 6,3 s sur AMD, 9,6 s sur Intel, sur un hôte 1,4 et 1,8 fois
   plus lent que l'hôte au repos, où `main` dépasse les 15 s : `app-devcpp` passe sur AMD et Intel.
   `minoinit` enregistre `ole32` d'abord, comme EarlyRegisterDlls de `syssetup.inf` (le proxy et le stub
   d'IDataObject : sans eux, OleSetClipboard rendait E_NOINTERFACE après avoir vidé le presse-papiers, et le Ctrl+C de
@@ -931,9 +931,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   journalise son offre au démarrage (`ntoskrnl::svga`), sans l'activer ; l'affichage reste à `bochs-dispi` ou `gopfb`.
   La feature `test-vmsvga` lui fait copier un rectangle, puis, dans VirtualBox avec la 3D, effacer une surface et
   dessiner un triangle relu pixel par pixel. Une soumission y coûte 52 à 101 µs en un accès aux ports, 320 à 327 en
-  quatre. La 3D ne se vérifie qu'à la main ; scénario `vmsvga-2d` pour la 2D. Aucun jeu ne s'en sert encore : l'ICD
-  reste llvmpipe. Les commandes 3D qu'un processus compose sont jugées par `vmsvga::verifier` (une liste fermée,
-  chaque numéro et chaque taille contrôlés dans la copie du noyau, tests hostiles en CI). Il les donne par
+  quatre. La 3D ne se vérifie qu'à la main ; scénario `vmsvga-2d` pour la 2D. Les commandes 3D qu'un processus
+  compose sont jugées par `vmsvga::verifier` (une liste fermée, chaque numéro et chaque taille contrôlés dans la
+  copie du noyau, tests hostiles en CI). Il les donne par
   `\Device\Svga0` (`vmsvga::device`, `abi::svga`, inscrit seulement si la carte dessine : contextes, tampons qui sont
   des sections de Mm, surfaces, exécution, barrières) ; `vmsvga::card` tient la file des commandes et ne rend une page
   à Mm qu'après la barrière de la commande qui la fait oublier à la carte ; la fermeture du fichier rend tout. Une
@@ -948,6 +948,13 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   boucle modale de win32k passe par `queue::check_end`. Un APC noyau normal, donc la suspension, tombe encore au milieu
   d'un service : `ke::apc::CriticalRegion` là où d'autres threads attendent la suite (`io::request::Deferred`).
   Scénario `thread-kill` (`tests/native/killthr1.c` : 33 sortes de fins, les pools et les pages libres avant et après).
+  L'ICD a deux pilotes : `svga` de Mesa dessine par `\Device\Svga0` s'il s'ouvre, llvmpipe sinon
+  (`GALLIUM_DRIVER=llvmpipe` le force, `MINO_SVGA_WAIT=1` attend chaque exécution ; `xtask/src/icd/svga.rs` :
+  les modifications de Mesa, l'avis `SVGA.TXT` ; `xtask/icd-src/svga-winsys/` : la couche système de Mino).
+  `tests/native/gl1.c` dessine un triangle en OpenGL, vérifié pixel par pixel, et dit quel pilote l'a dessiné : à la main
+  dans VirtualBox (`cargo xtask image --icd --initial-command GL1.EXE`), par llvmpipe dans le scénario
+  `opengl-triangle`, par le rendu d'`opengl32` en CI (`opengl-software`). La sonde de `d3d9-triangle` passe aussi par
+  la carte ; `d3d9-fps` et les jeux n'y sont pas encore essayés.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
@@ -972,6 +979,7 @@ cargo xtask test --boot --scenario quake-timedemo --accel whpx --host-cores perf
 cargo xtask build [--features trace-syscalls]        # mino-loader et ntoskrnl
 cargo xtask image [--output F] [--initial-command P] # image GPT (ESP + système) à démarrer, VirtualBox compris
 cargo xtask image --apps [--app ID]                  # avec les installeurs du banc du M7 dans C:\APPS, logon, explorer
+cargo xtask image --icd [--initial-command P]        # avec l'ICD Mesa (icd-build) sur C:, pour l'OpenGL dans VirtualBox
 cargo xtask syscall-gen                              # régénère abi/src/services.rs (listes de ReactOS épinglé)
 cargo xtask fetch-userland [--archive FICHIER]       # ReactOS épinglé : archive vérifiée, arborescence dans third_party/
 cargo xtask icd-build [--toolchain DIR]              # ICD Mesa pour XP (ADR-027), construit et vérifié dans third_party/

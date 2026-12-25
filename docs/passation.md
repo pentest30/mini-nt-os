@@ -21,6 +21,63 @@
   - **À savoir** : le commit épinglé `51bfc703` est le tag `0.4.16` de ReactOS ; le tag `0.4.16-release` (`822e8647`) a
     144 commits de plus. Le `gdi32` de l'archive suit le second : sa limite est de 6 000 lignes, pas 1 000. Un détail lu
     dans la source épinglée se vérifie donc sur la DLL.
+- **Les 111 Ko de `session-work` : un cache qui se remplit, pas une fuite** (`claude/session-work-pools`, Io et la
+  sonde ; [`compat/m6-logon.md`](compat/m6-logon.md#cent-onze-kilo-octets-dun-coup-le-2026-12-24)).
+  - **Avant.** `session-work` échouait sur `main`, sur AMD et Intel : les pools prenaient 111 Ko au tour 3. La CI ne le
+    lançait pas.
+  - **La cause.** Le cache des secteurs de `C:` (`io::sector_cache`) prenait ses 2 048 secteurs un par un. La réécriture
+    des ruches en prenait les 190 derniers d'un coup. En 40 tours, le saut ne revient pas. Il date de `6e7f14aa` (PR 232,
+    2026-12-10) : le commit d'avant ne l'a pas.
+  - **Un second palier.** Depuis la PR 247, cinq threads de 2 Ko démarrent dans `svchost`, un toutes les 5 s, puis plus
+    aucun.
+  - **Ce qui change.**
+    - Le cache prend toute sa mémoire au montage du volume (1,1 Mio), et n'alloue plus sous son verrou.
+    - `work1.c` ne compare plus les tours 2 et 4. Il travaille jusqu'à ce que les pools tiennent dans 384 octets pendant
+      six tours, en 48 tours au plus.
+    - La CI lance `session-work` sur AMD et Intel.
+  - **Vérifié** le 2026-12-24 et le 25, sur le PC du mainteneur : `session-work` passe trois fois sur AMD et trois
+    fois sur Intel, dont deux avec la limite retenue. Trois fuites remises exprès : les deux du M7 échouent ; une de 96
+    octets par tour échappait à une première limite de 512 octets, et échoue avec 384. Tests hôte d'Io,
+    `cargo xtask lint`.
+  - **À lire sur la PR** : `session-work` en CI, et le reste de ses scénarios. Ils n'avaient pas tourné quand cette
+    entrée a été écrite.
+  - **Vu en chemin, pas corrigé** ([le détail](compat/m6-logon.md#cent-onze-kilo-octets-dun-coup-le-2026-12-24)) :
+    NPFS n'a pas FSCTL_PIPE_IMPERSONATE. `userinit` recommence donc 30 fois son annonce à PlugPlay, toutes les 5 s.
+- **L'ICD OpenGL dessine par la carte 3D de VirtualBox** (`claude/icd-svga-ae3a9d`, M8, étape 3 du
+  [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré) ;
+  [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#licd--svga-si-la-carte-dessine-llvmpipe-sinon), ADR-033).
+  - **Avant.** Un programme pouvait donner des commandes à la carte par `\Device\Svga0`, mais l'ICD n'avait que
+    llvmpipe : aucun programme OpenGL ne s'en servait.
+  - **Ce qui change.** `mesaicd.dll` a deux pilotes de Mesa 21.3.9. `svga` dessine si le périphérique s'ouvre,
+    llvmpipe sinon ; `GALLIUM_DRIVER=llvmpipe` force le second, `MINO_SVGA_WAIT=1` attend chaque exécution. Sa couche
+    système est de Mino (`xtask/icd-src/svga-winsys/`), le reste vient de VMware (MIT), avec quinze modifications
+    (`icd::svga`). Le noyau ne change pas.
+  - **Aussi.** `cargo xtask image --icd` met l'ICD sur le disque d'une image, qui reçoit aussi les DLL qu'importent ses
+    programmes. `GL1.EXE` (`tests/native/gl1.c`) dessine un triangle en OpenGL, le vérifie pixel par pixel et dit quel
+    pilote l'a dessiné ; scénarios `opengl-triangle` (llvmpipe, sauté sans l'ICD) et `opengl-software` (le rendu
+    d'`opengl32`, en CI).
+  - **Vérifié** le 2026-12-25 dans VirtualBox 7.2.22, à un et à quatre processeurs : `GL1.EXE` dessine le triangle par
+    `svga` (« SVGA3D »), à 0 près, puis par llvmpipe. Sous QEMU, `opengl-triangle` et `d3d9-triangle` passent par
+    llvmpipe avec le même ICD, sur AMD et Intel. La CI, qui n'a pas l'ICD, ne vérifie ni l'un ni l'autre.
+  - **Trouvé en l'essayant**, et corrigé :
+    - une image de fenêtre se lisait avant que la carte l'ait finie (399 lectures fausses sur 400) ; le code de VMware
+      ne fait pas attendre une surface partagée, et Mino n'en partage pas ;
+    - un programme qui effaçait toutes ses textures pour en charger d'autres n'en obtenait plus une seule ;
+    - un lot de commandes refusé figeait un programme à deux contextes. Il perd maintenant la carte : le port série dit
+      « `the card is lost` », et plus rien n'est dessiné. Vérifié par une panne simulée ; aucun test du dépôt ne le
+      rejoue.
+  - **Corrigé à la lecture, sans essai** : quatre défauts des chemins d'erreur de la couche système (la liste est dans
+    `compat/m8-carte-3d.md`).
+  - **À faire après la fusion** : `cargo xtask icd-build` dans le checkout principal. Le tampon de l'ICD a changé ;
+    jusque-là, les scénarios `requires = icd` (`d3d9-triangle`, `d3d9-fps`, `quake-timedemo`, `ghost-recon-gog`) sont
+    sautés. LLVM ne se refait pas, Mesa si.
+  - **La suite** : l'étape 4, wined3d sur la carte (`d3d9-fps`, puis la comparaison de vitesse). La sonde de
+    `d3d9-triangle` y dessine déjà son triangle, au premier essai. Aucun jeu ne s'en sert encore.
+  - **Vu en chemin, pas corrigé** :
+    - win32k n'a pas SetDIBitsToDevice (`NtGdiSetDIBitsToDeviceInternal`), dont le rendu logiciel d'`opengl32` se sert
+      pour montrer une image : sans ICD, un programme OpenGL dessine mais ne montre rien ;
+    - deux défauts de Mesa sans effet visible : une double destruction dans `vmw_mob_pools_init` si une petite
+      allocation échoue, et quelques octets perdus dans `wgl.c` quand `svga` est choisi.
 - **La CI lance tout scénario qui n'a pas besoin du PC du mainteneur** (PR 324, `xtask` et Mm).
   - **Avant.** Sur 167 scénarios, 91 que la CI pouvait lancer n'y étaient pas. Deux échouaient sur `main` sans que
     rien ne le signale : `section-cache` et `session-work`.
@@ -37,8 +94,7 @@
     `cargo xtask lint` signale tous les deux. À l'essai fait en CI avant ce changement, 87 des 89 scénarios essayés
     passaient ; `interactive` et `d3d9-spike` n'y étaient pas. La PR 324 a été fusionnée avant la fin de sa CI : les
     nouveaux jobs se jugent sur les runs de `main` et de la PR de cette entrée.
-  - **Pas encore** : `session-work`, seul dans `LEFT_OUT`. Les pools y grandissent de 111 Ko au troisième tour, sur
-    AMD et Intel. Qui le répare le retire de `LEFT_OUT` et l'ajoute à un job de `ci.yml`.
+  - **`session-work`**, seul dans `LEFT_OUT` à ce moment, est réparé et lancé par la CI (l'entrée au-dessus).
   - **À savoir** : chaque push d'une branche qui a une PR lance la CI deux fois (`push` et `pull_request`).
 - **Un thread tué rend ce que tient sa pile noyau** (`claude/thread-end-unwind`, Ps et Ke ;
   [ADR-034](03-decisions.md#adr-034--la-fin-dun-thread-est-livrée-à-son-retour-en-mode-utilisateur--un-service-en-cours-rend-toujours-la-main),
@@ -71,7 +127,7 @@
     - Un serveur LPC qui lâche le port d'un client accepté sans NtCompleteConnectPort laisse ce client attendre.
     - Un thread suspendu par un programme pendant qu'il accède à un autre processus peut retarder la fin de celui-ci.
     - `session-work` échoue sur `main` (`1732a67e`), sur AMD et Intel : les pools grandissent de 111 Ko au tour 3, puis
-      ne bougent plus. À diagnostiquer. La CI ne lance pas ce scénario.
+      ne bougent plus. Expliqué et corrigé depuis (l'entrée au-dessus).
     - `section-cache` échoue sur `main` : il veut que la seconde section se lise dix fois plus vite que la première, et
       mesure 3 ms contre 10. La CI ne le lance pas non plus.
 - **`\Device\Svga0` : un programme dessine par la carte 3D de VirtualBox** (`claude/svga0-device`, M8, étape 1 du
@@ -1136,8 +1192,10 @@
     que par un refus ou par `complete` : le second verrou d'`answer_connection` trouve toujours `Connection`. Un
     commentaire le dit ; l'évaluation est dans
     [`revues/mergestorm-vortex.md`](revues/mergestorm-vortex.md#pr-251--la-course-de-ntreplyport-waitingdone).
-  - **Pas encore** : la croissance de 269 536 octets au tour 3 de `session-work`, vue une fois sur un hôte chargé, et
-    pas cherchée plus avant. À diagnostiquer si elle revient.
+  - **Expliqué depuis** (le 2026-12-24) : la croissance de 269 536 octets au tour 3 de `session-work`, vue une fois sur
+    un hôte chargé, a la taille, le tour et la date du remplissage du cache des secteurs
+    ([pourquoi](compat/m6-logon.md#cent-onze-kilo-octets-dun-coup-le-2026-12-24)). C'est une déduction : son journal
+    n'existe plus.
 
 - **Le son, premier pas : les services démarrent, PlugPlay répond** (`claude/npfs-transceive`, M8, ADR-030 ;
   [`compat/m8-son.md`](compat/m8-son.md#le-service-plugplay-sous-mino-le-premier-pas)).

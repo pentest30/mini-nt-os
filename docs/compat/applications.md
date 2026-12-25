@@ -1548,7 +1548,8 @@ garde les secteurs qu'il lit et écrit, comme vfatfs, qui passe par le gestionna
 FAT et ses fichiers. Le cache est à écriture immédiate : chaque écriture va au disque dans l'appel même et dans le
 même ordre, et ce que tient le disque après une coupure de courant ne change pas. Une écriture qui échoue retire son
 secteur. Une lecture du disque qu'une écriture double ne remplit rien, une lecture de plus de 64 secteurs non
-plus. Le cache garde 2 048 secteurs au plus, repris par l'horloge. La FAT se lit au montage par suites de
+plus. Le cache garde 2 048 secteurs au plus, repris par l'horloge (pris à la demande jusqu'au 2026-12-24, au montage
+depuis : [pourquoi](m6-logon.md#cent-onze-kilo-octets-dun-coup-le-2026-12-24)). La FAT se lit au montage par suites de
 128 Kio : une commande ATA par suite au lieu d'une par secteur, et des suites trop longues pour remplir le cache.
 
 Profilé, l'hôte proche du repos (NtQueryDebugFilterState à 1,1 µs), la fin de Dev-C++ ne lit plus un secteur du

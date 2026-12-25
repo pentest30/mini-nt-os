@@ -1,9 +1,12 @@
-//! The OpenGL ICD of Direct3D (ADR-025): Mesa's Gallium llvmpipe, i386,
-//! built for the XP loader from pinned sources. `cargo xtask icd-build`
+//! The OpenGL ICD of Direct3D (ADR-027): Mesa's Gallium drivers, i386, built
+//! for the XP loader from pinned sources: `svga` where the card of the
+//! virtual machine draws (ADR-033, [`svga`]), llvmpipe elsewhere.
+//! `cargo xtask icd-build`
 //! downloads Mesa, LLVM and zlib (each checked against its size and
 //! SHA-256), unpacks them in `third_party/mesa-icd/` (not in Git), patches
-//! Mesa ([`PATCHES`]), builds LLVM's libraries, then Mesa, and refuses a
-//! `mesaicd.dll` that the pinned loader would not load ([`check`]). The
+//! Mesa ([`PATCHES`], [`svga::PATCHES`]), builds LLVM's libraries, then Mesa,
+//! and refuses a `mesaicd.dll` that the pinned loader would not load
+//! ([`check`]) or that lacks one of its drivers ([`svga::check`]). The
 //! checked DLL is stamped with its SHA-256, and a scenario with
 //! `requires = icd` puts it and its licence notices on its system disk
 //! while the stamp still matches ([`disk_files`]).
@@ -24,6 +27,8 @@ use std::process::Command;
 use std::time::Instant;
 
 use crate::{tar, Args, Result, Workspace};
+
+mod svga;
 
 /// A pinned download.
 struct Source {
@@ -325,7 +330,7 @@ const DLL_ON_DISK: &str = "WINDOWS/SYSTEM32/MESAICD.DLL";
 const LICENCES_ON_DISK: &str = "WINDOWS/LICENCES";
 
 /// The licence notices of `third_party/mesa-icd/licences/`.
-const LICENCES: [&str; 3] = ["MESA.TXT", "LLVM.TXT", "ZLIB.TXT"];
+const LICENCES: [&str; 4] = ["MESA.TXT", "SVGA.TXT", "LLVM.TXT", "ZLIB.TXT"];
 
 /// The ICD and its licence notices for the system disk, as (host file,
 /// path on the disk): `None` until `icd-build` built and checked the DLL,
@@ -357,10 +362,16 @@ fn checked_dll(dir: &Path) -> Option<PathBuf> {
     (stamped == stamp_text(&bytes)).then_some(path)
 }
 
+/// Every patch of Mesa's tree.
+fn mesa_patches() -> Vec<&'static Patch> {
+    PATCHES.iter().chain(svga::PATCHES).collect()
+}
+
 /// The stamp of a checked ICD: its SHA-256, then a digest of the pinned
-/// sources and of the patches it was built from.
+/// sources, of the patches and of Mino's own files it was built from.
 fn stamp_text(dll: &[u8]) -> String {
-    let sources = format!("{} {} {} {}", MESA.sha256, LLVM.sha256, ZLIB.sha256, patches_digest(PATCHES));
+    let patches = patches_digest(&mesa_patches());
+    let sources = format!("{} {} {} {patches} {}", MESA.sha256, LLVM.sha256, ZLIB.sha256, svga::digest());
     format!("{} {}\n", crate::userland::digest(dll), crate::userland::digest(sources.as_bytes()))
 }
 
@@ -509,7 +520,8 @@ pub fn build(ws: &Workspace, mut args: Args) -> Result<()> {
     for source in [&MESA, &LLVM, &ZLIB, &ZLIB_WRAP] {
         fetch(source, &downloads)?;
     }
-    let mesa = unpack(&MESA, &downloads, &sources, PATCHES)?;
+    let mesa = unpack(&MESA, &downloads, &sources, &mesa_patches())?;
+    svga::copy_winsys(&mesa)?;
     let llvm = unpack(&LLVM, &downloads, &sources, &[])?;
     let cache = mesa.join("subprojects").join("packagecache");
     fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
@@ -550,6 +562,7 @@ pub fn build(ws: &Workspace, mut args: Args) -> Result<()> {
     run(toolchain.command(&toolchain.strip).arg("-o").arg(&dll).arg(&built))?;
     let bytes = fs::read(&dll).map_err(|e| format!("{}: {e}", dll.display()))?;
     let report = check(&bytes, |name| crate::userland::system32_file(ws, name).and_then(|path| fs::read(path).ok()))?;
+    svga::check(&bytes)?;
     copy_licences(&mesa, &llvm, &root)?;
     fs::write(stamp(&dll), stamp_text(&bytes)).map_err(|e| format!("{}: {e}", dll.display()))?;
     println!(
@@ -606,7 +619,7 @@ fn fetch(source: &Source, downloads: &Path) -> Result<()> {
 
 /// Unpacks `source` in `sources` and applies `patches`, unless its stamp
 /// says it is done with these sums and patches.
-fn unpack(source: &Source, downloads: &Path, sources: &Path, patches: &[Patch]) -> Result<PathBuf> {
+fn unpack(source: &Source, downloads: &Path, sources: &Path, patches: &[&Patch]) -> Result<PathBuf> {
     let tree = sources.join(source.tree.expect("an unpacked source"));
     let stamp = sources.join(format!("{}.stamp", source.tree.expect("an unpacked source")));
     let wanted = format!("{} {}\n", source.sha256, patches_digest(patches));
@@ -659,7 +672,7 @@ pub fn apply(text: &str, patch: &Patch) -> Result<String> {
 }
 
 /// A digest of the patches, in the stamp: changing one unpacks again.
-fn patches_digest(patches: &[Patch]) -> String {
+fn patches_digest(patches: &[&Patch]) -> String {
     let text: String = patches
         .iter()
         .map(|patch| format!("{}\0{}\0{}\0{}\n", patch.file, patch.from, patch.to, patch.count))
@@ -819,8 +832,9 @@ fn native_file_text(toolchain: &Toolchain, python: &str, xpcompat: &Path) -> Str
     )
 }
 
-/// The options of Mesa's build: the Gallium swrast driver (llvmpipe), its
-/// WGL driver (`targets/wgl`, with `libgl-gdi`), nothing else.
+/// The options of Mesa's build: the Gallium drivers swrast (llvmpipe) and
+/// svga ([`svga`]), its WGL driver (`targets/wgl`, with `libgl-gdi`), nothing
+/// else.
 const MESA_OPTIONS: &[&str] = &[
     "--buildtype=release",
     "-Db_ndebug=true",
@@ -828,7 +842,7 @@ const MESA_OPTIONS: &[&str] = &[
     "--force-fallback-for=zlib,llvm",
     "-Dzlib:default_library=static",
     "-Dplatforms=windows",
-    "-Dgallium-drivers=swrast",
+    "-Dgallium-drivers=swrast,svga",
     "-Ddri-drivers=",
     "-Dvulkan-drivers=",
     "-Dllvm=enabled",
@@ -863,8 +877,8 @@ fn build_mesa(toolchain: &Toolchain, mesa: &Path, out: &Path, native_file: &Path
     run(toolchain.command("ninja").current_dir(out))
 }
 
-/// The licence notices that go with the DLL (ADR-025): Mesa's, LLVM's and
-/// zlib's (in its README).
+/// The licence notices that go with the DLL (ADR-025): Mesa's, that of
+/// VMware's files in it, LLVM's and zlib's (in its README).
 fn copy_licences(mesa: &Path, llvm: &Path, root: &Path) -> Result<()> {
     let licences = root.join("licences");
     fs::create_dir_all(&licences).map_err(|e| format!("{}: {e}", licences.display()))?;
@@ -876,7 +890,8 @@ fn copy_licences(mesa: &Path, llvm: &Path, root: &Path) -> Result<()> {
     ] {
         fs::copy(&from, licences.join(name)).map_err(|e| format!("{}: {e}", from.display()))?;
     }
-    Ok(())
+    let to = licences.join("SVGA.TXT");
+    fs::write(&to, svga::licence(mesa)?).map_err(|e| format!("{}: {e}", to.display()))
 }
 
 /// Most a TLS template may hold: MinGW's CRT always has its markers
@@ -1047,7 +1062,7 @@ mod tests {
     use super::*;
 
     /// The DLL goes to the disk only as `icd-build` checked it, and only with
-    /// its three licence notices.
+    /// its licence notices.
     #[test]
     fn the_checked_dll_goes_to_the_disk_with_its_licences() {
         let root = std::env::temp_dir().join(format!("mino-icd-disk-{}", std::process::id()));
@@ -1072,12 +1087,13 @@ mod tests {
             [
                 "WINDOWS/SYSTEM32/MESAICD.DLL",
                 "WINDOWS/LICENCES/MESA.TXT",
+                "WINDOWS/LICENCES/SVGA.TXT",
                 "WINDOWS/LICENCES/LLVM.TXT",
                 "WINDOWS/LICENCES/ZLIB.TXT"
             ]
         );
         assert_eq!(files[0].0, dll);
-        assert_eq!(fs::read_to_string(&files[2].0).unwrap(), "LLVM.TXT");
+        assert_eq!(fs::read_to_string(&files[3].0).unwrap(), "LLVM.TXT");
 
         fs::remove_file(root.join("licences").join("ZLIB.TXT")).unwrap();
         assert!(disk_files_in(&root).is_none(), "a licence missing");
@@ -1106,8 +1122,11 @@ mod tests {
 
     #[test]
     fn the_patches_digest_follows_them() {
-        assert_ne!(patches_digest(PATCHES), patches_digest(&PATCHES[1..]));
-        assert_eq!(patches_digest(PATCHES), patches_digest(PATCHES));
+        let patches = mesa_patches();
+        assert_eq!(patches.len(), PATCHES.len() + svga::PATCHES.len());
+        assert_ne!(patches_digest(&patches), patches_digest(&patches[1..]));
+        assert_ne!(patches_digest(&patches), patches_digest(&patches[..patches.len() - 1]));
+        assert_eq!(patches_digest(&patches), patches_digest(&mesa_patches()));
     }
 
     #[test]

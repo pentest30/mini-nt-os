@@ -72,3 +72,6 @@ SetPixel@16
 SetPolyFillMode@8
 SetROP2@8
 DescribePixelFormat@16
+ChoosePixelFormat@8
+SetPixelFormat@12
+SwapBuffers@4

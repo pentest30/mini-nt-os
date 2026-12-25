@@ -99,6 +99,10 @@ jobs:
             args: --scenario svga-device
             userland: true
             native: true
+          - name: an OpenGL triangle by opengl32's own renderer, no ICD (M8)
+            args: --scenario opengl-software
+            userland: true
+            native: true
           - name: the clock against the RTC, the timer calibrated on three clocks (M8)
             args: --scenario clock-rtc
           - name: Sleep(1), a wait and a multimedia timer of 1 ms (M8, ADR-028)
@@ -351,6 +355,11 @@ jobs:
             fsck: true
           - name: a logon, the account's privileges, a session that shuts down (M6, M7)
             args: --scenario logon --scenario session-privileges --scenario session-shutdown
+            userland: true
+            native: true
+            fsck: true
+          - name: a session that works until its pools hold, no leak (M7, AMD + Intel)
+            args: --scenario session-work
             userland: true
             native: true
             fsck: true
