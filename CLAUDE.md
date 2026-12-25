@@ -726,7 +726,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `smoke` (`clock_self_test`) et la sonde de `d3d9-fps` le vérifient.
   Une boucle d'attente qui appelle QueryPerformanceCounter à chaque tour ne coûte rien de mesurable (0,5 à 2,2 µs
   l'appel avec WHPX) : Sleep(0) y laisse le processeur au thread de wined3d, où llvmpipe rastérise ; la sonde compte
-  les tours de son attente (56 par trame au plus, sous TCG) et échoue au-delà de 500.
+  les tours de son attente (56 par trame au plus, sous TCG) et échoue au-delà de 500, à un processeur et par
+  llvmpipe.
   Le StretchDIBits direct : une DIB de 32 bits sans compression reste telle que le processus l'a donnée
   (`Dib::from_bits`) et, peinte 1:1 sur une surface qui n'est pas monochrome, se copie par lignes
   (`gdi::dibits::paint_direct`, `Bitmap::copy_bgra_row`), les pixels du cas général (`paint_stretched`) : la copie du
@@ -954,7 +955,14 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `tests/native/gl1.c` dessine un triangle en OpenGL, vérifié pixel par pixel, et dit quel pilote l'a dessiné : à la main
   dans VirtualBox (`cargo xtask image --icd --initial-command GL1.EXE`), par llvmpipe dans le scénario
   `opengl-triangle`, par le rendu d'`opengl32` en CI (`opengl-software`). La sonde de `d3d9-triangle` passe aussi par
-  la carte ; `d3d9-fps` et les jeux n'y sont pas encore essayés.
+  la carte.
+  Direct3D 9 par la carte, comparé à llvmpipe (étape 4, `docs/compat/m8-carte-3d.md`, « wined3d par la carte »), dans
+  VirtualBox à un processeur, trois runs chacun, le 2026-12-25 : `D3D2.EXE` passe de 18 à 49–54 images par seconde ;
+  une scène de 340 dessins (`tests/native/d3d3.c`, scénario `d3d9-draws`, par llvmpipe) de 3,4–7,2 à 18–20, sa plus
+  longue trame de 769–899 ms à 70–84. Aucun jeu n'y est encore essayé.
+  Un défaut de VirtualBox avec Hyper-V : dans une machine à plusieurs processeurs, son horloge virtuelle s'arrête tant
+  qu'un thread occupe le dernier (`docs/compat/vbox.md`) ; rien n'est contourné, une machine à un processeur ne l'a
+  pas. Scénario `smp-clock` (`tests/native/smpclk1.c`), qui passe sous QEMU.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal

@@ -1,5 +1,26 @@
 # Notes de passation
 
+- **Direct3D 9 par la carte 3D de VirtualBox, comparé à llvmpipe** (`claude/wined3d-svga-d54ac0`, M8, étape 4 du
+  [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré) ;
+  [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#wined3d-par-la-carte)).
+  - **Avant.** wined3d avait dessiné un triangle par la carte ; ni sa vitesse, ni une vraie scène n'étaient mesurées.
+  - **Le résultat, à un processeur**, trois runs de chaque : 49 à 54 images par seconde contre 18 à 19 dans la scène de
+    `d3d9-fps` ; 18 à 20 contre 3,4 à 7,2 dans une scène de 340 dessins, dont la plus longue trame passe de 769–899 ms à
+    70–84. Aucun défaut de Mino n'était à corriger.
+  - **À plusieurs processeurs**, l'horloge de VirtualBox s'arrête tant qu'un programme occupe le dernier
+    ([`compat/vbox.md`](compat/vbox.md#ouvert--lhorloge-virtuelle-sarrête-quand-un-thread-occupe-le-dernier-processeur-hyper-v)).
+    Rien n'est contourné ; trois voies y sont décrites, au choix du mainteneur.
+  - **Ce qui change.** `D3D3.EXE` (`tests/native/d3d3.c`, scénario `d3d9-draws`, sauté sans l'ICD) mesure le premier
+    dessin d'un shader ou d'un état, et une scène de jeu. `D3D2.EXE` dit quel pilote dessine et sa plus longue trame ; sa
+    borne de 500 tours ne vaut plus qu'à un processeur par llvmpipe. `SMPCLK1.EXE` (`tests/native/smpclk1.c`, scénario
+    `smp-clock`, en CI) vérifie que l'horloge avance quel que soit le processeur occupé.
+  - **Aussi** : `opengl-software` attend maintenant que la fenêtre montre l'image. Les PR 326 et 329 fusionnées, il
+    faisait échouer la CI de `main`.
+  - **Vérifié** le 2026-12-25 : `D3D1.EXE`, `D3D2.EXE` et `D3D3.EXE` par la carte dans VirtualBox, aucune
+    commande refusée par le noyau ; `SMPCLK1.EXE` y échoue à quatre processeurs, comme prévu, et passe à un. Sous QEMU :
+    `d3d9-triangle` (AMD et Intel), `d3d9-fps`, `d3d9-draws`, `opengl-triangle`, `opengl-software` et `smp-clock`.
+  - **La suite, au choix du mainteneur** : l'étape 5 par *Ghost Recon*, à un processeur, est ce que la mesure recommande ; l'étape 6 (montrer sans relire)
+    n'y gagnerait qu'un quart au plus. Aucun jeu n'a encore été lancé par la carte.
 - **SetDIBitsToDevice** (`claude/set-dibits-to-device`, win32k ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 50).
   - **Avant.** Sans l'ICD Mesa, un programme OpenGL dessinait mais sa fenêtre restait vide : le SwapBuffers du rendu
