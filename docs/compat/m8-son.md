@@ -231,15 +231,16 @@ NpTransceive de ReactOS. C'est `svchost` qui ferme le tube, par son propre Close
 
 **La preuve.** Un noyau de diagnostic (pas gardé) a journalisé chaque ordre envoyé, chaque fermeture d'extrémité et le
 compte de l'image, lu dans `services.exe`.
-- Répété sur le PC sans rien forcer, il a pris la course une fois, au second démarrage comme en CI : le thread de Themes
-  envoie son arrêt avec un compte de 5, `svchost` ferme le tube, puis celui de wuauserv lit 1 et reçoit l'erreur 230.
+- Répété sur le PC sans rien forcer (165 runs sur Intel), il a pris la course 7 fois, à l'un ou l'autre démarrage.
+  Dans le run lu en entier, le thread de Themes envoie son arrêt avec un compte de 5, `svchost` ferme le tube, puis celui
+  de wuauserv lit 1 et reçoit l'erreur 230.
 - En retenant deux threads pour donner cet ordre, sans rien changer d'autre, la ligne de la CI paraît dans 14 runs sur 15
   sur Intel, et aussi sur AMD.
 
 **La même course a d'autres issues**, sans effet sur ce que le scénario vérifie :
 - le premier arrêt arrive pendant qu'un service s'enregistre : `advapi32` a déjà libéré sa table des services, et
-  `svchost` meurt en lisant l'adresse 0x20 (`advapi32.dll+0x1dcb1`). Vu une fois en CI et une fois sur le PC, sans rien
-  forcer ;
+  `svchost` meurt en lisant l'adresse 0x20 (`advapi32.dll+0x1dcb1`). Vu une fois en CI et 9 fois sur le PC, sans
+  rien forcer ;
 - personne n'envoie l'arrêt (deux threads qui lisent chacun 2, d'après le code) : `services.exe` ferme le tube et le
   répartiteur finit sur « Pipe read failed (Error: 109) ». C'est fréquent : un run sur trois environ sur le PC.
 

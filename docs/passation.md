@@ -1,5 +1,30 @@
 # Notes de passation
 
+- **`session-services` n'échoue plus au hasard en CI** (`claude/elated-roentgen-268685`, M8, `tests/boot` et `xtask`, sans
+  changement du noyau ;
+  [`compat/m8-son.md`](compat/m8-son.md#servicesexe-peut-arrêter-deux-fois-un-svchost-2026-12-25)).
+  - **Avant.** 2 runs de CI sur 76 échouaient sur « TransactNamedPipe(, 1) failed (Error 230) », alors que les services
+    vérifiés tournaient.
+  - **La cause est dans `services.exe` de ReactOS.** Il compte les services d'un `svchost` sans verrou et peut lui envoyer
+    deux fois l'ordre de s'arrêter. Le premier ordre fait fermer le tube, le second le trouve fermé. NPFS répond comme
+    celui de ReactOS.
+  - **Ce qui change.** Le scénario interdisait toute ligne « TransactNamedPipe( ». Il interdit maintenant un service qui ne
+    démarre pas (codes 80 et 81), quelle que soit l'erreur. Un test de `xtask` lit le vrai `scenario.txt`.
+  - **Vérifié** le 2026-12-25, sur le PC : 216 runs sur 216 sans rien forcer (186 sur Intel, 30 sur AMD ; 165 avec un noyau
+    qui trace), dont 9 où la course a eu lieu et que l'ancien marqueur aurait fait échouer ; 15 runs sur 15 avec l'ordre
+    forcé, dont 14 avec la course. Une autre cause d'échec toucherait moins de 1,4 % des runs sur ce PC (95 % de sûreté).
+    Avec FSCTL_PIPE_TRANSCEIVE cassé dans le noyau, le scénario échoue encore. `cargo xtask lint`, les tests hôte de
+    `xtask` et d'Io.
+  - **Pas vérifié en CI** : ses runs attendaient tous, ceux de `main` compris, quand cette branche a été poussée.
+  - **Pas corrigé, au choix du mainteneur** : signaler la course à ReactOS (l'ADR-032 le demande avant toute correction de
+    sa copie). Aucune application connue n'en souffre.
+  - **Vu en chemin, pas corrigé** :
+    - la même course fait parfois mourir le `svchost` (0xC0000005 dans `advapi32`, l'adresse 0x20) : 9 fois sur le PC,
+      une fois en CI. Le scénario ne le dit pas ;
+    - ExitThread de `kernel32` arrive parfois à « It should not happen », et le processus meurt en 0xC0000005 au lieu de
+      sortir : une fois sur le PC, une fois en CI. Cause pas établie. Une piste : si les deux derniers threads finissent
+      ensemble, chacun se croit suivi d'un autre (ThreadAmILastThread), puis NtTerminateThread refuse au dernier
+      (STATUS_CANT_TERMINATE_SELF). Le code de ReactOS laisse la même fenêtre.
 - **`thread-kill` à quatre processeurs n'échoue plus au hasard** (`claude/angry-payne-4c3fc6`, Ps, Lpc, Ob et `hal` ;
   [`compat/m8-smp.md`](compat/m8-smp.md#thread-kill-échouait-parfois-à-quatre-processeurs-2026-12-25-corrigé)).
   - **Avant.** Deux runs de CI sur seize échouaient : un système figé sans message, et « 136 octets » perdus après
