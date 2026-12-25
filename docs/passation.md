@@ -16,11 +16,14 @@
     `smp-clock`, en CI) vérifie que l'horloge avance quel que soit le processeur occupé.
   - **Aussi** : `opengl-software` attend maintenant que la fenêtre montre l'image. Les PR 326 et 329 fusionnées, il
     faisait échouer la CI de `main`.
-  - **Vérifié** le 2026-12-25 : `D3D1.EXE`, `D3D2.EXE` et `D3D3.EXE` par la carte dans VirtualBox, aucune
-    commande refusée par le noyau ; `SMPCLK1.EXE` y échoue à quatre processeurs, comme prévu, et passe à un. Sous QEMU :
-    `d3d9-triangle` (AMD et Intel), `d3d9-fps`, `d3d9-draws`, `opengl-triangle`, `opengl-software` et `smp-clock`.
-  - **La suite, au choix du mainteneur** : l'étape 5 par *Ghost Recon*, à un processeur, est ce que la mesure recommande ; l'étape 6 (montrer sans relire)
-    n'y gagnerait qu'un quart au plus. Aucun jeu n'a encore été lancé par la carte.
+  - **Vérifié** le 2026-12-25 : `cargo xtask lint` et les tests hôte ; dans VirtualBox par la carte, `D3D2.EXE` et
+    `D3D3.EXE` à un processeur, `D3D1.EXE` à quatre, aucune commande refusée par le noyau ; `SMPCLK1.EXE` y échoue à
+    quatre processeurs, comme prévu, et passe à un. Sous QEMU : `d3d9-triangle` (AMD et Intel), `d3d9-fps`,
+    `d3d9-draws`, `opengl-triangle`, `opengl-software` et `smp-clock`.
+  - **La suite, au choix du mainteneur** : la mesure recommande l'étape 5, par *Ghost Recon*, à un processeur. L'étape 6
+    (montrer sans relire) n'y gagnerait qu'un quart au plus. Aucun jeu n'a encore été lancé par la carte.
+  - **Pas vérifié** : trois runs à quatre processeurs étaient sur batterie (marqués dans le tableau), comme les relevés de
+    « Où va le temps ». Un run de llvmpipe s'est figé à la création du device, sans explication.
 - **SetDIBitsToDevice** (`claude/set-dibits-to-device`, win32k ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 50).
   - **Avant.** Sans l'ICD Mesa, un programme OpenGL dessinait mais sa fenêtre restait vide : le SwapBuffers du rendu

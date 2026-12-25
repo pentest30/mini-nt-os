@@ -396,8 +396,9 @@ reste de ses 20 ms sert à montrer l'image.
 
 **La méthode.** Un démarrage neuf par mesure, les pilotes en alternance, le PC sur secteur, le même noyau
 (`eeb2f579`), le même ICD et la même machine virtuelle (`Mino-ICDSVGA`, 512 Mio). Un petit programme pose
-`GALLIUM_DRIVER=llvmpipe`, ou rien, avant de lancer la sonde. Au repos, le PC occupait déjà 13 à 22 % de ses processeurs
-(l'antivirus, surtout) ; aucune autre machine virtuelle ni aucune compilation ne tournait.
+`GALLIUM_DRIVER=llvmpipe`, ou rien, avant de lancer la sonde. Trois runs du dernier tour sont à part (b, plus bas).
+Au repos, le PC occupait déjà 11 à 22 % de ses processeurs, surtout par son antivirus ; aucune autre machine virtuelle
+ni aucune compilation ne tournait.
 
 ### Les arrêts : ce que coûte un shader ou un état jamais vu
 
@@ -421,10 +422,9 @@ rectangles transparents, pendant huit secondes.
 
 - **Un shader neuf coûte 20 ms de plus qu'un dessin déjà vu par la carte**, et 170 à 180 par llvmpipe dans ses deux
   premiers runs ; un réglage de textures neuf, 12 à 16 contre 380 ; un mélange neuf, 1 à 2 contre 105.
-- **Le troisième run de llvmpipe va deux fois plus vite que les deux autres.** La cause n'est pas établie. Le PC a deux
-  sortes de cœurs, et Windows choisit lesquels font tourner la machine
-  ([`m8-smp.md`](m8-smp.md#étape-7--les-mesures-à-quatre-processeurs)) ; c'est le suspect. Même ce run reste 2,5 fois
-  plus lent que la carte, et sa plus longue trame n'y gagne presque rien.
+- **Le troisième run de llvmpipe dessine deux fois plus vite que les deux autres**, sans explication. Un cœur plus rapide
+  de l'hôte n'y suffit pas : ce que LLVM compile (le device, la première trame, la plus longue) y prend presque le même
+  temps. Même ce run reste 2,5 fois plus lent que la carte.
 
 ### À quatre processeurs
 
@@ -432,11 +432,15 @@ rectangles transparents, pendant huit secondes.
 |---|---|---|
 | 4 processeurs, scène de `D3D2.EXE` | deux runs sur trois pas finis en 110 s ; le troisième a une trame de 53 **secondes** | 17,6 / 18,4 / 23,1 images par seconde |
 | 4 processeurs, scène de jeu | aucun run fini ; un shader neuf a pris 69 secondes | 1,6 / 1,9 / 1,7 |
-| 4, la sonde tenue hors du dernier, `D3D2.EXE` | 38,2 / 40,3 / 53,2 | 18,4 / 19,6 / 15,3 |
-| 4, la sonde tenue hors du dernier, scène de jeu | 11,1 / 11,6 / 9,3 | 1,8 / 1,8 ; le troisième, sur batterie : 1,3 |
+| 4, la sonde tenue hors du dernier, `D3D2.EXE` | 38,2 / 40,3 / 53,2 | 18,4 / 19,6 / 15,3 (b) |
+| 4, la sonde tenue hors du dernier, scène de jeu | 11,1 / 11,6 / 9,3 (b) | 1,8 / 1,8 / 1,3 (b) |
+
+(b) : le PC a été débranché à 13 h 22, pendant le premier de ces trois runs et avant les deux autres. Ils ne comptent pas
+comme des runs sur secteur : il en reste deux pour ces cases, et non trois. Tous les autres, dont ceux à un processeur,
+étaient finis avant.
 
 - **La première ligne mesure le défaut de VirtualBox**, pas la carte. Les deux dernières comparent les pilotes : la carte
-  y gagne de 2 à 6 fois, comme à un processeur.
+  y gagne de 2 à 6 fois sur secteur, comme à un processeur.
 - **Aucun pilote ne gagne nettement à avoir quatre processeurs**, et la scène de jeu y va deux fois moins vite. Un
   StretchDIBits de 800×600 y prend le plus souvent 13 à 20 ms, contre 6 à un seul. Pourquoi n'a pas été cherché.
 - **Deux runs ont été refaits sans être expliqués**, par llvmpipe hors du dernier processeur : l'un s'est arrêté dans le
@@ -458,12 +462,13 @@ suite, à un processeur. Le PC était sur batterie, donc plus lent que dans les 
 | Les appels Direct3D du programme | 15 | 110 |
 | Le thread de wined3d, le pilote et la carte | 37 | 151 à 160 |
 
-- **L'exécution des dessins, hors de Mino, prend le plus** : VirtualBox les traduit et les donne à la carte de l'hôte.
-  Avec un noyau instrumenté, la même scène sans Present fait trois soumissions par trame. Le noyau en vérifie et en donne
-  une en 1,4 à 1,8 ms, soit 5 ms par trame. Un lot est fini 34 à 37 ms après son départ : c'est presque toute l'attente.
-  Pour 340 dessins, on en déduit un dixième de milliseconde chacun.
-- **Une fin de lot est vue en retard.** Le thread qui la guette chaque milliseconde ne passe que toutes les 4,5 ms,
-  parce que VirtualBox livre l'interruption d'horloge 2,9 ms en retard en moyenne. L'attente du SwapBuffers en dépend.
+- **L'exécution des dessins, hors de Mino, semble prendre le plus** : VirtualBox les traduit et les donne à la carte de
+  l'hôte. Avec un noyau instrumenté, la même scène sans Present fait trois soumissions par trame. Le noyau en vérifie et
+  en donne une en 1,4 à 1,8 ms, soit 5 ms par trame. Il voit un lot fini 34 à 37 ms après son départ : presque toute
+  l'attente. C'est une borne haute de ce que prend VirtualBox, au plus un dixième de milliseconde par dessin.
+- **Une fin de lot peut être vue en retard**, et ce retard est compris dans ces 34 à 37 ms. Le thread qui la guette chaque
+  milliseconde ne passe que toutes les 4,5 ms, parce que VirtualBox livre l'interruption d'horloge 2,9 ms en retard en
+  moyenne. L'attente du SwapBuffers en dépend.
 - **Un relevé des adresses du processeur n'a pas aidé** : il s'arrête de préférence là où la machine virtuelle rend la
   main à VirtualBox, et met 13 % du temps de llvmpipe dans l'armement du minuteur.
 
@@ -477,7 +482,7 @@ n'est pas remplie, et la carte retire justement ce qui gêne dans ce jeu : les a
 2. **Dans une machine à un processeur**, tant que le défaut de VirtualBox n'est ni corrigé ni contourné.
 3. **Ce que ces chiffres ne promettent pas** : le même gain au jeu. *Ghost Recon* passe par Direct3D 8 et calcule
    beaucoup. Et si le coût de VirtualBox suit le nombre de dessins, ce qui n'est pas mesuré, mille par trame prendraient
-   une centaine de millisecondes.
+   jusqu'à une centaine de millisecondes.
 
 ## Pourquoi trois modes seulement
 
