@@ -444,7 +444,7 @@ le dernier. Quand un timer est dû, celui qui le voit pose un drapeau pour ce th
 
 Dès qu'un autre processeur l'a posé en premier, plus personne n'interrompt le dernier. Il ne voit le drapeau qu'en
 sortant de lui-même, ce qu'un calcul ou un appel système ne fait pas, puisque Hyper-V les exécute sans VirtualBox. Les
-mesures ci-dessous le confirment. Pas vérifié : que la 7.2.22 a exactement ce code, et la règle du timer de l'hôte.
+mesures ci-dessous sont compatibles avec cette lecture. Pas vérifié : que la 7.2.22 a exactement ce code, et la règle du timer de l'hôte.
 
 **La preuve de bout en bout.** Le même programme Direct3D, tenu sur les trois premiers processeurs
 (SetProcessAffinityMask), passe de 673 à 21,9 ms par trame vide, et le plus long retard de l'horloge de 3,3 s à 15 ms.
@@ -485,7 +485,7 @@ lui-même ; celles du processeur 1, 0,1 à 0,17 ms, et 0,56 ms pour une IPI au d
 | Lire l'APIC au retour en mode utilisateur, si l'horloge a plus de 2 ms de retard | **1 500** | 14 | 23 à 63 cycles par appel système court, soit 3 à 7 % (9 à 24 ns), sur tous les processeurs (un seul démarrage, avec puis sans ; d'un démarrage à l'autre, le même appel sans rien a varié de 957 à 1 882 cycles) | un calcul arrête encore l'horloge |
 | Une horloge propre au dernier processeur, toutes les 1 ms | **1 500** | pas mesuré | — | sans effet : son timer dépend de l'horloge arrêtée |
 | Un processeur inactif qui guette l'horloge au lieu de s'arrêter, et envoie une IPI au dernier | 13 | 16 | un cœur de l'hôte occupé en permanence, et la boucle d'attente de Ke changée | trop cher |
-| **Retirer le dernier processeur** | — (il ne calcule plus) | — | un processeur virtuel, 0,3 à 0,4 s au démarrage | **retenu** |
+| **Retirer le dernier processeur** | — (il ne calcule plus) | — | un processeur virtuel, 0,3 à 0,7 s au démarrage | **retenu** |
 
 Réglages de VirtualBox, sans rien changer à Mino : les méthodes d'attente 3 (« old ») et 4 (« method1 »)
 (`VBoxInternal/VM/HaltMethod`) laissent l'horloge arrêtée 2 000 ms sur 2 000 ; la méthode 2 empêche la machine de
@@ -517,29 +517,35 @@ voient un de moins aussi. Le journal série le dit : « `the clock stops while p
 
 Direct3D 9 par la carte 3D, dans la même machine à quatre processeurs, qui rendait la mesure inutilisable :
 
-| | Avant | Avec le contournement (un run) |
+| Par la carte | Avant | Avec le contournement |
 |---|---|---|
-| Une trame vide de `D3D2.EXE` | 673 ms | 18,3 ms |
-| Sa scène | deux runs sur trois pas finis en 110 s | 43 images par seconde |
+| Une trame vide de `D3D2.EXE` | 673 ms | 18,3 / 18,8 / 20,7 ms |
+| Sa scène | deux runs sur trois pas finis en 110 s | 43 / 47 / 44 images par seconde |
+| La scène de jeu de `D3D3.EXE` | aucun run fini | 11,3 / 12,0 images par seconde |
 
-C'est la vitesse de la même sonde tenue à la main hors du dernier processeur
-([`m8-carte-3d.md`](m8-carte-3d.md#à-quatre-processeurs)). Un noyau se compilait à côté : seul l'ordre de grandeur
-compte. La scène de jeu de `D3D3.EXE` n'a pas encore été mesurée avec le contournement.
+Ce sont les vitesses des mêmes sondes tenues à la main hors du dernier processeur
+([`m8-carte-3d.md`](m8-carte-3d.md#à-quatre-processeurs)). Un noyau se compilait à côté du premier run de `D3D2.EXE`.
+`D3D3.EXE` était sur le disque sous le nom `D3D1.EXE`, le chemin où elle se relance changé pour cela. Son passage par
+llvmpipe va au bout aussi : 2,0 images par seconde (un run).
 
 **Le prix.** Un processeur virtuel, que le mainteneur peut rendre en en donnant un de plus à la machine : arrêté, il ne
-coûte presque rien à l'hôte (attendu, pas mesuré). Et l'essai, 0,3 à 0,4 s au démarrage. Rien par appel système.
+coûte presque rien à l'hôte (attendu, pas mesuré). Au démarrage, 0,3 à 0,4 s pour l'essai, et 0,3 s de plus quand le
+contrôle de l'horloge est refait (six démarrages sur neuf). Rien par appel système.
 
 **Ce qui reste.**
 
-- L'essai arrête lui-même l'horloge 0,3 s, et VirtualBox l'accélère ensuite pour rattraper ce retard : 76 à 89
-  interruptions en 300 ms sur cinq démarrages, 41 à 45 sur un sixième. Les 300 ms suivantes sont normales (42 à 51).
-  Le contrôle de l'horloge au repos se refait donc, cinq fois au plus, après un retrait seulement.
+- L'essai arrête lui-même l'horloge 0,3 s, et VirtualBox l'accélère ensuite pour rattraper ce retard : 62 à 89
+  interruptions en 300 ms sur onze démarrages à quatre processeurs, 41 à 45 sur un à cinq. Au-delà de 75, le contrôle de
+  l'horloge au repos échouait. Il se refait donc, cinq fois au plus, après un retrait seulement ; la seconde mesure a
+  toujours suffi (41 à 51).
 - Un hôte si chargé qu'il arrête trois fois de suite le premier processeur 100 ms ferait perdre un processeur pour rien,
   jusqu'au démarrage suivant.
 - À l'inverse, le gel ne commence pas toujours aussitôt (le témoin plus haut) : un essai qui ne le verrait pas en 500 ms
-  garderait le processeur, et le défaut avec. Ce n'est arrivé à aucun des démarrages essayés à quatre et à cinq
-  processeurs.
+  garderait le processeur, et le défaut avec. Ce n'est arrivé à aucun des douze démarrages essayés à quatre et à
+  cinq processeurs.
 - Le noyau ne revient pas sur sa décision avant le prochain démarrage.
+- L'écran STOP et l'extinction après un retrait sont lus, pas essayés : `hal::ipi::freeze_others` ne s'adresse qu'aux
+  processeurs encore démarrés, et n'attend pas de réponse.
 
 **Vérifié sans VirtualBox** par le scénario `retire-processor` : la feature `test-retire-processor` fait l'essai sous QEMU,
 dont l'horloge ne s'arrête pas (l'essai doit le dire), puis retire le processeur quand même ; les trois autres
