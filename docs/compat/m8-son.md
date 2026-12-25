@@ -208,6 +208,49 @@ plus) avant de charger `winmm` ou `dsound`, qui chargent `wdmaud.drv` en se char
 (`userland::files_with`). Le programme dit combien de temps il a attendu (« PlugPlay answered after … ») : un run
 qui le dit confirme la course, que le journal ne montrait pas directement.
 
+### `services.exe` peut arrêter deux fois un `svchost` (2026-12-25)
+
+**Vu en CI.** `session-services` a échoué 2 fois sur 76 runs, les 24 et 25 décembre, sur Intel, au second démarrage.
+`services.exe` écrivait « TransactNamedPipe(, 1) failed (Error 230) », et le scénario interdisait toute ligne
+« TransactNamedPipe( ». Les services que le programme interroge tournaient, et il allait au bout (« [pnp] done »).
+
+**La cause est une course de `services.exe`**, dans ScmStopThread (`base/system/services/rpcserver.c`, 0.4.16 et
+`master` le 2026-12-25). Quand un service s'arrête, un thread regarde s'il est le dernier de son processus
+(`dwImageRunCount == 1`), sans prendre le verrou de la base. Si oui, il envoie l'arrêt du répartiteur (code 1, sans nom
+de service), puis prend le verrou et retire le service du compte. Or ScmAutoStartServices tient pendant tout le démarrage
+automatique la section critique qu'il faut pour envoyer. Sur le disque du scénario, les huit services de `netsvcs`
+finissent aussitôt, avec l'erreur 126 : leurs DLL n'y sont pas. Alors :
+1. Themes, le premier, s'arrête quand il est encore seul. Son thread lit 1, puis attend la section critique.
+2. Le démarrage automatique lance les sept autres dans le même `svchost`.
+3. La section critique rendue, le thread de Themes envoie l'arrêt, alors que le processus a encore des services. Le
+   répartiteur d'`advapi32` répond, sort de sa boucle et ferme son extrémité du tube.
+4. Le dernier des autres services s'arrête, lit 1 à son tour et envoie un second arrêt, sur un tube fermé : erreur 230.
+
+**NPFS répond juste.** Le client a fermé son extrémité : FSCTL_PIPE_TRANSCEIVE rend `STATUS_INVALID_PIPE_STATE`, comme
+NpTransceive de ReactOS. C'est `svchost` qui ferme le tube, par son propre CloseHandle, et non la fin de son processus.
+
+**La preuve.** Un noyau de diagnostic (pas gardé) a journalisé chaque ordre envoyé, chaque fermeture d'extrémité et le
+compte de l'image, lu dans `services.exe`.
+- Répété sur le PC sans rien forcer, il a pris la course une fois, au second démarrage comme en CI : le thread de Themes
+  envoie son arrêt avec un compte de 5, `svchost` ferme le tube, puis celui de wuauserv lit 1 et reçoit l'erreur 230.
+- En retenant deux threads pour donner cet ordre, sans rien changer d'autre, la ligne de la CI paraît dans 14 runs sur 15
+  sur Intel, et aussi sur AMD.
+
+**La même course a d'autres issues**, sans effet sur ce que le scénario vérifie :
+- le premier arrêt arrive pendant qu'un service s'enregistre : `advapi32` a déjà libéré sa table des services, et
+  `svchost` meurt en lisant l'adresse 0x20 (`advapi32.dll+0x1dcb1`). Vu une fois en CI et une fois sur le PC, sans rien
+  forcer ;
+- personne n'envoie l'arrêt (deux threads qui lisent chacun 2, d'après le code) : `services.exe` ferme le tube et le
+  répartiteur finit sur « Pipe read failed (Error: 109) ». C'est fréquent : un run sur trois environ sur le PC.
+
+**Ce qui change.** Le scénario interdit ce qu'il garde : un service qui ne démarre pas, soit les codes 80
+(SERVICE_CONTROL_START_SHARE) et 81 (START_OWN), quels que soient le service et l'erreur. Un test de `xtask` lit son
+`scenario.txt` et vérifie les deux côtés.
+
+**Pas corrigé dans `services.exe`.** Le noyau n'y peut rien, mais l'ADR-032 demande de signaler d'abord le défaut à
+ReactOS, et rien ne l'exige aujourd'hui : il faut que le premier service d'un `svchost` s'arrête pendant le démarrage
+automatique, ce qui arrive ici parce que ses DLL manquent.
+
 ## Le filtre du noyau et ses interfaces (le deuxième pas)
 
 Le contrôleur HD Audio de QEMU (`intel-hda`, l'ICH6, `8086:2668` ; l'ICH9, `8086:293E`, aussi) est trouvé sur le
