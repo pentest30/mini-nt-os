@@ -1,5 +1,33 @@
 # Notes de passation
 
+- **Un auto-test de Ke arrêtait un démarrage sain** (`claude/ecstatic-liskov-c7883f`, M1, `ntoskrnl` et `ke::sched`).
+  - **Avant.** `boost_self_test` arrêtait parfois la phase 1 dans VirtualBox : STOP 0x1E, « the boost did not decay by
+    one level at the end of the quantum », la priorité à 7 au lieu de 8. Environ un démarrage sur quarante pendant les
+    mesures de *Ghost Recon* du 2026-12-25 ; trois journaux gardés, des 24 et 25 décembre.
+  - **La cause est dans le test, pas dans l'ordonnanceur.** Le thread réveillé, à 9, perd un niveau à la fin de son
+    quantum et rend le processeur au thread de démarrage, à 8 comme lui. Si un tick finit le quantum de celui-ci avant
+    qu'il lise la priorité, le thread réveillé fait un second quantum et descend à 7, comme il le doit. Le test
+    exigeait 8.
+  - **Ce qui change.** Le test ne compte plus sur une durée. 8 est toujours juste ; 7 ne l'est qu'après trois fins de
+    quantum (le thread réveillé, le thread de démarrage, encore le premier), donc trois interruptions d'horloge au
+    moins depuis le réveil, même si une interruption tardive impute plusieurs ticks (`ke::sched::decayed_boost`). Le
+    thread de démarrage perd d'abord ses propres relèvements, et la priorité relevée se lit à DISPATCH_LEVEL.
+  - **Écarté** : faire noter au thread réveillé la première priorité qu'il se voit. Une interruption qui impute deux
+    ticks avant son premier tour de boucle lui montrerait 7 d'emblée.
+  - **Vérifié** le 2026-12-25.
+    - Un test hôte de Ke rejoue toutes les suites de six interruptions d'un à trois ticks : l'ordonnanceur sain y donne
+      bien 7 au retour du thread de démarrage, jamais avant la troisième.
+    - En CI, `smoke` sur AMD et Intel passe, et cinq mutations de l'ordonnanceur l'arrêtent dans ce test avec le bon
+      message : aucun relèvement ne descend ; celui d'un thread sous la priorité normale ne descend pas ; une fin de
+      quantum retire deux niveaux ; un quantum finit deux fois ; un réveil ne relève pas.
+  - **Pas vérifié** : la cause n'a pas été reproduite dans VirtualBox, où le défaut a été vu. Le PC y servait à d'autres
+    mesures.
+  - **Les autres auto-tests de la phase 1**, relus, sans les changer : aucun n'échoue pour un tick mal placé. Il leur
+    faudrait une pause de l'hôte à un instant précis, jamais vue dans les journaux : 30 à 100 ms (`copy_race_self_test`,
+    `address_space_self_test`, `suspend_self_test`, les attentes de 50 ms des ports, des événements et des APC), une
+    seconde pour `ke_self_test`.
+  - **Ce qui reste.** Une pause de l'hôte de 4 s pendant ce test ferait encore relever le thread réveillé contre la
+    famine, et le test échouerait.
 - **L'horloge de VirtualBox à plusieurs processeurs : contournée** (`claude/gracious-benz-014c67`, M8, `hal::smp` et
   `ntoskrnl::smp` ;
   [`compat/vbox.md`](compat/vbox.md#contourné--lhorloge-virtuelle-sarrête-quand-un-thread-occupe-le-dernier-processeur-hyper-v)).
@@ -219,7 +247,7 @@
       ([pourquoi](compat/m8-carte-3d.md#pourquoi-trois-modes-seulement)).
     - Un démarrage sur neuf dans VirtualBox s'est arrêté avant l'auto-test de la carte, sur celui de Ke
       (`boost_self_test`, STOP 0x1E, « the boost did not decay by one level at the end of the quantum », la priorité à
-      7 au lieu de 8). Une pause de l'hôte pendant le test est la cause probable, pas vérifiée.
+      7 au lieu de 8). C'était le test, corrigé depuis (« Un auto-test de Ke arrêtait un démarrage sain », plus haut).
 - **Le nouveau logo au démarrage, et la fin du vieux lanceur** (`claude/boot-logo`, HAL et ntoskrnl ; demandé par le
   mainteneur le 2026-12-24).
   - **Avant.** Le rideau de démarrage montrait un carré bleu et un « M » sur fond noir. Quand win32k n'avait pas pris
@@ -1186,7 +1214,8 @@
     - `smp-boot` passe sur AMD et Intel (10 à 24 interruptions par processeur, en 20 à 200 ms selon la charge).
     - Mutation : sans `hal::timer::init_processor` sur les AP, `smp-boot` échoue (« a clock stopped »).
     - `smoke` à un processeur passe. Un premier `smp-boot` sur AMD s'était arrêté dans `boost_self_test` (test de
-      temps de la phase 1, d'avant les AP, hôte chargé) : relancé seul, il passe.
+      temps de la phase 1, d'avant les AP, hôte chargé) : relancé seul, il passe. Ce test est corrigé depuis le
+      2026-12-25 (« Un auto-test de Ke arrêtait un démarrage sain », plus haut).
   - **Pas encore** : IPI et TLB shootdown (la PR suivante, `claude/m8-smp-tlb`), puis Ke sur N processeurs, les
     affinités, le nombre de processeurs annoncé, et les mesures de Quake.
 - **Une course de Lpc : une seconde réponse au même message réussissait** (`claude/lpc-reply-race`, M5, étape 7,
