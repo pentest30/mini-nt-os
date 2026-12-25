@@ -511,14 +511,14 @@ voient un de moins aussi. Le journal série le dit : « `the clock stops while p
 
 Direct3D 9 par la carte 3D, dans la même machine à quatre processeurs, qui rendait la mesure inutilisable :
 
-| | Avant | Avec le contournement (un run chacun) |
+| | Avant | Avec le contournement (un run) |
 |---|---|---|
 | Une trame vide de `D3D2.EXE` | 673 ms | 18,3 ms |
 | Sa scène | deux runs sur trois pas finis en 110 s | 43 images par seconde |
-| La scène de jeu de `D3D3.EXE` | aucun run fini | 11 images par seconde |
 
-Ce sont les vitesses des programmes tenus à la main hors du dernier processeur
-([`m8-carte-3d.md`](m8-carte-3d.md#à-quatre-processeurs)) : un noyau se compilait à côté, seul l'ordre de grandeur compte.
+C'est la vitesse de la même sonde tenue à la main hors du dernier processeur
+([`m8-carte-3d.md`](m8-carte-3d.md#à-quatre-processeurs)). Un noyau se compilait à côté : seul l'ordre de grandeur
+compte. La scène de jeu de `D3D3.EXE` n'a pas encore été mesurée avec le contournement.
 
 **Le prix.** Un processeur virtuel, que le mainteneur peut rendre en en donnant un de plus à la machine : arrêté, il ne
 coûte presque rien à l'hôte (attendu, pas mesuré). Et l'essai, 0,3 à 0,4 s au démarrage. Rien par appel système.

@@ -12,9 +12,10 @@
     laisse un calcul arrêter l'horloge ; une horloge propre au dernier processeur n'y fait rien ; un processeur qui guette
     marche, mais occupe un cœur de l'hôte ; aucun réglage essayé de VirtualBox n'y fait rien.
   - **Vérifié** le 2026-12-25 : dans VirtualBox, `SMPCLK1.EXE` passe à quatre processeurs (trois utilisés) et à cinq
-    (quatre) ; à quatre, `D3D2.EXE` et la scène de `D3D3.EXE` vont enfin au bout par la carte. Sous QEMU :
+    (quatre) ; à quatre, `D3D2.EXE` va enfin au bout par la carte (un run). Sous QEMU :
     `retire-processor` (nouveau) et `smp-boot`. `cargo xtask lint` et les tests hôte de `hal`. Le reste en CI.
-  - **Pas vérifié** : un VirtualBox qui a VT-x pour lui, où l'essai doit garder tous les processeurs.
+  - **Pas vérifié** : un VirtualBox qui a VT-x pour lui, où l'essai doit garder tous les processeurs ; la scène de jeu
+    de `D3D3.EXE` à quatre processeurs.
   - **Au choix du mainteneur** : garder ce contournement ou s'en tenir à un processeur, et signaler le défaut à VirtualBox
     (la cause et la sonde sont dans la page).
 - **Direct3D 9 par la carte 3D de VirtualBox, comparé à llvmpipe** (`claude/wined3d-svga-d54ac0`, M8, étape 4 du
