@@ -5,8 +5,8 @@ Mino calcule toute sa 3D sur le processeur : wined3d, puis llvmpipe
 virtuelle de VirtualBox, qui passe le travail à la carte de l'hôte : **elle efface une surface et y dessine un
 triangle, relu et vérifié pixel par pixel**. Un programme le fait maintenant depuis le mode utilisateur, par
 [`\Device\Svga0`](#le-fichier-de-périphérique), et l'ICD OpenGL aussi, par
-[son pilote `svga`](#licd--svga-si-la-carte-dessine-llvmpipe-sinon). Direct3D 9 passe par lui, et va
-[2,5 à 6 fois plus vite que llvmpipe](#wined3d-par-la-carte) dans une scène de jeu. Aucun jeu ne s'en sert encore. La
+[son pilote `svga`](#licd--svga-si-la-carte-dessine-llvmpipe-sinon). [Direct3D 9](#wined3d-par-la-carte) passe par lui,
+et [*Ghost Recon* aussi](#ghost-recon-par-la-carte) : ses images sont justes, et plus rapides que par llvmpipe. La
 décision est
 l'[ADR-033](../03-decisions.md#adr-033--3d-accélérée--la-carte-svga-ii-de-la-machine-virtuelle-jointe-par-licd-par-un-fichier-de-périphérique-ses-commandes-vérifiées-par-le-noyau), acceptée le 2026-12-24 ;
 [le plan de la suite](#la-suite-un-plan-chiffré) est en fin de page.
@@ -372,6 +372,12 @@ fenêtre montre le triangle du rendu d'`opengl32`, dont le `SwapBuffers` passe p
 - **les arrêts de compilation disparaissent presque** : la plus longue trame de cette scène prend 70 à 84 ms, contre
   769 à 899.
 
+**Une réserve, trouvée à l'étape 5.** Ces runs démarraient la machine par `VBoxManage startvm`, et le débit de llvmpipe
+dépend beaucoup de la façon de la démarrer ([dans le jeu](#le-débit-dans-le-jeu)). Démarrée directement et tenue sur les
+cœurs rapides de l'hôte, une machine identique lui a donné 47,7 images par seconde dans la scène de `d3d9-fps` (un seul
+run), et non 18 ou 19. La carte n'a pas été mesurée ainsi avec ces deux sondes : les gains ci-dessus ne valent que pour
+`startvm`.
+
 **À plusieurs processeurs, la comparaison n'avait pas de sens telle quelle** : l'horloge de VirtualBox s'y arrêtait tant
 qu'un programme occupait le dernier processeur ([le défaut](vbox.md#contourné--lhorloge-virtuelle-sarrête-quand-un-thread-occupe-le-dernier-processeur-hyper-v)),
 et la carte, qui attend plus qu'elle ne calcule, en souffrait le plus. Mino retire maintenant ce processeur, dans
@@ -423,9 +429,8 @@ rectangles transparents, pendant huit secondes.
 
 - **Un shader neuf coûte 20 ms de plus qu'un dessin déjà vu par la carte**, et 170 à 180 par llvmpipe dans ses deux
   premiers runs ; un réglage de textures neuf, 12 à 16 contre 380 ; un mélange neuf, 1 à 2 contre 105.
-- **Le troisième run de llvmpipe dessine deux fois plus vite que les deux autres**, sans explication. Un cœur plus rapide
-  de l'hôte n'y suffit pas : ce que LLVM compile (le device, la première trame, la plus longue) y prend presque le même
-  temps. Même ce run reste 2,5 fois plus lent que la carte.
+- **Le troisième run de llvmpipe dessine deux fois plus vite que les deux autres.** La cause n'est
+  pas établie. Même ce run reste 2,5 fois plus lent que la carte.
 
 ### À quatre processeurs
 
@@ -485,6 +490,86 @@ n'est pas remplie, et la carte retire justement ce qui gêne dans ce jeu : les a
    beaucoup. Et si le coût de VirtualBox suit le nombre de dessins, ce qui n'est pas mesuré, mille par trame prendraient
    jusqu'à une centaine de millisecondes.
 
+## *Ghost Recon* par la carte
+
+***Ghost Recon* se joue par la carte, sans rien changer à Mino** (étape 5 du [plan](#la-suite-un-plan-chiffré), le
+2026-12-25, VirtualBox 7.2.22, un processeur, la mission rapide MP06 en 640×480) :
+
+- **les images sont justes**, le noyau n'a refusé aucune commande, et dix minutes de marche et de tir finissent par une
+  sortie propre du jeu ;
+- **la carte est plus rapide dans tous les essais**, mais de combien dépend de la façon de démarrer la machine : 1,3 fois
+  quand elle est tenue sur les cœurs rapides de l'hôte, 3 à 5 fois par `VBoxManage startvm` ;
+- **l'image la plus longue est plus courte par la carte** : 51 ms contre 108 à 128 dans le premier cas, 63 à 92 contre 560
+  à 988 dans le second.
+
+### Le débit dans le jeu
+
+Chaque essai démarre la machine à neuf, va jusqu'à la mission et tourne la vue pendant 60 s.
+
+| La machine démarrée par | Carte, images par seconde | llvmpipe | L'image la plus longue, carte | llvmpipe |
+|---|---|---|---|---|
+| `VBoxHeadless`, tenue sur les cœurs rapides (processeurs logiques 0 à 3) | 45,3 / 44,2 / 43,4 | 36,4 / 32,5 / 36,5 | 51 / 51 / 51 ms | 111 / 128 / 108 ms |
+| `VBoxHeadless`, tenue sur les cœurs lents (4 à 11) | 29,1 / 33,0 | 17,1 / 15,3 | 116 / 128 ms | 235 / 217 ms |
+| `VBoxManage startvm`, tous les cœurs permis | 31,5 / 29,1 / 29,2 | 6,0 / 9,8 / 7,0 | 74 / 63 / 92 ms | 632 / 560 / 988 ms |
+
+Les 60 s commencent 5 s après l'arrivée dans la mission. La plus longue pause d'avant, au chargement :
+
+| | Carte | llvmpipe |
+|---|---|---|
+| Cœurs rapides | 0,5 à 0,6 s | 1,3 à 1,5 s |
+| Cœurs lents | 1,2 à 1,6 s | 2,8 à 2,9 s |
+| `startvm` | 2,9 à 3,4 s | 4,7 à 6,0 s |
+
+**Pourquoi `startvm` est si lent par llvmpipe n'est pas établi.** La première et la dernière ligne diffèrent par deux
+choses : les cœurs permis et la façon de démarrer la machine. Les cœurs seuls n'expliquent pas l'écart : tenu sur les
+cœurs lents, llvmpipe va encore deux fois plus vite que par `startvm`. L'essai qui sépare les deux, démarrer
+`VBoxHeadless` sans choisir les cœurs, reste à faire. Les essais plus anciens du jeu, sans fenêtre, passaient tous par `startvm`.
+
+**Ce que compte la mesure.** Un noyau d'essai, qui n'est pas dans le dépôt, note dans le StretchDIBits qui montre
+chaque image le temps écoulé depuis la précédente. Les anciennes mesures de [`ghost-recon.md`](ghost-recon.md)
+photographiaient l'écran et ne voyaient pas plus de 18,5 images par seconde : elles ne se comparent pas à celles-ci.
+
+**Les conditions.** Le PC sur secteur, les autres programmes à 12 % au plus, les pilotes en alternance, le même disque et
+le même ICD ; seule la variable `GALLIUM_DRIVER` change. Les réglages du jeu (`OPTIONS.XML`) sont les mêmes avec les deux
+pilotes, et le journal du jeu nomme à chaque essai celui qui dessine. La fenêtre de la machine n'est pas affichée.
+
+### Dix minutes de jeu
+
+Un essai à part, par la carte, démarré par `startvm` : 602 secondes à marcher, tourner et tirer, puis Alt+F4.
+
+- 27,8 images par seconde, de 24 à 30 par tranche de 5 s, sans ralentir avec le temps. L'image la plus longue prend
+  199 ms.
+- Aucun STOP, aucune commande refusée. Le jeu finit avec le code 0, puis la carte s'éteint.
+
+### Où va le temps dans le jeu
+
+Un second noyau d'essai compte les demandes faites à la carte et le temps de chaque thread, pour un seul essai de chaque
+pilote, démarré par `startvm` :
+
+| Par image | Carte |
+|---|---|
+| Durée | 36,1 ms |
+| Dessins | 82 |
+| Soumissions, et le temps du noyau à les vérifier et les donner | 3,0 ; 5,8 ms |
+| Attentes de la carte | 1,4 ; 12,3 ms |
+| StretchDIBits | 0,5 ms |
+
+- **Dans cet essai, le processeur limite, pas la carte.** Pendant qu'un thread attend la carte, un autre calcule : le
+  processeur virtuel ne se repose jamais. Deux threads le prennent, 52 % et 36 %, sans doute celui de wined3d et celui du
+  jeu (le relevé ne les nomme pas). C'est le deuxième risque du [plan](#la-suite-un-plan-chiffré). Le jeu passe d'ailleurs
+  de 30 à 44 images par seconde quand seule change la façon de démarrer la machine.
+- **Par llvmpipe, un seul thread prend 91 % du processeur** : celui qui dessine.
+
+### Ce qu'il faut en retenir
+
+1. **Jouer par la carte**, dans une machine à un processeur ([comment](ghost-recon.md#le-jeu-par-la-carte-3d-le-2026-12-25)).
+2. **Démarrer la machine directement, tenue sur les cœurs rapides** : la carte y fait 43 à 45 images par seconde au lieu
+   de 29 à 32, llvmpipe 33 à 37 au lieu de 6 à 10.
+3. **L'étape 6 (montrer sans relire) ne semble pas demandée**, d'après le seul essai compté : le StretchDIBits d'une
+   image prend 0,5 ms, et pendant que la relecture attend la carte, un autre thread calcule.
+4. **Pas mesuré** : la campagne, une autre résolution que 640×480, la machine dans sa fenêtre, comme on y joue, et Quake,
+   le second jeu de l'étape.
+
 ## Pourquoi trois modes seulement
 
 Dans VirtualBox, le démarrage dit « VirtualBox VBoxVGA (Bochs DISPI), 3 MiB, 3 modes », alors que la carte a 128 Mio.
@@ -496,9 +581,9 @@ port 0x1CF. La correction ne fait pas partie de ce spike.
 ## La suite, un plan chiffré
 
 Les étapes 1 à 4 sont faites ([le fichier](#le-fichier-de-périphérique), [le vérificateur](#le-vérificateur),
-[l'ICD](#licd--svga-si-la-carte-dessine-llvmpipe-sinon), [wined3d](#wined3d-par-la-carte)) ; l'étape 5, les jeux, attend
-la décision du mainteneur. Les tailles sont des estimations, avec leur base. L'ADR-033, acceptée le 2026-12-24, en fixe
-l'interface.
+[l'ICD](#licd--svga-si-la-carte-dessine-llvmpipe-sinon), [wined3d](#wined3d-par-la-carte)). De l'étape 5, les jeux,
+[*Ghost Recon*](#ghost-recon-par-la-carte) est fait ; Quake reste à essayer. Les tailles sont des estimations, avec leur
+base. L'ADR-033, acceptée le 2026-12-24, en fixe l'interface.
 
 | Étape | Ce qu'elle livre | Taille estimée | Base | Vérifié par |
 |---|---|---|---|---|
@@ -523,8 +608,9 @@ ni l'autre n'est mesuré.
 
 ***Ghost Recon*** affiche de 7 à 19 images par seconde dans VirtualBox, avec des arrêts de 400 ms et plus que LLVM
 prend pour compiler les shaders de llvmpipe ([la mesure](ghost-recon.md#la-première-mission-finie-la-souris-corrigée-le-2026-12-23)).
-`svga` ne les compile pas pour le processeur : il les traduit, et l'hôte les compile. Ces arrêts-là devraient donc
-disparaître ; ceux de l'hôte, s'il y en a, sont à mesurer.
+`svga` ne les compile pas pour le processeur : il les traduit, et l'hôte les compile. Ces arrêts-là devaient donc
+disparaître : par la carte, [aucune image ne dépasse 200 ms](#dix-minutes-de-jeu) en dix minutes de mission. Ceux de
+llvmpipe disparaissent aussi quand la machine est tenue sur les cœurs rapides.
 
 **Les risques, du plus lourd au plus léger.**
 
@@ -532,7 +618,8 @@ disparaître ; ceux de l'hôte, s'il y en a, sont à mesurer.
    un programme. C'est la part à relire avec le plus de soin.
 2. **Le processeur, et non la carte, qui limite.** wined3d attend son thread à chaque Lock et Unlock, et *Ghost Recon*
    calcule beaucoup. La carte n'y change rien. L'étape 4 devait le dire tôt : si `d3d9-fps` ne gagnait pas, s'arrêter
-   là. [Il gagne](#le-débit) ; pour un jeu, le risque reste entier.
+   là. [Il gagne](#le-débit). Dans *Ghost Recon*, c'est bien [le processeur qui limitait](#où-va-le-temps-dans-le-jeu) dans l'essai compté, et la
+   carte gagne quand même.
 3. **Les erreurs silencieuses.** Une commande fausse sur un objet ne rend rien. Garder la relecture de l'auto-test, et
    un mode de l'ICD qui attend chaque soumission.
 4. **La CI aveugle.** Le rendu ne se vérifie que sur un PC avec VirtualBox. Un défaut entré par une autre PR s'y verra

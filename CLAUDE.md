@@ -959,7 +959,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   Direct3D 9 par la carte, comparé à llvmpipe (étape 4, `docs/compat/m8-carte-3d.md`, « wined3d par la carte »), dans
   VirtualBox à un processeur, trois runs chacun, le 2026-12-25 : `D3D2.EXE` passe de 18 à 49–54 images par seconde ;
   une scène de 340 dessins (`tests/native/d3d3.c`, scénario `d3d9-draws`, par llvmpipe) de 3,4–7,2 à 18–20, sa plus
-  longue trame de 769–899 ms à 70–84. Aucun jeu n'y est encore essayé.
+  longue trame de 769–899 ms à 70–84. Ces runs passaient par `VBoxManage startvm`, où llvmpipe est bien plus
+  lent que dans une machine démarrée directement et tenue sur les cœurs rapides de l'hôte (la cause n'est pas établie) :
+  une comparaison dit comment la machine est démarrée.
+  *Ghost Recon* par la carte (étape 5, le même jour, « *Ghost Recon* par la carte ») : ses images sont justes sans rien
+  changer à Mino ; sur les cœurs rapides, 43 à 45 images par seconde contre 33 à 37 par llvmpipe, l'image la plus longue
+  de 51 ms contre 108 à 128.
   Un défaut de VirtualBox avec Hyper-V : dans une machine à plusieurs processeurs, son horloge virtuelle s'arrête tant
   qu'un thread occupe le dernier (`docs/compat/vbox.md`). Mino l'essaie au démarrage, dans VirtualBox seulement, et
   retire ce processeur si l'horloge s'arrête (`ntoskrnl::smp::retire_the_clock_processor`, `hal::smp::retire`) : il en

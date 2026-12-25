@@ -1,5 +1,20 @@
 # Notes de passation
 
+- ***Ghost Recon* par la carte 3D de VirtualBox** (`claude/ghost-recon-svga-d54ac0`, M8, étape 5 du
+  [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré), des mesures et de la documentation, sans code ;
+  [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#ghost-recon-par-la-carte)).
+  - **Avant.** Aucun jeu n'avait été lancé par la carte.
+  - **Le résultat.** Le jeu y dessine juste, sans correction de Mino. À un processeur, la machine démarrée directement et
+    tenue sur les cœurs rapides de l'hôte : 43 à 45 images par seconde contre 33 à 37 par llvmpipe, l'image la plus longue
+    de 51 ms contre 108 à 128. Par `VBoxManage startvm` : 29 à 32 contre 6 à 10. Dix minutes de jeu, puis une sortie propre.
+  - **Une réserve sur les chiffres de l'étape 4** : ils passaient par `startvm`, où llvmpipe est bien plus lent, sans que
+    la cause soit établie.
+  - **Où va le temps** : dans le processeur (wined3d et le jeu), pas dans la carte, d'après un seul essai compté. L'étape 6
+    (montrer sans relire) ne semble pas demandée.
+  - **Vérifié** le 2026-12-25 dans VirtualBox (les tableaux de la page) ; `cargo xtask lint`.
+  - **La suite, au choix du mainteneur** : sa mission par la carte, puis la démo de Quake.
+  - **Pas vérifié** : la campagne, une autre résolution que 640×480, le débit de la machine dans sa fenêtre, le son pendant
+    ces essais ; les deux sondes de l'étape 4 par la carte sur les cœurs rapides ; `VBoxHeadless` sans choisir les cœurs.
 - **Un auto-test de Ke arrêtait un démarrage sain** (`claude/ecstatic-liskov-c7883f`, M1, `ntoskrnl` et `ke::sched`).
   - **Avant.** `boost_self_test` arrêtait parfois la phase 1 dans VirtualBox : STOP 0x1E, « the boost did not decay by
     one level at the end of the quantum », la priorité à 7 au lieu de 8. Environ un démarrage sur quarante pendant les
@@ -68,7 +83,8 @@
     quatre processeurs, comme prévu, et passe à un. Sous QEMU : `d3d9-triangle` (AMD et Intel), `d3d9-fps`,
     `d3d9-draws`, `opengl-triangle`, `opengl-software` et `smp-clock`.
   - **La suite, au choix du mainteneur** : la mesure recommande l'étape 5, par *Ghost Recon*, à un processeur. L'étape 6
-    (montrer sans relire) n'y gagnerait qu'un quart au plus. Aucun jeu n'a encore été lancé par la carte.
+    (montrer sans relire) n'y gagnerait qu'un quart au plus. *Ghost Recon* est fait depuis
+    (l'entrée au-dessus).
   - **Pas vérifié** : trois runs à quatre processeurs étaient sur batterie (marqués dans le tableau), comme les relevés de
     « Où va le temps ». Un run de llvmpipe s'est figé à la création du device, sans explication.
 - **SetDIBitsToDevice** (`claude/set-dibits-to-device`, win32k ;
