@@ -72,8 +72,8 @@ DWORD WINAPI GuiStartup(void)
     start = counter();
     Sleep(200);
     QueryPerformanceCounter(&after);
-    kilocycles = (ULONG)MulDiv((int)(counter() - start), (int)(frequency.QuadPart / 1000),
-                               (int)(after.LowPart - before.LowPart));
+    kilocycles = (ULONG)((double)(int)(counter() - start) * (double)frequency.QuadPart / 1000.0 /
+                         (double)(after.QuadPart - before.QuadPart));
     if (!kilocycles) {
         DbgPrint(TAG "FAIL the processor's counter does not move\n");
         ExitProcess(1);
