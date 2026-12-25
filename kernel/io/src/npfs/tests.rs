@@ -585,7 +585,7 @@ fn a_transceive_is_refused_while_its_end_reads_or_on_a_pipe_that_cannot_answer()
     assert_eq!(transceive(&one_way), Err(STATUS_INVALID_PIPE_STATE), "a one-way pipe");
     let listening = self::server(&npfs, "\\mino", &parameters(FILE_PIPE_MESSAGE_TYPE, FILE_PIPE_MESSAGE_MODE));
     assert_eq!(transceive(&listening), Err(STATUS_INVALID_PIPE_STATE), "an instance that is not connected");
-    // services.exe stops a service process that is already gone.
+    // services.exe can stop a service process twice: the first stop closed its end.
     let (_npfs, server, client) = control_pipe();
     client.cleanup();
     assert_eq!(transceive(&server), Err(STATUS_INVALID_PIPE_STATE), "the client closed its end");
