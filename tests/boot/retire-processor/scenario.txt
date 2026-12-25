@@ -1,0 +1,25 @@
+# The last processor leaves (M8, ADR-029; docs/compat/vbox.md). In VirtualBox
+# through Hyper-V, the machine's clock stops while the last processor
+# computes: the kernel checks it at boot, and retires that processor if so.
+# The feature does both on this machine, whatever the check says. QEMU's clock
+# does not stop: the check must say so, although a loaded host can delay an
+# interrupt. Then processor 3 retires, and the three others schedule: a
+# thread, a TLB shootdown or a STOP that still counted it would wait for it.
+features = test-retire-processor
+smp      = 4
+cpus     = default
+timeout  = 120
+
+expect = [smp] 4 processors running, their clocks interrupting
+expect = [smp] the clock runs while processor 3 computes
+expect = [smp] processor 3 retired: 3 left
+expect = [smp] 3 processors schedule
+expect = [smp] 2 threads ran at once, each on its processor
+expect = [smp] waits of 1 ms on processor 2:
+expect = [boot] HARDWARE hive: 3 processors
+expect = kernel: phase 1 done
+
+forbid = *** STOP:
+forbid = the clock stops while processor
+forbid = did not retire
+forbid = scheduling failed

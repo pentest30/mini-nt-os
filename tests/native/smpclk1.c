@@ -7,10 +7,11 @@
    it notes the longest time, by the processor's own counter, for which
    GetTickCount stays the same: about 10 ms, more on a loaded host.
 
-   Under VirtualBox through Hyper-V it fails (2026-12-25, 7.2.22, four
+   Under VirtualBox through Hyper-V it failed (2026-12-25, 7.2.22, four
    processors): while the last processor is busy, VirtualBox's virtual clock
    stops, and the timers of every processor with it, for seconds
-   (docs/compat/vbox.md). A machine of one processor does not have this. */
+   (docs/compat/vbox.md). Mino now retires that processor at boot, there
+   alone: the probe sees three and passes. */
 #include "app_probe.h"
 
 #define TAG "[smpclk] "

@@ -182,7 +182,7 @@ fn shoot_down(directory: Option<u64>, scope: Scope) {
 }
 
 /// Runs `f` with the shootdown lock held, at DISPATCH_LEVEL at least: no
-/// shootdown starts meanwhile (the startup of a processor).
+/// shootdown starts meanwhile (a processor that starts, or retires).
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.

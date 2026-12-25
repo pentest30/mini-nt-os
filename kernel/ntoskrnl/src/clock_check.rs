@@ -52,9 +52,13 @@ fn wait(milliseconds: i64) {
 /// faire. À 1 000 par seconde, VirtualBox n'en livrait que 780 pendant un jeu,
 /// et son horloge prenait 28 s de retard en 97 s (docs/compat/m8-timers.md).
 ///
+/// Au plus `measures` mesures, jusqu'à la première qui convient : plus d'une
+/// quand l'horloge vient de s'arrêter, et que l'hyperviseur l'accélère pour
+/// rattraper son retard (`smp::retire_the_clock_processor`).
+///
 /// # IRQL
 /// PASSIVE_LEVEL, dans un thread noyau.
-pub fn at_rest(tag: &str) {
+pub fn at_rest(tag: &str, measures: u32) {
     let count = hal::pcr::active_count();
     if !hal::timer::one_shot() {
         log::warn!("[{tag}] clock: periodic, its interrupts at rest not counted");
@@ -62,16 +66,24 @@ pub fn at_rest(tag: &str) {
     }
     let interrupts =
         || (0..count).map(|number| hal::pcr::processor(number).map_or(0, hal::pcr::Kpcr::clock_interrupts));
-    let before: Vec<u64> = interrupts().collect();
-    let (start, _) = hal::timer::performance_counter();
-    wait(REST_MS);
-    let elapsed_ms = microseconds_since(start) / 1_000;
-    let taken = interrupts().zip(&before).map(|(after, before)| after - before);
-    let (least, most) = taken.fold((u64::MAX, 0), |(least, most), n| (least.min(n), most.max(n)));
-    if most <= elapsed_ms / 4 {
-        log::info!("[{tag}] clock at rest: {least} to {most} interrupts in {elapsed_ms} ms on {count} processor(s)");
-    } else {
-        log::error!("[{tag}] clock too busy at rest: {least} to {most} interrupts in {elapsed_ms} ms");
+    for measure in 1..=measures {
+        let before: Vec<u64> = interrupts().collect();
+        let (start, _) = hal::timer::performance_counter();
+        wait(REST_MS);
+        let elapsed_ms = microseconds_since(start) / 1_000;
+        let taken = interrupts().zip(&before).map(|(after, before)| after - before);
+        let (least, most) = taken.fold((u64::MAX, 0), |(least, most), n| (least.min(n), most.max(n)));
+        if most <= elapsed_ms / 4 {
+            log::info!(
+                "[{tag}] clock at rest: {least} to {most} interrupts in {elapsed_ms} ms on {count} processor(s)"
+            );
+            return;
+        }
+        if measure == measures {
+            log::error!("[{tag}] clock too busy at rest: {least} to {most} interrupts in {elapsed_ms} ms");
+        } else {
+            log::info!("[{tag}] clock catching up: {least} to {most} interrupts in {elapsed_ms} ms");
+        }
     }
 }
 

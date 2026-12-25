@@ -326,6 +326,21 @@ pub(crate) fn announce(number: u32) {
     assert_eq!(ACTIVE.fetch_add(1, Ordering::AcqRel), number, "processors start in order");
 }
 
+/// Retire le processeur `number` des processeurs démarrés, dont il est le
+/// dernier (`smp::retire`).
+///
+/// # Panics
+/// S'il n'est pas le dernier, ou s'il est celui de démarrage.
+///
+/// # IRQL
+/// DISPATCH_LEVEL, sous le verrou des TLB shootdowns (`tlb::exclusive`).
+#[cfg_attr(not(target_os = "none"), expect(dead_code, reason = "processors start, and leave, on the target only"))]
+pub(crate) fn withdraw(number: u32) {
+    assert_ne!(number, 0, "the boot processor stays");
+    let left = ACTIVE.compare_exchange(number + 1, number, Ordering::AcqRel, Ordering::Acquire);
+    assert!(left.is_ok(), "processor {number} is not the last one started");
+}
+
 /// Enregistre l'identifiant de l'APIC local du processeur courant.
 ///
 /// # IRQL
