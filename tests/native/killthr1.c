@@ -22,7 +22,14 @@
    user mode, say that the end itself leaves nothing.
 
    For each case the program prints what the pools grew by over KILLS ends;
-   more than LEAK_LIMIT bytes is a leak ("[kill] LEAK"). The last lines give
+   more than LEAK_LIMIT bytes is a leak ("[kill] LEAK"). An event that a
+   living process has a handle to is not lost, and does not count: csrss makes
+   one, and keeps it, the first time two of its threads meet at one of its
+   critical sections, whenever that is. The program weighs an event of its own
+   first, and reads the open handles with the pools
+   (NtQuerySystemInformation, SystemHandleInformation): an event without a
+   handle, which a killed thread's wait left behind, still counts, and so do
+   handles that come one for each end. The last lines give
    the free pages (SystemPerformanceInformation, AvailablePages) and the
    verdict: "[kill] PASS" or "[kill] FAIL".
 
@@ -116,6 +123,31 @@ typedef struct {
 
 static POOL pool;
 
+#define SYSTEM_HANDLE_INFORMATION_CLASS 16
+#define MAX_HANDLES 4096
+
+typedef struct {
+    USHORT process, back_trace;
+    BYTE type, attributes;
+    USHORT handle;
+    DWORD object, access;
+} OPEN_HANDLE;
+
+typedef struct {
+    DWORD count;
+    OPEN_HANDLE entries[MAX_HANDLES];
+} HANDLES;
+
+static HANDLES handles;
+static BYTE event_type;  /* the number of the events' type */
+static LONG event_bytes; /* what the pools hold for one event */
+
+/* What the pools hold, and how many events the living processes have handles
+   to. */
+typedef struct {
+    LONG bytes, events;
+} HELD;
+
 static LONG pool_bytes(void)
 {
     ULONG size = 0;
@@ -125,22 +157,76 @@ static LONG pool_bytes(void)
     return bytes;
 }
 
-/* The bytes of the pools once they hold still: three readings 300 ms apart
+static void read_handles(void)
+{
+    ULONG size = 0;
+    LONG status = NtQuerySystemInformation(SYSTEM_HANDLE_INFORMATION_CLASS, &handles, sizeof(handles), &size);
+    if (status < 0) FAIL("SystemHandleInformation: %08lx (%lu bytes)", status, size);
+}
+
+/* The events in `handles`, one that has several handles counted once. */
+static LONG events_held(void)
+{
+    LONG events = 0;
+    for (DWORD i = 0; i < handles.count; ++i) {
+        DWORD first = 0;
+        if (handles.entries[i].type != event_type) continue;
+        while (handles.entries[first].type != event_type || handles.entries[first].object != handles.entries[i].object)
+            ++first;
+        events += first == i;
+    }
+    return events;
+}
+
+/* The pools and the events once they hold still: three readings 300 ms apart
    that agree, 20 s at most (what is finished after a thread's end: the
    reaper's stacks, csrss's clean-up of a dead client). */
-static LONG settled_bytes(void)
+static HELD settled(void)
 {
-    LONG last = -1;
+    HELD last = {-1, -1};
     int same = 0;
     for (int tries = 0; tries < 66; ++tries) {
+        HELD now;
         Sleep(300);
-        LONG now = pool_bytes();
-        same = now == last ? same + 1 : 0;
+        now.bytes = pool_bytes();
+        read_handles();
+        now.events = events_held();
+        same = now.bytes == last.bytes && now.events == last.events ? same + 1 : 0;
         last = now;
         if (same == 2) return now;
     }
     DbgPrint(TAG "the pools did not hold still in 20 s\n");
     return last;
+}
+
+/* Weighs an event: what the pools hold for WEIGHED more of them, which this
+   process has handles to. The first time, its handle table may grow too: a
+   weight counts once it is a whole number of bytes for each, twice the same. */
+#define WEIGHED 8
+static void weigh_an_event(void)
+{
+    for (int round = 0; round < 6; ++round) {
+        HANDLE made[WEIGHED];
+        LONG last = event_bytes;
+        for (int i = 0; i < WEIGHED; ++i)
+            if (!(made[i] = CreateEventW(0, TRUE, FALSE, 0))) FAIL("CreateEventW (error %lu)", GetLastError());
+        read_handles();
+        for (DWORD i = 0; i < handles.count; ++i)
+            if (handles.entries[i].process == (USHORT)GetCurrentProcessId() &&
+                handles.entries[i].handle == (USHORT)(ULONG_PTR)made[0])
+                event_type = handles.entries[i].type;
+        HELD with = settled();
+        for (int i = 0; i < WEIGHED; ++i) CloseHandle(made[i]);
+        HELD without = settled();
+        LONG events = with.events - without.events, bytes = with.bytes - without.bytes;
+        event_bytes = events >= WEIGHED && bytes > 0 && bytes % events == 0 ? bytes / events : 0;
+        if (event_bytes && event_bytes == last) {
+            DbgPrint(TAG "an event is %ld bytes, its type number %u; %ld held\n", event_bytes, event_type,
+                     without.events);
+            return;
+        }
+    }
+    FAIL("the weight of an event is not steady");
 }
 
 /* 0 where the kernel does not count them. */
@@ -659,10 +745,18 @@ static void end_threads(const CASE *c, int ends)
 /* What `ends` more ends of `what` left since the last call; counts it if it
    is a leak. */
 static int leaks;
-static LONG held;
+static HELD held;
 static void judge(const char *what, int ends)
 {
-    LONG before = held, growth = (held = settled_bytes()) - before;
+    HELD before = held;
+    held = settled();
+    LONG events = held.events - before.events, growth = held.bytes - before.bytes - events * event_bytes;
+    if (events) DbgPrint(TAG "%s: living processes hold %ld events, %ld before\n", what, held.events, before.events);
+    if (events >= ends) {
+        ++leaks;
+        DbgPrint(TAG "LEAK %s: %ld events more after %d ends, in the handles of living processes\n", what, events,
+                 ends);
+    }
     if (growth > LEAK_LIMIT) {
         ++leaks;
         DbgPrint(TAG "LEAK %s: %ld bytes after %d ends, %ld for each\n", what, growth, ends, growth / ends);
@@ -820,7 +914,9 @@ DWORD WINAPI GuiStartup(void)
     const unsigned threads = sizeof(cases) / sizeof(cases[0]), processes = sizeof(children) / sizeof(children[0]);
     for (unsigned i = 0; i < threads; ++i) end_threads(&cases[i], WARM);
     for (unsigned i = 0; i < processes; ++i) end_processes(&children[i], PROCESS_WARM, ready);
-    LONG first_bytes = held = settled_bytes(), first_pages = free_pages();
+    weigh_an_event();
+    HELD first = held = settled();
+    LONG first_pages = free_pages();
     for (unsigned i = 0; i < threads; ++i) {
         int kills = cases[i].how == BUSY ? BUSY_KILLS : KILLS;
         end_threads(&cases[i], kills);
@@ -830,8 +926,9 @@ DWORD WINAPI GuiStartup(void)
         end_processes(&children[i], PROCESS_KILLS, ready);
         judge(children[i].name, PROCESS_KILLS);
     }
-    LONG bytes = held - first_bytes, pages = first_pages - free_pages();
-    DbgPrint(TAG "in all: the pools hold %ld bytes more; free pages: %ld, then %ld less\n", bytes, first_pages, pages);
+    LONG pages = first_pages - free_pages();
+    DbgPrint(TAG "in all: the pools hold %ld bytes more, %ld events more; free pages: %ld, then %ld less\n",
+             held.bytes - first.bytes, held.events - first.events, first_pages, pages);
     if (first_pages && pages > PAGE_LIMIT) {
         ++leaks;
         DbgPrint(TAG "LEAK pages: %ld fewer free pages (at most %d)\n", pages, PAGE_LIMIT);

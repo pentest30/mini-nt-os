@@ -61,6 +61,18 @@ pub struct HandleAttributes {
     pub protect_from_close: bool,
 }
 
+/// Un handle ouvert, tel que le montre [`HandleTable::snapshot`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HandleSnapshot {
+    pub handle: Handle,
+    /// Le numéro du type de son objet ([`ObjectType::index`]).
+    pub type_index: u32,
+    /// L'adresse de son objet : la même pour deux handles du même objet.
+    pub object: usize,
+    pub access: AccessMask,
+    pub attributes: HandleAttributes,
+}
+
 struct Entry {
     object: ObjectRef,
     access: AccessMask,
@@ -287,6 +299,24 @@ impl HandleTable {
         })
     }
 
+    /// ExSnapShotHandleTables, pour cette table : ses handles ouverts, dans
+    /// l'ordre.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn snapshot(&self) -> Vec<HandleSnapshot> {
+        let slots = self.slots.lock();
+        let open = slots.entries.iter().enumerate().filter_map(|(slot, entry)| Some((slot, entry.as_ref()?)));
+        open.map(|(slot, entry)| HandleSnapshot {
+            handle: Handle::from_slot(slot),
+            type_index: entry.object.object_type().index(),
+            object: Arc::as_ptr(&entry.object).cast::<()>() as usize,
+            access: entry.access,
+            attributes: entry.attributes,
+        })
+        .collect()
+    }
+
     /// ObDuplicateHandleTable : la table d'un processus fils, avec les handles
     /// héritables de celle-ci, aux mêmes valeurs.
     ///
@@ -418,6 +448,27 @@ mod tests {
         assert_eq!(table.insert(event(), ALL, NONE), Ok(Handle(4)));
         assert_eq!(table.insert(event(), ALL, NONE), Ok(Handle(16)));
         assert_eq!(table.count(), 4);
+    }
+
+    #[test]
+    fn a_snapshot_lists_the_open_handles() {
+        let table = HandleTable::new();
+        assert!(table.snapshot().is_empty());
+        let shared = event();
+        let first = table.insert(shared.clone(), AccessMask::GENERIC_READ, NONE).unwrap();
+        let closed = table.insert(event(), ALL, NONE).unwrap();
+        let last = table.insert(shared.clone(), ALL, ALL_ATTRIBUTES).unwrap();
+        table.close(closed).unwrap();
+        let open = table.snapshot();
+        assert_eq!(open.iter().map(|open| open.handle).collect::<Vec<_>>(), [first, last]);
+        assert_eq!(open[0].object, open[1].object, "the same object");
+        assert_eq!((open[0].access, open[1].access), (MAPPING.read, MAPPING.all));
+        assert_eq!((open[0].attributes, open[1].attributes), (NONE, ALL_ATTRIBUTES));
+        assert_eq!(open[0].type_index, EVENT.index());
+        let other = table.insert(event(), ALL, NONE).unwrap();
+        let open = table.snapshot();
+        let added = open.iter().find(|open| open.handle == other).expect("listed");
+        assert_ne!(added.object, open[0].object, "another object, another address");
     }
 
     #[test]

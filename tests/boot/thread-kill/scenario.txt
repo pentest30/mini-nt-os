@@ -12,7 +12,10 @@
 # 0 bytes.
 #
 # CI also runs it on four processors (`--smp 4`), where the thread to end may
-# be running on another one.
+# be running on another one. It failed there twice in sixteen runs on
+# 2026-12-25 (docs/compat/m8-smp.md): the kernel froze when it answered a
+# client whose thread had just ended (Ps, the CID table), and the measure
+# counted an event that csrss keeps by a handle, which is not lost.
 features = test-smss, interactive
 requires = userland, native
 initial-command = KILLTHR1.EXE

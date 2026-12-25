@@ -879,22 +879,28 @@ pub struct ThreadSnapshot {
     pub priority: i32,
 }
 
+/// Les processus dont l'objet vit, dans l'ordre de leurs PID.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn processes() -> Vec<Arc<Object<EProcess>>> {
+    // The caller drops them once the table is unlocked: one of these
+    // references may be the last one left, and `EProcess::drop` locks it.
+    let table = CID_TABLE.lock();
+    let processes = table.iter().filter_map(|(_, entry)| match entry {
+        CidEntry::Process(process) => process.upgrade(),
+        _ => None,
+    });
+    processes.collect()
+}
+
 /// Tous les processus vivants, dans l'ordre de leurs identifiants : la
 /// table CID traversée, les objets encore vivants seulement.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL.
 pub fn snapshots() -> Vec<ProcessSnapshot> {
-    // Read, then dropped, once the table is unlocked: one of these references
-    // may be the last one left, and `EProcess::drop` locks the table.
-    let processes: Vec<Arc<Object<EProcess>>> = CID_TABLE
-        .lock()
-        .iter()
-        .filter_map(|(_, entry)| match entry {
-            CidEntry::Process(process) => process.upgrade(),
-            _ => None,
-        })
-        .collect();
+    let processes = processes();
     let mut out = Vec::with_capacity(processes.len());
     for process in &processes {
         let threads = process.threads.lock();

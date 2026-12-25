@@ -76,8 +76,42 @@ pub const SYSTEM_PROCESS_INFORMATION: u32 = 5;
 /// interrupt times of each processor.
 pub const SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION: u32 = 8;
 
-/// SystemHandleInformation: the number of open handles.
+/// SystemHandleInformation: the open handles of every process
+/// (SYSTEM_HANDLE_INFORMATION: a ULONG count, then
+/// [`SystemHandleTableEntry32`] entries).
 pub const SYSTEM_HANDLE_INFORMATION: u32 = 16;
+
+/// SYSTEM_HANDLE_TABLE_ENTRY_INFO on i386: an open handle and its object.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SystemHandleTableEntry32 {
+    pub unique_process_id: u16,
+    pub creator_back_trace_index: u16,
+    pub object_type_index: u8,
+    /// `OBJ_PROTECT_CLOSE` (1), `OBJ_INHERIT` (2).
+    pub handle_attributes: u8,
+    pub handle_value: u16,
+    /// The object's address in the kernel, its low 32 bits.
+    pub object: u32,
+    pub granted_access: u32,
+}
+
+const _: () = {
+    assert!(size_of::<SystemHandleTableEntry32>() == 16);
+    assert!(offset_of!(SystemHandleTableEntry32, object_type_index) == 4);
+    assert!(offset_of!(SystemHandleTableEntry32, handle_value) == 6);
+    assert!(offset_of!(SystemHandleTableEntry32, object) == 8);
+    assert!(offset_of!(SystemHandleTableEntry32, granted_access) == 12);
+};
+
+impl SystemHandleTableEntry32 {
+    /// Its bytes, as they go to the caller.
+    pub fn as_bytes(&self) -> &[u8] {
+        // SAFETY: integer fields without padding (offsets checked above):
+        // every byte is initialised.
+        unsafe { core::slice::from_raw_parts((self as *const Self).cast::<u8>(), size_of::<Self>()) }
+    }
+}
 
 /// SystemFileCacheInformation: the file cache's working sizes.
 pub const SYSTEM_FILECACHE_INFORMATION: u32 = 21;
