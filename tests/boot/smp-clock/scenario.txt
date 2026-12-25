@@ -6,7 +6,7 @@
 # for more than a second, three rounds at most on a loaded host. Under
 # VirtualBox through Hyper-V, by hand, it does stay the same while the last
 # processor is busy: its virtual clock stops (docs/compat/vbox.md).
-features = test-smss
+features = test-smss, interactive
 requires = userland, native
 initial-command = SMPCLK1.EXE
 smp      = 4
