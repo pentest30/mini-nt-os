@@ -349,16 +349,16 @@ c'est l'étape 4.
 |---|---|---|
 | VirtualBox, à la main | `svga`, puis llvmpipe | la commande ci-dessous, et [la machine de l'auto-test](#lauto-test) |
 | QEMU, sur un PC qui a l'ICD | llvmpipe | scénario `opengl-triangle` (sauté sans l'ICD) |
-| La CI, qui n'a pas l'ICD | le rendu d'`opengl32` | scénario `opengl-software` : un plancher |
+| La CI, qui n'a pas l'ICD | le rendu d'`opengl32` | scénario `opengl-software` : lu, et vu dans la fenêtre |
 
 ```bash
 cargo xtask image --icd --initial-command GL1.EXE --output target/gl1.img
 ```
 
 **La CI ne vérifie donc ni `svga` ni llvmpipe** : elle n'a pas l'ICD, que `icd-build` met plus d'une heure à
-construire. Elle vérifie que le programme se compile et se lance, et le contenu des modifications et des avis. Le rendu
-d'`opengl32` n'y montre rien : son `SwapBuffers` passe par SetDIBitsToDevice, que win32k n'a pas encore. Le programme le
-dit (« `BLOCKED` ») et vérifie le reste.
+construire. Elle vérifie que le programme se compile et se lance, le contenu des modifications et des avis, et que la
+fenêtre montre le triangle du rendu d'`opengl32`, dont le `SwapBuffers` passe par SetDIBitsToDevice
+([étape 50 de `m6-fenetres.md`](m6-fenetres.md#étape-50--setdibitstodevice-le-swapbuffers-du-rendu-logiciel-dopengl32-setdibits)).
 
 ## Pourquoi trois modes seulement
 

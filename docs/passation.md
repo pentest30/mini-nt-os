@@ -11,10 +11,9 @@
   - **Vérifié** le 2026-12-25 : les tests hôte de win32k, et quatorze mutations du calcul, toutes vues ; `bitmap`,
     étendu, sur AMD et Intel. Avec la [PR 326](https://github.com/pentest30/mini-nt-os/pull/326) fusionnée
     dans un worktree jetable, `GL1.EXE` montre son triangle sans ICD, et chaque image à temps.
-  - **À faire quand la PR 326 et celle-ci seront toutes deux dans `main`** : `opengl-software` attend encore
-    « `BLOCKED: SwapBuffers fails, error 120` », une ligne qui ne paraît plus. **La seconde des deux à fusionner doit
-    d'abord changer ce scénario, sinon la CI de `main` échoue.** Le changement est prêt et essayé, dans la description
-    de la PR : il retire le cas `BLOCKED` de `gl1.c` et attend « `SCREEN: the window shows it` ».
+  - **Fait depuis** : les PR 326 et 329 fusionnées, la CI de `main` échouait sur `opengl-software`, qui attendait encore
+    « `BLOCKED: SwapBuffers fails, error 120` ». Il attend maintenant « `SCREEN: the window shows it` », et `gl1.c` n'a
+    plus ce cas.
   - **Vu en chemin, pas corrigé** : le `gdi32` de ReactOS perd des lignes sans appeler le noyau (une bande qui n'est pas
     celle du haut, une image plus basse que le rectangle demandé, plus de 6 000 lignes). Une correction de sa copie
     (ADR-032) les rendrait ; aucune application connue n'en a besoin.
@@ -74,8 +73,6 @@
   - **La suite** : l'étape 4, wined3d sur la carte (`d3d9-fps`, puis la comparaison de vitesse). La sonde de
     `d3d9-triangle` y dessine déjà son triangle, au premier essai. Aucun jeu ne s'en sert encore.
   - **Vu en chemin, pas corrigé** :
-    - win32k n'a pas SetDIBitsToDevice (`NtGdiSetDIBitsToDeviceInternal`), dont le rendu logiciel d'`opengl32` se sert
-      pour montrer une image : sans ICD, un programme OpenGL dessine mais ne montre rien ;
     - deux défauts de Mesa sans effet visible : une double destruction dans `vmw_mob_pools_init` si une petite
       allocation échoue, et quelques octets perdus dans `wgl.c` quand `svga` est choisi.
 - **La CI lance tout scénario qui n'a pas besoin du PC du mainteneur** (PR 324, `xtask` et Mm).

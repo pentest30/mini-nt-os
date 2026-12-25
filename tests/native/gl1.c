@@ -6,9 +6,7 @@
      by hand, under VirtualBox with 3D;
    - Mesa's llvmpipe, where no card draws (scenario opengl-triangle);
    - the software renderer of opengl32 itself, without an ICD (scenario
-     opengl-software). It shows its frames by SetDIBitsToDevice, which win32k
-     has not (NtGdiSetDIBitsToDeviceInternal): its SwapBuffers fails, which is
-     said, and only what it drew is checked.
+     opengl-software), which shows its frames by SetDIBitsToDevice.
 
    As the initial command, on WinSta0\Default, it starts itself twice:
 
@@ -172,7 +170,7 @@ static BOOL same(COLORREF found, COLORREF wanted)
 
 /* Frames that all differ, each read at once, then seen in the window: neither
    may come before the card has drawn it. */
-static void each_frame_is_seen(HDC dc, int width, int height, int frames, BOOL shows)
+static void each_frame_is_seen(HDC dc, int width, int height, int frames)
 {
     int frame, pixel;
     glViewport(0, 0, width, height);
@@ -190,7 +188,6 @@ static void each_frame_is_seen(HDC dc, int width, int height, int frames, BOOL s
                      RGB(found[0], found[1], found[2]), wanted, pixel / width);
             ExitProcess(FAILED);
         }
-        if (!shows) continue;
         if (!SwapBuffers(dc)) fail("SwapBuffers", frame);
         first = GetPixel(dc, 1, 1), last = GetPixel(dc, width - 2, height - 1);
         if (!same(first, wanted) || !same(last, wanted)) {
@@ -200,8 +197,7 @@ static void each_frame_is_seen(HDC dc, int width, int height, int frames, BOOL s
         }
     }
     check_gl("the frames that differ");
-    DbgPrint(TAG "%s: %d frames of %dx%d that differ, each %s\n", name, frames, width, height,
-             shows ? "read and shown in time" : "read in time");
+    DbgPrint(TAG "%s: %d frames of %dx%d that differ, each read and shown in time\n", name, frames, width, height);
 }
 
 /* The two colours of a texture, one on each half. */
@@ -332,8 +328,6 @@ static void child(BOOL forced)
     HGLRC context;
     CHECK check;
     HWND window;
-    DWORD error;
-    BOOL shows;
     HDC dc;
 
     class.lpfnWndProc = procedure;
@@ -367,32 +361,27 @@ static void child(BOOL forced)
     draw(TRUE);
     must_be_right(TRUE, "in the back buffer");
 
-    shows = SwapBuffers(dc);
-    error = GetLastError();
-    if (!shows && driver != OTHER) fail("SwapBuffers", 0);
-    if (!shows) DbgPrint(TAG "%s: BLOCKED: SwapBuffers fails, error %lu\n", name, error);
+    if (!SwapBuffers(dc)) fail("SwapBuffers", 0);
     glFinish();
-    for (i = 0; shows && i < sizeof(points) / sizeof(points[0]); i++) {
+    for (i = 0; i < sizeof(points) / sizeof(points[0]); i++) {
         COLORREF shown = GetPixel(dc, points[i].x, points[i].y);
         if (off_at(TRUE, points[i].x, points[i].y, GetRValue(shown), GetGValue(shown), GetBValue(shown)) > 2) {
             DbgPrint(TAG "FAIL (%s) the window at (%ld, %ld): %06lx\n", name, points[i].x, points[i].y, shown);
             ExitProcess(FAILED);
         }
     }
-    if (shows) {
-        DbgPrint(TAG "%s: SCREEN: the window shows it\n", name);
-        pump(1500);
-    }
+    DbgPrint(TAG "%s: SCREEN: the window shows it\n", name);
+    pump(1500);
 
     /* The time below is that of the same frame again and again; a read or a
        window that shows the one before is seen here only. */
-    each_frame_is_seen(dc, SIZE, SIZE, FRAMES, shows);
+    each_frame_is_seen(dc, SIZE, SIZE, FRAMES);
 
     QueryPerformanceFrequency(&frequency);
     QueryPerformanceCounter(&start);
     for (i = 0; i < 100; i++) {
         draw(TRUE);
-        if (!SwapBuffers(dc) && shows) fail("SwapBuffers", i);
+        if (!SwapBuffers(dc)) fail("SwapBuffers", i);
     }
     glFinish();
     QueryPerformanceCounter(&end);
@@ -406,8 +395,8 @@ static void child(BOOL forced)
     pump(100);
     /* The frame takes the size of the window when it is shown, or looked at. */
     glViewport(0, 0, WIDE, HIGH);
-    if (!SwapBuffers(dc) && shows) fail("SwapBuffers of the large window", 0);
-    each_frame_is_seen(dc, WIDE, HIGH, FRAMES / 6, shows);
+    if (!SwapBuffers(dc)) fail("SwapBuffers of the large window", 0);
+    each_frame_is_seen(dc, WIDE, HIGH, FRAMES / 6);
     if (driver == SVGA)
         textures(TEXTURES, 2048, 1024, TRUE);
     else

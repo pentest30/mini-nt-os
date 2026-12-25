@@ -2,10 +2,9 @@
 # which has none: opengl32 announces the ICD, does not find mesaicd.dll and
 # keeps the software renderer that ReactOS builds in it (an old Mesa). What it
 # checks is what the program does with every driver: a pixel format, a
-# context, the triangle read back by glReadPixels and checked pixel by pixel.
-# Nothing is shown: that renderer's SwapBuffers calls SetDIBitsToDevice, which
-# win32k has not (NtGdiSetDIBitsToDeviceInternal; error 120). Once it has, the
-# BLOCKED line goes and "SCREEN: the window shows it" comes. The ICD's drivers,
+# context, the triangle read back by glReadPixels and checked pixel by pixel,
+# then seen in the window: that renderer's SwapBuffers calls SetDIBitsToDevice
+# (NtGdiSetDIBitsToDeviceInternal). The ICD's drivers,
 # which show their frames by StretchDIBits, are in opengl-triangle (llvmpipe)
 # and, by hand in VirtualBox, `svga` (docs/compat/m8-carte-3d.md).
 features = test-smss, interactive
@@ -17,10 +16,10 @@ timeout = 300
 expect = Could not load the ICD DLL: mesaicd.dll.
 expect = [gl1] software: GL_RENDERER "Mesa ReactOS SW Implementation"
 expect = [gl1] software: the triangle is right in the back buffer
-expect = [gl1] software: BLOCKED: SwapBuffers fails, error 120
-expect = [gl1] software: 60 frames of 256x256 that differ, each read in time
+expect = [gl1] software: SCREEN: the window shows it
+expect = [gl1] software: 60 frames of 256x256 that differ, each read and shown in time
 expect = [gl1] software: the triangle is right after them
-expect = [gl1] software: 10 frames of 880x660 that differ, each read in time
+expect = [gl1] software: 10 frames of 880x660 that differ, each read and shown in time
 expect = [gl1] software: 3 rounds of textures of 256x256, drawn and read: 2 in the first, 2 in the last
 expect = [gl1] PASS drawn by the software renderer
 expect = [gl1] done
