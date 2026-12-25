@@ -22,16 +22,19 @@
    user mode, say that the end itself leaves nothing.
 
    For each case the program prints what the pools grew by over KILLS ends;
-   more than LEAK_LIMIT bytes is a leak ("[kill] LEAK"). An event that a
-   living process has a handle to is not lost, and does not count: csrss makes
-   one, and keeps it, the first time two of its threads meet at one of its
-   critical sections, whenever that is. The program weighs an event of its own
-   first, and reads the open handles with the pools
-   (NtQuerySystemInformation, SystemHandleInformation): an event without a
-   handle, which a killed thread's wait left behind, still counts, and so do
-   handles that come one for each end. The last lines give
-   the free pages (SystemPerformanceInformation, AvailablePages) and the
-   verdict: "[kill] PASS" or "[kill] FAIL".
+   more than LEAK_LIMIT bytes is a leak ("[kill] LEAK"). What a living process
+   keeps is not lost, and does not count. While csrss cleans up after the
+   dead, it does two things for the first time, whenever that is:
+   - two of its threads meet at one of its critical sections, which gets an
+     event: csrss has a handle to it (SystemHandleInformation);
+   - one of its threads calls win32k and becomes a GUI thread, with its USER
+     state and the event of its queue: its TEB says so (Win32ThreadInfo).
+   The program first weighs an event and a GUI thread of its own, then counts
+   those of the living processes each time it reads the pools. An event without
+   a handle, which a killed thread's wait left behind, still counts, and so
+   does what comes once for each end. The last lines give the free pages
+   (SystemPerformanceInformation, AvailablePages) and the verdict:
+   "[kill] PASS" or "[kill] FAIL".
 
    With `/child WHAT` on its command line, the program is a child process:
    it blocks one thread in each kind of wait, says it is ready, then is
@@ -94,8 +97,9 @@ __declspec(dllimport) LONG NTAPI NtWaitForKeyedEvent(HANDLE, PVOID, BOOLEAN, PLA
 __declspec(dllimport) LONG NTAPI NtCreateIoCompletion(PHANDLE, ACCESS_MASK, const ATTRIBUTES *, ULONG);
 __declspec(dllimport) LONG NTAPI NtRemoveIoCompletion(HANDLE, PVOID *, PVOID *, IO_STATUS *, PLARGE_INTEGER);
 
-/* TEB.DeallocationStack. */
+/* TEB.DeallocationStack, and TEB.Win32ThreadInfo, not 0 in a GUI thread. */
 #define TEB_DEALLOCATION_STACK 0xE0C
+#define TEB_WIN32_THREAD_INFO 0x40
 #define THREAD_BASIC_INFORMATION_CLASS 0
 #define FSCTL_PIPE_WAIT 0x110018
 #ifndef FILE_SYNCHRONOUS_IO_NONALERT
@@ -139,14 +143,26 @@ typedef struct {
 } HANDLES;
 
 static HANDLES handles;
-static BYTE event_type;  /* the number of the events' type */
-static LONG event_bytes; /* what the pools hold for one event */
+static BYTE event_type; /* the number of the events' type */
 
-/* What the pools hold, and how many events the living processes have handles
-   to. */
+/* SystemProcessInformation on i386: each process, then its threads. */
+#define SYSTEM_PROCESS_INFORMATION_CLASS 5
+#define PROCESS_ENTRY_SIZE 0xB8
+#define PROCESS_ENTRY_THREADS 0x04
+#define PROCESS_ENTRY_ID 0x44
+#define THREAD_ENTRY_SIZE 0x40
+#define THREAD_ENTRY_ID 0x24
+#define SYSTEM_PROCESS_ID 4
+static BYTE listing[0x10000];
+
+/* What the pools hold, how many events the living processes have handles to,
+   and how many GUI threads they have. */
 typedef struct {
-    LONG bytes, events;
+    LONG bytes, events, gui;
 } HELD;
+
+static HELD weight; /* what the pools hold for one event, and for one GUI
+                       thread besides the event of its queue */
 
 static LONG pool_bytes(void)
 {
@@ -178,12 +194,44 @@ static LONG events_held(void)
     return events;
 }
 
-/* The pools and the events once they hold still: three readings 300 ms apart
-   that agree, 20 s at most (what is finished after a thread's end: the
-   reaper's stacks, csrss's clean-up of a dead client). */
+static ULONG field(const BYTE *entry, ULONG at)
+{
+    return *(const ULONG *)(entry + at);
+}
+
+/* The GUI threads of the living processes: a thread that ends meanwhile
+   cannot be opened, or has no TEB any more. */
+static LONG gui_threads(void)
+{
+    ULONG size = 0;
+    LONG gui = 0;
+    LONG status = NtQuerySystemInformation(SYSTEM_PROCESS_INFORMATION_CLASS, listing, sizeof(listing), &size);
+    if (status < 0) FAIL("SystemProcessInformation: %08lx (%lu bytes)", status, size);
+    for (const BYTE *entry = listing;; entry += field(entry, 0)) {
+        ULONG id = field(entry, PROCESS_ENTRY_ID);
+        HANDLE process = id == SYSTEM_PROCESS_ID ? 0 : OpenProcess(PROCESS_VM_READ, FALSE, id);
+        for (ULONG i = 0; process && i < field(entry, PROCESS_ENTRY_THREADS); ++i) {
+            const BYTE *at = entry + PROCESS_ENTRY_SIZE + i * THREAD_ENTRY_SIZE;
+            HANDLE thread = OpenThread(THREAD_QUERY_INFORMATION, FALSE, field(at, THREAD_ENTRY_ID));
+            THREAD_BASIC basic;
+            DWORD info = 0;
+            if (!thread) continue;
+            if (NtQueryInformationThread(thread, THREAD_BASIC_INFORMATION_CLASS, &basic, sizeof(basic), 0) >= 0 &&
+                ReadProcessMemory(process, basic.Teb + TEB_WIN32_THREAD_INFO, &info, sizeof(info), 0))
+                gui += info != 0;
+            CloseHandle(thread);
+        }
+        if (process) CloseHandle(process);
+        if (!field(entry, 0)) return gui;
+    }
+}
+
+/* The pools, the events and the GUI threads once they hold still: three
+   readings 300 ms apart that agree, 20 s at most (what is finished after a
+   thread's end: the reaper's stacks, csrss's clean-up of a dead client). */
 static HELD settled(void)
 {
-    HELD last = {-1, -1};
+    HELD last = {-1, -1, -1};
     int same = 0;
     for (int tries = 0; tries < 66; ++tries) {
         HELD now;
@@ -191,7 +239,8 @@ static HELD settled(void)
         now.bytes = pool_bytes();
         read_handles();
         now.events = events_held();
-        same = now.bytes == last.bytes && now.events == last.events ? same + 1 : 0;
+        now.gui = gui_threads();
+        same = now.bytes == last.bytes && now.events == last.events && now.gui == last.gui ? same + 1 : 0;
         last = now;
         if (same == 2) return now;
     }
@@ -207,7 +256,7 @@ static void weigh_an_event(void)
 {
     for (int round = 0; round < 6; ++round) {
         HANDLE made[WEIGHED];
-        LONG last = event_bytes;
+        LONG last = weight.events;
         for (int i = 0; i < WEIGHED; ++i)
             if (!(made[i] = CreateEventW(0, TRUE, FALSE, 0))) FAIL("CreateEventW (error %lu)", GetLastError());
         read_handles();
@@ -219,14 +268,58 @@ static void weigh_an_event(void)
         for (int i = 0; i < WEIGHED; ++i) CloseHandle(made[i]);
         HELD without = settled();
         LONG events = with.events - without.events, bytes = with.bytes - without.bytes;
-        event_bytes = events >= WEIGHED && bytes > 0 && bytes % events == 0 ? bytes / events : 0;
-        if (event_bytes && event_bytes == last) {
-            DbgPrint(TAG "an event is %ld bytes, its type number %u; %ld held\n", event_bytes, event_type,
+        weight.events = events >= WEIGHED && bytes > 0 && bytes % events == 0 ? bytes / events : 0;
+        if (weight.events && weight.events == last) {
+            DbgPrint(TAG "an event is %ld bytes, its type number %u; %ld held\n", weight.events, event_type,
                      without.events);
             return;
         }
     }
     FAIL("the weight of an event is not steady");
+}
+
+static HANDLE turns[3]; /* to become a GUI thread; it is one; to end */
+static DWORD WINAPI becomes_gui(void *unused)
+{
+    (void)unused;
+    WaitForSingleObject(turns[0], INFINITE);
+    /* Not QS_ALLINPUT: some MinGW headers put flags in it that XP does not
+       know, and user32 then refuses the call without a word to the kernel. */
+    GetQueueStatus(QS_POSTMESSAGE);
+    SetEvent(turns[1]);
+    WaitForSingleObject(turns[2], INFINITE);
+    return 0;
+}
+
+/* Weighs a GUI thread: what the pools hold more once a living thread of this
+   process has become one, besides the event of its queue; twice the same. */
+static void weigh_a_gui_thread(void)
+{
+    for (int i = 0; i < 3; ++i)
+        if (!(turns[i] = CreateEventW(0, FALSE, FALSE, 0))) FAIL("CreateEventW (error %lu)", GetLastError());
+    HELD before = {0, 0, 0}, after = {0, 0, 0};
+    for (int round = 0; round < 6; ++round) {
+        LONG last = weight.gui;
+        HANDLE thread = CreateThread(0, 0, becomes_gui, 0, 0, 0);
+        if (!thread) FAIL("CreateThread (error %lu)", GetLastError());
+        before = settled();
+        SetEvent(turns[0]);
+        WaitForSingleObject(turns[1], INFINITE);
+        after = settled();
+        SetEvent(turns[2]);
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+        weight.gui = after.gui == before.gui + 1
+                         ? after.bytes - before.bytes - (after.events - before.events) * weight.events
+                         : 0;
+        if (weight.gui > 0 && weight.gui == last) {
+            DbgPrint(TAG "a GUI thread is %ld bytes; %ld live\n", weight.gui, before.gui);
+            for (int i = 0; i < 3; ++i) CloseHandle(turns[i]);
+            return;
+        }
+    }
+    FAIL("the weight of a GUI thread is not steady: %ld bytes, %ld events, %ld GUI threads, then %ld, %ld, %ld",
+         before.bytes, before.events, before.gui, after.bytes, after.events, after.gui);
 }
 
 /* 0 where the kernel does not count them. */
@@ -750,12 +843,15 @@ static void judge(const char *what, int ends)
 {
     HELD before = held;
     held = settled();
-    LONG events = held.events - before.events, growth = held.bytes - before.bytes - events * event_bytes;
-    if (events) DbgPrint(TAG "%s: living processes hold %ld events, %ld before\n", what, held.events, before.events);
-    if (events >= ends) {
+    LONG events = held.events - before.events, gui = held.gui - before.gui;
+    LONG growth = held.bytes - before.bytes - events * weight.events - gui * weight.gui;
+    if (events || gui)
+        DbgPrint(TAG "%s: living processes hold %ld events and %ld GUI threads, %ld and %ld before\n", what, held.events,
+                 held.gui, before.events, before.gui);
+    if (events >= ends || gui >= ends) {
         ++leaks;
-        DbgPrint(TAG "LEAK %s: %ld events more after %d ends, in the handles of living processes\n", what, events,
-                 ends);
+        DbgPrint(TAG "LEAK %s: %ld events and %ld GUI threads more after %d ends, in living processes\n", what, events,
+                 gui, ends);
     }
     if (growth > LEAK_LIMIT) {
         ++leaks;
@@ -915,6 +1011,7 @@ DWORD WINAPI GuiStartup(void)
     for (unsigned i = 0; i < threads; ++i) end_threads(&cases[i], WARM);
     for (unsigned i = 0; i < processes; ++i) end_processes(&children[i], PROCESS_WARM, ready);
     weigh_an_event();
+    weigh_a_gui_thread();
     HELD first = held = settled();
     LONG first_pages = free_pages();
     for (unsigned i = 0; i < threads; ++i) {
@@ -927,8 +1024,9 @@ DWORD WINAPI GuiStartup(void)
         judge(children[i].name, PROCESS_KILLS);
     }
     LONG pages = first_pages - free_pages();
-    DbgPrint(TAG "in all: the pools hold %ld bytes more, %ld events more; free pages: %ld, then %ld less\n",
-             held.bytes - first.bytes, held.events - first.events, first_pages, pages);
+    DbgPrint(TAG "in all: the pools hold %ld bytes more, for %ld events and %ld GUI threads more; free pages: %ld, "
+                 "then %ld less\n",
+             held.bytes - first.bytes, held.events - first.events, held.gui - first.gui, first_pages, pages);
     if (first_pages && pages > PAGE_LIMIT) {
         ++leaks;
         DbgPrint(TAG "LEAK pages: %ld fewer free pages (at most %d)\n", pages, PAGE_LIMIT);
