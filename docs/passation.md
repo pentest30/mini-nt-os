@@ -1,5 +1,34 @@
 # Notes de passation
 
+- **`thread-kill` à quatre processeurs n'échoue plus au hasard** (`claude/angry-payne-4c3fc6`, Ps, Lpc, Ob et `hal` ;
+  [`compat/m8-smp.md`](compat/m8-smp.md#thread-kill-échouait-parfois-à-quatre-processeurs-2026-12-25-corrigé)).
+  - **Avant.** Deux runs de CI sur seize échouaient : un système figé sans message, et « 136 octets » perdus après
+    quatre fins de processus. Deux causes sans rapport.
+  - **Le blocage était un défaut du noyau.** Répondre à un client LPC dont le thread venait de finir pouvait lâcher la
+    dernière référence à ce thread sous le verrou de la table des CID, que sa destruction prend aussi. Le processeur
+    s'attendait lui-même, pour toujours. La liste des processus (SystemProcessInformation) avait le même défaut.
+  - **La fuite n'en était pas une.** `csrss`, vivant, garde ce qu'il crée en nettoyant des morts : un événement à la
+    première dispute d'une section critique, l'état d'un thread qui devient GUI. `KILLTHR1.EXE` compte maintenant ces
+    objets des vivants et les retire de la mesure. La limite n'a pas changé. Deux petites retenues du noyau (la liste du
+    *reaper*, la file d'un port LPC), qui donnaient le même message, sont corrigées.
+  - **Ce qui change aussi** : SystemHandleInformation rend les vrais handles. Tout run qui expire relève chaque
+    processeur, même quand un verrou ou l'horloge est bloqué (`hal::nmi`).
+  - **À savoir pour écrire du noyau** : dans `match TABLE.lock().get(…) { … }`, le verrou tient jusqu'à la fin du
+    `match`. Une référence obtenue là par `Weak::upgrade` peut être la dernière : la lâcher une fois le verrou rendu.
+  - **Vérifié** le 2026-12-25 : 100 runs de CI sur 100 à quatre processeurs (au rythme d'avant, 2 chances sur un million) ;
+    90 démarrages sur 90 du cas `TerminateProcess` en boucle, dont 29 où l'ancienne mesure aurait échoué ; `thread-kill`,
+    `tasklist` et `thread-report` à un processeur ; `cargo xtask lint` et les tests hôte des crates touchées. Le reste en
+    CI.
+  - **Vu en chemin, pas corrigé.**
+    - `QS_ALLINPUT` dépend des en-têtes de MinGW : sur Ubuntu il contient des drapeaux qu'XP ne connaît pas, et
+      `GetQueueStatus` de `user32` refuse alors l'appel. `cwphook1.c` et `llhook1.c` prennent encore sa valeur des
+      en-têtes ; fixer `_WIN32_WINNT` dans `xtask/src/native.rs` réglerait tous les programmes.
+    - `KSpinLock` ne voit pas qu'un processeur reprend un verrou qu'il tient déjà. Un STOP à cet endroit aurait nommé ce
+      défaut au premier run.
+    - Un APC noyau inséré pour un thread qui va attendre sur un autre processeur n'est livré qu'à la fin de son attente :
+      une suspension peut tarder (`ke::apc`, lu dans le code).
+    - L'auto-test du relèvement (`boost_self_test`, au démarrage) laisse 10 ms à un thread pour atteindre son attente. Un
+      hôte chargé peut le faire échouer (STOP 0x1E, vu une fois sur le PC avec trois QEMU et une compilation).
 - ***Ghost Recon* par la carte 3D de VirtualBox** (`claude/ghost-recon-svga-d54ac0`, M8, étape 5 du
   [plan](compat/m8-carte-3d.md#la-suite-un-plan-chiffré), des mesures et de la documentation, sans code ;
   [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#ghost-recon-par-la-carte)).
@@ -194,8 +223,8 @@
     `io::request::Deferred` reste, contre la suspension d'un thread qui doit finir les demandes des autres.
   - **Vérifié** le 2026-12-24 :
     - `thread-kill`, nouveau, échoue sur l'ancien noyau et passe sur AMD et Intel (0 octet de plus après 432 fins de
-      threads et 16 de processus). Sur quatre processeurs, trois runs : 0, 0 et 32 octets. Ces 32 octets sont sans doute
-      la liste du *reaper* qui passe de 4 à 8 places ; ce n'est pas prouvé.
+      threads et 16 de processus). Sur quatre processeurs, trois runs : 0, 0 et 32 octets. Ces 32 octets sont
+      la liste du *reaper* qui passe de 4 à 8 places (prouvé et corrigé depuis, l'entrée en tête de ces notes).
     - `SVGA1.EXE` dans VirtualBox, sans les régions critiques d'avant (un run) : treize processus tués pendant qu'ils
       dessinent, pas une page perdue.
     - Les tests hôte de Ke et de Lpc : les attentes interrompues, le client parti en pleine connexion.

@@ -455,6 +455,14 @@ impl DispatcherLock {
         old
     }
 
+    /// Un processeur le tient (ce que dit un NMI, `sched::describe_processor`).
+    ///
+    /// # IRQL
+    /// Tout niveau.
+    pub fn is_held(&self) -> bool {
+        self.locked.load(Ordering::Relaxed)
+    }
+
     /// # Safety
     /// Le verrou est tenu par ce CPU, pris depuis `old_irql`.
     ///

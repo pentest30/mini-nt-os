@@ -5,7 +5,8 @@
 //!   - APIC timer     (vector 0xD0, CLOCK_LEVEL) — drives the scheduler clock
 //!   - User-mode gates (vectors 0x2A–0x2E, `trap`): tick count, callback
 //!     return, assertion, debug service, system service
-//!   - NMI (vector 2): a request for the thread report (`ke::report`), which
+//!   - NMI (vector 2): what each processor does (`nmi`), at once, then a
+//!     request for the thread report (`ke::report`), which
 //!     [`take_nmi_request`] hands over. Under a virtual machine an NMI comes
 //!     from its monitor (QEMU's `nmi`), to see what a frozen system does;
 //!     XP stops on NMI_HARDWARE_FAILURE instead.
@@ -68,8 +69,8 @@ pub unsafe fn init() {
         idt.device_not_available.set_handler_fn(exception_device_not_available);
         idt.x87_floating_point.set_handler_fn(exception_x87_floating_point);
         idt.simd_floating_point.set_handler_fn(exception_simd_floating_point);
-        // The NMI touches nothing but a counter: neither GS, which user mode
-        // may still hold, nor a lock the interrupted code may hold.
+        // The NMI's handler uses neither GS, which user mode may still hold,
+        // nor a lock the interrupted code may hold.
         idt.non_maskable_interrupt.set_handler_fn(exception_nmi);
 
         // The user exceptions (`trap`): a stub sends user mode to a trap
@@ -795,10 +796,13 @@ extern "x86-interrupt" fn irq_mouse(_frame: InterruptStackFrame) {
 /// A spurious interrupt: nothing to do, and no EOI.
 extern "x86-interrupt" fn irq_spurious(_frame: InterruptStackFrame) {}
 
-/// An NMI: counted, for [`take_nmi_request`]. An NMI interrupts anything,
-/// at any IRQL, even with interrupts disabled: it only counts.
-extern "x86-interrupt" fn exception_nmi(_frame: InterruptStackFrame) {
+/// An NMI: counted, for [`take_nmi_request`], then what this processor was
+/// doing, on the serial port (`nmi::report`). An NMI interrupts anything, at
+/// any IRQL, even with interrupts disabled: its handler takes no lock.
+extern "x86-interrupt" fn exception_nmi(frame: InterruptStackFrame) {
+    let rbp = interrupted_rbp();
     NMI_REQUESTS.fetch_add(1, Ordering::Relaxed);
+    super::nmi::report(&frame, rbp);
 }
 
 /// Whether an NMI came since the last call: the thread report it asks for

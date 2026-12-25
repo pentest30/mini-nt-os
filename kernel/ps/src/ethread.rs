@@ -198,6 +198,41 @@ unsafe impl Send for EThread {}
 unsafe impl Sync for EThread {}
 
 impl EThread {
+    /// Un thread de `process`, d'identifiant `tid`, pas encore lancé.
+    fn new(
+        process: &Arc<Object<EProcess>>,
+        tid: ThreadId,
+        teb: u32,
+        start_address: u32,
+        kernel_stack: Option<KernelStack>,
+    ) -> Self {
+        Self {
+            pid: process.pid(),
+            tid,
+            process: process.clone(),
+            ke_tid: AtomicUsize::new(NO_KE_THREAD),
+            teb,
+            start_address,
+            kernel_stack: KSpinLock::new(kernel_stack),
+            exit_status: AtomicU32::new(STATUS_PENDING.0),
+            create_time: hal::rtc::system_time(),
+            exit_time: AtomicU64::new(0),
+            terminate_port: KSpinLock::new(None),
+            terminating: AtomicBool::new(false),
+            requested_status: AtomicU32::new(STATUS_PENDING.0),
+            suspension: KSpinLock::new(Suspension { count: 0, apc_ready: false }),
+            resume_event: DispatcherEvent::new(KObjectType::SynchronizationEvent),
+            suspend_apc: UnsafeCell::new(MaybeUninit::uninit()),
+            critical: AtomicBool::new(false),
+            saturation: core::sync::atomic::AtomicI8::new(0),
+            affinity: AtomicU32::new(process.affinity()),
+            ideal_processor: AtomicU32::new(process.next_ideal_processor()),
+            win32_thread: KSpinLock::new(None),
+            impersonation: KSpinLock::new(None),
+            io: ThreadIo::new(),
+        }
+    }
+
     /// CLIENT_ID.UniqueProcess.
     pub fn pid(&self) -> ProcessId {
         self.pid
@@ -797,11 +832,14 @@ pub fn reserve_system_thread_id() -> Result<ThreadId, NtStatus> {
 /// # IRQL
 /// <= DISPATCH_LEVEL.
 pub fn client_exists(pid: ProcessId, tid: ThreadId) -> bool {
-    match CID_TABLE.lock().get(tid) {
-        Some(CidEntry::Thread(thread)) => thread.upgrade().is_some_and(|thread| thread.pid() == pid),
-        Some(CidEntry::SystemThread) => pid == crate::eprocess::system_process().pid(),
-        _ => false,
-    }
+    // Compared, then dropped, once the table is unlocked: this reference may
+    // be the last one left, and `EThread::drop` locks the table.
+    let thread = match CID_TABLE.lock().get(tid) {
+        Some(CidEntry::Thread(thread)) => thread.upgrade(),
+        Some(CidEntry::SystemThread) => return pid == crate::eprocess::system_process().pid(),
+        _ => None,
+    };
+    thread.is_some_and(|thread| thread.pid() == pid)
 }
 
 /// Le thread de l'exécutif `owner` (le propriétaire d'un thread Ke), pour le
@@ -968,34 +1006,7 @@ fn start_thread(
         CID_TABLE.lock().remove(tid);
         return Err(STATUS_INSUFFICIENT_RESOURCES);
     };
-    let thread = create_object(
-        &THREAD_TYPE,
-        EThread {
-            pid: process.pid(),
-            tid,
-            process: process.clone(),
-            ke_tid: AtomicUsize::new(NO_KE_THREAD),
-            teb,
-            start_address,
-            kernel_stack: KSpinLock::new(Some(kernel_stack)),
-            exit_status: AtomicU32::new(STATUS_PENDING.0),
-            create_time: hal::rtc::system_time(),
-            exit_time: AtomicU64::new(0),
-            terminate_port: KSpinLock::new(None),
-            terminating: AtomicBool::new(false),
-            requested_status: AtomicU32::new(STATUS_PENDING.0),
-            suspension: KSpinLock::new(Suspension { count: 0, apc_ready: false }),
-            resume_event: DispatcherEvent::new(KObjectType::SynchronizationEvent),
-            suspend_apc: UnsafeCell::new(MaybeUninit::uninit()),
-            critical: AtomicBool::new(false),
-            saturation: core::sync::atomic::AtomicI8::new(0),
-            affinity: AtomicU32::new(process.affinity()),
-            ideal_processor: AtomicU32::new(process.next_ideal_processor()),
-            win32_thread: KSpinLock::new(None),
-            impersonation: KSpinLock::new(None),
-            io: ThreadIo::new(),
-        },
-    );
+    let thread = create_object(&THREAD_TYPE, EThread::new(process, tid, teb, start_address, Some(kernel_stack)));
     CID_TABLE.lock().set(tid, CidEntry::Thread(Arc::downgrade(&thread)));
 
     // Il entre dans la liste avant de démarrer : une fin du processus
@@ -1164,5 +1175,106 @@ mod base_priority_tests {
         assert_eq!(base_priority_of(24, 16), (31, 1));
         assert_eq!(base_priority_of(24, -16), (16, -1));
         assert_eq!(base_priority_of(24, 6), (30, 0), "any increment in real time");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use core::sync::atomic::Ordering::{Acquire, Release};
+    use core::time::Duration;
+    use std::sync::mpsc::channel;
+    use std::time::Instant;
+
+    use super::*;
+    use crate::eprocess::{snapshots, test_process};
+
+    /// A thread's object, as `start_thread` makes it, never started.
+    fn test_thread(process: &Arc<Object<EProcess>>) -> Arc<Object<EThread>> {
+        let tid = CID_TABLE.lock().insert(CidEntry::Thread(Weak::new())).expect("a TID");
+        let thread = create_object(&THREAD_TYPE, EThread::new(process, tid, 0, 0, None));
+        CID_TABLE.lock().set(tid, CidEntry::Thread(Arc::downgrade(&thread)));
+        thread
+    }
+
+    /// Runs `look_up` again and again on one processor. Another one makes
+    /// objects of the CID table with `make`, and drops each as soon as the
+    /// lookup holds a reference to it, which is then the last one. A lookup
+    /// that drops it with the table locked waits for itself for good: the
+    /// test fails after 20 s instead of hanging.
+    fn race<T: Send + Sync + 'static>(
+        look_up: impl Fn() + Send + 'static,
+        make: impl Fn() -> Arc<Object<T>> + Send + 'static,
+    ) {
+        let (done, finished) = channel();
+        let over = Arc::new(AtomicBool::new(false));
+        let (looking_done, looking_over) = (done.clone(), over.clone());
+        std::thread::spawn(move || {
+            while !looking_over.load(Acquire) {
+                look_up();
+            }
+            let _ = looking_done.send(());
+        });
+        std::thread::spawn(move || {
+            // A handful of deaths is enough to lock the table. Few of them fit
+            // in a second when both threads share one processor.
+            let started = Instant::now();
+            for _ in 0..2_000 {
+                let object = make();
+                // Not for long: the lookup may not have a processor.
+                let looked_up = (0..100).any(|_| {
+                    std::thread::yield_now();
+                    Arc::strong_count(&object) > 1
+                });
+                core::hint::black_box(looked_up);
+                drop(object);
+                if started.elapsed() > Duration::from_secs(1) {
+                    break;
+                }
+            }
+            over.store(true, Release);
+            let _ = done.send(());
+        });
+        for _ in 0..2 {
+            let waited = finished.recv_timeout(Duration::from_secs(20));
+            assert_eq!(waited, Ok(()), "the CID table stays locked");
+        }
+    }
+
+    /// NtReplyPort looks up the client it answers; the client's thread has
+    /// just ended, and `csrss` closes its handle on another processor.
+    #[test]
+    fn a_client_that_dies_during_its_lookup_leaves_the_table_free() {
+        let process = test_process();
+        let pid = process.pid();
+        let tid = Arc::new(AtomicU32::new(0));
+        let looked_up = tid.clone();
+        race(
+            move || {
+                client_exists(pid, looked_up.load(Acquire));
+            },
+            move || {
+                let thread = test_thread(&process);
+                assert!(client_exists(pid, thread.tid()) && !client_exists(pid + 4, thread.tid()));
+                tid.store(thread.tid(), Release);
+                thread
+            },
+        );
+    }
+
+    /// The same for the list of the processes (SystemProcessInformation).
+    #[test]
+    fn a_process_that_dies_while_listed_leaves_the_table_free() {
+        race(
+            || {
+                snapshots();
+            },
+            || {
+                let process = test_process();
+                assert!(snapshots().iter().any(|snapshot| snapshot.pid == process.pid()));
+                process
+            },
+        );
     }
 }

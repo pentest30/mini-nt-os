@@ -6,6 +6,8 @@ LIBRARY kernel32.dll
 EXPORTS
 CheckRemoteDebuggerPresent@8
 OpenProcess@12
+OpenThread@12
+ReadProcessMemory@20
 CancelIo@4
 CloseHandle@4
 LocalFree@4

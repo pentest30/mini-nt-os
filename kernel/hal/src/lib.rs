@@ -25,6 +25,7 @@ pub mod idt;
 pub mod ipi;
 pub mod irql;
 pub mod msr;
+pub mod nmi;
 pub mod pci;
 pub mod pcr;
 pub mod power;

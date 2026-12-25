@@ -273,7 +273,9 @@ impl Namespace {
     /// <= DISPATCH_LEVEL.
     pub fn register_type(&self, ty: &'static ObjectType) -> Result<(), NtStatus> {
         let object: ObjectRef = create_object(&TYPE_TYPE, ty);
-        self.insert(&object, &format!("\\ObjectTypes\\{}", ty.name), None, OBJ_PERMANENT).map(|_| ())
+        self.insert(&object, &format!("\\ObjectTypes\\{}", ty.name), None, OBJ_PERMANENT)?;
+        ty.number();
+        Ok(())
     }
 }
 
@@ -463,11 +465,15 @@ mod tests {
     #[test]
     fn types_are_registered_in_object_types() {
         let ns = Namespace::new();
+        assert_eq!(EVENT.index(), 0, "no number yet");
         ns.register_type(&EVENT).unwrap();
         let ty = found(ns.lookup("\\ObjectTypes\\event", None, false));
         assert!(ty.is_type(&TYPE_TYPE));
         let body = downcast::<&'static ObjectType>(&ty).unwrap();
         assert!(core::ptr::eq(**body, &EVENT), "the object stands for the type");
+        let index = EVENT.index();
+        assert_ne!(index, 0, "numbered once registered");
         assert_eq!(ns.register_type(&EVENT), Err(STATUS_OBJECT_NAME_COLLISION));
+        assert_eq!(EVENT.index(), index, "its number stays");
     }
 }

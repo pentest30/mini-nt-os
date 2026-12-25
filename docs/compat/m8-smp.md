@@ -666,6 +666,100 @@ ce seuil, aucune mesurée :
   de la mémoire des centaines de fois par image), le verrou dispatcher disputé, les réveils par IPI ;
 - un hôte à quatre cœurs de performance, ou KVM.
 
+## `thread-kill` échouait parfois à quatre processeurs (2026-12-25, corrigé)
+
+**Les échecs.** Sur les 16 derniers runs de CI lisibles de `thread-kill --smp 4`, deux échecs, sans rapport entre eux :
+- un système figé après la 70e création de thread, sans STOP ni message, jusqu'aux 900 s du scénario ;
+- « `LEAK TerminateProcess: 136 bytes after 4 ends` ».
+
+### Le blocage : un client mort lâché sous le verrou de la table des CID
+
+**La cause.** Avant de répondre à un client, Lpc vérifie que son thread existe encore (`ps::ethread::client_exists`,
+appelée par NtReplyPort, NtReplyWaitReceivePort et NtAcceptConnectPort). La fonction prenait une référence sur le thread
+sous le verrou de la table des CID, et la lâchait avant de rendre ce verrou : la garde d'un `match TABLE.lock().get(…)`
+vit jusqu'à la fin du `match`. Si un autre processeur lâchait la dernière autre référence au même instant (le *reaper*,
+un handle fermé par `csrss`), celle-ci devenait la dernière. `EThread::drop` prend alors le verrou de la table pour
+rendre le TID : le processeur attendait à DISPATCH_LEVEL un verrou qu'il tenait lui-même. Rien ne le détecte. Le fil
+principal du programme ne revient jamais, et le premier autre processeur qui a besoin de la table s'arrête aussi. À un
+processeur, rien ne peut s'intercaler.
+
+`ps::eprocess::snapshots` (SystemProcessInformation) avait le même défaut avec les processus.
+
+**La preuve**, avec le noyau d'avant et le relevé de chaque processeur (NMI, lignes `[nmi]`) :
+- **En CI, le scénario tel quel** (run 51809007422, `plain 4`) se fige à nouveau, une fois en quatre runs. Pile :
+  `nt_accept_connect_port` → `client_exists` → `EThread::drop` → le verrou de la table des CID. Les trois autres
+  processeurs sont au repos.
+- **Sur le PC, un programme qui ne fait que répondre à des clients morts** : trois démarrages sur trois se figent, après
+  moins de 50, 650 et 1 900 réponses, avec la même pile depuis `nt_reply_port`.
+- Le premier journal figé n'a pas de pile (le scénario n'avait pas de moniteur). Il s'arrête à un cas du même genre : le
+  70e thread est le deuxième du cas NtRequestWaitReplyPort, qui répond à son client une fois celui-ci terminé.
+
+**La correction.** La référence est prise sous le verrou, comparée et lâchée une fois la table rendue.
+
+**Les tests.** Deux tests hôte de `ps::ethread` lâchent l'objet dès qu'un autre thread, qui le cherche, en tient une
+référence. Sans la correction, chacun se bloque après 1 à 6 morts, à chacun des 12 essais, et échoue au bout de 20 s.
+Avec elle, ils passent en moins d'une demi-seconde (deux secondes quand un seul processeur de l'hôte les porte).
+
+**Le prochain blocage s'expliquera seul.** Tout run a maintenant le moniteur de QEMU : un run qui expire relève les
+registres de chaque processeur (`hang.txt`), et chacun écrit ce qu'il fait à la réception d'un NMI, sans verrou
+(`hal::nmi`). C'est ce relevé qui a nommé le verrou en CI.
+
+### La « fuite » : ce que `csrss`, vivant, garde
+
+**La cause.** Aucune fin de processus ne laisse ces 136 octets. Un traceur d'allocations (une branche jetable) a nommé
+le bloc, en CI, dans un échec aux chiffres identiques (run 51809007422, « `136 bytes after 4 ends` ») : c'est un
+événement (112 octets, plus 24 pour son objet du dispatcher) créé par `csrss` dans RtlLeaveCriticalSection, sous
+RtlFreeHeap. La première fois que deux threads se disputent une section critique, `ntdll` lui crée un événement, qu'elle
+garde. Ici, c'est celle du tas de `csrss`, au moment où ses threads nettoient des clients qui finissent ensemble.
+L'instant est imprévisible : le plus souvent pendant la mise en route du programme, parfois pendant une mesure. Le
+programme comptait donc comme perdu un objet qu'un processus vivant tient par un handle.
+
+**Trois autres causes du même message**, que le traceur a aussi nommées :
+- **Un thread de `csrss` devient un thread GUI** à son premier appel à win32k, pour un client mort. Le noyau lui donne
+  son état de USER (576 octets) et l'événement de sa file. C'est encore un objet d'un vivant. Vu une fois en cent runs
+  de CI, les autres causes corrigées (run 51815582361).
+- **La liste du *reaper*** (`ps::exit`) gardait 32 octets de plus quand plus de quatre threads finissaient ensemble.
+- **La file d'un port LPC** (`lpc::port`) gardait 224 octets de plus au port de `csrss` quand plus de quatre avis de fin
+  l'attendaient. Ces deux tableaux du noyau ne rendaient jamais la place prise par une rafale : bornée, mais retenue pour
+  toujours.
+
+**Les corrections.**
+- Le *reaper* prend la liste entière, et la place part avec elle. La file d'un port, une fois vide, n'en garde que pour
+  quatre messages.
+- NtQuerySystemInformation(SystemHandleInformation) rend les handles ouverts de chaque processus ; elle rendait des
+  zéros. `ob::ObjectType::index` numérote les types.
+- `KILLTHR1.EXE` compte, avec les pools, les événements que les processus vivants tiennent par un handle et leurs
+  threads GUI (`TEB.Win32ThreadInfo`). Il pèse d'abord un événement et un thread GUI à lui, puis retire ce poids de la
+  mesure. Ce qu'un mort laisse compte toujours : un événement sans handle, l'état d'un thread fini. Ce qui vient une
+  fois par fin aussi. La limite de 90 octets n'a pas changé.
+
+**La mesure signale toujours une vraie perte**, essayée sur des noyaux et des programmes modifiés exprès :
+
+| Ce qui est modifié | Verdict |
+|---|---|
+| NtWaitForSingleObject interrompu oublie sa référence | LEAK, 136 octets par fin |
+| L'état de USER d'un thread fini est oublié | LEAK, 712 octets par fin (576 et l'événement de la file) |
+| Le programme garde un événement par fin, ou quatre threads deviennent GUI pour quatre fins | LEAK |
+| Le programme oublie deux mutex | LEAK, 320 octets |
+| Un seul événement gardé, ou un seul thread vivant devenu GUI | ok, 0 octet, l'objet annoncé |
+
+### Vérifié (2026-12-25)
+
+- **Le scénario entier à quatre processeurs, en CI** (dix jobs de dix runs) : 100 runs sur 100 avec le noyau et le
+  programme définitifs (run 51828515414), dont un où l'événement de `csrss` est tombé pendant une mesure. Au rythme
+  d'avant (2 échecs sur 16), la chance d'en voir 100 bons serait d'environ 2 sur un million.
+- **Le blocage, en CI** : aucun en 200 runs du même noyau (les 100 ci-dessus et les 100 du run 51815582361). À un sur
+  16, la chance serait d'environ 3 sur un million.
+- **Le cas `TerminateProcess`, en boucle sur le PC** (trois QEMU à la fois, une mise en route courte qui rend ces
+  premières fois fréquentes) : 90 démarrages sur 90. Dans 29, `csrss` a créé un de ces objets pendant la mesure, dont
+  cinq fois l'état d'un thread GUI ; l'ancienne mesure aurait échoué 29 fois. C'est cette boucle, et non la CI, qui
+  prouve la correction pour l'état d'un thread GUI, trop rare dans le scénario entier.
+- **Le blocage, sur le PC** : le programme qui figeait trois démarrages sur trois fait maintenant 10 000 réponses à des
+  clients morts, en cinq démarrages, sans se figer. Au rythme d'avant (trois blocages en 2 600 réponses environ), la
+  chance de n'en voir aucun serait d'environ une sur cent mille.
+- **À un processeur** : `thread-kill`, `tasklist` (la liste des processus) et `thread-report` (le relevé par NMI) passent,
+  `thread-report` à quatre aussi.
+
 ## Une lecture du disque qui échoue sous WHPX (2026-12-22, ouvert)
 
 **L'échec.** Le run `p1q-sse-b-r2` de la mesure du modèle de CPU (`quake-timedemo`, WHPX, un processeur, le modèle

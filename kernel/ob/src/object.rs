@@ -58,7 +58,12 @@ pub struct ObjectType {
     pub close: Option<CloseProcedure>,
     objects: AtomicU32,
     handles: AtomicU32,
+    /// Son numéro, donné quand il est rangé dans `\ObjectTypes` ; 0 avant.
+    index: AtomicU32,
 }
+
+/// Le numéro du dernier type rangé.
+static LAST_TYPE_INDEX: AtomicU32 = AtomicU32::new(0);
 
 impl ObjectType {
     /// Un type sans procédures.
@@ -71,7 +76,19 @@ impl ObjectType {
             close: None,
             objects: AtomicU32::new(0),
             handles: AtomicU32::new(0),
+            index: AtomicU32::new(0),
         }
+    }
+
+    /// OBJECT_TYPE.Index : son numéro, à partir de 1 dans l'ordre où les
+    /// types ont été rangés dans `\ObjectTypes` ; 0 avant.
+    pub fn index(&self) -> u32 {
+        self.index.load(Ordering::Relaxed)
+    }
+
+    /// Lui donne le numéro suivant.
+    pub(crate) fn number(&self) {
+        self.index.store(LAST_TYPE_INDEX.fetch_add(1, Ordering::Relaxed) + 1, Ordering::Relaxed);
     }
 
     /// Ce type avec la procédure *parse* `parse`.

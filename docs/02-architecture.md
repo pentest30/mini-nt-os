@@ -268,7 +268,7 @@ Les portes `2Ah` à `2Eh` empilent toutes la même trame (`hal::trap`), et le no
 - **Segment `GS` (SWAPGS)** : en mode noyau, la base de `GS` est le KPCR du processeur ; en mode utilisateur, celle de l'utilisateur, et `IA32_KERNEL_GS_BASE` tient le KPCR.
   - **Échange** : chaque entrée depuis le mode utilisateur (RPL 3 dans le CS sauvegardé) et chaque retour les échangent. Cela vaut pour la trame de trap (portes, exceptions, SYSENTER), les interruptions, les exceptions qui ne reviennent pas (#NM, #NP, #SS, #DF) et le premier passage d'un thread en mode utilisateur.
   - **Retour** : le noyau recharge ensuite le sélecteur `GS` de l'utilisateur, car la base comme le sélecteur appartiennent au processeur, et un autre thread a pu passer entre-temps. Les interruptions gardent ce sélecteur dans un emplacement au-dessus de la trame du CPU, et le handler revient au stub par une trame du mode noyau.
-  - **Limite** : une NMI ou un #DB entre un SWAPGS et l'IRETQ verrait un CS du noyau avec la base de l'utilisateur. Ni l'une ni l'autre n'a encore de handler.
+  - **Limite** : une NMI ou un #DB entre un SWAPGS et l'IRETQ verrait un CS du noyau avec la base de l'utilisateur. Le handler de la NMI (`hal::nmi`) ne lit donc pas `GS` : il trouve son KPCR par le numéro de son APIC. Un #DB n'a pas encore de handler.
 
 ### 6.4 Accès à la mémoire utilisateur
 

@@ -5,15 +5,15 @@ use abi::ntstatus::{
 };
 use abi::security::{SE_LOAD_DRIVER_PRIVILEGE, SE_SHUTDOWN_PRIVILEGE};
 use abi::system_information::{
-    SystemBasicInformation32, SystemPoolTag32, SystemProcessInformation32, SystemProcessorInformation32,
-    SystemThreadInformation32, MAXIMUM_USER_MODE_ADDRESS, MINIMUM_USER_MODE_ADDRESS, PERFORMANCE_AVAILABLE_PAGES,
-    PERFORMANCE_PAGE_READ_COUNT, PERFORMANCE_PAGE_READ_IO_COUNT, PROCESSOR_ARCHITECTURE_INTEL,
-    SYSTEM_BASIC_INFORMATION, SYSTEM_EXTEND_SERVICE_TABLE_INFORMATION, SYSTEM_FILECACHE_INFORMATION,
-    SYSTEM_FIRMWARE_TABLE_INFORMATION, SYSTEM_FLAGS_INFORMATION, SYSTEM_HANDLE_INFORMATION, SYSTEM_NUMA_PROCESSOR_MAP,
-    SYSTEM_PERFORMANCE_INFORMATION, SYSTEM_POOL_TAG_INFORMATION, SYSTEM_PROCESSOR_INFORMATION,
-    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION, SYSTEM_PROCESS_INFORMATION, SYSTEM_PROCESS_INFORMATION_NAME_AT,
-    SYSTEM_RANGE_START, SYSTEM_RANGE_START_INFORMATION, SYSTEM_SESSION_CREATE, SYSTEM_SESSION_DETACH,
-    SYSTEM_THREAD_INFORMATION_SIZE, SYSTEM_TIME_OF_DAY_INFORMATION,
+    SystemBasicInformation32, SystemHandleTableEntry32, SystemPoolTag32, SystemProcessInformation32,
+    SystemProcessorInformation32, SystemThreadInformation32, MAXIMUM_USER_MODE_ADDRESS, MINIMUM_USER_MODE_ADDRESS,
+    PERFORMANCE_AVAILABLE_PAGES, PERFORMANCE_PAGE_READ_COUNT, PERFORMANCE_PAGE_READ_IO_COUNT,
+    PROCESSOR_ARCHITECTURE_INTEL, SYSTEM_BASIC_INFORMATION, SYSTEM_EXTEND_SERVICE_TABLE_INFORMATION,
+    SYSTEM_FILECACHE_INFORMATION, SYSTEM_FIRMWARE_TABLE_INFORMATION, SYSTEM_FLAGS_INFORMATION,
+    SYSTEM_HANDLE_INFORMATION, SYSTEM_NUMA_PROCESSOR_MAP, SYSTEM_PERFORMANCE_INFORMATION, SYSTEM_POOL_TAG_INFORMATION,
+    SYSTEM_PROCESSOR_INFORMATION, SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION, SYSTEM_PROCESS_INFORMATION,
+    SYSTEM_PROCESS_INFORMATION_NAME_AT, SYSTEM_RANGE_START, SYSTEM_RANGE_START_INFORMATION, SYSTEM_SESSION_CREATE,
+    SYSTEM_SESSION_DETACH, SYSTEM_THREAD_INFORMATION_SIZE, SYSTEM_TIME_OF_DAY_INFORMATION,
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 use ke::usermem::UserPtr;
@@ -97,7 +97,7 @@ pub(super) fn nt_shutdown_system(arguments: &[u32]) -> NtStatus {
 /// | `SystemProcessInformation` (5) | la liste des processus et de leurs threads ([`process_information`]) |
 /// | `SystemProcessorPerformanceInformation` (8) | les temps par processeur, tous nuls |
 /// | `SystemTimeOfDayInformation` (3) | l'heure du démarrage, l'heure, le fuseau (nul) ; les premiers octets que demande l'appelant, 48 au plus |
-/// | `SystemHandleInformation` (16) | le nombre de handles, nul |
+/// | `SystemHandleInformation` (16) | les handles ouverts de chaque processus ([`handle_information`]) |
 /// | `SystemPoolTagInformation` (22) | chaque étiquette des pools, ses blocs alloués et rendus et ses octets ([`pool_tag_information`]) |
 /// | `SystemFileCacheInformation` (21) | les caches de fichiers, nuls |
 /// | `SystemFlagsInformation` (9) | les drapeaux globaux (`NtGlobalFlag`), aucun |
@@ -117,10 +117,7 @@ pub(super) fn nt_query_system_information(arguments: &[u32]) -> NtStatus {
         SYSTEM_PROCESSOR_INFORMATION => {
             super::return_information(processor_information().as_bytes(), buffer, length, return_length)
         }
-        SYSTEM_PERFORMANCE_INFORMATION
-        | SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION
-        | SYSTEM_HANDLE_INFORMATION
-        | SYSTEM_FILECACHE_INFORMATION => {
+        SYSTEM_PERFORMANCE_INFORMATION | SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION | SYSTEM_FILECACHE_INFORMATION => {
             // Les compteurs, nuls tant que rien ne les compte : les
             // structures que taskmgr relit avant chaque rafraîchissement.
             // La taille demandée, plafonnée à une page.
@@ -156,6 +153,7 @@ pub(super) fn nt_query_system_information(arguments: &[u32]) -> NtStatus {
             super::return_information(&NT_GLOBAL_FLAG.to_le_bytes(), buffer, length, return_length)
         }
         SYSTEM_NUMA_PROCESSOR_MAP => numa_processor_map(buffer, length, return_length),
+        SYSTEM_HANDLE_INFORMATION => handle_information(buffer, length, return_length),
         SYSTEM_POOL_TAG_INFORMATION => pool_tag_information(buffer, length, return_length),
         // A class ReactOS knows without implementing it: kernel32 turns
         // STATUS_NOT_IMPLEMENTED into ERROR_INVALID_FUNCTION, which its
@@ -164,6 +162,35 @@ pub(super) fn nt_query_system_information(arguments: &[u32]) -> NtStatus {
         SYSTEM_FIRMWARE_TABLE_INFORMATION => UNSUPPORTED.report(class),
         _ => UNSUPPORTED.report_invalid_class(class),
     }
+}
+
+/// SystemHandleInformation (ExSnapShotHandleTables) : le nombre de handles
+/// ouverts, puis chacun, processus après processus : son PID, sa valeur, le
+/// numéro du type de son objet (`ob::ObjectType::index`), l'adresse de
+/// celui-ci (ses 32 bits bas), ses attributs et ses droits. Une liste : un
+/// tampon trop petit rend `STATUS_INFO_LENGTH_MISMATCH` et la taille
+/// nécessaire.
+fn handle_information(buffer: u32, length: u32, return_length: u32) -> NtStatus {
+    let mut bytes = alloc::vec![0; 4];
+    let mut count = 0u32;
+    for process in ps::eprocess::processes() {
+        for open in process.handle_table.snapshot() {
+            let entry = SystemHandleTableEntry32 {
+                unique_process_id: process.pid() as u16,
+                creator_back_trace_index: 0,
+                object_type_index: open.type_index as u8,
+                handle_attributes: u8::from(open.attributes.protect_from_close)
+                    | u8::from(open.attributes.inherit) << 1,
+                handle_value: open.handle.0 as u16,
+                object: open.object as u32,
+                granted_access: open.access.0,
+            };
+            bytes.extend_from_slice(entry.as_bytes());
+            count += 1;
+        }
+    }
+    bytes[..4].copy_from_slice(&count.to_le_bytes());
+    super::return_information_flexible(&bytes, buffer, length, return_length)
 }
 
 /// SystemPoolTagInformation (ExGetPoolTagInfo) : le nombre d'étiquettes,
