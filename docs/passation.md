@@ -20,8 +20,9 @@
     - En CI, `smoke` sur AMD et Intel passe, et cinq mutations de l'ordonnanceur l'arrêtent dans ce test avec le bon
       message : aucun relèvement ne descend ; celui d'un thread sous la priorité normale ne descend pas ; une fin de
       quantum retire deux niveaux ; un quantum finit deux fois ; un réveil ne relève pas.
-  - **Pas vérifié** : la cause n'a pas été reproduite dans VirtualBox, où le défaut a été vu. Le PC y servait à d'autres
-    mesures.
+    - Dans VirtualBox, où le défaut a été vu, un noyau de mesure (pas gardé) a refait ce réveil 600 fois : l'ancien
+      jugement s'est trompé une fois (7 après cinq interruptions), la nouvelle règle jamais. Avec 30 ms d'attente avant la
+      lecture : l'ancien 20 fois sur 20, la nouvelle jamais.
   - **Les autres auto-tests de la phase 1**, relus, sans les changer : aucun n'échoue pour un tick mal placé. Il leur
     faudrait une pause de l'hôte à un instant précis, jamais vue dans les journaux : 30 à 100 ms (`copy_race_self_test`,
     `address_space_self_test`, `suspend_self_test`, les attentes de 50 ms des ports, des événements et des APC), une
