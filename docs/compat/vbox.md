@@ -470,13 +470,19 @@ peut pas la faire pour lui.
 | Une IPI au processeur 0 | idem | 701 |
 | **Une IPI au dernier** | idem | **14** |
 
+**Le témoin de cette série n'a pas gelé** : le dernier processeur, occupé de la même façon sans aucune sortie, a laissé
+l'horloge avancer toutes les 16 ms environ (34 ms au plus long) pendant les 700 ms de son essai. Le gel ne commence donc
+pas toujours aussitôt ; pourquoi, ce n'est pas établi. La colonne « sur le dernier » ne prouve donc rien à
+elle seule. Le tableau suivant est plus sûr : dans un même démarrage, la lecture de l'APIC et le guetteur y font avancer
+l'horloge pendant 1,5 s, et un calcul seul, remesuré à la fin, l'arrête 1 500 ms.
+
 Une sortie du dernier processeur prend 0,5 à 0,6 ms (elle exécute aussi les timers en retard), 1,2 ms pour une IPI à
 lui-même ; celles du processeur 1, 0,1 à 0,17 ms, et 0,56 ms pour une IPI au dernier.
 
 | Voie | Arrêt, un calcul seul | Arrêt, `Sleep(0)` ou appels courts | Prix | Verdict |
 |---|---|---|---|---|
 | Rien | 1 500 ms | 1 500 | — | le défaut |
-| Lire l'APIC au retour en mode utilisateur, si l'horloge a plus de 2 ms de retard | **1 500** | 14 | 23 à 63 cycles par appel système court, soit 3 à 7 % (9 à 24 ns), sur tous les processeurs (un seul démarrage, avec puis sans) | un calcul arrête encore l'horloge |
+| Lire l'APIC au retour en mode utilisateur, si l'horloge a plus de 2 ms de retard | **1 500** | 14 | 23 à 63 cycles par appel système court, soit 3 à 7 % (9 à 24 ns), sur tous les processeurs (un seul démarrage, avec puis sans ; d'un démarrage à l'autre, le même appel sans rien a varié de 957 à 1 882 cycles) | un calcul arrête encore l'horloge |
 | Une horloge propre au dernier processeur, toutes les 1 ms | **1 500** | pas mesuré | — | sans effet : son timer dépend de l'horloge arrêtée |
 | Un processeur inactif qui guette l'horloge au lieu de s'arrêter, et envoie une IPI au dernier | 13 | 16 | un cœur de l'hôte occupé en permanence, et la boucle d'attente de Ke changée | trop cher |
 | **Retirer le dernier processeur** | — (il ne calcule plus) | — | un processeur virtuel, 0,3 à 0,4 s au démarrage | **retenu** |
@@ -530,6 +536,9 @@ coûte presque rien à l'hôte (attendu, pas mesuré). Et l'essai, 0,3 à 0,4 s 
   Le contrôle de l'horloge au repos se refait donc, cinq fois au plus, après un retrait seulement.
 - Un hôte si chargé qu'il arrête trois fois de suite le premier processeur 100 ms ferait perdre un processeur pour rien,
   jusqu'au démarrage suivant.
+- À l'inverse, le gel ne commence pas toujours aussitôt (le témoin plus haut) : un essai qui ne le verrait pas en 500 ms
+  garderait le processeur, et le défaut avec. Ce n'est arrivé à aucun des démarrages essayés à quatre et à cinq
+  processeurs.
 - Le noyau ne revient pas sur sa décision avant le prochain démarrage.
 
 **Vérifié sans VirtualBox** par le scénario `retire-processor` : la feature `test-retire-processor` fait l'essai sous QEMU,
