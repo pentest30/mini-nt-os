@@ -372,9 +372,10 @@ fenêtre montre le triangle du rendu d'`opengl32`, dont le `SwapBuffers` passe p
 - **les arrêts de compilation disparaissent presque** : la plus longue trame de cette scène prend 70 à 84 ms, contre
   769 à 899.
 
-**À plusieurs processeurs, la comparaison n'a pas de sens telle quelle** : l'horloge de VirtualBox s'y arrête tant
-qu'un programme occupe le dernier processeur ([le défaut](vbox.md#ouvert--lhorloge-virtuelle-sarrête-quand-un-thread-occupe-le-dernier-processeur-hyper-v)),
-et la carte, qui attend plus qu'elle ne calcule, en souffre le plus. La machine du mainteneur a un processeur.
+**À plusieurs processeurs, la comparaison n'avait pas de sens telle quelle** : l'horloge de VirtualBox s'y arrêtait tant
+qu'un programme occupait le dernier processeur ([le défaut](vbox.md#contourné--lhorloge-virtuelle-sarrête-quand-un-thread-occupe-le-dernier-processeur-hyper-v)),
+et la carte, qui attend plus qu'elle ne calcule, en souffrait le plus. Mino retire maintenant ce processeur, dans
+VirtualBox seulement. La machine du mainteneur a un processeur.
 
 **Le rendu est juste.** `D3D1.EXE` et `D3D2.EXE` passent par la carte, que wined3d nomme « VMware SVGA 3D ». Le noyau
 n'a refusé aucune commande. L'image de la scène de jeu est celle de llvmpipe : sur 480 000 pixels, 476 755 sont à 2
@@ -479,7 +480,7 @@ n'est pas remplie, et la carte retire justement ce qui gêne dans ce jeu : les a
 
 1. **L'étape 6 (montrer sans relire) après, si le jeu le demande.** Elle ferait gagner au plus 15 ms sur 67 dans une scène
    de jeu, un quart. Elle ne vaut beaucoup que pour des images très simples.
-2. **Dans une machine à un processeur**, tant que le défaut de VirtualBox n'est ni corrigé ni contourné.
+2. **Dans une machine à un processeur** : quatre n'apportent rien à ces scènes, même le défaut de VirtualBox contourné.
 3. **Ce que ces chiffres ne promettent pas** : le même gain au jeu. *Ghost Recon* passe par Direct3D 8 et calcule
    beaucoup. Et si le coût de VirtualBox suit le nombre de dessins, ce qui n'est pas mesuré, mille par trame prendraient
    jusqu'à une centaine de millisecondes.

@@ -404,10 +404,11 @@ RTC, à 0,1 % et dans les deux sens, mais il ne tourne qu'en CI, pas à chaque d
 **Ce qui reste.** Sur un tel hôte, une interruption levée à DISPATCH_LEVEL ou plus peut attendre une dizaine de
 millisecondes après la baisse de l'IRQL. Les minuteries et le son peuvent y être moins réguliers ; ce n'est pas mesuré.
 
-## Ouvert : l'horloge virtuelle s'arrête quand un thread occupe le dernier processeur (Hyper-V)
+## Contourné : l'horloge virtuelle s'arrête quand un thread occupe le dernier processeur (Hyper-V)
 
 Vu le 2026-12-25 sous VirtualBox 7.2.22, le même hôte Windows 11 que ci-dessus, une machine à quatre processeurs. Le
 défaut est dans VirtualBox, pas dans Mino. **Une machine à un processeur ne l'a pas** ; celle du mainteneur en a un.
+Mino le contourne en retirant le dernier processeur, dans VirtualBox seulement et seulement s'il montre le défaut.
 
 **Le symptôme.** Direct3D 9 par la carte 3D : une trame vide prenait 673 ms à quatre processeurs, 13 à un seul
 ([`m8-carte-3d.md`](m8-carte-3d.md#wined3d-par-la-carte)). Le thread de rendu attendait l'autre par `Sleep(0)`, comme le
@@ -429,9 +430,21 @@ Un second run à quatre processeurs dit la même chose : 14 à 27 ms sur les tro
 **La cause, vue de l'hôte** (`VBoxManage debugvm Mino-ICDSVGA info activetimers`). Pendant que le dernier processeur
 calcule, le timer de l'APIC du premier est bien armé : Mino a fait ce qu'il devait. Mais l'horloge virtuelle dont ces
 timers dépendent (« VrSy ») n'avance que de 15 ms en 1 139 ms réelles ; avec elle s'arrêtent les timers de tous les
-APIC, le PIT et le RTC. VirtualBox semble donc traiter ses minuteurs dans le thread d'un seul processeur virtuel, le
-dernier, et seulement quand celui-ci lui rend la main. Ni un calcul ni un appel système ne la lui rend, puisque Hyper-V
-les exécute sans lui. C'est déduit des mesures, pas lu dans son code.
+APIC, le PIT et le RTC.
+
+**La cause, lue dans le code publié de VirtualBox** (branche `main`, le 2026-12-25 ; il est sous GPL, lu comme une
+spécification, rien n'en est repris). Tous les timers sont exécutés par le thread de l'hôte d'un seul processeur virtuel,
+le dernier. Quand un timer est dû, celui qui le voit pose un drapeau pour ce thread, sans toujours le réveiller :
+
+- un autre processeur qui lit l'horloge ou programme un timer (`TMAll.cpp`) pose le drapeau, et demande de ne pas
+  interrompre le dernier s'il exécute le système invité ;
+- le réveil (`VMR3Emt.cpp`, la méthode d'attente « global1 ») respecte cette demande pour un processeur que Hyper-V
+  exécute : il ne fait rien ;
+- le timer de l'hôte, toutes les 10 ms, semble n'interrompre ce processeur que si le drapeau n'est pas encore posé.
+
+Dès qu'un autre processeur l'a posé en premier, plus personne n'interrompt le dernier. Il ne voit le drapeau qu'en
+sortant de lui-même, ce qu'un calcul ou un appel système ne fait pas, puisque Hyper-V les exécute sans VirtualBox. Les
+mesures ci-dessous le confirment. Pas vérifié : que la 7.2.22 a exactement ce code, et la règle du timer de l'hôte.
 
 **La preuve de bout en bout.** Le même programme Direct3D, tenu sur les trois premiers processeurs
 (SetProcessAffinityMask), passe de 673 à 21,9 ms par trame vide, et le plus long retard de l'horloge de 3,3 s à 15 ms.
@@ -440,15 +453,93 @@ les exécute sans lui. C'est déduit des mesures, pas lu dans son code.
 bornée, les minuteries et le son, dès qu'un programme occupe le dernier processeur sans attendre. Les threads de
 llvmpipe le font aussi.
 
-**Rien n'est contourné dans le noyau.** Trois voies, à trancher par le mainteneur :
+### Ce qui a été essayé
 
-1. garder un processeur dans les machines VirtualBox de ce PC (rien à écrire) ;
-2. ne pas donner le dernier processeur aux programmes quand Mino reconnaît VirtualBox : un processeur de perdu ;
-3. rendre la main à VirtualBox au retour en mode utilisateur, quand l'horloge a dépassé son échéance (une lecture de
-   l'APIC) : un thread qui calcule sans jamais appeler le noyau l'arrêterait encore.
+Mesuré le 2026-12-25, PC sur secteur, quatre processeurs, par un noyau instrumenté (pas dans le dépôt). « Arrêt » est le
+plus long temps sans que l'horloge avance, pendant qu'un thread occupe le dernier processeur 1,5 s.
 
-La sonde est dans le dépôt : `SMPCLK1.EXE` (`tests/native/smpclk1.c`), scénario `smp-clock`, qui passe sous QEMU et
-qui, lancé à la main dans VirtualBox à quatre processeurs, dit « FAIL the clock stops while processor 3 is busy ».
+**Ce qui fait repartir l'horloge** : une sortie vers VirtualBox du dernier processeur, une toutes les 2 ms. Un autre ne
+peut pas la faire pour lui.
 
-**À deux processeurs**, la même machine ne démarre pas : le firmware de VirtualBox s'arrête avant Mino (« X64 Exception
-Type - 0D », dans `CpuDxe`), deux fois sur deux.
+| Une sortie toutes les 2 ms | Sur le dernier | Sur le processeur 1 |
+|---|---|---|
+| Lire l'identifiant de l'APIC | 13 à 22 ms d'arrêt, pour toutes ces sorties | 701 ms (la durée de l'essai) |
+| Lire le port 80h | idem | 571 |
+| CPUID | idem | 701 |
+| Écrire l'EOI | idem | 700 |
+| Une IPI au processeur 0 | idem | 701 |
+| **Une IPI au dernier** | idem | **14** |
+
+Une sortie du dernier processeur prend 0,5 à 0,6 ms (elle exécute aussi les timers en retard), 1,2 ms pour une IPI à
+lui-même ; celles du processeur 1, 0,1 à 0,17 ms, et 0,56 ms pour une IPI au dernier.
+
+| Voie | Arrêt, un calcul seul | Arrêt, `Sleep(0)` ou appels courts | Prix | Verdict |
+|---|---|---|---|---|
+| Rien | 1 500 ms | 1 500 | — | le défaut |
+| Lire l'APIC au retour en mode utilisateur, si l'horloge a plus de 2 ms de retard | **1 500** | 14 | 23 à 63 cycles par appel système court, soit 3 à 7 % (9 à 24 ns), sur tous les processeurs (un seul démarrage, avec puis sans) | un calcul arrête encore l'horloge |
+| Une horloge propre au dernier processeur, toutes les 1 ms | **1 500** | pas mesuré | — | sans effet : son timer dépend de l'horloge arrêtée |
+| Un processeur inactif qui guette l'horloge au lieu de s'arrêter, et envoie une IPI au dernier | 13 | 16 | un cœur de l'hôte occupé en permanence, et la boucle d'attente de Ke changée | trop cher |
+| **Retirer le dernier processeur** | — (il ne calcule plus) | — | un processeur virtuel, 0,3 à 0,4 s au démarrage | **retenu** |
+
+Réglages de VirtualBox, sans rien changer à Mino : les méthodes d'attente 3 (« old ») et 4 (« method1 »)
+(`VBoxInternal/VM/HaltMethod`) laissent l'horloge arrêtée 2 000 ms sur 2 000 ; la méthode 2 empêche la machine de
+démarrer ; `VBoxInternal/TM/TimerMillies` à 1 avec un plafond de 95 % du processeur (`--cpuexecutioncap`) la laisse arrêtée
+1 983 ms. Aucun ne suffit.
+
+### Le contournement
+
+`ntoskrnl::smp::retire_the_clock_processor`, au démarrage, avant que les autres processeurs prennent des threads :
+
+1. Hors de VirtualBox (VMMDev absent du bus PCI) ou avec un seul processeur, il ne fait rien.
+2. Le dernier processeur calcule et regarde les interruptions d'horloge du premier. Il en faut au moins une toutes les
+   10 ms ; 100 ms sans aucune, trois fois de suite, montrent le défaut. Une seule fois 500 ms sans tel silence, et
+   l'horloge marche : tous les processeurs restent. C'est le cas attendu d'un VirtualBox qui a VT-x pour lui, ou d'une
+   version corrigée ; aucun des deux n'a été essayé.
+3. Si le défaut est là, ce processeur se retire (`hal::smp::retire`) : son horloge masquée, il quitte les processeurs
+   démarrés et s'arrête, interruptions masquées. Son thread de l'hôte ne fait plus que les timers.
+
+L'ordonnanceur n'est pas touché : Mino a un processeur de moins, comme si la machine ne l'avait pas. Les programmes en
+voient un de moins aussi. Le journal série le dit : « `the clock stops while processor 3 computes` », puis
+« `processor 3 retired: 3 left` ».
+
+**Résultat.** `SMPCLK1.EXE` (`tests/native/smpclk1.c`) passe. Le plus long arrêt, en millisecondes :
+
+| Processeurs de la machine | Avant | Avec le contournement | Mino en utilise |
+|---|---|---|---|
+| 4 | 18 ; **2 000** sur le dernier | 28 | 3 |
+| 5 | pas mesuré | 25 | 4 |
+
+Direct3D 9 par la carte 3D, dans la même machine à quatre processeurs, qui rendait la mesure inutilisable :
+
+| | Avant | Avec le contournement (un run chacun) |
+|---|---|---|
+| Une trame vide de `D3D2.EXE` | 673 ms | 18,3 ms |
+| Sa scène | deux runs sur trois pas finis en 110 s | 43 images par seconde |
+| La scène de jeu de `D3D3.EXE` | aucun run fini | 11 images par seconde |
+
+Ce sont les vitesses des programmes tenus à la main hors du dernier processeur
+([`m8-carte-3d.md`](m8-carte-3d.md#à-quatre-processeurs)) : un noyau se compilait à côté, seul l'ordre de grandeur compte.
+
+**Le prix.** Un processeur virtuel, que le mainteneur peut rendre en en donnant un de plus à la machine : arrêté, il ne
+coûte presque rien à l'hôte (attendu, pas mesuré). Et l'essai, 0,3 à 0,4 s au démarrage. Rien par appel système.
+
+**Ce qui reste.**
+
+- L'essai arrête lui-même l'horloge 0,3 s, et VirtualBox l'accélère ensuite pour rattraper ce retard : 76 à 89
+  interruptions en 300 ms sur cinq démarrages, 41 à 45 sur un sixième. Les 300 ms suivantes sont normales (42 à 51).
+  Le contrôle de l'horloge au repos se refait donc, cinq fois au plus, après un retrait seulement.
+- Un hôte si chargé qu'il arrête trois fois de suite le premier processeur 100 ms ferait perdre un processeur pour rien,
+  jusqu'au démarrage suivant.
+- Le noyau ne revient pas sur sa décision avant le prochain démarrage.
+
+**Vérifié sans VirtualBox** par le scénario `retire-processor` : la feature `test-retire-processor` fait l'essai sous QEMU,
+dont l'horloge ne s'arrête pas (l'essai doit le dire), puis retire le processeur quand même ; les trois autres
+ordonnancent.
+
+**Le choix du mainteneur.** Garder ce contournement, ou une machine à un processeur (rien à changer, c'est sa machine
+d'aujourd'hui). Dans les deux cas, le vrai remède est chez VirtualBox : le rapport de bogue est à faire, avec
+`SMPCLK1.EXE` et la cause ci-dessus. Une fois corrigé, l'essai gardera tous les processeurs de lui-même, et le
+contournement pourra partir.
+
+**À deux et à trois processeurs**, la même machine ne démarre pas : le firmware de VirtualBox s'arrête avant Mino (« X64
+Exception Type - 0D », dans `CpuDxe`), deux fois sur deux à chaque nombre. À quatre et à cinq, elle démarre.
