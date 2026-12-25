@@ -703,6 +703,12 @@ impl Drop for EProcess {
     }
 }
 
+/// Un processus sans espace d'adresses ni thread.
+#[cfg(test)]
+pub(crate) fn test_process() -> Arc<Object<EProcess>> {
+    EProcess::create(None, "test", None, HandleTable::new(), 0, 0).expect("a PID")
+}
+
 /// Le processus System (PID 4), créé au démarrage.
 static SYSTEM_PROCESS: Once<Arc<Object<EProcess>>> = Once::new();
 
@@ -879,11 +885,18 @@ pub struct ThreadSnapshot {
 /// # IRQL
 /// PASSIVE_LEVEL.
 pub fn snapshots() -> Vec<ProcessSnapshot> {
-    let table = CID_TABLE.lock();
-    let mut out = Vec::new();
-    for (_id, entry) in table.iter() {
-        let CidEntry::Process(weak) = entry else { continue };
-        let Some(process) = weak.upgrade() else { continue };
+    // Read, then dropped, once the table is unlocked: one of these references
+    // may be the last one left, and `EProcess::drop` locks the table.
+    let processes: Vec<Arc<Object<EProcess>>> = CID_TABLE
+        .lock()
+        .iter()
+        .filter_map(|(_, entry)| match entry {
+            CidEntry::Process(process) => process.upgrade(),
+            _ => None,
+        })
+        .collect();
+    let mut out = Vec::with_capacity(processes.len());
+    for process in &processes {
         let threads = process.threads.lock();
         let threads = threads
             .list
