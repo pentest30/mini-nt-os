@@ -220,6 +220,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtGdiSelectBitmap, Handler::Status(gdi::nt_gdi_select_bitmap)),
     (services::NtGdiSelectFont, Handler::Status(gdi::nt_gdi_select_font)),
     (services::NtGdiSelectPen, Handler::Status(gdi::nt_gdi_select_pen)),
+    (services::NtGdiSetDIBitsToDeviceInternal, Handler::Status(gdi::nt_gdi_set_dibits_to_device_internal)),
     (services::NtGdiSetPixel, Handler::Status(gdi::nt_gdi_set_pixel)),
     (services::NtGdiStretchBlt, Handler::Status(gdi::nt_gdi_stretch_blt)),
     (services::NtGdiStretchDIBitsInternal, Handler::Status(gdi::nt_gdi_stretch_dibits_internal)),

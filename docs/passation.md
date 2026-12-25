@@ -1,5 +1,26 @@
 # Notes de passation
 
+- **SetDIBitsToDevice** (`claude/set-dibits-to-device`, win32k ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 50).
+  - **Avant.** Sans l'ICD Mesa, un programme OpenGL dessinait mais sa fenêtre restait vide : le SwapBuffers du rendu
+    logiciel d'`opengl32` échouait avec l'erreur 120. SetDIBits échouait de même.
+  - **Ce qui change.** `NtGdiSetDIBitsToDeviceInternal` peint les lignes données d'une DIB, par les chemins de
+    StretchDIBits. Un index qui sort de la table d'une DIB se lit en noir ; la DIB était refusée.
+  - **Écart voulu avec ReactOS.** Son noyau décale les lignes d'une partie d'image ou d'une bande. Mino les met où
+    l'API les veut, d'après ce que `gdi32` passe.
+  - **Vérifié** le 2026-12-25 : les tests hôte de win32k, et quatorze mutations du calcul, toutes vues ; `bitmap`,
+    étendu, sur AMD et Intel. Avec la [PR 326](https://github.com/pentest30/mini-nt-os/pull/326) fusionnée
+    dans un worktree jetable, `GL1.EXE` montre son triangle sans ICD, et chaque image à temps.
+  - **À faire quand la PR 326 et celle-ci seront toutes deux dans `main`** : `opengl-software` attend encore
+    « `BLOCKED: SwapBuffers fails, error 120` », une ligne qui ne paraît plus. **La seconde des deux à fusionner doit
+    d'abord changer ce scénario, sinon la CI de `main` échoue.** Le changement est prêt et essayé, dans la description
+    de la PR : il retire le cas `BLOCKED` de `gl1.c` et attend « `SCREEN: the window shows it` ».
+  - **Vu en chemin, pas corrigé** : le `gdi32` de ReactOS perd des lignes sans appeler le noyau (une bande qui n'est pas
+    celle du haut, une image plus basse que le rectangle demandé, plus de 6 000 lignes). Une correction de sa copie
+    (ADR-032) les rendrait ; aucune application connue n'en a besoin.
+  - **À savoir** : le commit épinglé `51bfc703` est le tag `0.4.16` de ReactOS ; le tag `0.4.16-release` (`822e8647`) a
+    144 commits de plus. Le `gdi32` de l'archive suit le second : sa limite est de 6 000 lignes, pas 1 000. Un détail lu
+    dans la source épinglée se vérifie donc sur la DLL.
 - **Les 111 Ko de `session-work` : un cache qui se remplit, pas une fuite** (`claude/session-work-pools`, Io et la
   sonde ; [`compat/m6-logon.md`](compat/m6-logon.md#cent-onze-kilo-octets-dun-coup-le-2026-12-24)).
   - **Avant.** `session-work` échouait sur `main`, sur AMD et Intel : les pools prenaient 111 Ko au tour 3. La CI ne le

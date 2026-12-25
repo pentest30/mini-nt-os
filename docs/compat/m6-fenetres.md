@@ -2413,3 +2413,44 @@ Intel) : dans le crochet, pour une fenêtre sans nom puis pour le #32768 de Trac
 procédure), GetClassLong (GCW_ATOM), GetWindowThreadProcessId et GetProp lisent le vrai `WND`. Sans la correction,
 tout y est nul et `user32` dit les deux messages (et la ligne 6 pour GetProp) : il échoue. Dans `app-winmerge`,
 les deux messages ont disparu, et le scénario les interdit.
+
+## Étape 50 : SetDIBitsToDevice (le SwapBuffers du rendu logiciel d'`opengl32`, SetDIBits)
+
+Vu le 2026-12-24, en faisant dessiner l'ICD OpenGL par la carte 3D : sans ICD, le rendu logiciel d'`opengl32` dessine
+juste, mais son SwapBuffers passe par SetDIBitsToDevice. win32k ne l'avait pas : l'appel échouait avec l'erreur 120 et
+la fenêtre restait vide. SetDIBits de `gdi32` passe par le même service ; le cache d'icônes de `shell32` y échouait
+(« SetBIBits failed!, 120 »).
+
+| Partie | Ce que fait Mino |
+|---|---|
+| Le service (NtGdiSetDIBitsToDeviceInternal ; `gdi::dibits::set_dibits_to_device`) | l'analyse du BITMAPINFO, les formats et la copie directe de StretchDIBits : 1, 4, 8, 16, 24 et 32 bits, avec une table de couleurs ou des masques ; les lignes données sont peintes 1:1, à travers la région de découpage du DC |
+| Le nombre de lignes données | tiré de la taille du tampon (`cjMaxBits`), et non de `cNumScan`, auquel `gdi32` ajoute `ySrc` |
+| La place des lignes (`ToDevice`) | celle que veut l'API : `ySrc` et `StartScan` se comptent depuis la ligne du bas de l'image, que la DIB monte ou descende |
+| La valeur rendue | le nombre de lignes prises, même si aucune n'est visible ; 0 sans lignes, ou à partir d'une ligne au-dessus de l'image |
+
+**Écart voulu avec ReactOS.** Son noyau compte `ySrc` depuis le haut des lignes données, et `StartScan` depuis le haut
+de la destination. Une image entière tombe juste ; une partie ou une bande est décalée dès que l'un des deux n'est pas
+nul. Mino suit l'API et tient compte de ce que `gdi32` change avant l'appel. Il enlève les lignes au-dessus de la partie
+montrée. Il passe parfois `ySrc` = 0, après l'avoir ajouté à `cNumScan`, d'où Mino le retrouve. Vérifié contre les 20
+places de lignes que les tests de Wine attendent, par un modèle de `gdi32` tiré de sa lecture, puis par une trace
+temporaire des arguments de 15 appels à la vraie DLL. Il reste un cas faux : une bande de moins de `cy - 2 × ySrc`
+lignes, près du haut de la destination, tombe quelques lignes trop bas (316 des quelque 700 000 cas du modèle).
+
+**Des défauts du `gdi32` de ReactOS**, hors de portée du noyau, qui n'est pas appelé (et pas corrigés) :
+
+- une bande qui n'atteint pas le haut de la partie montrée n'est pas peinte, et l'appel rend pourtant son nombre de
+  lignes : une image donnée en deux bandes n'a que celle du haut ;
+- une image plus basse que le rectangle demandé n'est pas peinte non plus ;
+- plus de 6 000 lignes en un appel : rien n'est peint, et l'appel rend 0. La source du commit épinglé (`51bfc703`, tag
+  `0.4.16`) dit 1 000, celle du tag `0.4.16-release` 6 000, comme la DLL ; c'est leur seule différence dans ce fichier.
+
+Les trois sont vus sur la vraie DLL, par des appels provisoires du programme de test.
+
+**Aussi** : un index qui sort de la table d'une DIB se lit en noir, comme les tests de Wine l'attendent de l'API. La DIB
+entière était refusée, par StretchDIBits et CreateDIBitmap aussi.
+
+Le scénario `bitmap` (`tests/native/bitmap1.c`, AMD et Intel) : l'appel de SwapBuffers sur le DC d'une fenêtre, vérifié
+à l'écran ; sur un DC en mémoire, la ligne de la DIB que montre chaque ligne de la cible (images entières, parties en
+haut et plus bas, bandes, DC découpé, colonnes, 16 et 8 bits), et SetDIBits relu par GetDIBits. Vérifié par mutation :
+quatorze changements du calcul, tous vus par les tests hôte. Pas encore : les DIB compressées (BI_RLE4, BI_RLE8) et
+DIB_PAL_COLORS, comme pour StretchDIBits.

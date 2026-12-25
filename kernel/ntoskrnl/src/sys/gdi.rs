@@ -1128,13 +1128,31 @@ pub(super) fn nt_gdi_create_compatible_bitmap(arguments: &[u32]) -> NtStatus {
 /// couleurs.
 const MAX_BITMAP_INFO: u32 = 124 + 256 * 4;
 
+/// La DIB que décrit le BITMAPINFO en `info`, de `info_size` octets au plus
+/// chez l'appelant, pour `usage` ; `Err` : l'erreur de Win32.
+fn read_dib_format(info: u32, info_size: u32, usage: u32) -> Result<win32k::gdi::dibits::DibFormat, u32> {
+    let mut bytes = alloc::vec![0u8; info_size.min(MAX_BITMAP_INFO) as usize];
+    copy_from_user(&mut bytes, u64::from(info)).map_err(|_| ERROR_INVALID_PARAMETER)?;
+    win32k::gdi::dibits::DibFormat::parse(&bytes, usage)
+}
+
+/// Les `size` octets de lignes d'une DIB, copiés de l'appelant ; `Err` :
+/// l'erreur de Win32, `ERROR_NOT_ENOUGH_MEMORY` sans place pour eux.
+fn read_dib_bits(bits: u32, size: usize) -> Result<alloc::vec::Vec<u8>, u32> {
+    let mut bytes = alloc::vec::Vec::new();
+    bytes.try_reserve_exact(size).map_err(|_| ERROR_NOT_ENOUGH_MEMORY)?;
+    bytes.resize(size, 0);
+    copy_from_user(&mut bytes, u64::from(bits)).map_err(|_| ERROR_INVALID_PARAMETER)?;
+    Ok(bytes)
+}
+
 /// NtGdiStretchDIBitsInternal(hdc, xDst, yDst, cxDst, cyDst, xSrc, ySrc,
 /// cxSrc, cySrc, pjInit, pbmi, dwUsage, dwRop4, cjMaxInfo, cjMaxBits,
 /// hcmXform) : le nombre de lignes peintes de la DIB (`pbmi`, `pjInit`)
 /// dans le DC (`win32k::gdi::dibits`), 0 en cas d'échec, l'erreur de Win32
 /// posée.
 pub(super) fn nt_gdi_stretch_dibits_internal(arguments: &[u32]) -> NtStatus {
-    use win32k::gdi::dibits::{self, Dib, DibFormat};
+    use win32k::gdi::dibits::{self, Dib};
     let [hdc, x, y, width, height, x_src, y_src, width_src, height_src, bits, info, usage, rop, info_size, bits_size, _xform] =
         arguments[..16]
     else {
@@ -1143,12 +1161,7 @@ pub(super) fn nt_gdi_stretch_dibits_internal(arguments: &[u32]) -> NtStatus {
     if info == 0 || bits == 0 {
         return fail(ERROR_INVALID_PARAMETER, 0);
     }
-    let info_size = info_size.min(MAX_BITMAP_INFO);
-    let mut info_bytes = alloc::vec![0u8; info_size as usize];
-    if copy_from_user(&mut info_bytes, u64::from(info)).is_err() {
-        return fail(ERROR_INVALID_PARAMETER, 0);
-    }
-    let format = match DibFormat::parse(&info_bytes, usage) {
+    let format = match read_dib_format(info, info_size, usage) {
         Ok(format) => format,
         Err(error) => return fail(error, 0),
     };
@@ -1156,16 +1169,55 @@ pub(super) fn nt_gdi_stretch_dibits_internal(arguments: &[u32]) -> NtStatus {
     if (bits_size as usize) < needed {
         return fail(ERROR_INVALID_PARAMETER, 0);
     }
-    let mut bits_bytes = alloc::vec![0u8; needed];
-    if copy_from_user(&mut bits_bytes, u64::from(bits)).is_err() {
-        return fail(ERROR_INVALID_PARAMETER, 0);
-    }
+    let bits_bytes = match read_dib_bits(bits, needed) {
+        Ok(bytes) => bytes,
+        Err(error) => return fail(error, 0),
+    };
     // A DIB of 32 bits stays as the caller gave it: the ICD's SwapBuffers
     // copies its lines without reading each pixel (`Dib::from_bits`).
     let Some(dib) = Dib::from_bits(&format, bits_bytes) else { return fail(ERROR_INVALID_PARAMETER, 0) };
     let dst = (x as i32, y as i32, width as i32, height as i32);
     let src = (x_src as i32, y_src as i32, width_src as i32, height_src as i32);
     match dibits::stretch_dibits(hdc, dst, src, &dib, rop) {
+        Ok(lines) => NtStatus(lines as u32),
+        Err(error) => fail(error, 0),
+    }
+}
+
+/// NtGdiSetDIBitsToDeviceInternal(hdcDest, xDst, yDst, cx, cy, xSrc, ySrc,
+/// iStartScan, cNumScan, pInitBits, pbmi, iUsage, cjMaxBits, cjMaxInfo,
+/// bTransformCoordinates, hcmXform) : le nombre de lignes de la DIB (`pbmi`,
+/// `pInitBits`) prises pour le DC (`win32k::gdi::dibits`), qui en a `cjMaxBits`
+/// octets ; 0 sans lignes ou en cas d'échec, l'erreur de Win32 posée. `gdi32`
+/// passe toujours TRUE pour `bTransformCoordinates` : le coin de la
+/// destination est logique.
+pub(super) fn nt_gdi_set_dibits_to_device_internal(arguments: &[u32]) -> NtStatus {
+    use win32k::gdi::dibits::{set_dibits_to_device, ToDevice};
+    let [hdc, x, y, width, height, x_src, y_src, start, lines, bits, info, usage, bits_size, info_size, _transform, _xform] =
+        arguments[..16]
+    else {
+        unreachable!("16 arguments")
+    };
+    if bits == 0 || lines == 0 {
+        return NtStatus(0);
+    }
+    if info == 0 {
+        return fail(ERROR_INVALID_PARAMETER, 0);
+    }
+    let format = match read_dib_format(info, info_size, usage) {
+        Ok(format) => format,
+        Err(error) => return fail(error, 0),
+    };
+    // The whole lines that the buffer holds, `lines` or not (`ToDevice`).
+    let size = format.lines_in(bits_size as usize) as usize * format.stride();
+    let bits = match read_dib_bits(bits, size) {
+        Ok(bits) => bits,
+        Err(error) => return fail(error, 0),
+    };
+    let dst = (x as i32, y as i32);
+    let src = (x_src as i32, y_src as i32);
+    let call = ToDevice { dst, extent: (width, height), src, start, lines };
+    match set_dibits_to_device(hdc, &call, &format, bits) {
         Ok(lines) => NtStatus(lines as u32),
         Err(error) => fail(error, 0),
     }

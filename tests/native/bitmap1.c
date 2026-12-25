@@ -12,10 +12,12 @@
  * DeleteDC; then what comctl32's image lists ask: StretchBlt, GetNearestColor,
  * GetDIBits, StretchDIBits of bit fields (check_stretch_and_dibits);
  * CreateCompatibleBitmap of a memory DC holding a bitmap of the kernel or a
- * DIB section (check_compatible_bitmaps). Each
- * result goes to the debug port (DbgPrint), where the scenario
- * looks for it, and the drawing to the screen, where it checks pixels; the
- * program ends with EXIT_STATUS.
+ * DIB section (check_compatible_bitmaps); SetDIBitsToDevice to the window,
+ * as the SwapBuffers of opengl32's software renderer calls it
+ * (set_to_the_window), and to a memory DC (check_set_dibits_to_device). Each
+ * result goes to the debug port (DbgPrint), where the scenario looks for it,
+ * and the drawing to the screen, where it checks pixels; the program ends
+ * with EXIT_STATUS.
  *
  * Built by `cargo xtask` (xtask/src/native.rs) without a C runtime:
  * -nostdlib, entry point GuiStartup.
@@ -235,7 +237,13 @@ __declspec(dllimport) HBITMAP __stdcall CreateDIBitmap(HDC dc, const BITMAPINFOH
 __declspec(dllimport) BOOL __stdcall GdiAlphaBlend(HDC dest, int x, int y, int width, int height, HDC source,
                                                    int x_source, int y_source, int width_source, int height_source,
                                                    BLENDFUNCTION blend);
+__declspec(dllimport) int __stdcall IntersectClipRect(HDC dc, int left, int top, int right, int bottom);
 __declspec(dllimport) COLORREF __stdcall SetBkColor(HDC dc, COLORREF color);
+__declspec(dllimport) int __stdcall SetDIBits(HDC dc, HBITMAP bitmap, UINT start, UINT lines, const void *bits,
+                                              const BITMAPINFO *info, UINT usage);
+__declspec(dllimport) int __stdcall SetDIBitsToDevice(HDC dc, int x, int y, DWORD width, DWORD height, int x_source,
+                                                      int y_source, UINT start, UINT lines, const void *bits,
+                                                      const BITMAPINFO *info, UINT usage);
 __declspec(dllimport) COLORREF __stdcall SetTextColor(HDC dc, COLORREF color);
 __declspec(dllimport) BOOL __stdcall StretchBlt(HDC dest, int x, int y, int width, int height, HDC source, int x_source,
                                                 int y_source, int width_source, int height_source, DWORD rop);
@@ -356,6 +364,29 @@ static void check_get_object(HBITMAP dib, const DWORD *bits)
     DeleteObject(mono);
 }
 
+/* What the SwapBuffers of opengl32's software renderer does: a whole DIB of
+   32 bits, from its bottom row up, set on the window's DC. Here at (10, 40):
+   its bottom row, the first in memory, is red, the others of the brush's
+   colour. */
+static void set_to_the_window(HDC dc)
+{
+    DWORD pixels[WIDTH * HEIGHT];
+    BITMAPINFO info;
+    int at, lines;
+
+    for (at = 0; at < WIDTH * HEIGHT; at++)
+        pixels[at] = at < WIDTH ? RED_PIXEL : BRUSH_PIXEL;
+    memset(&info, 0, sizeof info);
+    info.bmiHeader.biSize = sizeof info.bmiHeader;
+    info.bmiHeader.biWidth = WIDTH;
+    info.bmiHeader.biHeight = HEIGHT;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    lines = SetDIBitsToDevice(dc, 10, 40, WIDTH, HEIGHT, 0, 0, 0, HEIGHT, pixels, &info, DIB_RGB_COLORS);
+    DbgPrint("[bitmap] SetDIBitsToDevice to the window: %d\n", lines);
+}
+
 /* Draws into a DIB section, reads it back, copies it to the window, within
    the window, and from the window into a second one. */
 static void draw_bitmaps(HWND window, HDC dc)
@@ -406,6 +437,7 @@ static void draw_bitmaps(HWND window, HDC dc)
     done = DeleteObject(copy);
     DbgPrint("[bitmap] SelectObject again: the old bitmap is %s; DeleteObject of the selected one: %d\n",
              previous == bitmap ? "the first DIB" : "WRONG", done);
+    set_to_the_window(dc);
     check_bottom_up(memory, brush);
     SelectObject(memory, old);
     deleted[0] = DeleteObject(copy);
@@ -665,6 +697,130 @@ static void check_compatible_bitmaps(void)
     DeleteDC(dc);
 }
 
+/* The target of check_set_dibits_to_device: 4 x 8 pixels in a memory DC,
+   from the top row down. */
+#define TARGET_WIDTH 4
+#define TARGET_HEIGHT 8
+
+/* The rows of the target, from the top, as digits: each is the line of the
+   DIB's memory that its third column shows (line n: pixels of value n + 1),
+   '.' where nothing was painted. */
+static const char *rows_shown(const DWORD *target)
+{
+    static char rows[TARGET_HEIGHT + 1];
+    int row;
+
+    for (row = 0; row < TARGET_HEIGHT; row++) {
+        DWORD pixel = target[row * TARGET_WIDTH + 2];
+        rows[row] = !pixel ? '.' : pixel <= 8 ? (char)('0' + pixel - 1) : '?';
+    }
+    rows[TARGET_HEIGHT] = 0;
+    return rows;
+}
+
+/* SetDIBitsToDevice of `lines` lines, from the scan `start` on, of a DIB 4
+   pixels wide and `height` high (negative: from the top row down), on the
+   cleared target. */
+static void set_lines(HDC dc, DWORD *target, const char *what, int y, DWORD height_shown, int y_source, UINT start,
+                      UINT lines, LONG height)
+{
+    DWORD pixels[TARGET_WIDTH * TARGET_HEIGHT];
+    BITMAPINFO3 info;
+    int at, set;
+
+    for (at = 0; at < TARGET_WIDTH * TARGET_HEIGHT; at++) {
+        pixels[at] = at / TARGET_WIDTH + 1;
+        target[at] = 0;
+    }
+    header(&info, TARGET_WIDTH, height, 32, BI_RGB);
+    set = SetDIBitsToDevice(dc, 0, y, TARGET_WIDTH, height_shown, 0, y_source, start, lines, pixels,
+                            (BITMAPINFO *)&info, DIB_RGB_COLORS);
+    DbgPrint("[bitmap] SetDIBitsToDevice, %s: %d, rows %s\n", what, set, rows_shown(target));
+}
+
+/* SetDIBitsToDevice: whole images, parts of one (ySrc counts from the
+   bottom line, whatever their order in memory), bands, a clipped DC, columns,
+   16 bits with masks and 8 bits with a table; and SetDIBits, which gdi32
+   makes with it. */
+static void check_set_dibits_to_device(void)
+{
+    static const WORD deep[4] = {0xF800, 0x07E0, 0x001F, 0};
+    static const BYTE indexed[4] = {2, 1, 0, 0};
+    static const DWORD row[4] = {1, 2, 3, 4};
+    HDC dc = CreateCompatibleDC(0);
+    DWORD *target, got[8];
+    HBITMAP bitmap = dib_section(TARGET_WIDTH, -TARGET_HEIGHT, &target), kernel = CreateBitmap(4, 2, 1, 32, 0);
+    BITMAPINFO3 info;
+    HGDIOBJ old;
+    HDC clipped;
+    int set, lines;
+
+    if (!dc || !bitmap || !target || !kernel) {
+        DbgPrint("[bitmap] SetDIBitsToDevice: no DC or bitmap\n");
+        return;
+    }
+    old = SelectObject(dc, bitmap);
+    set_lines(dc, target, "bottom-up", 0, 8, 0, 0, 8, 8);
+    set_lines(dc, target, "top-down", 0, 8, 0, 0, 8, -8);
+    set_lines(dc, target, "scans 2 to 5 at row 2", 2, 4, 2, 0, 8, 8);
+    set_lines(dc, target, "scans 2 to 5 at the top", 0, 4, 2, 0, 8, 8);
+    set_lines(dc, target, "scans 2 to 5 at row 2, top-down", 2, 4, 2, 0, 8, -8);
+    set_lines(dc, target, "scans 2 to 5 at the top, top-down", 0, 4, 2, 0, 8, -8);
+    set_lines(dc, target, "a band, scans 5 to 7", 0, 8, 0, 5, 3, 8);
+    set_lines(dc, target, "a band, scans 5 to 7, top-down", 0, 8, 0, 5, 3, -8);
+    set_lines(dc, target, "above the target", -2, 8, 0, 0, 8, 8);
+    set_lines(dc, target, "no lines", 0, 8, 0, 0, 0, 8);
+
+    clipped = CreateCompatibleDC(0);
+    SelectObject(dc, old);
+    SelectObject(clipped, bitmap);
+    IntersectClipRect(clipped, 0, 3, TARGET_WIDTH, 5);
+    set_lines(clipped, target, "clipped to rows 3 and 4", 0, 8, 0, 0, 8, 8);
+    DeleteDC(clipped);
+    SelectObject(dc, bitmap);
+
+    header(&info, 4, 1, 32, BI_RGB);
+    memset(target, 0, TARGET_WIDTH * sizeof *target);
+    set = SetDIBitsToDevice(dc, 1, 0, 2, 1, 2, 0, 0, 1, row, (BITMAPINFO *)&info, DIB_RGB_COLORS);
+    DbgPrint("[bitmap] SetDIBitsToDevice of two columns: %d, pixels %lx %lx %lx %lx\n", set, target[0], target[1],
+             target[2], target[3]);
+
+    header(&info, 3, 1, 16, BI_BITFIELDS);
+    info.bmiColors[0] = 0xF800;
+    info.bmiColors[1] = 0x07E0;
+    info.bmiColors[2] = 0x001F;
+    memset(target, 0, TARGET_WIDTH * sizeof *target);
+    set = SetDIBitsToDevice(dc, 0, 0, 3, 1, 0, 0, 0, 1, deep, (BITMAPINFO *)&info, DIB_RGB_COLORS);
+    DbgPrint("[bitmap] SetDIBitsToDevice of 5-6-5 bit fields: %d, pixels %06lx %06lx %06lx\n", set, target[0],
+             target[1], target[2]);
+
+    header(&info, 3, 1, 8, BI_RGB);
+    info.bmiHeader.biClrUsed = 3;
+    info.bmiColors[0] = BRUSH_PIXEL;
+    info.bmiColors[1] = RED_PIXEL;
+    info.bmiColors[2] = 0x0000FF00;
+    memset(target, 0, TARGET_WIDTH * sizeof *target);
+    set = SetDIBitsToDevice(dc, 0, 0, 3, 1, 0, 0, 0, 1, indexed, (BITMAPINFO *)&info, DIB_RGB_COLORS);
+    DbgPrint("[bitmap] SetDIBitsToDevice of 8 bits: %d, pixels %06lx %06lx %06lx\n", set, target[0], target[1],
+             target[2]);
+
+    /* A bitmap of the kernel, its two lines from the bottom one up. */
+    header(&info, 4, 2, 32, BI_RGB);
+    for (lines = 0; lines < 8; lines++)
+        target[lines] = lines + 1;
+    set = SetDIBits(dc, kernel, 0, 2, target, (BITMAPINFO *)&info, DIB_RGB_COLORS);
+    header(&info, 4, -2, 32, BI_RGB);
+    memset(got, 0, sizeof got);
+    lines = GetDIBits(dc, kernel, 0, 2, got, (BITMAPINFO *)&info, DIB_RGB_COLORS);
+    DbgPrint("[bitmap] SetDIBits: %d, read back: %d, %lx %lx, then %lx %lx\n", set, lines, got[0], got[3], got[4],
+             got[7]);
+
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteObject(kernel);
+    DeleteDC(dc);
+}
+
 static LRESULT __stdcall bitmap_procedure(HWND window, UINT message, WPARAM w, LPARAM l)
 {
     PAINTSTRUCT paint;
@@ -709,6 +865,7 @@ DWORD __stdcall GuiStartup(void)
     check_stretch_and_dibits();
     check_mono_indexed_alpha();
     check_compatible_bitmaps();
+    check_set_dibits_to_device();
     DbgPrint("[bitmap] done\n");
     /* Its windows go with the process: the scenario captures the screen
      * meanwhile. */

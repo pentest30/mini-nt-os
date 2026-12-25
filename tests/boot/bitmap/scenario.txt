@@ -37,7 +37,13 @@
 # - CreateCompatibleBitmap of a memory DC: gdi32 makes a DIB section in a DC
 #   holding one (DC_DIBSECTION in its attributes), and asks the kernel in a
 #   DC holding a bitmap of the kernel (CreateBitmap), which is not a DIB
-#   section (it was: gdi32 gave NULL, and WinMerge crashed painting).
+#   section (it was: gdi32 gave NULL, and WinMerge crashed painting);
+# - SetDIBitsToDevice: a whole DIB from the bottom row up on the window's DC,
+#   as opengl32's software renderer does in SwapBuffers; on a memory DC, the
+#   line of the DIB that each row shows (`rows`: '.' where nothing was
+#   painted): whole images, parts of one (ySrc counts from the bottom line,
+#   whatever the order of the lines), bands, a clipped DC, columns, 5-6-5
+#   masks, a colour table; SetDIBits, which gdi32 makes with it.
 features = test-smss
 requires = userland, native
 initial-command = BITMAP1.EXE
@@ -74,6 +80,22 @@ expect = [bitmap] the default table of 4 bits: c0c0c0 808080 ff0000
 expect = [bitmap] CreateDIBitmap of 32 bits: a bitmap, read back 80402010
 expect = [bitmap] GdiAlphaBlend: 1, 80a3a3a3 00c8c8c8
 expect = [bitmap] CreateCompatibleBitmap in a DC holding a bitmap: a bitmap 24, 6x2, 32 bits; holding a DIB section: a bitmap 84, 6x2, 32 bits
+expect = [bitmap] SetDIBitsToDevice to the window: 8
+expect = [bitmap] SetDIBitsToDevice, bottom-up: 8, rows 76543210
+expect = [bitmap] SetDIBitsToDevice, top-down: 8, rows 01234567
+expect = [bitmap] SetDIBitsToDevice, scans 2 to 5 at row 2: 6, rows ..5432..
+expect = [bitmap] SetDIBitsToDevice, scans 2 to 5 at the top: 6, rows 5432....
+expect = [bitmap] SetDIBitsToDevice, scans 2 to 5 at row 2, top-down: 8, rows ..2345..
+expect = [bitmap] SetDIBitsToDevice, scans 2 to 5 at the top, top-down: 8, rows 2345....
+expect = [bitmap] SetDIBitsToDevice, a band, scans 5 to 7: 3, rows 210.....
+expect = [bitmap] SetDIBitsToDevice, a band, scans 5 to 7, top-down: 3, rows 012.....
+expect = [bitmap] SetDIBitsToDevice, above the target: 8, rows 543210..
+expect = [bitmap] SetDIBitsToDevice, no lines: 0, rows ........
+expect = [bitmap] SetDIBitsToDevice, clipped to rows 3 and 4: 8, rows ...43...
+expect = [bitmap] SetDIBitsToDevice of two columns: 1, pixels 0 3 4 0
+expect = [bitmap] SetDIBitsToDevice of 5-6-5 bit fields: 1, pixels ff0000 00ff00 0000ff
+expect = [bitmap] SetDIBitsToDevice of 8 bits: 1, pixels 00ff00 ff0000 123456
+expect = [bitmap] SetDIBits: 2, read back: 2, 5 8, then 1 4
 expect = [bitmap] done
 forbid = *** STOP:
 forbid = sys: NtGdiCreateCompatibleDC (0x101e) is not implemented
@@ -86,12 +108,19 @@ forbid = sys: NtGdiGetDIBitsInternal (0x10ad) is not implemented
 forbid = sys: NtGdiGetNearestColor (0x10b9) is not implemented
 forbid = sys: NtGdiAlphaBlend (0x1007) is not implemented
 forbid = sys: NtGdiCreateDIBitmapInternal (0x1020) is not implemented
+forbid = sys: NtGdiSetDIBitsToDeviceInternal (0x110e) is not implemented
 
 # The window's client area is at (303, 223): the DIB copied at (10, 10),
 # the brush's colour with the program's red pixel at (11, 11); the same
 # copied within the window at (100, 10); the window's colour between them.
+# SetDIBitsToDevice's image at (10, 40): its top row, its bottom one, red,
+# then the window's colour.
 screen = 313 233 123456
 screen = 314 234 FF0000
 screen = 403 233 123456
 screen = 404 234 FF0000
 screen = 330 233 FFFFFF
+screen = 313 263 123456
+screen = 328 269 123456
+screen = 313 270 FF0000
+screen = 313 271 FFFFFF
