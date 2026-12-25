@@ -46,6 +46,8 @@ SelectClipRgn@8
 SelectObject@8
 SetBkColor@8
 SetBkMode@8
+SetDIBits@28
+SetDIBitsToDevice@48
 SetRectRgn@20
 SetTextColor@8
 StretchBlt@44
