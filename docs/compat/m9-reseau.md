@@ -9,7 +9,8 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | Étape | Contenu | État |
 |---|---|---|
 | 1 | La carte Intel 82540EM, un échange ARP | fait |
-| 2 | La crate `kernel/net` et `smoltcp`, les interruptions de la carte, la boucle locale, un `ping` | |
+| 2 | La crate `kernel/net` et `smoltcp`, la boucle locale, un `ping` | fait |
+| 2 bis | Le thread du réseau et les interruptions de la carte | |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | |
 | 4 | AFD : UDP, TCP en client puis en serveur, `select`, les événements | |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
@@ -62,8 +63,8 @@ longueur que donne la carte est vérifiée avant de servir.
 Au démarrage, `ntoskrnl::net` trouve la carte et la journalise, sans la mettre en route : rien ne lirait ce qu'elle
 reçoit avant l'étape 2.
 
-**La vérification.** Le scénario `net-arp` (AMD et Intel) : la feature `test-net` met la carte en route et demande
-300 fois par ARP qui a `10.0.2.2`, la passerelle que joue QEMU. C'est plus que les descripteurs des deux anneaux, qui
+**La vérification.** Le scénario `net-arp` (AMD et Intel ; `net-ping` depuis l'étape 2) : la feature `test-net` met la
+carte en route et demande 300 fois par ARP qui a `10.0.2.2`, la passerelle que joue QEMU. C'est plus que les descripteurs des deux anneaux, qui
 font chacun un tour ou plus. Les lignes `frame` sont lues dans la capture de QEMU, un témoin que le noyau n'écrit pas.
 Sur l'hôte, le pilote est essayé contre une fausse carte en mémoire : anneaux pleins, tours d'anneau, trames abîmées,
 EEPROM muette, remise à zéro qui ne finit pas.
@@ -80,3 +81,54 @@ Sans cette clé, un scénario n'a plus de carte du tout : QEMU en ajoutait une p
 
 **Pas encore** : les interruptions (tout se scrute), les sommes de contrôle faites par la carte. Une vraie
 82540EM peut refuser la remise à zéro par ses registres en mémoire (un erratum) ; seules des cartes émulées sont visées.
+
+## Étape 2 — La pile TCP/IP et un `ping` (2026-12-26)
+
+**La crate `kernel/net`** est la seule à nommer `smoltcp`. Elle ne connaît ni thread, ni verrou, ni horloge : son
+appelant la fait avancer et lui donne l'heure, ce qui permet de l'essayer sur l'hôte.
+
+| Partie | Ce qu'elle fait |
+|---|---|
+| `Link` | une carte telle que la pile s'en sert : adresse, place pour une trame, envoi, réception |
+| `wire` | la carte de Mino et la boucle locale, que `smoltcp` prend pour une seule carte |
+| `Stack` | l'adresse et la passerelle (`set_address`), le passage des trames (`poll`), l'écho ICMP |
+
+`Stack::poll` reçoit 64 trames au plus, puis dit quand le rappeler : tout de suite, à une heure donnée (une
+retransmission, une carte pleine), ou jamais avant une trame ou une demande.
+
+**La boucle locale.** `smoltcp` n'en a pas : une trame qu'il envoie à sa propre adresse Ethernet lui revient, sans passer
+par la carte. `127.0.0.1` et l'adresse de Mino répondent donc même sans carte. La pile n'envoie qu'une question ARP par
+seconde, toutes adresses confondues : un programme qui appelle `127.0.0.1` attendrait jusqu'à une seconde après une
+autre question. Elle apprend donc ses propres adresses d'avance (`Wire::introduce`), et de nouveau chaque seconde.
+
+**Ce que la carte n'a pas le droit de donner.** Une trame qui nomme `127.0.0.0/8`, ou qui dit venir d'une adresse de
+Mino, est jetée avant la pile (RFC 1122, 3.2.1.3). Sans cela, un voisin atteindrait ce qui n'écoute que sur
+`127.0.0.1`, ou détournerait par une réponse ARP ce que Mino s'envoie. Rien de `127.0.0.0/8` ne sort non plus.
+
+**Les avis de sécurité** (l'« À valider » de l'ADR-035), relus le 2026-12-26 dans la base OSV, qui contient ceux de
+RustSec : aucun pour `smoltcp`, `managed`, `byteorder`, `cfg-if`, `hash32` ni `stable_deref_trait`. `heapless` en a
+onze, dont neuf (RUSTSEC-2026-0574 à 0582) corrigés seulement dans la 0.9.4 : `Cargo.lock` prend cette version, et ne doit
+pas descendre dessous. `Cargo.lock` nomme aussi `defmt` et ce qu'il tire (`syn` 3, `thiserror` 2) : une fonction
+facultative de `smoltcp`, que Mino ne demande pas et ne construit pas (`cargo tree -p net` ne les montre pas).
+
+**Les fonctions liées** : Ethernet, IPv4, ICMP, et une table de 32 voisins au lieu de 8. UDP, TCP et les fragments
+viendront avec ce qui s'en sert. Le journal de `smoltcp` n'est pas lié : il écrirait une ligne par paquet (règle 7).
+
+**La vérification.**
+- Le scénario `net-ping` (AMD et Intel) remplace `net-arp` : la pile se demande un écho à elle-même, puis à la
+  passerelle de QEMU un écho de 1 472 octets (la plus longue trame, 1 514 octets avec ses en-têtes) et 300 autres,
+  leurs données relues. La capture de QEMU montre la question ARP, la réponse, et les échos des deux côtés.
+- Sur l'hôte : deux piles qui s'appellent l'une l'autre, la boucle locale avec et sans carte, une carte pleine, un voisin
+  qui inonde, un voisin qui ment sur son adresse, un voisin muet. 50 000 trames abîmées (en-têtes changés, coupées,
+  allongées, la moitié avec des sommes de contrôle justes) n'arrêtent pas la pile, qui répond encore après.
+- Seize altérations de la crate sont chacune vues par ses tests. Trois ne l'étaient pas d'abord : il manquait les cas
+  d'une réponse pour `127.0.0.1` venue de la carte, d'une adresse oubliée au bout d'une minute, et d'une table de voisins
+  pleine.
+
+**Pas encore.**
+- Rien ne met la carte en route hors de la feature `test-net` : la pile est faite, aucun programme ne l'atteint avant
+  AFD (étape 4).
+- Le thread du réseau et les interruptions (étape 2 bis) : le test scrute la carte toutes les millisecondes.
+- L'échange TCP que demande l'ADR-035.
+- Dans `127.0.0.0/8`, seule `127.0.0.1` répond. Une seule carte.
+- Un voisin qui annonce plus de trente adresses par seconde peut retarder la boucle locale d'une seconde au plus.

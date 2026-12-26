@@ -423,6 +423,7 @@ mini-nt-os/
 │   ├── ntoskrnl/        # binaire : point d'entrée, phases d'init, assemblage des crates
 │   ├── hal/  ke/  mm/  ob/  ps/  io/  cm/  se/  lpc/  ex/  rtl/  kd/
 │   ├── ks/              # kernel streaming : filtres, pins, propriétés (le son, ADR-030)
+│   ├── net/             # pile TCP/IP : smoltcp et la boucle locale (ADR-035)
 │   └── win32k/          # user/  gdi/  font/  display/
 ├── drivers/
 │   ├── storage/{ata,virtio-blk,ahci,partmgr}

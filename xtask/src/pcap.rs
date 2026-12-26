@@ -3,8 +3,9 @@
 //! scenario expects in it (`frame = TEXT`).
 //!
 //! Each frame is described in one line, close to tcpdump's: `arp who-has
-//! 10.0.2.2 tell 10.0.2.15`, `arp reply 10.0.2.2 is-at 52:55:0a:00:02:02`, or
-//! its type and its length for one this module does not read. The expected
+//! 10.0.2.2 tell 10.0.2.15`, `arp reply 10.0.2.2 is-at 52:55:0a:00:02:02`,
+//! `icmp 10.0.2.15 > 10.0.2.2 echo request seq 0`, or its type and its length
+//! for one this module does not read. The expected
 //! lines must be there whole, in order; others may come between them. The
 //! description of the whole file is written beside it (`net.txt`).
 //!
@@ -68,19 +69,43 @@ fn frames(bytes: &[u8]) -> Result<Vec<&[u8]>> {
 fn describe(frame: &[u8]) -> String {
     let Some(header) = frame.get(..14) else { return format!("cut frame, {} bytes", frame.len()) };
     let kind = u16::from_be_bytes([header[12], header[13]]);
+    let other = || format!("ethertype {kind:#06x}, {} bytes", frame.len());
     match (kind, &frame[14..]) {
         (0x0806, packet) if packet.len() >= 28 && packet[..6] == [0, 1, 8, 0, 6, 4] => arp(packet),
-        _ => format!("ethertype {kind:#06x}, {} bytes", frame.len()),
+        (0x0800, packet) => echo(packet).unwrap_or_else(other),
+        _ => other(),
     }
+}
+
+/// An echo request or reply in an IPv4 packet (RFC 792), whole; `None` for
+/// another packet.
+fn echo(packet: &[u8]) -> Option<String> {
+    let header = usize::from(*packet.first()? & 0x0F) * 4;
+    let first_fragment = packet.get(6)? & 0x1F == 0 && *packet.get(7)? == 0;
+    if packet[0] >> 4 != 4 || header < 20 || !first_fragment || *packet.get(9)? != 1 {
+        return None;
+    }
+    let icmp = packet.get(header..)?;
+    let kind = match icmp.get(..2)? {
+        [8, 0] => "request",
+        [0, 0] => "reply",
+        _ => return None,
+    };
+    let sequence = u16::from_be_bytes([*icmp.get(6)?, *icmp.get(7)?]);
+    Some(format!("icmp {} > {} echo {kind} seq {sequence}", ip(packet, 12), ip(packet, 16)))
+}
+
+/// The IPv4 address at `at` in `packet`, which holds it.
+fn ip(packet: &[u8], at: usize) -> String {
+    packet[at..at + 4].iter().map(u8::to_string).collect::<Vec<_>>().join(".")
 }
 
 /// An ARP packet for IPv4 on Ethernet (RFC 826).
 fn arp(packet: &[u8]) -> String {
-    let ip = |at: usize| packet[at..at + 4].iter().map(u8::to_string).collect::<Vec<_>>().join(".");
     let mac = |at: usize| packet[at..at + 6].iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":");
     match u16::from_be_bytes([packet[6], packet[7]]) {
-        1 => format!("arp who-has {} tell {}", ip(24), ip(14)),
-        2 => format!("arp reply {} is-at {}", ip(14), mac(8)),
+        1 => format!("arp who-has {} tell {}", ip(packet, 24), ip(packet, 14)),
+        2 => format!("arp reply {} is-at {}", ip(packet, 14), mac(8)),
         operation => format!("arp operation {operation}"),
     }
 }
@@ -127,6 +152,22 @@ mod tests {
         let bytes = capture(&exchange());
         let lines: Vec<_> = frames(&bytes).unwrap().into_iter().map(describe).collect();
         assert_eq!(lines, [REQUEST, REPLY]);
+    }
+
+    #[test]
+    fn an_echo_reads_as_its_ends_and_its_sequence() {
+        let mut frame = vec![0; 14];
+        frame[12] = 8;
+        frame.extend([0x45, 0, 0, 28, 0, 0, 0, 0, 64, 1, 0, 0, 10, 0, 2, 15, 10, 0, 2, 2]);
+        frame.extend([8, 0, 0, 0, 0x4D, 0x4E, 1, 43]);
+        assert_eq!(describe(&frame), "icmp 10.0.2.15 > 10.0.2.2 echo request seq 299");
+        frame[34] = 0;
+        assert_eq!(describe(&frame), "icmp 10.0.2.15 > 10.0.2.2 echo reply seq 299");
+        frame[34] = 3;
+        assert_eq!(describe(&frame), "ethertype 0x0800, 42 bytes", "another ICMP message");
+        for cut in 15..42 {
+            assert_eq!(describe(&frame[..cut]), format!("ethertype 0x0800, {cut} bytes"));
+        }
     }
 
     #[test]

@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **Mino fait un `ping`** (`claude/m9-ping`, M9, `kernel/net` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-2--la-pile-tcpip-et-un-ping-2026-12-26)).
+  - **Fait** : la crate `kernel/net` autour de `smoltcp` 0.14.0 (ADR-035), avec la boucle locale. La feature `test-net`
+    la met sur la carte ; le scénario `net-ping` remplace `net-arp`.
+  - **`heapless` ne doit pas descendre sous la 0.9.4** : neuf avis de sécurité (RUSTSEC-2026-0574 à 0582).
+  - **Vérifié** le 2026-12-26 : `net-ping` sur AMD et Intel, 300 réponses sur 300 de la passerelle de QEMU, vues dans la
+    capture ; les tests de `kernel/net` sur l'hôte, dont 50 000 trames abîmées.
+  - **Pas vérifié** : la pile dans VirtualBox (la carte seule l'est, à l'étape 1), et tout échange TCP.
+  - **Ensuite** : l'étape 2 bis, le thread du réseau et les interruptions de la carte, dans une PR à part ; puis ce que
+    `ws2_32` et `msafd` demandent (étape 3).
+
 - **Le M9 commence par le réseau : la carte échange ses premières trames** (`claude/m9-carte-reseau`, M9, `drivers/net` et
   `xtask` ; [`compat/m9-reseau.md`](compat/m9-reseau.md)).
   - **Décidé** par le mainteneur le 2026-12-26 : l'ADR-035, la pile TCP/IP est `smoltcp`.
@@ -13,7 +24,6 @@
     carte, sur l'hôte.
   - **Pas vérifié** : une vraie carte ; sans carte réseau, les scénarios que la CI ne fait pas (`app-*`,
     `d3d9-*`, `quake-timedemo`, `ghost-recon*`) n'ont pas été rejoués.
-  - **Ensuite** : l'étape 2 de `m9-reseau.md` (la crate `kernel/net`, les interruptions de la carte, un `ping`).
   - **Le PC du mainteneur n'a que du Wi-Fi** (Realtek RTL8852BE) : pas de réseau dessus par ce chemin.
 
 - **Le M7 est terminé : les dix applications passent sur la même version** (`claude/m7-ten-apps`, M7, `tests` et docs ;

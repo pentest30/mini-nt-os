@@ -231,7 +231,10 @@ fn a_full_ring_refuses_a_frame_until_the_card_sends() {
     let mut accepted = Vec::new();
     while accepted.len() < 2 * SEND_DESCRIPTORS {
         let frame = frame(60, accepted.len());
-        match card.send(&frame) {
+        let room = card.can_send();
+        let sent = card.send(&frame);
+        assert_eq!(room, sent.is_ok(), "it says what it will do");
+        match sent {
             Ok(()) => accepted.push(frame),
             Err(error) => {
                 assert_eq!(error, SendError::Full);

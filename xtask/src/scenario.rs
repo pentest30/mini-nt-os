@@ -90,7 +90,7 @@
 //!   key `cpus` names CPU models (`default`, `intel`), not a number.
 //! - `net = e1000`: the guest has a network card, QEMU's Intel 82540EM, on a
 //!   user network cut off the host and the world, its frames recorded in
-//!   `net.pcap` of the run directory (M9, `net-arp`); without it, the guest
+//!   `net.pcap` of the run directory (M9, `net-ping`); without it, the guest
 //!   has no network card.
 //! - `frame = TEXT` (with `net`): the capture must have a frame that reads so
 //!   (`arp who-has 10.0.2.2 tell 10.0.2.15`, `xtask/src/pcap.rs`), one line

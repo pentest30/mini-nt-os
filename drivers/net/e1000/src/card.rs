@@ -331,6 +331,18 @@ impl<R: Registers> Card<R> {
         self.damaged
     }
 
+    /// Whether [`Card::send`] has room for a frame: the descriptor after the
+    /// next one becomes the tail, and the card must have left it, or the tail
+    /// would catch the head and the ring look empty. The next one was that one
+    /// at the send before, so it is free.
+    ///
+    /// # IRQL
+    /// Any.
+    pub fn can_send(&self) -> bool {
+        let after = (self.next_send + 1) % SEND_DESCRIPTORS;
+        self.send_ring.read32(after * DESCRIPTOR_BYTES + FLAGS) & DONE != 0
+    }
+
     /// Sends `frame`, header included, without its check sequence. It is copied:
     /// the card sends it after the return.
     ///
@@ -340,15 +352,12 @@ impl<R: Registers> Card<R> {
         if !(HEADER_BYTES..=MAXIMUM_FRAME).contains(&frame.len()) {
             return Err(SendError::Length);
         }
-        let descriptor = self.next_send * DESCRIPTOR_BYTES;
-        let next = (self.next_send + 1) % SEND_DESCRIPTORS;
-        // The descriptor after this one becomes the tail: the card must have
-        // left it, or the tail would catch the head and the ring look empty.
-        // This one was that one at the send before, so it is free.
-        if self.send_ring.read32(next * DESCRIPTOR_BYTES + FLAGS) & DONE == 0 {
+        if !self.can_send() {
             return Err(SendError::Full);
         }
         fence(Ordering::Acquire);
+        let descriptor = self.next_send * DESCRIPTOR_BYTES;
+        let next = (self.next_send + 1) % SEND_DESCRIPTORS;
         let buffer = self.next_send * BUFFER_BYTES;
         self.send_buffers.copy_in(buffer, frame);
         let physical = self.send_buffers.physical + buffer as u64;
