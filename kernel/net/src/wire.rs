@@ -225,9 +225,11 @@ impl Device for Wire {
     type RxToken<'a> = Received<'a>;
     type TxToken<'a> = Sender<'a>;
 
-    /// A frame, and the room to answer it: without it, the frame waits.
+    /// A frame, and the room to answer it: without it, the frame waits on the
+    /// card. One of the local loop never waits: it leaves its own room to its
+    /// answer, which goes there too, and a full loop empties itself only here.
     fn receive(&mut self, _now: Instant) -> Option<(Received<'_>, Sender<'_>)> {
-        if !self.ready() {
+        if !self.holds_local_frames() && !self.ready() {
             return None;
         }
         let length = self.port.receive(&mut self.buffer)?;

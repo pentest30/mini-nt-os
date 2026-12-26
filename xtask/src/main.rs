@@ -229,7 +229,7 @@ fn dispatch(mut args: Args) -> Result<()> {
 const ALL_KERNEL_FEATURES: &str =
     "trace-syscalls,test-stack-overflow,test-ke-events,test-fpu,test-clock-rtc,test-bugcheck,test-ke-starvation,\
      test-page-fault-irql,test-page-fault-access-violation,test-critical-process,\
-     test-critical-thread,test-vmsvga,heartbeat";
+     test-critical-thread,test-vmsvga,test-net,heartbeat";
 
 /// `cargo fmt --check`, the service tables generated from the pinned ReactOS
 /// lists up to date (`syscall-gen --check`), then clippy with warnings

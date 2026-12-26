@@ -207,11 +207,11 @@ impl Stack {
             }
         }
         self.interface.poll_egress(time, &mut self.wire, &mut self.sockets);
-        if !self.wire.ready() {
-            return Next::At(now + RETRY);
-        }
         if received == FRAMES_PER_POLL || self.wire.holds_local_frames() {
             return Next::Now;
+        }
+        if !self.wire.ready() {
+            return Next::At(now + RETRY);
         }
         match self.interface.poll_at(time, &self.sockets) {
             None => Next::Idle,

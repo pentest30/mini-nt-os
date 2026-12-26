@@ -103,6 +103,9 @@ mod ping {
         stack.set_address(GUEST, PREFIX, Some(GATEWAY)).map_err(|_| "the stack refuses its address")?;
         echo(&mut stack, GUEST, 0)?;
         log::info!("[net] ping: 127.0.0.1 and {GUEST} answer by the local loop");
+        // La plus longue trame d'abord : 1 514 octets, dans les deux sens.
+        let longest = echo_of(&mut stack, GATEWAY, ECHOES, ECHO_DATA_BYTES)?;
+        log::info!("[net] ping: {GATEWAY} gives back {longest} bytes of data in one frame");
         let mut bytes = 0;
         let started = precise_time();
         for sequence in 0..ECHOES {
@@ -114,10 +117,14 @@ mod ping {
         Ok(())
     }
 
-    /// Demande un écho à `to` et attend sa réponse, avec les mêmes données :
-    /// leur longueur, qui change avec `sequence` jusqu'à la plus grande.
+    /// Un écho d'une longueur qui change avec `sequence`.
     fn echo(stack: &mut Stack, to: Ipv4Addr, sequence: u16) -> Result<usize, &'static str> {
-        let length = usize::from(sequence) * 499 % (ECHO_DATA_BYTES + 1);
+        echo_of(stack, to, sequence, usize::from(sequence) * 499 % (ECHO_DATA_BYTES + 1))
+    }
+
+    /// Demande à `to` un écho de `length` octets et attend sa réponse, qui doit
+    /// rendre les mêmes : `length`.
+    fn echo_of(stack: &mut Stack, to: Ipv4Addr, sequence: u16, length: usize) -> Result<usize, &'static str> {
         let data: Vec<u8> = (0..length).map(|at| (at ^ usize::from(sequence)) as u8).collect();
         stack.send_echo(to, sequence, &data).map_err(|_| "the stack refuses an echo request")?;
         for _ in 0..REPLY_MS {

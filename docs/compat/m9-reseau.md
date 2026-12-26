@@ -108,19 +108,20 @@ Mino, est jetée avant la pile (RFC 1122, 3.2.1.3). Sans cela, un voisin atteind
 **Les avis de sécurité** (l'« À valider » de l'ADR-035), relus le 2026-12-26 dans la base OSV, qui contient ceux de
 RustSec : aucun pour `smoltcp`, `managed`, `byteorder`, `cfg-if`, `hash32` ni `stable_deref_trait`. `heapless` en a
 onze, dont neuf (RUSTSEC-2026-0574 à 0582) corrigés seulement dans la 0.9.4 : `Cargo.lock` prend cette version, et ne doit
-pas descendre dessous.
+pas descendre dessous. `Cargo.lock` nomme aussi `defmt` et ce qu'il tire (`syn` 3, `thiserror` 2) : une fonction
+facultative de `smoltcp`, que Mino ne demande pas et ne construit pas (`cargo tree -p net` ne les montre pas).
 
 **Les fonctions liées** : Ethernet, IPv4, ICMP, et une table de 32 voisins au lieu de 8. UDP, TCP et les fragments
 viendront avec ce qui s'en sert. Le journal de `smoltcp` n'est pas lié : il écrirait une ligne par paquet (règle 7).
 
 **La vérification.**
-- Le scénario `net-ping` (AMD et Intel) remplace `net-arp` : la pile se demande un écho à elle-même, puis 300 à la
-  passerelle de QEMU, avec jusqu'à 1 472 octets de données relues. La capture de QEMU montre la question ARP, la réponse,
-  et les échos des deux côtés.
+- Le scénario `net-ping` (AMD et Intel) remplace `net-arp` : la pile se demande un écho à elle-même, puis à la
+  passerelle de QEMU un écho de 1 472 octets (la plus longue trame, 1 514 octets avec ses en-têtes) et 300 autres,
+  leurs données relues. La capture de QEMU montre la question ARP, la réponse, et les échos des deux côtés.
 - Sur l'hôte : deux piles qui s'appellent l'une l'autre, la boucle locale avec et sans carte, une carte pleine, un voisin
   qui inonde, un voisin qui ment sur son adresse, un voisin muet. 50 000 trames abîmées (en-têtes changés, coupées,
   allongées, la moitié avec des sommes de contrôle justes) n'arrêtent pas la pile, qui répond encore après.
-- Quinze altérations de la crate sont chacune vues par ses tests. Trois ne l'étaient pas d'abord : il manquait les cas
+- Seize altérations de la crate sont chacune vues par ses tests. Trois ne l'étaient pas d'abord : il manquait les cas
   d'une réponse pour `127.0.0.1` venue de la carte, d'une adresse oubliée au bout d'une minute, et d'une table de voisins
   pleine.
 

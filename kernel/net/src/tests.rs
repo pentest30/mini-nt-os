@@ -6,12 +6,14 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::vec::Vec;
 
-use smoltcp::phy::ChecksumCapabilities;
+use smoltcp::phy::{ChecksumCapabilities, Device, RxToken, TxToken};
+use smoltcp::time::Instant;
 use smoltcp::wire::{
     ArpOperation, ArpPacket, ArpRepr, EthernetAddress, EthernetFrame, EthernetProtocol, EthernetRepr, Icmpv4Packet,
     Icmpv4Repr, IpProtocol, Ipv4Packet, Ipv4Repr,
 };
 
+use super::wire::Wire;
 use super::*;
 
 const MINO: MacAddress = [0x52, 0x54, 0, 0, 0, 1];
@@ -325,6 +327,39 @@ fn a_full_card_delays_a_frame_and_loses_none() {
     *cable.full.lock().unwrap() = false;
     settle(&mut mino, now + MILLISECOND);
     assert_eq!(cable.sent().len(), 2, "the echo and the answer");
+}
+
+#[test]
+fn a_full_card_does_not_hold_the_local_loop() {
+    let (mut mino, cable) = mino();
+    settle(&mut mino, MILLISECOND);
+    mino.send_echo(Ipv4Addr::LOCALHOST, 1, b"loop").unwrap();
+    // The request leaves with this poll; the next ones must read it, and its
+    // reply, whatever the card says.
+    mino.poll(2 * MILLISECOND);
+    *cable.full.lock().unwrap() = true;
+    settle(&mut mino, 3 * MILLISECOND);
+    assert_eq!(mino.receive_echo().map(|echo| echo.sequence), Some(1));
+}
+
+/// Only reading empties the local loop: it must be possible when it is full.
+#[test]
+fn a_full_local_loop_can_still_be_read() {
+    let mut wire = Wire::new(None, MINO);
+    let mut frame = ethernet(MINO, MINO, EthernetProtocol::Unknown(0x88B5), &[0; 46]);
+    let mut sent = 0;
+    while let Some(room) = wire.transmit(Instant::ZERO) {
+        frame[14] = sent;
+        room.consume(frame.len(), |bytes| bytes.copy_from_slice(&frame));
+        sent += 1;
+        assert!(sent < 200, "a bound");
+    }
+    assert!(!wire.ready() && sent >= 32);
+    for number in 0..sent {
+        let (received, _room) = wire.receive(Instant::ZERO).expect("a frame that waits");
+        received.consume(|bytes| assert_eq!(bytes[14], number, "in order"));
+    }
+    assert!(wire.receive(Instant::ZERO).is_none() && wire.ready());
 }
 
 #[test]
