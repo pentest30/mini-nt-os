@@ -12,7 +12,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 2 | La crate `kernel/net` et `smoltcp`, la boucle locale, un `ping` | fait |
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
-| 4 | AFD : UDP, TCP en client puis en serveur, `select`, les événements | |
+| 4 | AFD : ouvrir un socket (fait), UDP (fait), TCP en client puis en serveur, `select`, les événements | en cours |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
 | 7 | Le navigateur, au choix du mainteneur | |
@@ -40,8 +40,8 @@ Relevé le 2026-12-26 dans les sources de ReactOS 0.4.16 (`51bfc703`), lues comm
 - **Les catalogues de Winsock** ne sont pas dans la ruche épinglée : ils viennent de `nettcpip.inf`, que `syssetup`
   installe, et `xtask` depuis l'étape 3.
 
-Ce qui manque à Mino pour cela, avant toute pile : NtCreateFile refuse un attribut étendu ; un contrôle de périphérique
-(`io::device_file::Control`) ne sait pas trouver le fichier d'un autre handle.
+Ce qui manque encore à Mino pour cela : un contrôle de périphérique (`io::device_file::Control`) ne sait pas trouver le
+fichier d'un autre handle, ce que demandent AFD_SELECT et AFD_ACCEPT.
 
 ## Étape 1 — La carte et sa première trame (2026-12-26)
 
@@ -111,8 +111,8 @@ onze, dont neuf (RUSTSEC-2026-0574 à 0582) corrigés seulement dans la 0.9.4 : 
 pas descendre dessous. `Cargo.lock` nomme aussi `defmt` et ce qu'il tire (`syn` 3, `thiserror` 2) : une fonction
 facultative de `smoltcp`, que Mino ne demande pas et ne construit pas (`cargo tree -p net` ne les montre pas).
 
-**Les fonctions liées** : Ethernet, IPv4, ICMP, et une table de 32 voisins au lieu de 8. UDP, TCP et les fragments
-viendront avec ce qui s'en sert. Le journal de `smoltcp` n'est pas lié : il écrirait une ligne par paquet (règle 7).
+**Les fonctions liées** : Ethernet, IPv4, ICMP, UDP depuis l'étape 4, et une table de 32 voisins au lieu de 8. TCP et les
+fragments viendront avec ce qui s'en sert. Le journal de `smoltcp` n'est pas lié : il écrirait une ligne par paquet (règle 7).
 
 **La vérification.**
 - Le scénario `net-ping` (AMD et Intel) remplace `net-arp` : la pile se demande un écho à elle-même, puis à la
@@ -126,7 +126,6 @@ viendront avec ce qui s'en sert. Le journal de `smoltcp` n'est pas lié : il éc
   pleine.
 
 **Pas encore.**
-- Aucun programme n'atteint la pile avant AFD (étape 4).
 - L'échange TCP que demande l'ADR-035.
 - Dans `127.0.0.0/8`, seule `127.0.0.1` répond. Une seule carte.
 - Un voisin qui annonce plus de trente adresses par seconde peut retarder la boucle locale d'une seconde au plus.
@@ -215,7 +214,7 @@ trace temporaire des appels système, retirée depuis, a donné l'ordre des dema
 Les services Tcpip, Dhcp et Dnscache de ce même fichier attendent l'étape 5. TCP et l'IP brut portent le même numéro de
 catalogue, 1003 : c'est ainsi dans le fichier de ReactOS.
 
-**Les deux blocages du noyau.**
+**Les deux blocages du noyau**, levés à l'étape 4.
 1. NtCreateFile refuse tout attribut étendu (`STATUS_EAS_NOT_SUPPORTED`), avant même de chercher le nom.
 2. `\Device\Afd` n'existe pas.
 
@@ -240,3 +239,86 @@ toujours le socket en asynchrone et attend lui-même sur un événement. Chaque 
 
 **Un défaut de ReactOS** vu au passage : quand l'ouverture échoue, `WSPSocket` libère deux fois son tampon (« Trying to
 free an invalid address »). Il ne se montre que sur cet échec : rien à corriger une fois AFD là.
+
+## Étape 4, premier pas — Ouvrir un socket (2026-12-26)
+
+`socket` et `closesocket` réussissent pour TCP, UDP et ICMP (scénario `winsock`, AMD et Intel). Rien ne passe encore par
+la pile.
+
+**L'attribut étendu de NtCreateFile** (`sys::file`). Sa liste est copiée du processus et vérifiée avant toute recherche du
+nom, comme par IoCreateFile : 64 Kio au plus, chaque entrée dans le tampon, son nom fini par un nul, la suivante plus loin
+et alignée sur 4 octets (`abi::file::ExtendedAttribute`). Une longueur sans tampon ne compte pas. Le fichier d'un pilote la
+reçoit avant que l'appelant ait son handle (`io::device_file::DeviceControl::set_extended_attributes`) ; un pilote qui n'en
+attend pas la refuse. Les volumes et les tubes la refusent aussi (`STATUS_EAS_NOT_SUPPORTED`), sans créer le fichier.
+
+**`\Device\Afd`** (`kernel/afd`, structures dans `abi::afd`), présent avec ou sans carte réseau :
+- tout nom s'ouvre sous le périphérique, comme dans ReactOS : `Endpoint`, `AsyncSelectHlp` ;
+- avec l'attribut, le fichier est un socket. Son transport n'est pas vérifié à l'ouverture : ReactOS non plus ne le
+  cherche qu'au premier `bind` ;
+- AFD_GET_INFO et AFD_SET_INFO : les deux tampons (8 Kio, comme XP), le mode non bloquant, SO_OOBINLINE, ce qui attend
+  d'être lu (rien) ;
+- AFD_SET_CONTEXT, AFD_GET_CONTEXT et sa taille : ce que `msafd` range avec le socket.
+
+**Écart avec ReactOS** : son AFD ne change la taille d'un tampon que sur un socket sans connexion, ou déjà connecté ; Mino la
+change toujours, comme XP. `msafd` plafonne lui-même le tampon de réception à 8 Kio.
+
+**Pas encore** : le reste. Un contrôle qu'AFD connaît mais ne sert pas rend `STATUS_NOT_IMPLEMENTED`, que Winsock traduit
+en 10045 (WSAEOPNOTSUPP) ; il est journalisé une fois.
+
+## Étape 4, deuxième pas — UDP (2026-12-26)
+
+Un programme envoie et reçoit des datagrammes par Winsock, entre threads de la machine et par la carte (scénario `udp`, AMD
+et Intel, quatre processeurs).
+
+**Qui tient quoi.** `afd::Sockets` a la pile et tous les sockets sous un seul verrou. Le thread du réseau l'appelle
+(`Sockets::poll`), et chaque envoi aussi, dans le thread du programme : un datagramme part sans attendre celui du réseau,
+une précision à l'ADR-035, qui ne nommait que ce dernier. Une demande qui attend finit une fois le verrou rendu. La pile existe maintenant sans carte : la boucle locale sert alors les programmes, sur toute machine.
+
+**Ce qu'un socket UDP sait faire** (`afd::datagram`) : `bind` et le choix d'un port (49152 à 65535, au hasard),
+SO_REUSEADDR, `connect`, `send`, `sendto`, `recv`, `recvfrom` (MSG_PEEK, plusieurs tampons), `getsockname`,
+`getpeername`, `shutdown`, FIONREAD, les appels non bloquants et asynchrones. `closesocket`, NtCancelIoFile et la fin du
+thread finissent ce qui attend.
+
+**Trois choses que les sources de ReactOS ne disent qu'en creux** :
+- `bind` doit rendre 0 dans le bloc d'état. `msafd` prend ce nombre pour le handle d'une adresse TDI et le ferme avec le
+  socket : il fermerait un autre handle du programme ;
+- `wshtcpip` ouvre `\Device\Tcp` à chaque `bind`, quel que soit le socket, et y lit la liste des entités (`afd::Tcp`,
+  `abi::tdi`). Sans elle, `bind` échoue. Il prend la dernière de la liste pour la sienne ;
+- `closesocket` d'un socket connecté rend le résultat d'AFD_DISCONNECT : il doit donc réussir en UDP aussi.
+
+**Les transports que `msafd` nomme**, relevés dans un run : `\Device\Tcp`, `\Device\Udp`, `\Device\RawIp\1` (ICMP).
+
+**Les envois** (`net::udp`). Un socket de `smoltcp` retient tous ses datagrammes tant que le premier attend l'adresse
+Ethernet de son voisin. Mino les garde donc dans sa propre file et les donne un par un à un socket fait pour cela : une
+machine éteinte n'arrête qu'elle-même. Un datagramme dont le voisin se tait est perdu après 3 s.
+
+**Ce qui est borné**, car un programme ou un voisin choisit ces nombres : 256 Kio par tampon de socket, 4 Mio reçus et 1 Mio
+à envoyer pour tous, 1 024 ports, 1 024 demandes en attente par socket.
+
+**La vérification.**
+- Le scénario `udp` : les adresses et leurs erreurs ; un pair ; les longueurs, de 0 à 1 472 octets ; quatre paires de
+  threads, 1 600 questions et leurs réponses relues octet par octet ; 100 demandes au serveur TFTP que QEMU joue en
+  10.0.2.2, et ses réponses. Le programme les attend sans dormir : la carte interrompt donc aussi le mode utilisateur. La
+  capture de QEMU montre une seule question ARP, puis les datagrammes.
+- Le scénario `thread-kill` tue aussi des threads dans une réception : rien ne reste dans le noyau.
+- Sur l'hôte : deux piles qui s'échangent des datagrammes, un voisin muet qui n'arrête que les siens, chaque limite, des
+  datagrammes abîmés parmi les 50 000 trames ; des tampons, des longueurs et des adresses faux donnés à AFD.
+- Quarante et une altérations du code : 37 vues d'abord, trois après un test de plus (la limite commune à tous les ports,
+  la diffusion sans passerelle, le port d'un socket fermé). La dernière ne change aucun résultat : la ligne n'épargne que
+  du travail, un seul essai par passage quand mille réceptions attendent.
+- Un datagramme vide vers un voisin encore inconnu se perdait : `smoltcp` compte des octets, et le disait parti. Trouvé à
+  la relecture, il a son test.
+- 1 600 échanges en 0,6 s et cent réponses de TFTP en 20 ms sous TCG, quatre processeurs ; un run par CPU.
+
+**Écarts et limites.**
+- Pas de fragments : 1 472 octets au plus, WSAEMSGSIZE au-delà. XP les découpe.
+- Un datagramme envoyé à un port fermé ne rend pas WSAECONNRESET au `recvfrom` suivant, comme le fait XP.
+- Une adresse précise et « toutes les adresses » sont en conflit sur un même port ; XP les accepte ensemble. De deux
+  sockets à la même adresse (SO_REUSEADDR), le premier reçoit tout.
+- Un datagramme de diffusion n'est pas reçu par la machine qui l'envoie ; SO_BROADCAST n'est pas exigé.
+- Seule `127.0.0.1` répond dans `127.0.0.0/8`.
+- La place des envois (1 Mio) est commune à tous les programmes : quelques sockets à grand tampon qui parlent à un voisin
+  muet font attendre ceux des autres, boucle locale comprise, jusqu'à 3 s.
+- Pas encore : ReadFile et WriteFile sur un socket, IP_TTL et les autres options que `wshtcpip` donne à `\Device\Tcp`,
+  les groupes de diffusion, `select` et les événements.
+- La carte n'a d'adresse que dans les scénarios (`net-qemu-address`) : DHCP viendra à l'étape 5.

@@ -86,6 +86,10 @@ test-vmsvga = ["vmsvga/self-test"]
 # brought up under the TCP/IP stack, it pings the gateway of QEMU's user network
 # (M9, docs/compat/m9-reseau.md; scenario tests/boot/net-ping).
 test-net = []
+# The card gets at boot the address that QEMU's user network keeps for its
+# guest, for the programs of a scenario (tests/boot/udp), until DHCP gives it
+# (docs/compat/m9-reseau.md, step 5).
+net-qemu-address = []
 # A person drives the system (`cargo xtask image`, VirtualBox), not a boot
 # scenario: the native-program probe (`test-smss`) waits for its program with
 # no deadline, instead of ending it 10 s after its last key. An installation
@@ -121,5 +125,6 @@ io-manager       = { path = "../io" }
 hda              = { path = "../../drivers/audio/hda" }
 e1000            = { path = "../../drivers/net/e1000" }
 net              = { path = "../net" }
+afd              = { path = "../afd" }
 x86_64           = { workspace = true }
 log              = { workspace = true }

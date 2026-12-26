@@ -74,6 +74,8 @@ struct Port {
     own: Vec<Ipv4Addr>,
     /// The frames the stack sent to itself.
     local: VecDeque<Vec<u8>>,
+    /// The frames the stack sent, wherever they went.
+    sent: u64,
 }
 
 /// Where a frame that the stack sends goes.
@@ -86,7 +88,7 @@ enum Way {
 
 impl Wire {
     pub(crate) fn new(link: Option<Box<dyn Link>>, address: MacAddress) -> Self {
-        let port = Port { link, address, own: Vec::new(), local: VecDeque::new() };
+        let port = Port { link, address, own: Vec::new(), local: VecDeque::new(), sent: 0 };
         Self { port, buffer: Box::new([0; MAXIMUM_FRAME]) }
     }
 
@@ -104,6 +106,16 @@ impl Wire {
         }
         local.extend(own.iter().map(|&own| introduction(*address, own)));
         true
+    }
+
+    /// How many frames the stack has sent.
+    pub(crate) fn sent(&self) -> u64 {
+        self.port.sent
+    }
+
+    /// Whether `address` is one of the stack's own.
+    pub(crate) fn owns(&self, address: Ipv4Addr) -> bool {
+        self.port.own.contains(&address)
     }
 
     /// Whether a frame can be sent, wherever it goes.
@@ -138,6 +150,7 @@ impl Port {
     }
 
     fn send(&mut self, frame: &[u8]) {
+        self.sent += 1;
         match self.way(frame) {
             Way::Local => self.local.push_back(frame.into()),
             Way::Card => {

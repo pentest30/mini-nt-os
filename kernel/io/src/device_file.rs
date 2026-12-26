@@ -52,6 +52,25 @@ pub trait UserMemory {
     /// # IRQL
     /// PASSIVE_LEVEL.
     fn read(&self, address: u32, length: usize) -> Result<alloc::vec::Vec<u8>, NtStatus>;
+
+    /// Que les `length` octets en `address` sont là, pour une fin qui y écrira
+    /// (`Completed::writes`) : ce que ProbeForWrite dit avant de prendre des
+    /// données qu'une faute perdrait. Un octet de chaque page est lu ; une page en
+    /// lecture seule passe.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn probe(&self, address: u32, length: usize) -> Result<(), NtStatus> {
+        const PAGE: u64 = 4096;
+        let end = u64::from(address) + length as u64;
+        let mut at = u64::from(address);
+        while at < end {
+            let byte = u32::try_from(at).map_err(|_| abi::ntstatus::STATUS_ACCESS_VIOLATION)?;
+            self.read(byte, 1)?;
+            at = (at / PAGE + 1) * PAGE;
+        }
+        Ok(())
+    }
 }
 
 /// Une mémoire où rien ne se lit (`STATUS_ACCESS_VIOLATION`) : les tests, un
@@ -87,6 +106,22 @@ pub trait DeviceControl: Send + Sync {
     /// # IRQL
     /// PASSIVE_LEVEL.
     fn control(&self, control: &Control, request: &Arc<Request>) -> Result<Io, NtStatus>;
+
+    /// Les attributs étendus de son ouverture (AssociatedIrp.SystemBuffer
+    /// d'IRP_MJ_CREATE : AFD y lit quel socket ouvrir) : `list`, une liste non
+    /// vide de FILE_FULL_EA_INFORMATION déjà vérifiée. Donnée une fois, avant
+    /// que l'appelant ait son handle ; une erreur fait échouer l'ouverture, et le
+    /// fichier est lâché sans [`cleanup`](Self::cleanup), comme quand son
+    /// handle ne peut pas être donné : ce que le pilote a pris pour l'ouvrir
+    /// part aussi avec le fichier (`Drop`). Par défaut, un pilote n'en prend
+    /// pas : `STATUS_EAS_NOT_SUPPORTED`.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn set_extended_attributes(&self, list: &[u8]) -> Result<(), NtStatus> {
+        let _ = list;
+        Err(abi::ntstatus::STATUS_EAS_NOT_SUPPORTED)
+    }
 
     /// IRP_MJ_CREATE d'un nom relatif à ce fichier : `name`, ses octets
     /// (UTF-16 en petit-boutiste, puis ce qui suit, binaire). Par défaut,

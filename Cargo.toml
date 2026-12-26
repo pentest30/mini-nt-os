@@ -18,6 +18,7 @@ members = [
     "kernel/win32k",
     "kernel/ks",
     "kernel/net",
+    "kernel/afd",
     "drivers/audio/hda",
     "drivers/input/i8042",
     "drivers/input/vboxmouse",
@@ -91,6 +92,6 @@ ttf-parser      = { version = "0.21", default-features = false }
 # TCP/IP (ADR-035): `kernel/net` only. The version is exact; only the features
 # Mino uses; no `log`, which would write a line per packet.
 smoltcp         = { version = "=0.14.0", default-features = false, features = [
-    "alloc", "medium-ethernet", "proto-ipv4", "socket-icmp", "auto-icmp-echo-reply",
-    "iface-neighbor-cache-count-32",
+    "alloc", "medium-ethernet", "proto-ipv4", "socket-icmp", "socket-udp",
+    "auto-icmp-echo-reply", "iface-neighbor-cache-count-32",
 ] }

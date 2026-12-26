@@ -1,0 +1,51 @@
+# M9, UDP by Winsock (docs/compat/m9-reseau.md, step 4): UDP1.EXE
+# (tests/native/udp1.c, MinGW, linked to ReactOS's ws2_32) takes the place of
+# winlogon.exe, which smss starts as its initial command once csrss runs. Its
+# sockets are AFD's (kernel/afd), on the stack of the kernel (kernel/net):
+# - addresses: one that is taken (WSAEADDRINUSE), another machine's
+#   (WSAEADDRNOTAVAIL), a second one for the same socket (WSAEINVAL), a port that
+#   the kernel chooses, SO_REUSEADDR; wshtcpip reads the list of \Device\Tcp at
+#   each bind;
+# - connect: the only peer that is heard; shutdown;
+# - a datagram looked at, cut (WSAEMSGSIZE), too long (WSAEMSGSIZE), empty;
+#   nothing there on a socket that does not wait (WSAEWOULDBLOCK);
+# - an overlapped receive, in two buffers; closesocket, which ends the receive
+#   of another thread;
+# - four pairs of threads on four processors, 1 600 questions and as many
+#   answers, each byte checked;
+# - by the card, 100 requests to the TFTP server that QEMU plays, which refuses
+#   them: the program never sleeps while it waits, so that the interrupts of
+#   the card find it running.
+#
+# `net-qemu-address`: the card gets the address that QEMU's network keeps for its
+# guest, which DHCP will give it (step 5). The `frame` lines are read in the
+# capture: one question to know the gateway's Ethernet address, then the
+# datagrams that waited for it.
+features = test-smss, net-qemu-address
+requires = userland, native
+initial-command = UDP1.EXE
+net      = e1000
+smp      = 4
+cpus     = default, intel
+timeout  = 180
+
+expect = [boot] net: address 10.0.2.15 on QEMU's network
+expect = [udp] started
+expect = [udp] bind: an address taken 10048, not this machine's 10049, a second one 10022
+expect = [udp] bind: any port gives one of the kernel's
+expect = [udp] bind: shared when both say so, free once closed
+expect = [udp] connect: one peer, heard alone; after shutdown, send: error 10058
+expect = [udp] lengths: 0 to 1472; nothing there 10035, too long to send 10040, to receive 10040
+expect = [udp] overlapped: 7 bytes in two buffers, once there
+expect = [udp] closesocket: ends the receive of another thread, error 995
+expect = [udp] 4 pairs: 400 exchanges each, every byte right
+expect = [udp] TFTP: 10.0.2.2 answers
+expect = [udp] PASS
+
+frame = arp who-has 10.0.2.2 tell 10.0.2.15
+frame = arp reply 10.0.2.2 is-at 52:55:0a:00:02:02
+frame = udp 10.0.2.15:7100 > 10.0.2.2:69 16 bytes
+frame = udp 10.0.2.2:69 > 10.0.2.15:7100 21 bytes
+
+forbid = [udp] FAIL
+forbid = *** STOP:

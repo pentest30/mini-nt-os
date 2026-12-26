@@ -1,0 +1,17 @@
+[package]
+name    = "afd"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "afd"
+
+[dependencies]
+abi        = { path = "../../abi" }
+io-manager = { path = "../io" }
+ke         = { path = "../ke" }
+net        = { path = "../net" }
+log        = { workspace = true }
+
+[dev-dependencies]
+hal        = { path = "../hal" }

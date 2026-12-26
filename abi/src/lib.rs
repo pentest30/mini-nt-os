@@ -1,6 +1,7 @@
 //! ABI crate (02 §10): `#[repr(C)]` layouts fixed by a contract that both
 //! sides must honour, with no other definition anywhere (CLAUDE.md, rule 5).
 //!
+//! - [`afd`]: the sockets of `\Device\Afd`, as `msafd` opens and controls them.
 //! - [`bugcheck`]: the codes of the fatal error screen (`KeBugCheckEx`).
 //! - [`context`]: the x86 `CONTEXT` of a thread.
 //! - [`exception`]: the x86 `EXCEPTION_RECORD`.
@@ -17,6 +18,7 @@
 //! - [`service`], [`services`]: the system service tables, generated from the
 //!   pinned ReactOS version by `tools/syscall-gen` (ADR-002).
 //! - [`shared_data`]: `KUSER_SHARED_DATA`, as on XP SP2.
+//! - [`tdi`]: the addresses of TDI, and what `\Device\Tcp` is asked.
 //! - [`user`]: what USER (win32k) shares with its i386 clients:
 //!   `USERCONNECT`, `SHAREDINFO`, the handle table, `CLIENTINFO`.
 //! - [`vmmdev`]: the requests of VirtualBox's integration device (the
@@ -27,6 +29,7 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod afd;
 pub mod bugcheck;
 pub mod context;
 pub mod display;
@@ -55,6 +58,7 @@ pub mod setup;
 pub mod shared_data;
 pub mod svga;
 pub mod system_information;
+pub mod tdi;
 pub mod teb32;
 pub mod user;
 pub mod vmmdev;
