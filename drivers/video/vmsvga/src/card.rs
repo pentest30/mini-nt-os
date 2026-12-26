@@ -205,6 +205,10 @@ pub struct Card<P> {
     budget: Budget,
     fifo_registers: u32,
     extended_fifo: bool,
+    /// The card has [`REG_PITCHLOCK`].
+    pitch_lock: bool,
+    /// The card has [`REG_TRACES`].
+    traces: bool,
     /// The card's FIFO memory, while the card is off.
     fifo: Option<Memory>,
     running: Option<Running>,
@@ -263,6 +267,8 @@ impl<P: Ports> Card<P> {
             budget,
             fifo_registers: offer.fifo_registers,
             extended_fifo: offer.has(CAP_EXTENDED_FIFO),
+            pitch_lock: offer.has(CAP_PITCHLOCK),
+            traces: offer.has(CAP_TRACES),
             fifo: Some(fifo),
             running: None,
             lost: false,
@@ -362,10 +368,9 @@ impl<P: Ports> Card<P> {
         let Some(fifo) = self.fifo.take() else { return Err(STATUS_IO_DEVICE_ERROR) };
         // Written even if they don't change: the card has a screen once its
         // three registers are.
-        for register in [REG_WIDTH, REG_HEIGHT, REG_BITS_PER_PIXEL] {
-            let value = self.registers.read(register);
-            self.registers.write(register, value);
-        }
+        let [width, height, depth, line] = [REG_WIDTH, REG_HEIGHT, REG_BITS_PER_PIXEL, REG_BYTES_PER_LINE]
+            .map(|register| self.registers.read(register));
+        self.show(width, height, depth, line);
         host.switch(&mut || self.registers.write(REG_ENABLE, 1));
         let fifo = match Fifo::new(fifo, self.fifo_registers, self.extended_fifo) {
             Ok(fifo) => fifo,
@@ -375,6 +380,11 @@ impl<P: Ports> Card<P> {
             }
         };
         self.registers.write(REG_CONFIG_DONE, 1);
+        // win32k goes on drawing in the framebuffer, and does not tell the
+        // card where: the card has to watch.
+        if self.traces {
+            self.registers.write(REG_TRACES, 1);
+        }
         let free = (0..slots.len()).rev().collect();
         let running = self.running.insert(Running { fifo, slots, free, tables, tables_set: false });
         let started = running
@@ -412,12 +422,24 @@ impl<P: Ports> Card<P> {
     }
 
     /// The display driver changed the mode of the screen: the card shows its
-    /// framebuffer in the mode of its own registers.
+    /// framebuffer in the mode of its own registers. The lines of the display
+    /// driver are as wide as the mode, 4 bytes per pixel.
     pub fn set_mode(&mut self, width: u32, height: u32) {
         if self.running.is_some() {
-            for (register, value) in [(REG_WIDTH, width), (REG_HEIGHT, height), (REG_BITS_PER_PIXEL, 32)] {
-                self.registers.write(register, value);
-            }
+            self.show(width, height, 32, width * 4);
+        }
+    }
+
+    /// The mode in which the card shows its framebuffer, `line` bytes per
+    /// line. VirtualBox locks the size of a line it finds when the card comes
+    /// on, and keeps it in the next modes unless it is told another, before
+    /// the width.
+    fn show(&mut self, width: u32, height: u32, depth: u32, line: u32) {
+        if self.pitch_lock {
+            self.registers.write(REG_PITCHLOCK, line);
+        }
+        for (register, value) in [(REG_WIDTH, width), (REG_HEIGHT, height), (REG_BITS_PER_PIXEL, depth)] {
+            self.registers.write(register, value);
         }
     }
 

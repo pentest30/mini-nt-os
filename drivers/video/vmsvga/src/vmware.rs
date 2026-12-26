@@ -66,6 +66,10 @@ pub const REG_SYNC: u32 = 21;
 pub const REG_BUSY: u32 = 22;
 /// How many registers the FIFO's memory starts with.
 pub const REG_MEM_REGS: u32 = 30;
+/// The size of a line, for every mode; the card works it out when it is 0.
+pub const REG_PITCHLOCK: u32 = 32;
+/// The card watches what is written to the framebuffer and shows it.
+pub const REG_TRACES: u32 = 45;
 /// Writing it submits a command buffer: the low half of its address.
 pub const REG_COMMAND_LOW: u32 = 48;
 pub const REG_COMMAND_HIGH: u32 = 49;

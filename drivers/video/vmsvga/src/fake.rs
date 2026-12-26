@@ -163,8 +163,20 @@ impl World {
         self.registers.registers[REG_ENABLE as usize] != 0
     }
 
+    /// Does what the display driver writes to the framebuffer show? Always by
+    /// the VGA; by the card once its FIFO is on, only if it watches, which it
+    /// does not when it comes on for the first time (VirtualBox 7.2.22).
+    pub fn shows_the_framebuffer(&self) -> bool {
+        !self.is_enabled() || self.register(REG_CONFIG_DONE) == 0 || self.register(REG_TRACES) != 0
+    }
+
     pub fn register(&self, index: u32) -> u32 {
         self.registers.registers[index as usize]
+    }
+
+    /// What the VGA puts in a register of a card that is off.
+    pub fn set_register(&mut self, index: u32, value: u32) {
+        self.registers.registers[index as usize] = value;
     }
 
     /// How many submissions the card has not looked at.
@@ -262,6 +274,7 @@ impl Machine {
         registers.registers[REG_WIDTH as usize] = 1024;
         registers.registers[REG_HEIGHT as usize] = 768;
         registers.registers[REG_BITS_PER_PIXEL as usize] = 32;
+        registers.registers[REG_BYTES_PER_LINE as usize] = 1024 * 4;
         Self(Arc::new(Mutex::new(World {
             live: BTreeMap::new(),
             // Above 4 GiB: both halves of an address count.

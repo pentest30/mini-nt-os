@@ -943,6 +943,48 @@ fn the_mode_of_the_screen_goes_to_a_card_that_is_on() {
     assert_eq!(mode(), [800, 600]);
 }
 
+/// Ghost Recon in VirtualBox's window, on 2026-12-26: the card, on in
+/// 1024x768, kept lines of 4096 bytes in 640x480, where the display driver
+/// draws lines of 2560. The window showed the picture sheared, five times.
+#[test]
+fn the_lines_of_a_new_mode_have_its_width() {
+    let bench = Bench::new();
+    let line = || bench.machine.world().register(REG_BYTES_PER_LINE);
+    let file = bench.open();
+    assert_eq!(line(), 1024 * 4);
+    bench.device.set_mode(640, 480);
+    assert_eq!(line(), 640 * 4);
+    bench.device.set_mode(1024, 768);
+    assert_eq!(line(), 1024 * 4);
+    file.cleanup();
+    drop(file);
+    bench.check_empty();
+    // The mode changes while the card is off: only the VGA knows.
+    for (register, value) in [(REG_WIDTH, 800), (REG_HEIGHT, 600), (REG_BYTES_PER_LINE, 800 * 4)] {
+        bench.machine.world().set_register(register, value);
+    }
+    let _file = bench.open();
+    assert_eq!(line(), 800 * 4);
+    bench.device.set_mode(640, 480);
+    assert_eq!(line(), 640 * 4);
+}
+
+/// VirtualBox's window stayed black under Ghost Recon, on 2026-12-26: win32k
+/// drew in the framebuffer, and the card, on for the first time, did not
+/// watch it.
+#[test]
+fn what_win32k_draws_shows_while_the_card_is_on() {
+    let bench = Bench::new();
+    for _ in 0..2 {
+        assert!(bench.machine.world().shows_the_framebuffer());
+        let file = bench.open();
+        assert!(bench.machine.world().shows_the_framebuffer());
+        file.cleanup();
+        drop(file);
+        bench.check_empty();
+    }
+}
+
 /// A generator of numbers, the same at each run (xorshift).
 struct Random(u64);
 

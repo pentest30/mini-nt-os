@@ -299,6 +299,11 @@ pub(crate) mod tests {
         pub accepts: u32,
         pub accesses: usize,
         pub written: Vec<(u32, u32)>,
+        /// The width and the depth the driver gave; until it does, the card
+        /// has the VGA's in its registers.
+        pub mode: [u32; 2],
+        /// The FIFO was laid out once: it stays so.
+        pub fifo_laid_out: bool,
     }
 
     impl FakeCard {
@@ -320,6 +325,20 @@ pub(crate) mod tests {
                 accepts: ID_2,
                 accesses: 0,
                 written: Vec::new(),
+                mode: [0; 2],
+                fifo_laid_out: false,
+            }
+        }
+
+        /// The size of a line, as VirtualBox 7.2.22 works it out when the
+        /// width or the depth changes: the locked one if there is one. As long
+        /// as the FIFO is not laid out, it locks the one it finds.
+        fn update_line(&mut self) {
+            let locked = self.registers[REG_PITCHLOCK as usize];
+            let line = if locked != 0 { locked } else { self.mode[0] * self.mode[1].div_ceil(8) };
+            self.registers[REG_BYTES_PER_LINE as usize] = line;
+            if !self.fifo_laid_out {
+                self.registers[REG_PITCHLOCK as usize] = line;
             }
         }
 
@@ -352,6 +371,22 @@ pub(crate) mod tests {
             // The version register keeps only a version the card has.
             if self.index != REG_ID || value <= self.accepts {
                 self.registers[self.index as usize] = value;
+            }
+            let part = match self.index {
+                REG_WIDTH => 0,
+                REG_BITS_PER_PIXEL => 1,
+                REG_CONFIG_DONE => {
+                    self.fifo_laid_out |= value != 0;
+                    if value == 0 {
+                        self.registers[REG_TRACES as usize] = 1;
+                    }
+                    return;
+                }
+                REG_ENABLE if value == 0 => return self.registers[REG_PITCHLOCK as usize] = 0,
+                _ => return,
+            };
+            if core::mem::replace(&mut self.mode[part], value) != value {
+                self.update_line();
             }
         }
     }
