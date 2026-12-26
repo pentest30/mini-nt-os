@@ -64,7 +64,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use abi::ks::{WaveFormat, KSSTATE_RUN, KSSTATE_STOP, KSSTREAM_HEADER_SIZE, WAVE_FORMAT_PCM};
-use abi::ntstatus::{NtStatus, STATUS_CANCELLED, STATUS_DEVICE_NOT_READY, STATUS_NO_MATCH, STATUS_SUCCESS};
+use abi::ntstatus::{
+    NtStatus, STATUS_CANCELLED, STATUS_DEVICE_NOT_READY, STATUS_INSUFFICIENT_RESOURCES, STATUS_NO_MATCH, STATUS_SUCCESS,
+};
 use hal::sync::KSpinLock;
 use io_manager::request::{Completed, Deferred, IoEvent, Request};
 use ke::dispatcher::IO_SOUND_INCREMENT;
@@ -162,6 +164,12 @@ fn bus_format(rate: u32) -> WaveFormat {
 fn saturate(sum: i32) -> i16 {
     sum.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
 }
+
+/// Ce que la file d'une voix tient au plus, en octets et en écritures : elle
+/// ne se vide pas tant que la voix est arrêtée, et ses données sont dans le
+/// pool non paginé. `mmebuddy` a dix écritures de 16 Kio en cours au plus.
+const LARGEST_QUEUE: u64 = 4 * 1024 * 1024;
+const MOST_WRITES: usize = 1024;
 
 /// Une écriture en file.
 struct Write {
@@ -695,9 +703,14 @@ impl<R: Ring> Playback<R> {
     /// rien), tout de suite avec `STATUS_DEVICE_NOT_READY` pendant une remise
     /// à zéro ou si la voix est fermée.
     ///
+    /// # Errors
+    /// `STATUS_INSUFFICIENT_RESOURCES`, `request` jamais finie, si la file de
+    /// la voix est pleine ([`LARGEST_QUEUE`], [`MOST_WRITES`]).
+    ///
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
-    pub fn write(&self, id: VoiceId, request: Arc<Request>, mut data: Vec<u8>) {
+    pub fn write(&self, id: VoiceId, request: Arc<Request>, mut data: Vec<u8>) -> Result<(), NtStatus> {
+        let mut result = Ok(());
         let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
@@ -710,18 +723,24 @@ impl<R: Ring> Playback<R> {
                     let silence = if voice.format.bits_per_sample == 8 { 0x80 } else { 0 };
                     data.resize(data.len().next_multiple_of(voice.block() as usize), silence);
                     let start = voice.accepted;
-                    voice.accepted += data.len() as u64;
-                    voice.writes.push_back(Write { request, data, start });
-                    engine.bus.fill(voice, &mut engine.scratch);
-                    // An empty write with nothing left to play ahead of it
-                    // ends now: with the DMA stopped, no pass of the sound
-                    // thread would end it.
-                    voice.account(engine.bus.played, &mut done);
+                    let queued = start - voice.writes.front().map_or(start, |write| write.start);
+                    if queued + data.len() as u64 > LARGEST_QUEUE || voice.writes.len() >= MOST_WRITES {
+                        result = Err(STATUS_INSUFFICIENT_RESOURCES);
+                    } else {
+                        voice.accepted += data.len() as u64;
+                        voice.writes.push_back(Write { request, data, start });
+                        engine.bus.fill(voice, &mut engine.scratch);
+                        // An empty write with nothing left to play ahead of it
+                        // ends now: with the DMA stopped, no pass of the sound
+                        // thread would end it.
+                        voice.account(engine.bus.played, &mut done);
+                    }
                 }
                 _ => done.finish_status(request, STATUS_DEVICE_NOT_READY, KSSTREAM_HEADER_SIZE as u32),
             }
         }
         done.run();
+        result
     }
 
     /// IOCTL_KS_RESET_STATE de la voix `id` : KSRESET_BEGIN (`true`) finit
@@ -980,7 +999,7 @@ mod tests {
 
     fn send_of(playback: &Playback<FakeRing>, voice: VoiceId, thread: u32, data: Vec<u8>) -> Sent {
         let (request, sent) = request_of(thread);
-        playback.write(voice, request, data);
+        playback.write(voice, request, data).unwrap();
         sent
     }
 
@@ -1088,6 +1107,41 @@ mod tests {
         }
         assert_eq!(write.ended(), Some(STATUS_SUCCESS));
         assert_eq!(sound(&playback), pattern, "resumed where it paused");
+    }
+
+    /// A stopped voice plays nothing: what a program writes to it waits, in the
+    /// kernel's memory. Without a bound, a program filled it.
+    #[test]
+    fn the_queue_of_a_stopped_voice_is_bounded() {
+        const MIB: usize = 1024 * 1024;
+        let (playback, voice) = playback();
+        let refused = |voice, data| {
+            let (request, sent) = request_of(8);
+            let refused = playback.write(voice, request, data) == Err(STATUS_INSUFFICIENT_RESOURCES);
+            assert!(sent.ended().is_none(), "its caller finishes it");
+            refused
+        };
+        let kept: Vec<Sent> = (0..4).map(|_| send(&playback, voice, tone(MIB, 1))).collect();
+        assert!(refused(voice, tone(MIB, 1)) && refused(voice, tone(4, 1)), "past 4 MiB");
+        assert_eq!(playback.position(voice), (0, 4 * MIB as u64), "what was refused is not counted");
+        // Another voice has its own queue; that of a reset voice is empty.
+        let other = playback.open(stereo()).unwrap();
+        send(&playback, other, tone(MIB, 1));
+        playback.reset(voice, true);
+        playback.reset(voice, false);
+        assert!(kept.iter().all(|sent| sent.ended() == Some(STATUS_CANCELLED)));
+        // Writes without data take memory too.
+        send(&playback, voice, tone(4, 1));
+        for _ in 1..1024 {
+            send(&playback, voice, Vec::new());
+        }
+        assert!(refused(voice, Vec::new()), "past 1 024 writes");
+        // A voice that plays makes room again.
+        playback.set_state(voice, KSSTATE_RUN).unwrap();
+        for _ in 0..8 {
+            play(&playback, RING / 4);
+        }
+        assert!(!refused(voice, tone(MIB, 1)));
     }
 
     #[test]

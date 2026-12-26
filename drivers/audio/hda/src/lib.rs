@@ -360,7 +360,7 @@ impl PinFile {
             }
             at += size;
         }
-        self.playback.write(self.voice, request.clone(), data);
+        self.playback.write(self.voice, request.clone(), data)?;
         Ok(Io::Pending)
     }
 
@@ -448,7 +448,7 @@ impl CapturePinFile {
             return Err(STATUS_INVALID_PARAMETER);
         }
         let returned = control.output[..KSSTREAM_HEADER_SIZE].to_vec();
-        self.capture.read(request.clone(), returned, header.data, extent);
+        self.capture.read(request.clone(), returned, header.data, extent)?;
         Ok(Io::Pending)
     }
 

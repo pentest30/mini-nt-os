@@ -329,6 +329,8 @@ Le chemin d'un son de `waveOut`, tel que `wdmaud.drv`, `mmixer` et `mmebuddy` le
    plus (`IOCTL_KS_WRITE_STREAM`, un KSSTREAM_HEADER de 48 octets en tampon de sortie, un APC de fin sans
    événement). Il compte les octets joués par le `DataUsed` de l'en-tête quand l'APC arrive, et rend le tampon
    (WOM_DONE) quand toutes ses écritures sont finies. Une écriture qui échoue dans l'appel le fait tourner sans fin.
+   La file d'une voix est bornée (4 Mio, 1 024 écritures, sinon `STATUS_INSUFFICIENT_RESOURCES`) : une voix arrêtée ne la
+   vide pas, et un programme remplissait ainsi la mémoire du noyau.
 3. waveOutGetPosition : `KSPROPERTY_AUDIO_POSITION` (KSAUDIO_POSITION, 16 octets ; `PlayOffset` en `TIME_BYTES`).
 4. waveOutReset : `IOCTL_KS_RESET_STATE` (`KSRESET_BEGIN`), puis le thread attend, alertable, que toutes ses
    écritures soient finies, puis `KSRESET_END`.
@@ -652,7 +654,8 @@ va nulle part : `sound` et `voice` demandent `audio = hda`.
   Elle n'est pas refusée : `mmebuddy` refait une lecture refusée à chaque passage et ne rend jamais son WAVEHDR. Une lecture pleine finit : ses données vont à son adresse
   `Data`, dans le processus du demandeur, et l'en-tête avec son `DataUsed` dans le tampon de sortie. Pour cela, Io
   a appris à écrire une fin à une autre adresse que le tampon de sortie (`io::request::Completed::writes`, copiées
-  par `sys::io_call`).
+  par `sys::io_call`). La file garde 1 024 lectures au plus (`STATUS_INSUFFICIENT_RESOURCES` ensuite) : un pin arrêté
+  n'en finit aucune, et un programme remplissait ainsi la mémoire du noyau.
 - **Les états.** Seul RUN fait tourner le DMA, depuis le début de l'anneau, rempli de 0xA5. PAUSE, ACQUIRE et STOP
   l'arrêtent et gardent les lectures. KSRESET_BEGIN finit les lectures avec ce qu'elles ont (`STATUS_CANCELLED`,
   leur `DataUsed` écrit), oublie ce que l'anneau tient encore et remet la position à 0. NtCancelIoFile, la fin du
