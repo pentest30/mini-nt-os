@@ -51,9 +51,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
 - Une session traite **un jalon et un composant**, et se termine en faisant passer `cargo xtask lint` et `cargo xtask test`.
 - Commits au format `<composant>: <résumé à l'impératif>`, par exemple `mm: séparer reserve et commit dans la VAD`.
   Déplacements par `git mv`. Une PR traite un seul sujet.
-- **Jalon courant : M6 — win32k** ([05](docs/05-feuille-de-route.md#m6--win32k-avec-le-spike-s3-en-premier)) : ses
-  trois critères sont cochés (le bureau d'`explorer`, le Bloc-notes, la résolution par le panneau Affichage) ; la
-  suite est au M7. M0 à M5 sont terminés (spikes S1, S2 et S3 réussis ;
+- **Jalon courant : M9 — matériel réel et réseau** ([05](docs/05-feuille-de-route.md#m9--matériel-réel-et-réseau)).
+  M0 à M8 sont terminés : tous leurs critères sont cochés (spikes S1, S2 et S3 réussis ;
   l'ADR-002 qui les attendait est acceptée par le mainteneur le 2026-12-26). Acquis de M1 (Ke) : dispatcher (ADR-005) sur l'ordonnanceur à 32 priorités de
   `kernel/ke/src/sched.rs` (préemption différée sous `DISPATCH_LEVEL`, quantum en tiers de tick, boosts, balance set
   manager `ke::balance`), DPC et APC noyau sans allocation (`ke::dpc`, `ke::apc`), roue de timers, état FPU/SSE par
@@ -639,7 +638,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   totaux par étiquette) mesure le pool d'une session : scénario `session-work` (`tests/native/work1.c` : des
   tours de travail jusqu'à ce que les pools tiennent dans 384 octets pendant six tours, 48 au plus, puis l'arrêt) ;
   la sonde de `smss` ne garde plus que ses enfants, la vue de la section d'un client chez `csrss` part avec le port
-  du serveur (`lpc::Port::set_view_release`) : **le second critère du M7 est coché**.
+  du serveur (`lpc::Port::set_view_release`) : **le second critère du M7 est coché**. Les dix applications passent
+  toutes sur la même version le 2026-12-26
+  ([la recette](docs/compat/applications.md#les-dix-sur-la-même-version-le-2026-12-26)) : **le premier l'est aussi, le M7 est
+  terminé**.
   La barre des tâches d'`explorer` montre ses boutons : les
   crochets du shell (`win32k::shellhook` : RegisterShellHookWindow, le message « SHELLHOOK » à chaque fenêtre de premier
   niveau montrée, cachée, détruite, renommée ou activée ; SetTaskmanWindow), SPI_GET/SETMINIMIZEDMETRICS (`ARW_HIDE` :

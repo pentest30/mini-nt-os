@@ -32,6 +32,43 @@ pour que chaque application teste autre chose. Elles sont rangées de la plus si
 | 9 | GIMP 2.6.12 (2011) | GPL | Inno Setup | GTK2, nombreuses DLL, fontconfig | ouvrir une image, appliquer un filtre, exporter en PNG (fait en Script-Fu, le 2026-11-22) |
 | 10 | Apache OpenOffice 4.1.17 (2026) | Apache 2.0 | NSIS, qui déballe son installeur MSI | très grosse application, runtimes de Visual C++ (WinSxS, à mesurer) | Writer : taper, enregistrer en `.odt`, rouvrir (fait au clavier, le 2026-12-05 : `ROUTE.odt` relu, un ZIP, et son texte copié) |
 
+### Les dix sur la même version, le 2026-12-26
+
+Chaque application s'installe, s'ouvre et fait son parcours, l'une après l'autre sur la même version de Mino (commit
+`d5ff72d0`, le noyau de `main` ce jour-là), dans QEMU sous TCG, sur le PC du mainteneur au repos : **le premier critère du M7 est coché**. La durée est
+celle du run entier, installation du système comprise.
+
+| Application | Run |
+|---|---|
+| 7-Zip | AMD : 52 s |
+| Notepad++ | AMD : 69 s |
+| KeePass | AMD : 69 s |
+| WinMerge | AMD : 58 s |
+| SumatraPDF | AMD : 50 s ; Intel : 49 s |
+| AbiWord | AMD : 82 s |
+| PeaZip | AMD : 94 s |
+| Dev-C++ | AMD : 176 s ; Intel : 172 s |
+| GIMP | AMD : 243 s |
+| OpenOffice | AMD : 303 s |
+
+**La recette.** La CI ne lance pas ces scénarios (il leur faut les installeurs) :
+
+```bash
+cargo xtask fetch-apps
+cargo xtask test --boot --no-skip --scenario app-7zip      # puis notepadpp, keepass, winmerge, sumatrapdf,
+                                                           # abiword, peazip, devcpp, gimp, openoffice
+```
+
+Deux défauts restaient :
+
+- **Notepad++**, sur un hôte lent : ce que le scénario tapait après Tab allait encore au champ d'avant. Un défaut de win32k, corrigé
+  ([étape 51 de
+  `m6-fenetres.md`](m6-fenetres.md#étape-51--les-touches-tapées-davance-la-fenêtre-dune-touche-à-la-sortie-de-la-file)) ;
+- **OpenOffice** : le banc lisait le presse-papiers trop tôt. OleSetClipboard le vide, puis le garde ouvert pendant que
+  Writer propose ses formats (2,9 s mesurées), et le banc abandonnait au bout de 2 s. Mino fait ce qu'il faut ; le banc
+  attend maintenant une minute au plus et dit quelle fenêtre le garde. Writer s'ouvre en 49 à 53 s (259 à 473 le
+  2026-12-05) et le run entier prend 303 s (1 934 ce jour-là).
+
 ### Les installeurs épinglés
 
 Les fichiers viennent des sources officielles des projets. Le type d'installeur est lu dans le fichier (marqueur MSI,

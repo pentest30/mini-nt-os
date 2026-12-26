@@ -46,4 +46,5 @@ forbid = [appbench] route did not start
 forbid = [appbench] route program ended by itself
 forbid = before its file
 forbid = route clipboard: no text
+forbid = route clipboard: not opened
 forbid = *** STOP:
