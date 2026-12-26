@@ -1,0 +1,10 @@
+[package]
+name    = "e1000"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "e1000"
+
+[dependencies]
+hal = { path = "../../../kernel/hal" }

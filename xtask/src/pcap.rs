@@ -1,0 +1,159 @@
+//! What crossed the guest's network card: the `net.pcap` that QEMU's
+//! `filter-dump` writes for a scenario with `net = e1000`, and the frames a
+//! scenario expects in it (`frame = TEXT`).
+//!
+//! Each frame is described in one line, close to tcpdump's: `arp who-has
+//! 10.0.2.2 tell 10.0.2.15`, `arp reply 10.0.2.2 is-at 52:55:0a:00:02:02`, or
+//! its type and its length for one this module does not read. The expected
+//! lines must be there whole, in order; others may come between them. The
+//! description of the whole file is written beside it (`net.txt`).
+//!
+//! A capture is one more witness than the guest's own log: a guest that
+//! believed it had sent a frame, or that answered itself, would not pass.
+
+use std::path::Path;
+
+use crate::Result;
+
+/// The capture of a run, in its directory.
+pub const FILE: &str = "net.pcap";
+/// The file header, and the header of each frame.
+const FILE_HEADER: usize = 24;
+const FRAME_HEADER: usize = 16;
+/// A capture in the byte order of the host, with microseconds: every host of
+/// `xtask` is little-endian.
+const MAGIC: u32 = 0xA1B2_C3D4;
+const LINK_ETHERNET: u32 = 1;
+
+/// Checks that the capture at `path` has the `expected` frames in order, and
+/// describes it in `net.txt` beside it; gives the number of frames.
+pub fn check_file(path: &Path, expected: &[String]) -> std::result::Result<usize, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let lines: Vec<String> =
+        frames(&bytes).map_err(|why| format!("{}: {why}", path.display()))?.into_iter().map(describe).collect();
+    let text = path.with_extension("txt");
+    std::fs::write(&text, lines.join("\n") + "\n").map_err(|e| format!("{}: {e}", text.display()))?;
+    match first_missing(&lines, expected) {
+        None => Ok(lines.len()),
+        Some(missing) => {
+            Err(format!("frame `{missing}` not found in order among the {} of {}", lines.len(), text.display()))
+        }
+    }
+}
+
+/// The first of `expected` that `lines` lacks after the ones before it.
+fn first_missing<'a>(lines: &[String], expected: &'a [String]) -> Option<&'a String> {
+    let mut rest = lines.iter();
+    expected.iter().find(|wanted| !rest.any(|line| line == *wanted))
+}
+
+/// The frames of a capture. The last one may be cut: QEMU was killed.
+fn frames(bytes: &[u8]) -> Result<Vec<&[u8]>> {
+    let word = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().expect("four bytes")));
+    if word(0) != Some(MAGIC) || word(20) != Some(LINK_ETHERNET) {
+        return Err("not an Ethernet capture".into());
+    }
+    let mut frames = Vec::new();
+    let mut at = FILE_HEADER;
+    while let Some(length) = word(at + 8) {
+        let start = at + FRAME_HEADER;
+        let Some(frame) = bytes.get(start..).and_then(|rest| rest.get(..length as usize)) else { break };
+        frames.push(frame);
+        at = start + frame.len();
+    }
+    Ok(frames)
+}
+
+/// One line on `frame`.
+fn describe(frame: &[u8]) -> String {
+    let Some(header) = frame.get(..14) else { return format!("cut frame, {} bytes", frame.len()) };
+    let kind = u16::from_be_bytes([header[12], header[13]]);
+    match (kind, &frame[14..]) {
+        (0x0806, packet) if packet.len() >= 28 && packet[..6] == [0, 1, 8, 0, 6, 4] => arp(packet),
+        _ => format!("ethertype {kind:#06x}, {} bytes", frame.len()),
+    }
+}
+
+/// An ARP packet for IPv4 on Ethernet (RFC 826).
+fn arp(packet: &[u8]) -> String {
+    let ip = |at: usize| packet[at..at + 4].iter().map(u8::to_string).collect::<Vec<_>>().join(".");
+    let mac = |at: usize| packet[at..at + 6].iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":");
+    match u16::from_be_bytes([packet[6], packet[7]]) {
+        1 => format!("arp who-has {} tell {}", ip(24), ip(14)),
+        2 => format!("arp reply {} is-at {}", ip(14), mac(8)),
+        operation => format!("arp operation {operation}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REQUEST: &str = "arp who-has 10.0.2.2 tell 10.0.2.15";
+    const REPLY: &str = "arp reply 10.0.2.2 is-at 52:55:0a:00:02:02";
+
+    fn arp_frame(operation: u8, sender: ([u8; 6], [u8; 4]), target: ([u8; 6], [u8; 4])) -> Vec<u8> {
+        let mut frame = vec![0xFF; 12];
+        frame.extend([8, 6, 0, 1, 8, 0, 6, 4, 0, operation]);
+        frame.extend(sender.0);
+        frame.extend(sender.1);
+        frame.extend(target.0);
+        frame.extend(target.1);
+        frame
+    }
+
+    fn capture(frames: &[Vec<u8>]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for word in [MAGIC, 0x0004_0002, 0, 0, 65536, LINK_ETHERNET] {
+            bytes.extend(word.to_le_bytes());
+        }
+        for frame in frames {
+            for word in [0, 0, frame.len() as u32, frame.len() as u32] {
+                bytes.extend(word.to_le_bytes());
+            }
+            bytes.extend(frame);
+        }
+        bytes
+    }
+
+    fn exchange() -> Vec<Vec<u8>> {
+        let guest = ([0x52, 0x54, 0, 0x12, 0x34, 0x56], [10, 0, 2, 15]);
+        let gateway = ([0x52, 0x55, 0x0A, 0, 2, 2], [10, 0, 2, 2]);
+        vec![arp_frame(1, guest, ([0; 6], gateway.1)), arp_frame(2, gateway, guest)]
+    }
+
+    #[test]
+    fn an_arp_exchange_reads_as_two_lines() {
+        let bytes = capture(&exchange());
+        let lines: Vec<_> = frames(&bytes).unwrap().into_iter().map(describe).collect();
+        assert_eq!(lines, [REQUEST, REPLY]);
+    }
+
+    #[test]
+    fn a_cut_capture_gives_its_whole_frames() {
+        let bytes = capture(&exchange());
+        for cut in 1..30 {
+            assert_eq!(frames(&bytes[..bytes.len() - cut]).unwrap().len(), 1);
+        }
+        assert!(frames(&bytes[..10]).is_err());
+        assert!(frames(&[0; 40]).is_err());
+    }
+
+    #[test]
+    fn frames_must_come_in_order() {
+        let lines = [REQUEST, "ethertype 0x86dd, 90 bytes", REPLY].map(String::from);
+        let expected = |wanted: &[&str]| wanted.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(first_missing(&lines, &expected(&[REQUEST, REPLY])), None);
+        assert_eq!(first_missing(&lines, &expected(&[REPLY, REQUEST])).unwrap(), REQUEST);
+        assert_eq!(first_missing(&lines, &expected(&[REQUEST, REQUEST])).unwrap(), REQUEST, "one frame, one match");
+        assert_eq!(first_missing(&[], &expected(&[REPLY])).unwrap(), REPLY);
+    }
+
+    #[test]
+    fn other_frames_give_their_type() {
+        let mut frame = vec![0; 60];
+        frame[12..14].copy_from_slice(&[0x86, 0xDD]);
+        assert_eq!(describe(&frame), "ethertype 0x86dd, 60 bytes");
+        assert_eq!(describe(&frame[..5]), "cut frame, 5 bytes");
+    }
+}

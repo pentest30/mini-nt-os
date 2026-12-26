@@ -237,7 +237,24 @@ pub struct Machine {
     pub boot_disk: Option<PathBuf>,
     /// A sound card, QEMU's Intel HDA (ICH6) and a codec; none without it.
     pub sound: Option<SoundCard>,
+    pub network: Network,
     pub vga: Vga,
+}
+
+/// The network card of the guest: QEMU's Intel 82540EM (`-device e1000`) on
+/// its user network, 10.0.2.0/24, whose gateway, 10.0.2.2, QEMU plays itself.
+/// QEMU gives a machine that asks for nothing a card open to the host's
+/// network: each case here says what it wants.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Network {
+    /// No card.
+    None,
+    /// A card open to the host's network, as a virtual machine of a person
+    /// has (`cargo xtask run`).
+    Open,
+    /// A card cut off the host and the world (`restrict=on`), every frame
+    /// recorded in this file.
+    Isolated(PathBuf),
 }
 
 /// The codec of the sound card, and where its sound goes.
@@ -314,6 +331,20 @@ impl Machine {
             }
             None => {}
         }
+        match &self.network {
+            Network::None => {
+                cmd.args(["-nic", "none"]);
+            }
+            Network::Open => {
+                cmd.args(["-nic", "user,model=e1000"]);
+            }
+            Network::Isolated(capture) => {
+                let capture = capture.display().to_string().replace(',', ",,");
+                cmd.args(["-netdev", "user,id=net,restrict=on"]);
+                cmd.args(["-device", &format!("e1000,netdev=net,mac={GUEST_MAC}")]);
+                cmd.arg("-object").arg(format!("filter-dump,id=capture,netdev=net,file={capture}"));
+            }
+        }
         if self.vga == Vga::Vmware {
             cmd.args(["-vga", "vmware"]);
         }
@@ -321,6 +352,9 @@ impl Machine {
         Ok(cmd)
     }
 }
+
+/// The address of the card of a scenario, the one QEMU gives by default.
+const GUEST_MAC: &str = "52:54:00:12:34:56";
 
 /// A `-drive` value; QEMU wants the commas of the file name doubled.
 fn drive(options: &str, file: &Path, protocol: &str) -> String {
@@ -436,6 +470,13 @@ pub fn boot_and_watch(
                     );
                 }
             }
+            Err(why) => return Ok(Outcome { passed: false, reason: why, elapsed: start.elapsed(), ..outcome }),
+        }
+    }
+    // What crossed the network card (the last boot's capture, as the sound).
+    if let (true, Network::Isolated(capture)) = (outcome.passed, &last.network) {
+        match crate::pcap::check_file(capture, &scenario.frames) {
+            Ok(count) => println!("xtask: {}: {}: {count} frames", scenario.name, crate::pcap::FILE),
             Err(why) => return Ok(Outcome { passed: false, reason: why, elapsed: start.elapsed(), ..outcome }),
         }
     }
@@ -676,7 +717,9 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 
 #[cfg(test)]
 mod tests {
-    use super::{accelerator, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, Firmware, Machine, Options, Vga};
+    use super::{
+        accelerator, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, Firmware, Machine, Network, Options, Vga,
+    };
     use std::path::PathBuf;
 
     /// QEMU's arguments for a machine booting the `esp` directory, with
@@ -687,6 +730,11 @@ mod tests {
 
     /// The same, with `processors` processors and the card `vga`.
     fn arguments_with(accel: Option<&str>, processors: u32, vga: Vga) -> Vec<String> {
+        arguments_of(accel, processors, vga, Network::None)
+    }
+
+    /// The same, with this network card.
+    fn arguments_of(accel: Option<&str>, processors: u32, vga: Vga, network: Network) -> Vec<String> {
         // Any existing file stands for QEMU: the command is not run.
         let qemu = std::env::current_exe().expect("the test's executable");
         let options = Options {
@@ -707,6 +755,7 @@ mod tests {
             system_disk: None,
             boot_disk: None,
             sound: None,
+            network,
             vga,
         };
         let command = machine.command(&options).expect("a command");
@@ -730,6 +779,19 @@ mod tests {
         assert!(vmware.windows(2).any(|pair| pair == ["-vga", "vmware"]), "{vmware:?}");
         let standard = arguments_with(None, 1, Vga::Standard);
         assert!(!standard.iter().any(|arg| arg == "-vga"), "{standard:?}");
+    }
+
+    #[test]
+    fn the_network_card_of_a_scenario_is_cut_off_and_recorded() {
+        let with = |network| arguments_of(None, 1, Vga::Standard, network);
+        let pair = |arguments: &[String], a: &str, b: &str| arguments.windows(2).any(|pair| pair == [a, b]);
+        assert!(pair(&with(Network::None), "-nic", "none"), "QEMU gives a card, open to the host, by default");
+        let isolated = with(Network::Isolated(PathBuf::from("a,b/net.pcap")));
+        assert!(pair(&isolated, "-netdev", "user,id=net,restrict=on"), "{isolated:?}");
+        assert!(pair(&isolated, "-device", "e1000,netdev=net,mac=52:54:00:12:34:56"), "{isolated:?}");
+        let dump = "filter-dump,id=capture,netdev=net,file=a,,b/net.pcap";
+        assert!(pair(&isolated, "-object", dump), "{isolated:?}");
+        assert!(pair(&with(Network::Open), "-nic", "user,model=e1000"));
     }
 
     #[test]

@@ -24,7 +24,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
    et de Server 2003 et les WRK. Aucun binaire ni aucune ressource Microsoft. Pas de marque « Windows » : on dit « compatible XP ».
    Le code porté de ReactOS ou de Wine indique en en-tête son origine (fichier, commit) et sa licence. Mino est sous licence
    Apache 2.0 (ADR-007) : ReactOS (GPL) sert de spécification, on ne porte pas son code dans le noyau.
-2. **`no_std`** dans les crates noyau et pilotes ; dépendances limitées à la liste de l'ADR-016.
+2. **`no_std`** dans les crates noyau et pilotes ; dépendances limitées à la liste de l'ADR-016, complétée
+   par l'ADR-035.
 3. **`unsafe`** (06 §3) : `// SAFETY:` qui énonce l'invariant ; `#![deny(unsafe_op_in_unsafe_fn)]`. La mémoire utilisateur ne
    s'atteint que par `ke::usermem` (`UserPtr<T>`, `copy_from_user`, `copy_to_user`, `probe_*`).
 4. **IRQL** (06 §4) : chaque fonction publique du noyau documente son IRQL maximal (`/// # IRQL` puis `/// <= APC_LEVEL. Peut bloquer.`).
@@ -978,6 +979,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   qu'un thread occupe le dernier (`docs/compat/vbox.md`). Mino l'essaie au démarrage, dans VirtualBox seulement, et
   retire ce processeur si l'horloge s'arrête (`ntoskrnl::smp::retire_the_clock_processor`, `hal::smp::retire`) : il en
   reste un de moins. Scénarios `smp-clock` (`tests/native/smpclk1.c`) et `retire-processor`, sous QEMU.
+  M9 commencé par le réseau ([`docs/compat/m9-reseau.md`](docs/compat/m9-reseau.md), ADR-035 acceptée : la pile TCP/IP
+  sera `smoltcp`, nommée par une seule crate, `kernel/net`). La carte Intel 82540EM de QEMU et de VirtualBox
+  (`drivers/net/e1000` : `Card::bring_up`, `send`, `receive`, deux anneaux de descripteurs scrutés), trouvée et
+  journalisée au démarrage (`ntoskrnl::net`) ; la feature `test-net` la met en route et demande l'adresse de la
+  passerelle de QEMU par ARP ; scénario `net-arp`, qui lit aussi la capture de QEMU. Pas encore : les interruptions, la
+  pile, AFD. Le PC du mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
@@ -1071,6 +1078,11 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   disque, et `smss` le lance comme commande initiale (avec `requires = userland, native`).
 - `smp = N` : N processeurs (`-smp` de QEMU, 1 à 32, ADR-029) ; sans elle, ceux de `cargo xtask test --smp N`,
   sinon un. La clé `cpus` nomme les modèles de CPU (`default`, `intel`), pas un nombre.
+- `net = e1000` : la carte réseau Intel 82540EM de QEMU, sur un réseau coupé de l'hôte et du monde (`restrict=on`), dont
+  chaque trame est écrite dans `net.pcap` du répertoire du run (décrite dans `net.txt`) ; sans elle, l'invité n'a pas de
+  carte réseau (scénario `net-arp`).
+- `frame = TEXTE` (avec `net`) : la capture doit avoir une trame qui se lit ainsi (`arp who-has 10.0.2.2 tell
+  10.0.2.15`, `xtask/src/pcap.rs`), une ligne par trame, dans l'ordre.
 - `vga = vmware` : la carte SVGA II de QEMU (`-vga vmware`, en 2D seulement) à la place du VGA standard ; l'affichage
   va alors à `gopfb` (scénario `vmsvga-2d`).
 - `audio = hda` : la carte son HD Audio de QEMU (`intel-hda`, l'ICH6, et le codec `hda-output`), dont QEMU écrit
