@@ -360,7 +360,7 @@ impl PinFile {
             }
             at += size;
         }
-        self.playback.write(self.voice, request.clone(), data);
+        self.playback.write(self.voice, request.clone(), data)?;
         Ok(Io::Pending)
     }
 

@@ -329,6 +329,8 @@ Le chemin d'un son de `waveOut`, tel que `wdmaud.drv`, `mmixer` et `mmebuddy` le
    plus (`IOCTL_KS_WRITE_STREAM`, un KSSTREAM_HEADER de 48 octets en tampon de sortie, un APC de fin sans
    événement). Il compte les octets joués par le `DataUsed` de l'en-tête quand l'APC arrive, et rend le tampon
    (WOM_DONE) quand toutes ses écritures sont finies. Une écriture qui échoue dans l'appel le fait tourner sans fin.
+   La file d'une voix est bornée (4 Mio, 1 024 écritures, sinon `STATUS_INSUFFICIENT_RESOURCES`) : une voix arrêtée ne la
+   vide pas, et un programme remplissait ainsi la mémoire du noyau.
 3. waveOutGetPosition : `KSPROPERTY_AUDIO_POSITION` (KSAUDIO_POSITION, 16 octets ; `PlayOffset` en `TIME_BYTES`).
 4. waveOutReset : `IOCTL_KS_RESET_STATE` (`KSRESET_BEGIN`), puis le thread attend, alertable, que toutes ses
    écritures soient finies, puis `KSRESET_END`.
