@@ -29,6 +29,7 @@ pub mod msr;
 pub mod nmi;
 pub mod pci;
 pub mod pcr;
+pub mod pic;
 pub mod power;
 pub mod ps2;
 pub mod ring3;

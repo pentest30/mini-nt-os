@@ -3,12 +3,18 @@
 #
 # `net = e1000`: QEMU's Intel 82540EM on its user network, cut off the host
 # and the world (`restrict=on`); every frame goes to net.pcap of the run
-# directory. The kernel finds the card at boot. The feature test-net brings
-# it up (drivers/net/e1000) under the stack (kernel/net, smoltcp), which pings
+# directory. At boot, the kernel brings the card up (drivers/net/e1000) under
+# the stack (kernel/net, smoltcp), opens its interrupt line (hal::pic) and
+# starts the thread that serves both. The feature test-net has the stack ping
 # 127.0.0.1 and its own address, then 10.0.2.2, the gateway that QEMU plays:
 # once with 1 472 bytes of data, the longest frame there is, then 300 times
 # with other lengths, more than the 128 receive and the 64 send descriptors of
 # the card's rings, which both go around.
+#
+# The replies must come by the card's interrupts, not by the clock, and the
+# thread must sleep while nothing comes. Then the kernel denies the card's
+# interrupts, as if another card held the line: the line closes, and the
+# replies still come, the card looked at every 10 ms.
 #
 # The `frame` lines are read in the capture, not in the kernel's log: the
 # stack asked for the gateway's Ethernet address, then its echo requests left
@@ -19,10 +25,15 @@ cpus     = default, intel
 timeout  = 120
 
 expect = [boot] net: Intel 82540EM at
-expect = [net] Intel 82540EM up: address 52:54:00:12:34:56, link 1000 Mbit/s, full duplex
+expect = address 52:54:00:12:34:56
+expect = HAL 8259: IRQ
+expect = [net] link up: 1000 Mbit/s, full duplex
 expect = [net] ping: 127.0.0.1 and 10.0.2.15 answer by the local loop
 expect = [net] ping: 10.0.2.2 gives back 1472 bytes of data in one frame
 expect = [net] ping: 300 replies from 10.0.2.2
+expect = [net] at rest:
+expect = [net] no interrupt from the card: it is looked at every 10 ms
+expect = [net] ping: 10 replies with the line closed, the card polled
 expect = [net] PASS
 
 frame = arp who-has 10.0.2.2 tell 10.0.2.15

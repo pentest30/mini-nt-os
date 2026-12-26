@@ -115,13 +115,20 @@ pub unsafe fn init() {
         idt[super::timer::CLOCK_VECTOR].set_handler_fn(irq_timer);
         idt[super::ipi::IPI_VECTOR].set_handler_fn(irq_ipi);
         // PS/2 keyboard (8259 IRQ1) and mouse (IRQ12) at DEVICE_LEVEL.
-        idt[super::timer::PIC_VECTOR_BASE + 1].set_handler_fn(irq_keyboard);
-        idt[super::timer::PIC_VECTOR_BASE + 12].set_handler_fn(irq_mouse);
+        idt[super::pic::VECTOR_BASE + 1].set_handler_fn(irq_keyboard);
+        idt[super::pic::VECTOR_BASE + 12].set_handler_fn(irq_mouse);
+        // The lines a PCI card may have (`pic::connect`).
+        const _: () = assert!(matches!(super::pic::PCI_LINES, [5, 9, 10, 11]));
+        idt[super::pic::VECTOR_BASE + 5].set_handler_fn(irq_line::<5>);
+        idt[super::pic::VECTOR_BASE + 9].set_handler_fn(irq_line::<9>);
+        idt[super::pic::VECTOR_BASE + 10].set_handler_fn(irq_line::<10>);
+        idt[super::pic::VECTOR_BASE + 11].set_handler_fn(irq_line::<11>);
         // Spurious interrupts: the APIC's (SVR), which a raise of the TPR can
         // produce for an interrupt it has just masked, and the master 8259's
-        // IRQ7. Neither takes an EOI.
+        // IRQ7. Neither takes an EOI; the slave's IRQ15 takes the master's.
         idt[0xFF].set_handler_fn(irq_spurious);
-        idt[super::timer::PIC_VECTOR_BASE + 7].set_handler_fn(irq_spurious);
+        idt[super::pic::VECTOR_BASE + 7].set_handler_fn(irq_spurious);
+        idt[super::pic::VECTOR_BASE + 15].set_handler_fn(irq_spurious_slave);
 
         // What user mode reaches without a trap frame goes through a stub
         // that swaps GS (`trap::entry_stub`): the interrupts, and the
@@ -140,11 +147,17 @@ pub unsafe fn init() {
             unsafe {
                 idt[super::timer::CLOCK_VECTOR].set_handler_addr(stub(Entry::Clock, handler(irq_timer)));
                 idt[super::ipi::IPI_VECTOR].set_handler_addr(stub(Entry::Ipi, handler(irq_ipi)));
-                idt[super::timer::PIC_VECTOR_BASE + 1].set_handler_addr(stub(Entry::Keyboard, handler(irq_keyboard)));
-                idt[super::timer::PIC_VECTOR_BASE + 12].set_handler_addr(stub(Entry::Mouse, handler(irq_mouse)));
+                idt[super::pic::VECTOR_BASE + 1].set_handler_addr(stub(Entry::Keyboard, handler(irq_keyboard)));
+                idt[super::pic::VECTOR_BASE + 12].set_handler_addr(stub(Entry::Mouse, handler(irq_mouse)));
                 let spurious = stub(Entry::Spurious, handler(irq_spurious));
                 idt[0xFF].set_handler_addr(spurious);
-                idt[super::timer::PIC_VECTOR_BASE + 7].set_handler_addr(spurious);
+                idt[super::pic::VECTOR_BASE + 7].set_handler_addr(spurious);
+                idt[super::pic::VECTOR_BASE + 15]
+                    .set_handler_addr(stub(Entry::SpuriousSlave, handler(irq_spurious_slave)));
+                idt[super::pic::VECTOR_BASE + 5].set_handler_addr(stub(Entry::Line5, handler(irq_line::<5>)));
+                idt[super::pic::VECTOR_BASE + 9].set_handler_addr(stub(Entry::Line9, handler(irq_line::<9>)));
+                idt[super::pic::VECTOR_BASE + 10].set_handler_addr(stub(Entry::Line10, handler(irq_line::<10>)));
+                idt[super::pic::VECTOR_BASE + 11].set_handler_addr(stub(Entry::Line11, handler(irq_line::<11>)));
                 idt.device_not_available
                     .set_handler_addr(stub(Entry::DeviceNotAvailable, handler(exception_device_not_available)));
                 idt.segment_not_present
@@ -759,11 +772,7 @@ extern "x86-interrupt" fn irq_keyboard(_frame: InterruptStackFrame) {
     // Push into the lock-free ring buffer (ISR-safe, no heap).
     super::ps2::isr_push_scancode(scancode);
 
-    // Send EOI to the master PIC (IRQ1 is on the master 8259).
-    // SAFETY: port 0x20 is the master PIC command register.
-    unsafe {
-        Port::<u8>::new(0x20).write(0x20);
-    }
+    super::pic::end_of_interrupt(1);
     super::irql::exit_interrupt(interrupted);
 }
 
@@ -784,17 +793,25 @@ extern "x86-interrupt" fn irq_mouse(_frame: InterruptStackFrame) {
         let byte: u8 = unsafe { Port::<u8>::new(0x60).read() };
         super::ps2::isr_push_mouse(byte);
     }
-    // EOI to the slave 8259 (IRQ12), then to the master (its cascade, IRQ2).
-    // SAFETY: ports 0xA0 and 0x20 are the PICs' command registers.
-    unsafe {
-        Port::<u8>::new(0xA0).write(0x20);
-        Port::<u8>::new(0x20).write(0x20);
-    }
+    super::pic::end_of_interrupt(12);
+    super::irql::exit_interrupt(interrupted);
+}
+
+// ── The lines of the PCI cards ────────────────────────────────────────────
+
+extern "x86-interrupt" fn irq_line<const LINE: u8>(_frame: InterruptStackFrame) {
+    let interrupted = super::irql::enter_interrupt(super::irql::Irql::Device);
+    super::pic::interrupt(LINE);
     super::irql::exit_interrupt(interrupted);
 }
 
 /// A spurious interrupt: nothing to do, and no EOI.
 extern "x86-interrupt" fn irq_spurious(_frame: InterruptStackFrame) {}
+
+/// A spurious interrupt of the slave 8259: only the master has one to end.
+extern "x86-interrupt" fn irq_spurious_slave(_frame: InterruptStackFrame) {
+    super::pic::end_of_spurious_slave();
+}
 
 /// An NMI: counted, for [`take_nmi_request`], then what this processor was
 /// doing, on the serial port (`nmi::report`). An NMI interrupts anything, at

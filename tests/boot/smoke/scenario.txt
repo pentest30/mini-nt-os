@@ -11,6 +11,7 @@ expect = [smoke] Mm: PFN round trip ok
 expect = [smoke] Mm: pools grow
 expect = [smoke] symbols: kernel functions found by address
 expect = [smoke] TPR: clock ticks at DISPATCH_LEVEL
+expect = [smoke] spurious interrupts: IRQ7, IRQ15 and the APIC's come back
 expect = [smoke] clock: 100 ms masked at HIGH_LEVEL cost no time
 expect = [smoke] dispatch deferred
 expect = [smoke] Ke: quantum of 20 ms with a timer of 1 ms

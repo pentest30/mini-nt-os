@@ -152,11 +152,6 @@ const APIC_IRR: u64 = 0x200; // Interrupt Request Registers (8 of 32 bits)
 pub const CLOCK_VECTOR: u8 = 0xD0;
 const _: () = assert!(CLOCK_VECTOR >> 4 == crate::irql::Irql::Clock.as_u8());
 
-/// First vector of the legacy 8259 PIC (IRQ0); IRQ n arrives at `PIC_VECTOR_BASE
-/// + n`. Class 3: DEVICE_LEVEL.
-pub const PIC_VECTOR_BASE: u8 = 0x30;
-const _: () = assert!(PIC_VECTOR_BASE >> 4 == crate::irql::Irql::Device.as_u8());
-
 /// Timer LVT vector.
 const TIMER_VECTOR: u32 = CLOCK_VECTOR as u32;
 const LVT_TIMER_PERIODIC: u32 = 1 << 17;
@@ -281,40 +276,14 @@ pub unsafe fn init() {
     X2APIC.store(x2apic, Ordering::Relaxed);
     log::info!("HAL APIC: {}", if x2apic { "x2APIC mode, registers as MSRs" } else { "xAPIC mode, MMIO registers" });
 
-    // ── 0. Remap legacy 8259 PIC (IRQ0→0x30, IRQ8→0x38) ─────────────────────
-    // Remap master PIC to vectors 0x30–0x37 and slave to 0x38–0x3F (class 3,
-    // DEVICE_LEVEL) so they
-    // don't overlap CPU exceptions (0x00–0x1F).  Then unmask only IRQ1
-    // (PS/2 keyboard) on the master; all other legacy IRQs stay masked.
-    // SAFETY: I/O ports 0x20/0x21/0xA0/0xA1 are always accessible at CPL 0.
-    unsafe {
-        let mut master_cmd = Port::<u8>::new(0x20);
-        let mut master_dat = Port::<u8>::new(0x21);
-        let mut slave_cmd = Port::<u8>::new(0xA0);
-        let mut slave_dat = Port::<u8>::new(0xA1);
-        // ICW1: begin init sequence (IC4 needed)
-        master_cmd.write(0x11);
-        slave_cmd.write(0x11);
-        // ICW2: vector offset
-        // Master: IRQ0 → vector 0x30; slave: IRQ8 → vector 0x38.
-        master_dat.write(PIC_VECTOR_BASE);
-        slave_dat.write(PIC_VECTOR_BASE + 8);
-        // ICW3: master/slave wiring
-        master_dat.write(0x04);
-        slave_dat.write(0x02);
-        // ICW4: 8086 mode
-        master_dat.write(0x01);
-        slave_dat.write(0x01);
-        // OCW1: on the master, IRQ1 (keyboard) and IRQ2 (the slave's
-        // cascade); on the slave, IRQ12 (the mouse). All others masked.
-        master_dat.write(0xF9); // 1111_1001
-        slave_dat.write(0xEF); // 1110_1111
-                               // Le contrôleur 8042 doit avoir son clavier activé avant que IRQ1
-                               // ne produise quoi que ce soit (les émulateurs stricts — VirtualBox
-                               // — et le matériel réel l'exigent ; QEMU tolère l'oubli) ; de même
-                               // la souris de son port auxiliaire pour IRQ12.
-        crate::ps2::controller_enable_keyboard();
-    }
+    // ── 0. The 8259s, then the 8042 ──────────────────────────────────────────
+    crate::pic::init();
+    // Le contrôleur 8042 doit avoir son clavier activé avant que IRQ1 ne
+    // produise quoi que ce soit (les émulateurs stricts — VirtualBox — et le
+    // matériel réel l'exigent ; QEMU tolère l'oubli) ; de même la souris de son
+    // port auxiliaire pour IRQ12.
+    // SAFETY: interrupts are disabled (init's contract), at CPL 0.
+    unsafe { crate::ps2::controller_enable_keyboard() };
     // SAFETY: interrupts are still disabled (init), after the keyboard.
     match unsafe { crate::ps2::controller_enable_mouse() } {
         Some(size) => log::info!("HAL PS/2: keyboard IRQ1 and mouse IRQ12 enabled ({size}-byte packets)"),

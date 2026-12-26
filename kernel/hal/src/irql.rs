@@ -21,9 +21,10 @@
 //! in tests): an ISR that interrupts a raise or a lower restores exactly the
 //! CR8 it found ([`enter_interrupt`], [`exit_interrupt`]).
 //!
-//! Exception: the PS/2 keyboard comes through the 8259 as ExtINT, which the
-//! TPR does not mask. Until it is routed through the IOAPIC, its ISR can
-//! interrupt code above DEVICE_LEVEL; it then leaves that IRQL as it is.
+//! Exception: the keyboard, the mouse and the PCI cards' lines (`hal::pic`) come
+//! through the 8259 as ExtINT, which the TPR does not mask. Until they are
+//! routed through the IOAPIC, their ISRs can interrupt code above DEVICE_LEVEL;
+//! they then leave that IRQL as it is, and take no lock.
 //!
 //! In debug builds, `assert_alloc_safe()` fires if heap allocation is
 //! attempted at IRQL >= DISPATCH_LEVEL, matching NT kernel behaviour.
@@ -255,7 +256,7 @@ pub fn request_apc() {
 /// From an ISR prologue: raises the IRQL to the ISR's `level` and returns the
 /// interrupted IRQL, for [`exit_interrupt`]. The APIC only delivers an
 /// interrupt above the current IRQL, so `level` is above it, except for the
-/// 8259's ExtINT interrupts (PS/2 keyboard), which the TPR does not mask:
+/// 8259's ExtINT interrupts (`hal::pic`), which the TPR does not mask:
 /// those leave a higher IRQL as it is.
 ///
 /// # IRQL: In an ISR, interrupts disabled.

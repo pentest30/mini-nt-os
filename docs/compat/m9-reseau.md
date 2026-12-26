@@ -10,7 +10,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 |---|---|---|
 | 1 | La carte Intel 82540EM, un échange ARP | fait |
 | 2 | La crate `kernel/net` et `smoltcp`, la boucle locale, un `ping` | fait |
-| 2 bis | Le thread du réseau et les interruptions de la carte | |
+| 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | |
 | 4 | AFD : UDP, TCP en client puis en serveur, `select`, les événements | |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
@@ -40,8 +40,7 @@ Relevé le 2026-12-26 dans les sources de ReactOS 0.4.16 (`51bfc703`), lues comm
 - **Les catalogues de Winsock** ne sont pas dans la ruche : ils viennent de `nettcpip.inf`, que `syssetup` installe.
 
 Ce qui manque à Mino pour cela, avant toute pile : NtCreateFile refuse un attribut étendu ; un contrôle de périphérique
-(`io::device_file::Control`) ne sait pas trouver le fichier d'un autre handle ; seules les IRQ 1 et 12 arrivent, par le
-8259.
+(`io::device_file::Control`) ne sait pas trouver le fichier d'un autre handle.
 
 ## Étape 1 — La carte et sa première trame (2026-12-26)
 
@@ -61,7 +60,7 @@ tampon qu'en dehors. Un anneau garde toujours un descripteur dehors, car une tê
 longueur que donne la carte est vérifiée avant de servir.
 
 Au démarrage, `ntoskrnl::net` trouve la carte et la journalise, sans la mettre en route : rien ne lirait ce qu'elle
-reçoit avant l'étape 2.
+reçoit avant l'étape 2 bis.
 
 **La vérification.** Le scénario `net-arp` (AMD et Intel ; `net-ping` depuis l'étape 2) : la feature `test-net` met la
 carte en route et demande 300 fois par ARP qui a `10.0.2.2`, la passerelle que joue QEMU. C'est plus que les descripteurs des deux anneaux, qui
@@ -79,7 +78,7 @@ main, le 2026-12-26. Sa passerelle répond avec une autre adresse Ethernet que c
 **Le réseau des scénarios est fermé.** `net = e1000` donne une carte coupée de l'hôte et du monde (`restrict=on` de QEMU).
 Sans cette clé, un scénario n'a plus de carte du tout : QEMU en ajoutait une par défaut, ouverte sur le réseau de l'hôte.
 
-**Pas encore** : les interruptions (tout se scrute), les sommes de contrôle faites par la carte. Une vraie
+**Pas encore** : les sommes de contrôle faites par la carte. Une vraie
 82540EM peut refuser la remise à zéro par ses registres en mémoire (un erratum) ; seules des cartes émulées sont visées.
 
 ## Étape 2 — La pile TCP/IP et un `ping` (2026-12-26)
@@ -126,9 +125,68 @@ viendront avec ce qui s'en sert. Le journal de `smoltcp` n'est pas lié : il éc
   pleine.
 
 **Pas encore.**
-- Rien ne met la carte en route hors de la feature `test-net` : la pile est faite, aucun programme ne l'atteint avant
-  AFD (étape 4).
-- Le thread du réseau et les interruptions (étape 2 bis) : le test scrute la carte toutes les millisecondes.
+- Aucun programme n'atteint la pile avant AFD (étape 4).
 - L'échange TCP que demande l'ADR-035.
 - Dans `127.0.0.0/8`, seule `127.0.0.1` répond. Une seule carte.
 - Un voisin qui annonce plus de trente adresses par seconde peut retarder la boucle locale d'une seconde au plus.
+
+## Étape 2 bis — Les interruptions de la carte et le thread du réseau (2026-12-26)
+
+**La carte marche dès le démarrage**, et non plus dans un test seulement. `ntoskrnl::net` la met en route sous la pile, ouvre
+sa ligne d'interruption et lance un thread qui sert les deux. Elle n'a pas encore d'adresse : la pile jette ce qu'elle
+reçoit. Sans carte, rien ne change ; la boucle locale seule viendra avec AFD.
+
+**Le chemin d'une trame.**
+
+| Qui | Ce qu'il fait |
+|---|---|
+| l'interruption (`hal::pic`, `e1000::card::Interrupts::claim`) | lit la cause, ce qui l'efface, ferme toutes les causes de la carte, met un DPC dans la file |
+| le DPC | réveille le thread |
+| le thread (`ntoskrnl::net::serve`) | fait avancer la pile jusqu'à ce que rien n'attende, rouvre la carte, la regarde encore une fois, se rendort |
+
+Tant que le thread lit, la carte n'interrompt pas, même si les trames se suivent. `net::Pace` décide de la suite : dormir
+jusqu'à une trame, ou jusqu'à l'heure que donne la pile ; laisser le processeur une milliseconde après seize passages pleins,
+car un voisin peut inonder la carte. Le thread a la priorité 13 : au-dessus des programmes ordinaires, sous le temps réel.
+
+**Le regard de plus après la réouverture** évite de perdre une trame arrivée entre la dernière lecture et la réouverture :
+il ne compte pas sur la carte pour interrompre alors.
+
+**Les lignes des cartes PCI** (`hal::pic`) : 5, 9, 10 et 11, celles qu'aucun appareil d'un PC ne possède. Le firmware dit laquelle
+la carte a (registre de configuration 0x3C). Elles se déclenchent sur un niveau : la carte tient la ligne jusqu'à ce que
+sa cause parte. Trois cas en découlent.
+- **Une autre carte tient la ligne** : elle interromprait sans fin. Au bout de seize interruptions de suite que le pilote ne
+  reconnaît pas, la ligne est fermée, et le pilote prévenu.
+- **La ligne retombe trop tôt** : le 8259 donne alors l'IRQ 7, ou l'IRQ 15 pour le second contrôleur. L'IRQ 15 n'avait pas de
+  handler et arrêtait le système (STOP 0x7F, essayé en le retirant de nouveau).
+- **L'interruption n'arrive jamais** (une ligne mal notée par le firmware) : au départ, le thread demande à la carte de
+  s'interrompre une fois, et attend 100 ms.
+
+**Sans interruption**, le thread regarde la carte toutes les 10 ms et le journal le dit. Le réseau marche, plus lentement.
+
+**C'est provisoire.** Le 8259 ne mène qu'au processeur de démarrage et n'a que ces quatre lignes. L'I/O APIC ferait mieux, mais
+son câblage est dans l'AML de l'ACPI (`_PRT`), que Mino n'exécute pas. Les cartes récentes interrompent par message (MSI), sans
+ligne ; la 82540EM de QEMU ne le sait pas.
+
+**La vérification.**
+- `net-ping` (AMD et Intel) : 300 réponses de la passerelle, 300 interruptions ; 384 et 391 ms en tout, dont l'attente du
+  test. Puis aucun passage du thread en une seconde de repos. Puis le test renie l'interruption de la carte, comme si une
+  autre tenait la ligne : la ligne se ferme, et dix réponses arrivent encore. Le scénario échoue si les réponses viennent
+  par l'horloge, ou si le thread ne se repose pas.
+- `smoke` provoque les trois interruptions parasites (IRQ 7, IRQ 15, celle de l'APIC) : chacune revient.
+- Sur l'hôte : la fausse carte tient sa ligne comme la vraie ; une ligne que personne ne reconnaît se ferme ; et une trame
+  qui arrive à chacun des moments du tour du thread est toujours lue avant qu'il dorme. Vingt altérations de
+  `hal::pic`, `hal::pci`, `e1000` et `net::Pace` sont chacune vues par ces tests ; une ne l'était pas d'abord : il manquait
+  l'interruption d'un lien qui change. La boucle du thread (`ntoskrnl::net::serve`) n'a pas de test hôte : `net-ping` la
+  couvre.
+- À la main, une fois, le 2026-12-26 : le même noyau dans une machine VirtualBox 7.2 jetable (82540EM en NAT), 300
+  réponses, 300 interruptions, 559 ms.
+
+**Pas vérifié.**
+- L'interruption d'un côté et ce qui appelle la pile de l'autre, sur deux processeurs : le test passe avant que les autres
+  démarrent. À faire avec AFD.
+- Une interruption de la carte prise en mode utilisateur : `net-ping` n'a pas de programme.
+- Deux cartes sur une même ligne : le test ne fait que renier la sienne.
+
+**Pas encore.**
+- Un seul pilote par ligne. Un second pilote sur la même ligne est refusé et doit scruter sa carte.
+- La fin d'un envoi n'interrompt pas : une pile qui trouve la carte pleine réessaie une milliseconde plus tard.

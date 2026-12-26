@@ -8,9 +8,10 @@
 //! ([`card::Card::bring_up`] : remise à zéro, adresse MAC, un anneau de
 //! réception et un d'émission), puis échange des trames Ethernet entières,
 //! sans leur somme de contrôle ([`card::Card::send`], [`card::Card::receive`]).
+//! Ses interruptions ([`card::Interrupts`]) disent quand la regarder.
 //!
-//! Pas encore : les interruptions (tout se scrute, IMC les masque), les sommes
-//! de contrôle calculées par la carte, les groupes multicast. Seules des
+//! Pas encore : les sommes de contrôle calculées par la carte, les groupes
+//! multicast. Seules des
 //! cartes émulées ont été essayées (QEMU, VirtualBox) : une vraie 82540EM peut refuser une remise
 //! à zéro écrite par ses registres en mémoire (un erratum d'Intel).
 
@@ -55,11 +56,21 @@ impl Adapter {
         pci::memory_bar(self.function, 0)
     }
 
-    /// Lui permet de répondre à ses registres et de lire et écrire la mémoire.
+    /// Lui permet de répondre à ses registres, de lire et écrire la mémoire et
+    /// de lever sa ligne d'interruption.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL, au démarrage (`hal::pci`).
     pub fn enable(&self) {
         pci::enable_bus_master(self.function);
+        pci::enable_interrupt(self.function);
+    }
+
+    /// Sa ligne d'interruption (`hal::pic`), si le firmware lui en a donné une.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL, au démarrage (`hal::pci`).
+    pub fn line(&self) -> Option<u8> {
+        pci::interrupt_line(self.function)
     }
 }

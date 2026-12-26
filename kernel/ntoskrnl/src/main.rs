@@ -380,7 +380,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     }
     // What the SVGA II card offers (VirtualBox's, 3D included), if there is one.
     svga::start();
-    // The network card (M9), found only.
+    // The network card (M9) and the thread of its TCP/IP stack.
     net::start();
     hal::idt::set_user_fault_hook(Some(user_fault));
     // What NtShutdownSystem(ShutdownPowerOff) needs to power the machine off.
@@ -414,6 +414,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
         core::ptr::null_mut(),
     );
     tpr_self_test();
+    spurious_interrupt_self_test();
     clock_self_test();
     deferred_preemption_self_test();
     quantum_self_test();
@@ -974,6 +975,21 @@ fn tpr_self_test() {
         "pending clock interrupt not delivered on IRQL drop"
     );
     log::info!("[smoke] TPR: clock ticks at DISPATCH_LEVEL, masked at HIGH_LEVEL, delivered on drop");
+}
+
+/// The spurious interrupts of the APIC and of both 8259s come back: a level
+/// line that falls before the processor asks for its vector brings IRQ7 or
+/// IRQ15, whichever lines are open (`hal::pic`). Without a handler, IRQ15 was a
+/// STOP.
+fn spurious_interrupt_self_test() {
+    const _: () = assert!(hal::pic::VECTOR_BASE == 0x30);
+    // SAFETY: interrupt gates of the kernel's IDT, whose handlers return; the
+    // end of interrupt that IRQ15's sends to the master 8259 finds none in
+    // service, interrupts being masked.
+    unsafe {
+        core::arch::asm!("pushfq", "cli", "int 0xFF", "int 0x37", "int 0x3F", "popfq");
+    }
+    log::info!("[smoke] spurious interrupts: IRQ7, IRQ15 and the APIC's come back");
 }
 
 /// The clock (ADR-026): the time masked at HIGH_LEVEL is not lost. The APIC
