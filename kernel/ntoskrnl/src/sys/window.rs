@@ -8,7 +8,7 @@
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use abi::ntstatus::{NtStatus, STATUS_NO_MEMORY};
+use abi::ntstatus::NtStatus;
 use abi::user::{
     LargeUnicodeString32, WindowPlacement32, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOREDRAW, SWP_NOSIZE, SWP_NOZORDER, SW_MAX,
@@ -22,9 +22,6 @@ use win32k::window::CreateParams;
 fn is_atom(address: u32) -> bool {
     address >> 16 == 0
 }
-
-/// Le bit `bAnsi` d'un `LARGE_STRING` : sa chaîne est en ANSI.
-const LARGE_STRING_ANSI: u32 = 0x8000_0000;
 
 /// ProbeAndCaptureLargeString : la chaîne Unicode d'un `LARGE_STRING`,
 /// sans regarder son bit `bAnsi`, comme ReactOS : user32 ne pose que
@@ -47,13 +44,8 @@ fn capture_text(address: u32) -> Result<Vec<u16>, NtStatus> {
 /// le disent.
 fn capture(address: u32, honor_ansi: bool) -> Result<Vec<u16>, NtStatus> {
     let string = UserPtr::<LargeUnicodeString32>::new(address).read()?;
-    let ansi = honor_ansi && string.maximum_length_ansi & LARGE_STRING_ANSI != 0;
-    let length = if ansi { string.length } else { string.length & !1 };
-    // It goes to the heap of a desktop, which holds no longer one.
-    if length > win32k::desktop::DESKTOP_HEAP_SIZE {
-        return Err(STATUS_NO_MEMORY);
-    }
-    let mut bytes = alloc::vec![0u8; length as usize];
+    let (length, ansi) = win32k::desktop::text_extent(&string, honor_ansi)?;
+    let mut bytes = alloc::vec![0u8; length];
     if !bytes.is_empty() {
         probe_for_read(u64::from(string.buffer), bytes.len(), if ansi { 1 } else { 2 })?;
         copy_from_user(&mut bytes, u64::from(string.buffer))?;

@@ -14,6 +14,7 @@
 #define TAG "[bigfile] "
 
 __declspec(dllimport) LONG NTAPI NtAddAtom(const WCHAR *name, ULONG bytes, USHORT *atom);
+__declspec(dllimport) LONG NTAPI NtFindAtom(const WCHAR *name, ULONG bytes, USHORT *atom);
 #define STATUS_INVALID_PARAMETER_NT ((LONG)0xC000000D)
 
 static void fail(const char *what)
@@ -38,7 +39,7 @@ DWORD WINAPI GuiStartup(void)
 {
     static unsigned char bytes[4096];
     static WCHAR name[256];
-    USHORT atom = 0;
+    USHORT atom = 0, found = 0;
     HANDLE file;
     DWORD done;
     DbgPrint(TAG "started\n");
@@ -63,6 +64,8 @@ DWORD WINAPI GuiStartup(void)
     if (NtAddAtom(name, 0xF0000000u, &atom) != STATUS_INVALID_PARAMETER_NT) fail("an atom of 3.75 GiB");
     if (NtAddAtom(name, 256 * 2, &atom) != STATUS_INVALID_PARAMETER_NT) fail("an atom of 256 characters");
     if (NtAddAtom(name, 255 * 2, &atom) != 0 || atom < 0xC000) fail("an atom of 255 characters");
+    if (NtFindAtom(name, 0xF0000000u, &found) != STATUS_INVALID_PARAMETER_NT) fail("a search for 3.75 GiB");
+    if (NtFindAtom(name, 255 * 2, &found) != 0 || found != atom) fail("the atom of 255 characters, found");
     DbgPrint(TAG "step 3: an atom of 3.75 GiB refused, one of 255 characters made\n");
     DbgPrint(TAG "done\n");
     ExitProcess(0);
