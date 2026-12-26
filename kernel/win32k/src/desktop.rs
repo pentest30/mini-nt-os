@@ -27,7 +27,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use abi::ntstatus::{NtStatus, STATUS_NO_MEMORY, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_INVALID};
 use abi::object::{AccessMask, GenericMapping};
-use abi::user::{DeskInfoHead32, ListEntry32, NB_HOOKS};
+use abi::user::{DeskInfoHead32, LargeUnicodeString32, ListEntry32, NB_HOOKS};
 use hal::sync::KSpinLock;
 use mm::section::Section;
 use mm::vad::PageProtect;
@@ -95,6 +95,27 @@ pub const DESKTOP_HEAP_SIZE: u32 = 3 * 1024 * 1024;
 /// Celle du bureau `Winlogon` et des bureaux d'une station sans entrée ni
 /// sortie (gdwWinlogonSectionSize, gdwNOIOSectionSize).
 pub const SMALL_DESKTOP_HEAP_SIZE: u32 = 128 * 1024;
+
+/// Le bit `bAnsi` d'un `LARGE_STRING` : sa chaîne est en ANSI.
+const LARGE_STRING_ANSI: u32 = 0x8000_0000;
+
+/// Ce qu'il faut copier du `LARGE_STRING` d'un programme : ses octets, et s'ils
+/// sont en ANSI (son `bAnsi`, si `honor_ansi`).
+///
+/// # Errors
+/// `STATUS_NO_MEMORY` au-delà du plus grand tas d'un bureau, où son texte
+/// irait : sa longueur a 32 bits, et le noyau prenait autant de mémoire.
+///
+/// # IRQL
+/// Quelconque.
+pub fn text_extent(string: &LargeUnicodeString32, honor_ansi: bool) -> Result<(usize, bool), NtStatus> {
+    let ansi = honor_ansi && string.maximum_length_ansi & LARGE_STRING_ANSI != 0;
+    let length = if ansi { string.length } else { string.length & !1 };
+    if length > DESKTOP_HEAP_SIZE {
+        return Err(STATUS_NO_MEMORY);
+    }
+    Ok((length as usize, ansi))
+}
 
 /// La taille du tas d'un bureau nommé `name`, sur une station interactive
 /// ou non.
@@ -502,6 +523,23 @@ pub fn switch_to(desktop: &Arc<Object<Desktop>>, session: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_text_is_no_longer_than_the_heap_of_its_desktop() {
+        const HEAP: u32 = DESKTOP_HEAP_SIZE;
+        let of = |length, bits, honor_ansi| {
+            text_extent(&LargeUnicodeString32 { length, maximum_length_ansi: bits, buffer: 0x1_0000 }, honor_ansi)
+        };
+        assert_eq!(of(11, 0, true), Ok((10, false)), "whole UTF-16 units");
+        assert_eq!(of(11, LARGE_STRING_ANSI, true), Ok((11, true)));
+        assert_eq!(of(11, LARGE_STRING_ANSI, false), Ok((10, false)));
+        assert_eq!(of(HEAP, 0, true), Ok((HEAP as usize, false)));
+        for length in [HEAP + 2, 0xF000_0000, u32::MAX] {
+            for bits in [0, LARGE_STRING_ANSI] {
+                assert_eq!(of(length, bits, true), Err(STATUS_NO_MEMORY), "{length:#x}");
+            }
+        }
+    }
 
     #[test]
     fn free_ranges_are_taken_first_fit_and_merged_back() {

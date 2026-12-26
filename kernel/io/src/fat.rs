@@ -1391,6 +1391,22 @@ impl<D: BlockDevice> FatVolume<D> {
         Ok(())
     }
 
+    /// Writes zeros in the bytes `from` to `to` of the chain from `first`, as
+    /// [`write_into`](Self::write_into) does, a block at a time: a program
+    /// chooses how many there are.
+    fn write_zeros(&self, first: u32, from: u64, to: u64, fresh: u64) -> Result<(), FatError> {
+        const BLOCK: u64 = MAX_RUN_BYTES as u64;
+        let zeros = vec![0u8; to.saturating_sub(from).min(BLOCK) as usize];
+        let mut at = from;
+        while at < to {
+            // Up to a multiple of the block: whole sectors, but at the ends.
+            let take = (BLOCK - at % BLOCK).min(to - at);
+            self.write_into(first, at, &zeros[..take as usize], fresh)?;
+            at += take;
+        }
+        Ok(())
+    }
+
     /// Writes `data` at `offset` in the file of first cluster `*first` and
     /// size `*size`, which grows to hold it (the gap between the old end and
     /// `offset` reads as zeros); both are updated. `Full` past 4 GiB or
@@ -1426,8 +1442,7 @@ impl<D: BlockDevice> FatVolume<D> {
         let written = (|| {
             if offset > u64::from(*size) {
                 // Bytes past the old end may hold what a truncation left there.
-                let gap = vec![0u8; (offset - u64::from(*size)) as usize];
-                self.write_into(chain, u64::from(*size), &gap, fresh)?;
+                self.write_zeros(chain, u64::from(*size), offset, fresh)?;
             }
             self.write_into(chain, offset, data, fresh)?;
             let chain_end = count as u64 * per_cluster;
@@ -1437,9 +1452,7 @@ impl<D: BlockDevice> FatVolume<D> {
                 // made from zeros.
                 let bps = self.bytes_per_sector() as u64;
                 let rest = if end >= fresh { end.next_multiple_of(bps) } else { end };
-                if rest < chain_end {
-                    self.write_into(chain, rest, &vec![0u8; (chain_end - rest) as usize], fresh)?;
-                }
+                self.write_zeros(chain, rest, chain_end, fresh)?;
             }
             Ok(())
         })();
@@ -1455,9 +1468,8 @@ impl<D: BlockDevice> FatVolume<D> {
     /// and size `*size` to `new_size`; both are updated.
     pub fn set_file_size(&self, first: &mut u32, size: &mut u32, new_size: u32, hint: u32) -> Result<(), FatError> {
         if new_size > *size {
-            let zeros = vec![0u8; (new_size - *size) as usize];
-            let at = u64::from(*size);
-            return self.write_file(first, size, at, &zeros, hint);
+            // Nothing written at its new end: all of it is a gap.
+            return self.write_file(first, size, u64::from(new_size), &[], hint);
         }
         self.set_chain_length(first, new_size.div_ceil(self.cluster_bytes()) as usize, hint, true)?;
         *size = new_size;

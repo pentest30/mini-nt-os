@@ -58,10 +58,10 @@ use abi::file::{
 };
 use abi::ntstatus::{
     NtStatus, STATUS_ACCESS_DENIED, STATUS_BUFFER_OVERFLOW, STATUS_CANNOT_DELETE, STATUS_DELETE_PENDING,
-    STATUS_DISK_FULL, STATUS_FILE_CORRUPT_ERROR, STATUS_FILE_IS_A_DIRECTORY, STATUS_INVALID_DEVICE_REQUEST,
-    STATUS_INVALID_PARAMETER, STATUS_MEDIA_WRITE_PROTECTED, STATUS_NOT_A_DIRECTORY, STATUS_NOT_SAME_DEVICE,
-    STATUS_NO_MORE_FILES, STATUS_NO_SUCH_FILE, STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_INVALID,
-    STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OBJECT_TYPE_MISMATCH, STATUS_SUCCESS,
+    STATUS_DISK_FULL, STATUS_FILE_CORRUPT_ERROR, STATUS_FILE_IS_A_DIRECTORY, STATUS_INSUFFICIENT_RESOURCES,
+    STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_PARAMETER, STATUS_MEDIA_WRITE_PROTECTED, STATUS_NOT_A_DIRECTORY,
+    STATUS_NOT_SAME_DEVICE, STATUS_NO_MORE_FILES, STATUS_NO_SUCH_FILE, STATUS_OBJECT_NAME_COLLISION,
+    STATUS_OBJECT_NAME_INVALID, STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OBJECT_TYPE_MISMATCH, STATUS_SUCCESS,
 };
 use hal::sync::KSpinLock;
 use ob::{create_object, downcast, AccessMask, GenericMapping, Object, ObjectRef, ObjectType, Parsed};
@@ -710,12 +710,16 @@ impl File {
             .is_some_and(|identity| crate::section_cache::image_held(self.volume.cache_id(), identity))
     }
 
-    /// Le fichier en entier.
+    /// Le fichier en entier ; `STATUS_INSUFFICIENT_RESOURCES` s'il ne tient pas
+    /// en mémoire.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
     pub fn read_all(&self) -> Result<Vec<u8>, NtStatus> {
-        let mut bytes = vec![0u8; self.node()?.size as usize];
+        let size = self.node()?.size as usize;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(size).map_err(|_| STATUS_INSUFFICIENT_RESOURCES)?;
+        bytes.resize(size, 0);
         if self.read(0, &mut bytes)? != bytes.len() {
             return Err(STATUS_FILE_CORRUPT_ERROR);
         }
