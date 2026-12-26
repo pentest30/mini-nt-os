@@ -12,8 +12,8 @@ Le modèle est `deepseek-v4.1-flash-free`, gratuit et rapide : ce qu'il ne signa
 | 1. Appels système | finie, rapport rendu (3 constats) |
 | 2. Fichiers piégés (FAT, ruches, PE) | arrêtée avant son rapport : ses notes de travail seulement ; polices, NTFS et partitions pas relus |
 | 3. Pilotes (son, carte 3D, carte réseau) et DMA | arrêtée à sa limite de 25 minutes, sans rapport : ses notes de travail seulement |
-| 4. Objets et droits (Ob, Se, Ps) | en cours, pas encore évaluée |
-| 5. win32k | pas commencée |
+| 4. Objets et droits (Ob, Ps, Se, Lpc, Ex) | **pas relue** : quota gratuit d'OpenCode épuisé |
+| 5. win32k | **pas relue** : même raison |
 
 ## Ce que cet audit cherche
 
