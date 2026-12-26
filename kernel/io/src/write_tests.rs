@@ -190,6 +190,39 @@ fn truncation_gives_clusters_back() {
     assert_clean(volume);
 }
 
+/// The zeros of an extension used to be made in memory, all of them, before
+/// the volume was asked for a cluster: a program stopped the system by
+/// SetEndOfFile at 3.75 GiB, or by a byte written far past the end.
+#[test]
+fn a_file_grows_by_blocks_whatever_it_grows_by() {
+    use crate::sector_cache::tests::largest_allocation;
+    const FAR: u32 = 16 * 1024 * 1024 + 700;
+    let volume = FatVolume::mount(fat32(FSCK_CLUSTERS)).unwrap();
+    let start: Vec<u8> = (0..1300u32).map(|i| (i % 251) as u8 + 1).collect();
+    for by_a_write in [false, true] {
+        let (mut first, mut size) = (0, 0);
+        volume.write_file(&mut first, &mut size, 0, &start, 3).unwrap();
+        let largest = largest_allocation(|| match by_a_write {
+            false => volume.set_file_size(&mut first, &mut size, FAR, 3).unwrap(),
+            true => volume.write_file(&mut first, &mut size, u64::from(FAR) - 3, b"END", 3).unwrap(),
+        });
+        assert!(largest <= 256 * 1024, "a block of {largest} bytes");
+        let back = read_all(&volume, first, size);
+        assert_eq!((back.len(), &back[..1300]), (FAR as usize, &start[..]));
+        let end = back.len() - 3;
+        assert!(back[1300..end].iter().all(|&b| b == 0), "zeros between");
+        assert_eq!(&back[end..], if by_a_write { b"END" } else { b"\0\0\0" });
+        volume.set_file_size(&mut first, &mut size, 0, 3).unwrap();
+    }
+    // Far more than the volume has: refused, and nothing kept.
+    let (mut first, mut size) = (0, 0);
+    volume.write_file(&mut first, &mut size, 0, &start, 3).unwrap();
+    let before = (volume.chain(first).unwrap(), volume.free_clusters().unwrap());
+    assert_eq!(volume.set_file_size(&mut first, &mut size, 48 * 1024 * 1024, 3), Err(FatError::Full));
+    assert_eq!((volume.chain(first).unwrap(), volume.free_clusters().unwrap()), before);
+    assert_eq!(read_all(&volume, first, size), start);
+}
+
 #[test]
 fn a_full_volume_refuses_and_keeps_what_was_there() {
     let volume = FatVolume::mount(fat32(8)).unwrap();

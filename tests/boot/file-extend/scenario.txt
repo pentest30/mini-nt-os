@@ -1,0 +1,21 @@
+# Sizes that a program chooses, far beyond the memory (tests/native/bigfile1.c,
+# MinGW, linked to ReactOS's kernel32): BIGFILE1.EXE takes the place of
+# winlogon.exe. SetEndOfFile at 3.75 GiB made as many zeros in the kernel's
+# memory before it asked for a cluster, and stopped the system (found by a
+# security audit, 2026-12-26); it fails with ERROR_DISK_FULL, and the file
+# keeps its size. The name of an atom was copied whatever its length: past 255
+# characters, it is refused.
+features = test-smss
+requires = userland, native
+initial-command = BIGFILE1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [bigfile] started
+expect = [bigfile] step 1: 3.75 GiB refused, the disk is full
+expect = [bigfile] step 2: 1 MiB, the bytes then zeros
+expect = [bigfile] step 3: an atom of 3.75 GiB refused, one of 255 characters made
+expect = [bigfile] done
+
+forbid = *** STOP:
+forbid = [bigfile] FAIL

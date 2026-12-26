@@ -5,6 +5,7 @@
 LIBRARY ntdll.dll
 EXPORTS
 DbgPrint
+NtAddAtom@12
 NtClose@4
 NtDeviceIoControlFile@40
 NtFsControlFile@40

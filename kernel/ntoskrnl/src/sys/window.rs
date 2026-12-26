@@ -8,7 +8,7 @@
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use abi::ntstatus::NtStatus;
+use abi::ntstatus::{NtStatus, STATUS_NO_MEMORY};
 use abi::user::{
     LargeUnicodeString32, WindowPlacement32, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOREDRAW, SWP_NOSIZE, SWP_NOZORDER, SW_MAX,
@@ -49,6 +49,10 @@ fn capture(address: u32, honor_ansi: bool) -> Result<Vec<u16>, NtStatus> {
     let string = UserPtr::<LargeUnicodeString32>::new(address).read()?;
     let ansi = honor_ansi && string.maximum_length_ansi & LARGE_STRING_ANSI != 0;
     let length = if ansi { string.length } else { string.length & !1 };
+    // It goes to the heap of a desktop, which holds no longer one.
+    if length > win32k::desktop::DESKTOP_HEAP_SIZE {
+        return Err(STATUS_NO_MEMORY);
+    }
     let mut bytes = alloc::vec![0u8; length as usize];
     if !bytes.is_empty() {
         probe_for_read(u64::from(string.buffer), bytes.len(), if ansi { 1 } else { 2 })?;
