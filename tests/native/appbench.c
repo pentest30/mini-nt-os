@@ -822,16 +822,36 @@ static BOOL CALLBACK print_controls_of(HWND window, LPARAM pid)
     return TRUE;
 }
 
-/* The text on the clipboard (CF_UNICODETEXT), line by line. */
+/* The text on the clipboard (CF_UNICODETEXT), line by line. A program that
+   copies changes the clipboard, then keeps it open while it offers its
+   formats: Writer for more than two seconds on a slow host. Said when it is
+   long, with the window that has it. */
+#define CLIPBOARD_WAIT_MS 60000
 static char clipboard_text[4096];
 static void print_clipboard(void)
 {
-    BOOL opened = FALSE;
-    for (unsigned int tries = 0; tries < 20 && !(opened = OpenClipboard(0)); ++tries) Sleep(100);
-    if (!opened) {
-        DbgPrint(TAG "route clipboard: not opened (error %lu)\n", GetLastError());
-        return;
+    DWORD started = GetTickCount(), waited;
+    while (!OpenClipboard(0)) {
+        DWORD error = GetLastError();
+        waited = GetTickCount() - started;
+        if (waited >= CLIPBOARD_WAIT_MS) {
+            DbgPrint(TAG "route clipboard: not opened in %lu ms (error %lu)\n", waited, error);
+            return;
+        }
+        if (waited / 1000 != (waited + 100) / 1000) {
+            HWND holder = GetOpenClipboardWindow();
+            WCHAR class_name[64] = {0};
+            char line[64];
+            DWORD pid = 0;
+            GetWindowThreadProcessId(holder, &pid);
+            GetClassNameW(holder, class_name, 64);
+            DbgPrint(TAG "route clipboard held for %lu ms by window %p, class \"%s\", PID %lu\n", waited, holder,
+                     narrow(class_name, line, sizeof(line)), pid);
+        }
+        Sleep(100);
     }
+    waited = GetTickCount() - started;
+    if (waited >= 1000) DbgPrint(TAG "route clipboard opened after %lu ms\n", waited);
     HANDLE data = GetClipboardData(CF_UNICODETEXT);
     const WCHAR *text = data ? GlobalLock(data) : 0;
     if (text) {

@@ -131,8 +131,9 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
 - Un thème libre de style XP (aucune ressource Microsoft).
 
 **Critères de sortie**
-- [ ] Une liste de 10 applications libres de l'ère XP ([la liste](compat/applications.md#la-liste-du-m7-premier-critère),
-  arrêtée le 2026-11-17) s'installe et s'exécute.
+- [x] Une liste de 10 applications libres de l'ère XP ([la liste](compat/applications.md#la-liste-du-m7-premier-critère),
+  arrêtée le 2026-11-17) s'installe et s'exécute (les scénarios `app-*`, tous passés sur la même version
+  [le 2026-12-26](compat/applications.md#les-dix-sur-la-même-version-le-2026-12-26)).
 - [x] Une session complète (ouverture, travail, arrêt) se déroule sans erreur fatale ni fuite de pool mesurable
   (scénario `session-work`, le 2026-11-24 : [la mesure](compat/m6-logon.md#une-session-sans-fuite-de-pool-m7-le-2026-11-24),
   revue [le 2026-12-24](compat/m6-logon.md#cent-onze-kilo-octets-dun-coup-le-2026-12-24)).

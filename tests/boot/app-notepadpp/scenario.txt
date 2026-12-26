@@ -56,3 +56,4 @@ forbid = [appbench] route still running after
 forbid = [appbench] route did not start
 forbid = [appbench] route program ended by itself
 forbid = route file: the quick brown fox
+forbid = route clipboard: not opened

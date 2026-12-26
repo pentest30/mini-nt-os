@@ -70,3 +70,4 @@ forbid = [appbench] route still running after
 forbid = [appbench] route did not start
 forbid = [appbench] route program ended by itself
 forbid = steps beyond
+forbid = route clipboard: not opened
