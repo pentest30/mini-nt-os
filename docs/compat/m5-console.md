@@ -463,7 +463,7 @@ moment où Maj restait enfoncée. En chemin, l'anneau de `hal::ps2` compte ce qu
 sonde le dit ; il perdait sans rien dire.
 
 Le banc : le scénario `cmd` vérifie l'en-tête de `dir` (sans nom, numéro de série), les dates des fichiers de l'image
-(« 08/04/2004  12:00 PM »), la place libre (pas « 0 bytes free », pas de « 1601 »), `copy C:\KERNEL.BIN C:\K.BIN`
+(« 08/04/2004  12:00 PM », aucune date de 1601), la place libre (pas « 0 bytes free »), `copy C:\KERNEL.BIN C:\K.BIN`
 puis `dir /TC C:\K.BIN` (la date de création de la source), et `vol`.
 
 Depuis, la racine de `C:` change : les programmes de `tests/native/` que `xtask` y met, et les fichiers des
