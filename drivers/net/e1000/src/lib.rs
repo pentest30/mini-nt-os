@@ -11,7 +11,7 @@
 //!
 //! Pas encore : les interruptions (tout se scrute, IMC les masque), les sommes
 //! de contrôle calculées par la carte, les groupes multicast. Seules des
-//! cartes émulées ont été essayées : une vraie 82540EM peut refuser une remise
+//! cartes émulées ont été essayées (QEMU, VirtualBox) : une vraie 82540EM peut refuser une remise
 //! à zéro écrite par ses registres en mémoire (un erratum d'Intel).
 
 #![no_std]

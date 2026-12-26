@@ -15,6 +15,9 @@ use core::sync::atomic::{fence, Ordering};
 use hal::dma::Dma;
 
 /// The registers of the card, by offset in its memory BAR.
+///
+/// # IRQL
+/// Any, for both: one access to the card.
 pub trait Registers {
     fn read(&self, offset: usize) -> u32;
     fn write(&self, offset: usize, value: u32);
@@ -26,6 +29,9 @@ pub struct Mmio {
 }
 
 impl Mmio {
+    /// # IRQL
+    /// Any.
+    ///
     /// # Safety
     /// `base` is the kernel address of the card's register block
     /// ([`REGISTER_BYTES`] bytes), mapped for the system's life, and only this
@@ -294,6 +300,9 @@ impl<R: Registers> Card<R> {
     }
 
     /// The card's station address.
+    ///
+    /// # IRQL
+    /// Any.
     pub fn address(&self) -> MacAddress {
         self.address
     }
@@ -315,6 +324,9 @@ impl<R: Registers> Card<R> {
     }
 
     /// Frames received with an error since the start, all dropped.
+    ///
+    /// # IRQL
+    /// Any.
     pub fn damaged(&self) -> u64 {
         self.damaged
     }
@@ -354,10 +366,13 @@ impl<R: Registers> Card<R> {
     /// bytes for a whole one), header included, without its check sequence: its
     /// length, or `None` when none waits.
     ///
+    /// Damaged frames are skipped, one turn of the ring at most: a card that
+    /// gives nothing else cannot hold its caller.
+    ///
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn receive(&mut self, buffer: &mut [u8]) -> Option<usize> {
-        loop {
+        for _ in 0..RECEIVE_DESCRIPTORS {
             let index = self.next_receive;
             let descriptor = index * DESCRIPTOR_BYTES;
             let flags = self.receive_ring.read32(descriptor + FLAGS);
@@ -383,6 +398,7 @@ impl<R: Registers> Card<R> {
                 return Some(length);
             }
         }
+        None
     }
 }
 

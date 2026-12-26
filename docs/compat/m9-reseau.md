@@ -52,7 +52,7 @@ Software Developer's Manual*, 317453) :
 | `Adapter` | trouve la carte sur le PCI (8086:100E), donne ses registres (barre 0) et la maîtrise du bus |
 | `Card::bring_up` | masque ses interruptions, la remet à zéro, lit son adresse (RAL0 et RAH0, sinon son EEPROM), lance ses deux anneaux |
 | `Card::send` | copie une trame dans l'anneau d'émission (64 descripteurs) ; `Full` quand la carte n'en a rendu aucun |
-| `Card::receive` | copie la trame suivante de l'anneau de réception (128 descripteurs) ; une trame abîmée est comptée et sautée |
+| `Card::receive` | copie la trame suivante de l'anneau de réception (128 descripteurs) ; une trame abîmée est comptée et sautée, un tour d'anneau au plus par appel |
 | `Card::link` | le lien, sa vitesse, son duplex |
 
 Un descripteur appartient à la carte entre l'écriture de la queue de l'anneau et son bit DD : le pilote ne touche à son
@@ -72,8 +72,11 @@ Onze altérations du pilote (la queue d'un anneau trop loin, une erreur ignorée
 descripteur rendu sale, une interruption laissée ouverte…) sont chacune vues par ses tests. Une douzième ne l'était
 pas : la vérification qu'elle retirait était inutile, et elle est partie.
 
+Dans VirtualBox 7.2 (une machine jetable, 82540EM en NAT), le même noyau fait les mêmes 300 échanges : une fois, à la
+main, le 2026-12-26. Sa passerelle répond avec une autre adresse Ethernet que celle de QEMU.
+
 **Le réseau des scénarios est fermé.** `net = e1000` donne une carte coupée de l'hôte et du monde (`restrict=on` de QEMU).
 Sans cette clé, un scénario n'a plus de carte du tout : QEMU en ajoutait une par défaut, ouverte sur le réseau de l'hôte.
 
-**Pas encore** : les interruptions (tout se scrute), les sommes de contrôle faites par la carte, VirtualBox. Une vraie
+**Pas encore** : les interruptions (tout se scrute), les sommes de contrôle faites par la carte. Une vraie
 82540EM peut refuser la remise à zéro par ses registres en mémoire (un erratum) ; seules des cartes émulées sont visées.

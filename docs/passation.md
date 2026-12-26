@@ -9,8 +9,10 @@
   - **Les autres scénarios n'ont plus de carte réseau** : QEMU en donnait une par défaut, ouverte sur le réseau de l'hôte.
     `cargo xtask run` la garde.
   - **Vérifié** le 2026-12-26 : `net-arp` sur AMD et Intel, 300 échanges ARP avec la passerelle de QEMU, vus dans la
-    capture ; les tests du pilote contre une fausse carte, sur l'hôte.
-  - **Pas vérifié** : VirtualBox, une vraie carte.
+    capture ; le même échange dans VirtualBox 7.2 (NAT), une fois, à la main ; les tests du pilote contre une fausse
+    carte, sur l'hôte.
+  - **Pas vérifié** : une vraie carte ; sans carte réseau, les scénarios que la CI ne fait pas (`app-*`,
+    `d3d9-*`, `quake-timedemo`, `ghost-recon*`) n'ont pas été rejoués.
   - **Ensuite** : l'étape 2 de `m9-reseau.md` (la crate `kernel/net`, les interruptions de la carte, un `ping`).
   - **Le PC du mainteneur n'a que du Wi-Fi** (Realtek RTL8852BE) : pas de réseau dessus par ce chemin.
 

@@ -53,6 +53,8 @@ struct Fake {
     sending: Cell<Sending>,
     sent: RefCell<Vec<Vec<u8>>>,
     stuck_in_reset: bool,
+    /// Every descriptor given back gets a damaged frame at once.
+    flood: Cell<bool>,
 }
 
 impl Fake {
@@ -70,6 +72,7 @@ impl Fake {
             sending: Cell::new(Sending::AtOnce),
             sent: RefCell::default(),
             stuck_in_reset: false,
+            flood: Cell::new(false),
         }
     }
 
@@ -143,6 +146,9 @@ impl Registers for &Fake {
         self.set(offset, value);
         if offset == TDT && self.sending.get() == Sending::AtOnce {
             self.send_waiting();
+        }
+        if offset == RDT && self.flood.get() {
+            self.receive(&[0; 60], WHOLE | 1 << 8);
         }
     }
 }
@@ -267,6 +273,7 @@ fn frames_come_in_in_order_around_the_ring() {
         }
         assert_eq!(card.receive(&mut buffer), None);
     }
+    assert_eq!(card.damaged(), 0, "a descriptor given back says nothing of its last frame");
 }
 
 #[test]
@@ -298,4 +305,15 @@ fn a_damaged_frame_is_dropped_and_the_next_one_comes() {
     assert_eq!(card.receive(&mut buffer), Some(61));
     assert_eq!(buffer[..61], frame(61, 5)[..]);
     assert_eq!(card.damaged(), 4);
+}
+
+#[test]
+fn a_card_that_gives_only_damaged_frames_does_not_hold_its_caller() {
+    let (fake, mut host) = (Fake::new(), Host::new());
+    let mut card = Card::bring_up(&fake, host.memory()).unwrap();
+    let mut buffer = [0; MAXIMUM_FRAME];
+    fake.flood.set(true);
+    while fake.receive(&[0; 60], WHOLE | 1 << 8) {}
+    assert_eq!(card.receive(&mut buffer), None);
+    assert_eq!(card.damaged(), RECEIVE_DESCRIPTORS as u64, "one turn of the ring");
 }

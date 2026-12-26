@@ -1541,4 +1541,5 @@ liste des dépendances du noyau est fermée (ADR-016). Relevé le 2026-12-26 :
 - *Les pilotes `tcpip.sys` et `afd.sys` de ReactOS* : des binaires i386 pour son noyau (ADR-008).
 
 **À valider.** Mino répond à un `ping` et fait un échange TCP avec un serveur de l'hôte, puis télécharge 100 Mio dont
-le SHA-256 est vérifié (le critère du M9).
+le SHA-256 est vérifié (le critère du M9). Avant de lier `smoltcp`, ses avis de sécurité (RustSec) sont relus : ce
+n'était pas fait à la décision.

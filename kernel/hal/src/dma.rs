@@ -2,8 +2,8 @@
 //! (`ntoskrnl::dma`), and the driver reaches it by offsets checked against the
 //! block's bounds.
 //!
-//! No method takes a lock or touches the IRQL: the driver orders its accesses,
-//! and those of the device, by its own rules (a descriptor's owner, a fence).
+//! No method takes a lock: the driver orders its accesses, and those of the
+//! device, by its own rules (a descriptor's owner, a fence).
 
 /// Memory that a device reads or writes by DMA: its physical address and the
 /// kernel address where the driver reaches it.
@@ -22,12 +22,18 @@ unsafe impl Sync for Dma {}
 
 impl Dma {
     /// The part of the block from `offset`, `bytes` long.
+    ///
+    /// # IRQL
+    /// Any.
     pub fn slice(&self, offset: usize, bytes: usize) -> Dma {
         assert!(offset + bytes <= self.bytes, "a DMA slice outside its block");
         Dma { physical: self.physical + offset as u64, address: self.address.wrapping_add(offset), bytes }
     }
 
     /// Writes a word of a descriptor, which the device reads.
+    ///
+    /// # IRQL
+    /// Any.
     pub fn write32(&self, offset: usize, value: u32) {
         assert!(offset + 4 <= self.bytes);
         // SAFETY: inside the block (asserted), which the driver owns.
@@ -35,6 +41,9 @@ impl Dma {
     }
 
     /// Reads a word of a descriptor, which the device writes.
+    ///
+    /// # IRQL
+    /// Any.
     pub fn read32(&self, offset: usize) -> u32 {
         assert!(offset + 4 <= self.bytes);
         // SAFETY: inside the block (asserted); the device writes it.
@@ -42,6 +51,9 @@ impl Dma {
     }
 
     /// Copies `bytes` into the block at `offset`.
+    ///
+    /// # IRQL
+    /// Any.
     pub fn copy_in(&self, offset: usize, bytes: &[u8]) {
         assert!(offset + bytes.len() <= self.bytes, "a DMA copy outside its block");
         // SAFETY: inside the block (asserted), which the driver owns; the
@@ -50,6 +62,9 @@ impl Dma {
     }
 
     /// Copies `out.len()` bytes of the block at `offset` into `out`.
+    ///
+    /// # IRQL
+    /// Any.
     pub fn copy_out(&self, offset: usize, out: &mut [u8]) {
         assert!(offset + out.len() <= self.bytes, "a DMA copy outside its block");
         // SAFETY: inside the block (asserted), which the driver owns; the
@@ -59,11 +74,17 @@ impl Dma {
     }
 
     /// Fills `count` bytes at `offset` with zeros.
+    ///
+    /// # IRQL
+    /// Any.
     pub fn zero(&self, offset: usize, count: usize) {
         self.fill(offset, count, 0);
     }
 
     /// Fills `count` bytes at `offset` with `value`.
+    ///
+    /// # IRQL
+    /// Any.
     pub fn fill(&self, offset: usize, count: usize, value: u8) {
         assert!(offset + count <= self.bytes, "a DMA fill outside its block");
         // SAFETY: as `copy_in`.
