@@ -4,11 +4,13 @@
 //! Les noms arrivent en UTF-16 par (pointeur, octets) ; les atomes rendus
 //! repartent dans le pointeur `Atom` de l'appelant.
 
-use abi::ntstatus::{NtStatus, STATUS_INVALID_HANDLE, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_SUCCESS};
+use abi::ntstatus::{
+    NtStatus, STATUS_INVALID_HANDLE, STATUS_INVALID_PARAMETER, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_SUCCESS,
+};
 use abi::peb32::UnicodeString32;
 use alloc::vec::Vec;
 use ke::usermem::UserPtr;
-use win32k::atom::{self, AtomName, FIRST_STRING_ATOM};
+use win32k::atom::{self, AtomName, FIRST_STRING_ATOM, MAXIMUM_ATOM_LENGTH};
 
 /// `AtomBasicInformation` : la classe 0 de NtQueryInformationAtom.
 const ATOM_BASIC_INFORMATION: u32 = 0;
@@ -16,8 +18,12 @@ const ATOM_BASIC_INFORMATION: u32 = 0;
 /// Les classes de NtQueryInformationAtom demandées sans être implémentées.
 static UNSUPPORTED_ATOM_CLASSES: super::ClassReport = super::ClassReport::new("NtQueryInformationAtom");
 
-/// Les unités UTF-16 que `length` octets portent à l'adresse `name`.
+/// Les unités UTF-16 que `length` octets portent à l'adresse `name` ;
+/// `STATUS_INVALID_PARAMETER` au-delà du plus long nom d'un atome.
 fn capture_units(name: u32, length: u32) -> Result<Vec<u16>, NtStatus> {
+    if length as usize > 2 * MAXIMUM_ATOM_LENGTH {
+        return Err(STATUS_INVALID_PARAMETER);
+    }
     let mut bytes = alloc::vec![0u8; (length as usize / 2) * 2];
     ke::usermem::copy_from_user(&mut bytes, u64::from(name))?;
     Ok(bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect())

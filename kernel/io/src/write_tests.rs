@@ -9,6 +9,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use core::sync::atomic::{AtomicU32, Ordering};
 use hal::sync::KSpinLock;
 
 use crate::fat::{make_entry, short_name, BlockDevice, FatError, FatFile, FatVolume, CASE_LOWER_BASE, CASE_LOWER_EXT};
@@ -188,6 +189,39 @@ fn truncation_gives_clusters_back() {
     volume.update_entry(at, first, size).unwrap();
     assert_eq!(read_all(&volume, first, size), vec![0u8; 700], "extended with zeros, not what was there");
     assert_clean(volume);
+}
+
+/// The zeros of an extension used to be made in memory, all of them, before
+/// the volume was asked for a cluster: a program stopped the system by
+/// SetEndOfFile at 3.75 GiB, or by a byte written far past the end.
+#[test]
+fn a_file_grows_by_blocks_whatever_it_grows_by() {
+    use crate::sector_cache::tests::largest_allocation;
+    const FAR: u32 = 16 * 1024 * 1024 + 700;
+    let volume = FatVolume::mount(fat32(FSCK_CLUSTERS)).unwrap();
+    let start: Vec<u8> = (0..1300u32).map(|i| (i % 251) as u8 + 1).collect();
+    for by_a_write in [false, true] {
+        let (mut first, mut size) = (0, 0);
+        volume.write_file(&mut first, &mut size, 0, &start, 3).unwrap();
+        let largest = largest_allocation(|| match by_a_write {
+            false => volume.set_file_size(&mut first, &mut size, FAR, 3).unwrap(),
+            true => volume.write_file(&mut first, &mut size, u64::from(FAR) - 3, b"END", 3).unwrap(),
+        });
+        assert!(largest <= 256 * 1024, "a block of {largest} bytes");
+        let back = read_all(&volume, first, size);
+        assert_eq!((back.len(), &back[..1300]), (FAR as usize, &start[..]));
+        let end = back.len() - 3;
+        assert!(back[1300..end].iter().all(|&b| b == 0), "zeros between");
+        assert_eq!(&back[end..], if by_a_write { b"END" } else { b"\0\0\0" });
+        volume.set_file_size(&mut first, &mut size, 0, 3).unwrap();
+    }
+    // Far more than the volume has: refused, and nothing kept.
+    let (mut first, mut size) = (0, 0);
+    volume.write_file(&mut first, &mut size, 0, &start, 3).unwrap();
+    let before = (volume.chain(first).unwrap(), volume.free_clusters().unwrap());
+    assert_eq!(volume.set_file_size(&mut first, &mut size, 48 * 1024 * 1024, 3), Err(FatError::Full));
+    assert_eq!((volume.chain(first).unwrap(), volume.free_clusters().unwrap()), before);
+    assert_eq!(read_all(&volume, first, size), start);
 }
 
 #[test]
@@ -1904,4 +1938,146 @@ fn a_file_emptied_then_written_again_takes_a_cluster_after_the_last_one_taken() 
     let mut out = vec![0u8; node.size as usize];
     assert_eq!(volume.read(&node, 0, &mut out), Ok(out.len()));
     assert_eq!(&out[11..], &pattern(3 * 512, 9)[..]);
+}
+
+/// The field at `at` of the boot sector of a volume of 100 clusters, changed.
+fn with_bpb(at: usize, bytes: &[u8]) -> RwDisk {
+    let disk = fat32(100);
+    disk.0.lock()[at..at + bytes.len()].copy_from_slice(bytes);
+    disk
+}
+
+/// The boot sector claims more clusters than the FAT has entries: those
+/// without an entry do not exist. The search of a free cluster read past the
+/// end of the FAT, and stopped the system.
+#[test]
+fn a_volume_has_no_more_clusters_than_its_fat_has_entries() {
+    // One sector of FAT: 128 entries, clusters 2 to 127.
+    let vol = FatVolume::mount(with_bpb(32, &1_000_000u32.to_le_bytes())).unwrap();
+    let mut taken = 0;
+    while let Ok(cluster) = vol.allocate_cluster(0) {
+        assert!((2..128).contains(&cluster), "cluster {cluster}");
+        taken += 1;
+        assert!(taken <= 126, "each once");
+    }
+    assert!(vol.fat_entry(127).is_ok() || vol.fat_entry(102).is_ok());
+    assert_eq!(vol.fat_entry(128), Err(FatError::Corrupt));
+}
+
+/// FAT sizes that overflow, or that no memory holds, are refused.
+#[test]
+fn a_volume_with_an_absurd_fat_is_refused() {
+    // Two FATs of 2^31 sectors: 0 sectors in 32 bits.
+    assert_eq!(FatVolume::mount(with_bpb(36, &0x8000_0000u32.to_le_bytes())).err(), Some(FatError::InvalidBpb));
+    // 1.9 TiB of FAT in a volume of 2 TiB.
+    let disk = with_bpb(36, &0xF000_0000u32.to_le_bytes());
+    disk.0.lock()[16] = 1;
+    disk.0.lock()[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(FatVolume::mount(disk).is_err());
+}
+
+/// A disk that fails after 1 000 reads: a walk without end ends there.
+struct Patient(RwDisk, AtomicU32);
+
+impl BlockDevice for Patient {
+    fn sector_size(&self) -> u32 {
+        512
+    }
+    fn read_sector(&self, lba: u64, out: &mut [u8]) -> Result<(), FatError> {
+        if self.1.fetch_add(1, Ordering::Relaxed) >= 1000 {
+            return Err(FatError::Io);
+        }
+        self.0.read_sector(lba, out)
+    }
+    fn write_sector(&self, lba: u64, data: &[u8]) -> Result<(), FatError> {
+        self.0.write_sector(lba, data)
+    }
+}
+
+/// Volumes damaged at random: every call ends, with a result or an error. Any
+/// index out of a table, or a walk without end, would stop the system.
+#[test]
+fn a_volume_damaged_anywhere_never_stops_the_kernel() {
+    // The template: a directory, files with long and short names.
+    let template = {
+        let vol = FatVolume::mount(fat32(100)).unwrap();
+        let (sub, _) = vol.create_directory(2, "Sub directory", 0).unwrap();
+        for (dir, name, length) in
+            [(2, "A long file name.txt", 3000), (2, "SHORT.TXT", 700), (sub, "deep one.bin", 9000)]
+        {
+            let at = vol.add_entry_long(dir, name, 0x20, 0).unwrap();
+            let (mut first, mut size) = (0, 0);
+            vol.write_file(&mut first, &mut size, 0, &vec![7u8; length], 0).unwrap();
+            vol.update_entry(at, first, size).unwrap();
+        }
+        vol.flush().unwrap();
+        let bytes = vol.device().0.lock().clone();
+        bytes
+    };
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = move |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 16) as usize % below
+    };
+    let (mut mounted, mut listed) = (0, 0);
+    for _ in 0..10_000 {
+        let mut bytes = template.clone();
+        for _ in 0..1 + random(6) {
+            // The boot sector, the first FAT, or the first clusters.
+            let at = match random(3) {
+                0 => 11 + random(60),
+                1 => 32 * 512 + random(4 * 40),
+                _ => 34 * 512 + random(512 * 4),
+            };
+            bytes[at] = if random(4) == 0 { [0, 0xFF, 0x0F, 0xE5][random(4)] } else { random(256) as u8 };
+        }
+        let disk = Patient(RwDisk(KSpinLock::new(bytes)), AtomicU32::new(0));
+        let Ok(vol) = FatVolume::mount(disk) else { continue };
+        mounted += 1;
+        let root = vol.root_cluster();
+        listed += u32::from(vol.list_dir("/").is_ok());
+        let _ = (vol.list_dir("/Sub directory"), vol.free_clusters(), vol.is_empty_directory(root));
+        for path in ["/A long file name.txt", "/SHORT.TXT", "/Sub directory/deep one.bin"] {
+            if let Ok(mut file) = vol.open(path) {
+                let _ = vol.read(&mut file, &mut [0u8; 4000]);
+            }
+        }
+        if let Ok((entry, at)) = vol.find_entry(root, "A long file name.txt") {
+            let (mut first, mut size) = (entry.first_cluster, entry.file_size);
+            let _ = vol.write_file(&mut first, &mut size, 2900, &[1u8; 700], 0);
+            let _ = (vol.set_file_size(&mut first, &mut size, 100, 0), vol.update_entry(at, first, size));
+            let _ = (vol.move_entry(at, root, "Moved to another name.txt", 0), vol.delete_entry(at, first));
+        }
+        let _ = (vol.add_entry_long(root, "One more long name.txt", 0x20, 0), vol.create_directory(root, "New", 0));
+        let _ = vol.flush();
+    }
+    assert!(mounted > 5000 && listed > 2500, "{mounted} mounted, {listed} listed: too damaged to test much");
+}
+
+/// The chain of a directory that comes back on itself: its entries were read
+/// again and again, until no memory was left.
+#[test]
+fn a_directory_whose_chain_loops_is_corrupt() {
+    // The root in clusters 2, 3 and 4, full, then back to `target`.
+    for target in 2..5u32 {
+        let disk = fat32(100);
+        {
+            let mut d = disk.0.lock();
+            let (fat, data) = (32 * 512, 34 * 512);
+            for (cluster, next) in [(2, 3), (3, 4), (4, target)] {
+                d[fat + 4 * cluster..fat + 4 * cluster + 4].copy_from_slice(&next.to_le_bytes());
+            }
+            for i in 0..3 * 16 {
+                let name = alloc::format!("F{i:07}TXT");
+                d[data + 32 * i..data + 32 * i + 11].copy_from_slice(name.as_bytes());
+                d[data + 32 * i + 11] = 0x20;
+            }
+        }
+        let vol = FatVolume::mount(Patient(disk, AtomicU32::new(0))).unwrap();
+        assert_eq!(vol.dir_entries(2).err(), Some(FatError::Corrupt), "back to {target}");
+        assert_eq!(vol.find_entry(2, "NOTHERE.TXT").err(), Some(FatError::Corrupt));
+        assert!(vol.find_entry(2, "F0000047.TXT").is_ok(), "in its last cluster");
+    }
 }

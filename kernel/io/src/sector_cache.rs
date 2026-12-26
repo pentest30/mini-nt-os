@@ -294,7 +294,7 @@ impl<D: BlockDevice> BlockDevice for SectorCache<D> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     extern crate std;
 
     use alloc::sync::Arc;
@@ -498,6 +498,7 @@ mod tests {
 
     std::thread_local! {
         static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+        static LARGEST: Cell<usize> = const { Cell::new(0) };
     }
 
     // SAFETY: every call goes to the host's allocator with the arguments it
@@ -505,6 +506,7 @@ mod tests {
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             ALLOCATIONS.with(|count| count.set(count.get() + 1));
+            LARGEST.with(|largest| largest.set(largest.get().max(layout.size())));
             // SAFETY: the caller's contract is the one of `System`.
             unsafe { System.alloc(layout) }
         }
@@ -516,6 +518,13 @@ mod tests {
 
     #[global_allocator]
     static COUNTING: Counting = Counting;
+
+    /// The size of the largest block that this thread allocates in `work`.
+    pub(crate) fn largest_allocation(work: impl FnOnce()) -> usize {
+        LARGEST.with(|largest| largest.set(0));
+        work();
+        LARGEST.with(Cell::get)
+    }
 
     #[test]
     fn it_takes_its_memory_once_when_it_is_made() {

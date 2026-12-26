@@ -85,6 +85,10 @@ impl<R: InputRing + ?Sized> InputRing for alloc::boxed::Box<R> {
     }
 }
 
+/// Les lectures que le pin garde au plus en file : arrêté, il n'en finit
+/// aucune. `mmebuddy` en a dix en cours au plus.
+const MOST_READS: usize = 1024;
+
 /// Une lecture en file.
 struct Read {
     request: Arc<Request>,
@@ -297,20 +301,29 @@ impl<R: InputRing> Capture<R> {
     /// lecture vide finit tout de suite, une lecture pendant la remise à
     /// zéro ou sans pin finit avec `STATUS_DEVICE_NOT_READY`.
     ///
+    /// # Errors
+    /// `STATUS_INSUFFICIENT_RESOURCES`, `request` jamais finie, si la file est
+    /// pleine ([`MOST_READS`]).
+    ///
     /// # IRQL
     /// PASSIVE_LEVEL, hors des verrous du pilote.
-    pub fn read(&self, request: Arc<Request>, header: Vec<u8>, address: u32, extent: usize) {
+    pub fn read(&self, request: Arc<Request>, header: Vec<u8>, address: u32, extent: usize) -> Result<(), NtStatus> {
+        let mut result = Ok(());
         let mut done = Deferred::with_increment(IO_SOUND_INCREMENT);
         {
             let mut engine = self.engine.lock();
             let read = Read { request, header, address, extent, data: Vec::new() };
             match engine.pin.as_mut() {
+                Some(pin) if !pin.resetting && extent > 0 && pin.reads.len() >= MOST_READS => {
+                    result = Err(STATUS_INSUFFICIENT_RESOURCES);
+                }
                 Some(pin) if !pin.resetting && extent > 0 => pin.reads.push_back(read),
                 Some(pin) if !pin.resetting => read.completed(STATUS_SUCCESS, &mut done),
                 _ => read.completed(STATUS_DEVICE_NOT_READY, &mut done),
             }
         }
         done.run();
+        result
     }
 
     /// IOCTL_KS_RESET_STATE : KSRESET_BEGIN (`begin`) finit les lectures
@@ -521,7 +534,7 @@ mod tests {
         let mut header = vec![0u8; 48];
         header[..4].copy_from_slice(&48u32.to_le_bytes());
         header[32..36].copy_from_slice(&(extent as u32).to_le_bytes());
-        capture.read(request, header, 0x1000, extent);
+        capture.read(request, header, 0x1000, extent).unwrap();
         end
     }
 
@@ -637,6 +650,26 @@ mod tests {
         let end = read.lock();
         assert_eq!(end.data_used, 100);
         assert_eq!(&end.data[..40], &numbered(1, 40)[..]);
+    }
+
+    /// A stopped pin ends no read: without a bound, a program filled the
+    /// kernel's memory with them.
+    #[test]
+    fn the_queue_of_a_stopped_pin_is_bounded() {
+        let capture = capture();
+        capture.open(mono()).unwrap();
+        let kept: Vec<_> = (0..1024).map(|_| read(&capture, 100)).collect();
+        let end = Arc::new(KSpinLock::new(End::default()));
+        let refused = || {
+            let request = Request::new(1, Box::new(Caller { thread: 8, end: end.clone() }));
+            capture.read(request, vec![0; 48], 0x1000, 100) == Err(STATUS_INSUFFICIENT_RESOURCES)
+        };
+        assert!(refused());
+        assert_eq!(end.lock().finished, 0, "its caller finishes it");
+        read(&capture, 0); // Ends now: it does not wait.
+        capture.cancel(8);
+        assert!(kept.iter().all(|end| end.lock().finished == 1));
+        assert!(!refused(), "room again");
     }
 
     #[test]
