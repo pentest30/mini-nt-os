@@ -97,8 +97,14 @@ jobs:
             args: --scenario vmsvga-2d
           - name: the network card and the TCP/IP stack, pings to QEMU's gateway (M9, AMD + Intel)
             args: --scenario net-ping
-          - name: Winsock's catalog and names, a floor where socket() stops (M9, AMD + Intel)
+          - name: Winsock's catalog and names, a floor where TCP stops (M9, AMD + Intel)
             args: --scenario winsock
+            userland: true
+            native: true
+          - name: datagrams by Winsock, between threads and by the network card, smp = 4 (M9, AMD + Intel)
+            args: --scenario udp
+            userland: true
+            native: true
           - name: no \Device\Svga0 where the card does not draw (M8, ADR-033)
             args: --scenario svga-device
             userland: true
