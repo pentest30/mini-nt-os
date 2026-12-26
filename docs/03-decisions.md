@@ -16,7 +16,7 @@ renumérote la sienne.
 | # | Décision | Statut |
 |---|---|---|
 | 001 | Noyau x86-64, mode utilisateur i386 natif sans WoW64 | Acceptée |
-| 002 | Espace utilisateur ReactOS épinglé ; la frontière est l'ABI noyau de ReactOS | **Proposée** (S1 réussi ; spikes S2–S3) |
+| 002 | Espace utilisateur ReactOS épinglé ; la frontière est l'ABI noyau de ReactOS | Acceptée |
 | 003 | Version affichée : Windows XP 5.1.2600 SP2 | Acceptée |
 | 004 | Appels système : `int 2Eh` partout, SYSENTER sur Intel | Acceptée |
 | 005 | Dispatcher NT fidèle, verrou global puis par objet | Acceptée |
@@ -73,6 +73,13 @@ renumérote la sienne.
 ---
 
 ## ADR-002 — Espace utilisateur ReactOS épinglé ; la frontière est l'ABI noyau de ReactOS
+
+**Statut.** Acceptée par le mainteneur le 2026-12-26 (« Oui, je l'accepte »), ses trois spikes réussis : S1 au M3
+([`compat/s1-ntdll.md`](compat/s1-ntdll.md)), S2 au M5 (`kernel32` connecté à `csrss`, puis `cmd.exe`
+interactif), S3 au M6 (`user32` sur le win32k de Mino, jusqu'au bureau d'`explorer`). Le repli
+prévu si S3 échouait (`user32` et `gdi32` de Wine) n'a pas servi. La version épinglée est la 0.4.16 depuis le M3.
+L'[ADR-032](#adr-032--espace-utilisateur--les-défauts-de-reactos-hors-de-portée-du-noyau-corrigés-sur-une-copie-des-binaires-épinglés)
+la précise : un défaut de ReactOS hors de portée du noyau se corrige sur une copie des binaires épinglés.
 
 **Contexte.** Un clone d'XP exige `ntdll`, `kernel32`, `user32`, `gdi32`, `shell32`, `comctl32`, `ole32`, `explorer`, `csrss`, `winlogon`, `services` et des centaines d'autres composants. Les réécrire n'est pas faisable. Le code actuel essaie de réimplémenter Win32 **dans le noyau**, via des appels système privés et des stubs écrits en code machine, et cette approche ne passe pas à l'échelle (voir l'audit).
 

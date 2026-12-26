@@ -1,5 +1,12 @@
 # Notes de passation
 
+- **L'ADR-002 est acceptée** par le mainteneur le 2026-12-26 (`claude/adr-002-acceptee`, docs seules) : l'espace
+  utilisateur est celui de ReactOS épinglé, la frontière du noyau est son ABI. Ses spikes S1, S2 et S3 avaient réussi
+  aux M3, M5 et M6. Le même jour, une ADR qui ouvrirait le noyau à plusieurs ABI utilisateur a été déconseillée, et
+  pas proposée : les services `Nt*` sont déjà l'interface native du noyau, une seconde ABI serait faite d'appels
+  système privés (règle 6), et un espace utilisateur en Rust viendrait par `userland/`, sur la même ABI (02 §10).
+  L'ADR-021 attendait aussi le spike S3 : elle reste proposée, à trancher.
+
 - **La fenêtre de VirtualBox montre le jeu dessiné par la carte 3D** : elle était brouillée, puis noire
   (`claude/vmsvga-line-size`, `drivers/video/vmsvga` ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#la-fenêtre-brouillée-puis-noire-le-2026-12-26-corrigé)).
