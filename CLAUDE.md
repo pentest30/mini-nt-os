@@ -496,6 +496,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   fille, active et au premier plan ; NULL : une autre ; la fenêtre d'un autre thread : rien), qu'EndDialog appelle
   pour le propriétaire d'une boîte modale ; scénario `enable-window` (`tests/native/enable1.c` : EnableWindow et
   SetActiveWindow comme une boîte modale les fait à son propriétaire).
+  M6, étape 51 : une touche reçoit sa fenêtre quand elle sort de la file, pas à la frappe
+  (`queue::QueueState::key_target` : celle qui a alors le clavier, sinon la fenêtre active en touche système) ; ce
+  qu'on tape pendant qu'un programme est occupé suit le clavier. Un écart voulu avec ReactOS ; scénario `type-ahead`
+  (`tests/native/typeahd1.c`).
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité

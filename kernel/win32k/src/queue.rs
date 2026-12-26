@@ -23,9 +23,14 @@
 //! l'état du clavier du thread ([`QueueState::keys`],
 //! UpdateKeyStateFromMsg), que lisent GetKeyState, GetKeyboardState et
 //! TranslateMessage : celui des messages déjà traités, pas celui du
-//! clavier. La file garde aussi la fenêtre active du thread, celle qui a
-//! le clavier et celle qui a la capture de la souris (`spwndActive`,
-//! `spwndFocus`, `spwndCapture`).
+//! clavier. Elle reçoit alors sa fenêtre ([`QueueState::key_target`]) : celle
+//! qui a le clavier quand la touche sort, pas quand elle a été tapée. Les
+//! touches tapées pendant que le programme est occupé (un dialogue qui
+//! s'ouvre, puis donne le clavier à son champ) vont ainsi où il les attend.
+//! ReactOS leur donne leur fenêtre à la frappe (ProcessKeyEvent) ; Wine, à la
+//! sortie (`find_hardware_message_window` de `server/queue.c`). La file garde
+//! aussi la fenêtre active du thread, celle qui a le clavier et celle qui a la
+//! capture de la souris (`spwndActive`, `spwndFocus`, `spwndCapture`).
 //!
 //! Les messages envoyés par un autre thread (SendMessage, [`crate::sent`])
 //! attendent à part (`QS_SENDMESSAGE`) : PeekMessage, GetMessage et
@@ -40,7 +45,8 @@
 //! (co_IntPeekMessage, handle_internal_events) ; ils ne sortent jamais.
 //!
 //! Une fenêtre détruite emporte ses messages de la file
-//! ([`QueueState::remove_window_messages`]) ; la fin du thread la vide
+//! ([`QueueState::remove_window_messages`]), mais pas les touches, qui n'ont
+//! pas encore de fenêtre ; la fin du thread la vide
 //! ([`QueueState::clear`]).
 //!
 //! Les messages de la souris arrivent bruts, avec les touches : à leur
@@ -317,15 +323,16 @@ impl QueueState {
         self.sent.len() != before
     }
 
-    /// MsqRemoveWindowMessagesFromQueue : les messages postés, les entrées
-    /// et les messages envoyés de la fenêtre `hwnd` quittent la file ; rend
-    /// les messages envoyés, dont les envoyeurs attendent une réponse. La
+    /// MsqRemoveWindowMessagesFromQueue : les messages postés, ceux de la
+    /// souris et les messages envoyés de la fenêtre `hwnd` quittent la file ;
+    /// rend les messages envoyés, dont les envoyeurs attendent une réponse.
+    /// Les touches restent : la fenêtre qui aura le clavier les prendra. La
     /// fenêtre active, celle qui a le clavier et celle qui a la capture ne
     /// sont plus elle.
     pub fn remove_window_messages(&mut self, hwnd: u32) -> Vec<Arc<crate::sent::SentMessage>> {
         self.posted.retain(|message| message.hwnd != hwnd);
         self.events.retain(|event| !matches!(event, QueueEvent::Activate { hwnd: target, .. } if *target == hwnd));
-        self.input.retain(|message| message.hwnd != hwnd);
+        self.input.retain(|message| input_bit(message) == QS_KEY || message.hwnd != hwnd);
         let (gone, kept): (Vec<_>, Vec<_>) = self.sent.drain(..).partition(|sent| sent.hwnd == hwnd);
         self.sent = kept.into();
         for field in [&mut self.active, &mut self.focus, &mut self.capture] {
@@ -506,30 +513,64 @@ impl QueueState {
         true
     }
 
-    /// La première entrée que demande `filter` : une touche, sortie si
-    /// `remove` (l'état du clavier du thread en prend compte, puis la touche
-    /// gauche ou droite du message devient la touche commune,
-    /// co_IntProcessKeyboardMessage) ; ou un message brut de la souris, à
-    /// partir de la place `skip`, qui reste dans la file.
-    fn peek_input(&mut self, filter: &Filter, remove: bool, skip: usize) -> Option<Peeked> {
-        let index = self.input.iter().enumerate().position(|(index, message)| {
-            if is_raw_mouse(message) {
-                index >= skip && filter.matches_mouse(message)
+    /// La touche `key`, qui attend sans fenêtre, pour celle à qui elle irait
+    /// maintenant : celle qui a le clavier ; sinon la fenêtre active, et c'est
+    /// une touche système (WM_SYSKEYDOWN, WM_SYSKEYUP), son bit 29 à zéro si
+    /// Alt n'est pas enfoncée. `None` : le thread n'a ni l'une ni l'autre.
+    fn key_target(&self, key: Msg32) -> Option<Msg32> {
+        if self.focus != 0 {
+            return Some(Msg32 { hwnd: self.focus, ..key });
+        }
+        let message = match key.message {
+            WM_KEYDOWN => WM_SYSKEYDOWN,
+            WM_KEYUP => WM_SYSKEYUP,
+            other => other,
+        };
+        (self.active != 0).then_some(Msg32 { hwnd: self.active, message, ..key })
+    }
+
+    /// La première entrée que demande `filter` : une touche, pour la fenêtre
+    /// que donne [`Self::key_target`], sortie si `remove` (l'état du clavier
+    /// du thread en prend compte, puis la touche gauche ou droite du message
+    /// devient la touche commune, co_IntProcessKeyboardMessage) ; ou un
+    /// message brut de la souris, à partir de la place `skip`, qui reste dans
+    /// la file. Une touche qui n'a aucune fenêtre où aller est perdue ; l'état
+    /// du clavier en prend compte.
+    fn peek_input(&mut self, filter: &Filter, remove: bool, mut skip: usize) -> Option<Peeked> {
+        let mut index = 0;
+        while let Some(&queued) = self.input.get(index) {
+            if is_raw_mouse(&queued) {
+                if index >= skip && filter.matches_mouse(&queued) {
+                    return Some(Peeked::RawMouse { index, raw: queued });
+                }
+            } else if input_bit(&queued) != QS_KEY {
+                // The wheel: its `wParam` is MK_* and its amount, not a
+                // virtual key.
+                if filter.matches(&queued) {
+                    if remove {
+                        self.input.remove(index);
+                    }
+                    return Some(Peeked::Message(queued));
+                }
+            } else if let Some(mut message) = self.key_target(queued) {
+                if filter.matches(&message) {
+                    if remove {
+                        self.input.remove(index);
+                    }
+                    update_keys_from_message(&mut self.keys, &queued);
+                    message.w_param = u32::from(crate::input::simplify_vk(message.w_param as u8));
+                    return Some(Peeked::Message(message));
+                }
             } else {
-                filter.matches(message)
+                self.input.remove(index);
+                update_keys_from_message(&mut self.keys, &queued);
+                // The place `skip` moved with it.
+                skip -= usize::from(index < skip);
+                continue;
             }
-        })?;
-        if is_raw_mouse(&self.input[index]) {
-            return Some(Peeked::RawMouse { index, raw: self.input[index] });
+            index += 1;
         }
-        let mut message = if remove { self.input.remove(index)? } else { self.input[index] };
-        // Only a key: a mouse message's `wParam` is MK_* (and the wheel's
-        // amount), not a virtual key.
-        if input_bit(&message) == QS_KEY {
-            update_keys_from_message(&mut self.keys, &message);
-            message.w_param = u32::from(crate::input::simplify_vk(message.w_param as u8));
-        }
-        Some(Peeked::Message(message))
+        None
     }
 
     /// IntGetQueueStatus : `(fsChangeBits & flags) | (fsWakeBits & flags) << 16`
@@ -629,7 +670,9 @@ pub fn process_events(thread: &ThreadInfo) -> bool {
     any
 }
 
-/// La touche `message` pour `thread` (`QS_KEY`), qui est réveillé.
+/// L'entrée `message` pour `thread`, qui est réveillé : une touche
+/// (`QS_KEY`), sans fenêtre ([`QueueState::key_target`]), ou un message de la
+/// souris.
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.
@@ -885,12 +928,71 @@ mod tests {
         Msg32 { hwnd, message, w_param, ..Msg32::default() }
     }
 
+    /// A key as `crate::input` queues it: without a window.
+    fn key(message: u32, vk: u8) -> Msg32 {
+        self::message(0, message, vk.into())
+    }
+
     #[test]
-    fn keys_come_after_posted_messages_and_change_the_thread_s_keys() {
+    fn a_key_goes_to_the_window_that_has_the_keyboard_when_it_comes_out() {
+        // A dialog shows itself, then gives the keyboard to its Edit: what is
+        // typed in between is for the Edit.
+        let mut queue = QueueState { active: 5, focus: 7, ..QueueState::default() };
+        let all = Filter { hwnd: 0, min: 0, max: 0 };
+        queue.post_input(key(WM_KEYDOWN, b'F'));
+        queue.post_input(key(WM_KEYUP, b'F'));
+        queue.focus = 8;
+        let old = Filter { hwnd: 7, ..all };
+        assert_eq!(queue.peek(&old, true), None, "nothing for the window that had it");
+        let new = Filter { hwnd: 8, ..all };
+        assert_eq!(queue.peek(&new, false).map(|m| (m.hwnd, m.message)), Some((8, WM_KEYDOWN)), "looked at");
+        // Looked at, it still follows the keyboard.
+        queue.focus = 9;
+        assert_eq!(queue.peek(&all, true), Some(message(9, WM_KEYDOWN, b'F'.into())));
+        assert_eq!(queue.peek(&all, true), Some(message(9, WM_KEYUP, b'F'.into())));
+        assert_eq!(queue.wake & QS_KEY, 0, "none left");
+    }
+
+    #[test]
+    fn without_a_window_that_has_the_keyboard_keys_are_system_keys_for_the_active_one() {
+        let mut queue = QueueState { active: 5, focus: 7, ..QueueState::default() };
+        let all = Filter { hwnd: 0, min: 0, max: 0 };
+        for message in [WM_KEYDOWN, WM_KEYUP] {
+            queue.post_input(key(message, b'A'));
+        }
+        queue.focus = 0;
+        let plain = Filter { min: WM_KEYDOWN, max: WM_KEYUP, ..all };
+        assert_eq!(queue.peek(&plain, true), None, "the filter sees what they become");
+        assert_eq!(queue.peek(&all, true), Some(message(5, WM_SYSKEYDOWN, b'A'.into())));
+        // A window takes the keyboard: the next one is a plain key again.
+        queue.focus = 7;
+        assert_eq!(queue.peek(&all, true), Some(message(7, WM_KEYUP, b'A'.into())));
+        // Alt's own keys are system keys wherever they go.
+        queue.post_input(key(WM_SYSKEYDOWN, VK_LMENU));
+        assert_eq!(queue.peek(&all, true), Some(message(7, WM_SYSKEYDOWN, VK_MENU.into())));
+    }
+
+    #[test]
+    fn a_key_without_any_window_is_lost_but_the_thread_s_keys_know_it() {
+        use abi::user::WM_LBUTTONDOWN;
         let mut queue = QueueState::default();
         let all = Filter { hwnd: 0, min: 0, max: 0 };
-        queue.post_input(message(7, WM_KEYDOWN, u32::from(VK_LSHIFT)));
-        queue.post_input(message(7, WM_KEYDOWN, u32::from(b'A')));
+        let (skipped, click) = (message(7, WM_LBUTTONDOWN, 1), message(8, WM_LBUTTONDOWN, 1));
+        queue.post_input(key(WM_KEYDOWN, VK_LSHIFT));
+        queue.post_input(skipped);
+        queue.post_input(click);
+        // The place 2 is that of the second click; the key leaves before it.
+        assert_eq!(queue.peek_from(&all, true, 2), Some(Peeked::RawMouse { index: 1, raw: click }));
+        assert_eq!(queue.wake & QS_KEY, 0, "the key is gone");
+        assert!(is_down(&queue.keys, VK_SHIFT), "Shift is down all the same");
+    }
+
+    #[test]
+    fn keys_come_after_posted_messages_and_change_the_thread_s_keys() {
+        let mut queue = QueueState { focus: 7, ..QueueState::default() };
+        let all = Filter { hwnd: 0, min: 0, max: 0 };
+        queue.post_input(key(WM_KEYDOWN, VK_LSHIFT));
+        queue.post_input(key(WM_KEYDOWN, b'A'));
         queue.post(message(7, 0x0400, 1));
         assert_eq!(queue.wake & (QS_KEY | QS_POSTMESSAGE), QS_KEY | QS_POSTMESSAGE);
         assert_eq!(queue.peek(&all, true).map(|m| m.message), Some(0x0400), "posted first");
@@ -903,7 +1005,7 @@ mod tests {
         assert_eq!(queue.peek(&only_window_8, true), None, "the filter applies");
         assert_eq!(queue.peek(&all, true).map(|m| m.w_param), Some(u32::from(b'A')));
         assert_eq!(queue.wake & QS_KEY, 0, "no key left");
-        queue.post_input(message(7, WM_KEYUP, u32::from(VK_LSHIFT)));
+        queue.post_input(key(WM_KEYUP, VK_LSHIFT));
         queue.post_quit(0);
         assert_eq!(queue.peek(&all, true).map(|m| m.message), Some(WM_QUIT), "WM_QUIT before the keys");
         queue.peek(&all, true);
@@ -1045,10 +1147,10 @@ mod tests {
         // Codex's review of #79: a filter that only one form of a raw click
         // could match took the click out before its form was known.
         use abi::user::{WM_LBUTTONDBLCLK, WM_LBUTTONDOWN};
-        let mut queue = QueueState::default();
+        let mut queue = QueueState { focus: 7, ..QueueState::default() };
         let click = message(7, WM_LBUTTONDOWN, 1);
         queue.post_input(click);
-        queue.post_input(message(7, WM_KEYDOWN, u32::from(b'A')));
+        queue.post_input(key(WM_KEYDOWN, b'A'));
         let double_only = Filter { hwnd: 0, min: WM_LBUTTONDBLCLK, max: WM_LBUTTONDBLCLK };
         assert_eq!(
             queue.peek_from(&double_only, true, 0),
@@ -1100,7 +1202,8 @@ mod tests {
         queue.post(message(7, 0x0400, 1));
         queue.post(message(8, 0x0400, 2));
         queue.post(message(0, 0x0400, 3));
-        queue.post_input(message(7, WM_KEYDOWN, u32::from(b'A')));
+        queue.post_input(key(WM_KEYDOWN, b'A'));
+        queue.post_input(message(7, WM_LBUTTONDOWN, 1));
         let to_7 = crate::sent::SentMessage::new(7, 0x401, 0, 0, true);
         let to_8 = crate::sent::SentMessage::new(8, 0x402, 0, 0, true);
         queue.push_sent(to_7.clone());
@@ -1110,9 +1213,11 @@ mod tests {
         assert_eq!(gone.len(), 1);
         assert!(Arc::ptr_eq(&gone[0], &to_7), "its sent message, for its sender");
         assert_eq!((queue.active, queue.focus, queue.capture), (0, 0, 8), "neither active nor focused");
-        assert_eq!(queue.wake & QS_KEY, 0, "its key gone");
+        assert_eq!(queue.wake & (QS_KEY | QS_MOUSEBUTTON), QS_KEY, "its click gone, its key kept");
         assert_eq!(queue.peek(&all, true).map(|m| m.w_param), Some(2), "another window's");
         assert_eq!(queue.peek(&all, true).map(|m| m.w_param), Some(3), "the thread's");
+        queue.focus = 8;
+        assert_eq!(queue.peek(&all, true), Some(message(8, WM_KEYDOWN, b'A'.into())), "for the next one");
         assert_eq!(queue.peek(&all, true), None);
         assert!(queue.pop_sent().is_some_and(|sent| Arc::ptr_eq(&sent, &to_8)), "another window's stays");
     }
@@ -1153,7 +1258,7 @@ mod tests {
         let mut queue = QueueState::default();
         let all = Filter { hwnd: 0, min: 0, max: 0 };
         queue.post(message(7, 0x0400, 1));
-        queue.post_input(message(7, WM_KEYDOWN, u32::from(b'A')));
+        queue.post_input(key(WM_KEYDOWN, b'A'));
         queue.post_quit(3);
         queue.inc_paint();
         queue.set_timers_ready(true);

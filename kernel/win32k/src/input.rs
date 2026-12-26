@@ -8,8 +8,9 @@
 //! devient une touche virtuelle ; l'état du clavier (gafAsyncKeyState :
 //! enfoncée, basculée) change ([`AsyncKeys`]), puis un WM_KEYDOWN, WM_KEYUP,
 //! WM_SYSKEYDOWN ou WM_SYSKEYUP ([`key_message`], ProcessKeyEvent) va à la
-//! file du premier plan, pour sa fenêtre qui a le clavier (ou sa fenêtre
-//! active).
+//! file du premier plan, sans fenêtre : quand il en sort, celle qui a alors le
+//! clavier le reçoit, ou la fenêtre active
+//! ([`crate::queue::QueueState::key_target`]).
 //!
 //! Le premier plan (gpqForeground) est la file du thread dont une fenêtre
 //! de premier niveau a été activée en dernier ([`activate`],
@@ -215,10 +216,9 @@ pub fn keyboard_input(data: &KeyboardInputData, tables: &Tables, keys: &KeyState
 }
 
 /// ProcessKeyEvent : l'état `keys` après la touche `input`, et le message
-/// qu'elle donne pour la file du premier plan (sa fenêtre : `hwnd` ; aucune
-/// fenêtre n'y a le clavier : `no_focus`, ce qui en fait une touche
-/// système).
-pub fn key_message(keys: &mut AsyncKeys, input: &KeyInput, hwnd: u32, no_focus: bool, time: u32) -> Msg32 {
+/// qu'elle donne pour la file du premier plan, sans fenêtre : elle en reçoit
+/// une à la sortie de la file ([`crate::queue::QueueState::key_target`]).
+pub fn key_message(keys: &mut AsyncKeys, input: &KeyInput, time: u32) -> Msg32 {
     let simple = simplify_vk(input.vk);
     let was_down = is_down(&keys.state, simple);
     // The common key stays down while either side is.
@@ -230,8 +230,7 @@ pub fn key_message(keys: &mut AsyncKeys, input: &KeyInput, hwnd: u32, no_focus: 
     let menu = is_down(&keys.state, VK_MENU);
     let system = input.vk == VK_F10
         || (simple == VK_MENU && keys.menu_down_recently)
-        || (menu && !is_down(&keys.state, VK_CONTROL))
-        || no_focus;
+        || (menu && !is_down(&keys.state, VK_CONTROL));
     let message = if system {
         keys.menu_down_recently = false;
         if input.up {
@@ -262,7 +261,7 @@ pub fn key_message(keys: &mut AsyncKeys, input: &KeyInput, hwnd: u32, no_focus: 
         flags |= KF_UP;
     }
     let l_param = 1 | (u32::from(input.scan) | flags) << 16;
-    Msg32 { hwnd, message, w_param: u32::from(fixed), l_param, time, ..Msg32::default() }
+    Msg32 { message, w_param: u32::from(fixed), l_param, time, ..Msg32::default() }
 }
 
 /// co_CallLowLevelKeyboardHook : ce que les crochets WH_KEYBOARD_LL
@@ -589,16 +588,14 @@ pub fn process_keyboard_input(data: &KeyboardInputData) {
 
 /// ProcessKeyEvent : `input` change l'état du clavier, passe par les
 /// crochets WH_KEYBOARD_LL et, s'ils ne l'avalent pas, devient un message
-/// pour la fenêtre du premier plan qui a le clavier (ou sa fenêtre active).
+/// dans la file du premier plan.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans le thread d'entrée brute : attend les crochets.
 fn send_key(input: &KeyInput, foreground: Option<&ThreadInfo>) {
-    let (active, focus) = foreground.map_or((0, 0), |thread| thread.queue.with(|q| (q.active, q.focus)).0);
-    let hwnd = if focus != 0 { focus } else { active };
     let (message, modifiers, (hook_message, record)) = {
         let mut keys = ASYNC.lock();
-        let message = key_message(&mut keys, input, hwnd, foreground.is_some() && focus == 0, message_time());
+        let message = key_message(&mut keys, input, message_time());
         (message, crate::hotkey::modifiers(&keys.state), low_level_key(input, &keys.state, message.time))
     };
     let swallowed = crate::hook::call_low_level(wh::KEYBOARD_LL, hook_message, record.as_bytes()) != 0;
@@ -1038,7 +1035,7 @@ mod tests {
     /// The `wParam` and KBDLLHOOKSTRUCT a key gives WH_KEYBOARD_LL, once it
     /// has changed `keys` (as `send_key` takes them).
     fn hooked(keys: &mut AsyncKeys, input: KeyInput, time: u32) -> (u32, KbdLlHookStruct32) {
-        let _ = key_message(keys, &input, 0x10, false, time);
+        let _ = key_message(keys, &input, time);
         low_level_key(&input, &keys.state, time)
     }
 
@@ -1091,12 +1088,10 @@ mod tests {
         assert_eq!(activate_wparam(WA_ACTIVE, minimized), 0x0001_0001);
         assert_eq!(activate_wparam(WA_INACTIVE, minimized), 0x0001_0000);
         assert_eq!(activate_wparam(WA_ACTIVE, WS_OVERLAPPEDWINDOW | WS_VISIBLE), WA_ACTIVE);
-        // Nobody gets the keyboard: its keys become system keys.
+        // Nobody gets the keyboard: its keys become system keys
+        // (`QueueState::key_target`).
         assert!(!activation_takes_focus(minimized));
         assert!(activation_takes_focus(WS_OVERLAPPEDWINDOW | WS_VISIBLE));
-        let mut keys = AsyncKeys::default();
-        let down = key_message(&mut keys, &key(b'A', 0x1E, false, false), 0x10, true, 0);
-        assert_eq!((down.hwnd, down.message), (0x10, WM_SYSKEYDOWN));
     }
 
     #[test]
@@ -1115,13 +1110,13 @@ mod tests {
     #[test]
     fn a_letter_goes_down_then_up() {
         let mut keys = AsyncKeys::default();
-        let down = key_message(&mut keys, &key(b'A', 0x1E, false, false), 0x10, false, 5);
-        assert_eq!((down.hwnd, down.message, down.w_param, down.time), (0x10, WM_KEYDOWN, u32::from(b'A'), 5));
+        let down = key_message(&mut keys, &key(b'A', 0x1E, false, false), 5);
+        assert_eq!((down.hwnd, down.message, down.w_param, down.time), (0, WM_KEYDOWN, u32::from(b'A'), 5));
         assert_eq!(down.l_param, 0x001E_0001, "one repeat, the scan code");
         assert!(is_down(&keys.state, b'A'));
-        let again = key_message(&mut keys, &key(b'A', 0x1E, false, false), 0x10, false, 6);
+        let again = key_message(&mut keys, &key(b'A', 0x1E, false, false), 6);
         assert_eq!(again.l_param, 0x401E_0001, "held: KF_REPEAT");
-        let up = key_message(&mut keys, &key(b'A', 0x1E, false, true), 0x10, false, 7);
+        let up = key_message(&mut keys, &key(b'A', 0x1E, false, true), 7);
         assert_eq!((up.message, up.l_param), (WM_KEYUP, 0xC01E_0001), "KF_UP and the previous state");
         assert!(!is_down(&keys.state, b'A') && is_locked(&keys.state, b'A'), "toggled once");
     }
@@ -1129,54 +1124,52 @@ mod tests {
     #[test]
     fn a_side_key_is_its_side_and_holds_the_common_one() {
         let mut keys = AsyncKeys::default();
-        let left = key_message(&mut keys, &key(VK_LSHIFT, 0x2A, false, false), 1, false, 0);
+        let left = key_message(&mut keys, &key(VK_LSHIFT, 0x2A, false, false), 0);
         assert_eq!(left.w_param, u32::from(VK_LSHIFT));
         assert!(is_down(&keys.state, VK_SHIFT) && is_down(&keys.state, VK_LSHIFT));
-        let right = key_message(&mut keys, &key(VK_RSHIFT, 0x36, true, false), 1, false, 0);
+        let right = key_message(&mut keys, &key(VK_RSHIFT, 0x36, true, false), 0);
         assert_eq!(
             (right.w_param, right.l_param & (KF_EXTENDED << 16)),
             (u32::from(VK_RSHIFT), 0),
             "Shift: never extended"
         );
-        key_message(&mut keys, &key(VK_LSHIFT, 0x2A, false, true), 1, false, 0);
+        key_message(&mut keys, &key(VK_LSHIFT, 0x2A, false, true), 0);
         assert!(is_down(&keys.state, VK_SHIFT), "the right one still holds it");
-        key_message(&mut keys, &key(VK_RSHIFT, 0x36, true, true), 1, false, 0);
+        key_message(&mut keys, &key(VK_RSHIFT, 0x36, true, true), 0);
         assert!(!is_down(&keys.state, VK_SHIFT));
-        let ctrl = key_message(&mut keys, &key(VK_RCONTROL, 0x1D, true, false), 1, false, 0);
+        let ctrl = key_message(&mut keys, &key(VK_RCONTROL, 0x1D, true, false), 0);
         assert_eq!((ctrl.w_param, ctrl.l_param >> 16 & KF_EXTENDED), (u32::from(VK_RCONTROL), KF_EXTENDED));
     }
 
     #[test]
     fn alt_makes_system_keys() {
         let mut keys = AsyncKeys::default();
-        let alt = key_message(&mut keys, &key(VK_LMENU, 0x38, false, false), 1, false, 0);
+        let alt = key_message(&mut keys, &key(VK_LMENU, 0x38, false, false), 0);
         assert_eq!((alt.message, alt.l_param >> 16 & KF_ALTDOWN), (WM_SYSKEYDOWN, KF_ALTDOWN));
-        let f = key_message(&mut keys, &key(b'F', 0x21, false, false), 1, false, 0);
+        let f = key_message(&mut keys, &key(b'F', 0x21, false, false), 0);
         assert_eq!(f.message, WM_SYSKEYDOWN, "Alt + F");
-        key_message(&mut keys, &key(b'F', 0x21, false, true), 1, false, 0);
-        let alt_up = key_message(&mut keys, &key(VK_LMENU, 0x38, false, true), 1, false, 0);
+        key_message(&mut keys, &key(b'F', 0x21, false, true), 0);
+        let alt_up = key_message(&mut keys, &key(VK_LMENU, 0x38, false, true), 0);
         assert_eq!(alt_up.message, WM_KEYUP, "Alt after Alt + F: not alone any more");
-        key_message(&mut keys, &key(VK_LMENU, 0x38, false, false), 1, false, 0);
-        let alone = key_message(&mut keys, &key(VK_LMENU, 0x38, false, true), 1, false, 0);
+        key_message(&mut keys, &key(VK_LMENU, 0x38, false, false), 0);
+        let alone = key_message(&mut keys, &key(VK_LMENU, 0x38, false, true), 0);
         assert_eq!(alone.message, WM_SYSKEYUP, "Alt alone");
-        let f10 = key_message(&mut keys, &key(VK_F10, 0x44, false, false), 1, false, 0);
+        let f10 = key_message(&mut keys, &key(VK_F10, 0x44, false, false), 0);
         assert_eq!(f10.message, WM_SYSKEYDOWN, "F10");
-        let ctrl = key_message(&mut keys, &key(VK_LCONTROL, 0x1D, false, false), 1, false, 0);
+        let ctrl = key_message(&mut keys, &key(VK_LCONTROL, 0x1D, false, false), 0);
         assert_eq!(ctrl.message, WM_KEYDOWN);
-        key_message(&mut keys, &key(VK_LMENU, 0x38, false, false), 1, false, 0);
-        let ctrl_alt = key_message(&mut keys, &key(b'E', 0x12, false, false), 1, false, 0);
+        key_message(&mut keys, &key(VK_LMENU, 0x38, false, false), 0);
+        let ctrl_alt = key_message(&mut keys, &key(b'E', 0x12, false, false), 0);
         assert_eq!(ctrl_alt.message, WM_KEYDOWN, "Ctrl + Alt: not a system key");
-        let unfocused = key_message(&mut AsyncKeys::default(), &key(b'A', 0x1E, false, false), 1, true, 0);
-        assert_eq!(unfocused.message, WM_SYSKEYDOWN, "no window has the keyboard");
     }
 
     #[test]
     fn get_async_key_state_says_down_and_recently_down() {
         let mut keys = AsyncKeys::default();
-        key_message(&mut keys, &key(b'A', 0x1E, false, false), 1, false, 0);
+        key_message(&mut keys, &key(b'A', 0x1E, false, false), 0);
         assert_eq!(keys.get(b'A'), 0x8001);
         assert_eq!(keys.get(b'A'), 0x8000, "recently: once");
-        key_message(&mut keys, &key(b'A', 0x1E, false, true), 1, false, 0);
+        key_message(&mut keys, &key(b'A', 0x1E, false, true), 0);
         // As in ReactOS: releasing a key without sides first updates its
         // common key (itself) as still down, which marks it recently down.
         assert_eq!((keys.get(b'A'), keys.get(b'A'), keys.get(b'B')), (1, 0, 0));

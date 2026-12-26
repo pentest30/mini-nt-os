@@ -313,7 +313,7 @@ jobs:
             userland: true
             native: true
           - name: keyboard and mouse to the windows, the report of the threads (M5, M6)
-            args: --scenario keyboard --scenario mouse --scenario mouse-windows --scenario thread-report
+            args: --scenario keyboard --scenario type-ahead --scenario mouse --scenario mouse-windows --scenario thread-report
             userland: true
             native: true
           - name: a console, cmd.exe typed in, a batch file (M5, M7)
