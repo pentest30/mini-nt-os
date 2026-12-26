@@ -981,14 +981,17 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   reste un de moins. Scénarios `smp-clock` (`tests/native/smpclk1.c`) et `retire-processor`, sous QEMU.
   M9 commencé par le réseau ([`docs/compat/m9-reseau.md`](docs/compat/m9-reseau.md), ADR-035 acceptée : la pile TCP/IP
   est `smoltcp`, nommée par une seule crate, `kernel/net`). La carte Intel 82540EM de QEMU et de VirtualBox
-  (`drivers/net/e1000` : `Card::bring_up`, `send`, `receive`, deux anneaux de descripteurs scrutés), trouvée et
-  journalisée au démarrage (`ntoskrnl::net`). `kernel/net`, sans thread ni verrou (son appelant la fait avancer et lui
-  donne l'heure) : `Link` (une carte), `wire` (la boucle locale, et ce que la carte n'a pas le droit de donner :
-  `127.0.0.0/8`, une adresse de Mino), `Stack` (`set_address`, `poll` qui dit quand le rappeler, l'écho ICMP).
-  `heapless`, que tire `smoltcp`, reste à la 0.9.4 au moins (avis de sécurité). La feature `test-net` met la carte et la
-  pile en route et demande 300 échos à la passerelle de QEMU ; scénario `net-ping`, qui lit aussi la capture de QEMU. Pas
-  encore : le thread du réseau et les interruptions, TCP, AFD. Le PC du mainteneur n'a que du Wi-Fi : ce réseau est
-  celui des machines virtuelles.
+  (`drivers/net/e1000` : `Card::bring_up`, `send`, `receive`, deux anneaux de descripteurs ; `Interrupts`). `kernel/net`,
+  sans thread ni verrou (son appelant la fait avancer et lui donne l'heure) : `Link` (une carte), `wire` (la boucle
+  locale, et ce que la carte n'a pas le droit de donner : `127.0.0.0/8`, une adresse de Mino), `Stack` (`set_address`,
+  `poll` qui dit quand le rappeler, l'écho ICMP), `Pace` (quand son thread y revient). `heapless`, que tire `smoltcp`,
+  reste à la 0.9.4 au moins (avis de sécurité). `ntoskrnl::net` met la carte en route au démarrage et lance le thread qui
+  sert la pile (`serve`, priorité 13) : l'interruption fait taire la carte et le réveille, il lit tout, la rouvre, la
+  regarde encore et se rendort ; sans interruption, il la regarde toutes les 10 ms. Les lignes des cartes PCI passent par
+  le 8259 (`hal::pic` : IRQ 5, 9, 10, 11, un pilote par ligne, fermée après 16 interruptions que personne ne reconnaît),
+  en attendant l'I/O APIC ou les MSI. La feature `test-net` donne une adresse à la carte et demande 300 échos à la
+  passerelle de QEMU ; scénario `net-ping`, qui lit aussi la capture de QEMU. Pas encore : TCP, AFD. Le PC du mainteneur
+  n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal

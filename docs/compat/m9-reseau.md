@@ -157,7 +157,7 @@ sa cause parte. Trois cas en découlent.
 - **Une autre carte tient la ligne** : elle interromprait sans fin. Au bout de seize interruptions de suite que le pilote ne
   reconnaît pas, la ligne est fermée, et le pilote prévenu.
 - **La ligne retombe trop tôt** : le 8259 donne alors l'IRQ 7, ou l'IRQ 15 pour le second contrôleur. L'IRQ 15 n'avait pas de
-  handler : elle aurait arrêté le système.
+  handler et arrêtait le système (STOP 0x7F, essayé en le retirant de nouveau).
 - **L'interruption n'arrive jamais** (une ligne mal notée par le firmware) : au départ, le thread demande à la carte de
   s'interrompre une fois, et attend 100 ms.
 
@@ -174,7 +174,10 @@ ligne ; la 82540EM de QEMU ne le sait pas.
   par l'horloge, ou si le thread ne se repose pas.
 - `smoke` provoque les trois interruptions parasites (IRQ 7, IRQ 15, celle de l'APIC) : chacune revient.
 - Sur l'hôte : la fausse carte tient sa ligne comme la vraie ; une ligne que personne ne reconnaît se ferme ; et une trame
-  qui arrive à chacun des moments du tour du thread est toujours lue avant qu'il dorme.
+  qui arrive à chacun des moments du tour du thread est toujours lue avant qu'il dorme. Vingt altérations du code sont
+  chacune vues par ces tests ; une ne l'était pas d'abord : il manquait l'interruption d'un lien qui change.
+- À la main, une fois, le 2026-12-26 : `net-ping` avec la carte son et trois processeurs (AMD et Intel) ; le même noyau dans
+  une machine VirtualBox 7.2 jetable (82540EM en NAT), 300 réponses, 300 interruptions, 559 ms.
 
 **Pas encore.**
 - Un seul pilote par ligne. Un second pilote sur la même ligne est refusé et doit scruter sa carte.

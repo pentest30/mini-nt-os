@@ -1,5 +1,18 @@
 # Notes de passation
 
+- **La carte réseau interrompt, et un thread sert la pile** (`claude/m9-thread-reseau`, M9, `hal`, `drivers/net`,
+  `kernel/net`, `ntoskrnl` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-2-bis--les-interruptions-de-la-carte-et-le-thread-du-réseau-2026-12-26)).
+  - **Fait** : la carte est mise en route à chaque démarrage qui en trouve une, sans adresse pour l'instant. `hal::pic`
+    tient les deux 8259 et ouvre la ligne d'une carte PCI (IRQ 5, 9, 10 ou 11), un pilote par ligne.
+  - **Corrigé au passage** : l'IRQ 15 parasite n'avait pas de handler et arrêtait le système (STOP 0x7F) ; `smoke` la
+    provoque.
+  - **Vérifié** le 2026-12-26 : `net-ping` (AMD, Intel), 300 réponses par 300 interruptions, aucun passage du thread au
+    repos, puis la ligne fermée et la carte scrutée ; `smoke`, `keyboard`, `cursor` (AMD, Intel) ; à la main, avec la
+    carte son et trois processeurs, et dans VirtualBox.
+  - **Provisoire** : le 8259, qui ne mène qu'au processeur de démarrage. L'I/O APIC demande l'AML de l'ACPI (`_PRT`).
+  - **Ensuite** : ce que `ws2_32` et `msafd` demandent au noyau (étape 3), puis AFD.
+
 - **Mino fait un `ping`** (`claude/m9-ping`, M9, `kernel/net` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-2--la-pile-tcpip-et-un-ping-2026-12-26)).
   - **Fait** : la crate `kernel/net` autour de `smoltcp` 0.14.0 (ADR-035), avec la boucle locale. La feature `test-net`
@@ -7,9 +20,7 @@
   - **`heapless` ne doit pas descendre sous la 0.9.4** : neuf avis de sécurité (RUSTSEC-2026-0574 à 0582).
   - **Vérifié** le 2026-12-26 : `net-ping` sur AMD et Intel, 300 réponses sur 300 de la passerelle de QEMU, vues dans la
     capture ; les tests de `kernel/net` sur l'hôte, dont 50 000 trames abîmées.
-  - **Pas vérifié** : la pile dans VirtualBox (la carte seule l'est, à l'étape 1), et tout échange TCP.
-  - **Ensuite** : l'étape 2 bis, le thread du réseau et les interruptions de la carte, dans une PR à part ; puis ce que
-    `ws2_32` et `msafd` demandent (étape 3).
+  - **Pas vérifié** : tout échange TCP.
 
 - **Le M9 commence par le réseau : la carte échange ses premières trames** (`claude/m9-carte-reseau`, M9, `drivers/net` et
   `xtask` ; [`compat/m9-reseau.md`](compat/m9-reseau.md)).

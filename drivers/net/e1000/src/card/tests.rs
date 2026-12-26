@@ -384,8 +384,9 @@ fn a_change_of_the_link_is_told_once() {
     assert!(fake.interrupts() && interrupts.claim(), "raised by hand");
     assert!(!interrupts.link_changed(), "a frame says nothing of the link");
     fake.set(STATUS, 0);
+    interrupts.open();
     fake.cause(LINK_CHANGED);
-    assert!(interrupts.claim());
+    assert!(fake.interrupts() && interrupts.claim(), "the link interrupts too");
     assert!(interrupts.link_changed());
     assert!(!interrupts.link_changed());
     assert_eq!(interrupts.link(), None);

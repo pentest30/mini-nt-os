@@ -146,7 +146,7 @@ pub fn connect(line: u8, service: &'static Service) -> Result<(), Refusal> {
         write(TRIGGER[controller], trigger | bit);
         write(DATA[controller], read(DATA[controller]) & !bit);
         let before = if trigger & bit != 0 { "level" } else { "edge" };
-        log::info!("HAL 8259: IRQ{line} opened, level-triggered ({before} from the firmware)");
+        log::info!("HAL 8259: IRQ{line} opened, level-triggered ({before} before)");
     });
     Ok(())
 }
