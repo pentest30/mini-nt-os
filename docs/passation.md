@@ -1,5 +1,17 @@
 # Notes de passation
 
+- **Un programme envoie et reçoit en UDP** (`claude/m9-afd-udp`, M9, `kernel/net`, `kernel/afd`, `io`, `abi`,
+  `ntoskrnl`, `xtask` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-deuxième-pas--udp-2026-12-26)).
+  - **Fait** : `bind`, `connect`, `sendto`, `recvfrom` et leurs formes asynchrones, entre threads et par la carte ;
+    `\Device\Tcp`, que `wshtcpip` lit à chaque `bind`. La pile est là sans carte aussi.
+  - **Vérifié** le 2026-12-26 : `udp` (AMD, Intel, quatre processeurs), `winsock`, `net-ping`, `smoke`, `pipes` et `thread-kill`
+    (AMD, Intel), ce dernier aussi à quatre processeurs.
+  - **À retenir** : `bind` rend 0 dans le bloc d'état, sinon `msafd` ferme un handle au hasard.
+  - **Pas vérifié** : dans VirtualBox.
+  - **Ensuite** : `select` et les événements (AFD_SELECT nomme d'autres sockets par leur handle, ce qu'un contrôle ne sait
+    pas encore trouver), puis TCP en client.
+
 - **Un programme ouvre des sockets** (`claude/m9-afd-ouverture`, M9, `kernel/afd`, `io`, `abi`, `ntoskrnl` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-premier-pas--ouvrir-un-socket-2026-12-26)).
   - **Fait** : NtCreateFile donne les attributs étendus d'une ouverture au fichier d'un pilote ; `\Device\Afd` ouvre un

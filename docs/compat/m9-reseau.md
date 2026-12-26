@@ -12,7 +12,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 2 | La crate `kernel/net` et `smoltcp`, la boucle locale, un `ping` | fait |
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
-| 4 | AFD : ouvrir un socket (fait), UDP, TCP en client puis en serveur, `select`, les événements | en cours |
+| 4 | AFD : ouvrir un socket (fait), UDP (fait), TCP en client puis en serveur, `select`, les événements | en cours |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
 | 7 | Le navigateur, au choix du mainteneur | |
@@ -111,8 +111,8 @@ onze, dont neuf (RUSTSEC-2026-0574 à 0582) corrigés seulement dans la 0.9.4 : 
 pas descendre dessous. `Cargo.lock` nomme aussi `defmt` et ce qu'il tire (`syn` 3, `thiserror` 2) : une fonction
 facultative de `smoltcp`, que Mino ne demande pas et ne construit pas (`cargo tree -p net` ne les montre pas).
 
-**Les fonctions liées** : Ethernet, IPv4, ICMP, et une table de 32 voisins au lieu de 8. UDP, TCP et les fragments
-viendront avec ce qui s'en sert. Le journal de `smoltcp` n'est pas lié : il écrirait une ligne par paquet (règle 7).
+**Les fonctions liées** : Ethernet, IPv4, ICMP, UDP depuis l'étape 4, et une table de 32 voisins au lieu de 8. TCP et les
+fragments viendront avec ce qui s'en sert. Le journal de `smoltcp` n'est pas lié : il écrirait une ligne par paquet (règle 7).
 
 **La vérification.**
 - Le scénario `net-ping` (AMD et Intel) remplace `net-arp` : la pile se demande un écho à elle-même, puis à la
@@ -126,7 +126,6 @@ viendront avec ce qui s'en sert. Le journal de `smoltcp` n'est pas lié : il éc
   pleine.
 
 **Pas encore.**
-- Aucun programme n'atteint la pile avant AFD (étape 4).
 - L'échange TCP que demande l'ADR-035.
 - Dans `127.0.0.0/8`, seule `127.0.0.1` répond. Une seule carte.
 - Un voisin qui annonce plus de trente adresses par seconde peut retarder la boucle locale d'une seconde au plus.
@@ -265,3 +264,56 @@ change toujours, comme XP. `msafd` plafonne lui-même le tampon de réception à
 
 **Pas encore** : le reste. Un contrôle qu'AFD connaît mais ne sert pas rend `STATUS_NOT_IMPLEMENTED`, que Winsock traduit
 en 10045 (WSAEOPNOTSUPP) ; il est journalisé une fois.
+
+## Étape 4, deuxième pas — UDP (2026-12-26)
+
+Un programme envoie et reçoit des datagrammes par Winsock, entre threads de la machine et par la carte (scénario `udp`, AMD
+et Intel, quatre processeurs).
+
+**Qui tient quoi.** `afd::Sockets` a la pile et tous les sockets sous un seul verrou. Le thread du réseau l'appelle
+(`Sockets::poll`), et chaque envoi aussi, dans le thread du programme : un datagramme part sans attendre celui du réseau,
+une précision à l'ADR-035, qui ne nommait que ce dernier. Une demande qui attend finit une fois le verrou rendu. La pile existe maintenant sans carte : la boucle locale sert alors les programmes, sur toute machine.
+
+**Ce qu'un socket UDP sait faire** (`afd::datagram`) : `bind` et le choix d'un port (49152 à 65535, au hasard),
+SO_REUSEADDR, `connect`, `send`, `sendto`, `recv`, `recvfrom` (MSG_PEEK, plusieurs tampons), `getsockname`,
+`getpeername`, `shutdown`, FIONREAD, les appels non bloquants et asynchrones. `closesocket`, NtCancelIoFile et la fin du
+thread finissent ce qui attend.
+
+**Trois choses que les sources de ReactOS ne disent qu'en creux** :
+- `bind` doit rendre 0 dans le bloc d'état. `msafd` prend ce nombre pour le handle d'une adresse TDI et le ferme avec le
+  socket : il fermerait un autre handle du programme ;
+- `wshtcpip` ouvre `\Device\Tcp` à chaque `bind`, quel que soit le socket, et y lit la liste des entités (`afd::Tcp`,
+  `abi::tdi`). Sans elle, `bind` échoue. Il prend la dernière de la liste pour la sienne ;
+- `closesocket` d'un socket connecté rend le résultat d'AFD_DISCONNECT : il doit donc réussir en UDP aussi.
+
+**Les transports que `msafd` nomme**, relevés dans un run : `\Device\Tcp`, `\Device\Udp`, `\Device\RawIp\1` (ICMP).
+
+**Les envois** (`net::udp`). Un socket de `smoltcp` retient tous ses datagrammes tant que le premier attend l'adresse
+Ethernet de son voisin. Mino les garde donc dans sa propre file et les donne un par un à un socket fait pour cela : une
+machine éteinte n'arrête qu'elle-même. Un datagramme dont le voisin se tait est perdu après 3 s.
+
+**Ce qui est borné**, car un programme ou un voisin choisit ces nombres : 256 Kio par tampon de socket, 4 Mio reçus et 1 Mio
+à envoyer pour tous, 1 024 ports, 1 024 demandes en attente par socket.
+
+**La vérification.**
+- Le scénario `udp` : les adresses et leurs erreurs ; un pair ; les longueurs, de 0 à 1 472 octets ; quatre paires de
+  threads, 1 600 questions et leurs réponses relues octet par octet ; 100 demandes au serveur TFTP que QEMU joue en
+  10.0.2.2, et ses réponses. Le programme les attend sans dormir : la carte interrompt donc aussi le mode utilisateur. La
+  capture de QEMU montre une seule question ARP, puis les datagrammes.
+- Le scénario `thread-kill` tue aussi des threads dans une réception : rien ne reste dans le noyau.
+- Sur l'hôte : deux piles qui s'échangent des datagrammes, un voisin muet qui n'arrête que les siens, chaque limite, des
+  datagrammes abîmés parmi les 50 000 trames ; des tampons, des longueurs et des adresses faux donnés à AFD.
+- Quarante et une altérations du code : 37 vues d'abord, trois après un test de plus (la limite commune à tous les ports,
+  la diffusion sans passerelle, le port d'un socket fermé). La dernière ne changeait rien : la ligne est partie.
+- 1 600 échanges en 0,6 s et cent réponses de TFTP en 20 ms sous TCG, quatre processeurs ; un run par CPU.
+
+**Écarts et limites.**
+- Pas de fragments : 1 472 octets au plus, WSAEMSGSIZE au-delà. XP les découpe.
+- Un datagramme envoyé à un port fermé ne rend pas WSAECONNRESET au `recvfrom` suivant, comme le fait XP.
+- Une adresse précise et « toutes les adresses » sont en conflit sur un même port ; XP les accepte ensemble. De deux
+  sockets à la même adresse (SO_REUSEADDR), le premier reçoit tout.
+- Un datagramme de diffusion n'est pas reçu par la machine qui l'envoie ; SO_BROADCAST n'est pas exigé.
+- Seule `127.0.0.1` répond dans `127.0.0.0/8`.
+- Pas encore : ReadFile et WriteFile sur un socket, IP_TTL et les autres options que `wshtcpip` donne à `\Device\Tcp`,
+  les groupes de diffusion, `select` et les événements.
+- La carte n'a d'adresse que dans les scénarios (`net-qemu-address`) : DHCP viendra à l'étape 5.
