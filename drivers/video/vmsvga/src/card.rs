@@ -207,6 +207,8 @@ pub struct Card<P> {
     extended_fifo: bool,
     /// The card has [`REG_PITCHLOCK`].
     pitch_lock: bool,
+    /// The card has [`REG_TRACES`].
+    traces: bool,
     /// The card's FIFO memory, while the card is off.
     fifo: Option<Memory>,
     running: Option<Running>,
@@ -266,6 +268,7 @@ impl<P: Ports> Card<P> {
             fifo_registers: offer.fifo_registers,
             extended_fifo: offer.has(CAP_EXTENDED_FIFO),
             pitch_lock: offer.has(CAP_PITCHLOCK),
+            traces: offer.has(CAP_TRACES),
             fifo: Some(fifo),
             running: None,
             lost: false,
@@ -377,6 +380,11 @@ impl<P: Ports> Card<P> {
             }
         };
         self.registers.write(REG_CONFIG_DONE, 1);
+        // win32k goes on drawing in the framebuffer, and does not tell the
+        // card where: the card has to watch.
+        if self.traces {
+            self.registers.write(REG_TRACES, 1);
+        }
         let free = (0..slots.len()).rev().collect();
         let running = self.running.insert(Running { fifo, slots, free, tables, tables_set: false });
         let started = running

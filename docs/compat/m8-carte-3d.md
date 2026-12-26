@@ -105,8 +105,12 @@ VBoxManage startvm Mino-SVGA
 - **Elle verrouille la taille de ligne qu'elle trouve en s'allumant** (`PITCHLOCK`), tant que la file n'est pas posée, et
   la garde dans les modes suivants. Il faut lui redonner cette taille avant la largeur (`Card::show`). Sinon la fenêtre
   de VirtualBox lit l'écran de travers, alors qu'une capture (`screenshotpng`) reste juste : elle prend celle du VGA
-  ([le jeu brouillé](ghost-recon.md#limage-brouillée-dans-la-fenêtre-le-2026-12-26-corrigé)). `VBoxManage debugvm MACHINE
+  ([le jeu brouillé](ghost-recon.md#la-fenêtre-brouillée-puis-noire-le-2026-12-26-corrigé)). `VBoxManage debugvm MACHINE
   info vmsvga` la donne (« Pitch lock », « Scanline »), et `VBox.log` à chaque changement (`cbLine`).
+- **Une fois sa file posée, elle ne surveille plus la mémoire de l'écran**, sauf si on le lui demande (`TRACES`, après
+  `CONFIG_DONE`). win32k y dessine toujours, sans dire où à la carte : la fenêtre restait noire. La seconde fois qu'elle
+  s'allume, elle surveille d'elle-même ; un essai qui l'allume deux fois ne voit rien. Le même `debugvm` le dit
+  (« Traces »).
 - Un MOB peut nommer des pages dispersées, par une table de pages de un ou deux niveaux (`PTDEPTH64_1`,
   `PTDEPTH64_2`) ; une fois détruit, la carte n'y écrit plus. Une surface définie par `DEFINE_GB_SURFACE_V2` se relit
   juste. Essayées de même, V3 et V4 ont rendu une image fausse ; la cause n'est pas cherchée.

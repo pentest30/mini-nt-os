@@ -969,6 +969,22 @@ fn the_lines_of_a_new_mode_have_its_width() {
     assert_eq!(line(), 640 * 4);
 }
 
+/// VirtualBox's window stayed black under Ghost Recon, on 2026-12-26: win32k
+/// drew in the framebuffer, and the card, on for the first time, did not
+/// watch it.
+#[test]
+fn what_win32k_draws_shows_while_the_card_is_on() {
+    let bench = Bench::new();
+    for _ in 0..2 {
+        assert!(bench.machine.world().shows_the_framebuffer());
+        let file = bench.open();
+        assert!(bench.machine.world().shows_the_framebuffer());
+        file.cleanup();
+        drop(file);
+        bench.check_empty();
+    }
+}
+
 /// A generator of numbers, the same at each run (xorshift).
 struct Random(u64);
 

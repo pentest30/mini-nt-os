@@ -537,7 +537,7 @@ cmd --% /c start "" /affinity f "C:\Program Files\Oracle\VirtualBox\VirtualBoxVM
 **Pas vérifié** : une autre résolution que 640×480, le débit de la machine dans sa fenêtre, et le son, que ces essais jouent
 dans le vide. Une mission de la campagne l'a été le 2026-12-26, une minute, sur une copie de la partie du mainteneur.
 
-### L'image brouillée dans la fenêtre, le 2026-12-26 (corrigé)
+### La fenêtre brouillée, puis noire, le 2026-12-26 (corrigé)
 
 Le mainteneur ouvre le jeu dans la fenêtre de VirtualBox, par la carte : l'image est cisaillée, répétée cinq fois sur la
 largeur, et le bas de l'écran garde l'ancien bureau. Les essais d'avant étaient sans fenêtre, et leurs captures justes.
@@ -548,7 +548,15 @@ largeur, et le bas de l'écran garde l'ancien bureau. Les essais d'avant étaien
 - **La correction** : `Card::show` donne la taille de ligne (`PITCHLOCK`) avant la largeur, à l'allumage et à chaque
   changement de mode. La carte des tests suit la règle de VirtualBox, et le test
   `the_lines_of_a_new_mode_have_its_width` échouait avant.
-- **Vérifié** dans une fenêtre, agrandie : le menu est net, et VirtualBox dit des lignes de 2 560 octets.
+- **La fenêtre est ensuite restée noire**, sauf à droite, sous le panneau de messages de VirtualBox, le seul endroit
+  qu'il repeignait. La carte ne surveillait pas la mémoire de l'écran (« Traces: false »), et Mino ne lui disait pas ce
+  qui changeait. Le pointeur bougeait dans Mino sans qu'on le voie. `Card::start` demande maintenant cette surveillance
+  (`TRACES`) ; le test `what_win32k_draws_shows_while_the_card_is_on` échouait avant.
+- **Le premier essai de la fenêtre s'y était trompé** : une seule photo, prise quand la fenêtre venait d'être repeinte.
+  Il faut comparer la fenêtre à l'écran de Mino plusieurs fois, et y changer quelque chose.
+- **Vérifié** dans une fenêtre agrandie : le menu est net et suit les clics et le pointeur ; VirtualBox dit des lignes de
+  2 560 octets et « Traces: true ».
+- **Pas mesuré** : ce que coûte cette surveillance. Les débits de cette page ont été pris sans elle.
 
 ## Ce qu'a montré l'ancienne architecture
 

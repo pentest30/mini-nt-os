@@ -163,6 +163,13 @@ impl World {
         self.registers.registers[REG_ENABLE as usize] != 0
     }
 
+    /// Does what the display driver writes to the framebuffer show? Always by
+    /// the VGA; by the card once its FIFO is on, only if it watches, which it
+    /// does not when it comes on for the first time (VirtualBox 7.2.22).
+    pub fn shows_the_framebuffer(&self) -> bool {
+        !self.is_enabled() || self.register(REG_CONFIG_DONE) == 0 || self.register(REG_TRACES) != 0
+    }
+
     pub fn register(&self, index: u32) -> u32 {
         self.registers.registers[index as usize]
     }

@@ -375,7 +375,13 @@ pub(crate) mod tests {
             let part = match self.index {
                 REG_WIDTH => 0,
                 REG_BITS_PER_PIXEL => 1,
-                REG_CONFIG_DONE => return self.fifo_laid_out |= value != 0,
+                REG_CONFIG_DONE => {
+                    self.fifo_laid_out |= value != 0;
+                    if value == 0 {
+                        self.registers[REG_TRACES as usize] = 1;
+                    }
+                    return;
+                }
                 REG_ENABLE if value == 0 => return self.registers[REG_PITCHLOCK as usize] = 0,
                 _ => return,
             };
