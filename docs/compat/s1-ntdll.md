@@ -157,4 +157,5 @@ Les trois critères de sortie de S1 sont atteints : un programme natif compilé 
 ReactOS écrit par `DbgPrint` et se termine ; le test SEH passe ; la liste des appels système est publiée (ce
 document, et `docs/compat/syscalls.md` pour la couverture). Il a fallu au noyau, en plus de ce que le M3 prévoyait :
 les paramètres du processus, les tables NLS, `NtQuerySystemInformation(SystemBasicInformation)` et
-`NtProtectVirtualMemory`. L'ADR-002 reste proposée jusqu'aux spikes S2 et S3.
+`NtProtectVirtualMemory`. L'ADR-002 restait proposée jusqu'aux spikes S2 et S3 ; ils ont réussi, et le mainteneur l'a
+acceptée le 2026-12-26.

@@ -1,18 +1,12 @@
 # Notes de passation
 
-- **Une touche va à la fenêtre qui a le clavier quand le programme la lit** (`claude/type-ahead`, M7, win32k ;
-  [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-51--les-touches-tapées-davance-la-fenêtre-dune-touche-à-la-sortie-de-la-file)).
-  - **Avant.** Une touche recevait sa fenêtre à la frappe, comme dans ReactOS. Ce qui était tapé pendant qu'un programme
-    était occupé allait à la fenêtre qui avait le clavier à ce moment, même détruite depuis.
-  - **Maintenant**, la file la donne à la sortie (`queue::QueueState::key_target`), comme Wine. C'est un écart
-    voulu avec ReactOS.
-  - **C'était la cause des échecs d'`app-notepadpp`.** Le scénario tape « fox », Tab, « cat ». Sur un hôte lent, « cat »
-    était tapé avant que Notepad++ lise Tab, et allait encore au champ Rechercher, qui cherchait « foxcat ». Une trace
-    temporaire des touches le montre.
-  - **Vérifié** le 2026-12-26 : `type-ahead`, nouveau, échoue sur le noyau d'avant et passe sur AMD et Intel.
-    `app-notepadpp` sur un hôte ralenti exprès (QEMU sur les cœurs lents, 16 boucles à côté), les deux noyaux en même
-    temps : celui d'avant échoue deux fois sur deux, celui-ci passe deux fois sur deux. `cargo xtask
-    lint` et les tests hôte de win32k. Le reste en CI.
+- **L'ADR-002 est acceptée** par le mainteneur le 2026-12-26 (`claude/adr-002-acceptee`, docs seules) : l'espace
+  utilisateur est celui de ReactOS épinglé, la frontière du noyau est son ABI. Ses spikes S1, S2 et S3 avaient réussi
+  aux M3, M5 et M6. Le même jour, une ADR qui ouvrirait le noyau à plusieurs ABI utilisateur a été déconseillée, et
+  pas proposée : les services `Nt*` sont déjà l'interface native du noyau, une seconde ABI serait faite d'appels
+  système privés (règle 6), et un espace utilisateur en Rust viendrait par `userland/`, sur la même ABI (02 §10).
+  L'ADR-021 attendait aussi le spike S3 : elle reste proposée, à trancher.
+
 - **La fenêtre de VirtualBox montre le jeu dessiné par la carte 3D** : elle était brouillée, puis noire
   (`claude/vmsvga-line-size`, `drivers/video/vmsvga` ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#la-fenêtre-brouillée-puis-noire-le-2026-12-26-corrigé)).
