@@ -49,6 +49,7 @@ renumérote la sienne.
 | 032 | Espace utilisateur : les défauts de ReactOS hors de portée du noyau corrigés sur une copie des binaires épinglés | Acceptée |
 | 033 | 3D accélérée : la carte SVGA II de la machine virtuelle, jointe par l'ICD par un fichier de périphérique, ses commandes vérifiées par le noyau | Acceptée |
 | 034 | La fin d'un thread est livrée à son retour en mode utilisateur : un service en cours rend toujours la main | Proposée (scénario `thread-kill`) |
+| 035 | Réseau : la pile TCP/IP est `smoltcp`, dans le noyau, derrière une crate de Mino | Acceptée |
 
 ---
 
@@ -1486,3 +1487,58 @@ jamais rendu.
 
 **À valider.** Le scénario `thread-kill` : aucune des 33 sortes de fins ne laisse de mémoire, et chaque thread terminé
 finit dans son délai. Sur l'ancien noyau, il échoue.
+
+---
+
+## ADR-035 — Réseau : la pile TCP/IP est `smoltcp`, dans le noyau, derrière une crate de Mino
+
+**Statut.** Acceptée par le mainteneur le 2026-12-26 (« Prends smoltcp »), entre deux options préparées le même jour :
+`smoltcp`, ou une pile écrite dans Mino.
+
+**Contexte.** Le M9 demande un navigateur de l'époque et un téléchargement de 100 Mio. L'espace utilisateur épinglé
+(ADR-002) a déjà `ws2_32`, `msafd`, `iphlpapi`, et les services DHCP et DNS ; il lui manque ce que `afd.sys` et
+`tcpip.sys` font dans le noyau de ReactOS. La feuille de route veut une pile TCP/IP en Rust, sans dire laquelle, et la
+liste des dépendances du noyau est fermée (ADR-016). Relevé le 2026-12-26 :
+- `smoltcp` 0.14.0 (août 2026) est `no_std`, sous licence 0BSD, et demande Rust 1.91 ; la chaîne épinglée est en 1.96.
+  Il a Ethernet, ARP, IPv4 avec fragments, ICMP, UDP, TCP (fenêtre étendue, réassemblage, contrôle de congestion Reno ou
+  CUBIC), des sockets bruts.
+- Il tire six crates : `managed` (0BSD), `byteorder` (Unlicense ou MIT), `cfg-if`, `heapless`, `hash32` et
+  `stable_deref_trait` (MIT ou Apache 2.0) ; `bitflags` 1 et `log`, déjà permis.
+- Son `build.rs` n'écrit qu'un fichier de constantes ; celui de `heapless` essaie un petit fichier avec `rustc`. Aucun
+  n'utilise le réseau.
+- Un essai jetable (Ethernet, IPv4, TCP, UDP, ICMP, sockets bruts, Reno) se construit pour `x86_64-unknown-none`. Il n'a
+  pas été exécuté.
+- Il ne connaît ni les sockets de NT, ni leur boucle locale, ni une file de connexions en attente : une connexion
+  attendue prend un socket.
+
+**Décision.**
+- La pile TCP/IP de Mino est `smoltcp`, liée au noyau, sans `std`, avec les seules fonctions dont Mino se sert, et Reno
+  plutôt que CUBIC (qui calcule en flottants).
+- Elle complète la liste de l'ADR-016 : `smoltcp`, et ce qu'il tire (`managed`, `byteorder`, `cfg-if`, `heapless`,
+  `hash32`, `stable_deref_trait`). Sa version est exacte dans `Cargo.toml` ; en changer est une PR à part.
+- **Une seule crate la nomme**, `kernel/net` : elle lui donne les cartes (`drivers/net`), l'horloge, et une carte de
+  boucle locale. Le reste du noyau ne voit que ses sockets à elle.
+- Elle tourne dans un thread du noyau à PASSIVE_LEVEL, sous un verrou, réveillé par une carte, par une demande, ou par
+  la prochaine échéance de la pile (ADR-028).
+- Ce que `smoltcp` n'a pas est fait au-dessus, dans Mino : la file des connexions en attente (plusieurs sockets à
+  l'écoute), un socket fermé par son programme mais pas encore par son correspondant, la sémantique d'AFD.
+
+**Conséquences.**
+- ✅ Les parties les plus délicates (retransmission, fenêtres, réassemblage) viennent d'un code déjà éprouvé et testé
+  ailleurs, dont le seul `unsafe` est dans les cartes de Linux et de BSD, que Mino ne construit pas.
+- ✅ Ce que voit l'espace utilisateur (AFD, le périphérique de TCP) reste écrit par Mino, pour ReactOS.
+- ❌ Sept crates de plus dans le noyau, à relire à chaque changement de version.
+- ❌ Ses limites sont celles de Mino : pas de découverte du MTU du chemin, un TIME-WAIT de 10 s, des tables de taille
+  fixe à la construction (adresses, routes, voisins).
+- ⚠️ Un paquet du réseau est une entrée hostile : une panique de `smoltcp` arrête le système. Son journal en corrige à
+  presque chaque version (deux possibles dans la 0.13.1) : on suit ses versions, et les tests de `kernel/net` lui
+  donnent des trames abîmées.
+
+**Alternatives écartées.**
+- *Une pile écrite dans Mino* : aucune dépendance, et la sémantique de NT dès le départ ; mais des milliers de lignes dont
+  les défauts ne se voient que sur un réseau qui perd des paquets.
+- *lwIP*, celle de ReactOS : en C, écarté du noyau comme FreeType (ADR-013).
+- *Les pilotes `tcpip.sys` et `afd.sys` de ReactOS* : des binaires i386 pour son noyau (ADR-008).
+
+**À valider.** Mino répond à un `ping` et fait un échange TCP avec un serveur de l'hôte, puis télécharge 100 Mio dont
+le SHA-256 est vérifié (le critère du M9).

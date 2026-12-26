@@ -223,7 +223,8 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
 ## M9 — Matériel réel et réseau
 
 - Stockage AHCI et NVMe, USB xHCI avec claviers et souris HID, ACPI pour l'arrêt.
-- Réseau : virtio-net et e1000, pile TCP/IP en Rust, AFD. `ws2_32` et `msafd` de ReactOS.
+- Réseau : e1000 et virtio-net, pile TCP/IP en Rust (`smoltcp`, ADR-035), AFD. `ws2_32` et `msafd` de ReactOS. Les
+  étapes sont dans [`compat/m9-reseau.md`](compat/m9-reseau.md).
 - NTFS en lecture seule, ISO9660.
 
 **Critères de sortie**
