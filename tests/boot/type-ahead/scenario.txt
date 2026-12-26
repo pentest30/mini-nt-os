@@ -1,0 +1,30 @@
+# M7: keys typed while a program is busy. TYPEAHD1.EXE
+# (tests/native/typeahd1.c, MinGW, linked to ReactOS's kernel32 and user32)
+# takes the place of winlogon.exe, like KEYS1.EXE (`keyboard`). Four times,
+# it stops taking its messages, QEMU's monitor types a word and Enter, and it
+# moves the keyboard before it takes them: a key goes to the window that has
+# the keyboard when it leaves the queue, not to the one that had it when it
+# was typed. Found while looking for the keys that Notepad++'s Replace dialog
+# lost on a slow host (app-notepadpp).
+# Enter in a one-line Edit adds nothing to its text. Each word and Enter
+# make eight keys, down and up.
+features = test-smss
+requires = userland, native
+initial-command = TYPEAHD1.EXE
+cpus     = default, intel
+timeout  = 180
+
+keys = [ahead] busy 1 => "fox" ret
+keys = [ahead] busy 2 => "cat" ret
+keys = [ahead] busy 3 => "dog" ret
+keys = [ahead] busy 4 => "cow" ret
+
+expect = [ahead] on WinSta0\Default
+expect = [ahead] another Edit has the keyboard: '' then 'fox'; 8 keys, 0 system
+expect = [ahead] its Edit destroyed: 'cat'; 8 keys, 0 system
+expect = [ahead] no window had the keyboard: 'dog'; 8 keys, 0 system
+expect = [ahead] no window has the keyboard: ''; 8 keys, 8 system, 8 for the window; focus none
+expect = [ahead] done
+expect = ): exit status 0x0000600d
+forbid = *** STOP:
+forbid = Enter did not come

@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **Une touche va à la fenêtre qui a le clavier quand le programme la lit** (`claude/type-ahead`, M7, win32k ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-51--les-touches-tapées-davance-la-fenêtre-dune-touche-à-la-sortie-de-la-file)).
+  - **Avant.** Une touche recevait sa fenêtre à la frappe, comme dans ReactOS. Ce qui était tapé pendant qu'un programme
+    était occupé allait à la fenêtre qui avait le clavier à ce moment, même détruite depuis.
+  - **Maintenant**, la file la donne à la sortie (`queue::QueueState::key_target`), comme Wine. C'est un écart
+    voulu avec ReactOS.
+  - **Trouvé en cherchant pourquoi `app-notepadpp` échouait par moments** : la boîte Remplacer de Notepad++ perdait ses
+    touches. Sur un PC ralenti exprès (QEMU sur les cœurs lents, 16 boucles à côté), le noyau d'avant échoue et celui-ci
+    passe, les deux tournant en même temps.
+  - **Vérifié** le 2026-12-26 : `type-ahead`, nouveau, échoue sur le noyau d'avant et passe sur AMD et Intel ;
+    `cargo xtask lint` et les tests hôte de win32k. Le reste en CI.
 - **La fenêtre de VirtualBox montre le jeu dessiné par la carte 3D** : elle était brouillée, puis noire
   (`claude/vmsvga-line-size`, `drivers/video/vmsvga` ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#la-fenêtre-brouillée-puis-noire-le-2026-12-26-corrigé)).

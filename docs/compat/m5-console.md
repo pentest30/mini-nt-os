@@ -291,8 +291,10 @@ Une touche frappée va maintenant jusqu'à la fenêtre au premier plan (`i8042pr
   disposition, Caps Lock, AltGr, touches mortes, Ctrl + lettre), IntToUnicodeEx.
 - **`win32k::input`** : UserProcessKeyboardInput et ProcessKeyEvent (l'état du clavier, gafAsyncKeyState :
   enfoncée, basculée à chaque appui ; la touche gauche ou droite et la touche commune ; WM_SYSKEYDOWN avec Alt sans
-  Ctrl, F10, ou sans fenêtre qui a le clavier ; `lParam` : répétition, scan code, KF_EXTENDED, KF_ALTDOWN,
-  KF_REPEAT, KF_UP ; Verr. Num. sur le pavé ; AltGr qui donne Ctrl), vers la file du premier plan.
+  Ctrl, F10 ; une touche reçoit sa fenêtre à la sortie de la file ([étape 51 du
+  M6](m6-fenetres.md#étape-51--les-touches-tapées-davance-la-fenêtre-dune-touche-à-la-sortie-de-la-file)) ;
+  `lParam` : répétition, scan code, KF_EXTENDED, KF_ALTDOWN, KF_REPEAT, KF_UP ; Verr. Num. sur le
+  pavé ; AltGr qui donne Ctrl), vers la file du premier plan.
 - **Le premier plan et le focus** : une fenêtre de premier niveau activée (SetWindowPos, ShowWindow ; jusqu'ici
   « pas encore ») devient la fenêtre active de la file de son thread, qui passe au premier plan
   (co_IntSetForegroundWindow, co_IntSetActiveWindow) ; elle reçoit WM_ACTIVATE, dont DefWindowProc lui donne le
