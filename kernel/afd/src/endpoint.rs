@@ -180,7 +180,7 @@ static REFUSED: AtomicU64 = AtomicU64::new(0);
 
 fn refuse(code: u32) -> NtStatus {
     let Some(operation) = operation(code) else { return STATUS_NOT_SUPPORTED };
-    let bit = 1 << operation.min(63);
+    let bit = 1u64.checked_shl(operation).unwrap_or(1 << 63);
     if REFUSED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
         log::warn!("[afd] control {code:#x}, operation {operation}: not implemented");
     }

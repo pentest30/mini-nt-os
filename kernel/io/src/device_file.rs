@@ -92,8 +92,10 @@ pub trait DeviceControl: Send + Sync {
     /// d'IRP_MJ_CREATE : AFD y lit quel socket ouvrir) : `list`, une liste non
     /// vide de FILE_FULL_EA_INFORMATION déjà vérifiée. Donnée une fois, avant
     /// que l'appelant ait son handle ; une erreur fait échouer l'ouverture, et le
-    /// fichier est lâché sans [`cleanup`](Self::cleanup). Par défaut, un pilote
-    /// n'en prend pas : `STATUS_EAS_NOT_SUPPORTED`.
+    /// fichier est lâché sans [`cleanup`](Self::cleanup), comme quand son
+    /// handle ne peut pas être donné : ce que le pilote a pris pour l'ouvrir
+    /// part aussi avec le fichier (`Drop`). Par défaut, un pilote n'en prend
+    /// pas : `STATUS_EAS_NOT_SUPPORTED`.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL.
