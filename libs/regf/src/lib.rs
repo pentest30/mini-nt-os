@@ -566,6 +566,7 @@ mod tests {
         }
         // Room for a root index of 1 000 entries.
         root.set_value("Room", REG_BINARY, vec![0xAA; 4096]);
+        root.set_value("Hall", REG_BINARY, vec![0xBB; 64]);
         let file = build(&root, "LISTS");
         let nk = Hive::parse(&file).unwrap().root().unwrap().offset() as usize + 4;
         let list = u32::from_le_bytes(file[BASE_BLOCK_SIZE + nk + 28..][..4].try_into().unwrap());
@@ -579,8 +580,12 @@ mod tests {
         let subkeys = |file: &[u8]| Hive::parse(file).unwrap().root().unwrap().subkeys().map(|keys| keys.len());
         assert_eq!(subkeys(&file), Ok(200));
         assert_eq!(subkeys(&index(list)), Err(Error::Unsupported("more subkeys than the hive holds")));
-        // An index of indexes: 1 000 times 1 000 lists, and so on.
-        assert_eq!(subkeys(&index(room as u32 - 4)), Err(Error::Unsupported("nested root indexes")));
+        // An index of indexes, which would be 1 000 times 1 000 lists: even
+        // one whose second index names one list.
+        let hall = place(&file, &[0xBB; 64]);
+        let second = [&b"ri\x01\0"[..], &list.to_le_bytes()].concat();
+        let nested = patched(index(hall as u32 - 4), hall, &second);
+        assert_eq!(subkeys(&nested), Err(Error::Unsupported("nested root indexes")));
     }
 
     #[test]

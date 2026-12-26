@@ -1332,6 +1332,46 @@ mod tests {
         assert_eq!(HiveFile::new(Arc::from(file)).err(), Some(STATUS_REGISTRY_CORRUPT));
     }
 
+    /// Hives damaged at random: read, or refused. An index out of a cell, or a
+    /// tree without end, would stop the system.
+    #[test]
+    fn a_hive_damaged_anywhere_never_stops_the_kernel() {
+        let mut root = KeyNode::new("ROOT");
+        for i in 0..40 {
+            let key = root.key_mut(&format!("Software\\Vendor{}\\Key{i}", i % 4));
+            key.class = String::from("Class");
+            key.set_value("Text", 1, vec![b'a'; 60]);
+            key.set_value(&format!("Value{i}"), 4, vec![1, 2, 3, 4]);
+        }
+        let template = build(&root, "DAMAGED");
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = move |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 16) as usize % below
+        };
+        let mut read = 0;
+        for _ in 0..20_000 {
+            let mut file = template.clone();
+            for _ in 0..1 + random(4) {
+                let at = 4096 + 32 + random(file.len() - 4096 - 36);
+                match random(3) {
+                    0 => file[at] = random(256) as u8,
+                    // A count or a size, huge.
+                    1 => file[at & !3..(at & !3) + 4].copy_from_slice(&0x7FFF_FFFFu32.to_le_bytes()),
+                    // An offset, to another cell perhaps.
+                    _ => {
+                        let cell = (random(file.len() - 4096) & !7) as u32;
+                        file[at & !3..(at & !3) + 4].copy_from_slice(&cell.to_le_bytes());
+                    }
+                }
+            }
+            read += u32::from(HiveFile::new(Arc::from(file)).is_ok());
+        }
+        assert!((2000..18_000).contains(&read), "{read} read");
+    }
+
     #[test]
     fn a_hive_saves_without_its_volatile_keys_and_reads_back() {
         let (ns, registry) = registry();
