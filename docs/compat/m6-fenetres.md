@@ -2458,9 +2458,12 @@ DIB_PAL_COLORS, comme pour StretchDIBits.
 ## Étape 51 : les touches tapées d'avance (la fenêtre d'une touche à la sortie de la file)
 
 Trouvé au M7 en cherchant pourquoi `app-notepadpp` échouait par moments sur un hôte chargé : la boîte Remplacer de
-Notepad++ perdait ses touches, et rien n'était remplacé. Une boîte se montre, puis donne le clavier à son champ ; ce
-qui était tapé entre les deux allait à la fenêtre qui avait le clavier avant. Le 2026-12-26, les deux noyaux en même temps
-sur un hôte ralenti exprès (QEMU sur ses cœurs lents, 16 boucles à côté) : celui d'avant échoue, celui-ci passe.
+Notepad++ perdait ses touches, et rien n'était remplacé. Le scénario y tape « fox », Tab, « cat ». Tab ne donne le
+clavier au champ suivant que quand le programme la lit ; « cat », tapé avant, allait encore au champ Rechercher, qui
+cherchait donc « foxcat ». Une trace temporaire des touches (jamais commitée) le montre : les trois lettres tapées pour
+le premier champ, le clavier déjà au second quand elles sortent. Le 2026-12-26, sur un hôte ralenti exprès (QEMU sur ses
+cœurs lents, 16 boucles à côté), les deux noyaux en même temps : celui d'avant échoue deux fois sur deux,
+celui-ci passe deux fois sur deux.
 
 `win32k::input` donnait sa fenêtre à une touche quand elle était tapée, comme ReactOS (ProcessKeyEvent de
 `keyboard.c`). Une touche la reçoit maintenant quand le thread la sort de sa file (`queue::QueueState::key_target`),

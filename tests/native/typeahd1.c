@@ -18,9 +18,9 @@
  *      keys, and the word is there;
  *   4. an Edit had the keyboard, no window has it any more: system keys
  *      (WM_SYSKEYDOWN) for the active window, and no character.
- * A dialog that shows itself, then gives the keyboard to its Edit, is the
- * first case. Found while looking for the keys that Notepad++'s Replace dialog
- * lost on a slow host (the scenario `app-notepadpp`).
+ * Notepad++'s Replace dialog is the first case: Tab moves the keyboard to the
+ * next Edit once the program takes it, and on a slow host what was typed after
+ * Tab still went to the first Edit (the scenario `app-notepadpp`).
  *
  * Built by `cargo xtask` (xtask/src/native.rs) without a C runtime:
  * -nostdlib, entry point GuiStartup.

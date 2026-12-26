@@ -6,11 +6,13 @@
     était occupé allait à la fenêtre qui avait le clavier à ce moment, même détruite depuis.
   - **Maintenant**, la file la donne à la sortie (`queue::QueueState::key_target`), comme Wine. C'est un écart
     voulu avec ReactOS.
-  - **Trouvé en cherchant pourquoi `app-notepadpp` échouait par moments** : la boîte Remplacer de Notepad++ perdait ses
-    touches. Sur un PC ralenti exprès (QEMU sur les cœurs lents, 16 boucles à côté), le noyau d'avant échoue et celui-ci
-    passe, les deux tournant en même temps.
-  - **Vérifié** le 2026-12-26 : `type-ahead`, nouveau, échoue sur le noyau d'avant et passe sur AMD et Intel ;
-    `cargo xtask lint` et les tests hôte de win32k. Le reste en CI.
+  - **C'était la cause des échecs d'`app-notepadpp`.** Le scénario tape « fox », Tab, « cat ». Sur un hôte lent, « cat »
+    était tapé avant que Notepad++ lise Tab, et allait encore au champ Rechercher, qui cherchait « foxcat ». Une trace
+    temporaire des touches le montre.
+  - **Vérifié** le 2026-12-26 : `type-ahead`, nouveau, échoue sur le noyau d'avant et passe sur AMD et Intel.
+    `app-notepadpp` sur un hôte ralenti exprès (QEMU sur les cœurs lents, 16 boucles à côté), les deux noyaux en même
+    temps : celui d'avant échoue deux fois sur deux, celui-ci passe deux fois sur deux. `cargo xtask
+    lint` et les tests hôte de win32k. Le reste en CI.
 - **La fenêtre de VirtualBox montre le jeu dessiné par la carte 3D** : elle était brouillée, puis noire
   (`claude/vmsvga-line-size`, `drivers/video/vmsvga` ;
   [`compat/ghost-recon.md`](compat/ghost-recon.md#la-fenêtre-brouillée-puis-noire-le-2026-12-26-corrigé)).
