@@ -2004,7 +2004,7 @@ co_IntSendActivateMessages, co_IntSendDeactivateMessages), `keyboard.c` (Process
 | SetForegroundWindow (`input::set_foreground_window`, `input::can_set_foreground`) | la fenêtre de premier niveau, visible, réduite ou non, devient active et passe au premier plan (TRUE) ; `can_activate` reste la règle de co_WinPosActivateOtherWindow et d'ActivateOtherWindowMin, qui sautent les fenêtres réduites |
 | WM_ACTIVATE (`input::activate_wparam`) | le mot haut de wParam dit si la fenêtre est réduite : 0x10001 pour une fenêtre réduite activée, 0x10000 pour une fenêtre réduite désactivée (aussi par co_WinPosActivateOtherWindow sans autre fenêtre) |
 | Le clavier (`input::activation_takes_focus`, `input::activate`) | une fenêtre réduite activée ne le prend pas : personne ne l'a (l'ancienne fenêtre qui l'avait reçoit WM_KILLFOCUS de 0), comme co_IntSetActiveWindow ; `user32` ne le lui donne pas non plus (DefWindowProc de WM_ACTIVATE saute une fenêtre réduite). Vrai aussi d'un clic sur la barre d'une fenêtre réduite et d'une fenêtre d'un autre thread |
-| Ses touches (`input::send_key`, déjà fait) | sans fenêtre qui a le clavier, elles vont à la fenêtre active en touches système (WM_SYSKEYDOWN, WM_SYSCHAR) : Alt+Espace ouvre son menu (`menutrack::track_kbd_menu_bar`), et ses lettres choisissent dans la boucle du menu |
+| Ses touches (`queue::QueueState::key_target`, [étape 51](#étape-51--les-touches-tapées-davance-la-fenêtre-dune-touche-à-la-sortie-de-la-file)) | sans fenêtre qui a le clavier, elles vont à la fenêtre active en touches système (WM_SYSKEYDOWN, WM_SYSCHAR) : Alt+Espace ouvre son menu (`menutrack::track_kbd_menu_bar`), et ses lettres choisissent dans la boucle du menu |
 | Entrée (`defwnd::key_menu`, `KeyMenu::Restore`) | le WM_SYSCHAR d'Entrée d'une fenêtre réduite, Alt ou non, poste SC_RESTORE à elle-même (IntDefWindowProc), qu'elle reçoit par sa file ; rétablie, elle prend le clavier et reçoit WM_ACTIVATE (`winpos::show_window`, déjà fait) |
 
 Écart avec ReactOS : SetForegroundWindow refuse encore une fenêtre cachée (ReactOS l'active aussi) ; ni la règle du
@@ -2454,3 +2454,36 @@ Le scénario `bitmap` (`tests/native/bitmap1.c`, AMD et Intel) : l'appel de Swap
 haut et plus bas, bandes, DC découpé, colonnes, 16 et 8 bits), et SetDIBits relu par GetDIBits. Vérifié par mutation :
 quatorze changements du calcul, tous vus par les tests hôte. Pas encore : les DIB compressées (BI_RLE4, BI_RLE8) et
 DIB_PAL_COLORS, comme pour StretchDIBits.
+
+## Étape 51 : les touches tapées d'avance (la fenêtre d'une touche à la sortie de la file)
+
+Trouvé au M7 en cherchant pourquoi `app-notepadpp` échouait par moments sur un hôte chargé : la boîte Remplacer de
+Notepad++ perdait ses touches, et rien n'était remplacé. Le scénario y tape « fox », Tab, « cat ». Tab ne donne le
+clavier au champ suivant que quand le programme la lit ; « cat », tapé avant, allait encore au champ Rechercher, qui
+cherchait donc « foxcat ». Une trace temporaire des touches (jamais commitée) le montre : les trois lettres tapées pour
+le premier champ, le clavier déjà au second quand elles sortent. Le 2026-12-26, sur un hôte ralenti exprès (QEMU sur ses
+cœurs lents, 16 boucles à côté), les deux noyaux en même temps : celui d'avant échoue deux fois sur deux,
+celui-ci passe deux fois sur deux.
+
+`win32k::input` donnait sa fenêtre à une touche quand elle était tapée, comme ReactOS (ProcessKeyEvent de
+`keyboard.c`). Une touche la reçoit maintenant quand le thread la sort de sa file (`queue::QueueState::key_target`),
+comme dans Wine (`find_hardware_message_window` de `server/queue.c`, comme spécification) :
+
+| Quand la touche sort | Ce que le thread reçoit |
+|---|---|
+| une fenêtre du thread a le clavier | la touche, pour elle |
+| aucune, mais le thread a une fenêtre active | une touche système (WM_SYSKEYDOWN, WM_SYSKEYUP) pour la fenêtre active |
+| ni l'une ni l'autre | rien ; l'état du clavier du thread en prend compte |
+
+Le filtre de PeekMessage et de GetMessage porte sur ce que la touche devient. Une touche regardée sans être sortie
+(`PM_NOREMOVE`) suit encore le clavier. Une fenêtre détruite n'emporte plus les touches qui attendent : la suivante les
+reçoit.
+
+**Écart voulu avec ReactOS** : son noyau garde la fenêtre de la frappe.
+
+Le banc d'essai : `tests/native/typeahd1.c` (`TYPEAHD1.EXE`, MinGW), scénario `type-ahead` (AMD et Intel), à la place de
+`winlogon.exe`. Quatre fois, le programme cesse de prendre ses messages, le moniteur de QEMU tape un mot et Entrée, puis
+le programme déplace le clavier et reprend ses messages : vers un autre champ ; vers un autre champ une fois le premier
+détruit ; vers un champ alors qu'aucune fenêtre n'avait le clavier ; vers aucune fenêtre. Sur le noyau d'avant, les
+quatre échouent : « fox » reste dans le premier champ ; les touches du champ détruit sont perdues ; sans fenêtre qui a le
+clavier, le mot n'est que des touches système ; à la fin, « cow » va au champ qui n'a plus le clavier.
