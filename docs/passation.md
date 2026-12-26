@@ -8,8 +8,10 @@
   - **Corrigé au passage** : l'IRQ 15 parasite n'avait pas de handler et arrêtait le système (STOP 0x7F) ; `smoke` la
     provoque.
   - **Vérifié** le 2026-12-26 : `net-ping` (AMD, Intel), 300 réponses par 300 interruptions, aucun passage du thread au
-    repos, puis la ligne fermée et la carte scrutée ; `smoke`, `keyboard`, `cursor` (AMD, Intel) ; à la main, avec la
-    carte son et trois processeurs, et dans VirtualBox.
+    repos, puis la ligne fermée et la carte scrutée ; `smoke`, `keyboard`, `cursor` (AMD, Intel) ; dans VirtualBox, une
+    fois, à la main.
+  - **Pas vérifié** : l'interruption et ce qui appelle la pile sur deux processeurs, une interruption prise en mode
+    utilisateur, deux cartes sur une même ligne. Les deux premiers viennent avec AFD.
   - **Provisoire** : le 8259, qui ne mène qu'au processeur de démarrage. L'I/O APIC demande l'AML de l'ACPI (`_PRT`).
   - **Ensuite** : ce que `ws2_32` et `msafd` demandent au noyau (étape 3), puis AFD.
 

@@ -148,8 +148,8 @@ Tant que le thread lit, la carte n'interrompt pas, même si les trames se suiven
 jusqu'à une trame, ou jusqu'à l'heure que donne la pile ; laisser le processeur une milliseconde après seize passages pleins,
 car un voisin peut inonder la carte. Le thread a la priorité 13 : au-dessus des programmes ordinaires, sous le temps réel.
 
-**Le regard de plus après la réouverture** évite de perdre une trame arrivée entre la dernière lecture et la réouverture.
-QEMU et VirtualBox gardent la cause et interrompent alors, mais rien n'oblige une carte à le faire.
+**Le regard de plus après la réouverture** évite de perdre une trame arrivée entre la dernière lecture et la réouverture :
+il ne compte pas sur la carte pour interrompre alors.
 
 **Les lignes des cartes PCI** (`hal::pic`) : 5, 9, 10 et 11, celles qu'aucun appareil d'un PC ne possède. Le firmware dit laquelle
 la carte a (registre de configuration 0x3C). Elles se déclenchent sur un niveau : la carte tient la ligne jusqu'à ce que
@@ -174,10 +174,18 @@ ligne ; la 82540EM de QEMU ne le sait pas.
   par l'horloge, ou si le thread ne se repose pas.
 - `smoke` provoque les trois interruptions parasites (IRQ 7, IRQ 15, celle de l'APIC) : chacune revient.
 - Sur l'hôte : la fausse carte tient sa ligne comme la vraie ; une ligne que personne ne reconnaît se ferme ; et une trame
-  qui arrive à chacun des moments du tour du thread est toujours lue avant qu'il dorme. Vingt altérations du code sont
-  chacune vues par ces tests ; une ne l'était pas d'abord : il manquait l'interruption d'un lien qui change.
-- À la main, une fois, le 2026-12-26 : `net-ping` avec la carte son et trois processeurs (AMD et Intel) ; le même noyau dans
-  une machine VirtualBox 7.2 jetable (82540EM en NAT), 300 réponses, 300 interruptions, 559 ms.
+  qui arrive à chacun des moments du tour du thread est toujours lue avant qu'il dorme. Vingt altérations de
+  `hal::pic`, `hal::pci`, `e1000` et `net::Pace` sont chacune vues par ces tests ; une ne l'était pas d'abord : il manquait
+  l'interruption d'un lien qui change. La boucle du thread (`ntoskrnl::net::serve`) n'a pas de test hôte : `net-ping` la
+  couvre.
+- À la main, une fois, le 2026-12-26 : le même noyau dans une machine VirtualBox 7.2 jetable (82540EM en NAT), 300
+  réponses, 300 interruptions, 559 ms.
+
+**Pas vérifié.**
+- L'interruption d'un côté et ce qui appelle la pile de l'autre, sur deux processeurs : le test passe avant que les autres
+  démarrent. À faire avec AFD.
+- Une interruption de la carte prise en mode utilisateur : `net-ping` n'a pas de programme.
+- Deux cartes sur une même ligne : le test ne fait que renier la sienne.
 
 **Pas encore.**
 - Un seul pilote par ligne. Un second pilote sur la même ligne est refusé et doit scruter sa carte.
