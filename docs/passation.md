@@ -1,5 +1,15 @@
 # Notes de passation
 
+- **Un programme Winsock va jusqu'à `socket`** (`claude/m9-sonde-winsock`, M9, `xtask`, `tools/mkhive`, sans changement du
+  noyau ; [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-3--jusquoù-va-un-programme-winsock-2026-12-26)).
+  - **Fait** : les catalogues de Winsock, tirés du `nettcpip.inf` épinglé, sont dans la ruche SYSTEM de chaque disque ;
+    WSAStartup, WSAEnumProtocols, `gethostname` et `getservbyname` répondent.
+  - **Le plancher** (scénario `winsock`) : `socket` rend 10050, car NtCreateFile refuse un attribut étendu et
+    `\Device\Afd` n'existe pas ; `gethostbyname` rend 11001, faute du service Dnscache.
+  - **À surveiller** : ces fichiers ajoutent 0,7 Mo au disque de démarrage. Celui de `logon` fait 66,4 Mo sur les 67,1
+    (64 Mio) que prend le chargeur ; au-delà, il s'arrête en le disant (`RAMDISK_MAX_SIZE`).
+  - **Ensuite** : l'étape 4, AFD. Commencer par l'attribut étendu, l'ouverture et UDP.
+
 - **La carte réseau interrompt, et un thread sert la pile** (`claude/m9-thread-reseau`, M9, `hal`, `drivers/net`,
   `kernel/net`, `ntoskrnl` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-2-bis--les-interruptions-de-la-carte-et-le-thread-du-réseau-2026-12-26)).
@@ -13,12 +23,12 @@
   - **Pas vérifié** : l'interruption et ce qui appelle la pile sur deux processeurs, une interruption prise en mode
     utilisateur, deux cartes sur une même ligne. Les deux premiers viennent avec AFD.
   - **Provisoire** : le 8259, qui ne mène qu'au processeur de démarrage. L'I/O APIC demande l'AML de l'ACPI (`_PRT`).
-  - **Ensuite** : ce que `ws2_32` et `msafd` demandent au noyau (étape 3), puis AFD.
+
 - **Un audit de sécurité a trouvé de quoi arrêter le système depuis un programme** (M9, `io`, `hda`, `regf`, `cm`, `pe` ;
   [`revues/audit-opencode-2026-12-26.md`](revues/audit-opencode-2026-12-26.md) : chaque constat, vérifié ou non).
   - **La règle à retenir** : une allocation du noyau qui échoue l'arrête (STOP 0x1E). Une taille qui vient d'un programme,
     d'un fichier ou d'un disque se borne, ou se prend par `try_reserve`.
-  - **Corrigé dans trois PR**, à fusionner (ouvertes le 2026-12-26) : les tailles qu'un programme donne
+  - **Corrigé dans trois PR**, fusionnées le 2026-12-26 : les tailles qu'un programme donne
     ([PR 345](https://github.com/pentest30/mini-nt-os/pull/345), scénario `file-extend`), les files du son ([PR 346](https://github.com/pentest30/mini-nt-os/pull/346)), les volumes FAT32,
     les ruches et les PE piégés ([PR 347](https://github.com/pentest30/mini-nt-os/pull/347)).
   - **L'audit n'est pas fini** : `win32k`, les objets et les droits restent à relire ; deux pistes ne sont pas tranchées.

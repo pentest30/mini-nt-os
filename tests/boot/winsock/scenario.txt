@@ -1,0 +1,41 @@
+# M9, Winsock (docs/compat/m9-reseau.md, step 3): SOCK1.EXE
+# (tests/native/sock1.c, MinGW, linked to ReactOS's ws2_32) takes the place
+# of winlogon.exe, which smss starts as its initial command once csrss runs.
+# - WSAStartup and WSAEnumProtocolsW read Winsock's catalog of protocols,
+#   which xtask puts in the SYSTEM hive from the pinned nettcpip.inf
+#   (userland::winsock_layer): TCP, UDP and raw IP, provided by msafd.
+# - gethostname and getservbyname go through mswsock, the provider of names:
+#   the computer's name in the registry, then
+#   system32\drivers\etc\services (port 80).
+# - A floor until AFD (step 4): socket() of each kind stops in the kernel.
+#   msafd opens \Device\Afd\Endpoint with an extended attribute, which
+#   NtCreateFile refuses (STATUS_EAS_NOT_SUPPORTED, 0xc000004f) before it
+#   looks the name up; no such device exists either. msafd makes of it
+#   WSAENETDOWN (10050).
+# - A floor until the DNS service (step 5): gethostbyname, even of
+#   localhost, is an RPC to Dnscache (\pipe\lrpc\DNSResolver), which does not
+#   run: WSAHOST_NOT_FOUND (11001).
+features = test-smss
+requires = userland, native
+initial-command = SOCK1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [sock] started
+expect = [sock] WSAStartup: 0, version 2.2 of 2.2
+expect = [sock] WSAEnumProtocolsW: 3, 5024 bytes
+expect = [sock] protocol 1003: family 2, type 1, protocol 6, MSAFD Tcpip [TCP/IP]
+expect = [sock] protocol 1004: family 2, type 2, protocol 17, MSAFD Tcpip [UDP/IP]
+expect = [sock] protocol 1003: family 2, type 3, protocol 0, @%SystemRoot%\System32\wshtcpip.dll,-60102
+expect = Failed to open socket. Status 0xc000004f
+expect = [sock] socket TCP: error 10050
+expect = [sock] socket UDP: error 10050
+expect = [sock] socket ICMP: error 10050
+expect = [sock] gethostname: MINO
+expect = [sock] getservbyname http: port 80
+expect = [sock] gethostbyname localhost: error 11001
+expect = [sock] WSACleanup: 0
+expect = [sock] done
+
+# A fatal error ends the run at once.
+forbid = *** STOP:

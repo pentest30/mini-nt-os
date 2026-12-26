@@ -149,6 +149,18 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         // Loaded by name by kernel32 to check a DNS host name
         // (SetComputerNameExW: BaseVerifyDnsName, DnsValidateName_W).
         "dnsapi.dll",
+        // Loaded by name by ws2_32 (Winsock's catalogs, `winsock_layer`):
+        // msafd, the provider of sockets, which loads TCP/IP's helper
+        // wshtcpip; mswsock, the provider of names, which reads the files of
+        // `drivers/etc`; rasadhlp, when a name is not found (AutodialDLL).
+        "msafd.dll",
+        "wshtcpip.dll",
+        "mswsock.dll",
+        "rasadhlp.dll",
+        "drivers/etc/hosts",
+        "drivers/etc/networks",
+        "drivers/etc/protocol",
+        "drivers/etc/services",
         // Loaded by name by advapi32 for the access lists it builds
         // (SetEntriesInAclW, GetNamedSecurityInfoW: ntmarta's AccRewrite*):
         // winlogon's logoff thread takes its security attributes from it, and
@@ -271,12 +283,51 @@ fn windows_file(ws: &Workspace, name: &str) -> Option<PathBuf> {
     file.is_file().then_some(file)
 }
 
-/// The hives of the boot disk under the Mino layer (ADR-023,
-/// `tools/mkhive/mino.inf`): each hive the layer changes is read from
-/// `files`, changed by `mkhive`, written to `target/xtask/hives/`, and the
-/// boot disk takes that copy in place of the pinned hive.
+/// The component INF of TCP/IP, which ReactOS's setup installs (netcfgx,
+/// `MS_TCPIP`); the pinned hives, of a live CD, do not have its values.
+const TCPIP_INF: &str = "nettcpip.inf";
+
+/// Its sections of registry values that Winsock reads, each with the key its
+/// `HKR` lines go to: the catalogs of protocols and name spaces and TCP/IP's
+/// helper DLL (`HKR` is there the network component's, which only setup
+/// has); the parameters of the Tcpip service, among them the directory of
+/// `hosts` and `services`.
+const TCPIP_SECTIONS: [(&str, Option<&str>); 3] = [
+    ("TCPIP_AddReg_Global.NT", None),
+    ("tcpip_AddReg_Parameters", Some(TCPIP_SERVICE)),
+    ("tcpip_AddReg", Some(TCPIP_SERVICE)),
+];
+const TCPIP_SERVICE: &str = "SYSTEM\\CurrentControlSet\\Services\\Tcpip";
+
+/// The values of [`TCPIP_SECTIONS`], read from the fetched userland each
+/// time: nothing of them is copied in this repository.
+fn winsock_layer(ws: &Workspace) -> Result<mkhive::Layer> {
+    let name = TCPIP_INF;
+    let file = windows_file(ws, &format!("inf/{name}")).ok_or_else(|| format!("{name}: not in the userland"))?;
+    let read = || -> Result<mkhive::Layer> {
+        let text = mkhive::decode(&fs::read(&file).map_err(|e| e.to_string())?)?;
+        let mut layer = mkhive::Layer::default();
+        for (section, own_key) in TCPIP_SECTIONS {
+            layer.add.extend(mkhive::parse_section(&text, section, own_key)?.add);
+        }
+        // Without a provider, socket() fails before it asks the kernel.
+        let provides = |entry: &mkhive::Entry| entry.path.contains("\\Protocol_Catalog9\\Catalog_Entries\\");
+        layer.add.iter().any(provides).then_some(layer).ok_or_else(|| "no protocol in Winsock's catalog".into())
+    };
+    read().map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The hives of the boot disk under two layers: Winsock's values
+/// ([`winsock_layer`]), then the Mino layer (ADR-023,
+/// `tools/mkhive/mino.inf`), whose values win; its deletions come before
+/// both, so they reach the pinned hive only. Each hive they change is read
+/// from `files`, changed by `mkhive`, written to `target/xtask/hives/`, and
+/// the boot disk takes that copy in place of the pinned hive.
 pub fn layer_hives(ws: &Workspace, files: &mut [(PathBuf, String)]) -> Result<()> {
-    let layer = mkhive::parse(mkhive::MINO_LAYER).map_err(|e| format!("tools/mkhive/mino.inf: {e}"))?;
+    let mino = mkhive::parse(mkhive::MINO_LAYER).map_err(|e| format!("tools/mkhive/mino.inf: {e}"))?;
+    let mut layer = winsock_layer(ws)?;
+    layer.delete.extend(mino.delete);
+    layer.add.extend(mino.add);
     let out = ws.target.join("xtask").join("hives");
     fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     for hive in layer.hives() {

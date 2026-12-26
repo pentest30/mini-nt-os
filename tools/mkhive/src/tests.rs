@@ -61,6 +61,44 @@ fn reads_fields_quotes_comments_and_continuations() {
 }
 
 #[test]
+fn reads_a_component_section_without_its_own_key() {
+    let inf = "[AddReg]\nHKLM,\"SOFTWARE\\A\",\"Not\",,\"read\"\n\
+               [Component.NT]\n\
+               HKR,\"Ndi\",\"Service\",0x00000000,\"Tcpip\"\n\
+               HKLM,\"SYSTEM\\CurrentControlSet\\Services\\W\",\"Blob\",0x00000001,\\\n25,53,\\\n00\n\
+               HKLM,\"SYSTEM\\CurrentControlSet\\Services\\W\",\"Dll\",,\"%SystemRoot%\\w.dll\"\n\
+               [Strings]\nA = \"b\"\n";
+    let layer = parse_section(inf, "component.nt", None).expect("a section");
+    assert!(layer.delete.is_empty());
+    assert_eq!(layer.add.len(), 2, "HKR and the other sections are left out");
+    let mut hives = sample_hives();
+    apply(&layer, &mut hives).unwrap();
+    let system = &hives[&Hive::System];
+    let blob = value(system, "ControlSet002\\Services\\W", "Blob").expect("in the current control set");
+    assert_eq!((blob.data_type, blob.data.as_slice()), (REG_BINARY, &[0x25, 0x53, 0][..]));
+    assert_eq!(value(system, "ControlSet002\\Services\\W", "Dll").unwrap().data, sz("%SystemRoot%\\w.dll"));
+
+    assert!(parse_section(inf, "Missing", None).is_err(), "a section that is not there is not an empty layer");
+    let own = "[C]\nHKR,\"Parameters\",\"A\",,\"b\"\nHKR,,\"C\",,\"d\"\n";
+    assert!(parse_section(own, "C", None).is_err(), "nor one of HKR lines only");
+    let layer = parse_section(own, "C", Some("SYSTEM\\CurrentControlSet\\Services\\Tcpip")).expect("the service's key");
+    let paths: Vec<_> = layer.add.iter().map(|entry| (entry.hive, entry.path.as_str())).collect();
+    let service = "CurrentControlSet\\Services\\Tcpip";
+    assert_eq!(paths, [(Hive::System, format!("{service}\\Parameters").as_str()), (Hive::System, service)]);
+    assert!(parse("[AddReg]\nHKR,\"Ndi\",\"A\",,\"b\"\n").is_err(), "a layer has no key of its own");
+}
+
+#[test]
+fn decodes_utf16_and_utf8_files() {
+    let utf16: Vec<u8> = [0xFEFF_u16].into_iter().chain("[é]\n".encode_utf16()).flat_map(u16::to_le_bytes).collect();
+    assert_eq!(utf16[..2], [0xFF, 0xFE]);
+    assert_eq!(decode(&utf16).as_deref(), Ok("[é]\n"));
+    assert_eq!(decode("[é]\n".as_bytes()).as_deref(), Ok("[é]\n"));
+    assert!(decode(&[0xFF, 0xFE, 0x41]).is_err(), "half a unit");
+    assert!(decode(&[0xC3, 0x28]).is_err());
+}
+
+#[test]
 fn reads_types_and_modifiers() {
     let layer = parse(
         "[AddReg]\n\
