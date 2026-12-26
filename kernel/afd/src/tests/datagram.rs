@@ -279,6 +279,9 @@ fn what_waits_ends_when_its_thread_cancels_and_when_the_socket_closes() {
     let next = Udp::bound(&sockets, 1000);
     drop(server);
     assert_eq!(next.name(), Ok(end(ANY, 1000)), "the second close is not the next one's");
+    next.send_to(end(LOOP, 1000), b"to itself", 0).unwrap();
+    settle(&sockets);
+    assert_eq!(next.receive().unwrap().0, b"to itself", "the closed one hears nothing any more");
 }
 
 #[test]

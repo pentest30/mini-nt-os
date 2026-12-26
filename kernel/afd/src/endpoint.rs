@@ -127,25 +127,22 @@ impl Endpoint {
         }
         let window = self.send_window;
         let Some(bound) = &self.bound else { return false };
-        let (mut receives, mut sends, mut sent) = (true, true, false);
+        let (mut sends, mut sent) = (true, false);
         for waiting in core::mem::take(&mut self.waiting) {
             if waiting.request.abandoned() {
                 deferred.drop_later(waiting.request);
                 continue;
             }
             let end = match &waiting.work {
-                Work::Receive(receive) if receives => {
-                    let end = receive.take(stack, bound);
-                    receives = end.is_some();
-                    end
-                }
+                Work::Receive(receive) => receive.take(stack, bound),
+                // A small one does not go before a long one that has no room.
                 Work::Send(send) if sends => {
                     let end = send.give(stack, bound, window, now);
                     sends = end.is_some();
                     sent |= sends;
                     end
                 }
-                _ => None,
+                Work::Send(_) => None,
             };
             match end {
                 Some(completed) => deferred.finish(waiting.request, completed),
