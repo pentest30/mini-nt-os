@@ -16,9 +16,7 @@
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-premier-pas--ouvrir-un-socket-2026-12-26)).
   - **Fait** : NtCreateFile donne les attributs étendus d'une ouverture au fichier d'un pilote ; `\Device\Afd` ouvre un
     socket TCP, UDP ou ICMP, et garde ses tampons, son mode et le contexte de `msafd`.
-  - **Le plancher** (scénario `winsock`) : `bind` rend 10045, rien ne passe encore par la pile.
-  - **Ensuite** : UDP. `bind` demande aussi `\Device\Tcp` : `wshtcpip` y lit la liste des entités à chaque `bind`, quel
-    que soit le socket, et le fait échouer sinon.
+  - **Le plancher** (scénario `winsock`) : le `bind` d'un socket TCP rend 10045, comme celui d'un socket ICMP.
 
 - **Un programme Winsock va jusqu'à `socket`** (`claude/m9-sonde-winsock`, M9, `xtask`, `tools/mkhive`, sans changement du
   noyau ; [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-3--jusquoù-va-un-programme-winsock-2026-12-26)).
@@ -39,7 +37,7 @@
     repos, puis la ligne fermée et la carte scrutée ; `smoke`, `keyboard`, `cursor` (AMD, Intel) ; dans VirtualBox, une
     fois, à la main.
   - **Pas vérifié** : l'interruption et ce qui appelle la pile sur deux processeurs, une interruption prise en mode
-    utilisateur, deux cartes sur une même ligne. Les deux premiers viennent avec AFD.
+    utilisateur (depuis, `udp` couvre les deux), deux cartes sur une même ligne.
   - **Provisoire** : le 8259, qui ne mène qu'au processeur de démarrage. L'I/O APIC demande l'AML de l'ACPI (`_PRT`).
 
 - **Un audit de sécurité a trouvé de quoi arrêter le système depuis un programme** (M9, `io`, `hda`, `regf`, `cm`, `pe` ;

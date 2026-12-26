@@ -304,7 +304,10 @@ machine éteinte n'arrête qu'elle-même. Un datagramme dont le voisin se tait e
 - Sur l'hôte : deux piles qui s'échangent des datagrammes, un voisin muet qui n'arrête que les siens, chaque limite, des
   datagrammes abîmés parmi les 50 000 trames ; des tampons, des longueurs et des adresses faux donnés à AFD.
 - Quarante et une altérations du code : 37 vues d'abord, trois après un test de plus (la limite commune à tous les ports,
-  la diffusion sans passerelle, le port d'un socket fermé). La dernière ne changeait rien : la ligne est partie.
+  la diffusion sans passerelle, le port d'un socket fermé). La dernière ne change aucun résultat : la ligne n'épargne que
+  du travail, un seul essai par passage quand mille réceptions attendent.
+- Un datagramme vide vers un voisin encore inconnu se perdait : `smoltcp` compte des octets, et le disait parti. Trouvé à
+  la relecture, il a son test.
 - 1 600 échanges en 0,6 s et cent réponses de TFTP en 20 ms sous TCG, quatre processeurs ; un run par CPU.
 
 **Écarts et limites.**
@@ -314,6 +317,8 @@ machine éteinte n'arrête qu'elle-même. Un datagramme dont le voisin se tait e
   sockets à la même adresse (SO_REUSEADDR), le premier reçoit tout.
 - Un datagramme de diffusion n'est pas reçu par la machine qui l'envoie ; SO_BROADCAST n'est pas exigé.
 - Seule `127.0.0.1` répond dans `127.0.0.0/8`.
+- La place des envois (1 Mio) est commune à tous les programmes : quelques sockets à grand tampon qui parlent à un voisin
+  muet font attendre ceux des autres, boucle locale comprise, jusqu'à 3 s.
 - Pas encore : ReadFile et WriteFile sur un socket, IP_TTL et les autres options que `wshtcpip` donne à `\Device\Tcp`,
   les groupes de diffusion, `select` et les événements.
 - La carte n'a d'adresse que dans les scénarios (`net-qemu-address`) : DHCP viendra à l'étape 5.
