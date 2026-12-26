@@ -7,6 +7,7 @@
 //!   et rien de la boucle locale n'entre ni ne sort par la carte.
 //! - [`Stack`] : l'adresse, la passerelle, le passage des trames ([`Stack::poll`])
 //!   et l'écho ICMP (`ping`).
+//! - [`Pace`] : quand le thread qui la fait avancer y revient.
 //!
 //! La crate ne connaît ni les threads, ni les verrous, ni l'horloge : son
 //! appelant la fait avancer, un à la fois (`&mut self`), et lui donne l'heure.
@@ -22,10 +23,12 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+mod pace;
 mod stack;
 mod wire;
 
 pub use core::net::Ipv4Addr;
+pub use pace::{Pace, Step};
 pub use stack::{AddressError, Echo, EchoError, Next, Stack, ECHO_DATA_BYTES};
 pub use wire::{Link, MacAddress, MAXIMUM_FRAME};
 

@@ -1,7 +1,7 @@
 //! The card in operation: its registers, its reset, its two descriptor rings.
 //!
-//! Everything is polled: IMC masks every interrupt cause. A card is driven at
-//! PASSIVE_LEVEL by one caller at a time (`&mut self`).
+//! A card is driven at PASSIVE_LEVEL by one caller at a time (`&mut self`). Its
+//! interrupts ([`Interrupts`]) are apart: they only say that it is worth a look.
 //!
 //! A descriptor belongs to the card from the write of the ring's tail (RDT,
 //! TDT) that passes over it until the card sets its DD bit; the driver reads or
@@ -14,6 +14,10 @@ use core::sync::atomic::{fence, Ordering};
 
 use hal::dma::Dma;
 
+mod interrupts;
+
+pub use interrupts::Interrupts;
+
 /// The registers of the card, by offset in its memory BAR.
 ///
 /// # IRQL
@@ -24,6 +28,7 @@ pub trait Registers {
 }
 
 /// The registers in memory at a kernel address (the direct map of BAR 0).
+#[derive(Clone, Copy)]
 pub struct Mmio {
     base: usize,
 }
@@ -64,7 +69,11 @@ const EERD: usize = 0x0014;
 const FCAL: usize = 0x0028;
 const FCAH: usize = 0x002C;
 const FCT: usize = 0x0030;
+/// The interrupt causes (cleared by reading them), those to raise by hand, those
+/// to open, those to close.
 const ICR: usize = 0x00C0;
+const ICS: usize = 0x00C8;
+const IMS: usize = 0x00D0;
 const IMC: usize = 0x00D8;
 const RCTL: usize = 0x0100;
 const FCTTV: usize = 0x0170;
@@ -312,15 +321,7 @@ impl<R: Registers> Card<R> {
     /// # IRQL
     /// Any.
     pub fn link(&self) -> Option<Link> {
-        let status = self.registers.read(STATUS);
-        (status & STATUS_LINK_UP != 0).then_some(Link {
-            megabits: match status >> STATUS_SPEED_SHIFT & 0b11 {
-                0b00 => 10,
-                0b01 => 100,
-                _ => 1000,
-            },
-            full_duplex: status & STATUS_FULL_DUPLEX != 0,
-        })
+        link_of(&self.registers)
     }
 
     /// Frames received with an error since the start, all dropped.
@@ -409,6 +410,18 @@ impl<R: Registers> Card<R> {
         }
         None
     }
+}
+
+fn link_of(registers: &impl Registers) -> Option<Link> {
+    let status = registers.read(STATUS);
+    (status & STATUS_LINK_UP != 0).then_some(Link {
+        megabits: match status >> STATUS_SPEED_SHIFT & 0b11 {
+            0b00 => 10,
+            0b01 => 100,
+            _ => 1000,
+        },
+        full_duplex: status & STATUS_FULL_DUPLEX != 0,
+    })
 }
 
 /// Polls `done`, [`SPINS`] times at most.

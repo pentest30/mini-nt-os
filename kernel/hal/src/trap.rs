@@ -248,7 +248,7 @@ pub(crate) fn exception_stub(vector: u8, handler: u64) -> u64 {
 /// The handlers of `idt` that user mode reaches without a trap frame, in
 /// the order of their stubs: the interrupts, which come back, then the
 /// exceptions that stop the system or end the thread, without, then with,
-/// an error code; then the interrupts added since (`Mouse`, `Ipi`), each
+/// an error code; then the interrupts added since (`Mouse` and after), each
 /// with the stub of its index.
 #[cfg(target_os = "none")]
 #[derive(Clone, Copy)]
@@ -262,12 +262,17 @@ pub(crate) enum Entry {
     DoubleFault,
     Mouse,
     Ipi,
+    SpuriousSlave,
+    Line5,
+    Line9,
+    Line10,
+    Line11,
 }
 
 /// The `idt` handler of each [`Entry`], where its stub goes.
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
-static HAL_ENTRY_HANDLERS: [core::sync::atomic::AtomicU64; 9] = [const { core::sync::atomic::AtomicU64::new(0) }; 9];
+static HAL_ENTRY_HANDLERS: [core::sync::atomic::AtomicU64; 14] = [const { core::sync::atomic::AtomicU64::new(0) }; 14];
 
 /// Records `handler`, the `idt` handler of `entry`; returns the stub for its
 /// IDT entry. From kernel mode, the stub jumps to the handler, the stack as
@@ -288,6 +293,11 @@ pub(crate) fn entry_stub(entry: Entry, handler: u64) -> u64 {
         fn hal_entry_6();
         fn hal_entry_7();
         fn hal_entry_8();
+        fn hal_entry_9();
+        fn hal_entry_10();
+        fn hal_entry_11();
+        fn hal_entry_12();
+        fn hal_entry_13();
     }
     let stubs = [
         hal_entry_0 as *const () as u64,
@@ -299,6 +309,11 @@ pub(crate) fn entry_stub(entry: Entry, handler: u64) -> u64 {
         hal_entry_6 as *const () as u64,
         hal_entry_7 as *const () as u64,
         hal_entry_8 as *const () as u64,
+        hal_entry_9 as *const () as u64,
+        hal_entry_10 as *const () as u64,
+        hal_entry_11 as *const () as u64,
+        hal_entry_12 as *const () as u64,
+        hal_entry_13 as *const () as u64,
     ];
     HAL_ENTRY_HANDLERS[entry as usize].store(handler, Ordering::Release);
     stubs[entry as usize]
@@ -543,6 +558,11 @@ core::arch::global_asm!(
     "HAL_FATAL 6, 1",
     "HAL_INTERRUPT 7",
     "HAL_INTERRUPT 8",
+    "HAL_INTERRUPT 9",
+    "HAL_INTERRUPT 10",
+    "HAL_INTERRUPT 11",
+    "HAL_INTERRUPT 12",
+    "HAL_INTERRUPT 13",
 );
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::vec::Vec;
 
+use super::interrupts::{CAUSES, LINK_CHANGED, RECEIVED};
 use super::*;
 
 const MAC: MacAddress = [0x52, 0x54, 0x00, 0x12, 0x34, 0x56];
@@ -55,6 +56,8 @@ struct Fake {
     stuck_in_reset: bool,
     /// Every descriptor given back gets a damaged frame at once.
     flood: Cell<bool>,
+    /// The causes that IMS opened and IMC did not close.
+    open: Cell<u32>,
 }
 
 impl Fake {
@@ -73,6 +76,8 @@ impl Fake {
             sent: RefCell::default(),
             stuck_in_reset: false,
             flood: Cell::new(false),
+            // The firmware left some open.
+            open: Cell::new(u32::MAX),
         }
     }
 
@@ -82,6 +87,16 @@ impl Fake {
 
     fn set(&self, offset: usize, value: u32) {
         self.registers.borrow_mut().insert(offset, value);
+    }
+
+    /// The card has something to say.
+    fn cause(&self, causes: u32) {
+        self.set(ICR, self.get(ICR) | causes);
+    }
+
+    /// Whether the card holds its line.
+    fn interrupts(&self) -> bool {
+        self.get(ICR) & self.open.get() != 0
     }
 
     fn ring(&self, low: usize, length: usize) -> Dma {
@@ -124,6 +139,7 @@ impl Fake {
         ring.write32(descriptor + LENGTH, frame.len() as u32);
         ring.write32(descriptor + FLAGS, flags);
         self.set(RDH, ((index + 1) % (ring.bytes / DESCRIPTOR_BYTES)) as u32);
+        self.cause(RECEIVED);
         true
     }
 }
@@ -137,11 +153,21 @@ impl Registers for &Fake {
             let word = (self.get(EERD) >> 8 & 0xFF) as usize;
             return self.eeprom.map_or(0, |words| u32::from(words[word]) << 16 | EERD_DONE);
         }
-        self.get(offset)
+        let value = self.get(offset);
+        if offset == ICR {
+            self.set(ICR, 0);
+        }
+        value
     }
 
     fn write(&self, offset: usize, value: u32) {
         assert!(offset < REGISTER_BYTES);
+        match offset {
+            IMS => return self.open.set(self.open.get() | value),
+            IMC => return self.open.set(self.open.get() & !value),
+            ICS => return self.cause(value),
+            _ => {}
+        }
         let value = if offset == CTRL && !self.stuck_in_reset { value & !CTRL_RST } else { value };
         self.set(offset, value);
         if offset == TDT && self.sending.get() == Sending::AtOnce {
@@ -164,7 +190,7 @@ fn a_card_comes_up_with_its_address_and_its_rings() {
     let card = Card::bring_up(&fake, host.memory()).unwrap();
     assert_eq!(card.address(), MAC);
     assert_eq!(card.link(), Some(Link { megabits: 1000, full_duplex: true }));
-    assert_eq!(fake.get(IMC), u32::MAX, "every interrupt masked");
+    assert_eq!(fake.open.get(), 0, "every interrupt closed");
     assert_eq!(fake.get(CTRL), CTRL_ASDE | CTRL_SLU, "the link up, the PHY out of its reset");
     assert_eq!(fake.get(RCTL), 0x0400_8002);
     assert_eq!(fake.get(TCTL), 0x0004_010A);
@@ -319,4 +345,61 @@ fn a_card_that_gives_only_damaged_frames_does_not_hold_its_caller() {
     while fake.receive(&[0; 60], WHOLE | 1 << 8) {}
     assert_eq!(card.receive(&mut buffer), None);
     assert_eq!(card.damaged(), RECEIVE_DESCRIPTORS as u64, "one turn of the ring");
+}
+
+#[test]
+fn the_card_interrupts_once_until_it_is_open_again() {
+    let (fake, mut host) = (Fake::new(), Host::new());
+    let mut card = Card::bring_up(&fake, host.memory()).unwrap();
+    let interrupts = card.interrupts();
+    let mut buffer = [0; MAXIMUM_FRAME];
+    assert!(!interrupts.claim(), "another card of the line");
+    assert!(interrupts.open(), "closed at the start");
+    assert!(!interrupts.open());
+    assert_eq!(fake.open.get(), CAUSES);
+    assert!(!fake.interrupts());
+
+    fake.receive(&frame(60, 1), WHOLE);
+    assert!(fake.interrupts());
+    assert!(interrupts.claim());
+    assert!(!fake.interrupts(), "the line falls before the end of the interrupt");
+    fake.receive(&frame(61, 2), WHOLE);
+    assert!(!fake.interrupts(), "closed, whatever comes");
+
+    assert_eq!(card.receive(&mut buffer), Some(60));
+    assert_eq!(card.receive(&mut buffer), Some(61));
+    assert!(interrupts.open(), "to look at the card once more");
+    assert!(fake.interrupts(), "what came meanwhile counts");
+    assert!(interrupts.claim());
+    assert!(!interrupts.claim(), "once");
+}
+
+#[test]
+fn a_change_of_the_link_is_told_once() {
+    let (fake, mut host) = (Fake::new(), Host::new());
+    let card = Card::bring_up(&fake, host.memory()).unwrap();
+    let interrupts = card.interrupts();
+    interrupts.open();
+    interrupts.raise();
+    assert!(fake.interrupts() && interrupts.claim(), "raised by hand");
+    assert!(!interrupts.link_changed(), "a frame says nothing of the link");
+    fake.set(STATUS, 0);
+    fake.cause(LINK_CHANGED);
+    assert!(interrupts.claim());
+    assert!(interrupts.link_changed());
+    assert!(!interrupts.link_changed());
+    assert_eq!(interrupts.link(), None);
+}
+
+#[test]
+fn a_card_can_be_closed_for_good() {
+    let (fake, mut host) = (Fake::new(), Host::new());
+    let card = Card::bring_up(&fake, host.memory()).unwrap();
+    let interrupts = card.interrupts();
+    interrupts.open();
+    interrupts.raise();
+    interrupts.close();
+    assert!(!fake.interrupts(), "its line is free for the others");
+    assert!(interrupts.open(), "and it can be open again");
+    assert!(fake.interrupts());
 }

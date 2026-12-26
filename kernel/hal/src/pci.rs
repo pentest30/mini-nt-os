@@ -2,8 +2,9 @@
 //! registre de 32 bits au port 0xCF8, sa valeur au port 0xCFC. Assez pour
 //! trouver une fonction par son fabricant et son modèle, lire ses barres
 //! d'adresse (BAR), d'entrées-sorties ou de mémoire, et lui permettre
-//! l'accès à la mémoire (son registre de commande). Pas encore : la taille
-//! d'une barre, PCIe (ECAM), les interruptions.
+//! l'accès à la mémoire (son registre de commande) ; et la ligne du 8259 où
+//! le firmware a mené son interruption (`hal::pic`). Pas encore : la taille
+//! d'une barre, PCIe (ECAM), les interruptions par message (MSI).
 //!
 //! # IRQL
 //! Les deux ports forment une paire : un seul appelant à la fois. Le noyau
@@ -36,6 +37,12 @@ const COMMAND_IO: u32 = 1 << 0;
 const COMMAND_MEMORY: u32 = 1 << 1;
 /// Commande : la fonction lit et écrit elle-même la mémoire (DMA).
 const COMMAND_BUS_MASTER: u32 = 1 << 2;
+
+/// Commande : la fonction ne lève pas sa ligne d'interruption.
+const COMMAND_NO_INTERRUPT: u32 = 1 << 10;
+/// Le registre de l'interruption : sa ligne, que le firmware y note (octet
+/// 0x3C), et sa broche (octet 0x3D).
+const INTERRUPT: u8 = 0x3C;
 
 /// L'adresse de configuration (port 0xCF8) d'un registre de 32 bits.
 pub fn config_address(f: Function, offset: u8) -> u32 {
@@ -117,6 +124,29 @@ pub fn enable_bus_master(f: Function) {
 /// Voir le module.
 pub fn enable_io_bus_master(f: Function) {
     write32(f, COMMAND, bus_master_command(read32(f, COMMAND), COMMAND_IO));
+}
+
+/// La ligne du 8259 (IRQ1 à IRQ15) où le firmware a mené l'interruption de
+/// `f` ; `None` si elle n'a pas de broche, ou si le firmware n'a rien noté.
+///
+/// # IRQL
+/// Voir le module.
+pub fn interrupt_line(f: Function) -> Option<u8> {
+    interrupt_line_of(read32(f, INTERRUPT))
+}
+
+/// [`interrupt_line`], d'après le registre de l'interruption.
+fn interrupt_line_of(register: u32) -> Option<u8> {
+    let [line, pin, ..] = register.to_le_bytes();
+    ((1..=4).contains(&pin) && (1..=15).contains(&line)).then_some(line)
+}
+
+/// Permet à `f` de lever sa ligne d'interruption.
+///
+/// # IRQL
+/// Voir le module.
+pub fn enable_interrupt(f: Function) {
+    write32(f, COMMAND, read32(f, COMMAND) & 0xFFFF & !COMMAND_NO_INTERRUPT);
 }
 
 /// La première fonction de fabricant `vendor` et de modèle `device`, en
@@ -271,6 +301,16 @@ mod tests {
         assert_eq!(bus_master_command(0x2000_0400, COMMAND_MEMORY), 0x0000_0406);
         assert_eq!(bus_master_command(0x0000_0007, COMMAND_MEMORY), 0x0000_0007);
         assert_eq!(bus_master_command(0x2000_0400, COMMAND_IO), 0x0000_0405, "a function of I/O ports");
+    }
+
+    #[test]
+    fn an_interrupt_has_a_pin_and_a_line() {
+        // INTA#, IRQ11.
+        assert_eq!(interrupt_line_of(0x0000_010B), Some(11));
+        assert_eq!(interrupt_line_of(0x0000_000B), None, "no pin");
+        assert_eq!(interrupt_line_of(0x0000_01FF), None, "the firmware routed it nowhere");
+        assert_eq!(interrupt_line_of(0x0000_0100), None, "IRQ0 is the timer's: no line");
+        assert_eq!(interrupt_line_of(u32::MAX), None, "no function there");
     }
 
     #[test]
