@@ -1,4 +1,4 @@
-# M9, Winsock (docs/compat/m9-reseau.md, step 3): SOCK1.EXE
+# M9, Winsock (docs/compat/m9-reseau.md, steps 3 and 4): SOCK1.EXE
 # (tests/native/sock1.c, MinGW, linked to ReactOS's ws2_32) takes the place
 # of winlogon.exe, which smss starts as its initial command once csrss runs.
 # - WSAStartup and WSAEnumProtocolsW read Winsock's catalog of protocols,
@@ -7,11 +7,14 @@
 # - gethostname and getservbyname go through mswsock, the provider of names:
 #   the computer's name in the registry, then
 #   system32\drivers\etc\services (port 80).
-# - A floor until AFD (step 4): socket() of each kind stops in the kernel.
-#   msafd opens \Device\Afd\Endpoint with an extended attribute, which
-#   NtCreateFile refuses (STATUS_EAS_NOT_SUPPORTED, 0xc000004f) before it
-#   looks the name up; no such device exists either. msafd makes of it
-#   WSAENETDOWN (10050).
+# - socket() of each kind: msafd opens \Device\Afd\Endpoint with an extended
+#   attribute that says what the socket is (kernel/afd). The kernel keeps its
+#   two buffers (8 KiB, as on XP; SO_SNDBUF changes one), and says that nothing
+#   waits to be read (FIONREAD).
+# - The extended attributes of NtCreateFile: a file of a volume takes none
+#   (STATUS_EAS_NOT_SUPPORTED), and is not created with one; AFD takes only its
+#   own; a list that is not one, or is not the process's, is refused.
+# - A floor until UDP (step 4): AFD does not bind yet (WSAEOPNOTSUPP, 10045).
 # - A floor until the DNS service (step 5): gethostbyname, even of
 #   localhost, is an RPC to Dnscache (\pipe\lrpc\DNSResolver), which does not
 #   run: WSAHOST_NOT_FOUND (11001).
@@ -27,10 +30,29 @@ expect = [sock] WSAEnumProtocolsW: 3, 5024 bytes
 expect = [sock] protocol 1003: family 2, type 1, protocol 6, MSAFD Tcpip [TCP/IP]
 expect = [sock] protocol 1004: family 2, type 2, protocol 17, MSAFD Tcpip [UDP/IP]
 expect = [sock] protocol 1003: family 2, type 3, protocol 0, @%SystemRoot%\System32\wshtcpip.dll,-60102
-expect = Failed to open socket. Status 0xc000004f
-expect = [sock] socket TCP: error 10050
-expect = [sock] socket UDP: error 10050
-expect = [sock] socket ICMP: error 10050
+expect = [sock] socket TCP: opened
+expect = [sock] TCP buffers: 8192 to receive, 8192 to send
+expect = [sock] TCP buffer to send: 5000
+expect = [sock] TCP FIONREAD: error 0, 0 bytes; FIONBIO: error 0
+expect = [sock] bind TCP: error 10045
+expect = [sock] closesocket TCP: 0
+expect = [sock] socket UDP: opened
+expect = [sock] UDP buffers: 8192 to receive, 8192 to send
+expect = [sock] UDP buffer to send: 5000
+expect = [sock] UDP FIONREAD: error 0, 0 bytes; FIONBIO: error 0
+expect = [sock] bind UDP: error 10045
+expect = [sock] closesocket UDP: 0
+expect = [sock] socket ICMP: opened
+expect = [sock] ICMP buffers: 8192 to receive, 8192 to send
+expect = [sock] ICMP buffer to send: 5000
+expect = [sock] ICMP FIONREAD: error 0, 0 bytes; FIONBIO: error 0
+expect = [sock] bind ICMP: error 10045
+expect = [sock] closesocket ICMP: 0
+expect = [sock] a file with an attribute: c000004f, without: 00000000
+expect = [sock] a file to create with an attribute: c000004f, and it is not: c0000034
+expect = [sock] AFD with an attribute that is not its own: c000000d, without: 00000000
+expect = [sock] an attribute inside another: 80000014
+expect = [sock] an attribute cut short: 80000014, out of the process: c0000005
 expect = [sock] gethostname: MINO
 expect = [sock] getservbyname http: port 80
 expect = [sock] gethostbyname localhost: error 11001

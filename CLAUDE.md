@@ -992,9 +992,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   en attendant l'I/O APIC ou les MSI. La feature `test-net` donne une adresse à la carte et demande 300 échos à la
   passerelle de QEMU ; scénario `net-ping`, qui lit aussi la capture de QEMU. Les catalogues de Winsock vont dans la ruche
   SYSTEM de chaque disque, lus dans le `nettcpip.inf` épinglé (`xtask/src/userland.rs` : `winsock_layer` ;
-  `mkhive::parse_section`) : WSAStartup, `gethostname` et `getservbyname` répondent, `socket` s'arrête à AFD ; scénario
-  `winsock` (`tests/native/sock1.c`), un plancher. Pas encore : TCP, AFD. Le PC du mainteneur n'a que du Wi-Fi : ce réseau
-  est celui des machines virtuelles.
+  `mkhive::parse_section`) : WSAStartup, `gethostname` et `getservbyname` répondent. AFD (`kernel/afd`, `abi::afd`,
+  `\Device\Afd`) ouvre un socket par l'attribut étendu de NtCreateFile, que `sys::file` copie et vérifie et que reçoit le
+  fichier d'un pilote (`io::device_file::DeviceControl::set_extended_attributes`), et garde ses tampons, son mode et le
+  contexte de `msafd` ; scénario `winsock` (`tests/native/sock1.c`), un plancher à `bind`. Pas encore : UDP et TCP pour les
+  programmes. Le PC du mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
