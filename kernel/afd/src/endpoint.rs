@@ -1,7 +1,9 @@
-//! A file of AFD: a socket, once its extended attribute is given, and what its
-//! controls read and set.
+//! A file of AFD: a socket, once its extended attribute is given, and what the
+//! controls of every socket read and set.
 
+use alloc::collections::VecDeque;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::mem::size_of;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -9,62 +11,103 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use abi::afd::*;
 use abi::file::ExtendedAttribute;
 use abi::ntstatus::{
-    NtStatus, STATUS_BUFFER_TOO_SMALL, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_PARAMETER, STATUS_NOT_IMPLEMENTED,
-    STATUS_NOT_SUPPORTED, STATUS_SUCCESS,
+    NtStatus, STATUS_BUFFER_TOO_SMALL, STATUS_CANCELLED, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_PARAMETER,
+    STATUS_NOT_IMPLEMENTED, STATUS_NOT_SUPPORTED, STATUS_SUCCESS,
 };
-use alloc::sync::Arc;
 use io_manager::device_file::{Control, DeviceControl};
-use io_manager::request::{Completed, Io, Request};
-use ke::KGuardedMutex;
+use io_manager::request::{Completed, Deferred, Io, Request};
+use net::Stack;
+
+use crate::datagram::{Bound, Receive, Send};
+use crate::sockets::Sockets;
 
 /// SO_RCVBUF and SO_SNDBUF of a new socket, as on XP.
 const DEFAULT_WINDOW: u32 = 8192;
+/// The most that they can be: a program asks for what it wants, and the kernel's
+/// memory is everyone's.
+const LARGEST_WINDOW: u32 = 256 * 1024;
+
+/// The device of UDP, as `msafd` names a socket's transport.
+const UDP: &str = r"\Device\Udp";
 
 /// What a socket is, from the extended attribute that opened it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Socket {
+pub(crate) struct Socket {
     /// `AFD_ENDPOINT_*`.
-    pub flags: u32,
-    pub group: u32,
-    /// The device of its transport: `\Device\Udp`.
-    pub transport: String,
+    pub(crate) flags: u32,
+    pub(crate) group: u32,
+    /// The device of its transport.
+    pub(crate) transport: String,
 }
 
-struct State {
+impl Socket {
+    fn is_udp(&self) -> bool {
+        self.flags & (AFD_ENDPOINT_CONNECTIONLESS | AFD_ENDPOINT_RAW) == AFD_ENDPOINT_CONNECTIONLESS
+            && self.transport.eq_ignore_ascii_case(UDP)
+    }
+}
+
+/// What a request waits for.
+pub(crate) enum Work {
+    Receive(Receive),
+    Send(Send),
+}
+
+/// A request that waits.
+pub(crate) struct Waiting {
+    pub(crate) request: Arc<Request>,
+    pub(crate) work: Work,
+}
+
+/// A file of AFD, under the lock of [`Sockets`].
+pub(crate) struct Endpoint {
     /// `None`: a control file.
-    socket: Option<Socket>,
+    pub(crate) socket: Option<Socket>,
     /// Its calls fail rather than wait.
-    non_blocking: bool,
+    pub(crate) non_blocking: bool,
     /// SO_OOBINLINE.
     inline: bool,
-    receive_window: u32,
-    send_window: u32,
+    pub(crate) receive_window: u32,
+    pub(crate) send_window: u32,
     /// What `msafd` keeps here, once it has.
     context: Option<Vec<u8>>,
-}
-
-/// A file of AFD, as Io knows it.
-pub struct Endpoint {
-    state: KGuardedMutex<State>,
+    /// Its address, once bound.
+    pub(crate) bound: Option<Bound>,
+    /// The requests that wait, the first come first.
+    pub(crate) waiting: VecDeque<Waiting>,
+    /// `shutdown`: it sends, it receives, no more.
+    pub(crate) send_closed: bool,
+    pub(crate) receive_closed: bool,
 }
 
 impl Default for Endpoint {
     fn default() -> Self {
-        let state = State {
+        Self {
             socket: None,
             non_blocking: false,
             inline: false,
             receive_window: DEFAULT_WINDOW,
             send_window: DEFAULT_WINDOW,
             context: None,
-        };
-        Self { state: KGuardedMutex::new(state) }
+            bound: None,
+            waiting: VecDeque::new(),
+            send_closed: false,
+            receive_closed: false,
+        }
     }
 }
 
 /// The end of a control that has nothing to say but that it is done.
-fn done() -> Completed {
+pub(crate) fn done() -> Completed {
     Completed::status(STATUS_SUCCESS, 0)
+}
+
+/// The end of a control that gives `data`, whole or not at all.
+pub(crate) fn answer(control: &Control, data: &[u8]) -> Result<Completed, NtStatus> {
+    if control.output.len() < data.len() {
+        return Err(STATUS_BUFFER_TOO_SMALL);
+    }
+    Ok(Completed::new(STATUS_SUCCESS, data.len() as u32, data.to_vec()))
 }
 
 /// `bytes`, copied for the file to keep them.
@@ -76,31 +119,64 @@ fn kept(bytes: &[u8]) -> Result<Vec<u8>, NtStatus> {
 }
 
 impl Endpoint {
-    /// What the socket is; `None` for a control file.
-    ///
-    /// # IRQL
-    /// PASSIVE_LEVEL.
-    pub fn socket(&self) -> Option<Socket> {
-        self.state.lock().socket.clone()
+    /// Finishes the requests that can be, in their order, the receives and the
+    /// sends apart; whether something was given to the stack to send.
+    pub(crate) fn serve(&mut self, stack: &mut Stack, now: u64, deferred: &mut Deferred) -> bool {
+        if self.waiting.is_empty() {
+            return false;
+        }
+        let window = self.send_window;
+        let Some(bound) = &self.bound else { return false };
+        let (mut receives, mut sends, mut sent) = (true, true, false);
+        for waiting in core::mem::take(&mut self.waiting) {
+            if waiting.request.abandoned() {
+                deferred.drop_later(waiting.request);
+                continue;
+            }
+            let end = match &waiting.work {
+                Work::Receive(receive) if receives => {
+                    let end = receive.take(stack, bound);
+                    receives = end.is_some();
+                    end
+                }
+                Work::Send(send) if sends => {
+                    let end = send.give(stack, bound, window, now);
+                    sends = end.is_some();
+                    sent |= sends;
+                    end
+                }
+                _ => None,
+            };
+            match end {
+                Some(completed) => deferred.finish(waiting.request, completed),
+                None => self.waiting.push_back(waiting),
+            }
+        }
+        sent
     }
 
     /// AfdGetInfo: the value goes in the caller's structure, whose other bytes
     /// stay as they are.
-    fn get_info(&self, control: &Control) -> Result<Completed, NtStatus> {
+    fn info(&self, stack: &mut Stack, control: &Control) -> Result<Completed, NtStatus> {
         let asked = AfdInfo::parse(control.input).ok_or(STATUS_INVALID_PARAMETER)?;
         let mut out = control.output.get(..size_of::<AfdInfo>()).ok_or(STATUS_BUFFER_TOO_SMALL)?.to_vec();
-        let state = self.state.lock();
         let ulong = |value: u32| value.to_le_bytes().to_vec();
         let value = match asked.class {
-            AFD_INFO_INLINING_MODE => Vec::from([state.inline.into()]),
-            AFD_INFO_BLOCKING_MODE => Vec::from([state.non_blocking.into()]),
-            AFD_INFO_RECEIVE_WINDOW_SIZE => ulong(state.receive_window),
-            AFD_INFO_SEND_WINDOW_SIZE => ulong(state.send_window),
-            // Nothing is sent nor received yet.
-            AFD_INFO_SENDS_IN_PROGRESS | AFD_INFO_RECEIVE_CONTENT_SIZE => ulong(0),
+            AFD_INFO_INLINING_MODE => Vec::from([self.inline.into()]),
+            AFD_INFO_BLOCKING_MODE => Vec::from([self.non_blocking.into()]),
+            AFD_INFO_RECEIVE_WINDOW_SIZE => ulong(self.receive_window),
+            AFD_INFO_SEND_WINDOW_SIZE => ulong(self.send_window),
+            AFD_INFO_SENDS_IN_PROGRESS => {
+                let waiting = self.waiting.iter().filter(|waiting| matches!(waiting.work, Work::Send(_))).count();
+                ulong((waiting + self.bound.as_ref().map_or(0, |bound| stack.unsent_udp(&bound.port))) as u32)
+            }
+            // FIONREAD: all that waits, not the next datagram only.
+            AFD_INFO_RECEIVE_CONTENT_SIZE => {
+                ulong(self.bound.as_ref().map_or(0, |bound| stack.received_udp(&bound.port)) as u32)
+            }
             // The type of a group, in the high half, is 0: none of its own.
             AFD_INFO_GROUP_ID_TYPE => {
-                u64::from(state.socket.as_ref().map_or(0, |socket| socket.group)).to_le_bytes().to_vec()
+                u64::from(self.socket.as_ref().map_or(0, |socket| socket.group)).to_le_bytes().to_vec()
             }
             _ => return Err(STATUS_INVALID_PARAMETER),
         };
@@ -110,46 +186,69 @@ impl Endpoint {
 
     /// AfdSetInfo. ReactOS sets the size of a buffer only on a socket without
     /// connection, or once connected; a program sets it before, as XP lets it.
-    fn set_info(&self, control: &Control) -> Result<Completed, NtStatus> {
+    fn set_info(&mut self, stack: &mut Stack, control: &Control) -> Result<Completed, NtStatus> {
         let info = AfdInfo::parse(control.input).ok_or(STATUS_INVALID_PARAMETER)?;
-        let mut state = self.state.lock();
         match info.class {
-            AFD_INFO_INLINING_MODE => state.inline = info.boolean(),
-            AFD_INFO_BLOCKING_MODE => state.non_blocking = info.boolean(),
-            AFD_INFO_RECEIVE_WINDOW_SIZE => state.receive_window = info.ulong(),
-            AFD_INFO_SEND_WINDOW_SIZE => state.send_window = info.ulong(),
+            AFD_INFO_INLINING_MODE => self.inline = info.boolean(),
+            AFD_INFO_BLOCKING_MODE => self.non_blocking = info.boolean(),
+            AFD_INFO_RECEIVE_WINDOW_SIZE => {
+                self.receive_window = info.ulong().min(LARGEST_WINDOW);
+                if let Some(bound) = &self.bound {
+                    stack.set_udp_window(&bound.port, self.receive_window as usize);
+                }
+            }
+            AFD_INFO_SEND_WINDOW_SIZE => self.send_window = info.ulong().min(LARGEST_WINDOW),
             _ => return Err(STATUS_INVALID_PARAMETER),
         }
         Ok(done())
     }
 
-    /// AfdGetContextSize: 0 without a context.
-    fn context_size(&self, control: &Control) -> Result<Completed, NtStatus> {
-        if control.output.len() < 4 {
-            return Err(STATUS_BUFFER_TOO_SMALL);
-        }
-        let size = self.state.lock().context.as_ref().map_or(0, Vec::len) as u32;
-        Ok(Completed::new(STATUS_SUCCESS, 4, size.to_le_bytes().to_vec()))
-    }
-
     /// AfdGetContext: as much of the context as the buffer holds.
     fn context(&self, control: &Control) -> Result<Completed, NtStatus> {
-        let state = self.state.lock();
-        let context = state.context.as_ref().ok_or(STATUS_INVALID_PARAMETER)?;
+        let context = self.context.as_ref().ok_or(STATUS_INVALID_PARAMETER)?;
         let bytes = kept(&context[..context.len().min(control.output.len())])?;
         Ok(Completed::new(STATUS_SUCCESS, bytes.len() as u32, bytes))
     }
+}
 
-    /// AfdSetContext, in the place of the one before.
-    fn set_context(&self, control: &Control) -> Result<Completed, NtStatus> {
-        let context = kept(control.input)?;
-        let before = self.state.lock().context.replace(context);
-        drop(before);
-        Ok(done())
+/// A file of AFD, as Io knows it.
+pub(crate) struct EndpointFile {
+    pub(crate) sockets: Arc<Sockets>,
+    pub(crate) id: u64,
+}
+
+impl EndpointFile {
+    pub(crate) fn open(sockets: &Arc<Sockets>) -> Self {
+        Self { sockets: sockets.clone(), id: sockets.open() }
+    }
+
+    /// Does `work` on the file's own data and the stack.
+    pub(crate) fn with<T>(
+        &self,
+        work: impl FnOnce(&mut Endpoint, &mut Stack) -> Result<T, NtStatus>,
+    ) -> Result<T, NtStatus> {
+        self.sockets.with(|state, _| {
+            let (endpoint, stack) = state.endpoint(self.id)?;
+            work(endpoint, stack)
+        })
+    }
+
+    /// What `control` does on a UDP socket.
+    fn datagram(&self, control: &Control, request: &Arc<Request>) -> Result<Io, NtStatus> {
+        match control.code {
+            IOCTL_AFD_BIND => self.bind(control).map(Io::Done),
+            IOCTL_AFD_CONNECT => self.connect(control).map(Io::Done),
+            IOCTL_AFD_SEND | IOCTL_AFD_SEND_DATAGRAM => self.send(control, request),
+            IOCTL_AFD_RECV | IOCTL_AFD_RECV_DATAGRAM => self.receive(control, request),
+            IOCTL_AFD_DISCONNECT => self.disconnect(control).map(Io::Done),
+            IOCTL_AFD_GET_SOCK_NAME => self.name(control).map(Io::Done),
+            IOCTL_AFD_GET_PEER_NAME => self.peer_name(control).map(Io::Done),
+            code => Err(refuse(code)),
+        }
     }
 }
 
-impl DeviceControl for Endpoint {
+impl DeviceControl for EndpointFile {
     /// The attribute that makes a socket of the file (AfdCreateSocket).
     fn set_extended_attributes(&self, list: &[u8]) -> Result<(), NtStatus> {
         let value = ExtendedAttribute::find(list, OPEN_PACKET).ok_or(STATUS_INVALID_PARAMETER)?;
@@ -158,20 +257,59 @@ impl DeviceControl for Endpoint {
             .collect::<Result<String, _>>()
             .map_err(|_| STATUS_INVALID_PARAMETER)?;
         let socket = Socket { flags: packet.endpoint_flags, group: packet.group, transport };
-        self.state.lock().socket = Some(socket);
-        Ok(())
+        self.with(|endpoint, _| {
+            endpoint.socket = Some(socket);
+            Ok(())
+        })
     }
 
-    fn control(&self, control: &Control, _request: &Arc<Request>) -> Result<Io, NtStatus> {
+    fn control(&self, control: &Control, request: &Arc<Request>) -> Result<Io, NtStatus> {
         match control.code {
-            IOCTL_AFD_GET_INFO => self.get_info(control),
-            IOCTL_AFD_SET_INFO => self.set_info(control),
-            IOCTL_AFD_GET_CONTEXT_SIZE => self.context_size(control),
-            IOCTL_AFD_GET_CONTEXT => self.context(control),
-            IOCTL_AFD_SET_CONTEXT => self.set_context(control),
-            code => Err(refuse(code)),
+            IOCTL_AFD_GET_INFO => self.with(|endpoint, stack| endpoint.info(stack, control)),
+            IOCTL_AFD_SET_INFO => self.with(|endpoint, stack| endpoint.set_info(stack, control)),
+            IOCTL_AFD_GET_CONTEXT_SIZE => {
+                let size = self.with(|endpoint, _| Ok(endpoint.context.as_ref().map_or(0, Vec::len) as u32))?;
+                answer(control, &size.to_le_bytes())
+            }
+            IOCTL_AFD_GET_CONTEXT => self.with(|endpoint, _| endpoint.context(control)),
+            IOCTL_AFD_SET_CONTEXT => {
+                let context = kept(control.input)?;
+                let before = self.with(|endpoint, _| Ok(endpoint.context.replace(context)))?;
+                drop(before);
+                Ok(done())
+            }
+            code => {
+                return match self.with(|endpoint, _| Ok(endpoint.socket.as_ref().map(Socket::is_udp)))? {
+                    Some(true) => self.datagram(control, request),
+                    _ => Err(refuse(code)),
+                }
+            }
         }
         .map(Io::Done)
+    }
+
+    fn cancel(&self, thread: u32) {
+        self.sockets.with(|state, deferred| {
+            let Ok((endpoint, _)) = state.endpoint(self.id) else { return };
+            for waiting in core::mem::take(&mut endpoint.waiting) {
+                if waiting.request.requester().thread_id() == thread {
+                    deferred.finish_status(waiting.request, STATUS_CANCELLED, 0);
+                } else {
+                    endpoint.waiting.push_back(waiting);
+                }
+            }
+        });
+    }
+
+    fn cleanup(&self) {
+        self.sockets.close(self.id);
+    }
+}
+
+impl Drop for EndpointFile {
+    /// A file that never had a handle has no cleanup.
+    fn drop(&mut self) {
+        self.sockets.close(self.id);
     }
 }
 

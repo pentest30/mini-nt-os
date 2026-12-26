@@ -10,6 +10,7 @@ name = "afd"
 abi        = { path = "../../abi" }
 io-manager = { path = "../io" }
 ke         = { path = "../ke" }
+net        = { path = "../net" }
 log        = { workspace = true }
 
 [dev-dependencies]

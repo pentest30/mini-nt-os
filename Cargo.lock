@@ -15,6 +15,7 @@ dependencies = [
  "io-manager",
  "ke",
  "log",
+ "net",
 ]
 
 [[package]]

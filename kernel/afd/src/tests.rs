@@ -11,7 +11,24 @@ use alloc::sync::Arc;
 use io_manager::device_file::{Control, DeviceControl, Driver, NoUserMemory};
 use io_manager::request::{Completed, Io, Request, Requester};
 
-use crate::{Afd, Endpoint};
+use crate::endpoint::{EndpointFile, Socket};
+use crate::{Afd, Sockets};
+
+mod datagram;
+
+/// The sockets of a machine without a card.
+fn sockets() -> Arc<Sockets> {
+    Sockets::new(net::Stack::new(None, 1, 0), 1, || 0, || {})
+}
+
+/// A control file.
+fn file() -> EndpointFile {
+    EndpointFile::open(&sockets())
+}
+
+fn socket_of(file: &EndpointFile) -> Option<Socket> {
+    file.with(|endpoint, _| Ok(endpoint.socket.clone())).unwrap()
+}
 
 struct Nobody;
 
@@ -71,17 +88,17 @@ fn set(file: &dyn DeviceControl, class: u32, value: u64) -> Result<Completed, Nt
 
 #[test]
 fn an_attribute_makes_a_socket_of_the_file() {
-    let file = Endpoint::default();
-    assert_eq!(file.socket(), None, "a control file");
+    let file = file();
+    assert_eq!(socket_of(&file), None, "a control file");
     file.set_extended_attributes(&attribute(OPEN_PACKET, 0x11, 7, r"\Device\Udp")).unwrap();
-    let socket = file.socket().unwrap();
+    let socket = socket_of(&file).unwrap();
     assert_eq!((socket.flags, socket.group, &*socket.transport), (0x11, 7, r"\Device\Udp"));
     assert_eq!(get(&file, AFD_INFO_GROUP_ID_TYPE), Ok(7));
 }
 
 #[test]
 fn an_attribute_that_describes_no_socket_is_refused() {
-    let file = Endpoint::default();
+    let file = file();
     let other = attribute(b"SomethingElse", 0x11, 0, r"\Device\Udp");
     let mut long = attribute(OPEN_PACKET, 0x11, 0, r"\Device\Udp");
     // The length of the transport's name: past the value.
@@ -91,12 +108,12 @@ fn an_attribute_that_describes_no_socket_is_refused() {
     for list in [&other[..], &long, &lone_surrogate, &[]] {
         assert_eq!(file.set_extended_attributes(list), Err(STATUS_INVALID_PARAMETER));
     }
-    assert_eq!(file.socket(), None);
+    assert_eq!(socket_of(&file), None);
 }
 
 #[test]
 fn the_values_of_a_socket_are_kept_each_in_its_type() {
-    let file = Endpoint::default();
+    let file = file();
     // A BOOLEAN changes one byte of the value, a ULONG four.
     assert_eq!(get(&file, AFD_INFO_BLOCKING_MODE), Ok(0xFFFF_FFFF_FFFF_FF00));
     assert_eq!(get(&file, AFD_INFO_RECEIVE_WINDOW_SIZE), Ok(0xFFFF_FFFF_0000_2000));
@@ -108,9 +125,12 @@ fn the_values_of_a_socket_are_kept_each_in_its_type() {
     set(&file, AFD_INFO_BLOCKING_MODE, 0xEEEE_EE01).unwrap();
     set(&file, AFD_INFO_RECEIVE_WINDOW_SIZE, 0xEEEE_EEEE_0000_4000).unwrap();
     set(&file, AFD_INFO_SEND_WINDOW_SIZE, 100).unwrap();
+    assert_eq!(get(&file, AFD_INFO_RECEIVE_WINDOW_SIZE), Ok(0xFFFF_FFFF_0000_4000));
+    // A program does not take the kernel's memory by asking.
+    set(&file, AFD_INFO_RECEIVE_WINDOW_SIZE, 0x7FFF_FFFF).unwrap();
+    assert_eq!(get(&file, AFD_INFO_RECEIVE_WINDOW_SIZE), Ok(0xFFFF_FFFF_0004_0000));
     assert_eq!(get(&file, AFD_INFO_BLOCKING_MODE), Ok(0xFFFF_FFFF_FFFF_FF01));
     assert_eq!(get(&file, AFD_INFO_INLINING_MODE), Ok(0xFFFF_FFFF_FFFF_FF00), "another one");
-    assert_eq!(get(&file, AFD_INFO_RECEIVE_WINDOW_SIZE), Ok(0xFFFF_FFFF_0000_4000));
     assert_eq!(get(&file, AFD_INFO_SEND_WINDOW_SIZE), Ok(0xFFFF_FFFF_0000_0064));
     set(&file, AFD_INFO_BLOCKING_MODE, 0xEEEE_EE00).unwrap();
     set(&file, AFD_INFO_INLINING_MODE, 1).unwrap();
@@ -129,8 +149,8 @@ fn the_values_of_a_socket_are_kept_each_in_its_type() {
 
 #[test]
 fn a_context_comes_back_as_it_was_given() {
-    let file = Endpoint::default();
-    let size = |file: &Endpoint| ask(file, IOCTL_AFD_GET_CONTEXT_SIZE, &[], &[0; 4]).unwrap().data;
+    let file = file();
+    let size = |file: &EndpointFile| ask(file, IOCTL_AFD_GET_CONTEXT_SIZE, &[], &[0; 4]).unwrap().data;
     assert_eq!(size(&file), [0; 4]);
     assert_eq!(ask(&file, IOCTL_AFD_GET_CONTEXT, &[], &[0; 8]), Err(STATUS_INVALID_PARAMETER), "none yet");
 
@@ -146,12 +166,13 @@ fn a_context_comes_back_as_it_was_given() {
 
 #[test]
 fn every_name_opens_and_what_is_not_there_yet_says_so() {
+    let afd = Afd(sockets());
     let files: Vec<Arc<dyn DeviceControl>> =
-        ["", r"\Endpoint", r"\AsyncSelectHlp"].iter().map(|name| Afd.create(name).unwrap()).collect();
+        ["", r"\Endpoint", r"\AsyncSelectHlp"].iter().map(|name| afd.create(name).unwrap()).collect();
     // Each has its own values.
     set(&*files[0], AFD_INFO_SEND_WINDOW_SIZE, 1).unwrap();
     assert_eq!(get(&*files[1], AFD_INFO_SEND_WINDOW_SIZE), Ok(0xFFFF_FFFF_0000_2000));
-    // AFD_BIND, twice: it is logged once, and refused each time.
+    // AFD_BIND on a control file, twice: it is logged once, and refused each time.
     for _ in 0..2 {
         assert_eq!(ask(&*files[1], 0x12003, &[], &[]), Err(STATUS_NOT_IMPLEMENTED));
     }
