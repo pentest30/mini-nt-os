@@ -1000,5 +1000,11 @@ mod tests {
             list[..4].copy_from_slice(&next.to_le_bytes());
             assert!(!ExtendedAttribute::is_list(&list), "the next one at {next}");
         }
+        // One that would be good, were it not misplaced: off the alignment, then
+        // in the value of the first.
+        let mut unaligned = attribute(15, b"One", b"12");
+        unaligned.extend(attribute(0, b"Two", b""));
+        assert!(!ExtendedAttribute::is_list(&unaligned));
+        assert!(!ExtendedAttribute::is_list(&attribute(12, b"One", &attribute(0, b"Two", b""))));
     }
 }
