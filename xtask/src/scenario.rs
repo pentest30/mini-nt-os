@@ -919,6 +919,26 @@ requires = userland
         assert_eq!(sc.check("ready x [sys] hit"), Verdict::Pass);
     }
 
+    /// `session-services` failed twice in CI, on 2026-12-24 and 2026-12-25, on
+    /// a line that is no fault of Mino: services.exe stops twice a service
+    /// process whose services all ended, and its pipe is closed the second
+    /// time (docs/compat/m8-son.md). A service that cannot start still fails
+    /// the scenario.
+    #[test]
+    fn session_services_forbids_a_failed_start_not_a_second_stop() {
+        let text = include_str!("../../tests/boot/session-services/scenario.txt");
+        let sc = Scenario::parse("session-services", text).unwrap();
+        let line = |what: &str| format!("[INFO] DbgPrint 44.280: (base/system/services/database.c:1448) {what}\n");
+        assert_eq!(sc.forbidden(&line("TransactNamedPipe(, 1) failed (Error 230)")), None);
+        for start in [
+            "TransactNamedPipe(DcomLaunch, 80) failed (Error 1)",
+            "TransactNamedPipe(PlugPlay, 80) failed (Error 230)",
+            "TransactNamedPipe(Rpcss, 81) failed (Error 1)",
+        ] {
+            assert!(sc.forbidden(&line(start)).is_some(), "{start}");
+        }
+    }
+
     #[test]
     fn a_boot_can_end_with_a_power_cut_and_the_last_one_show_its_own_markers() {
         let text = "expect = a\ndisk = system\nboots = 3\npower-cut = 2 => logged on => everything written\n\

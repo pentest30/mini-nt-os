@@ -12,6 +12,14 @@
 # Class and no CONFIGFLAG_FAILEDINSTALL, by rundll32 and newdev.dll (absent):
 # mino.inf marks the root of the device tree, which has no driver. See
 # docs/compat/m8-son.md.
+#
+# The forbidden markers name a start that fails: SERVICE_CONTROL_START_SHARE
+# (80) and START_OWN (81), whatever the service and the error. Not every
+# TransactNamedPipe that fails: a race of ReactOS's services.exe can stop
+# twice the `svchost -k netsvcs` whose services all end at once here (their
+# DLLs are not on this disk), and the second stop finds the pipe closed:
+# "TransactNamedPipe(, 1) failed (Error 230)", which NPFS answers as
+# ReactOS's does. Seen in 2 CI runs of 76; the page above has the proof.
 features = test-smss, interactive
 requires = userland, native
 session = PNP1.EXE
@@ -30,7 +38,8 @@ expect = [pnp] CM_Get_Device_IDW: 0, HTREE\ROOT\0
 expect = [pnp] done
 forbid = [minoinit] stopped:
 forbid = [pnp] FAIL
-forbid = TransactNamedPipe(
+forbid = , 80) failed (Error
+forbid = , 81) failed (Error
 forbid = umpnpmgr/install.c:118) Installing:
 forbid = LoadLibrary failed to load
 forbid = *** STOP:
