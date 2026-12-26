@@ -126,6 +126,14 @@ fn a_broadcast_leaves_at_once() {
         settle(&mut other, 0);
         assert_eq!(other.receive_udp(&theirs).map(|datagram| datagram.from), Some(end(MINO_IP, 68)));
     }
+    // It needs no gateway either, and the other machine has none.
+    let everyone = [Ipv4Addr::BROADCAST, Ipv4Addr::new(224, 0, 0, 251)];
+    for to in everyone {
+        assert_eq!(other.send_udp(&theirs, end(ANY, 67), end(to, 68), b"me".to_vec(), 0), Ok(()));
+    }
+    exchange(&mut mino, &mut other, 0);
+    assert_eq!(other.unsent_udp(&theirs), 0);
+    assert_eq!(mino.receive_udp(&mine).map(|datagram| datagram.from), Some(end(OTHER_IP, 67)));
 }
 
 /// Of three neighbours, two are not there: the third gets its datagram as soon
@@ -221,6 +229,24 @@ fn a_port_closed_right_after_sending_has_sent() {
     exchange(&mut mino, &mut other, 0);
     let again = mino.open_udp(None, 2000, WINDOW).unwrap();
     assert_eq!(mino.receive_udp(&again), None);
+}
+
+/// Programs that never read, each with a large buffer.
+#[test]
+fn all_the_ports_together_have_a_limit() {
+    let mut alone = Stack::new(None, 1, 0);
+    let from = alone.open_udp(None, 1000, WINDOW).unwrap();
+    let ports: Vec<_> = (0..80).map(|n| alone.open_udp(None, 1001 + n, 1 << 20).unwrap()).collect();
+    for n in 0..80 {
+        for _ in 0..40 {
+            let data = std::vec![0; DATAGRAM_BYTES];
+            alone.send_udp(&from, end(ANY, 1000), end(Ipv4Addr::LOCALHOST, 1001 + n), data, 0).unwrap();
+            settle(&mut alone, 0);
+        }
+    }
+    let kept: usize = ports.iter().map(|port| alone.received_udp(port)).sum();
+    // 4 MiB, each datagram counted with its headers.
+    assert_eq!(kept / DATAGRAM_BYTES, 4 * 1024 * 1024 / 1500);
 }
 
 /// What ports held when they closed counts no more: the limit common to all

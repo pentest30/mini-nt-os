@@ -50,6 +50,8 @@ impl State {
     }
 
     /// Moves the stack forward, then finishes the requests that this serves.
+    /// `now` is read under the lock: from one call to the next, it does not go
+    /// back.
     fn poll(&mut self, now: u64, deferred: &mut Deferred) -> Next {
         let next = self.stack.poll(now);
         let mut sent = false;
@@ -95,17 +97,15 @@ impl Sockets {
     /// # IRQL
     /// PASSIVE_LEVEL.
     pub fn poll(&self) -> Next {
-        let now = self.now();
-        self.with(|state, deferred| state.poll(now, deferred))
+        self.with(|state, deferred| state.poll(self.now(), deferred))
     }
 
     /// Does `work`, which may have given the stack something to send, then sends
     /// it at once: the thread of the network has only the rest to do.
     pub(crate) fn with_poll<T>(&self, work: impl FnOnce(&mut State) -> Result<T, NtStatus>) -> Result<T, NtStatus> {
-        let now = self.now();
         let (answer, next) = self.with(|state, deferred| {
             let answer = work(state)?;
-            Ok::<_, NtStatus>((answer, state.poll(now, deferred)))
+            Ok::<_, NtStatus>((answer, state.poll(self.now(), deferred)))
         })?;
         if next != Next::Idle {
             (self.wake)();

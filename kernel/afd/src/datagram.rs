@@ -90,8 +90,8 @@ pub(crate) struct Receive {
 }
 
 impl Receive {
-    /// The receive that `control` asks for, and whether it does not wait on a
-    /// socket whose mode is not to.
+    /// The receive that `control` asks for, and the call's own words, whose
+    /// flags say whether it waits.
     fn parse(control: &Control) -> Result<(Self, TransferInfo), NtStatus> {
         let (info, from) = if control.code == IOCTL_AFD_RECV_DATAGRAM {
             let asked = ReceiveDatagram::parse(control.input).ok_or(STATUS_INVALID_PARAMETER)?;
