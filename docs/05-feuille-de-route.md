@@ -110,7 +110,7 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
 
 **But :** des fenêtres.
 
-- **S3 d'abord** : `user32` s'initialise sur un win32k minimal. C'est le point qui confirme l'ADR-002 ou déclenche son repli.
+- **S3 d'abord** : `user32` s'initialise sur un win32k minimal. C'est le point qui confirme l'ADR-002 ou déclenche son repli. S3 a réussi : l'ADR-002 est acceptée depuis le 2026-12-26.
 - USER : stations de fenêtres, bureaux, fenêtres, classes, files de messages, `SendMessage` entre threads, thread d'entrée, focus, crochets, timers, curseurs, presse-papiers.
 - GDI : contextes de périphérique, moteur DIB, régions, palettes, texte (ADR-013).
 - `KeUserModeCallback` et `int 2Bh`.
