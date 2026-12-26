@@ -88,6 +88,20 @@ pub trait DeviceControl: Send + Sync {
     /// PASSIVE_LEVEL.
     fn control(&self, control: &Control, request: &Arc<Request>) -> Result<Io, NtStatus>;
 
+    /// Les attributs étendus de son ouverture (AssociatedIrp.SystemBuffer
+    /// d'IRP_MJ_CREATE : AFD y lit quel socket ouvrir) : `list`, une liste non
+    /// vide de FILE_FULL_EA_INFORMATION déjà vérifiée. Donnée une fois, avant
+    /// que l'appelant ait son handle ; une erreur fait échouer l'ouverture, et le
+    /// fichier est lâché sans [`cleanup`](Self::cleanup). Par défaut, un pilote
+    /// n'en prend pas : `STATUS_EAS_NOT_SUPPORTED`.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn set_extended_attributes(&self, list: &[u8]) -> Result<(), NtStatus> {
+        let _ = list;
+        Err(abi::ntstatus::STATUS_EAS_NOT_SUPPORTED)
+    }
+
     /// IRP_MJ_CREATE d'un nom relatif à ce fichier : `name`, ses octets
     /// (UTF-16 en petit-boutiste, puis ce qui suit, binaire). Par défaut,
     /// rien ne s'ouvre sous un fichier : `STATUS_OBJECT_NAME_INVALID`.

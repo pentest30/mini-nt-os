@@ -445,6 +445,76 @@ impl FileRename {
     }
 }
 
+/// FILE_FULL_EA_INFORMATION, up to the name: an extended attribute of
+/// NtCreateFile. The name follows, then a NUL that `ea_name_length` does not
+/// count, then the value.
+#[repr(C)]
+struct FullEaHeader {
+    /// From this entry to the next, a multiple of 4; 0 for the last.
+    next_entry_offset: u32,
+    flags: u8,
+    ea_name_length: u8,
+    ea_value_length: u16,
+}
+
+const _: () = {
+    assert!(size_of::<FullEaHeader>() == 8);
+    assert!(offset_of!(FullEaHeader, ea_name_length) == 5);
+    assert!(offset_of!(FullEaHeader, ea_value_length) == 6);
+};
+
+/// An extended attribute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExtendedAttribute<'a> {
+    pub name: &'a [u8],
+    pub value: &'a [u8],
+}
+
+impl<'a> ExtendedAttribute<'a> {
+    /// The first attribute of `list`, and the list after it (empty after the
+    /// last). `None` if it goes past the end, if its name has no NUL after it,
+    /// or if the next one is not where it can be (IoCheckEaBufferValidity).
+    pub fn split_first(list: &'a [u8]) -> Option<(Self, &'a [u8])> {
+        let header = list.get(..size_of::<FullEaHeader>())?;
+        let next = get32(header, offset_of!(FullEaHeader, next_entry_offset)) as usize;
+        let name_end = size_of::<FullEaHeader>() + usize::from(header[offset_of!(FullEaHeader, ea_name_length)]);
+        let at = offset_of!(FullEaHeader, ea_value_length);
+        let end = name_end + 1 + usize::from(u16::from_le_bytes([header[at], header[at + 1]]));
+        let entry = list.get(..end)?;
+        if entry[name_end] != 0 {
+            return None;
+        }
+        let rest = match next {
+            0 => &[],
+            _ if next.is_multiple_of(4) && next >= end => list.get(next..).filter(|rest| !rest.is_empty())?,
+            _ => return None,
+        };
+        Some((Self { name: &entry[size_of::<FullEaHeader>()..name_end], value: &entry[name_end + 1..] }, rest))
+    }
+
+    /// Whether `list`, which is not empty, holds attributes to its last.
+    pub fn is_list(mut list: &'a [u8]) -> bool {
+        loop {
+            match Self::split_first(list) {
+                None => return false,
+                Some((_, [])) => return true,
+                Some((_, rest)) => list = rest,
+            }
+        }
+    }
+
+    /// The value of the attribute `name` of `list`.
+    pub fn find(mut list: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+        while let Some((attribute, rest)) = Self::split_first(list) {
+            if attribute.name.eq_ignore_ascii_case(name) {
+                return Some(attribute.value);
+            }
+            list = rest;
+        }
+        None
+    }
+}
+
 fn get32(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
 }
@@ -749,6 +819,8 @@ const _: () = {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
 
     #[test]
@@ -877,6 +949,56 @@ mod tests {
         for length in [0u32, 5, 8] {
             bytes[8..12].copy_from_slice(&length.to_le_bytes());
             assert_eq!(FileRename::parse(&bytes), None, "a name of {length} bytes");
+        }
+    }
+
+    /// An attribute as FILE_FULL_EA_INFORMATION has it, `next` bytes before the
+    /// next one.
+    fn attribute(next: u32, name: &[u8], value: &[u8]) -> std::vec::Vec<u8> {
+        let mut bytes = next.to_le_bytes().to_vec();
+        bytes.extend([0, name.len() as u8]);
+        bytes.extend((value.len() as u16).to_le_bytes());
+        bytes.extend(name);
+        bytes.push(0);
+        bytes.extend(value);
+        bytes.resize(bytes.len().max(next as usize), 0);
+        bytes
+    }
+
+    #[test]
+    fn a_list_of_extended_attributes_is_read_to_its_last() {
+        let mut list = attribute(16, b"One", b"12");
+        list.extend(attribute(0, b"Two", b""));
+        assert!(ExtendedAttribute::is_list(&list));
+        let (first, rest) = ExtendedAttribute::split_first(&list).unwrap();
+        assert_eq!(first, ExtendedAttribute { name: b"One", value: b"12" });
+        assert_eq!(rest.len(), 12);
+        assert_eq!(ExtendedAttribute::find(&list, b"TWO"), Some(&b""[..]));
+        assert_eq!(ExtendedAttribute::find(&list, b"One"), Some(&b"12"[..]));
+        assert_eq!(ExtendedAttribute::find(&list, b"Three"), None);
+        // What follows the last one is not looked at.
+        list.extend([0xFF; 5]);
+        assert!(ExtendedAttribute::is_list(&list));
+    }
+
+    /// Every list that would make the kernel read past the caller's bytes, or
+    /// read them without end.
+    #[test]
+    fn a_list_that_is_not_one_is_refused() {
+        let good = attribute(0, b"One", b"12");
+        assert!(ExtendedAttribute::is_list(&good));
+        for length in 0..good.len() {
+            assert!(!ExtendedAttribute::is_list(&good[..length]), "cut at {length}");
+        }
+        let mut unterminated = good.clone();
+        unterminated[11] = b'!';
+        assert!(!ExtendedAttribute::is_list(&unterminated), "a name without its NUL");
+        // The next one: inside this one, not aligned, at the end, past it.
+        for next in [4u32, 12, 15, 16, 32, u32::MAX, u32::MAX - 3] {
+            let mut list = good.clone();
+            list.resize(16, 0);
+            list[..4].copy_from_slice(&next.to_le_bytes());
+            assert!(!ExtendedAttribute::is_list(&list), "the next one at {next}");
         }
     }
 }

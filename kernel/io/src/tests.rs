@@ -378,6 +378,9 @@ fn the_name_of_a_driver_s_device_opens_only_when_asked() {
     assert!(Arc::ptr_eq(&found, &device));
     let file: ObjectRef = downcast::<Device>(&found).unwrap().open_itself().unwrap();
     assert!(file.is_type(&FILE_TYPE));
+    // It takes extended attributes only if it says so.
+    let opened = downcast::<crate::DeviceFile>(&file).unwrap();
+    assert_eq!(opened.control().set_extended_attributes(&[0; 9]), Err(STATUS_EAS_NOT_SUPPORTED));
     assert!(namespace.open("\\Itself\\Wave", None, Some(&FILE_TYPE), 0).is_ok());
     assert_eq!(namespace.open("\\Itself\\Pin", None, None, 0).err(), Some(STATUS_OBJECT_NAME_NOT_FOUND));
     // The device of a volume does not open that way yet.
