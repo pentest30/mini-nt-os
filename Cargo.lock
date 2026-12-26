@@ -68,6 +68,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2ea6706d74fca54e15f1d40b5cf7fe7f764aaec61352a9fcec58fe27e042fc8"
 
 [[package]]
+name = "e1000"
+version = "0.1.0"
+dependencies = [
+ "hal",
+]
+
+[[package]]
 name = "ex"
 version = "0.1.0"
 dependencies = [
@@ -244,6 +251,7 @@ dependencies = [
  "abi",
  "bochs-dispi",
  "cm",
+ "e1000",
  "ex",
  "gopfb",
  "hal",

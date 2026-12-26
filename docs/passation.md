@@ -1,5 +1,19 @@
 # Notes de passation
 
+- **Le M9 commence par le réseau : la carte échange ses premières trames** (`claude/m9-carte-reseau`, M9, `drivers/net` et
+  `xtask` ; [`compat/m9-reseau.md`](compat/m9-reseau.md)).
+  - **Décidé** par le mainteneur le 2026-12-26 : l'ADR-035, la pile TCP/IP est `smoltcp`.
+  - **Fait** : `drivers/net/e1000`, l'Intel 82540EM (remise à zéro, adresse, deux anneaux scrutés), trouvée au démarrage
+    par `ntoskrnl::net` et mise en route par la feature `test-net` seulement. `hal::dma::Dma` vient du pilote du son, qui
+    le partage. Dans `xtask`, `net = e1000` et `frame = …` : la capture de QEMU est lue après le run.
+  - **Les autres scénarios n'ont plus de carte réseau** : QEMU en donnait une par défaut, ouverte sur le réseau de l'hôte.
+    `cargo xtask run` la garde.
+  - **Vérifié** le 2026-12-26 : `net-arp` sur AMD et Intel, 300 échanges ARP avec la passerelle de QEMU, vus dans la
+    capture ; les tests du pilote contre une fausse carte, sur l'hôte.
+  - **Pas vérifié** : VirtualBox, une vraie carte.
+  - **Ensuite** : l'étape 2 de `m9-reseau.md` (la crate `kernel/net`, les interruptions de la carte, un `ping`).
+  - **Le PC du mainteneur n'a que du Wi-Fi** (Realtek RTL8852BE) : pas de réseau dessus par ce chemin.
+
 - **L'ADR-002 est acceptée** par le mainteneur le 2026-12-26 (`claude/adr-002-acceptee`, docs seules) : l'espace
   utilisateur est celui de ReactOS épinglé, la frontière du noyau est son ABI. Ses spikes S1, S2 et S3 avaient réussi
   aux M3, M5 et M6. Le même jour, une ADR qui ouvrirait le noyau à plusieurs ABI utilisateur a été déconseillée, et

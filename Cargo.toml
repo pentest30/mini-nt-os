@@ -20,6 +20,7 @@ members = [
     "drivers/audio/hda",
     "drivers/input/i8042",
     "drivers/input/vboxmouse",
+    "drivers/net/e1000",
     "drivers/video/gopfb",
     "drivers/video/bochs-dispi",
     "drivers/video/vmsvga",
