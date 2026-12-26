@@ -4,7 +4,7 @@
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::net::Ipv4Addr;
+use core::net::{Ipv4Addr, SocketAddrV4};
 
 use smoltcp::iface::{Config, Interface, PollIngressSingleResult, SocketHandle, SocketSet};
 use smoltcp::phy::ChecksumCapabilities;
@@ -12,6 +12,7 @@ use smoltcp::socket::icmp;
 use smoltcp::time::Instant;
 use smoltcp::wire::{EthernetAddress, Icmpv4Packet, Icmpv4Repr, IpAddress, IpCidr, Ipv4Cidr};
 
+use crate::udp::{Datagram, SendError, Udp, UdpPort, DATAGRAM_BYTES};
 use crate::wire::{Link, MacAddress, Wire};
 
 /// 127.0.0.1/8, which every stack has.
@@ -32,6 +33,11 @@ const RETRY: u64 = 10_000;
 /// is polled: well before it forgets them (60 s), and soon again if a
 /// neighbour filled its table with others (1 s, in 100 ns).
 const INTRODUCTION: u64 = 10_000_000;
+
+/// How often the stack tries again the datagrams whose next hop has not answered
+/// (250 ms, in 100 ns): often enough for `smoltcp` to ask for the next one as
+/// soon as it may, a second after the last.
+const NEIGHBOUR: u64 = 2_500_000;
 
 /// The identifier of Mino's echo requests, and how many of them, or of their
 /// replies, wait at most.
@@ -91,6 +97,9 @@ pub struct Stack {
     interface: Interface,
     sockets: SocketSet<'static>,
     echo: SocketHandle,
+    udp: Udp,
+    /// The address on the card's network, its prefix, and the gateway.
+    network: Option<(Ipv4Cidr, Option<Ipv4Addr>)>,
     /// When its own addresses are due again, in 100 ns.
     introduction: u64,
 }
@@ -134,7 +143,7 @@ impl Stack {
         let interface = Interface::new(config, &mut wire, instant(now));
         let mut sockets = SocketSet::new(Vec::new());
         let echo = sockets.add(echo_socket());
-        let mut stack = Self { wire, interface, sockets, echo, introduction: 0 };
+        let mut stack = Self { wire, interface, sockets, echo, udp: Udp::new(), network: None, introduction: 0 };
         stack.install(&[LOOPBACK]);
         stack
     }
@@ -185,6 +194,7 @@ impl Stack {
         if let Some(gateway) = gateway {
             routes.add_default_ipv4_route(gateway).expect("the only route");
         }
+        self.network = Some((network, gateway));
         Ok(())
     }
 
@@ -203,21 +213,161 @@ impl Stack {
         while received < FRAMES_PER_POLL {
             match self.interface.poll_ingress_single(time, &mut self.wire, &mut self.sockets) {
                 PollIngressSingleResult::None => break,
-                _ => received += 1,
+                PollIngressSingleResult::SocketStateChanged => self.udp.collect(&mut self.sockets),
+                PollIngressSingleResult::PacketProcessed => {}
             }
+            received += 1;
         }
         self.interface.poll_egress(time, &mut self.wire, &mut self.sockets);
+        self.udp.send_all(&mut self.interface, &mut self.wire, time, now);
         if received == FRAMES_PER_POLL || self.wire.holds_local_frames() {
             return Next::Now;
         }
         if !self.wire.ready() {
             return Next::At(now + RETRY);
         }
+        let retry = self.udp.has_outgoing().then_some(now + NEIGHBOUR);
         match self.interface.poll_at(time, &self.sockets) {
-            None => Next::Idle,
             Some(due) if due <= time => Next::Now,
-            Some(due) => Next::At(due.total_micros() as u64 * 10),
+            due => match due.map(|due| due.total_micros() as u64 * 10).into_iter().chain(retry).min() {
+                Some(due) => Next::At(due),
+                None => Next::Idle,
+            },
         }
+    }
+
+    /// Whether `address` is one of the stack's own.
+    pub fn owns(&self, address: Ipv4Addr) -> bool {
+        self.wire.owns(address)
+    }
+
+    /// Whether every machine of a network hears `address`: a broadcast or a
+    /// multicast one.
+    fn is_shared(&self, address: Ipv4Addr) -> bool {
+        address.is_multicast()
+            || address.is_broadcast()
+            || self.network.is_some_and(|(network, _)| network.broadcast() == Some(address))
+    }
+
+    /// How a packet reaches `to`: the address of Mino's that it leaves by, and
+    /// the neighbour it goes to first. `None` if no route leads there.
+    fn way_to(&self, to: Ipv4Addr) -> Option<(Ipv4Addr, Ipv4Addr)> {
+        if self.wire.owns(to) {
+            return Some((to, to));
+        }
+        let (network, gateway) = self.network?;
+        if to.is_loopback() {
+            return None;
+        }
+        if self.is_shared(to) || network.contains_addr(&to) {
+            return Some((network.address(), to));
+        }
+        Some((network.address(), gateway?))
+    }
+
+    /// The address of Mino's by which it talks to `to`.
+    pub fn source_for(&self, to: Ipv4Addr) -> Option<Ipv4Addr> {
+        self.way_to(to).map(|(source, _)| source)
+    }
+
+    /// Opens a UDP port, not 0, on `address`, one of the stack's own, or on all
+    /// of them. It keeps `window` bytes of what arrives, headers included, and at
+    /// least one datagram. The caller opens an address and a port once: of two,
+    /// the first hears everything. `None` if too many are open.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn open_udp(&mut self, address: Option<Ipv4Addr>, port: u16, window: usize) -> Option<UdpPort> {
+        self.udp.open(&mut self.sockets, address, port, window)
+    }
+
+    /// Closes `port`. What it received is lost; what it sent still leaves.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn close_udp(&mut self, port: UdpPort) {
+        self.udp.close(&mut self.sockets, port);
+    }
+
+    /// Changes how much `port` keeps; what it has stays.
+    pub fn set_udp_window(&mut self, port: &UdpPort, window: usize) {
+        self.udp.set_window(port, window);
+    }
+
+    /// From now on, `port` hears `peer` only, or everyone; what waits from others
+    /// is lost.
+    pub fn connect_udp(&mut self, port: &UdpPort, peer: Option<SocketAddrV4>) {
+        self.udp.connect(port, peer);
+    }
+
+    /// The next datagram that `port` received, or `None` when none waits.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn receive_udp(&mut self, port: &UdpPort) -> Option<Datagram> {
+        self.udp.receive(port, false)
+    }
+
+    /// A copy of the next datagram that `port` received, which stays there.
+    pub fn peek_udp(&mut self, port: &UdpPort) -> Option<Datagram> {
+        self.udp.receive(port, true)
+    }
+
+    /// The bytes of data that wait in `port`.
+    pub fn received_udp(&mut self, port: &UdpPort) -> usize {
+        self.udp.waiting(port)
+    }
+
+    /// The datagrams of `port` that have not left yet.
+    pub fn unsent_udp(&self, port: &UdpPort) -> usize {
+        self.udp.unsent(port)
+    }
+
+    /// Whether `port`, which may have `window` bytes on their way, headers
+    /// included, can send `length` more now. One that has none on their way can.
+    pub fn has_room_udp(&self, port: &UdpPort, length: usize, window: usize) -> bool {
+        self.udp.has_room(port, length, window)
+    }
+
+    /// Whether a datagram of `length` bytes from `from`, 0.0.0.0 if any address
+    /// will do, can go to `to`: the ends of the datagram, and its next hop.
+    fn check_udp(
+        &self,
+        from: SocketAddrV4,
+        to: SocketAddrV4,
+        length: usize,
+    ) -> Result<((SocketAddrV4, SocketAddrV4), Ipv4Addr), SendError> {
+        if length > DATAGRAM_BYTES {
+            return Err(SendError::Length);
+        }
+        if to.ip().is_unspecified() || to.port() == 0 || from.port() == 0 {
+            return Err(SendError::Address);
+        }
+        let (source, hop) = self.way_to(*to.ip()).ok_or(SendError::Unreachable)?;
+        let bound = *from.ip();
+        if bound.is_loopback() && !self.wire.owns(*to.ip()) {
+            return Err(SendError::Source);
+        }
+        let source = if bound.is_unspecified() { source } else { bound };
+        Ok(((SocketAddrV4::new(source, from.port()), to), hop))
+    }
+
+    /// Sends `data` from `port`, bound to `from` (0.0.0.0: any address will do),
+    /// to `to`, by the next [`Stack::poll`] that can; `now` is its clock. It is
+    /// lost if its next hop does not answer in 3 s.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn send_udp(
+        &mut self,
+        port: &UdpPort,
+        from: SocketAddrV4,
+        to: SocketAddrV4,
+        data: Vec<u8>,
+        now: u64,
+    ) -> Result<(), SendError> {
+        let (ends, hop) = self.check_udp(from, to, data.len())?;
+        self.udp.send(port, ends, hop, data, now)
     }
 
     /// Asks `to` for an echo (`ping`) of `data`: sent by the next
