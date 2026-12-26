@@ -319,10 +319,10 @@ fn winsock_layer(ws: &Workspace) -> Result<mkhive::Layer> {
 
 /// The hives of the boot disk under two layers: Winsock's values
 /// ([`winsock_layer`]), then the Mino layer (ADR-023,
-/// `tools/mkhive/mino.inf`), which has the last word. Each hive they change
-/// is read from `files`, changed by `mkhive`, written to
-/// `target/xtask/hives/`, and the boot disk takes that copy in place of the
-/// pinned hive.
+/// `tools/mkhive/mino.inf`), whose values win; its deletions come before
+/// both, so they reach the pinned hive only. Each hive they change is read
+/// from `files`, changed by `mkhive`, written to `target/xtask/hives/`, and
+/// the boot disk takes that copy in place of the pinned hive.
 pub fn layer_hives(ws: &Workspace, files: &mut [(PathBuf, String)]) -> Result<()> {
     let mino = mkhive::parse(mkhive::MINO_LAYER).map_err(|e| format!("tools/mkhive/mino.inf: {e}"))?;
     let mut layer = winsock_layer(ws)?;

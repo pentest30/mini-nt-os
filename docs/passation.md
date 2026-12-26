@@ -6,6 +6,8 @@
     WSAStartup, WSAEnumProtocols, `gethostname` et `getservbyname` répondent.
   - **Le plancher** (scénario `winsock`) : `socket` rend 10050, car NtCreateFile refuse un attribut étendu et
     `\Device\Afd` n'existe pas ; `gethostbyname` rend 11001, faute du service Dnscache.
+  - **À surveiller** : ces fichiers ajoutent 0,7 Mo au disque de démarrage. Celui de `logon` fait 66,4 Mo sur les 67,1
+    (64 Mio) que prend le chargeur ; au-delà, il s'arrête en le disant (`RAMDISK_MAX_SIZE`).
   - **Ensuite** : l'étape 4, AFD. Commencer par l'attribut étendu, l'ouverture et UDP.
 
 - **La carte réseau interrompt, et un thread sert la pile** (`claude/m9-thread-reseau`, M9, `hal`, `drivers/net`,

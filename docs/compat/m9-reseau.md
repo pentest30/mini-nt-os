@@ -212,7 +212,8 @@ trace temporaire des appels système, retirée depuis, a donné l'ordre des dema
 - `msafd.dll`, `wshtcpip.dll`, `mswsock.dll`, `rasadhlp.dll`, que Winsock charge par leur nom, et quatre fichiers de
   `drivers\etc`.
 
-Les services Tcpip, Dhcp et Dnscache de ce même fichier attendent l'étape 5.
+Les services Tcpip, Dhcp et Dnscache de ce même fichier attendent l'étape 5. TCP et l'IP brut portent le même numéro de
+catalogue, 1003 : c'est ainsi dans le fichier de ReactOS.
 
 **Les deux blocages du noyau.**
 1. NtCreateFile refuse tout attribut étendu (`STATUS_EAS_NOT_SUPPORTED`), avant même de chercher le nom.
