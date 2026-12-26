@@ -404,6 +404,37 @@ struct ChainCursor {
     cluster: u32,
 }
 
+/// The walk of a directory, to its end: a chain that a damaged FAT closes on
+/// itself has none, and its entries were read until no memory was left. The
+/// walk marks a cluster, one twice as far each time: a loop comes back to it.
+struct DirectoryWalk {
+    marked: u32,
+    /// The clusters from one mark to the next, and those left.
+    stride: u32,
+    left: u32,
+}
+
+impl DirectoryWalk {
+    fn from(first: u32) -> Self {
+        Self { marked: first, stride: 1, left: 1 }
+    }
+
+    /// `next`, the cluster after the last one; [`FatError::Corrupt`] if the
+    /// chain loops.
+    fn step(&mut self, next: u32) -> Result<u32, FatError> {
+        if next == self.marked {
+            return Err(FatError::Corrupt);
+        }
+        self.left -= 1;
+        if self.left == 0 {
+            self.marked = next;
+            self.stride = self.stride.saturating_mul(2);
+            self.left = self.stride;
+        }
+        Ok(next)
+    }
+}
+
 /// How many chains keep a cursor: a program that reads one file while it
 /// writes another (an installer that unpacks itself), with room to spare.
 const CURSORS: usize = 8;
@@ -494,15 +525,10 @@ impl<D: BlockDevice> FatVolume<D> {
             && root_entries == 0
             && sectors_per_fat16 == 0
             && sectors_per_fat32 != 0
-            && {
-                let total_sectors = if total16 != 0 { total16 } else { total32 };
-                total_sectors != 0 && {
-                    let f = rsvd as u32 + (fats as u32 * sectors_per_fat32);
-                    f < total_sectors
-                }
-            };
+            && u64::from(rsvd) + u64::from(fats) * u64::from(sectors_per_fat32) < u64::from(total_sectors);
         if bpb_ok {
-            first_data_sector = rsvd as u32 + (fats as u32 * sectors_per_fat32);
+            // Below `total_sectors`: it fits.
+            first_data_sector = u32::from(rsvd) + u32::from(fats) * sectors_per_fat32;
         }
         if !bpb_ok && bytes_per_sector == 512 {
             let mut fat = vec![0u8; 512];
@@ -530,7 +556,11 @@ impl<D: BlockDevice> FatVolume<D> {
         // of a mounted volume to keep them), the updates mark the dirty
         // sectors and the flush writes them back to every copy.
         let fat_sectors = sectors_per_fat32 as usize;
-        let mut fat_bytes = vec![0u8; fat_sectors * bytes_per_sector as usize];
+        // The boot sector gives its size: a damaged one, more than any memory.
+        let mut fat_bytes = Vec::new();
+        let fat_size = fat_sectors * bytes_per_sector as usize;
+        fat_bytes.try_reserve_exact(fat_size).map_err(|_| FatError::Unsupported)?;
+        fat_bytes.resize(fat_size, 0u8);
         let run_sectors = MAX_RUN_BYTES / bytes_per_sector as usize;
         for (i, run) in fat_bytes.chunks_mut(MAX_RUN_BYTES).enumerate() {
             device.read_sectors(rsvd as u64 + (i * run_sectors) as u64, run)?;
@@ -552,7 +582,13 @@ impl<D: BlockDevice> FatVolume<D> {
             },
             fat_start_lba: rsvd as u64,
             data_start_lba: first_data_sector as u64,
-            clusters: if bpb_ok { (total_sectors - first_data_sector) / u32::from(spc) } else { 0 },
+            // Those the FAT has an entry for: its first two are not clusters'.
+            clusters: if bpb_ok {
+                let entries = u32::try_from(fat_size / 4).unwrap_or(u32::MAX);
+                ((total_sectors - first_data_sector) / u32::from(spc)).min(entries.saturating_sub(2))
+            } else {
+                0
+            },
             fat_cache: KSpinLock::new(FatCache::new(fat_bytes, fat_sectors)),
             written: AtomicBool::new(false),
             held: KSpinLock::new(BTreeMap::new()),
@@ -828,6 +864,7 @@ impl<D: BlockDevice> FatVolume<D> {
             return Err(FatError::Unsupported);
         }
         let mut cluster = dir_cluster;
+        let mut walk = DirectoryWalk::from(dir_cluster);
         let mut buf = vec![0u8; bytes_per_cluster];
         let mut long = LongName::default();
         loop {
@@ -851,7 +888,7 @@ impl<D: BlockDevice> FatVolume<D> {
                 }
                 i += 32;
             }
-            cluster = self.next_cluster(cluster)?;
+            cluster = walk.step(self.next_cluster(cluster)?)?;
         }
     }
 
@@ -870,6 +907,7 @@ impl<D: BlockDevice> FatVolume<D> {
         }
         let mut out = Vec::new();
         let mut cluster = dir_cluster;
+        let mut walk = DirectoryWalk::from(dir_cluster);
         let mut buf = vec![0u8; bytes_per_cluster];
         let mut long = LongName::default();
         // Where this cluster begins in the directory.
@@ -910,7 +948,7 @@ impl<D: BlockDevice> FatVolume<D> {
             // A directory whose entries fill its last cluster has no end
             // marker: it ends with its chain.
             cluster = match self.next_cluster(cluster) {
-                Ok(next) => next,
+                Ok(next) => walk.step(next)?,
                 Err(FatError::NotFound) => return Ok(out),
                 Err(error) => return Err(error),
             };

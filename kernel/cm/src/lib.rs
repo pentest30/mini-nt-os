@@ -347,18 +347,38 @@ fn export(key: &HiveKey) -> regf::builder::KeyNode {
 }
 
 /// L'arbre des clés de `hive`, parcouru sans récursion.
+///
+/// Chaque clé, valeur et donnée a sa cellule : ensemble, elles tiennent dans la
+/// ruche. Un fichier piégé où les mêmes cellules servent plusieurs fois (une
+/// liste qui nomme deux fois la même clé, à chaque niveau) donnerait un arbre
+/// plus grand que toute mémoire : il est refusé dès que ce qu'on y lit dépasse
+/// la taille de la ruche.
 fn load(hive: &Hive<'_>) -> Result<Arc<HiveKey>, regf::Error> {
-    let read = |key: &regf::Key<'_>, depth: usize| -> Result<Arc<HiveKey>, regf::Error> {
-        let class = key.class()?.map(|c| c.units().collect()).unwrap_or_default();
+    let mut left = hive.size();
+    let mut take = |bytes: usize| -> Result<(), regf::Error> {
+        left = left.checked_sub(bytes).ok_or(regf::Error::Unsupported("cells that several keys share"))?;
+        Ok(())
+    };
+    let stored = |name: regf::Name<'_>| match name {
+        regf::Name::Latin1(bytes) | regf::Name::Utf16(bytes) => bytes.len(),
+    };
+    let mut read = |key: &regf::Key<'_>, depth: usize| -> Result<Arc<HiveKey>, regf::Error> {
+        let class = key.class()?;
+        // The fixed part of a key, of a value, is 80 and 24 bytes long.
+        take(80 + stored(key.name()) + class.map_or(0, stored))?;
+        let class = class.map(|c| c.units().collect()).unwrap_or_default();
         let node = HiveKey::new(key.name().units().collect(), class, key.last_written(), false, depth);
         let values = key
             .values()?
             .iter()
             .map(|value| {
+                // Never more than the hive, before it is counted.
+                let data = value.data()?;
+                take(24 + stored(value.name()) + data.len().saturating_sub(4))?;
                 Ok(ValueFacts {
                     name: value.name().units().collect(),
                     data_type: value.data_type(),
-                    data: value.data()?.into_owned(),
+                    data: data.into_owned(),
                 })
             })
             .collect::<Result<Vec<_>, regf::Error>>()?;
@@ -1282,6 +1302,34 @@ mod tests {
         let mut deeper = KeyNode::new("ROOT");
         deeper.key_mut(&path(MAX_DEPTH + 1));
         assert_eq!(HiveFile::new(Arc::from(build(&deeper, "DEEP"))).err(), Some(STATUS_REGISTRY_CORRUPT));
+    }
+
+    /// Each key of a chain names the next one twice: 15 levels make 2^15 keys,
+    /// and 512 more than any memory. The cells of a hive are read once.
+    #[test]
+    fn a_hive_whose_cells_are_reached_again_and_again_is_corrupt() {
+        let path = |levels: usize| (1..levels).map(|i| format!("K{i:02}")).collect::<Vec<_>>().join("\\");
+        let mut root = KeyNode::new("ROOT");
+        for level in 1..16 {
+            // A second key beside each of the chain's: its list has two entries.
+            let parent = if level == 1 { String::new() } else { format!("{}\\", path(level)) };
+            root.key_mut(&format!("{parent}K{level:02}"));
+            root.key_mut(&format!("{parent}Z{level:02}"));
+        }
+        let mut file = build(&root, "TWICE");
+        HiveFile::new(Arc::from(file.clone())).expect("a hive that is not trapped");
+        // The second entry of each list, the same cell as the first.
+        let u32_at = |file: &[u8], at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+        let mut cell = 4096 + u32_at(&file, 36) as usize + 4;
+        for _ in 1..16 {
+            assert_eq!(u32_at(&file, cell + 20), 2, "two subkeys");
+            let list = 4096 + u32_at(&file, cell + 28) as usize + 4;
+            let stride = if &file[list..list + 2] == b"li" { 4 } else { 8 };
+            let first = u32_at(&file, list + 4);
+            file[list + 4 + stride..list + 8 + stride].copy_from_slice(&first.to_le_bytes());
+            cell = 4096 + first as usize + 4;
+        }
+        assert_eq!(HiveFile::new(Arc::from(file)).err(), Some(STATUS_REGISTRY_CORRUPT));
     }
 
     #[test]

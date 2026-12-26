@@ -9,6 +9,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use core::sync::atomic::{AtomicU32, Ordering};
 use hal::sync::KSpinLock;
 
 use crate::fat::{make_entry, short_name, BlockDevice, FatError, FatFile, FatVolume, CASE_LOWER_BASE, CASE_LOWER_EXT};
@@ -188,6 +189,83 @@ fn truncation_gives_clusters_back() {
     volume.update_entry(at, first, size).unwrap();
     assert_eq!(read_all(&volume, first, size), vec![0u8; 700], "extended with zeros, not what was there");
     assert_clean(volume);
+}
+
+/// The field at `at` of the boot sector of a volume of 100 clusters, changed.
+fn with_bpb(at: usize, bytes: &[u8]) -> RwDisk {
+    let disk = fat32(100);
+    disk.0.lock()[at..at + bytes.len()].copy_from_slice(bytes);
+    disk
+}
+
+/// The boot sector claims more clusters than the FAT has entries: those
+/// without an entry do not exist. The search of a free cluster read past the
+/// end of the FAT, and stopped the system.
+#[test]
+fn a_volume_has_no_more_clusters_than_its_fat_has_entries() {
+    // One sector of FAT: 128 entries, clusters 2 to 127.
+    let vol = FatVolume::mount(with_bpb(32, &1_000_000u32.to_le_bytes())).unwrap();
+    let mut taken = 0;
+    while let Ok(cluster) = vol.allocate_cluster(0) {
+        assert!((2..128).contains(&cluster), "cluster {cluster}");
+        taken += 1;
+        assert!(taken <= 126, "each once");
+    }
+    assert!(vol.fat_entry(127).is_ok() || vol.fat_entry(102).is_ok());
+    assert_eq!(vol.fat_entry(128), Err(FatError::Corrupt));
+}
+
+/// FAT sizes that overflow, or that no memory holds, are refused.
+#[test]
+fn a_volume_with_an_absurd_fat_is_refused() {
+    // Two FATs of 2^31 sectors: 0 sectors in 32 bits.
+    assert!(FatVolume::mount(with_bpb(36, &0x8000_0000u32.to_le_bytes())).is_err());
+    // 1.9 TiB of FAT in a volume of 2 TiB.
+    let disk = with_bpb(36, &0xF000_0000u32.to_le_bytes());
+    disk.0.lock()[16] = 1;
+    disk.0.lock()[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(FatVolume::mount(disk).is_err());
+}
+
+/// A disk that fails after 1 000 reads: a walk without end ends there.
+struct Patient(RwDisk, AtomicU32);
+
+impl BlockDevice for Patient {
+    fn sector_size(&self) -> u32 {
+        512
+    }
+    fn read_sector(&self, lba: u64, out: &mut [u8]) -> Result<(), FatError> {
+        if self.1.fetch_add(1, Ordering::Relaxed) >= 1000 {
+            return Err(FatError::Io);
+        }
+        self.0.read_sector(lba, out)
+    }
+}
+
+/// The chain of a directory that comes back on itself: its entries were read
+/// again and again, until no memory was left.
+#[test]
+fn a_directory_whose_chain_loops_is_corrupt() {
+    // The root in clusters 2, 3 and 4, full, then back to `target`.
+    for target in 2..5u32 {
+        let disk = fat32(100);
+        {
+            let mut d = disk.0.lock();
+            let (fat, data) = (32 * 512, 34 * 512);
+            for (cluster, next) in [(2, 3), (3, 4), (4, target)] {
+                d[fat + 4 * cluster..fat + 4 * cluster + 4].copy_from_slice(&next.to_le_bytes());
+            }
+            for i in 0..3 * 16 {
+                let name = alloc::format!("F{i:07}TXT");
+                d[data + 32 * i..data + 32 * i + 11].copy_from_slice(name.as_bytes());
+                d[data + 32 * i + 11] = 0x20;
+            }
+        }
+        let vol = FatVolume::mount(Patient(disk, AtomicU32::new(0))).unwrap();
+        assert_eq!(vol.dir_entries(2).err(), Some(FatError::Corrupt), "back to {target}");
+        assert_eq!(vol.find_entry(2, "NOTHERE.TXT").err(), Some(FatError::Corrupt));
+        assert!(vol.find_entry(2, "F0000047.TXT").is_ok(), "in its last cluster");
+    }
 }
 
 #[test]

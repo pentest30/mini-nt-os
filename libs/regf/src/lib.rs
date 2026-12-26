@@ -54,6 +54,9 @@ pub const VALUE_COMP_NAME: u16 = 0x0001;
 /// In a `vk` data size: the data is in the data offset field itself.
 const DATA_INLINE: u32 = 0x8000_0000;
 
+/// The cell of a key without a name: its size, then the fixed fields.
+const SMALLEST_KEY: usize = 4 + 76;
+
 /// What makes a hive unreadable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -199,6 +202,11 @@ impl<'a> Hive<'a> {
         self.minor
     }
 
+    /// The size of its bins, in bytes: all its cells.
+    pub fn size(&self) -> usize {
+        self.bins.len()
+    }
+
     /// Its root key.
     pub fn root(&self) -> Result<Key<'a>, Error> {
         Key::at(*self, self.root)
@@ -313,9 +321,6 @@ impl<'a> Key<'a> {
 
     /// The keys of the subkey list at `offset`, appended to `keys`.
     fn collect_list(&self, offset: u32, keys: &mut Vec<Key<'a>>, depth: u32) -> Result<(), Error> {
-        if depth > 2 {
-            return Err(Error::Unsupported("nested root indexes"));
-        }
         let list = self.hive.cell(offset)?;
         let count = usize::from(u16_at(list, 2)?);
         let (stride, index) = match list.get(..2) {
@@ -324,10 +329,17 @@ impl<'a> Key<'a> {
             Some(b"ri") => (4, true),
             _ => return Err(Error::BadSignature("subkey list")),
         };
+        // An index names lists, not other indexes.
+        if index && depth > 0 {
+            return Err(Error::Unsupported("nested root indexes"));
+        }
         for i in 0..count {
             let entry = u32_at(list, 4 + stride * i)?;
             if index {
                 self.collect_list(entry, keys, depth + 1)?;
+            } else if keys.len() >= self.hive.size() / SMALLEST_KEY {
+                // Lists that name the same keys again and again.
+                return Err(Error::Unsupported("more subkeys than the hive holds"));
             } else {
                 keys.push(Key::at(self.hive, entry)?);
             }
@@ -442,6 +454,10 @@ impl<'a> Value<'a> {
 
     /// Data split into segments (`db`).
     fn big_data(&self, db: &[u8], size: usize) -> Result<Vec<u8>, Error> {
+        // Its segments are in the hive: no memory is taken for more.
+        if size > self.hive.size() {
+            return Err(Error::Truncated);
+        }
         let count = usize::from(u16_at(db, 2)?);
         let list = self.hive.cell(u32_at(db, 4)?)?;
         let mut data = Vec::with_capacity(size);
@@ -506,6 +522,65 @@ mod tests {
         assert!(root.open("ControlSet001\\Missing").unwrap().is_none());
         // (largest subkey name, class, value name, value data), in bytes.
         assert_eq!(session.maxima(), (22, 0, 20, 16));
+    }
+
+    /// `file` with the bytes at `at` of its bins changed, for a trapped hive.
+    fn patched(mut file: Vec<u8>, at: usize, bytes: &[u8]) -> Vec<u8> {
+        file[BASE_BLOCK_SIZE + at..BASE_BLOCK_SIZE + at + bytes.len()].copy_from_slice(bytes);
+        file
+    }
+
+    /// Where the bins of `file` hold `bytes`.
+    fn place(file: &[u8], bytes: &[u8]) -> usize {
+        file[BASE_BLOCK_SIZE..].windows(bytes.len()).position(|w| w == bytes).unwrap()
+    }
+
+    /// A value whose segments would hold 1.9 GiB, in a file of a few
+    /// kilobytes: refused before any memory is taken.
+    #[test]
+    fn a_big_value_larger_than_its_hive_is_refused() {
+        let mut root = KeyNode::new("ROOT");
+        root.set_value("Big", REG_BINARY, b"db\x02\0........".to_vec());
+        let mut file = build(&root, "BIG");
+        // Segmented values came with minor version 4.
+        file[24..28].copy_from_slice(&5u32.to_le_bytes());
+        let sum = checksum(&file[..BASE_BLOCK_SIZE]);
+        file[508..512].copy_from_slice(&sum.to_le_bytes());
+        let vk = place(&file, b"vk");
+        for size in [0x7800_0000u32, file.len() as u32] {
+            let file = patched(file.clone(), vk + 4, &size.to_le_bytes());
+            let hive = Hive::parse(&file).unwrap();
+            let value = hive.root().unwrap().value("Big").unwrap().unwrap();
+            assert_eq!(value.data_size(), size);
+            assert_eq!(value.data(), Err(Error::Truncated));
+        }
+    }
+
+    /// A root index that names the same list again and again: more keys than
+    /// the hive can hold.
+    #[test]
+    fn a_subkey_list_longer_than_its_hive_is_refused() {
+        let mut root = KeyNode::new("ROOT");
+        for i in 0..200 {
+            root.key_mut(&alloc::format!("K{i:03}"));
+        }
+        // Room for a root index of 1 000 entries.
+        root.set_value("Room", REG_BINARY, vec![0xAA; 4096]);
+        let file = build(&root, "LISTS");
+        let nk = Hive::parse(&file).unwrap().root().unwrap().offset() as usize + 4;
+        let list = u32::from_le_bytes(file[BASE_BLOCK_SIZE + nk + 28..][..4].try_into().unwrap());
+        let room = place(&file, &[0xAA; 64]);
+        let index = |entry: u32| {
+            let mut index = b"ri\xE8\x03".to_vec();
+            index.extend((0..1000).flat_map(|_| entry.to_le_bytes()));
+            let file = patched(file.clone(), room, &index);
+            patched(file, nk + 28, &(room as u32 - 4).to_le_bytes())
+        };
+        let subkeys = |file: &[u8]| Hive::parse(file).unwrap().root().unwrap().subkeys().map(|keys| keys.len());
+        assert_eq!(subkeys(&file), Ok(200));
+        assert_eq!(subkeys(&index(list)), Err(Error::Unsupported("more subkeys than the hive holds")));
+        // An index of indexes: 1 000 times 1 000 lists, and so on.
+        assert_eq!(subkeys(&index(room as u32 - 4)), Err(Error::Unsupported("nested root indexes")));
     }
 
     #[test]
