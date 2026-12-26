@@ -309,8 +309,10 @@ impl Lane {
         let handle = self.set.add(socket);
         interface.poll_egress(time, wire, &mut self.set);
         let Socket::Udp(socket) = self.set.remove(handle) else { return true };
-        // One that `smoltcp` refuses is lost: [`Stack::send_udp`] checked it.
-        let gone = !given || socket.send_queue() == 0;
+        // One that `smoltcp` refuses is lost: [`Stack::send_udp`] checked it. The
+        // buffer holds one datagram: `send_queue`, which counts bytes, would take
+        // an empty one that waits for its neighbour for gone.
+        let gone = !given || socket.can_send();
         self.socket = Some(socket);
         gone
     }

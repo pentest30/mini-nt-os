@@ -67,6 +67,19 @@ fn two_machines_send_each_other_datagrams() {
     assert_eq!(settle(&mut mino, 0), Next::Idle, "nothing is left to do");
 }
 
+/// Its neighbour is not known yet: an empty datagram waits for it like another,
+/// though it has no byte in `smoltcp`'s buffer.
+#[test]
+fn an_empty_datagram_waits_for_its_neighbour() {
+    let (mut mino, mut other) = two();
+    let mine = mino.open_udp(None, 2000, WINDOW).unwrap();
+    let theirs = other.open_udp(None, 69, WINDOW).unwrap();
+    mino.send_udp(&mine, end(ANY, 2000), end(OTHER_IP, 69), Vec::new(), 0).unwrap();
+    exchange(&mut mino, &mut other, 0);
+    assert_eq!(other.receive_udp(&theirs), Some(Datagram { from: end(MINO_IP, 2000), data: Vec::new() }));
+    assert_eq!(settle(&mut mino, 0), Next::Idle);
+}
+
 #[test]
 fn a_machine_sends_itself_datagrams_without_a_card() {
     let mut alone = Stack::new(None, 1, 0);

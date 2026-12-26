@@ -237,6 +237,9 @@ impl Stack {
     }
 
     /// Whether `address` is one of the stack's own.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
     pub fn owns(&self, address: Ipv4Addr) -> bool {
         self.wire.owns(address)
     }
@@ -266,6 +269,9 @@ impl Stack {
     }
 
     /// The address of Mino's by which it talks to `to`.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
     pub fn source_for(&self, to: Ipv4Addr) -> Option<Ipv4Addr> {
         self.way_to(to).map(|(source, _)| source)
     }
@@ -290,12 +296,18 @@ impl Stack {
     }
 
     /// Changes how much `port` keeps; what it has stays.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
     pub fn set_udp_window(&mut self, port: &UdpPort, window: usize) {
         self.udp.set_window(port, window);
     }
 
     /// From now on, `port` hears `peer` only, or everyone; what waits from others
     /// is lost.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
     pub fn connect_udp(&mut self, port: &UdpPort, peer: Option<SocketAddrV4>) {
         self.udp.connect(port, peer);
     }
@@ -309,22 +321,34 @@ impl Stack {
     }
 
     /// A copy of the next datagram that `port` received, which stays there.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
     pub fn peek_udp(&mut self, port: &UdpPort) -> Option<Datagram> {
         self.udp.receive(port, true)
     }
 
     /// The bytes of data that wait in `port`.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
     pub fn received_udp(&mut self, port: &UdpPort) -> usize {
         self.udp.waiting(port)
     }
 
     /// The datagrams of `port` that have not left yet.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
     pub fn unsent_udp(&self, port: &UdpPort) -> usize {
         self.udp.unsent(port)
     }
 
     /// Whether `port`, which may have `window` bytes on their way, headers
     /// included, can send `length` more now. One that has none on their way can.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
     pub fn has_room_udp(&self, port: &UdpPort, length: usize, window: usize) -> bool {
         self.udp.has_room(port, length, window)
     }
