@@ -654,7 +654,8 @@ va nulle part : `sound` et `voice` demandent `audio = hda`.
   Elle n'est pas refusée : `mmebuddy` refait une lecture refusée à chaque passage et ne rend jamais son WAVEHDR. Une lecture pleine finit : ses données vont à son adresse
   `Data`, dans le processus du demandeur, et l'en-tête avec son `DataUsed` dans le tampon de sortie. Pour cela, Io
   a appris à écrire une fin à une autre adresse que le tampon de sortie (`io::request::Completed::writes`, copiées
-  par `sys::io_call`).
+  par `sys::io_call`). La file garde 1 024 lectures au plus (`STATUS_INSUFFICIENT_RESOURCES` ensuite) : un pin arrêté
+  n'en finit aucune, et un programme remplissait ainsi la mémoire du noyau.
 - **Les états.** Seul RUN fait tourner le DMA, depuis le début de l'anneau, rempli de 0xA5. PAUSE, ACQUIRE et STOP
   l'arrêtent et gardent les lectures. KSRESET_BEGIN finit les lectures avec ce qu'elles ont (`STATUS_CANCELLED`,
   leur `DataUsed` écrit), oublie ce que l'anneau tient encore et remet la position à 0. NtCancelIoFile, la fin du
