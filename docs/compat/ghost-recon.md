@@ -534,8 +534,8 @@ VBoxManage modifyvm MACHINE --cpus 1 --graphicscontroller vboxsvga --accelerate3
 cmd --% /c start "" /affinity f "C:\Program Files\Oracle\VirtualBox\VirtualBoxVM.exe" --startvm MACHINE
 ```
 
-**Pas vérifié** : une autre résolution que 640×480, le débit de la machine dans sa fenêtre, et le son, que ces essais jouent
-dans le vide. Une mission de la campagne l'a été le 2026-12-26, une minute, sur une copie de la partie du mainteneur.
+**Pas vérifié** : une autre résolution que 640×480. Le son, que ces essais jouent dans le vide, l'est par la partie du
+mainteneur, plus bas ; le débit de la machine dans sa fenêtre n'est pas mesuré.
 
 ### La fenêtre brouillée, puis noire, le 2026-12-26 (corrigé)
 
@@ -556,6 +556,9 @@ largeur, et le bas de l'écran garde l'ancien bureau. Les essais d'avant étaien
   Il faut comparer la fenêtre à l'écran de Mino plusieurs fois, et y changer quelque chose.
 - **Vérifié** dans une fenêtre agrandie : le menu est net et suit les clics et le pointeur ; VirtualBox dit des lignes de
   2 560 octets et « Traces: true ».
+- **La partie du mainteneur**, le même jour : sur une copie de sa campagne, dessinée par la carte dans la fenêtre, il joue
+  la mission 2 quelques minutes. L'image, la souris, le son et la vitesse sont bons, selon lui ; le journal n'a ni STOP ni
+  erreur de disque.
 - **Pas mesuré** : ce que coûte cette surveillance. Les débits de cette page ont été pris sans elle.
 
 ## Ce qu'a montré l'ancienne architecture

@@ -9,6 +9,7 @@
     sans cela, la fenêtre ne suivait plus win32k.
   - **À savoir pour les essais** : `screenshotpng` ne voit aucun des deux défauts. Lire « Scanline » et « Traces » dans
     `VBoxManage debugvm MACHINE info vmsvga`, et comparer la fenêtre à la capture plusieurs fois.
+  - Le mainteneur y a joué la mission 2 de sa campagne : image, souris, son et vitesse bons, selon lui.
   - **Reste à mesurer** : le débit du jeu avec cette surveillance. Si elle coûte trop, dire à la carte les rectangles
     dessinés (`SVGA_CMD_UPDATE`) la remplacerait.
 
