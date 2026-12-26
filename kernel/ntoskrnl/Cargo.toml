@@ -82,6 +82,10 @@ test-resolution = []
 # by the host's card and checked pixel by pixel, and what a submission costs
 # (docs/compat/m8-carte-3d.md; scenario tests/boot/vmsvga-2d for the 2D part).
 test-vmsvga = ["vmsvga/self-test"]
+# The network card, when there is one, does its self-test after the boot ones:
+# brought up under the TCP/IP stack, it pings the gateway of QEMU's user network
+# (M9, docs/compat/m9-reseau.md; scenario tests/boot/net-ping).
+test-net = []
 # A person drives the system (`cargo xtask image`, VirtualBox), not a boot
 # scenario: the native-program probe (`test-smss`) waits for its program with
 # no deadline, instead of ending it 10 s after its last key. An installation
@@ -115,5 +119,7 @@ regf             = { path = "../../libs/regf", features = ["builder"] }
 ps               = { path = "../ps" }
 io-manager       = { path = "../io" }
 hda              = { path = "../../drivers/audio/hda" }
+e1000            = { path = "../../drivers/net/e1000" }
+net              = { path = "../net" }
 x86_64           = { workspace = true }
 log              = { workspace = true }

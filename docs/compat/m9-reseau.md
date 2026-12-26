@@ -1,0 +1,134 @@
+# Le réseau (M9)
+
+Le jalon M9 ([05 — Feuille de route](../05-feuille-de-route.md#m9--matériel-réel-et-réseau)) demande un navigateur de
+l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile TCP/IP est décidée
+([ADR-035](../03-decisions.md#adr-035--réseau--la-pile-tcpip-est-smoltcp-dans-le-noyau-derrière-une-crate-de-mino)).
+
+## Les étapes
+
+| Étape | Contenu | État |
+|---|---|---|
+| 1 | La carte Intel 82540EM, un échange ARP | fait |
+| 2 | La crate `kernel/net` et `smoltcp`, la boucle locale, un `ping` | fait |
+| 2 bis | Le thread du réseau et les interruptions de la carte | |
+| 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | |
+| 4 | AFD : UDP, TCP en client puis en serveur, `select`, les événements | |
+| 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
+| 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
+| 7 | Le navigateur, au choix du mainteneur | |
+
+virtio-net vient après : la 82540EM est la carte que QEMU et VirtualBox ont en commun.
+
+**Où ce réseau marche.** Dans les machines virtuelles. Le PC du mainteneur n'a qu'une carte Wi-Fi (Realtek RTL8852BE) :
+son pilote serait un chantier à part (le spike S4 de la feuille de route).
+
+## Ce que l'espace utilisateur épinglé demande au noyau
+
+Relevé le 2026-12-26 dans les sources de ReactOS 0.4.16 (`51bfc703`), lues comme spécification.
+
+- **`msafd`** ouvre `\Device\Afd\Endpoint` par NtCreateFile, avec un attribut étendu qui décrit le socket, puis lui parle
+  par une trentaine d'IOCTL (`sdk/include/reactos/drivers/afd/shared.h`) ; `\Device\Afd\AsyncSelectHlp` sert
+  WSAAsyncSelect. AFD_SELECT nomme d'autres sockets par leur handle. Le noyau garde aussi le contexte que `msafd` attache
+  à un socket.
+- **`iphlpapi`** et **`wshtcpip`** parlent au périphérique de TCP : IOCTL_TCP_QUERY_INFORMATION_EX et
+  IOCTL_TCP_SET_INFORMATION_EX, IOCTL_SET_IP_ADDRESS, IOCTL_DELETE_IP_ADDRESS.
+- **Le service DHCP** énumère les cartes par GetIfTable, échange par un socket UDP ordinaire, donne l'adresse par
+  AddIPAddress et la route par CreateIpForwardEntry, puis écrit le bail et les serveurs DNS sous
+  `Tcpip\Parameters\Interfaces\{…}`.
+- **Les noms** : DnsQuery_W de `dnsapi` est un appel RPC au service Dnscache, sans repli. Sans ce service, aucun nom ne
+  se résout.
+- **Les catalogues de Winsock** ne sont pas dans la ruche : ils viennent de `nettcpip.inf`, que `syssetup` installe.
+
+Ce qui manque à Mino pour cela, avant toute pile : NtCreateFile refuse un attribut étendu ; un contrôle de périphérique
+(`io::device_file::Control`) ne sait pas trouver le fichier d'un autre handle ; seules les IRQ 1 et 12 arrivent, par le
+8259.
+
+## Étape 1 — La carte et sa première trame (2026-12-26)
+
+**Le pilote**, `drivers/net/e1000`, d'après le manuel public d'Intel (*PCI/PCI-X Family of Gigabit Ethernet Controllers
+Software Developer's Manual*, 317453) :
+
+| Partie | Ce qu'elle fait |
+|---|---|
+| `Adapter` | trouve la carte sur le PCI (8086:100E), donne ses registres (barre 0) et la maîtrise du bus |
+| `Card::bring_up` | masque ses interruptions, la remet à zéro, lit son adresse (RAL0 et RAH0, sinon son EEPROM), lance ses deux anneaux |
+| `Card::send` | copie une trame dans l'anneau d'émission (64 descripteurs) ; `Full` quand la carte n'en a rendu aucun |
+| `Card::receive` | copie la trame suivante de l'anneau de réception (128 descripteurs) ; une trame abîmée est comptée et sautée, un tour d'anneau au plus par appel |
+| `Card::link` | le lien, sa vitesse, son duplex |
+
+Un descripteur appartient à la carte entre l'écriture de la queue de l'anneau et son bit DD : le pilote ne touche à son
+tampon qu'en dehors. Un anneau garde toujours un descripteur dehors, car une tête égale à la queue dit « vide ». La
+longueur que donne la carte est vérifiée avant de servir.
+
+Au démarrage, `ntoskrnl::net` trouve la carte et la journalise, sans la mettre en route : rien ne lirait ce qu'elle
+reçoit avant l'étape 2.
+
+**La vérification.** Le scénario `net-arp` (AMD et Intel ; `net-ping` depuis l'étape 2) : la feature `test-net` met la
+carte en route et demande 300 fois par ARP qui a `10.0.2.2`, la passerelle que joue QEMU. C'est plus que les descripteurs des deux anneaux, qui
+font chacun un tour ou plus. Les lignes `frame` sont lues dans la capture de QEMU, un témoin que le noyau n'écrit pas.
+Sur l'hôte, le pilote est essayé contre une fausse carte en mémoire : anneaux pleins, tours d'anneau, trames abîmées,
+EEPROM muette, remise à zéro qui ne finit pas.
+
+Onze altérations du pilote (la queue d'un anneau trop loin, une erreur ignorée, une longueur crue sur parole, un
+descripteur rendu sale, une interruption laissée ouverte…) sont chacune vues par ses tests. Une douzième ne l'était
+pas : la vérification qu'elle retirait était inutile, et elle est partie.
+
+Dans VirtualBox 7.2 (une machine jetable, 82540EM en NAT), le même noyau fait les mêmes 300 échanges : une fois, à la
+main, le 2026-12-26. Sa passerelle répond avec une autre adresse Ethernet que celle de QEMU.
+
+**Le réseau des scénarios est fermé.** `net = e1000` donne une carte coupée de l'hôte et du monde (`restrict=on` de QEMU).
+Sans cette clé, un scénario n'a plus de carte du tout : QEMU en ajoutait une par défaut, ouverte sur le réseau de l'hôte.
+
+**Pas encore** : les interruptions (tout se scrute), les sommes de contrôle faites par la carte. Une vraie
+82540EM peut refuser la remise à zéro par ses registres en mémoire (un erratum) ; seules des cartes émulées sont visées.
+
+## Étape 2 — La pile TCP/IP et un `ping` (2026-12-26)
+
+**La crate `kernel/net`** est la seule à nommer `smoltcp`. Elle ne connaît ni thread, ni verrou, ni horloge : son
+appelant la fait avancer et lui donne l'heure, ce qui permet de l'essayer sur l'hôte.
+
+| Partie | Ce qu'elle fait |
+|---|---|
+| `Link` | une carte telle que la pile s'en sert : adresse, place pour une trame, envoi, réception |
+| `wire` | la carte de Mino et la boucle locale, que `smoltcp` prend pour une seule carte |
+| `Stack` | l'adresse et la passerelle (`set_address`), le passage des trames (`poll`), l'écho ICMP |
+
+`Stack::poll` reçoit 64 trames au plus, puis dit quand le rappeler : tout de suite, à une heure donnée (une
+retransmission, une carte pleine), ou jamais avant une trame ou une demande.
+
+**La boucle locale.** `smoltcp` n'en a pas : une trame qu'il envoie à sa propre adresse Ethernet lui revient, sans passer
+par la carte. `127.0.0.1` et l'adresse de Mino répondent donc même sans carte. La pile n'envoie qu'une question ARP par
+seconde, toutes adresses confondues : un programme qui appelle `127.0.0.1` attendrait jusqu'à une seconde après une
+autre question. Elle apprend donc ses propres adresses d'avance (`Wire::introduce`), et de nouveau chaque seconde.
+
+**Ce que la carte n'a pas le droit de donner.** Une trame qui nomme `127.0.0.0/8`, ou qui dit venir d'une adresse de
+Mino, est jetée avant la pile (RFC 1122, 3.2.1.3). Sans cela, un voisin atteindrait ce qui n'écoute que sur
+`127.0.0.1`, ou détournerait par une réponse ARP ce que Mino s'envoie. Rien de `127.0.0.0/8` ne sort non plus.
+
+**Les avis de sécurité** (l'« À valider » de l'ADR-035), relus le 2026-12-26 dans la base OSV, qui contient ceux de
+RustSec : aucun pour `smoltcp`, `managed`, `byteorder`, `cfg-if`, `hash32` ni `stable_deref_trait`. `heapless` en a
+onze, dont neuf (RUSTSEC-2026-0574 à 0582) corrigés seulement dans la 0.9.4 : `Cargo.lock` prend cette version, et ne doit
+pas descendre dessous. `Cargo.lock` nomme aussi `defmt` et ce qu'il tire (`syn` 3, `thiserror` 2) : une fonction
+facultative de `smoltcp`, que Mino ne demande pas et ne construit pas (`cargo tree -p net` ne les montre pas).
+
+**Les fonctions liées** : Ethernet, IPv4, ICMP, et une table de 32 voisins au lieu de 8. UDP, TCP et les fragments
+viendront avec ce qui s'en sert. Le journal de `smoltcp` n'est pas lié : il écrirait une ligne par paquet (règle 7).
+
+**La vérification.**
+- Le scénario `net-ping` (AMD et Intel) remplace `net-arp` : la pile se demande un écho à elle-même, puis à la
+  passerelle de QEMU un écho de 1 472 octets (la plus longue trame, 1 514 octets avec ses en-têtes) et 300 autres,
+  leurs données relues. La capture de QEMU montre la question ARP, la réponse, et les échos des deux côtés.
+- Sur l'hôte : deux piles qui s'appellent l'une l'autre, la boucle locale avec et sans carte, une carte pleine, un voisin
+  qui inonde, un voisin qui ment sur son adresse, un voisin muet. 50 000 trames abîmées (en-têtes changés, coupées,
+  allongées, la moitié avec des sommes de contrôle justes) n'arrêtent pas la pile, qui répond encore après.
+- Seize altérations de la crate sont chacune vues par ses tests. Trois ne l'étaient pas d'abord : il manquait les cas
+  d'une réponse pour `127.0.0.1` venue de la carte, d'une adresse oubliée au bout d'une minute, et d'une table de voisins
+  pleine.
+
+**Pas encore.**
+- Rien ne met la carte en route hors de la feature `test-net` : la pile est faite, aucun programme ne l'atteint avant
+  AFD (étape 4).
+- Le thread du réseau et les interruptions (étape 2 bis) : le test scrute la carte toutes les millisecondes.
+- L'échange TCP que demande l'ADR-035.
+- Dans `127.0.0.0/8`, seule `127.0.0.1` répond. Une seule carte.
+- Un voisin qui annonce plus de trente adresses par seconde peut retarder la boucle locale d'une seconde au plus.

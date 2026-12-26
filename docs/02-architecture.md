@@ -373,7 +373,7 @@ Les pilotes sont des crates Rust liées statiquement au noyau, qui implémentent
 | Entrée | i8042 (clavier et souris PS/2), `kbdclass`, `mouclass` → USB xHCI et HID |
 | Vidéo | `gopfb` → `bochs-dispi` → `vmsvga` |
 | Série et debug | 16550 |
-| Réseau (M9) | virtio-net, e1000 → pile TCP/IP en Rust → AFD ; `ws2_32` et `msafd` de ReactOS côté utilisateur |
+| Réseau (M9) | e1000 (82540EM), puis virtio-net → pile TCP/IP `smoltcp` (ADR-035) → AFD ; `ws2_32` et `msafd` de ReactOS côté utilisateur |
 | Son (M8) | HDA |
 | Plateforme | ACPI (tables, arrêt via `_S5`), PCI, horloge temps réel (RTC) |
 
@@ -423,6 +423,7 @@ mini-nt-os/
 │   ├── ntoskrnl/        # binaire : point d'entrée, phases d'init, assemblage des crates
 │   ├── hal/  ke/  mm/  ob/  ps/  io/  cm/  se/  lpc/  ex/  rtl/  kd/
 │   ├── ks/              # kernel streaming : filtres, pins, propriétés (le son, ADR-030)
+│   ├── net/             # pile TCP/IP : smoltcp et la boucle locale (ADR-035)
 │   └── win32k/          # user/  gdi/  font/  display/
 ├── drivers/
 │   ├── storage/{ata,virtio-blk,ahci,partmgr}
@@ -430,6 +431,7 @@ mini-nt-os/
 │   ├── input/{i8042,kbdclass,mouclass}
 │   ├── video/{gopfb,bochs-dispi,vmsvga}   # vmsvga : la carte SVGA II des machines virtuelles (ADR-033)
 │   ├── audio/hda        # HD Audio (ICH6, ICH9) et son filtre de rendu (ADR-030)
+│   ├── net/e1000        # la carte réseau Intel 82540EM de QEMU et de VirtualBox
 │   └── misc/{serial,acpi,pci,rtc}
 ├── libs/
 │   ├── pe/              # parseur PE32/PE32+ no_std (hôte + noyau)

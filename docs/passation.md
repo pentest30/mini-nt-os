@@ -1,5 +1,31 @@
 # Notes de passation
 
+- **Mino fait un `ping`** (`claude/m9-ping`, M9, `kernel/net` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-2--la-pile-tcpip-et-un-ping-2026-12-26)).
+  - **Fait** : la crate `kernel/net` autour de `smoltcp` 0.14.0 (ADR-035), avec la boucle locale. La feature `test-net`
+    la met sur la carte ; le scénario `net-ping` remplace `net-arp`.
+  - **`heapless` ne doit pas descendre sous la 0.9.4** : neuf avis de sécurité (RUSTSEC-2026-0574 à 0582).
+  - **Vérifié** le 2026-12-26 : `net-ping` sur AMD et Intel, 300 réponses sur 300 de la passerelle de QEMU, vues dans la
+    capture ; les tests de `kernel/net` sur l'hôte, dont 50 000 trames abîmées.
+  - **Pas vérifié** : la pile dans VirtualBox (la carte seule l'est, à l'étape 1), et tout échange TCP.
+  - **Ensuite** : l'étape 2 bis, le thread du réseau et les interruptions de la carte, dans une PR à part ; puis ce que
+    `ws2_32` et `msafd` demandent (étape 3).
+
+- **Le M9 commence par le réseau : la carte échange ses premières trames** (`claude/m9-carte-reseau`, M9, `drivers/net` et
+  `xtask` ; [`compat/m9-reseau.md`](compat/m9-reseau.md)).
+  - **Décidé** par le mainteneur le 2026-12-26 : l'ADR-035, la pile TCP/IP est `smoltcp`.
+  - **Fait** : `drivers/net/e1000`, l'Intel 82540EM (remise à zéro, adresse, deux anneaux scrutés), trouvée au démarrage
+    par `ntoskrnl::net` et mise en route par la feature `test-net` seulement. `hal::dma::Dma` vient du pilote du son, qui
+    le partage. Dans `xtask`, `net = e1000` et `frame = …` : la capture de QEMU est lue après le run.
+  - **Les autres scénarios n'ont plus de carte réseau** : QEMU en donnait une par défaut, ouverte sur le réseau de l'hôte.
+    `cargo xtask run` la garde.
+  - **Vérifié** le 2026-12-26 : `net-arp` sur AMD et Intel, 300 échanges ARP avec la passerelle de QEMU, vus dans la
+    capture ; le même échange dans VirtualBox 7.2 (NAT), une fois, à la main ; les tests du pilote contre une fausse
+    carte, sur l'hôte.
+  - **Pas vérifié** : une vraie carte ; sans carte réseau, les scénarios que la CI ne fait pas (`app-*`,
+    `d3d9-*`, `quake-timedemo`, `ghost-recon*`) n'ont pas été rejoués.
+  - **Le PC du mainteneur n'a que du Wi-Fi** (Realtek RTL8852BE) : pas de réseau dessus par ce chemin.
+
 - **Le M7 est terminé : les dix applications passent sur la même version** (`claude/m7-ten-apps`, M7, `tests` et docs ;
   [`compat/applications.md`](compat/applications.md#les-dix-sur-la-même-version-le-2026-12-26)).
   - **Fait** le 2026-12-26 : 7-Zip, Notepad++, KeePass, WinMerge, SumatraPDF, AbiWord, PeaZip, Dev-C++, GIMP et OpenOffice,
@@ -10,6 +36,7 @@
     changement de win32k, d'Io ou de Ps.
   - **Pas vérifié** : GIMP, OpenOffice et Dev-C++ sur un hôte chargé, où ils ont déjà échoué.
   - **Ensuite** : le M9 (démarrer sur deux PC réels, le réseau).
+
 - **L'ADR-002 est acceptée** par le mainteneur le 2026-12-26 (`claude/adr-002-acceptee`, docs seules) : l'espace
   utilisateur est celui de ReactOS épinglé, la frontière du noyau est son ABI. Ses spikes S1, S2 et S3 avaient réussi
   aux M3, M5 et M6. Le même jour, une ADR qui ouvrirait le noyau à plusieurs ABI utilisateur a été déconseillée, et
