@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **Un programme Winsock va jusqu'à `socket`** (`claude/m9-sonde-winsock`, M9, `xtask`, `tools/mkhive`, sans changement du
+  noyau ; [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-3--jusquoù-va-un-programme-winsock-2026-12-26)).
+  - **Fait** : les catalogues de Winsock, tirés du `nettcpip.inf` épinglé, sont dans la ruche SYSTEM de chaque disque ;
+    WSAStartup, WSAEnumProtocols, `gethostname` et `getservbyname` répondent.
+  - **Le plancher** (scénario `winsock`) : `socket` rend 10050, car NtCreateFile refuse un attribut étendu et
+    `\Device\Afd` n'existe pas ; `gethostbyname` rend 11001, faute du service Dnscache.
+  - **Ensuite** : l'étape 4, AFD. Commencer par l'attribut étendu, l'ouverture et UDP.
+
 - **La carte réseau interrompt, et un thread sert la pile** (`claude/m9-thread-reseau`, M9, `hal`, `drivers/net`,
   `kernel/net`, `ntoskrnl` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-2-bis--les-interruptions-de-la-carte-et-le-thread-du-réseau-2026-12-26)).
@@ -13,7 +21,6 @@
   - **Pas vérifié** : l'interruption et ce qui appelle la pile sur deux processeurs, une interruption prise en mode
     utilisateur, deux cartes sur une même ligne. Les deux premiers viennent avec AFD.
   - **Provisoire** : le 8259, qui ne mène qu'au processeur de démarrage. L'I/O APIC demande l'AML de l'ACPI (`_PRT`).
-  - **Ensuite** : ce que `ws2_32` et `msafd` demandent au noyau (étape 3), puis AFD.
 
 - **Mino fait un `ping`** (`claude/m9-ping`, M9, `kernel/net` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-2--la-pile-tcpip-et-un-ping-2026-12-26)).

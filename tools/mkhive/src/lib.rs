@@ -19,6 +19,9 @@
 //!   (`0x4`), « ajouter à la liste » (`0x8`, une `REG_MULTI_SZ`) et « la clé
 //!   seule » (`0x10`). Un autre drapeau est une erreur.
 //!
+//! Un `.inf` de composant de ReactOS (`nettcpip.inf`) range ses valeurs dans
+//! une section à lui, que [`parse_section`] lit de la même façon.
+//!
 //! Où va une ligne ([`apply`]) : `HKLM\SYSTEM`, `SOFTWARE`, `SAM`,
 //! `SECURITY` dans la ruche de ce nom ; `HKCU` et `HKU\.DEFAULT` dans la
 //! ruche `DEFAULT` ; `HKCR` dans `SOFTWARE\Classes`. Dans SYSTEM,
@@ -123,6 +126,53 @@ impl Layer {
 /// La ligne et ce qui ne va pas : une racine, un drapeau ou une donnée
 /// inconnus, des guillemets non fermés.
 pub fn parse(text: &str) -> Result<Layer, String> {
+    read(text, "AddReg", Some("DelReg"), OwnKey::Refused)
+}
+
+/// Lit la section `name` d'un `.inf` de composant, dont les lignes sont
+/// celles d'un `[AddReg]`. `own_key` est la clé que l'installateur donne au
+/// composant ou à son service (`HKR`), sous `HKLM` ; sans elle, les lignes
+/// `HKR` sont sautées. Les `%NOM%` de `[Strings]` ne sont pas remplacés.
+///
+/// # Errors
+/// Celles de [`parse`], ou une section absente ou dont aucune ligne n'est
+/// gardée.
+pub fn parse_section(text: &str, name: &str, own_key: Option<&str>) -> Result<Layer, String> {
+    let layer = read(text, name, None, own_key.map_or(OwnKey::Skipped, OwnKey::At))?;
+    if layer.add.is_empty() {
+        return Err(format!("[{name}]: no value to set"));
+    }
+    Ok(layer)
+}
+
+/// Le texte d'un `.inf` : UTF-16 petit-boutiste avec sa marque, comme
+/// `nettcpip.inf`, sinon UTF-8.
+///
+/// # Errors
+/// Un fichier qui n'est ni l'un ni l'autre.
+pub fn decode(file: &[u8]) -> Result<String, String> {
+    match file.strip_prefix(&[0xFF, 0xFE]) {
+        Some(units) if units.len() % 2 == 0 => {
+            let units: Vec<u16> = units.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            String::from_utf16(&units).map_err(|_| "not UTF-16".into())
+        }
+        Some(_) => Err("not UTF-16: an odd size".into()),
+        None => String::from_utf8(file.to_vec()).map_err(|_| "neither UTF-16 nor UTF-8".into()),
+    }
+}
+
+/// Ce que devient une ligne `HKR` : la clé propre au composant.
+#[derive(Clone, Copy)]
+enum OwnKey<'a> {
+    /// Une erreur : une couche n'a pas de clé à elle.
+    Refused,
+    Skipped,
+    /// Sous cette clé de `HKLM`.
+    At(&'a str),
+}
+
+/// Lit les sections `add` et `delete` de `text`.
+fn read(text: &str, add: &str, delete: Option<&str>, own_key: OwnKey) -> Result<Layer, String> {
     let mut layer = Layer::default();
     let mut section = String::new();
     for (number, line) in logical_lines(text) {
@@ -130,20 +180,26 @@ pub fn parse(text: &str) -> Result<Layer, String> {
         let trimmed = line.trim();
         if let Some(name) = trimmed.strip_prefix('[') {
             let name = name.strip_suffix(']').ok_or_else(|| at("a section without `]`".into()))?;
-            section = name.trim().to_ascii_lowercase();
+            section = name.trim().to_string();
             continue;
         }
-        if section != "addreg" && section != "delreg" {
+        let deletes = delete.is_some_and(|name| section.eq_ignore_ascii_case(name));
+        if !deletes && !section.eq_ignore_ascii_case(add) {
             continue;
         }
         let fields = fields(&line).map_err(at)?;
         if fields.iter().all(|f| f.is_empty()) {
             continue;
         }
-        let (hive, path) =
-            route(fields.first().map(String::as_str).unwrap_or(""), fields.get(1).map(String::as_str)).map_err(at)?;
+        let key = fields.get(1).map(String::as_str);
+        let (hive, path) = match (own_key, fields[0].eq_ignore_ascii_case("HKR")) {
+            (OwnKey::Skipped, true) => continue,
+            (OwnKey::At(own), true) => route("HKLM", Some(&format!("{own}\\{}", key.unwrap_or("")))),
+            _ => route(&fields[0], key),
+        }
+        .map_err(at)?;
         let value_name = fields.get(2).cloned();
-        let action = if section == "delreg" {
+        let action = if deletes {
             match value_name {
                 Some(name) => Action::DeleteValue { name },
                 None => Action::DeleteKey,
@@ -152,7 +208,7 @@ pub fn parse(text: &str) -> Result<Layer, String> {
             add_action(value_name, fields.get(3).map(String::as_str), &fields[fields.len().min(4)..]).map_err(at)?
         };
         let entry = Entry { hive, path, action, line: number };
-        if section == "delreg" {
+        if deletes {
             layer.delete.push(entry);
         } else {
             layer.add.push(entry);

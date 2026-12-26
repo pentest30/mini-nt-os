@@ -120,6 +120,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["mine1.c"], "MINE1.EXE", Toolchain::MinGwWin32),
     (&["notepad3.c"], "NOTEPAD3.EXE", Toolchain::MinGwWin32),
     (&["pipe1.c"], "PIPE1.EXE", Toolchain::MinGwWin32),
+    (&["sock1.c"], "SOCK1.EXE", Toolchain::MinGwWin32),
     (&["clip1.c"], "CLIP1.EXE", Toolchain::MinGwWin32),
     (&["npclip1.c"], "NPCLIP1.EXE", Toolchain::MinGwWin32),
     (&["ansictl1.c"], "ANSICTL1.EXE", Toolchain::MinGwWin32),
@@ -180,9 +181,11 @@ const SYSTEM_PROGRAMS: &[&str] = &["MINOINIT.EXE"];
 /// the Direct3D probe (M8), whose import closure brings wined3d and Mesa;
 /// dinput8 for the DirectInput test (M8); winmm for the clock's resolution
 /// (M8); dsound for the DirectSound test (M8); opengl32 for the OpenGL
-/// triangle (M8).
-const LIBRARIES: &[&str] =
-    &["ntdll", "kernel32", "user32", "gdi32", "ole32", "oleaut32", "d3d9", "dinput8", "winmm", "dsound", "opengl32"];
+/// triangle (M8); ws2_32 for the Winsock test (M9).
+const LIBRARIES: &[&str] = &[
+    "ntdll", "kernel32", "user32", "gdi32", "ole32", "oleaut32", "d3d9", "dinput8", "winmm", "dsound", "opengl32",
+    "ws2_32",
+];
 
 /// MinGW: no C runtime, no stack protector, no unwind tables.
 const GCC_FLAGS: &[&str] = &[

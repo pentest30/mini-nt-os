@@ -11,7 +11,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 1 | La carte Intel 82540EM, un échange ARP | fait |
 | 2 | La crate `kernel/net` et `smoltcp`, la boucle locale, un `ping` | fait |
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
-| 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | |
+| 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
 | 4 | AFD : UDP, TCP en client puis en serveur, `select`, les événements | |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
@@ -37,7 +37,8 @@ Relevé le 2026-12-26 dans les sources de ReactOS 0.4.16 (`51bfc703`), lues comm
   `Tcpip\Parameters\Interfaces\{…}`.
 - **Les noms** : DnsQuery_W de `dnsapi` est un appel RPC au service Dnscache, sans repli. Sans ce service, aucun nom ne
   se résout.
-- **Les catalogues de Winsock** ne sont pas dans la ruche : ils viennent de `nettcpip.inf`, que `syssetup` installe.
+- **Les catalogues de Winsock** ne sont pas dans la ruche épinglée : ils viennent de `nettcpip.inf`, que `syssetup`
+  installe, et `xtask` depuis l'étape 3.
 
 Ce qui manque à Mino pour cela, avant toute pile : NtCreateFile refuse un attribut étendu ; un contrôle de périphérique
 (`io::device_file::Control`) ne sait pas trouver le fichier d'un autre handle.
@@ -190,3 +191,51 @@ ligne ; la 82540EM de QEMU ne le sait pas.
 **Pas encore.**
 - Un seul pilote par ligne. Un second pilote sur la même ligne est refusé et doit scruter sa carte.
 - La fin d'un envoi n'interrompt pas : une pile qui trouve la carte pleine réessaie une milliseconde plus tard.
+
+## Étape 3 — Jusqu'où va un programme Winsock (2026-12-26)
+
+`tests/native/sock1.c` (scénario `winsock`, AMD et Intel) appelle le vrai `ws2_32` de ReactOS à la place de `winlogon`. Une
+trace temporaire des appels système, retirée depuis, a donné l'ordre des demandes. Rien n'a changé dans le noyau.
+
+| Appel | Ce qu'il demande | Résultat |
+|---|---|---|
+| WSAStartup | `WinSock2\Parameters` : `Protocol_Catalog9`, puis `NameSpace_Catalog5` | réussit, version 2.2 |
+| WSAEnumProtocols | les mêmes clés, relues | TCP, UDP, IP brut |
+| `socket` | charge `msafd.dll` ; `Winsock\Parameters` (`Transports`) ; `Tcpip\Parameters\Winsock` (`Mapping`, `HelperDllName`) ; charge `wshtcpip.dll` ; ouvre `\Device\Afd\Endpoint` | **échoue** : 10050 |
+| `gethostname` | charge `mswsock.dll`, qui amène `dnsapi`, `iphlpapi`, `dhcpcsvc` ; `Tcpip\Parameters` (`Hostname`) | `MINO` |
+| `getservbyname` | `Tcpip\Parameters` (`DataBasePath`), puis `drivers\etc\services` | 80 pour `http` |
+| `gethostbyname` | un appel RPC à `\pipe\lrpc\DNSResolver`, même pour `localhost` ; puis `rasadhlp.dll` | **échoue** : 11001 |
+
+**Ce qui manquait au disque**, et que `xtask` y met maintenant pour tous les scénarios :
+- les valeurs de `nettcpip.inf`, dans la ruche SYSTEM (`userland::winsock_layer`, `mkhive::parse_section`). Elles sont lues
+  dans l'arbre épinglé à chaque fabrication du disque (ADR-012) ; la couche Mino passe après ;
+- `msafd.dll`, `wshtcpip.dll`, `mswsock.dll`, `rasadhlp.dll`, que Winsock charge par leur nom, et quatre fichiers de
+  `drivers\etc`.
+
+Les services Tcpip, Dhcp et Dnscache de ce même fichier attendent l'étape 5.
+
+**Les deux blocages du noyau.**
+1. NtCreateFile refuse tout attribut étendu (`STATUS_EAS_NOT_SUPPORTED`), avant même de chercher le nom.
+2. `\Device\Afd` n'existe pas.
+
+L'attribut s'appelle `AfdOpenPacketXX`. Sa valeur dit le genre du socket (`EndpointFlags`), son groupe, et le transport :
+`\Device\Tcp`, `\Device\Udp` ou `\Device\RawIp\1` d'après les tailles demandées, 67 et 75 octets.
+
+**Ce qui suivra l'ouverture.** Lu dans les sources, pas encore observé : `socket` demande les tailles des tampons
+(AFD_GET_INFO, classes 7 puis 6), sans regarder le résultat, puis pose son contexte (AFD_SET_CONTEXT). `msafd` ouvre
+toujours le socket en asynchrone et attend lui-même sur un événement. Chaque appel de Winsock donne ensuite :
+
+| Appel | Demandes à AFD |
+|---|---|
+| `bind`, `listen` | BIND ; START_LISTEN |
+| `connect` | CONNECT ; SET_CONNECT_DATA et GET_CONNECT_DATA avec des données de connexion |
+| `accept` | WAIT_FOR_LISTEN (après un SELECT si le socket est non bloquant), puis ACCEPT, qui nomme l'autre socket par son handle ; DEFER_ACCEPT si le programme remet à plus tard |
+| `send`, `recv` | SEND ; RECV |
+| `sendto`, `recvfrom` | SEND_DATAGRAM ; RECV_DATAGRAM |
+| `select`, WSAAsyncSelect | SELECT, sur des handles de sockets ; WSAAsyncSelect par `\Device\Afd\AsyncSelectHlp` et un port de complétion |
+| WSAEventSelect, WSAEnumNetworkEvents | SET_INFO (non bloquant), EVENT_SELECT ; ENUM_NETWORK_EVENTS |
+| `shutdown`, `closesocket` | DISCONNECT |
+| `getsockname`, `getpeername` | GET_SOCK_NAME ; GET_PEER_NAME |
+
+**Un défaut de ReactOS** vu au passage : quand l'ouverture échoue, `WSPSocket` libère deux fois son tampon (« Trying to
+free an invalid address »). Il ne se montre que sur cet échec : rien à corriger une fois AFD là.
