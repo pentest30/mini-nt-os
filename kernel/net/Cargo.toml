@@ -1,0 +1,10 @@
+[package]
+name    = "net"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "net"
+
+[dependencies]
+smoltcp = { workspace = true }

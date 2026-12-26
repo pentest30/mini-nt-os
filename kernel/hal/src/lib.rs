@@ -18,6 +18,7 @@ pub mod bugcheck;
 pub mod callout;
 pub mod clock;
 pub mod cpuid;
+pub mod dma;
 pub mod fb;
 pub mod fpu;
 pub mod gdt;

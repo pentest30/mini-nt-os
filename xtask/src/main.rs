@@ -41,6 +41,7 @@ mod job;
 mod native;
 mod ntfs_disk;
 mod partition;
+mod pcap;
 mod qemu;
 mod reactos_fixes;
 mod rostests;
@@ -228,7 +229,7 @@ fn dispatch(mut args: Args) -> Result<()> {
 const ALL_KERNEL_FEATURES: &str =
     "trace-syscalls,test-stack-overflow,test-ke-events,test-fpu,test-clock-rtc,test-bugcheck,test-ke-starvation,\
      test-page-fault-irql,test-page-fault-access-violation,test-critical-process,\
-     test-critical-thread,test-vmsvga,heartbeat";
+     test-critical-thread,test-vmsvga,test-net,heartbeat";
 
 /// `cargo fmt --check`, the service tables generated from the pinned ReactOS
 /// lists up to date (`syscall-gen --check`), then clippy with warnings
@@ -385,6 +386,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
             system_disk: None,
             boot_disk: Some(image),
             sound: None,
+            network: qemu::Network::Open,
             vga: qemu::Vga::default(),
         };
         return run_machine(&machine, &options, headless, gdb);
@@ -411,6 +413,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
         system_disk: None,
         boot_disk: None,
         sound: None,
+        network: qemu::Network::Open,
         vga: qemu::Vga::default(),
     };
     run_machine(&machine, &options, headless, gdb)
@@ -683,6 +686,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     boot_disk: attached_disk.clone(),
                     system_disk: None,
                     sound: sc.audio.map(|audio| audio.card(&run_dir)),
+                    network: sc.network(&run_dir),
                     vga: sc.vga,
                 })
             } else {
@@ -704,6 +708,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 },
                 system_disk: if sc.installed_disk && boot_image.is_none() { None } else { attached_disk.clone() },
                 sound: sc.audio.map(|audio| audio.card(&run_dir)),
+                network: sc.network(&run_dir),
                 vga: sc.vga,
             };
             let ntfs_hash =

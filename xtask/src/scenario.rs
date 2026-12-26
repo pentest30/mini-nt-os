@@ -88,6 +88,13 @@
 //! - `smp = N`: the guest has N processors (QEMU's `-smp`, 1 to 32,
 //!   ADR-029); without it, those of `cargo xtask test --smp`, else one. The
 //!   key `cpus` names CPU models (`default`, `intel`), not a number.
+//! - `net = e1000`: the guest has a network card, QEMU's Intel 82540EM, on a
+//!   user network cut off the host and the world, its frames recorded in
+//!   `net.pcap` of the run directory (M9, `net-ping`); without it, the guest
+//!   has no network card.
+//! - `frame = TEXT` (with `net`): the capture must have a frame that reads so
+//!   (`arp who-has 10.0.2.2 tell 10.0.2.15`, `xtask/src/pcap.rs`), one line
+//!   per frame, in order, others between them or not.
 //! - `vga = vmware`: the guest has the VMware SVGA II card of QEMU (`-vga
 //!   vmware`, 2D only) instead of the standard VGA (`vmsvga-2d`).
 //! - `power-cut = BOOT => MARKER => …` (BOOT before the last): that boot ends
@@ -134,7 +141,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::qemu::{Cpu, Vga};
+use crate::qemu::{Cpu, Network, Vga};
 use crate::Result;
 
 /// The sound card of a scenario (`audio`).
@@ -205,6 +212,11 @@ pub struct Scenario {
     /// directory, or `audio = hda-duplex` (its duplex codec, an input that
     /// captures silence).
     pub audio: Option<Audio>,
+    /// The guest has a network card (`net = e1000`), its frames recorded.
+    pub net: bool,
+    /// The frames that must have crossed it, in order (`frame = TEXT`,
+    /// `crate::pcap`).
+    pub frames: Vec<String>,
     /// The guest's graphics card: `vga = vmware` (QEMU's `-vga vmware`, the
     /// VMware SVGA II), or the standard VGA without it.
     pub vga: Vga,
@@ -383,6 +395,15 @@ pub enum Verdict {
 }
 
 impl Scenario {
+    /// The machine's network card, its frames recorded in `run_dir`.
+    pub fn network(&self, run_dir: &Path) -> Network {
+        if self.net {
+            Network::Isolated(run_dir.join(crate::pcap::FILE))
+        } else {
+            Network::None
+        }
+    }
+
     /// The scenario needs an accelerator of QEMU (`requires = accelerator`)
     /// and this run has none: QEMU would emulate the processor (TCG).
     pub fn missing_accelerator(&self, accelerated: bool) -> bool {
@@ -414,6 +435,8 @@ impl Scenario {
             memory_mb: None,
             smp: None,
             audio: None,
+            net: false,
+            frames: Vec::new(),
             vga: Vga::Standard,
             sound: Vec::new(),
             sound_gap_ms: None,
@@ -538,6 +561,11 @@ impl Scenario {
                     "hda-duplex" => sc.audio = Some(Audio::HdaDuplex),
                     _ => return Err(format!("{}: unknown audio `{value}`", at())),
                 },
+                "net" => match value {
+                    "e1000" => sc.net = true,
+                    _ => return Err(format!("{}: unknown net `{value}`", at())),
+                },
+                "frame" => sc.frames.push(value.to_string()),
                 "vga" => match value {
                     "vmware" => sc.vga = Vga::Vmware,
                     _ => return Err(format!("{}: unknown vga `{value}`", at())),
@@ -607,6 +635,9 @@ impl Scenario {
         }
         if (!sc.sound.is_empty() || !sc.voices.is_empty()) && sc.audio != Some(Audio::Hda) {
             return Err(format!("{name}/{SCENARIO_FILE}: `sound` or `voice` without `audio = hda`"));
+        }
+        if !sc.frames.is_empty() && !sc.net {
+            return Err(format!("{name}/{SCENARIO_FILE}: `frame` without `net = e1000`"));
         }
         if sc.sound_gap_ms.is_some() && sc.sound.is_empty() {
             return Err(format!("{name}/{SCENARIO_FILE}: `sound-gap` without `sound` tones"));
@@ -988,6 +1019,17 @@ requires = userland
         assert!(cut("power-cut = 1").is_err(), "no marker");
         assert!(cut("power-cut = 1 => b =>").is_err(), "an empty marker");
         assert!(cut("expect-last = => b").is_err());
+    }
+
+    #[test]
+    fn frames_need_the_network_card() {
+        let frames = "expect = a\nframe = arp who-has 10.0.2.2 tell 10.0.2.15\nframe = b\n";
+        let scenario = Scenario::parse("x", &format!("{frames}net = e1000")).unwrap();
+        assert_eq!(scenario.frames, ["arp who-has 10.0.2.2 tell 10.0.2.15", "b"]);
+        assert_eq!(scenario.network(Path::new("run")), Network::Isolated(Path::new("run").join("net.pcap")));
+        assert!(Scenario::parse("x", frames).is_err(), "no `net`");
+        assert!(Scenario::parse("x", "expect = a\nnet = rtl8139").is_err());
+        assert_eq!(Scenario::parse("x", "expect = a").unwrap().network(Path::new("run")), Network::None);
     }
 
     #[test]
