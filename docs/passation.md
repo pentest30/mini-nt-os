@@ -4,9 +4,10 @@
   [`revues/audit-opencode-2026-12-26.md`](revues/audit-opencode-2026-12-26.md) : chaque constat, vérifié ou non).
   - **La règle à retenir** : une allocation du noyau qui échoue l'arrête (STOP 0x1E). Une taille qui vient d'un programme,
     d'un fichier ou d'un disque se borne, ou se prend par `try_reserve`.
-  - **Corrigé**, en trois PR : les tailles qu'un programme donne ([PR 345](https://github.com/pentest30/mini-nt-os/pull/345),
-    scénario `file-extend`), les files du son ([PR 346](https://github.com/pentest30/mini-nt-os/pull/346)), les volumes FAT32,
-    les ruches et les PE piégés (`claude/volume-et-ruche-pieges`).
+  - **Corrigé dans trois PR**, à fusionner (ouvertes le 2026-12-26) : les tailles qu'un programme donne
+    ([PR 345](https://github.com/pentest30/mini-nt-os/pull/345), scénario `file-extend`), les files du son ([PR 346](https://github.com/pentest30/mini-nt-os/pull/346)), les volumes FAT32,
+    les ruches et les PE piégés ([PR 347](https://github.com/pentest30/mini-nt-os/pull/347)).
+  - **L'audit n'est pas fini** : `win32k`, les objets et les droits restent à relire ; deux pistes ne sont pas tranchées.
   - **Reste ouvert** : aucun quota de mémoire du noyau par processus. Beaucoup de petits objets (verrous de fichier,
     handles, APC) l'épuisent encore, lentement.
 
