@@ -216,6 +216,8 @@ impl<'a> Pe32<'a> {
         if fh.machine != MACHINE_I386 {
             return Err(PeError::NotI386);
         }
+        // `optional_header` reads it whole.
+        read_struct::<ImageOptionalHeader32>(data, opt_off)?;
         Ok(Self { data, nt_off })
     }
 
@@ -570,6 +572,18 @@ mod tests {
     fn parse_rejects_truncated_input() {
         let data = alloc::vec![0u8; 4];
         assert_eq!(Pe32::parse(&data).unwrap_err(), PeError::TooSmall);
+    }
+
+    /// Cut anywhere before the end of its optional header, which
+    /// `optional_header` reads whole: refused, it does not panic later.
+    #[test]
+    fn parse_rejects_headers_cut_short() {
+        let data = make_pe32(0x40_0000, 0x1000, &[], &[]);
+        let end = 0x40 + 4 + 20 + core::mem::size_of::<ImageOptionalHeader32>();
+        for length in 0..end {
+            assert!(Pe32::parse(&data[..length]).is_err(), "{length} bytes");
+        }
+        assert_eq!({ Pe32::parse(&data[..end]).unwrap().optional_header().image_base }, 0x40_0000);
     }
 
     #[test]

@@ -24,6 +24,17 @@
     utilisateur, deux cartes sur une même ligne. Les deux premiers viennent avec AFD.
   - **Provisoire** : le 8259, qui ne mène qu'au processeur de démarrage. L'I/O APIC demande l'AML de l'ACPI (`_PRT`).
 
+- **Un audit de sécurité a trouvé de quoi arrêter le système depuis un programme** (M9, `io`, `hda`, `regf`, `cm`, `pe` ;
+  [`revues/audit-opencode-2026-12-26.md`](revues/audit-opencode-2026-12-26.md) : chaque constat, vérifié ou non).
+  - **La règle à retenir** : une allocation du noyau qui échoue l'arrête (STOP 0x1E). Une taille qui vient d'un programme,
+    d'un fichier ou d'un disque se borne, ou se prend par `try_reserve`.
+  - **Corrigé dans trois PR**, fusionnées le 2026-12-26 : les tailles qu'un programme donne
+    ([PR 345](https://github.com/pentest30/mini-nt-os/pull/345), scénario `file-extend`), les files du son ([PR 346](https://github.com/pentest30/mini-nt-os/pull/346)), les volumes FAT32,
+    les ruches et les PE piégés ([PR 347](https://github.com/pentest30/mini-nt-os/pull/347)).
+  - **L'audit n'est pas fini** : `win32k`, les objets et les droits restent à relire ; deux pistes ne sont pas tranchées.
+  - **Reste ouvert** : aucun quota de mémoire du noyau par processus. Beaucoup de petits objets (verrous de fichier,
+    handles, APC) l'épuisent encore, lentement.
+
 - **Mino fait un `ping`** (`claude/m9-ping`, M9, `kernel/net` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-2--la-pile-tcpip-et-un-ping-2026-12-26)).
   - **Fait** : la crate `kernel/net` autour de `smoltcp` 0.14.0 (ADR-035), avec la boucle locale. La feature `test-net`

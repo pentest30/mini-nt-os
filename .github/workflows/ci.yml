@@ -243,6 +243,10 @@ jobs:
             args: --scenario sequential-file
             userland: true
             native: true
+          - name: sizes that a program chooses, far beyond the memory (AMD + Intel)
+            args: --scenario file-extend
+            userland: true
+            native: true
           - name: the services of a session, PlugPlay answers by RPC (M8, sound)
             args: --scenario session-services
             userland: true
