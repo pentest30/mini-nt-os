@@ -980,11 +980,15 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   retire ce processeur si l'horloge s'arrête (`ntoskrnl::smp::retire_the_clock_processor`, `hal::smp::retire`) : il en
   reste un de moins. Scénarios `smp-clock` (`tests/native/smpclk1.c`) et `retire-processor`, sous QEMU.
   M9 commencé par le réseau ([`docs/compat/m9-reseau.md`](docs/compat/m9-reseau.md), ADR-035 acceptée : la pile TCP/IP
-  sera `smoltcp`, nommée par une seule crate, `kernel/net`). La carte Intel 82540EM de QEMU et de VirtualBox
+  est `smoltcp`, nommée par une seule crate, `kernel/net`). La carte Intel 82540EM de QEMU et de VirtualBox
   (`drivers/net/e1000` : `Card::bring_up`, `send`, `receive`, deux anneaux de descripteurs scrutés), trouvée et
-  journalisée au démarrage (`ntoskrnl::net`) ; la feature `test-net` la met en route et demande l'adresse de la
-  passerelle de QEMU par ARP ; scénario `net-arp`, qui lit aussi la capture de QEMU. Pas encore : les interruptions, la
-  pile, AFD. Le PC du mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
+  journalisée au démarrage (`ntoskrnl::net`). `kernel/net`, sans thread ni verrou (son appelant la fait avancer et lui
+  donne l'heure) : `Link` (une carte), `wire` (la boucle locale, et ce que la carte n'a pas le droit de donner :
+  `127.0.0.0/8`, une adresse de Mino), `Stack` (`set_address`, `poll` qui dit quand le rappeler, l'écho ICMP).
+  `heapless`, que tire `smoltcp`, reste à la 0.9.4 au moins (avis de sécurité). La feature `test-net` met la carte et la
+  pile en route et demande 300 échos à la passerelle de QEMU ; scénario `net-ping`, qui lit aussi la capture de QEMU. Pas
+  encore : le thread du réseau et les interruptions, TCP, AFD. Le PC du mainteneur n'a que du Wi-Fi : ce réseau est
+  celui des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
@@ -1080,9 +1084,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   sinon un. La clé `cpus` nomme les modèles de CPU (`default`, `intel`), pas un nombre.
 - `net = e1000` : la carte réseau Intel 82540EM de QEMU, sur un réseau coupé de l'hôte et du monde (`restrict=on`), dont
   chaque trame est écrite dans `net.pcap` du répertoire du run (décrite dans `net.txt`) ; sans elle, l'invité n'a pas de
-  carte réseau (scénario `net-arp`).
+  carte réseau (scénario `net-ping`).
 - `frame = TEXTE` (avec `net`) : la capture doit avoir une trame qui se lit ainsi (`arp who-has 10.0.2.2 tell
-  10.0.2.15`, `xtask/src/pcap.rs`), une ligne par trame, dans l'ordre.
+  10.0.2.15`, `icmp 10.0.2.15 > 10.0.2.2 echo request seq 0`, `xtask/src/pcap.rs`), une ligne par trame, dans l'ordre.
 - `vga = vmware` : la carte SVGA II de QEMU (`-vga vmware`, en 2D seulement) à la place du VGA standard ; l'affichage
   va alors à `gopfb` (scénario `vmsvga-2d`).
 - `audio = hda` : la carte son HD Audio de QEMU (`intel-hda`, l'ICH6, et le codec `hda-output`), dont QEMU écrit

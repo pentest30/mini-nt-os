@@ -1,0 +1,34 @@
+# M9, the network card and the TCP/IP stack (docs/compat/m9-reseau.md, steps 1
+# and 2; ADR-035).
+#
+# `net = e1000`: QEMU's Intel 82540EM on its user network, cut off the host
+# and the world (`restrict=on`); every frame goes to net.pcap of the run
+# directory. The kernel finds the card at boot. The feature test-net brings
+# it up (drivers/net/e1000) under the stack (kernel/net, smoltcp), which pings
+# 127.0.0.1 and its own address, then 300 times 10.0.2.2, the gateway that
+# QEMU plays, with up to 1 472 bytes of data: more than the 128 receive and
+# the 64 send descriptors of the card's rings, which both go around.
+#
+# The `frame` lines are read in the capture, not in the kernel's log: the
+# stack asked for the gateway's Ethernet address, then its echo requests left
+# the card, and the answers came back to it.
+features = test-net
+net      = e1000
+cpus     = default, intel
+timeout  = 120
+
+expect = [boot] net: Intel 82540EM at
+expect = [net] Intel 82540EM up: address 52:54:00:12:34:56, link 1000 Mbit/s, full duplex
+expect = [net] ping: 127.0.0.1 and 10.0.2.15 answer by the local loop
+expect = [net] ping: 300 replies from 10.0.2.2
+expect = [net] PASS
+
+frame = arp who-has 10.0.2.2 tell 10.0.2.15
+frame = arp reply 10.0.2.2 is-at 52:55:0a:00:02:02
+frame = icmp 10.0.2.15 > 10.0.2.2 echo request seq 0
+frame = icmp 10.0.2.2 > 10.0.2.15 echo reply seq 0
+frame = icmp 10.0.2.15 > 10.0.2.2 echo request seq 299
+frame = icmp 10.0.2.2 > 10.0.2.15 echo reply seq 299
+
+forbid = [net] FAIL
+forbid = *** STOP:

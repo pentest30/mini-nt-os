@@ -2,11 +2,13 @@
 //! 82540EM (`drivers/net/e1000`), trouvée et journalisée, sans être mise en
 //! route tant que rien ne s'en sert.
 //!
-//! La feature `test-net` ajoute `self_test` : la carte mise en route demande
-//! l'adresse Ethernet de la passerelle de QEMU par ARP, assez de fois pour
-//! faire le tour de ses deux anneaux.
+//! La feature `test-net` ajoute `self_test` : la carte mise en route porte la
+//! pile TCP/IP (`kernel/net`), qui se demande un écho à elle-même, puis en
+//! demande assez à la passerelle de QEMU pour faire le tour des deux anneaux
+//! de la carte. Le thread de démarrage fait avancer la pile lui-même.
 //!
-//! Pas encore : la pile TCP/IP et les interruptions de la carte.
+//! Pas encore : le thread du réseau et les interruptions de la carte, qui
+//! viennent ensemble ; AFD, sans lequel aucun programme n'atteint la pile.
 
 /// Trouve la carte ; rien sans elle.
 ///
@@ -19,42 +21,62 @@ pub fn start() {
 }
 
 #[cfg(feature = "test-net")]
-pub use exchange::self_test;
+pub use ping::self_test;
 
 #[cfg(feature = "test-net")]
-mod exchange {
+mod ping {
+    use alloc::boxed::Box;
+    use alloc::vec::Vec;
     use core::sync::atomic::Ordering;
 
-    use e1000::card::{Card, Link, MacAddress, Memory, Mmio, MAXIMUM_FRAME, RECEIVE_BYTES, REGISTER_BYTES};
+    use e1000::card::{Card, CardError, Link as Connection, Memory, Mmio, RECEIVE_BYTES, REGISTER_BYTES};
     use e1000::card::{RINGS_BYTES, SEND_BYTES};
     use hal::dma::Dma;
+    use hal::timer::precise_time;
     use ke::dispatcher::{ke_delay_execution_thread, ProcessorMode};
     use ke::sched::KePlatform;
+    use net::{Ipv4Addr, Link, MacAddress, Stack, ECHO_DATA_BYTES};
 
     use crate::dma::PAGE_SIZE;
 
     /// Les adresses du réseau de QEMU (`-netdev user`) : celle qu'il donne à
-    /// l'invité, et celle de la passerelle, qu'il joue lui-même.
-    const GUEST: [u8; 4] = [10, 0, 2, 15];
-    const GATEWAY: [u8; 4] = [10, 0, 2, 2];
+    /// l'invité, et celle de la passerelle, qu'il joue lui-même. VirtualBox (NAT)
+    /// a les mêmes.
+    const GUEST: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
+    const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
+    const PREFIX: u8 = 24;
     /// Plus que les descripteurs de l'un et de l'autre anneau (128 et 64), deux
     /// fois.
-    const EXCHANGES: usize = 300;
-    /// Une demande sans réponse est refaite, trois fois en tout.
-    const ATTEMPTS: usize = 3;
+    const ECHOES: u16 = 300;
     /// Une milliseconde, en 100 ns, relative.
     const MILLISECOND: i64 = -10_000;
     /// L'attente d'une réponse, et celle du lien, en millisecondes.
-    const REPLY_MS: usize = 1_000;
+    const REPLY_MS: usize = 2_000;
     const LINK_MS: usize = 5_000;
 
-    /// Une trame ARP sur Ethernet et IPv4 (RFC 826), en-tête compris.
-    const ARP_BYTES: usize = 42;
-    /// Ethertype ARP, matériel Ethernet, protocole IPv4, adresses de 6 et 4
-    /// octets ; suit l'opération.
-    const ARP_HEADER: [u8; 8] = [0x08, 0x06, 0x00, 0x01, 0x08, 0x00, 6, 4];
-    const REQUEST: [u8; 2] = [0, 1];
-    const REPLY: [u8; 2] = [0, 2];
+    /// La carte, telle que la pile s'en sert.
+    struct CardLink(Card<Mmio>);
+
+    impl Link for CardLink {
+        fn address(&self) -> MacAddress {
+            self.0.address()
+        }
+
+        fn ready(&self) -> bool {
+            // Sans câble, la carte garde ses trames et son anneau reste plein :
+            // celles d'après sont perdues, la boucle locale continue.
+            self.0.can_send() || self.0.link().is_none()
+        }
+
+        fn send(&mut self, frame: &[u8]) {
+            // Refusée seulement par un anneau plein sans câble (`ready`).
+            let _ = self.0.send(frame);
+        }
+
+        fn receive(&mut self, buffer: &mut [u8]) -> Option<usize> {
+            self.0.receive(buffer)
+        }
+    }
 
     /// # IRQL
     /// PASSIVE_LEVEL, au démarrage, une fois : la mémoire de la carte n'est
@@ -67,28 +89,53 @@ mod exchange {
     }
 
     fn run() -> Result<(), &'static str> {
-        let mut card = bring_up()?;
-        let ours = card.address();
+        let card = bring_up()?;
         let link = wait_for_link(&card).ok_or("the link stays down")?;
         log::info!(
             "[net] {} up: address {}, link {} Mbit/s, {} duplex",
             e1000::MODEL,
-            Shown(ours),
+            Shown(card.address()),
             link.megabits,
             if link.full_duplex { "full" } else { "half" }
         );
-        let gateway = exchange(&mut card, ours)?;
-        log::info!("[net] ARP: 10.0.2.2 is at {}", Shown(gateway));
-        for _ in 1..EXCHANGES {
-            if exchange(&mut card, ours)? != gateway {
-                return Err("the gateway changed its address");
-            }
+        let mut stack = Stack::new(Some(Box::new(CardLink(card))), seed(), precise_time());
+        echo(&mut stack, Ipv4Addr::LOCALHOST, 0)?;
+        stack.set_address(GUEST, PREFIX, Some(GATEWAY)).map_err(|_| "the stack refuses its address")?;
+        echo(&mut stack, GUEST, 0)?;
+        log::info!("[net] ping: 127.0.0.1 and {GUEST} answer by the local loop");
+        let mut bytes = 0;
+        let started = precise_time();
+        for sequence in 0..ECHOES {
+            bytes += echo(&mut stack, GATEWAY, sequence)?;
         }
-        if card.damaged() != 0 {
-            return Err("damaged frames received");
-        }
-        log::info!("[net] {EXCHANGES} ARP exchanges, around both rings");
+        let elapsed = (precise_time() - started) / 10_000;
+        log::info!("[net] ping: {ECHOES} replies from {GATEWAY}, {bytes} bytes of data");
+        log::info!("[net] ping: {elapsed} ms in all, a poll a millisecond");
         Ok(())
+    }
+
+    /// Demande un écho à `to` et attend sa réponse, avec les mêmes données :
+    /// leur longueur, qui change avec `sequence` jusqu'à la plus grande.
+    fn echo(stack: &mut Stack, to: Ipv4Addr, sequence: u16) -> Result<usize, &'static str> {
+        let length = usize::from(sequence) * 499 % (ECHO_DATA_BYTES + 1);
+        let data: Vec<u8> = (0..length).map(|at| (at ^ usize::from(sequence)) as u8).collect();
+        stack.send_echo(to, sequence, &data).map_err(|_| "the stack refuses an echo request")?;
+        for _ in 0..REPLY_MS {
+            stack.poll(precise_time());
+            if let Some(reply) = stack.receive_echo() {
+                let same = reply.from == to && reply.sequence == sequence && reply.data == data;
+                return if same { Ok(length) } else { Err("a reply that is not to the request") };
+            }
+            sleep_a_millisecond();
+        }
+        Err("no reply to an echo request")
+    }
+
+    /// De quoi ne pas donner deux fois les mêmes nombres : le compteur du
+    /// processeur, qui dépend du temps que le firmware a pris.
+    fn seed() -> u64 {
+        // SAFETY: RDTSC reads a counter; the kernel already times itself by it.
+        unsafe { core::arch::x86_64::_rdtsc() }
     }
 
     fn bring_up() -> Result<Card<Mmio>, &'static str> {
@@ -103,8 +150,8 @@ mod exchange {
         let registers = unsafe { Mmio::new((hal::HHDM_OFFSET.load(Ordering::Acquire) + bar) as usize) };
         let memory = Memory { rings: block(RINGS_BYTES)?, receive: block(RECEIVE_BYTES)?, send: block(SEND_BYTES)? };
         Card::bring_up(registers, memory).map_err(|error| match error {
-            e1000::card::CardError::Reset => "the card stays in its reset",
-            e1000::card::CardError::NoAddress => "the card has no address",
+            CardError::Reset => "the card stays in its reset",
+            CardError::NoAddress => "the card has no address",
         })
     }
 
@@ -124,7 +171,7 @@ mod exchange {
         let _ = unsafe { ke_delay_execution_thread::<KePlatform>(ProcessorMode::Kernel, false, MILLISECOND) };
     }
 
-    fn wait_for_link(card: &Card<Mmio>) -> Option<Link> {
+    fn wait_for_link(card: &Card<Mmio>) -> Option<Connection> {
         (0..LINK_MS).find_map(|_| {
             let link = card.link();
             if link.is_none() {
@@ -132,45 +179,6 @@ mod exchange {
             }
             link
         })
-    }
-
-    /// Demande à tous qui a l'adresse de la passerelle, et attend sa réponse.
-    fn exchange(card: &mut Card<Mmio>, ours: MacAddress) -> Result<MacAddress, &'static str> {
-        let request = request(ours);
-        let mut buffer = [0; MAXIMUM_FRAME];
-        for _ in 0..ATTEMPTS {
-            card.send(&request).map_err(|_| "a request not taken by the card")?;
-            for _ in 0..REPLY_MS {
-                while let Some(length) = card.receive(&mut buffer) {
-                    if let Some(gateway) = answer(&buffer[..length], ours) {
-                        return Ok(gateway);
-                    }
-                }
-                sleep_a_millisecond();
-            }
-        }
-        Err("no answer to an ARP request")
-    }
-
-    fn request(ours: MacAddress) -> [u8; ARP_BYTES] {
-        let mut frame = [0; ARP_BYTES];
-        frame[0..6].fill(0xFF);
-        frame[6..12].copy_from_slice(&ours);
-        frame[12..20].copy_from_slice(&ARP_HEADER);
-        frame[20..22].copy_from_slice(&REQUEST);
-        frame[22..28].copy_from_slice(&ours);
-        frame[28..32].copy_from_slice(&GUEST);
-        frame[38..42].copy_from_slice(&GATEWAY);
-        frame
-    }
-
-    /// L'adresse que donne `frame`, si c'est la réponse de la passerelle à
-    /// notre demande.
-    fn answer(frame: &[u8], ours: MacAddress) -> Option<MacAddress> {
-        let frame = frame.get(..ARP_BYTES)?;
-        let ours_asked = frame[0..6] == ours && frame[32..38] == ours && frame[38..42] == GUEST;
-        let gateway_answers = frame[12..20] == ARP_HEADER && frame[20..22] == REPLY && frame[28..32] == GATEWAY;
-        (ours_asked && gateway_answers).then(|| frame[22..28].try_into().expect("six bytes"))
     }
 
     /// Une adresse Ethernet, écrite comme d'habitude.
