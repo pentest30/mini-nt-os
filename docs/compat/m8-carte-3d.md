@@ -102,6 +102,11 @@ VBoxManage startvm Mino-SVGA
 - **Les commandes sur les objets en mémoire de l'invité échouent en silence.** Celles des contextes DX rendent une
   erreur et sa place dans le tampon. D'où l'étape 5, avant tout dessin.
 - La première table d'objets donnée doit se dire vide (`validSizeInBytes` à 0).
+- **Elle verrouille la taille de ligne qu'elle trouve en s'allumant** (`PITCHLOCK`), tant que la file n'est pas posée, et
+  la garde dans les modes suivants. Il faut lui redonner cette taille avant la largeur (`Card::show`). Sinon la fenêtre
+  de VirtualBox lit l'écran de travers, alors qu'une capture (`screenshotpng`) reste juste : elle prend celle du VGA
+  ([le jeu brouillé](ghost-recon.md#limage-brouillée-dans-la-fenêtre-le-2026-12-26-corrigé)). `VBoxManage debugvm MACHINE
+  info vmsvga` la donne (« Pitch lock », « Scanline »), et `VBox.log` à chaque changement (`cbLine`).
 - Un MOB peut nommer des pages dispersées, par une table de pages de un ou deux niveaux (`PTDEPTH64_1`,
   `PTDEPTH64_2`) ; une fois détruit, la carte n'y écrit plus. Une surface définie par `DEFINE_GB_SURFACE_V2` se relit
   juste. Essayées de même, V3 et V4 ont rendu une image fausse ; la cause n'est pas cherchée.

@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **L'image du jeu n'est plus brouillée dans la fenêtre de VirtualBox, par la carte 3D** (`claude/vmsvga-line-size`,
+  `drivers/video/vmsvga` ;
+  [`compat/ghost-recon.md`](compat/ghost-recon.md#limage-brouillée-dans-la-fenêtre-le-2026-12-26-corrigé)).
+  - VirtualBox verrouille la taille de ligne qu'il trouve quand la carte s'allume. Le pilote ne donnait pas la nouvelle
+    au changement de mode ; il la donne maintenant avant la largeur (`Card::show`).
+  - **À savoir pour les essais** : `screenshotpng` ne voit pas ce défaut, il prend la taille de ligne du VGA. Pour l'écran
+    par la carte, lire « Scanline » dans `VBoxManage debugvm MACHINE info vmsvga`, ou regarder la fenêtre.
+
 - **`session-services` n'échoue plus au hasard en CI** (`claude/elated-roentgen-268685`, M8, `tests/boot` et `xtask`, sans
   changement du noyau ;
   [`compat/m8-son.md`](compat/m8-son.md#servicesexe-peut-arrêter-deux-fois-un-svchost-2026-12-25)).

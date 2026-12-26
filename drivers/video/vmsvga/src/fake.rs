@@ -167,6 +167,11 @@ impl World {
         self.registers.registers[index as usize]
     }
 
+    /// What the VGA puts in a register of a card that is off.
+    pub fn set_register(&mut self, index: u32, value: u32) {
+        self.registers.registers[index as usize] = value;
+    }
+
     /// How many submissions the card has not looked at.
     pub fn pending(&self) -> usize {
         self.submitted.len()
@@ -262,6 +267,7 @@ impl Machine {
         registers.registers[REG_WIDTH as usize] = 1024;
         registers.registers[REG_HEIGHT as usize] = 768;
         registers.registers[REG_BITS_PER_PIXEL as usize] = 32;
+        registers.registers[REG_BYTES_PER_LINE as usize] = 1024 * 4;
         Self(Arc::new(Mutex::new(World {
             live: BTreeMap::new(),
             // Above 4 GiB: both halves of an address count.

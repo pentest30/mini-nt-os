@@ -534,8 +534,21 @@ VBoxManage modifyvm MACHINE --cpus 1 --graphicscontroller vboxsvga --accelerate3
 cmd --% /c start "" /affinity f "C:\Program Files\Oracle\VirtualBox\VirtualBoxVM.exe" --startvm MACHINE
 ```
 
-**Pas vérifié** : une mission de la campagne, la partie du mainteneur, une autre résolution que 640×480, le débit de la
-machine dans sa fenêtre, et le son, que ces essais jouent dans le vide.
+**Pas vérifié** : une autre résolution que 640×480, le débit de la machine dans sa fenêtre, et le son, que ces essais jouent
+dans le vide. Une mission de la campagne l'a été le 2026-12-26, une minute, sur une copie de la partie du mainteneur.
+
+### L'image brouillée dans la fenêtre, le 2026-12-26 (corrigé)
+
+Le mainteneur ouvre le jeu dans la fenêtre de VirtualBox, par la carte : l'image est cisaillée, répétée cinq fois sur la
+largeur, et le bas de l'écran garde l'ancien bureau. Les essais d'avant étaient sans fenêtre, et leurs captures justes.
+
+- **Le défaut était dans `vmsvga`.** La carte s'allume en 1024×768, quand wined3d l'interroge, et VirtualBox verrouille alors
+  des lignes de 4 096 octets. Le jeu passe ensuite en 640×480. Le pilote donnait à la carte la largeur et la hauteur, pas
+  la taille de ligne : elle montrait par lignes de 4 096 octets ce que win32k dessine par lignes de 2 560.
+- **La correction** : `Card::show` donne la taille de ligne (`PITCHLOCK`) avant la largeur, à l'allumage et à chaque
+  changement de mode. La carte des tests suit la règle de VirtualBox, et le test
+  `the_lines_of_a_new_mode_have_its_width` échouait avant.
+- **Vérifié** dans une fenêtre, agrandie : le menu est net, et VirtualBox dit des lignes de 2 560 octets.
 
 ## Ce qu'a montré l'ancienne architecture
 
