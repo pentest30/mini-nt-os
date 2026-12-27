@@ -435,7 +435,8 @@ d'autres se font.
 - Pas encore : SO_KEEPALIVE, les données urgentes (elles arrivent avec les autres). AcceptEx et DisconnectEx ne
   sont que des ébauches dans `msafd`.
 - Limites de ReactOS, en espace utilisateur : un second `connect` rend 0 au lieu de WSAEISCONN, une connexion remise à plus
-  tard rend WSAECONNREFUSED au lieu de WSATRY_AGAIN, `getsockopt` ne sait pas lire TCP_NODELAY.
+  tard rend WSAECONNREFUSED au lieu de WSATRY_AGAIN, `getsockopt` ne sait pas lire TCP_NODELAY. `msafd` garde SO_RCVTIMEO
+  et SO_SNDTIMEO et ne s'en sert pas : un `recv` avec un délai de 5 s attendait encore après 240 s.
 - TCP_NODELAY sur un socket accepté reste sans effet : `wshtcpip` le garde pour un `bind` qui ne vient pas. Celui du socket
   qui écoute passe aux connexions qu'il accepte.
 - `shutdown(SD_BOTH)` finit la connexion après les envois ; ReactOS la coupe.
@@ -604,6 +605,6 @@ carte : `NameServer`, écrit par l'utilisateur, sinon `DhcpNameServer`, celui du
 - Une connexion TCP à une machine appelée par son nom.
 - `ipconfig /flushdns` : le nom est redemandé.
 
-**Le serveur de noms du scénario** est un thread du programme, sur 127.0.0.1, que la carte a pour serveur fixe : QEMU ne
-laisse passer aucun datagramme vers un serveur de noms quand le réseau est coupé. Aucune question ne traverse donc la
-carte en CI.
+**Le serveur de noms du scénario** est un thread du programme, sur 127.0.0.1, que la carte a pour serveur fixe. Celui de
+QEMU (10.0.2.3) se tait quand le réseau est coupé : essayé, la question sort par la carte et rien ne revient en 240 s.
+Aucune question ne traverse donc la carte en CI.
