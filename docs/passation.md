@@ -4,7 +4,8 @@
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-5-troisième-pas--trouver-une-machine-par-son-nom-2026-12-27)).
   - **Fait** : le service DNS de ReactOS (Dnscache) démarre avec le système ; `gethostbyname`, `getaddrinfo`,
     `ipconfig /flushdns`. L'étape 5 est finie.
-  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `dns`.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `dns`. À la main, sur le réseau ouvert de QEMU : la page
+    d'`example.com`, trouvé par son nom.
   - **Dépend** de la PR du service DHCP, dont sa branche part.
   - **Ensuite** : l'étape 6, 100 Mio d'un serveur HTTP de `xtask` et leur SHA-256.
 

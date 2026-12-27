@@ -630,3 +630,7 @@ carte : `NameServer`, écrit par l'utilisateur, sinon `DhcpNameServer`, celui du
 **Le serveur de noms du scénario** est un thread du programme, sur 127.0.0.1, que la carte a pour serveur fixe. Celui de
 QEMU (10.0.2.3) se tait quand le réseau est coupé : essayé, la question sort par la carte et rien ne revient en 240 s.
 Aucune question ne traverse donc la carte en CI.
+
+**Vers Internet**, essayé à la main le 2026-12-27 sur le réseau ouvert de QEMU (AMD, quatre processeurs, un démarrage) :
+`example.com` est trouvé par le serveur de noms du bail, un nom qui n'existe pas rend 11001, et un `GET` de la page
+d'`example.com` rend « HTTP/1.1 200 OK » et 888 octets.
