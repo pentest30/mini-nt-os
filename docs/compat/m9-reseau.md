@@ -434,6 +434,12 @@ Le port d'un appel est tiré au hasard parmi 16 384 : il fallait retomber sur un
 appels sans réponse sans la correction, aucun avec elle. Le refus seul suffit ici (aucun), l'accusé seul non (3, puis
 aucun).
 
+**Le port d'une connexion qui finit** (corrigé le 2026-12-27). AFD ne regardait que les ports des sockets ouverts. Il pouvait
+donner celui d'une connexion dont le socket est fermé et qui attend encore la fin de l'autre machine : un appel vers la
+même destination était refusé (WSAEADDRINUSE), une fois sur 5 760 appels avec 512 ports au lieu de 16 384. Il évite
+maintenant tous les ports que la pile tient (`Stack::holds_tcp`). Essayé dans Mino avec 300 ports et 60 connexions dont
+seul le client est fermé : sans la correction, un appel est refusé ; avec elle, aucun de 60.
+
 **La vérification.**
 - Le scénario `tcp` : un refus, puis une connexion ; 4 Mio dans chaque sens à la fois ; les fins, propres ou coupées ; un
   `closesocket` qui rend la main à l'autre thread ; des appels asynchrones ; WSAAccept et sa condition ; `select` et les
@@ -461,8 +467,6 @@ aucun).
   handle. À plusieurs processeurs, l'autre bout peut donc lire cette fin (0) avant la coupure (10054), qui suit toujours ;
   XP coupe directement.
 - SO_RCVBUF et SO_SNDBUF sont gardés, sans effet sur la pile.
-- Le port qu'AFD choisit pour un appel peut être celui d'une connexion qui finit : l'appel est refusé (WSAEADDRINUSE). Vu
-  une fois sur 5 760 appels, avec 512 ports au lieu de 16 384. C'est un défaut de Mino, à corriger (passation).
 - Les 256 connexions et les 16 Mio sont communs à tous les programmes : un seul peut les prendre.
 - Un appel venu de l'extérieur par la carte n'a pas d'essai dans Mino : `tcp` n'appelle que vers l'extérieur. Les tests de
   `kernel/net` et de `kernel/afd` le font, entre deux machines reliées par un câble simulé.

@@ -50,12 +50,14 @@ impl State {
         })
     }
 
-    /// `address` with a port that no socket of the transport has there.
-    fn choose(&mut self, udp: bool, address: Ipv4Addr, now: u64) -> Option<SocketAddrV4> {
+    /// `address` with a port that no socket of the transport has there, nor a
+    /// connection that ends without its socket: to the same machine, a call from
+    /// there would be refused.
+    pub(crate) fn choose(&mut self, udp: bool, address: Ipv4Addr, now: u64) -> Option<SocketAddrV4> {
         let start = (self.random(now) >> 48) as u16 % FREE_PORTS;
         (0..FREE_PORTS)
             .map(|step| SocketAddrV4::new(address, FIRST_FREE_PORT + (start + step) % FREE_PORTS))
-            .find(|&end| !self.is_taken(udp, end, false))
+            .find(|&end| !self.is_taken(udp, end, false) && (udp || !self.stack.holds_tcp(end.port())))
     }
 
     /// The rank of one more address.
