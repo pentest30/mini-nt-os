@@ -89,6 +89,7 @@ fn ipv4(packet: &[u8]) -> Option<String> {
     let data = packet.get(header..)?;
     match *packet.get(9)? {
         1 => echo(packet, data),
+        6 => tcp(packet, data),
         17 => udp(packet, data),
         _ => None,
     }
@@ -99,6 +100,19 @@ fn udp(packet: &[u8], udp: &[u8]) -> Option<String> {
     let word = |at: usize| Some(u16::from_be_bytes([*udp.get(at)?, *udp.get(at + 1)?]));
     let bytes = word(4)?.checked_sub(8)?;
     Some(format!("udp {}:{} > {}:{} {bytes} bytes", ip(packet, 12), word(0)?, ip(packet, 16), word(2)?))
+}
+
+/// A segment (RFC 9293): its ends, its flags, and how much data it carries.
+fn tcp(packet: &[u8], tcp: &[u8]) -> Option<String> {
+    const FLAGS: [(u8, &str); 4] = [(0x02, " syn"), (0x01, " fin"), (0x04, " rst"), (0x10, " ack")];
+    let word = |bytes: &[u8], at: usize| Some(u16::from_be_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]));
+    let headers = usize::from(packet[0] & 0x0F) * 4 + usize::from(*tcp.get(12)? >> 4) * 4;
+    let bytes = usize::from(word(packet, 2)?).checked_sub(headers)?;
+    let flags = *tcp.get(13)?;
+    let flags: String = FLAGS.iter().filter(|(bit, _)| flags & bit != 0).map(|(_, name)| *name).collect();
+    let (from, to) = (word(tcp, 0)?, word(tcp, 2)?);
+    let data = if bytes == 0 { String::new() } else { format!(" {bytes} bytes") };
+    Some(format!("tcp {}:{from} > {}:{to}{flags}{data}", ip(packet, 12), ip(packet, 16)))
 }
 
 /// An echo request or reply (RFC 792).
@@ -199,6 +213,26 @@ mod tests {
         assert_eq!(describe(&frame), "ethertype 0x0800, 45 bytes", "a length that is not one");
         frame[21] = 1;
         assert_eq!(describe(&frame), "ethertype 0x0800, 45 bytes", "a fragment");
+    }
+
+    #[test]
+    fn a_segment_reads_as_its_ends_its_flags_and_its_length() {
+        let mut frame = vec![0; 14];
+        frame[12] = 8;
+        frame.extend([0x45, 0, 0, 44, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 2, 15, 10, 0, 2, 2]);
+        frame.extend([0x1B, 0xBC, 0, 80, 0, 0, 0, 1, 0, 0, 0, 0, 0x60, 0x02, 0, 0, 0, 0, 0, 0, 2, 4, 5, 0xB4]);
+        // The Ethernet frame is longer: it has a least length.
+        frame.extend([0; 2]);
+        assert_eq!(describe(&frame), "tcp 10.0.2.15:7100 > 10.0.2.2:80 syn");
+        for (flags, text) in [(0x14, " rst ack"), (0x11, " fin ack"), (0x12, " syn ack"), (0x18, " ack"), (0x20, "")] {
+            frame[47] = flags;
+            assert_eq!(describe(&frame), format!("tcp 10.0.2.15:7100 > 10.0.2.2:80{text}"));
+        }
+        frame[17] = 47;
+        assert_eq!(describe(&frame), "tcp 10.0.2.15:7100 > 10.0.2.2:80 3 bytes");
+        frame[17] = 43;
+        assert_eq!(describe(&frame), "ethertype 0x0800, 60 bytes", "a length that is not one");
+        assert_eq!(describe(&frame[..47]), "ethertype 0x0800, 47 bytes", "its flags are cut");
     }
 
     #[test]

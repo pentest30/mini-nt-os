@@ -1,0 +1,60 @@
+# M9, TCP by Winsock (docs/compat/m9-reseau.md, step 4): TCP1.EXE
+# (tests/native/tcp1.c, MinGW, linked to ReactOS's ws2_32) takes the place of
+# winlogon.exe, which smss starts as its initial command once csrss runs. Its
+# sockets are AFD's (kernel/afd), on the stack of the kernel (kernel/net); it is
+# its own server, on four processors:
+# - connect, listen, accept, and what they refuse: nobody there
+#   (WSAECONNREFUSED, 10061), not connected (WSAENOTCONN, 10057), listen before
+#   bind (WSAEINVAL, 10022), a second connect (WSAEISCONN, 10056), an address
+#   taken (WSAEADDRINUSE, 10048);
+# - 4 MiB each way at once, every byte checked;
+# - the ends: shutdown (send, WSAESHUTDOWN, 10058), a connection cut or closed
+#   with bytes unread (WSAECONNRESET, 10054);
+# - closesocket, which ends the waits of other threads; overlapped calls;
+#   WSAAccept's condition: put off, rejected (msafd says WSAECONNREFUSED of both,
+#   where XP says WSATRY_AGAIN of the first);
+# - the calls that do not wait (WSAEWOULDBLOCK, 10035), with select, then with
+#   the events of WSAEventSelect: FD_READ 1, FD_WRITE 2, FD_ACCEPT 8,
+#   FD_CONNECT 16, FD_CLOSE 32;
+# - six threads that call three others, 360 connections;
+# - by the card: QEMU's gateway refuses, and the echo server of xtask (`echo`)
+#   gives back 1 MiB.
+features = test-smss, net-qemu-address
+requires = userland, native
+initial-command = TCP1.EXE
+net      = e1000
+echo     = 10.0.2.100:7
+smp      = 4
+cpus     = default, intel
+timeout  = 180
+
+expect = [boot] net: address 10.0.2.15 on QEMU's network
+expect = [tcp] started
+expect = [tcp] talk: a question and its answer, each end knows the other
+expect = [tcp] refused: nobody there 10061; not connected, send 10057, recv 10057, listen 10022
+expect = [tcp] refused: then somebody 0, twice 10056; an address taken 10048
+expect = [tcp] refused: a port listens again while its connections live
+expect = [tcp] stream: 4 MiB each way, every byte right
+expect = [tcp] end: after shutdown, send 10058, and 5 bytes still come; then 0
+expect = [tcp] end: cut, recv 10054, send 10054; closed with bytes unread, recv 10054
+expect = [tcp] closesocket: ends the recv of another thread, error 995, its accept, error 995
+expect = [tcp] overlapped: 7 bytes in two buffers; 1048576 sent as they are read
+expect = [tcp] condition: put off 10061, then accepted; rejected 10061, its caller 10054
+expect = [tcp] select: connect 10035, refused, then 10035, connected; accept 10035, recv 10035
+expect = [tcp] select: send until 10035, and again once the other end has read
+expect = [tcp] events: 16 with error 10061; then 18 with 0, and 8 to the listener
+expect = [tcp] events: the accepted socket has 1, then 32 with error 0; cut, with 10054
+expect = [tcp] crowd: 6 clients, 3 servers, 360 connections, every byte right
+expect = [tcp] card: 10.0.2.2 refuses, error 10061
+expect = [tcp] card: 1 MiB to 10.0.2.100 and back, every byte right
+expect = [tcp] PASS
+
+frame = arp who-has 10.0.2.2 tell 10.0.2.15
+frame = tcp 10.0.2.15:7100 > 10.0.2.2:80 syn
+frame = tcp 10.0.2.2:80 > 10.0.2.15:7100 rst ack
+frame = tcp 10.0.2.15:7101 > 10.0.2.100:7 syn
+frame = tcp 10.0.2.100:7 > 10.0.2.15:7101 syn ack
+frame = tcp 10.0.2.15:7101 > 10.0.2.100:7 fin ack
+
+forbid = [tcp] FAIL
+forbid = *** STOP:
