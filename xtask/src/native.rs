@@ -128,6 +128,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["connex1.c"], "CONNEX1.EXE", Toolchain::MinGwWin32),
     (&["ipcfg1.c"], "IPCFG1.EXE", Toolchain::MinGwWin32),
     (&["dhcp1.c"], "DHCP1.EXE", Toolchain::MinGwWin32),
+    (&["dns1.c"], "DNS1.EXE", Toolchain::MinGwWin32),
     (&["clip1.c"], "CLIP1.EXE", Toolchain::MinGwWin32),
     (&["npclip1.c"], "NPCLIP1.EXE", Toolchain::MinGwWin32),
     (&["ansictl1.c"], "ANSICTL1.EXE", Toolchain::MinGwWin32),

@@ -1018,7 +1018,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`ntoskrnl::pnp::register_network_adapter`) ; une carte sans adresse envoie des diffusions, et une adresse reprise sert 2 s
   à ce qui était ouvert (`net::Stack::remove_address`) ; scénario `iphlpapi` (`tests/native/ipcfg1.c`). Le service
   DHCP de ReactOS (`tools/mkhive/mino.inf` : `dhcpcsvc.dll` sous `svchost -k netsvcs`) donne son adresse à la carte ;
-  scénario `dhcp` (`tests/native/dhcp1.c`, `ipconfig`). Pas encore : le service DNS. Le PC du mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
+  scénario `dhcp` (`tests/native/dhcp1.c`, `ipconfig`). Son service DNS (Dnscache : `dnsrslvr.dll` sous
+  `svchost -k NetworkService`) répond à `gethostbyname` ; scénario `dns` (`tests/native/dns1.c`). Le PC du mainteneur
+  n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal

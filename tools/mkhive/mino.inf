@@ -59,6 +59,17 @@ HKLM,"SYSTEM\CurrentControlSet\Services\DHCP","Group",0x00000000,"TDI"
 HKLM,"SYSTEM\CurrentControlSet\Services\DHCP","ObjectName",0x00000000,"LocalSystem"
 HKLM,"SYSTEM\CurrentControlSet\Services\DHCP\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\dhcpcsvc.dll"
 
+; Le client DNS (nettcpip.inf, [dns_Service_Inst]), à qui gethostbyname demande
+; l'adresse d'un nom. SvcHost l'a dans son groupe NetworkService.
+HKLM,"SYSTEM\CurrentControlSet\Services\Dnscache","DisplayName",0x00000000,"DNS Client"
+HKLM,"SYSTEM\CurrentControlSet\Services\Dnscache","Type",0x00010001,0x20
+HKLM,"SYSTEM\CurrentControlSet\Services\Dnscache","Start",0x00010001,2
+HKLM,"SYSTEM\CurrentControlSet\Services\Dnscache","ErrorControl",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\Dnscache","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k NetworkService"
+HKLM,"SYSTEM\CurrentControlSet\Services\Dnscache","Group",0x00000000,"TDI"
+HKLM,"SYSTEM\CurrentControlSet\Services\Dnscache","ObjectName",0x00000000,"NT AUTHORITY\NetworkService"
+HKLM,"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\dnsrslvr.dll"
+
 ; Le répertoire des profils d'un système installé (le LiveCD : \Profiles).
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList","ProfilesDirectory",0x00020000,"%SystemDrive%\Documents and Settings"
 

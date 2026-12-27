@@ -13,7 +13,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
 | 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur, WSAAsyncSelect, ConnectEx | fait |
-| 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | `iphlpapi`, DHCP : faits |
+| 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | fait |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
 | 7 | Le navigateur, au choix du mainteneur | |
 
@@ -452,7 +452,8 @@ aucun).
 - Pas encore : SO_KEEPALIVE, les données urgentes (elles arrivent avec les autres). AcceptEx et DisconnectEx ne
   sont que des ébauches dans `msafd`.
 - Limites de ReactOS, en espace utilisateur : un second `connect` rend 0 au lieu de WSAEISCONN, une connexion remise à plus
-  tard rend WSAECONNREFUSED au lieu de WSATRY_AGAIN, `getsockopt` ne sait pas lire TCP_NODELAY.
+  tard rend WSAECONNREFUSED au lieu de WSATRY_AGAIN, `getsockopt` ne sait pas lire TCP_NODELAY. `msafd` garde SO_RCVTIMEO
+  et SO_SNDTIMEO et ne s'en sert pas : un `recv` avec un délai de 5 s attendait encore après 240 s.
 - TCP_NODELAY sur un socket accepté reste sans effet : `wshtcpip` le garde pour un `bind` qui ne vient pas. Celui du socket
   qui écoute passe aux connexions qu'il accepte.
 - `shutdown(SD_BOTH)` finit la connexion après les envois ; ReactOS la coupe.
@@ -609,3 +610,28 @@ est seul dans son groupe.
   ses offres. Essayé à la main le 2026-12-27 sur son réseau ouvert (AMD, un démarrage) : `ipconfig /all` montre les deux,
   et une connexion vers Internet passe par la passerelle.
 - Le renouvellement que le service fait seul, à la moitié du bail (12 h ici), et un bail qui expire.
+
+## Étape 5, troisième pas — Trouver une machine par son nom (2026-12-27)
+
+`gethostbyname` et `getaddrinfo` répondent (scénario `dns`, AMD et Intel, quatre processeurs). Le noyau n'y a rien gagné
+de neuf.
+
+**Le service.** Dnscache (`dnsrslvr.dll` dans `svchost -k NetworkService`, sous le compte NetworkService) n'est pas non
+plus dans la ruche épinglée : la couche Mino l'inscrit d'après `nettcpip.inf`. Un programme lui demande un nom par RPC
+(`ncalrpc`). Il cherche dans son cache, où il a mis le fichier `hosts`, puis interroge par UDP le serveur de noms de la
+carte : `NameServer`, écrit par l'utilisateur, sinon `DhcpNameServer`, celui du bail.
+
+**Ce que le scénario montre** (`tests/native/dns1.c`, le shell d'Administrator).
+- `localhost`, du fichier `hosts` ; le nom de la machine, dont l'adresse vient de DHCP.
+- Un nom qu'un serveur connaît, puis le même sans nouvelle question (le cache), un alias, un nom que personne n'a
+  (WSAHOST_NOT_FOUND).
+- Une connexion TCP à une machine appelée par son nom.
+- `ipconfig /flushdns` : le nom est redemandé.
+
+**Le serveur de noms du scénario** est un thread du programme, sur 127.0.0.1, que la carte a pour serveur fixe. Celui de
+QEMU (10.0.2.3) se tait quand le réseau est coupé : essayé, la question sort par la carte et rien ne revient en 240 s.
+Aucune question ne traverse donc la carte en CI.
+
+**Vers Internet**, essayé à la main le 2026-12-27 sur le réseau ouvert de QEMU (AMD, quatre processeurs, un démarrage) :
+`example.com` est trouvé par le serveur de noms du bail, un nom qui n'existe pas rend 11001, et un `GET` de la page
+d'`example.com` rend « HTTP/1.1 200 OK » et 888 octets.
