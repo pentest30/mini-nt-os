@@ -13,13 +13,13 @@
 # mino.inf marks the root of the device tree, which has no driver. See
 # docs/compat/m8-son.md.
 #
-# The forbidden markers name a start that fails: SERVICE_CONTROL_START_SHARE
-# (80) and START_OWN (81), whatever the service and the error. Not every
-# TransactNamedPipe that fails: a race of ReactOS's services.exe can stop
-# twice the `svchost -k netsvcs` whose services all end at once here (their
-# DLLs are not on this disk), and the second stop finds the pipe closed:
-# "TransactNamedPipe(, 1) failed (Error 230)", which NPFS answers as
-# ReactOS's does. Seen in 2 CI runs of 76; the page above has the proof.
+# No order of services.exe may fail, and no service may fail to start. The
+# pinned hive starts eleven services whose files this disk does not have;
+# xtask leaves those on demand (mkhive::services). Before, eight of them
+# ended at once in one `svchost -k netsvcs`, and a race of ReactOS's
+# services.exe could stop that process twice ("TransactNamedPipe(, 1) failed
+# (Error 230)", in 2 CI runs of 76) or crash it. The page above has the
+# proof.
 features = test-smss, interactive
 requires = userland, native
 session = PNP1.EXE
@@ -38,8 +38,9 @@ expect = [pnp] CM_Get_Device_IDW: 0, HTREE\ROOT\0
 expect = [pnp] done
 forbid = [minoinit] stopped:
 forbid = [pnp] FAIL
-forbid = , 80) failed (Error
-forbid = , 81) failed (Error
+forbid = TransactNamedPipe(
+forbid = Starting '
+forbid = system32\srvsvc.dll) failing
 forbid = umpnpmgr/install.c:118) Installing:
 forbid = LoadLibrary failed to load
 forbid = *** STOP:
