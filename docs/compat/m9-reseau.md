@@ -448,9 +448,9 @@ aucun).
 - TCP_NODELAY sur un socket accepté reste sans effet : `wshtcpip` le garde pour un `bind` qui ne vient pas. Celui du socket
   qui écoute passe aux connexions qu'il accepte.
 - `shutdown(SD_BOTH)` finit la connexion après les envois ; ReactOS la coupe.
-- Fermer un socket qui a des octets non lus coupe la connexion, mais `closesocket` de `msafd` en dit d'abord la fin
-  (AfdDisconnect), comme un `shutdown`. L'autre bout peut donc lire 0 juste avant l'erreur 10054 : 20 fois sur 400 à
-  quatre processeurs, et l'erreur suit toujours. Le scénario `tcp` l'accepte, après un échec en CI.
+- `closesocket` alors qu'il reste des octets non lus : le `msafd` de ReactOS demande la fin des envois avant de fermer le
+  handle. À plusieurs processeurs, l'autre bout peut donc lire cette fin (0) avant la coupure (10054), qui suit toujours ;
+  XP coupe directement.
 - SO_RCVBUF et SO_SNDBUF sont gardés, sans effet sur la pile.
 - Le port qu'AFD choisit pour un appel peut être celui d'une connexion qui finit : l'appel est refusé (WSAEADDRINUSE). Vu
   une fois sur 5 760 appels, avec 512 ports au lieu de 16 384.

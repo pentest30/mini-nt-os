@@ -313,7 +313,8 @@ static void ends_of_connections(void)
     SOCKET listener = listening(7000), ends[2];
     struct linger now = {1, 0};
     char data[16];
-    int after, half, cut, sent, unread, tries = 0;
+    int after, half, cut, sent, unread;
+    DWORD start;
 
     pair(listener, 7000, ends);
     NEED(send(ends[0], "last", 4, 0) == 4 && shutdown(ends[0], SD_SEND) == 0, "shutdown");
@@ -336,8 +337,10 @@ static void ends_of_connections(void)
     NEED(send(ends[1], "never read", 10, 0) == 10, "send");
     until(ends[0], 3);
     closesocket(ends[0]);
-    /* msafd says the end of the connection, then closes: the end can be read before the reset. */
-    while (!(unread = error_of(recv(ends[1], data, sizeof(data), 0))) && ++tries < 5000) Sleep(1);
+    /* closesocket ends the sends, then closes the handle: the other end may see
+     * the end, a recv of 0 bytes, before it is cut. */
+    start = GetTickCount();
+    while ((unread = error_of(recv(ends[1], data, sizeof(data), 0))) == 0 && GetTickCount() - start < 5000) Sleep(1);
     closesocket(ends[1]);
     DbgPrint(TAG "end: cut, recv %d, send %d; closed with bytes unread, recv %d\n", cut, sent, unread);
     closesocket(listener);
