@@ -161,6 +161,8 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         // loaded by name, and what shows and renews its leases.
         "dhcpcsvc.dll",
         "ipconfig.exe",
+        // The DNS client, a service of `svchost -k NetworkService`.
+        "dnsrslvr.dll",
         "drivers/etc/hosts",
         "drivers/etc/networks",
         "drivers/etc/protocol",

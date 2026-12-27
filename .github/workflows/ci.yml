@@ -285,6 +285,11 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: the DNS service finds machines by their names (M9, AMD + Intel)
+            args: --scenario dns
+            userland: true
+            native: true
+            fsck: true
           - name: the kernel's sound filter, a waveOut output and a mixer for winmm (M8, sound)
             args: --scenario sound-devices
             userland: true
