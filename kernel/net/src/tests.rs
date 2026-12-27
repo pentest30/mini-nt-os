@@ -16,6 +16,7 @@ use smoltcp::wire::{
 use super::wire::Wire;
 use super::*;
 
+mod dhcp;
 mod tcp;
 mod udp;
 
@@ -37,11 +38,13 @@ struct Cable {
     from: Arc<Mutex<VecDeque<Vec<u8>>>>,
     /// The card takes no frame.
     full: Arc<Mutex<bool>>,
+    /// The cable is out.
+    out: Arc<Mutex<bool>>,
 }
 
 impl Cable {
     fn other_end(&self) -> Self {
-        Self { toward: self.from.clone(), from: self.toward.clone(), full: Arc::default() }
+        Self { toward: self.from.clone(), from: self.toward.clone(), ..Self::default() }
     }
 
     /// The frames sent into the cable, taken out of it.
@@ -66,6 +69,10 @@ impl Link for Card {
 
     fn ready(&self) -> bool {
         !*self.cable.full.lock().unwrap()
+    }
+
+    fn speed(&self) -> Option<u64> {
+        (!*self.cable.out.lock().unwrap()).then_some(1_000_000_000)
     }
 
     fn send(&mut self, frame: &[u8]) {

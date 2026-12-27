@@ -1,5 +1,25 @@
 # Notes de passation
 
+- **`iphlpapi` répond, et une carte sans adresse peut en demander une** (`claude/m9-iphlpapi`, M9, `kernel/net`,
+  `kernel/afd`, `abi`, `ntoskrnl` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-5-premier-pas--iphlpapi-et-une-carte-sans-adresse-2026-12-27)).
+  - **Fait** : les interfaces, leurs adresses et leurs routes par `\Device\Tcp` ; AddIPAddress, DeleteIPAddress, la
+    passerelle ; la carte dans le registre ; les voisins des datagrammes demandés chacun à son tour.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `iphlpapi`, et les tests d'hôte de `net` et d'`afd`.
+  - **Dépend** des PR [354](https://github.com/pentest30/mini-nt-os/pull/354),
+    [355](https://github.com/pentest30/mini-nt-os/pull/355) et [356](https://github.com/pentest30/mini-nt-os/pull/356),
+    dont sa branche part.
+  - **Ensuite** : le service DHCP de ReactOS (`dhcpcsvc.dll` sous `svchost`), puis Dnscache.
+
+- **ConnectEx marche** (`claude/m9-connect-ex`, M9, `kernel/afd`, `abi` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-sixième-pas--connectex-2026-12-27)).
+  - **Fait** : un appel et ses premiers octets en une E/S asynchrone, SO_UPDATE_CONNECT_CONTEXT.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `connect-ex`, `tcp`, `select`, `async-select`,
+    `udp` ; `net-ping` et `thread-kill` à un processeur.
+  - **Trouvé par sa sonde, corrigé à part** (`claude/m9-neighbours`) : un appel à une machine absente arrêtait les autres.
+  - **Pas vérifié** : dans VirtualBox.
+  - **Ensuite** : l'étape 5 (`iphlpapi`, les services DHCP et DNS), après avoir relevé la limite de 64 Mio du chargeur.
+
 - **Une fenêtre reçoit les événements de ses sockets** (`claude/m9-async-select`, M9, `io`, `ntoskrnl`, `abi` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-cinquième-pas--wsaasyncselect-et-les-ports-de-complétion-2026-12-27)).
   - **Fait** : un port de complétion s'associe à un tube ou au fichier d'un pilote (CreateIoCompletionPort,
@@ -12,7 +32,6 @@
     processeurs, le programme peut en mourir. Le noyau n'y peut rien. Une correction de `msafd` demande, selon l'ADR-032,
     un ticket chez ReactOS : aucun n'existe.
   - **Pas fait** : associer un fichier d'un volume, dont les E/S se font encore dans l'appel.
-  - **Ensuite** : ConnectEx, puis l'étape 5.
 
 - **Un programme parle en TCP, en client et en serveur** (`claude/m9-tcp`, M9, `kernel/net`, `kernel/afd`, `abi`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-quatrième-pas--tcp-2026-12-27)).
@@ -27,8 +46,9 @@
   - **À corriger** : le port qu'AFD choisit pour un appel (`State::choose`) peut être celui d'une connexion qui finit, et
     l'appel est refusé (10048). Il doit aussi éviter les ports des connexions que la pile tient encore.
   - **Pas vérifié** : dans VirtualBox ; un appel venu de l'extérieur par la carte.
-  - **À surveiller** : le disque de démarrage de `logon` fait 66,4 Mo sur les 67,1 que prend le chargeur. L'étape 5 y ajoute
-    des DLL : relever cette limite d'abord.
+  - **Le disque de démarrage** : celui de `logon` fait 66,4 Mo, et l'étape 5 y ajoute des DLL. Le chargeur en prend 128 Mio
+    depuis le 2026-12-27 (`abi::RAMDISK_MAX_BYTES`), au lieu de 64 ; au-delà, `xtask` le dit en construisant le disque
+    (scénario `large-ramdisk`).
 
 - **Un programme attend plusieurs sockets** (`claude/m9-afd-select`, M9, `kernel/afd`, `kernel/net`, `io`, `abi`,
   `ntoskrnl` ;
@@ -70,8 +90,7 @@
   - **Fait** : les catalogues de Winsock, tirés du `nettcpip.inf` épinglé, sont dans la ruche SYSTEM de chaque disque ;
     WSAStartup, WSAEnumProtocols, `gethostname` et `getservbyname` répondent.
   - **Le plancher** (scénario `winsock`) : `gethostbyname` rend 11001, faute du service Dnscache.
-  - **À surveiller** : ces fichiers ajoutent 0,7 Mo au disque de démarrage. Celui de `logon` fait 66,4 Mo sur les 67,1
-    (64 Mio) que prend le chargeur ; au-delà, il s'arrête en le disant (`RAMDISK_MAX_SIZE`).
+  - **À savoir** : ces fichiers ajoutent 0,7 Mo au disque de démarrage.
 
 - **La carte réseau interrompt, et un thread sert la pile** (`claude/m9-thread-reseau`, M9, `hal`, `drivers/net`,
   `kernel/net`, `ntoskrnl` ;

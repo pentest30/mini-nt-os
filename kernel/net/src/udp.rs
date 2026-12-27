@@ -253,10 +253,14 @@ impl Udp {
         !self.outgoing.is_empty()
     }
 
+    /// The neighbours that the datagrams which wait to leave go to first.
+    pub(crate) fn hops(&self) -> impl Iterator<Item = Ipv4Addr> + '_ {
+        self.outgoing.iter().map(|datagram| datagram.hop)
+    }
+
     /// Sends what can leave by `wire`, and loses what waited too long.
     pub(crate) fn send_all(&mut self, interface: &mut Interface, wire: &mut Wire, time: Instant, now: u64) {
         let mut silent: Vec<Ipv4Addr> = Vec::new();
-        let mut asked = None;
         let mut at = 0;
         while let Some(datagram) = self.outgoing.get(at) {
             let hop = datagram.hop;
@@ -265,14 +269,9 @@ impl Udp {
             } else if silent.contains(&hop) || !wire.ready() {
                 false
             } else {
-                let sent = wire.sent();
                 let gone = self.lane.pass(interface, wire, time, datagram);
                 if !gone {
                     silent.push(hop);
-                    // A frame left all the same: `smoltcp` asked who has `hop`.
-                    if wire.sent() != sent {
-                        asked = Some(hop);
-                    }
                 }
                 gone
             };
@@ -286,12 +285,6 @@ impl Udp {
             } else {
                 at += 1;
             }
-        }
-        if let Some(hop) = asked {
-            let (behind, mut before): (VecDeque<_>, VecDeque<_>) =
-                self.outgoing.drain(..).partition(|datagram| datagram.hop == hop);
-            before.extend(behind);
-            self.outgoing = before;
         }
     }
 }

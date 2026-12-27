@@ -1,0 +1,49 @@
+# M9, iphlpapi (docs/compat/m9-reseau.md, step 5): IPCFG1.EXE
+# (tests/native/ipcfg1.c, MinGW, linked to ReactOS's iphlpapi and ws2_32) takes the
+# place of winlogon.exe, which smss starts as its initial command once csrss runs.
+# The card has no address. The program does what the DHCP service does, and reads
+# what ipconfig shows:
+# - iphlpapi lists the loopback and the card, by \Device\Tcp; the card takes DHCP
+#   (EnableDHCP, that the kernel wrote with its name in the registry);
+# - from 0.0.0.0:68, it asks everyone for an address, and the DHCP server of QEMU
+#   offers 10.0.2.15;
+# - without an address or a gateway, WSAENETUNREACH (10051); with them, what it
+#   sends leaves by the gateway;
+# - the address taken away and given back, as at the renewal of a lease: the
+#   connection to the echo server of xtask (`echo`) goes on.
+features = test-smss, interactive
+requires = userland, native
+initial-command = IPCFG1.EXE
+net      = e1000
+echo     = 10.0.2.100:7
+smp      = 4
+cpus     = default, intel
+timeout  = 180
+
+expect = [ipcfg] started
+expect = [ipcfg] interfaces: 122, then 0: 2
+expect = [ipcfg] interface 0: type 24, mtu 1500, 10 Mbit/s, station of 0 bytes, state 5, Loopback
+expect = [ipcfg] interface 1: type 6, mtu 1500, 1000 Mbit/s, station of 6 bytes, state 5, {4D494E4F-0000-0000-0000-000000000002}
+expect = [ipcfg] no address: card 1, DHCP 1, address 0.0.0.0, mask 0.0.0.0, gateway 0.0.0.0
+expect = [ipcfg] no address: route 127.0.0.0/255.0.0.0 by 127.0.0.1, interface 0
+expect = [ipcfg] no address: 10.0.2.2 offers 10.0.2.15
+expect = [ipcfg] AddIPAddress: 0, context 1; twice, refused: 1; to its network, 10051 then 0
+expect = [ipcfg] an address: card 1, DHCP 1, address 10.0.2.15, mask 255.255.255.0, gateway 10.0.2.2
+expect = [ipcfg] an address: route 10.0.2.0/255.255.255.0 by 10.0.2.15, interface 1
+expect = [ipcfg] an address: route 0.0.0.0/0.0.0.0 by 10.0.2.2, interface 1
+expect = [ipcfg] gateway: far away, 10051 then 0, by the interface 1
+expect = [ipcfg] taken away: card 1, DHCP 1, address 0.0.0.0, mask 0.0.0.0, gateway 0.0.0.0
+expect = [ipcfg] renewal: no gateway, 10051; DeleteIPAddress 0; no address, 10051; the connection goes on
+expect = [ipcfg] given back: card 1, DHCP 1, address 10.0.2.15, mask 255.255.255.0, gateway 0.0.0.0
+expect = [ipcfg] PASS
+
+frame = udp 0.0.0.0:68 > 255.255.255.255:67 300 bytes
+frame = arp who-has 10.0.2.100 tell 10.0.2.15
+frame = arp who-has 10.0.2.2 tell 10.0.2.15
+frame = udp 10.0.2.15:7200 > 192.0.2.1:9 5 bytes
+frame = tcp 10.0.2.15:7201 > 10.0.2.100:7 syn
+
+forbid = [ipcfg] taken away: route 10.
+forbid = [ipcfg] taken away: route 0.
+forbid = [ipcfg] FAIL
+forbid = *** STOP:

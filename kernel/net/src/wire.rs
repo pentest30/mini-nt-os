@@ -31,7 +31,8 @@ use core::net::Ipv4Addr;
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::time::Instant;
 use smoltcp::wire::{
-    ArpOperation, ArpPacket, ArpRepr, EthernetAddress, EthernetFrame, EthernetProtocol, EthernetRepr, Ipv4Packet,
+    ArpOperation, ArpPacket, ArpRepr, EthernetAddress, EthernetFrame, EthernetProtocol, EthernetRepr, IpProtocol,
+    Ipv4Packet, UdpPacket,
 };
 
 /// An Ethernet address.
@@ -65,6 +66,9 @@ pub trait Link: Send {
     /// out says yes, and loses the frames: they must not hold the local loop.
     fn ready(&self) -> bool;
 
+    /// How fast it is (bits a second); `None` when its cable is out.
+    fn speed(&self) -> Option<u64>;
+
     /// Sends `frame`, of [`MAXIMUM_FRAME`] bytes at most. Called once `ready`.
     fn send(&mut self, frame: &[u8]);
 
@@ -72,6 +76,23 @@ pub trait Link: Send {
     /// its length, or `None` when none waits.
     fn receive(&mut self, buffer: &mut [u8]) -> Option<usize>;
 }
+
+/// What went by the card in one direction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Traffic {
+    pub frames: u64,
+    pub bytes: u64,
+}
+
+impl Traffic {
+    fn count(&mut self, frame: usize) {
+        self.frames += 1;
+        self.bytes += frame as u64;
+    }
+}
+
+/// The port of DHCP's clients (RFC 2131).
+const DHCP_CLIENT: u16 = 68;
 
 pub(crate) struct Wire {
     port: Port,
@@ -90,12 +111,15 @@ struct Port {
     own: Vec<Ipv4Addr>,
     /// The frames the stack sent to itself.
     local: VecDeque<Vec<u8>>,
-    /// The frames the stack sent, wherever they went.
-    sent: u64,
-    /// The neighbours that the connections go by, and no others.
+    /// The neighbours that the connections go by, those that datagrams wait for,
+    /// and whom `smoltcp` asked for since [`Wire::ask`].
     neighbours: BTreeMap<Ipv4Addr, Neighbour>,
     /// The time of the poll, in 100 ns.
     now: u64,
+    /// The card has no address yet, or no more.
+    unnamed: bool,
+    /// What the card sent, and what it received.
+    traffic: (Traffic, Traffic),
 }
 
 /// When a neighbour was last asked for, and when `smoltcp` last heard where it is.
@@ -131,9 +155,10 @@ impl Wire {
             address,
             own: Vec::new(),
             local: VecDeque::new(),
-            sent: 0,
             neighbours: BTreeMap::new(),
             now: 0,
+            unnamed: true,
+            traffic: Default::default(),
         };
         Self { port, buffer: Box::new([0; MAXIMUM_FRAME]), looked: None }
     }
@@ -142,6 +167,18 @@ impl Wire {
     pub(crate) fn set_own(&mut self, own: Vec<Ipv4Addr>) {
         self.port.own = own;
         self.port.neighbours.clear();
+    }
+
+    /// Whether the card has an address, that everything it hears must be for.
+    pub(crate) fn set_named(&mut self, named: bool) {
+        self.port.unnamed = !named;
+    }
+
+    /// The speed of the card, what it sent and what it received; `None` without
+    /// one.
+    pub(crate) fn card(&self) -> Option<(Option<u64>, Traffic, Traffic)> {
+        let (sent, received) = self.port.traffic;
+        self.port.link.as_ref().map(|link| (link.speed(), sent, received))
     }
 
     /// The time of what follows, in 100 ns.
@@ -178,9 +215,9 @@ impl Wire {
         true
     }
 
-    /// How many frames the stack has sent.
-    pub(crate) fn sent(&self) -> u64 {
-        self.port.sent
+    /// The Ethernet address of the stack.
+    pub(crate) fn address(&self) -> MacAddress {
+        self.port.address
     }
 
     /// Whether `address` is one of the stack's own.
@@ -236,7 +273,7 @@ impl Port {
     fn asks_again(&mut self, frame: &[u8]) -> bool {
         let Ok(ethernet) = EthernetFrame::new_checked(frame) else { return false };
         let Ends { arp_request: true, to: Some(to), .. } = Ends::of(&ethernet) else { return false };
-        let Some(neighbour) = self.neighbours.get_mut(&to) else { return false };
+        let neighbour = self.neighbours.entry(to).or_default();
         let again = neighbour.is_asked(self.now);
         if !again {
             neighbour.asked = Some(self.now);
@@ -245,13 +282,13 @@ impl Port {
     }
 
     fn send(&mut self, frame: &[u8]) {
-        self.sent += 1;
         match self.way(frame) {
             Way::Local => self.local.push_back(frame.into()),
             Way::Card if self.asks_again(frame) => {}
             Way::Card => {
                 if let Some(link) = &mut self.link {
                     link.send(frame);
+                    self.traffic.0.count(frame.len());
                 }
             }
             Way::Nowhere => {}
@@ -283,10 +320,38 @@ impl Port {
             return Some(frame.len());
         }
         let length = self.link.as_mut()?.receive(buffer)?.min(MAXIMUM_FRAME);
+        self.traffic.1.count(length);
+        if self.unnamed {
+            readdress(&mut buffer[..length], self.address);
+        }
         // A refused frame becomes an empty one, which the stack ignores: it
         // still counts in its caller's budget.
         Some(if self.admits(&buffer[..length]) { length } else { 0 })
     }
+}
+
+/// Makes a broadcast of a datagram for the DHCP client of `station`, a machine
+/// without an address. A server that is not asked to answer to everyone answers to
+/// the address it offers (RFC 2131, 4.1), that the stack has never heard of; whom
+/// a datagram was for, nobody asks. A damaged one is left as it is, and lost.
+fn readdress(frame: &mut [u8], station: MacAddress) {
+    let Ok(mut ethernet) = EthernetFrame::new_checked(frame) else { return };
+    if ethernet.dst_addr() != EthernetAddress(station) || ethernet.ethertype() != EthernetProtocol::Ipv4 {
+        return;
+    }
+    let Ok(mut packet) = Ipv4Packet::new_checked(ethernet.payload_mut()) else { return };
+    let whole = !packet.more_frags() && packet.frag_offset() == 0;
+    if packet.next_header() != IpProtocol::Udp || !whole || !packet.verify_checksum() {
+        return;
+    }
+    let (from, to) = (packet.src_addr(), packet.dst_addr());
+    let Ok(mut datagram) = UdpPacket::new_checked(packet.payload_mut()) else { return };
+    if datagram.dst_port() != DHCP_CLIENT || !datagram.verify_checksum(&from.into(), &to.into()) {
+        return;
+    }
+    datagram.fill_checksum(&from.into(), &Ipv4Addr::BROADCAST.into());
+    packet.set_dst_addr(Ipv4Addr::BROADCAST);
+    packet.fill_checksum();
 }
 
 /// Whom an ARP packet tells the place of, and to whom, if `smoltcp` believes it:

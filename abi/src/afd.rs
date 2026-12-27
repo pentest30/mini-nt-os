@@ -53,6 +53,8 @@ pub const IOCTL_AFD_DISCONNECT: u32 = afd_control(10);
 pub const IOCTL_AFD_GET_SOCK_NAME: u32 = afd_control(11);
 /// Out, a TRANSPORT_ADDRESS ([`TransportAddress::of`]).
 pub const IOCTL_AFD_GET_PEER_NAME: u32 = afd_control(12);
+/// In, which (u32); out, AFD_TDI_HANDLE_DATA: two handles.
+pub const IOCTL_AFD_GET_TDI_HANDLES: u32 = afd_control(13);
 /// In, [`AfdInfo`] whose value is set.
 pub const IOCTL_AFD_SET_INFO: u32 = afd_control(14);
 /// Out, the size of the context (u32).
@@ -70,6 +72,9 @@ pub const IOCTL_AFD_EVENT_SELECT: u32 = afd_control(33);
 pub const IOCTL_AFD_ENUM_NETWORK_EVENTS: u32 = afd_control(34);
 /// In, [`DeferData`].
 pub const IOCTL_AFD_DEFER_ACCEPT: u32 = afd_control(35);
+/// ConnectEx. In, AFD_SUPER_CONNECT_INFO ([`super_connect_address`]); the buffer
+/// that others write to holds what to send once connected.
+pub const IOCTL_AFD_SUPER_CONNECT: u32 = afd_control(49);
 
 /// The operation of an AFD control, whatever its method (the two low bits);
 /// `None` for a code that is not AFD's.
@@ -221,6 +226,21 @@ impl BindData {
 pub fn connect_address(bytes: &[u8]) -> Option<TransportAddress> {
     TransportAddress::parse(bytes.get(12..)?)
 }
+
+/// The address of an AFD_SUPER_CONNECT_INFO, after SanActive.
+pub fn super_connect_address(bytes: &[u8]) -> Option<TransportAddress> {
+    TransportAddress::parse(bytes.get(4..)?)
+}
+
+/// The size of a SOCK_SHARED_INFO: what `msafd` knows of a socket, which it puts
+/// first in the context that it leaves here. It asks for these bytes only to hear
+/// of a connection that ConnectEx made (SO_UPDATE_CONNECT_CONTEXT). They begin by
+/// a `SOCKET_*`.
+pub const SHARED_INFO_BYTES: usize = 140;
+/// SOCKET_STATE: it has no address.
+pub const SOCKET_OPEN: u32 = 0;
+pub const SOCKET_BOUND: u32 = 1;
+pub const SOCKET_CONNECTED: u32 = 3;
 
 /// AFD_LISTEN_DATA.
 #[repr(C)]
@@ -720,6 +740,8 @@ mod tests {
         bytes[12..].copy_from_slice(&TransportAddress::of(end));
         assert_eq!(connect_address(&bytes), Some(TransportAddress::Ip(end)));
         assert_eq!(connect_address(&bytes[..11]), None);
+        assert_eq!(super_connect_address(&bytes[8..]), Some(TransportAddress::Ip(end)));
+        assert_eq!(super_connect_address(&bytes[8..11]), None);
         bytes[8] = AFD_SHARE_WILDCARD as u8;
         let bind = BindData { share: AFD_SHARE_WILDCARD, address: TransportAddress::Ip(end) };
         assert_eq!(BindData::parse(&bytes[8..]), Some(bind));

@@ -1,0 +1,44 @@
+# M9, ConnectEx (docs/compat/m9-reseau.md, step 4): CONNEX1.EXE
+# (tests/native/connex1.c, MinGW, linked to ReactOS's ws2_32) takes the place of
+# winlogon.exe, which smss starts as its initial command once csrss runs. On four
+# processors, it calls and sends its first bytes in one overlapped operation
+# (997 is WSA_IO_PENDING, 258 WAIT_TIMEOUT):
+# - refused: a socket without an address, or connected (WSAEINVAL, 10022; msafd
+#   has no WSAEISCONN), more than the 64 KiB that Mino copies of a buffer;
+# - its end by a completion port, then by an event; msafd knows of the
+#   connection after SO_UPDATE_CONNECT_CONTEXT (before, WSAENOTCONN, 10057);
+# - nobody there: ERROR_REM_NOT_LIST (51) by the port, as in ReactOS, and
+#   WSAECONNREFUSED (10061) by Winsock; the socket calls again;
+# - 256 connections, 32 at once, by one port and one thread;
+# - by the card: the echo server of xtask (`echo`); a machine that does not
+#   answer, for the 21 s of XP (ERROR_SEM_TIMEOUT, 121); a call that is
+#   cancelled, or whose thread ends (ERROR_OPERATION_ABORTED, 995).
+features = test-smss, interactive, net-qemu-address
+requires = userland, native
+initial-command = CONNEX1.EXE
+net      = e1000
+echo     = 10.0.2.100:7
+smp      = 4
+cpus     = default, intel
+timeout  = 180
+
+expect = [boot] net: address 10.0.2.15 on QEMU's network
+expect = [connex] started
+expect = [connex] refused: without an address 10022, too long 10022; no packet, 258
+expect = [connex] port: a call, 997; its packet 0, 5 bytes
+expect = [connex] port: getpeername 10057, then 0 once updated; a second call 10022
+expect = [connex] port: what follows comes next, then the end, 0; and the answer
+expect = [connex] refused: nobody there, 997; its packet 51, WSAGetOverlappedResult 10061
+expect = [connex] port: then somebody, 997; its packet 0, 65536 bytes, every one right
+expect = [connex] event: a call without data, 997; then 0, 0 bytes; getpeername 0
+expect = [connex] crowd: 256 connections, 32 at once, every byte right
+expect = [connex] card: 10.0.2.100, 997, 0; 7 bytes there and back
+expect = [connex] card: nobody, 997; cancelled, 995; its thread ended, 995
+expect = [connex] card: nobody, for its whole time; then 121
+expect = [connex] PASS
+
+frame = tcp 10.0.2.15:7101 > 10.0.2.100:7 syn
+frame = tcp 10.0.2.100:7 > 10.0.2.15:7101 syn ack
+
+forbid = [connex] FAIL
+forbid = *** STOP:

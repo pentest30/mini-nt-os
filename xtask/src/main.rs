@@ -296,9 +296,9 @@ fn install_image(ws: &Workspace, mut args: Args) -> Result<()> {
     let imported = userland::program_imports(ws, &files);
     files.extend(imported);
     let run_dir = ws.target.join("xtask").join("image-source");
-    let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &files)?;
+    let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &files, 0)?;
     // With the bench or the ICD, `C:` is a disk of its own, larger than the
-    // ramdisk the loader takes (64 MiB at most), as for a scenario `app = ID`
+    // ramdisk the loader takes (128 MiB at most), as for a scenario `app = ID`
     // or `requires = icd`.
     let on_disk = icd_disk_lines(&files, icd_files.as_deref().unwrap_or_default());
     let system = match (&apps, &icd_files) {
@@ -403,7 +403,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
         None => println!("xtask: no ReactOS userland (cargo xtask fetch-userland): the kernel boots without ntdll"),
     }
     let run_dir = ws.target.join("xtask").join("run");
-    let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &extra_files)?;
+    let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &extra_files, 0)?;
     let machine = Machine {
         firmware: qemu::find_firmware(&options, &run_dir)?,
         esp,
@@ -619,7 +619,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
             };
             println!("xtask: boot {label}");
             let run_dir = ws.target.join("xtask").join("boot").join(format!("{}-{}", sc.name, cpu.name()));
-            let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &extra_files)?;
+            let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &extra_files, sc.ramdisk_free_mib)?;
             // A system disk starts as the ramdisk (or an installed image). A
             // setup target is a distinct blank secondary ATA disk.
             let attached_disk = (sc.system_disk || sc.target_disk || sc.ntfs_disk).then(|| run_dir.join("c.img"));
@@ -904,7 +904,7 @@ fn shell_userland_files(ws: &Workspace) -> Result<Option<Vec<String>>> {
 /// ID`, or `image --apps`): the disk's files (`extra_files`, as on the
 /// ramdisk), the rest of the ReactOS tree ([`userland::whole_tree`]), each
 /// of `in_apps` (host file, name) in `APPS`, and `free_mib` of free room for
-/// the installations. The ramdisk stays as it is: the loader takes 64 MiB at
+/// the installations. The ramdisk stays as it is: the loader takes 128 MiB at
 /// most.
 fn apps_disk(
     ws: &Workspace,

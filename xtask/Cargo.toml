@@ -8,6 +8,8 @@ publish = false
 # alias in .cargo/config.toml. Host tool, std only, and the workspace's PE
 # parser for the imports of the boot disk's programs: no outside dependency.
 [dependencies]
+# The largest RAM disk that the loader takes.
+abi = { path = "../abi" }
 pe = { path = "../libs/pe" }
 gpt = { path = "../libs/gpt" }
 fatfs = { path = "../libs/fatfs" }

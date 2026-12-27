@@ -276,6 +276,9 @@ impl net::Link for Deserted {
     fn ready(&self) -> bool {
         true
     }
+    fn speed(&self) -> Option<u64> {
+        Some(1_000_000_000)
+    }
     fn send(&mut self, _frame: &[u8]) {}
     fn receive(&mut self, _buffer: &mut [u8]) -> Option<usize> {
         None
@@ -297,6 +300,9 @@ impl net::Link for Cabled {
     }
     fn ready(&self) -> bool {
         true
+    }
+    fn speed(&self) -> Option<u64> {
+        Some(1_000_000_000)
     }
     fn send(&mut self, frame: &[u8]) {
         if !self.out.load(Ordering::Relaxed) {

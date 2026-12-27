@@ -5,7 +5,9 @@
 //!   WSAEWOULDBLOCK of one that waits on a socket that does not, as XP does.
 //!   Without its request any more, the call is given up. A second `connect` to
 //!   the same end waits with the first, and succeeds once connected: `msafd`
-//!   has no status for WSAEALREADY nor WSAEISCONN.
+//!   has no status for WSAEALREADY nor WSAEISCONN. ConnectEx carries what leaves
+//!   first, and is over once the stack has it all; it is refused on a socket that
+//!   calls or is connected, since its data would leave twice, or in the middle.
 //! - **Accepting.** `accept` asks twice: IOCTL_AFD_WAIT_FOR_LISTEN shows a
 //!   connection, with a number, so that the program may turn it down;
 //!   IOCTL_AFD_ACCEPT gives it to a new socket. A connection that is shown is
@@ -33,8 +35,8 @@ use abi::afd::*;
 use abi::ntstatus::{
     NtStatus, STATUS_ADDRESS_ALREADY_EXISTS, STATUS_BUFFER_TOO_SMALL, STATUS_END_OF_FILE, STATUS_FILE_CLOSED,
     STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_ADDRESS, STATUS_INVALID_CONNECTION, STATUS_INVALID_HANDLE,
-    STATUS_INVALID_PARAMETER, STATUS_LOCAL_DISCONNECT, STATUS_NETWORK_UNREACHABLE, STATUS_NOT_IMPLEMENTED,
-    STATUS_REMOTE_NOT_LISTENING, STATUS_SUCCESS, STATUS_TIMEOUT,
+    STATUS_INVALID_PARAMETER, STATUS_IO_TIMEOUT, STATUS_LOCAL_DISCONNECT, STATUS_NETWORK_UNREACHABLE,
+    STATUS_NOT_IMPLEMENTED, STATUS_REMOTE_NOT_LISTENING, STATUS_SUCCESS, STATUS_TIMEOUT,
 };
 use abi::tdi::{address_info, TransportAddress, WILDCARD};
 use io_manager::device_file::Control;
@@ -42,7 +44,7 @@ use io_manager::request::{Completed, Deferred, Io, Request, UserWrite};
 use net::{ConnectError, SocketAddrV4, Stack, TcpConnection, TcpListener, TcpState};
 
 use crate::address::{ip, Address};
-use crate::endpoint::{answer, done, EndpointFile, Waiting, Work};
+use crate::endpoint::{answer, done, kept, EndpointFile, Waiting, Work};
 use crate::select::{Level, Selection};
 use crate::transfer::{buffers, buffers_to_fill, end_or_wait, is_full, spread, total};
 
@@ -204,6 +206,12 @@ impl Send {
         Ok((Self { data, given: 0, _share: share }, info))
     }
 
+    /// What ConnectEx sends: the buffer of its control.
+    fn first(control: &Control, sending: &Sending) -> Result<Self, NtStatus> {
+        let share = sending.share(control.output.len()).ok_or(STATUS_INSUFFICIENT_RESOURCES)?;
+        Ok(Self { data: kept(control.output)?, given: 0, _share: share })
+    }
+
     /// Gives the stack what it has room for: the end of the send, once it has it
     /// all.
     fn give(&mut self, stream: &Stream, stack: &mut Stack) -> Option<Completed> {
@@ -236,6 +244,10 @@ impl Stream {
             Phase::Connecting(connection) | Phase::Connected { connection, .. } => Some(connection),
             _ => None,
         }
+    }
+
+    pub(crate) fn is_connected(&self) -> bool {
+        matches!(self.phase, Phase::Connected { .. })
     }
 
     /// Why nothing goes through it, now that it is over, or not yet.
@@ -278,6 +290,15 @@ impl Stream {
             (Phase::Connected { .. }, _) => Some(done()),
             (_, failed) => Some(Completed::status(failed.unwrap_or(STATUS_INVALID_CONNECTION), 0)),
         }
+    }
+
+    /// How ConnectEx fails, if it is not connected yet. Its end is read as the
+    /// status of an I/O, where STATUS_TIMEOUT is a success.
+    fn call_failed(&self) -> Option<Completed> {
+        self.called().map(|end| match end.status {
+            STATUS_TIMEOUT => Completed::status(STATUS_IO_TIMEOUT, 0),
+            _ => end,
+        })
     }
 
     /// Shows the oldest connection that waits to be accepted.
@@ -324,7 +345,7 @@ impl Stream {
     /// was half given.
     pub(crate) fn give_up(&mut self, cut: bool, waiting: &VecDeque<Waiting>, stack: &mut Stack, now: u64) {
         let called = matches!(self.phase, Phase::Connecting(_));
-        let given_up = called && !waiting.iter().any(|waiting| matches!(waiting.work, Work::Connect));
+        let given_up = called && !waiting.iter().any(Waiting::is_call);
         if cut || given_up {
             self.cut(stack, now);
         }
@@ -360,6 +381,9 @@ impl Stream {
             }
             let end = match &mut waiter.work {
                 Work::Connect => self.called(),
+                Work::ConnectAndSend(_) if !matches!(self.phase, Phase::Connected { .. } | Phase::Cut) => {
+                    self.call_failed()
+                }
                 Work::Accept => self.show(stack),
                 Work::Read(_) if receive_closed => Some(Completed::status(STATUS_END_OF_FILE, 0)),
                 // Each takes its turn: the first one that waits stops the next ones.
@@ -369,7 +393,7 @@ impl Stream {
                     moved |= receives;
                     end
                 }
-                Work::Write(send) if sends => {
+                Work::Write(send) | Work::ConnectAndSend(send) if sends => {
                     let before = send.given;
                     let end = send.give(self, stack);
                     sends = end.is_some();
@@ -489,13 +513,25 @@ impl EndpointFile {
     /// AfdStreamSocketConnect. The status block says 0, as for
     /// [`EndpointFile::bind`].
     pub(crate) fn call(&self, control: &Control, request: &Arc<Request>) -> Result<Io, NtStatus> {
-        let to = ip(connect_address(control.input))?;
+        self.dial(ip(connect_address(control.input))?, Work::Connect, request)
+    }
+
+    /// AfdStreamSocketSuperConnect: ConnectEx. The status block says how much of
+    /// the data left, all of it.
+    pub(crate) fn call_and_send(&self, control: &Control, request: &Arc<Request>) -> Result<Io, NtStatus> {
+        let to = ip(super_connect_address(control.input))?;
+        let first = Send::first(control, &self.sockets.sending)?;
+        self.dial(to, Work::ConnectAndSend(first), request)
+    }
+
+    fn dial(&self, to: SocketAddrV4, work: Work, request: &Arc<Request>) -> Result<Io, NtStatus> {
         let now = self.sockets.now();
+        let again = matches!(work, Work::Connect);
         self.sockets.with_poll(|state, _| {
             let (endpoint, stack) = state.endpoint(self.id)?;
             let stream = endpoint.stream.as_mut().ok_or(STATUS_INVALID_PARAMETER)?;
-            let again = stream.connection().and_then(|connection| stack.ends_tcp(connection));
-            let end = match (&stream.phase, again) {
+            let there = stream.connection().filter(|_| again).and_then(|connection| stack.ends_tcp(connection));
+            let end = match (&stream.phase, there) {
                 (Phase::Connecting(_), Some((_, remote))) if remote == to => None,
                 (Phase::Connected { .. }, Some((_, remote))) if remote == to => Some(done()),
                 (Phase::Bound, _) => {
@@ -508,7 +544,7 @@ impl EndpointFile {
                 }
                 _ => return Err(STATUS_INVALID_PARAMETER),
             };
-            end_or_wait(endpoint, end, false, request, Work::Connect)
+            end_or_wait(endpoint, end, false, request, work)
         })
     }
 
@@ -608,8 +644,9 @@ impl EndpointFile {
             if !immediate && is_full(endpoint) {
                 return Err(STATUS_INSUFFICIENT_RESOURCES);
             }
-            // Those that wait go first.
-            let queued = endpoint.waiting.iter().any(Waiting::is_send);
+            // Those that wait go first. Before that of ConnectEx leaves, the
+            // socket is not connected.
+            let queued = stream.is_connected() && endpoint.waiting.iter().any(Waiting::is_send);
             let mut end = if queued { None } else { send.give(stream, stack) };
             if end.is_none() && immediate && send.given > 0 {
                 end = Some(send.complete());

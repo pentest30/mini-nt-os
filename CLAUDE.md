@@ -1011,9 +1011,13 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`tests/native/tcp1.c`). WSAAsyncSelect et les ports de complétion marchent : un tube ou le fichier d'un pilote
   s'associe à un port (FileCompletionInformation : `io_manager::completion::CompletionContext`), où la fin de ses E/S met
   un paquet (`sys::io_call::Notice`) ; scénario `async-select` (`tests/native/async1.c`). Le `msafd` de ReactOS lit un
-  socket surveillé que `closesocket` vient de libérer : à plusieurs processeurs, le programme peut en mourir. Pas
-  encore : ConnectEx, DHCP. Le PC du
-  mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
+  socket surveillé que `closesocket` vient de libérer : à plusieurs processeurs, le programme peut en mourir. ConnectEx
+  marche (IOCTL_AFD_SUPER_CONNECT : un appel et ses premiers octets, en une E/S) ; scénario `connect-ex`
+  (`tests/native/connex1.c`). `iphlpapi` répond (`afd::interfaces`, `abi::mib` : les interfaces, les adresses, les
+  routes et la passerelle par `\Device\Tcp`), et la carte est dans le registre
+  (`ntoskrnl::pnp::register_network_adapter`) ; une carte sans adresse envoie des diffusions, et une adresse reprise sert 2 s
+  à ce qui était ouvert (`net::Stack::remove_address`) ; scénario `iphlpapi` (`tests/native/ipcfg1.c`). Pas encore : les
+  services DHCP et DNS. Le PC du mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
@@ -1071,7 +1075,7 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   `llvm`). Sans eux, ils sont sautés.
 - `requires = icd` (avec `requires = userland`) : l'ICD Mesa (ADR-027) que `cargo xtask icd-build` a construit et
   vérifié, `WINDOWS\SYSTEM32\MESAICD.DLL`, et ses avis de licence (`WINDOWS\LICENCES`) vont sur un disque système
-  `C:` à part, plus grand que le disque RAM (50 Mio : le chargeur en prend 64 au plus) ; sans l'ICD, le scénario est
+  `C:` à part, plus grand que le disque RAM (50 Mio : trop pour un disque RAM) ; sans l'ICD, le scénario est
   sauté (scénario `d3d9-triangle`).
 - `requires = game` (avec `requires = icd`) : le jeu de référence du M8 (`xtask/src/game.rs` : le moteur Mark V
   et les données de LibreQuake, épinglés, que `cargo xtask fetch-game` vérifie et déballe) va dans `C:\QUAKE` du
@@ -1131,6 +1135,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   noyau mélange), chacun retrouvé d'un seul tenant dans `sound.wav`, avec les tolérances de `sound` (la durée peut
   aussi être bornée par MIN et MAX), les voix suivantes pendant la première, aucune somme qui fait le tour
   (`xtask::wav::voices`, scénario `sound-mix`).
+- `ramdisk-free = MiB` : la place libre du disque RAM (4 Mio sinon) ; le chargeur en prend un de 128 Mio au plus, et
+  `xtask` refuse d'en construire un plus grand (scénario `large-ramdisk`).
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
   charge le chargeur au-dessus de 4 Gio.
 - `session = PROGRAMME.EXE` : le vrai `winlogon` installe le système (`minoinit`, premier démarrage), ouvre la

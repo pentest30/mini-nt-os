@@ -125,6 +125,8 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["select1.c"], "SELECT1.EXE", Toolchain::MinGwWin32),
     (&["tcp1.c"], "TCP1.EXE", Toolchain::MinGwWin32),
     (&["async1.c"], "ASYNC1.EXE", Toolchain::MinGwWin32),
+    (&["connex1.c"], "CONNEX1.EXE", Toolchain::MinGwWin32),
+    (&["ipcfg1.c"], "IPCFG1.EXE", Toolchain::MinGwWin32),
     (&["clip1.c"], "CLIP1.EXE", Toolchain::MinGwWin32),
     (&["npclip1.c"], "NPCLIP1.EXE", Toolchain::MinGwWin32),
     (&["ansictl1.c"], "ANSICTL1.EXE", Toolchain::MinGwWin32),
@@ -186,10 +188,11 @@ const SYSTEM_PROGRAMS: &[&str] = &["MINOINIT.EXE"];
 /// the Direct3D probe (M8), whose import closure brings wined3d and Mesa;
 /// dinput8 for the DirectInput test (M8); winmm for the clock's resolution
 /// (M8); dsound for the DirectSound test (M8); opengl32 for the OpenGL
-/// triangle (M8); ws2_32 for the Winsock tests (M9).
+/// triangle (M8); ws2_32 for the Winsock tests, iphlpapi for the settings of
+/// the network (M9).
 const LIBRARIES: &[&str] = &[
     "ntdll", "kernel32", "user32", "gdi32", "ole32", "oleaut32", "d3d9", "dinput8", "winmm", "dsound", "opengl32",
-    "ws2_32",
+    "ws2_32", "iphlpapi",
 ];
 
 /// MinGW: no C runtime, no stack protector, no unwind tables.
