@@ -230,11 +230,11 @@ impl Wire {
     /// Without the room to answer it, a frame waits on the card. One of the local
     /// loop never waits: it leaves its own room to its answer, which goes there
     /// too, and a full loop empties itself only here.
-    pub(crate) fn look(&mut self) -> Option<&[u8]> {
+    pub(crate) fn look(&mut self) -> Option<&mut [u8]> {
         if self.looked.is_none() && (self.holds_local_frames() || self.ready()) {
             self.looked = self.port.receive(&mut self.buffer);
         }
-        self.looked.map(|length| &self.buffer[..length])
+        self.looked.map(|length| &mut self.buffer[..length])
     }
 
     /// Whether a frame can be sent, wherever it goes.
