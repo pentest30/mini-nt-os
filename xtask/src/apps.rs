@@ -239,7 +239,9 @@ const OPENOFFICE_ROUTE_STEPS: &[&str] = &[
 
 /// Firefox's route, on the network of the scenario: a page of `xtask`'s HTTP
 /// servers (`crate::http`), whose title and colours the probe waits for, then its
-/// link, whose file it saves. The keys are in `tests/boot/app-firefox/scenario.txt`.
+/// link, whose file it saves. OK stays grey for the first two seconds of that dialog
+/// and Enter does nothing then: the probe waits for the K of a black "OK". The keys
+/// are in `tests/boot/app-firefox/scenario.txt`.
 const FIREFOX_ROUTE_STEPS: &[&str] = &[
     "start http://10.0.2.100/",
     "window Mino route => page titled",
@@ -250,6 +252,7 @@ const FIREFOX_ROUTE_STEPS: &[&str] = &[
     "pixel 158 361 20a040 => green picture",
     "pixel 258 361 e0c020 => yellow picture",
     "window Opening MINO.BIN => file asked",
+    "pixel 572 502 1a1918 => OK ready",
     "size 104857600 C:\\APPS\\MINO.BIN => downloaded",
     "close",
 ];
@@ -257,8 +260,6 @@ const FIREFOX_ROUTE_STEPS: &[&str] = &[
 /// The preferences of Firefox's route, in a profile of its own (`C:\APPS`):
 /// - nothing to ask at a first start, nothing to look for on the Internet, which
 ///   the scenario does not reach;
-/// - OK is ready as soon as a download's dialog shows, not two seconds later: a key
-///   typed too early would be lost;
 /// - one connection at a time with each server, which is all that QEMU carries to
 ///   `xtask` (`crate::http`); Firefox's own figure is 15.
 const FIREFOX_ROUTE_PREFERENCES: &str = r#"user_pref("app.update.enabled", false);
@@ -272,7 +273,6 @@ user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("extensions.blocklist.enabled", false);
 user_pref("network.http.max-connections-per-server", 1);
 user_pref("network.http.max-persistent-connections-per-server", 1);
-user_pref("security.dialog_enable_delay", 0);
 "#;
 
 fn firefox_route_files() -> Vec<(&'static str, Vec<u8>)> {
