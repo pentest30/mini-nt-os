@@ -414,7 +414,8 @@ Un programme appelle, écoute, accepte, échange et ferme, avec un autre program
 - Le scénario `tcp` : un refus, puis une connexion ; 4 Mio dans chaque sens à la fois ; les fins, propres ou coupées ; un
   `closesocket` qui rend la main à l'autre thread ; des appels asynchrones ; WSAAccept et sa condition ; `select` et les
   événements ; six clients et trois serveurs qui font 360 connexions ; un refus et 1 Mio aller et retour par la carte. Il n'a
-  pas la limite de 10 s de la sonde, qu'il approche déjà sur le PC du mainteneur.
+  pas la limite de 10 s de la sonde : sur un hôte chargé, les 360 connexions en ont pris 10,5 à elles seules (2,9 au
+  calme).
 - `xtask` donne à l'invité un serveur d'écho (`echo = 10.0.2.100:7`), derrière le réseau de QEMU qui reste coupé du reste.
 - Le scénario `thread-kill` tue aussi des threads dans un `accept`, une réception et un envoi :
   0 octet perdu, à un et à quatre processeurs.
