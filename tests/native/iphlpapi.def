@@ -1,0 +1,13 @@
+; The exports of iphlpapi.dll (ReactOS 0.4.16, i386) that `tests/native/ipcfg1.c` calls, for
+; their import library (`cargo xtask` builds it with dlltool --kill-at). A program that imports it
+; brings iphlpapi, and dhcpcsvc that it imports, to the boot disk through the import closure.
+LIBRARY iphlpapi.dll
+EXPORTS
+AddIPAddress@20
+CreateIpForwardEntry@4
+DeleteIPAddress@4
+DeleteIpForwardEntry@4
+GetAdaptersInfo@8
+GetBestInterface@8
+GetIfTable@12
+GetIpForwardTable@12

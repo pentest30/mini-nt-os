@@ -115,6 +115,11 @@ const fn tcp_control(function: u32, method: u32, access: u32) -> u32 {
 pub const IOCTL_TCP_QUERY_INFORMATION_EX: u32 = tcp_control(0, 3, 0);
 /// In, a TCP_REQUEST_SET_INFORMATION_EX (METHOD_BUFFERED, FILE_WRITE_ACCESS).
 pub const IOCTL_TCP_SET_INFORMATION_EX: u32 = tcp_control(1, 0, 2);
+/// In, a [`crate::mib::SetAddress`] (METHOD_BUFFERED, FILE_WRITE_ACCESS). The
+/// status block says the context of the address, by which it is taken away.
+pub const IOCTL_SET_IP_ADDRESS: u32 = tcp_control(14, 0, 2);
+/// In, the context of an address, a USHORT (METHOD_BUFFERED, FILE_WRITE_ACCESS).
+pub const IOCTL_DELETE_IP_ADDRESS: u32 = tcp_control(16, 0, 2);
 
 /// TCP_REQUEST_QUERY_INFORMATION_EX: TDIObjectID, then a context of 16 bytes
 /// for a table read in several times.
@@ -212,12 +217,42 @@ pub const INFO_TYPE_CONNECTION: u32 = 0x300;
 pub const TCP_SOCKET_NODELAY: u32 = 1;
 /// QueryInformation.id, of the generic class: the list of the entities.
 pub const ENTITY_LIST_ID: u32 = 0;
+/// QueryInformation.id, of the generic class: what an entity is, one of `IF_MIB`,
+/// `AT_ARP`, `AT_NULL`, `CL_NL_IP`.
+pub const ENTITY_TYPE_ID: u32 = 1;
+/// QueryInformation.id, of the class of a protocol. Of an `IF_ENTITY`, an
+/// [`InterfaceEntry`](crate::mib::InterfaceEntry); of a `CL_NL_ENTITY`, an
+/// [`IpStatistics`](crate::mib::IpStatistics); of an `AT_ENTITY`, 0 and the
+/// index of its interface.
+pub const MIB_STATS_ID: u32 = 1;
+/// The same. Of a `CL_NL_ENTITY`, each [`RouteEntry`](crate::mib::RouteEntry) of
+/// its interface, and SetInformation.id sets one; of an `AT_ENTITY`, each
+/// neighbour that it knows (24 bytes).
+pub const IP_MIB_ARPTABLE_ENTRY_ID: u32 = 0x101;
+/// The same. Of a `CL_NL_ENTITY`, each [`AddressEntry`](crate::mib::AddressEntry)
+/// of its interface.
+pub const IP_MIB_ADDRTABLE_ENTRY_ID: u32 = 0x102;
 /// QueryInformation.entity, of the generic class.
 pub const GENERIC_ENTITY: u32 = 0;
+/// An entity: an interface.
+pub const IF_ENTITY: u32 = 0x200;
+/// An entity: what finds the station of an address, on an interface.
+pub const AT_ENTITY: u32 = 0x280;
+/// An entity: a network layer without connections, on an interface.
+pub const CL_NL_ENTITY: u32 = 0x301;
 /// An entity: a transport with connections.
 pub const CO_TL_ENTITY: u32 = 0x400;
 /// An entity: a transport without connections.
 pub const CL_TL_ENTITY: u32 = 0x401;
+
+/// What an `IF_ENTITY` is: one that tells its state.
+pub const IF_MIB: u32 = 0x202;
+/// What an `AT_ENTITY` is: ARP.
+pub const AT_ARP: u32 = 0x280;
+/// What an `AT_ENTITY` is: nothing, for the loopback has no station.
+pub const AT_NULL: u32 = 0x282;
+/// What a `CL_NL_ENTITY` is: IP.
+pub const CL_NL_IP: u32 = 0x303;
 
 /// TDIEntityID: an entity, and its number among those of its kind.
 pub fn entity(kind: u32, instance: u32) -> [u8; 8] {
@@ -277,6 +312,7 @@ mod tests {
     fn the_controls_of_tcp_are_those_of_the_libraries() {
         assert_eq!(IOCTL_TCP_QUERY_INFORMATION_EX, 0x0012_0003);
         assert_eq!(IOCTL_TCP_SET_INFORMATION_EX, 0x0012_8004);
+        assert_eq!((IOCTL_SET_IP_ADDRESS, IOCTL_DELETE_IP_ADDRESS), (0x0012_8038, 0x0012_8040));
         let mut bytes = [0; 36];
         bytes[8..12].copy_from_slice(&INFO_CLASS_GENERIC.to_le_bytes());
         bytes[12..16].copy_from_slice(&INFO_TYPE_PROVIDER.to_le_bytes());

@@ -938,11 +938,12 @@ fn an_option_of_tcp_reaches_its_socket() {
     let sockets = timed_sockets();
     let _datagrams = Caller::udp_at(&sockets, 7);
     let socket = Caller::tcp_at(&sockets, 2000);
-    let tcp = crate::Tcp(sockets.clone()).create("").unwrap();
+    let tcp = crate::Tcp { sockets: sockets.clone(), card: CARD }.create("").unwrap();
     let mut query = vec![0; 36];
     (query[9], query[13]) = (1, 1);
     let list = ask(&*tcp, IOCTL_TCP_QUERY_INFORMATION_EX, &query, &[0; 64]).unwrap().data;
-    assert_eq!(list, [entity(CL_TL_ENTITY, 1), entity(CO_TL_ENTITY, 2)].concat(), "in the order of the binds");
+    let sockets_only = [entity(CL_TL_ENTITY, 1), entity(CO_TL_ENTITY, 2)].concat();
+    assert_eq!(list[24..], sockets_only, "in the order of the binds, after the loopback");
 
     let set = |entity: u32, instance: u32, id: u32, value: &[u8]| {
         let head = words(&[entity, instance, INFO_CLASS_PROTOCOL, INFO_TYPE_CONNECTION, id, value.len() as u32]);

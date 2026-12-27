@@ -120,6 +120,10 @@ pub const STATUS_INVALID_CONNECTION: NtStatus = NtStatus(0xC000_0140);
 pub const STATUS_INVALID_ADDRESS: NtStatus = NtStatus(0xC000_0141);
 /// The address and the port are another socket's.
 pub const STATUS_ADDRESS_ALREADY_EXISTS: NtStatus = NtStatus(0xC000_020A);
+/// An interface has this address already.
+pub const STATUS_DUPLICATE_OBJECTID: NtStatus = NtStatus(0xC000_022A);
+/// No interface has this index.
+pub const STATUS_DEVICE_DOES_NOT_EXIST: NtStatus = NtStatus(0xC000_00C0);
 /// No route leads there.
 pub const STATUS_NETWORK_UNREACHABLE: NtStatus = NtStatus(0xC000_023C);
 /// The other machine reset the connection (WSAECONNRESET).

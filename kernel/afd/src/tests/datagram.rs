@@ -272,7 +272,7 @@ fn a_socket_has_a_limit_to_what_waits() {
 #[test]
 fn the_device_of_tcp_lists_the_sockets_that_have_an_address() {
     let sockets = sockets();
-    let tcp = Tcp(sockets.clone());
+    let tcp = Tcp { sockets: sockets.clone(), card: CARD };
     assert!(matches!(tcp.create(r"\Something"), Err(STATUS_OBJECT_NAME_NOT_FOUND)));
     let file = tcp.create("").unwrap();
     let mut query = [0; 36];
@@ -282,17 +282,20 @@ fn the_device_of_tcp_lists_the_sockets_that_have_an_address() {
         let completed = ask(&*file, IOCTL_TCP_QUERY_INFORMATION_EX, &query, &vec![0; room]).unwrap();
         (completed.information, completed.data)
     };
-    assert_eq!(list(64), (0, vec![]));
+    // The loopback: its interface, its station, its IP.
+    let loopback: Vec<u8> = [0x200, 0x280, 0x301].iter().flat_map(|&kind| entity(kind, 0)).collect();
+    assert_eq!(list(64), (24, loopback.clone()));
     let _unbound = Caller::udp(&sockets);
     let first = Caller::udp_at(&sockets, 1000);
     let _second = Caller::udp_at(&sockets, 1001);
-    assert_eq!(list(0), (16, vec![]), "its size only");
-    assert_eq!(list(15), (16, vec![]));
-    assert_eq!(list(64), (16, [entity(CL_TL_ENTITY, 1), entity(CL_TL_ENTITY, 2)].concat()));
+    assert_eq!(list(0), (40, vec![]), "its size only");
+    assert_eq!(list(39), (40, vec![]));
+    let sockets = [entity(CL_TL_ENTITY, 1), entity(CL_TL_ENTITY, 2)].concat();
+    assert_eq!(list(64), (40, [&loopback[..], &sockets].concat()));
     first.file.cleanup();
-    assert_eq!(list(8), (8, entity(CL_TL_ENTITY, 2).to_vec()));
+    assert_eq!(list(32), (32, [&loopback[..], &entity(CL_TL_ENTITY, 2)].concat()));
 
-    query[16] = 1;
+    query[16] = 9;
     assert_eq!(ask(&*file, IOCTL_TCP_QUERY_INFORMATION_EX, &query, &[]), Err(STATUS_NOT_IMPLEMENTED));
     assert_eq!(ask(&*file, IOCTL_TCP_QUERY_INFORMATION_EX, &query[..35], &[]), Err(STATUS_INVALID_PARAMETER));
     assert_eq!(ask(&*file, IOCTL_AFD_BIND, &query, &[]), Err(STATUS_NOT_SUPPORTED));

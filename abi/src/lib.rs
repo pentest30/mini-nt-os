@@ -43,6 +43,7 @@ pub mod loader_block;
 pub mod lpc;
 pub mod memory;
 pub mod menu;
+pub mod mib;
 pub mod mou;
 pub mod ntstatus;
 pub mod object;

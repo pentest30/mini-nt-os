@@ -17,8 +17,9 @@
 //!   `accept`, `send`, `recv`, `shutdown`).
 //! - `transfer` : les tampons et l'attente d'un envoi ou d'une réception.
 //! - `select` : `select` et `WSAEventSelect`, pour tous les sockets.
-//! - [`Tcp`], `\Device\Tcp` : ce que `wshtcpip` y demande à chaque `bind`, et
-//!   TCP_NODELAY.
+//! - [`Tcp`], `\Device\Tcp` : ce que `wshtcpip` y demande à chaque `bind`,
+//!   TCP_NODELAY, et `interfaces`, ce qu'`iphlpapi` y lit et y change (la carte,
+//!   son adresse, sa passerelle), dont se sert le service DHCP.
 //!
 //! Tout transport s'ouvre, comme par l'AFD de ReactOS, qui ne le cherche
 //! qu'au premier `bind`.
@@ -44,6 +45,7 @@ extern crate std;
 mod address;
 mod datagram;
 mod endpoint;
+mod interfaces;
 mod select;
 mod sockets;
 mod stream;
