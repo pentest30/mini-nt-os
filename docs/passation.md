@@ -6,6 +6,10 @@
     WSAEventSelect sur ces sockets. `xtask` a un serveur d'écho pour l'invité (`echo`).
   - **Vérifié** le 2026-12-27 (AMD, Intel) : `tcp`, `select` et `udp` à quatre processeurs, `winsock`, `net-ping`,
     `thread-kill` (aussi à quatre processeurs), qui tue des threads dans un `accept`, une réception et un envoi.
+  - **Corrigé depuis** (`claude/m9-tcp-dernier-accuse`, `kernel/net`) : un appel pouvait rester 21 s sans réponse sur des
+    extrémités qui venaient de servir (vu une fois en CI).
+  - **À corriger** : le port qu'AFD choisit pour un appel (`State::choose`) peut être celui d'une connexion qui finit, et
+    l'appel est refusé (10048). Il doit aussi éviter les ports des connexions que la pile tient encore.
   - **Pas vérifié** : dans VirtualBox ; un appel venu de l'extérieur par la carte.
   - **Ensuite** : WSAAsyncSelect et ConnectEx, puis l'étape 5 (`iphlpapi`, les services DHCP et DNS).
   - **Le disque de démarrage** : celui de `logon` fait 66,4 Mo, et l'étape 5 y ajoute des DLL. Le chargeur en prend 128 Mio
