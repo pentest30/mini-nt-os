@@ -327,6 +327,7 @@ static void by_the_card(void)
     int first, second;
 
     first = call(s, ECHO, 7, "by card", 7, &overlapped);
+    NEED(first == WSA_IO_PENDING, "a call by the card");
     packet = next(port, 5000);
     NEED(packet.of == &overlapped, "the packet of a call by the card");
     update(s);
