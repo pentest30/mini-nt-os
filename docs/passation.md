@@ -89,8 +89,8 @@
     `thread-kill` (aussi à quatre processeurs), qui tue des threads dans un `accept`, une réception et un envoi.
   - **Corrigé depuis** (`claude/m9-tcp-dernier-accuse`, `kernel/net`) : un appel pouvait rester 21 s sans réponse sur des
     extrémités qui venaient de servir (vu une fois en CI).
-  - **À corriger** : le port qu'AFD choisit pour un appel (`State::choose`) peut être celui d'une connexion qui finit, et
-    l'appel est refusé (10048). Il doit aussi éviter les ports des connexions que la pile tient encore.
+  - **Corrigé depuis** (`claude/m9-port-libre`, `kernel/afd`, `kernel/net`) : AFD ne donne plus à un appel le port d'une
+    connexion qui finit, qui le faisait refuser (10048).
   - **Pas vérifié** : dans VirtualBox ; un appel venu de l'extérieur par la carte.
   - **Le disque de démarrage** : celui de `logon` fait 66,4 Mo, et l'étape 5 y ajoute des DLL. Le chargeur en prend 128 Mio
     depuis le 2026-12-27 (`abi::RAMDISK_MAX_BYTES`), au lieu de 64 ; au-delà, `xtask` le dit en construisant le disque
