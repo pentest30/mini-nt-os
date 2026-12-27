@@ -259,16 +259,17 @@ impl Port {
     }
 
     /// Whether a frame from the card may go to the stack. If it says where a
-    /// neighbour is, the stack will know it.
+    /// neighbour is, `smoltcp` will know it.
     fn admits(&mut self, frame: &[u8]) -> bool {
         let Ok(ethernet) = EthernetFrame::new_checked(frame) else { return false };
         let ends = Ends::of(&ethernet);
         if ends.name_the_loop() || ends.from.is_some_and(|from| self.own.contains(&from)) {
             return false;
         }
-        let is_arp = ethernet.ethertype() == EthernetProtocol::Arp;
-        if let (true, Some(from), Some(to)) = (is_arp, ends.from, ends.to) {
-            if let Some(neighbour) = self.neighbours.get_mut(&from).filter(|_| self.own.contains(&to)) {
+        let station = ethernet.dst_addr();
+        let hears = station == EthernetAddress(self.address) || !station.is_unicast();
+        if let Some((from, _)) = told(&ethernet).filter(|(_, to)| hears && self.own.contains(to)) {
+            if let Some(neighbour) = self.neighbours.get_mut(&from) {
                 neighbour.heard = Some(self.now);
             }
         }
@@ -285,6 +286,21 @@ impl Port {
         // A refused frame becomes an empty one, which the stack ignores: it
         // still counts in its caller's budget.
         Some(if self.admits(&buffer[..length]) { length } else { 0 })
+    }
+}
+
+/// Whom an ARP packet tells the place of, and to whom, if `smoltcp` believes it:
+/// it ignores an unknown operation, and a group's address.
+fn told(frame: &EthernetFrame<&[u8]>) -> Option<(Ipv4Addr, Ipv4Addr)> {
+    if frame.ethertype() != EthernetProtocol::Arp {
+        return None;
+    }
+    match ArpRepr::parse(&ArpPacket::new_checked(frame.payload()).ok()?).ok()? {
+        ArpRepr::EthernetIpv4 { operation: ArpOperation::Unknown(_), .. } => None,
+        ArpRepr::EthernetIpv4 { source_hardware_addr, source_protocol_addr, target_protocol_addr, .. } => {
+            source_hardware_addr.is_unicast().then_some((source_protocol_addr, target_protocol_addr))
+        }
+        _ => None,
     }
 }
 

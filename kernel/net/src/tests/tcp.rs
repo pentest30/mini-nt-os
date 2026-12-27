@@ -251,6 +251,28 @@ fn a_neighbour_is_asked_for_once_a_second() {
     assert_eq!(asked(&machines.cable), [SILENT; 11], "at once, then after each second");
 }
 
+/// An ARP packet that `smoltcp` does not believe tells nothing to Mino either: it
+/// asks again.
+#[test]
+fn a_neighbour_that_lies_is_asked_for_again() {
+    // The operation, the start of the sender's Ethernet address, that of the
+    // station the frame goes to.
+    for (at, lie) in [(14 + 6, [0, 9]), (14 + 8, [0xFF, 0xFF]), (0, [0x52, 0x55])] {
+        let mut machines = Machines::new();
+        let _silent = machines.mino.connect_tcp(end(ANY, 2000), end(SILENT, 80), machines.now).unwrap();
+        let here = machines.call(2001);
+        settle(&mut machines.mino, machines.now);
+        assert_eq!(asked(&machines.cable), [OTHER_IP, SILENT]);
+        let mut frame = arp(ArpOperation::Reply, OTHER_IP, MINO_IP);
+        frame[at..at + 2].copy_from_slice(&lie);
+        machines.cable.give(frame);
+        machines.now += SECOND;
+        settle(&mut machines.mino, machines.now);
+        assert_eq!(asked(&machines.cable), [OTHER_IP, SILENT], "{lie:?}");
+        assert_eq!(machines.mino.state_tcp(&here), TcpState::Connecting);
+    }
+}
+
 #[test]
 fn a_call_that_cannot_go_is_refused() {
     let (mut mino, _cable) = mino();
