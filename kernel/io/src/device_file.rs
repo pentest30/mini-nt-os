@@ -31,6 +31,7 @@ use abi::file::{FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT};
 use abi::ntstatus::{NtStatus, STATUS_INVALID_HANDLE};
 use ob::{create_object, Object};
 
+use crate::completion::CompletionContext;
 use crate::file::FILE_TYPE;
 use crate::request::{Completed, Io, IoEvent, Request};
 
@@ -201,6 +202,8 @@ pub struct DeviceFile {
     /// FILE_OBJECT.Event : remis à zéro au début de chaque contrôle, signalé
     /// à sa fin.
     event: IoEvent,
+    /// FILE_OBJECT.CompletionContext.
+    completion: CompletionContext,
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -216,6 +219,7 @@ impl DeviceFile {
             control,
             synchronous: AtomicBool::new(false),
             event: IoEvent::new(false),
+            completion: CompletionContext::new(),
         };
         create_object(&FILE_TYPE, file)
     }
@@ -244,6 +248,11 @@ impl DeviceFile {
     /// Son événement (FILE_OBJECT.Event).
     pub fn event(&self) -> &IoEvent {
         &self.event
+    }
+
+    /// Le port où vont les fins de ses contrôles, s'il en a un.
+    pub fn completion(&self) -> &CompletionContext {
+        &self.completion
     }
 
     /// IRP_MJ_CLEANUP.

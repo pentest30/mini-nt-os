@@ -131,3 +131,9 @@ DeviceIoControl@32
 MulDiv@12
 OpenEventW@12
 ResumeThread@4
+CreateIoCompletionPort@16
+GetQueuedCompletionStatus@20
+PostQueuedCompletionStatus@16
+BindIoCompletionCallback@12
+SleepEx@8
+QueueUserWorkItem@12

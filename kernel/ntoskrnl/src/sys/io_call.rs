@@ -9,26 +9,29 @@
 //! processus du demandeur (MmCopyVirtualMemory : `EProcess::write_memory`),
 //! signale son événement et l'événement du fichier (FILE_OBJECT.Event), et
 //! met en file son APC de fin (`ApcRoutine(ApcContext, IoStatusBlock, 0)`).
+//! Sans routine, si le fichier est associé à un port de complétion et que
+//! l'appel a un ApcContext (l'`OVERLAPPED` de `kernel32` et de `msafd`), sa fin
+//! met un paquet dans ce port à la place ([`Notice`]).
 //! Le thread que cette fin réveille est relevé de ce que donne le pilote (le
 //! PriorityBoost d'IoCompleteRequest : `IO_SOUND_INCREMENT` pour le son).
 //! Une erreur rendue tout de suite n'écrit ni le bloc d'état ni
-//! l'événement, comme sous NT.
+//! l'événement, et ne met pas de paquet, comme sous NT.
 //!
 //! Chaque demande va dans la liste de son thread (IrpList :
 //! [`ps::thread_io`]), dont la fin annule celles qui attendent encore
 //! (IoCancelThreadIo) : elles finissent avec `STATUS_CANCELLED`, leur bloc
-//! d'état écrit et leurs événements signalés, sans APC de fin (le thread ne
-//! revient plus en mode utilisateur).
+//! d'état écrit et leurs événements signalés, leur paquet mis dans le port du
+//! fichier, sans APC de fin (le thread ne revient plus en mode utilisateur).
 
 use alloc::boxed::Box;
 use alloc::sync::{Arc, Weak};
 use core::mem::size_of;
 
 use abi::file::IoStatusBlock32;
-use abi::ntstatus::{NtStatus, STATUS_PENDING, STATUS_WAIT_0};
+use abi::ntstatus::{NtStatus, STATUS_INVALID_PARAMETER, STATUS_PENDING, STATUS_WAIT_0};
 use ex::event::{Event, EVENT_MODIFY_STATE, EVENT_TYPE};
 use io_manager::request::{Completed, Io, IoEvent, Request, Requester};
-use io_manager::{DeviceFile, PipeFile};
+use io_manager::{CompletionContext, DeviceFile, PipeFile};
 use ke::dispatcher::{EVENT_INCREMENT, IO_NO_INCREMENT};
 use ob::{Handle, Object};
 use ps::thread_io::PendingIo;
@@ -42,6 +45,8 @@ pub(super) trait IoFile: Send + Sync + 'static {
     fn is_synchronous(&self) -> bool;
     /// FILE_OBJECT.Event.
     fn event(&self) -> &IoEvent;
+    /// FILE_OBJECT.CompletionContext.
+    fn completion(&self) -> &CompletionContext;
     /// NtCancelIoFile de `thread` : ses demandes sur ce fichier finissent
     /// avec `STATUS_CANCELLED`.
     ///
@@ -60,6 +65,9 @@ impl IoFile for PipeFile {
     fn event(&self) -> &IoEvent {
         PipeFile::event(self)
     }
+    fn completion(&self) -> &CompletionContext {
+        PipeFile::completion(self)
+    }
     fn cancel(&self, thread: u32) {
         PipeFile::cancel(self, thread);
     }
@@ -74,6 +82,9 @@ impl IoFile for DeviceFile {
     }
     fn event(&self) -> &IoEvent {
         DeviceFile::event(self)
+    }
+    fn completion(&self) -> &CompletionContext {
+        DeviceFile::completion(self)
     }
     fn cancel(&self, thread: u32) {
         self.control().cancel(thread);
@@ -91,13 +102,36 @@ pub(super) fn write_iosb(iosb: u32, status: NtStatus, information: u32) -> Resul
     ke::usermem::copy_to_user(u64::from(iosb), &block.to_bytes())
 }
 
+/// Ce que l'ApcRoutine et l'ApcContext d'un appel demandent pour sa fin.
+#[derive(Clone, Copy)]
+enum Notice {
+    Nothing,
+    Apc {
+        routine: u32,
+        context: u32,
+    },
+    /// Un paquet dans le port du fichier, s'il en a un à la fin de l'E/S.
+    Packet {
+        context: u32,
+    },
+}
+
+impl Notice {
+    fn new((routine, context): (u32, u32)) -> Self {
+        match (routine, context) {
+            (0, 0) => Self::Nothing,
+            (0, context) => Self::Packet { context },
+            (routine, context) => Self::Apc { routine, context },
+        }
+    }
+}
+
 /// Ce que l'appelant d'une E/S donne pour sa fin.
 pub(super) struct Call<F: IoFile> {
     pub(super) file: Arc<Object<F>>,
     /// Son événement (Event), remis à zéro au début de l'E/S.
     event: Option<Arc<Object<Event>>>,
-    /// ApcRoutine et ApcContext.
-    apc: Option<(u32, u32)>,
+    notice: Notice,
     iosb: u32,
     /// Où vont les données d'une fin, et combien au plus.
     buffer: u32,
@@ -108,6 +142,8 @@ impl<F: IoFile> Call<F> {
     /// Le début d'une E/S sur `file` : l'événement de l'appelant (`event`,
     /// avec `EVENT_MODIFY_STATE`) et celui du fichier remis à zéro, le bloc
     /// d'état sondé ; ses données iront en `buffer`, `limit` octets au plus.
+    /// `STATUS_INVALID_PARAMETER` pour une APC de fin sur un fichier associé à
+    /// un port de complétion.
     pub(super) fn start(
         file: Arc<Object<F>>,
         event: u32,
@@ -115,6 +151,10 @@ impl<F: IoFile> Call<F> {
         iosb: u32,
         (buffer, limit): (u32, usize),
     ) -> Result<Self, NtStatus> {
+        let notice = Notice::new(apc);
+        if matches!(notice, Notice::Apc { .. }) && file.completion().is_associated() {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
         let event = match event {
             0 => None,
             handle => Some(super::current_process().handle_table.reference_as::<Event>(
@@ -128,8 +168,7 @@ impl<F: IoFile> Call<F> {
             event.reset();
         }
         file.event().clear();
-        let apc = (apc.0 != 0).then_some(apc);
-        Ok(Self { file, event, apc, iosb, buffer, limit })
+        Ok(Self { file, event, notice, iosb, buffer, limit })
     }
 
     /// La demande de l'appel : livrée par le thread qui la termine si le
@@ -140,7 +179,7 @@ impl<F: IoFile> Call<F> {
         let delivery = (!self.file.is_synchronous()).then(|| Delivery {
             file: self.file.clone(),
             event: self.event.clone(),
-            apc: self.apc,
+            notice: self.notice,
             iosb: self.iosb,
             buffer: self.buffer,
             limit: self.limit,
@@ -152,7 +191,8 @@ impl<F: IoFile> Call<F> {
     }
 
     /// La fin d'une E/S qui a fini tout de suite, ou qu'un fichier synchrone
-    /// a attendue : données, bloc d'état, événements, APC ; rend son statut.
+    /// a attendue : données, bloc d'état, événements, puis l'APC ou le paquet
+    /// (qu'une erreur ne met pas : l'appelant l'apprend) ; rend son statut.
     pub(super) fn complete(&self, completed: &Completed) -> NtStatus {
         for write in &completed.writes {
             if let Err(fault) = ke::usermem::copy_to_user(u64::from(write.address), &write.bytes) {
@@ -169,8 +209,14 @@ impl<F: IoFile> Call<F> {
             return fault;
         }
         signal(&**self.file, self.event.as_ref(), EVENT_INCREMENT);
-        if let Some((routine, context)) = self.apc {
-            let _ = current_thread().queue_user_apc(routine, context, self.iosb, 0, IO_NO_INCREMENT);
+        match self.notice {
+            Notice::Apc { routine, context } => {
+                let _ = current_thread().queue_user_apc(routine, context, self.iosb, 0, IO_NO_INCREMENT);
+            }
+            Notice::Packet { context } if !completed.status.is_error() => {
+                self.file.completion().queue(context, completed.status, completed.information);
+            }
+            _ => {}
         }
         completed.status
     }
@@ -241,7 +287,7 @@ impl<F: IoFile> PendingIo for ThreadRequest<F> {
 struct Delivery<F: IoFile> {
     file: Arc<Object<F>>,
     event: Option<Arc<Object<Event>>>,
-    apc: Option<(u32, u32)>,
+    notice: Notice,
     iosb: u32,
     buffer: u32,
     limit: usize,
@@ -273,7 +319,8 @@ impl<F: IoFile> Requester for Caller<F> {
     /// IoCancelThreadIo) : pas d'APC de fin, qu'il ne recevrait plus. Sa fin
     /// a déjà vidé ses APC (`ke_rundown_apcs`), avant l'annulation, quand
     /// ReactOS ne les vide qu'après IoCancelThreadIo (KeFlushQueueApc) :
-    /// c'est pourquoi aucune n'est mise en file ici.
+    /// c'est pourquoi aucune n'est mise en file ici. Un paquet, lui, va dans
+    /// le port : un autre thread l'y attend.
     fn deliver(&self, completed: &Completed, increment: u8) {
         let Some(delivery) = &self.delivery else { return };
         let process = self.thread.process();
@@ -287,11 +334,14 @@ impl<F: IoFile> Requester for Caller<F> {
         let block = IoStatusBlock32 { status: completed.status.0, information: completed.information };
         let _ = process.write_memory(u64::from(delivery.iosb), &block.to_bytes());
         signal(&**delivery.file, delivery.event.as_ref(), increment);
-        if self.abandoned() {
-            return;
-        }
-        if let Some((routine, context)) = delivery.apc {
-            let _ = self.thread.queue_user_apc(routine, context, delivery.iosb, 0, increment);
+        match delivery.notice {
+            Notice::Apc { routine, context } if !self.abandoned() => {
+                let _ = self.thread.queue_user_apc(routine, context, delivery.iosb, 0, increment);
+            }
+            Notice::Packet { context } => {
+                delivery.file.completion().queue(context, completed.status, completed.information);
+            }
+            _ => {}
         }
     }
 }

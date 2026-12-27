@@ -869,6 +869,24 @@ static void new_keyed_event(void)
     need_nt(NtCreateKeyedEvent(&object, 0x3, 0, 0), "NtCreateKeyedEvent");
 }
 
+/* A pipe whose operations end in a completion port, `third`. */
+static void new_pipe_of_a_port(void)
+{
+    new_overlapped_pipe();
+    need((third = CreateIoCompletionPort(object, 0, 1, 0)) != 0, "CreateIoCompletionPort");
+}
+
+/* The end of the thread cancelled its read, and the port says so. */
+static void take_the_packet(void)
+{
+    static LARGE_INTEGER now;
+    PVOID key, context;
+    IO_STATUS block;
+    need_nt(NtRemoveIoCompletion(third, &key, &context, &block, &now), "NtRemoveIoCompletion");
+    if (!context || block.Status != (LONG)0xC0000120) FAIL("a packet of %p with %08lx", context, block.Status);
+    close_objects();
+}
+
 static void new_completion_port(void)
 {
     need_nt(NtCreateIoCompletion(&object, 0x1F0003, 0, 0), "NtCreateIoCompletion");
@@ -933,6 +951,7 @@ static const CASE cases[] = {
     {"a pipe's read", KILL, reads_pipe, 0, new_anonymous_pipe, 0, close_objects},
     {"a pipe's write", KILL, writes_pipe, 0, new_anonymous_pipe, 0, close_objects},
     {"a pipe's overlapped read", KILL, reads_pipe_overlapped, 0, new_overlapped_pipe, 0, close_objects},
+    {"a pipe's overlapped read, for a port", KILL, reads_pipe_overlapped, 0, new_pipe_of_a_port, 0, take_the_packet},
     {"a pipe's listen", KILL, listens, 0, new_listening_pipe, 0, close_objects},
     {"a wait for a pipe's instance", KILL, waits_for_pipe, 0, new_busy_pipe, 0, close_objects},
     {"a socket's receive", KILL, receives_bytes, 0, new_socket, 0, close_objects},

@@ -12,7 +12,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 2 | La crate `kernel/net` et `smoltcp`, la boucle locale, un `ping` | fait |
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
-| 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur | fait, sauf WSAAsyncSelect |
+| 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur, WSAAsyncSelect | fait, sauf ConnectEx |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
 | 7 | Le navigateur, au choix du mainteneur | |
@@ -365,10 +365,8 @@ ceux qui attendent.
 - Sans carte réseau, une fois, à la main : les heures sont tenues aussi.
 
 **Écarts et limites.**
-- Pas encore : WSAAsyncSelect, les messages de Winsock à une fenêtre. Son fichier de contrôle demande un port de
-  complétion (FileCompletionInformation), qu'Io ne sait pas associer à un fichier. D'après les sources de `msafd`, et non
-  un run : l'appel réussit, car `msafd` ne regarde pas l'erreur, et la fenêtre ne reçoit rien ; son attente, acceptée
-  maintenant, reste dans le noyau jusqu'à la fermeture du socket. Le journal nomme la classe refusée.
+- WSAAsyncSelect, les messages de Winsock à une fenêtre, vient au
+  [cinquième pas](#étape-4-cinquième-pas--wsaasyncselect-et-les-ports-de-complétion-2026-12-27).
 - Une place pour le plus long datagramme (1 472 octets) fait dire qu'on peut écrire.
 - Un socket fermé en réception par `shutdown` n'est jamais prêt à lire, comme dans ReactOS.
 - Les 16 384 sockets surveillés sont communs à tous les programmes : un seul peut les prendre. Le `select` d'un autre
@@ -410,6 +408,32 @@ Un programme appelle, écoute, accepte, échange et ferme, avec un autre program
 **Ce qui est borné** : 256 connexions en tout, avec 64 Kio reçus et 16 Kio envoyés chacune ; 200 en attente par port ;
 16 Mio d'envois qui attendent, pour tous les programmes (WSAENOBUFS au-delà).
 
+**Une machine absente n'arrête qu'elle-même** (corrigé le 2026-12-27). `smoltcp` ne pose qu'une question ARP par seconde,
+celle du premier de ses sockets qui attend un voisin. Un appel à une machine éteinte prenait donc chaque tour : pendant ses
+21 s, aucun appel vers une autre machine encore inconnue ne partait, et une connexion ouverte s'arrêtait dès que l'adresse
+de son voisin, ou de la passerelle, était oubliée (60 s). Des datagrammes vers une machine absente avaient le même effet.
+Mino demande maintenant lui-même les voisins de ses connexions (`Wire::ask`) : chacun une fois par seconde au plus tant
+qu'il se tait, puis de nouveau au bout de 50 s, avant l'oubli. `smoltcp` les apprend par les réponses ; sa propre question ne
+sort pas si Mino vient de la poser. Trouvé par la sonde de ConnectEx, où un appel attend une machine absente pendant que
+d'autres se font.
+
+**Un appel sur des extrémités qui viennent de servir** (corrigé le 2026-12-27). En CI, un `connect` de la foule de `tcp`
+est resté 21 s sans réponse (WSAETIMEDOUT). L'autre côté gardait une connexion entre les mêmes extrémités, dont il attendait
+le dernier accusé de réception :
+- Une connexion dont les deux fins sont dites attend encore les segments en retard. Quand les 256 places étaient prises, Mino
+  jetait son socket aussitôt, avant qu'il ait accusé réception de la dernière fin. Maintenant, celle qui attend depuis le
+  plus longtemps lui laisse sa place (`Tcp::rest`).
+- Un accusé peut manquer quand même : un câble le perd, et l'essai plus bas montre qu'il en manque aussi sur la boucle
+  locale, pour une raison qui n'est pas établie. L'autre
+  machine ne répond alors pas à l'appel, elle redit sa fin. L'appelant doit la refuser (RFC 9293, 3.10.7.3), ce qui la
+  libère. `smoltcp` ne refuse qu'un simple accusé et se tait devant une fin ou des données : les deux s'attendaient. Mino
+  lui présente ce segment comme un simple accusé (`Tcp::hear_caller`), et l'appel aboutit à sa copie suivante.
+
+Le port d'un appel est tiré au hasard parmi 16 384 : il fallait retomber sur une de ces connexions, d'où un échec rare. Avec
+512 ports et deux foules de suite (AMD, quatre processeurs, deux démarrages chaque fois), l'échec se reproduit : 1 puis 3
+appels sans réponse sans la correction, aucun avec elle. Le refus seul suffit ici (aucun), l'accusé seul non (3, puis
+aucun).
+
 **La vérification.**
 - Le scénario `tcp` : un refus, puis une connexion ; 4 Mio dans chaque sens à la fois ; les fins, propres ou coupées ; un
   `closesocket` qui rend la main à l'autre thread ; des appels asynchrones ; WSAAccept et sa condition ; `select` et les
@@ -432,7 +456,55 @@ Un programme appelle, écoute, accepte, échange et ferme, avec un autre program
 - TCP_NODELAY sur un socket accepté reste sans effet : `wshtcpip` le garde pour un `bind` qui ne vient pas. Celui du socket
   qui écoute passe aux connexions qu'il accepte.
 - `shutdown(SD_BOTH)` finit la connexion après les envois ; ReactOS la coupe.
+- `closesocket` alors qu'il reste des octets non lus : le `msafd` de ReactOS demande la fin des envois avant de fermer le
+  handle. À plusieurs processeurs, l'autre bout peut donc lire cette fin (0) avant la coupure (10054), qui suit toujours ;
+  XP coupe directement.
 - SO_RCVBUF et SO_SNDBUF sont gardés, sans effet sur la pile.
+- Le port qu'AFD choisit pour un appel peut être celui d'une connexion qui finit : l'appel est refusé (WSAEADDRINUSE). Vu
+  une fois sur 5 760 appels, avec 512 ports au lieu de 16 384. C'est un défaut de Mino, à corriger (passation).
 - Les 256 connexions et les 16 Mio sont communs à tous les programmes : un seul peut les prendre.
 - Un appel venu de l'extérieur par la carte n'a pas d'essai dans Mino : `tcp` n'appelle que vers l'extérieur. Les tests de
   `kernel/net` et de `kernel/afd` le font, entre deux machines reliées par un câble simulé.
+
+## Étape 4, cinquième pas — WSAAsyncSelect et les ports de complétion (2026-12-27)
+
+Une fenêtre reçoit les événements de ses sockets, et un programme sert les siens par un port de complétion (scénario
+`async-select`, AMD et Intel, quatre processeurs).
+
+**Ce que `msafd` demande.** WSAAsyncSelect n'est pas un service du noyau. `msafd` ouvre un fichier à lui
+(`\Device\Afd\AsyncSelectHlp`), l'associe à un port de complétion, et y fait un `select` exclusif par socket. Un de ses
+threads attend le port et poste les messages. L'AFD de Mino servait déjà ces `select` ; Io ne savait pas associer un
+fichier à un port.
+
+**Dans Io** (`io_manager::completion::CompletionContext`, `sys::completion::associate_file`, `sys::io_call`).
+- NtSetInformationFile(FileCompletionInformation) associe à un port un tube ou le fichier d'un pilote, une fois pour toutes :
+  `STATUS_INVALID_PARAMETER` s'il est synchrone ou déjà associé. C'est ce que font CreateIoCompletionPort et
+  BindIoCompletionCallback.
+- La fin d'une E/S y met alors un paquet : la clé du fichier, l'ApcContext de l'appel (l'`OVERLAPPED`), son statut et sa
+  longueur. Même si elle finit tout de suite ; pas si l'appel rend une erreur, que son appelant voit ; pas si l'ApcContext
+  est nul (un WSARecv avec un événement). Un thread qui se termine laisse aussi ses paquets.
+- Une APC de fin sur un tel fichier est refusée d'emblée (`STATUS_INVALID_PARAMETER`), comme sur NT.
+
+**La vérification.**
+- Le scénario `async-select` : une réception finie tout de suite, plus tard ou annulée de trois façons ; un tube ; quatre
+  threads qui servent huit connexions, 2 Mio aller et retour, un paquet par appel ; FD_CONNECT, FD_ACCEPT, FD_READ, FD_WRITE et
+  FD_CLOSE ; seize connexions servies par un seul thread, message par message, 5 Mio.
+- Le scénario `thread-kill` tue aussi des threads dont une lecture finit dans un port.
+
+**Écarts et limites.**
+- Un fichier d'un volume ne s'associe pas encore (`STATUS_NOT_IMPLEMENTED`, journalisé une fois) : ses E/S se font dans
+  l'appel.
+- Le nombre de threads qu'un port laisse courir à la fois n'est pas tenu.
+
+**Défauts de ReactOS**, dans ses DLL, vus par la sonde :
+- **Un programme qui ferme un socket surveillé par WSAAsyncSelect peut mourir.** `closesocket` ferme le handle, ce qui met
+  dans le port la fin du `select` en cours, puis libère la structure du socket. Le thread de `msafd` lit ensuite cette
+  structure (`SockAsyncSelectCompletionRoutine`, `dllmain.c`). Vu : `closesocket` suivi d'un `socket`, dont l'ouverture
+  reprend le bloc libéré ; lecture en 0x5D. La branche `master` de ReactOS a le même code (2026-12-27), et leur suivi n'a pas
+  de ticket. Le noyau n'y peut rien : la fin d'un `select` peut précéder de peu la fermeture, et il doit la livrer. La
+  sonde laisse 200 ms à ce thread après chaque fermeture.
+- `connect` sur un socket non bloquant n'apprend sa fin que par une APC : jusqu'à une attente alertable du programme,
+  `getpeername` rend WSAENOTCONN. L'APC réarme alors FD_CONNECT et FD_WRITE, qui viennent une seconde fois.
+- FD_CONNECT et FD_CLOSE sont donnés sans erreur, même quand personne ne répond.
+- BindIoCompletionCallback ne démarre aucun thread : la routine attend que le pool en ait un, par QueueUserWorkItem. Elle ne
+  reçoit jamais d'erreur.

@@ -65,6 +65,7 @@ use abi::pipe::{
 use hal::sync::KSpinLock;
 use ob::{create_object, Object, ObjectRef, Parsed};
 
+use crate::completion::CompletionContext;
 use crate::file::FILE_TYPE;
 use crate::request::{Completed, Deferred, IoEvent, Request};
 use queue::{DataQueue, QueueState};
@@ -350,6 +351,8 @@ pub struct PipeFile {
     /// FILE_OBJECT.Event : remis à zéro au début de chaque E/S, signalé à sa
     /// fin.
     event: IoEvent,
+    /// FILE_OBJECT.CompletionContext.
+    completion: CompletionContext,
 }
 
 impl PipeFile {
@@ -367,6 +370,7 @@ impl PipeFile {
             opened: KSpinLock::new(opened),
             synchronous: AtomicBool::new(false),
             event: IoEvent::new(false),
+            completion: CompletionContext::new(),
         };
         create_object(&FILE_TYPE, file)
     }
@@ -414,6 +418,11 @@ impl PipeFile {
     /// FILE_OBJECT.Event.
     pub fn event(&self) -> &IoEvent {
         &self.event
+    }
+
+    /// Le port où vont les fins de ses E/S, s'il en a un.
+    pub fn completion(&self) -> &CompletionContext {
+        &self.completion
     }
 
     /// Le nom de la racine, relatif : un objet pour `\nom`. Rien d'autre ne

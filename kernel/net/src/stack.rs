@@ -211,6 +211,7 @@ impl Stack {
     /// PASSIVE_LEVEL. Does not wait.
     pub fn poll(&mut self, now: u64) -> Next {
         let time = instant(now);
+        self.wire.set_time(now);
         self.interface.poll_maintenance(time);
         if now >= self.introduction && self.wire.introduce() {
             self.introduction = now + INTRODUCTION;
@@ -218,6 +219,7 @@ impl Stack {
         let mut received = 0;
         while received < FRAMES_PER_POLL {
             let Some(frame) = self.wire.look() else { break };
+            self.tcp.hear_caller(&self.sockets, frame);
             if let Some((local, remote)) = asked(frame).filter(|(local, _)| self.wire.owns(*local.ip())) {
                 self.tcp.open_door(&mut self.sockets, local, remote);
             }
@@ -229,6 +231,7 @@ impl Stack {
             received += 1;
         }
         self.tcp.update(&mut self.sockets, now);
+        self.ask_for_neighbours();
         self.udp.send_all(&mut self.interface, &mut self.wire, time, now);
         // One frame of each socket at a time.
         for _ in 0..SENDS_PER_POLL {
@@ -253,6 +256,14 @@ impl Stack {
                 None => Next::Idle,
             },
         }
+    }
+
+    /// Asks for the neighbours that the connections go by, each in its own time.
+    fn ask_for_neighbours(&mut self) {
+        let Some((network, _)) = self.network else { return };
+        let ways = self.tcp.remotes().filter_map(|to| self.way_to(to));
+        let neighbours = ways.map(|(_, hop)| hop).filter(|&hop| !self.wire.owns(hop)).collect();
+        self.wire.ask(network.address(), &neighbours);
     }
 
     /// The connections that the stack holds, whoever's they are.

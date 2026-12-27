@@ -564,6 +564,22 @@ fn a_send_that_has_no_place_to_wait_sends_nothing() {
     assert_eq!(client.write_as(4, &data, 0), Ok(None));
 }
 
+/// `closesocket` of `msafd` ends the sends, then closes the handle: the stack may
+/// have sent the end by then. The reset still follows.
+#[test]
+fn the_end_may_come_before_the_reset_of_a_socket_that_closes() {
+    let sockets = timed_sockets();
+    let (client, server) = pair(&sockets);
+    client.write(b"never read").unwrap();
+    flow(&sockets);
+    server.shut(AFD_DISCONNECT_SEND).unwrap();
+    flow(&sockets);
+    assert_eq!(client.read(100), Ok(vec![]));
+    server.file.cleanup();
+    flow(&sockets);
+    assert_eq!((client.read(100), client.write(b"x")), (Err(STATUS_FILE_CLOSED), Err(STATUS_FILE_CLOSED)));
+}
+
 #[test]
 fn a_socket_that_closes_ends_its_connection() {
     let sockets = timed_sockets();

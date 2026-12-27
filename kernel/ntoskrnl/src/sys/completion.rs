@@ -3,14 +3,22 @@
 //! NtRemoveIoCompletion, NtQueryIoCompletion. Le pool de threads de `ntdll`
 //! (RtlQueueWorkItem) en crée un et y fait attendre ses threads ; sans lui,
 //! QueueUserWorkItem échoue, et le serveur RPC de `rpcrt4` perd chaque
-//! requête qu'il reçoit.
+//! requête qu'il reçoit. Et l'association d'un fichier à un port
+//! (FileCompletionInformation de NtSetInformationFile : [`associate_file`]),
+//! où vont alors les fins de ses E/S (`super::io_call`).
 
-use abi::ntstatus::{NtStatus, STATUS_SUCCESS, STATUS_TIMEOUT};
+use core::mem::size_of;
+
+use abi::file::{FileCompletionInformation32, IoStatusBlock32, FILE_COMPLETION_INFORMATION};
+use abi::ntstatus::{NtStatus, STATUS_INVALID_PARAMETER, STATUS_SUCCESS, STATUS_TIMEOUT};
 use alloc::sync::Arc;
+use io_manager::{DeviceFile, File, PipeFile, FILE_TYPE};
 use io_manager::{IoCompletion, Packet, IO_COMPLETION_MODIFY_STATE, IO_COMPLETION_QUERY_STATE, IO_COMPLETION_TYPE};
 use ke::dispatcher::ProcessorMode;
 use ke::usermem::UserPtr;
 use ob::{AccessMask, Handle, Object};
+
+use super::io_call::{write_iosb, IoFile};
 
 /// IoCompletionBasicInformation.
 const IO_COMPLETION_BASIC_INFORMATION: u32 = 0;
@@ -79,6 +87,39 @@ fn remove(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
     UserPtr::<u32>::new(iosb).write(&packet.status.0)?;
     UserPtr::<u32>::new(iosb.wrapping_add(4)).write(&packet.information)?;
     Ok(STATUS_SUCCESS)
+}
+
+/// FileCompletionInformation de NtSetInformationFile, en `buffer` : associe le
+/// fichier `handle` au port (`IO_COMPLETION_MODIFY_STATE`), avec la clé de ses
+/// paquets. `STATUS_INVALID_PARAMETER` pour un fichier synchrone, ou qui a déjà
+/// un port. Un fichier d'un volume n'a pas encore d'E/S asynchrones :
+/// `STATUS_NOT_IMPLEMENTED`, journalisé une fois.
+pub(super) fn associate_file(handle: u32, iosb: u32, buffer: u32) -> Result<(), NtStatus> {
+    ke::usermem::probe_for_write(u64::from(iosb), size_of::<IoStatusBlock32>(), 4)?;
+    let mut bytes = [0u8; size_of::<FileCompletionInformation32>()];
+    ke::usermem::probe_for_read(u64::from(buffer), bytes.len(), 4)?;
+    ke::usermem::copy_from_user(&mut bytes, u64::from(buffer))?;
+    let information = FileCompletionInformation32::from_bytes(&bytes);
+    let table = &super::current_process().handle_table;
+    let object = table.reference(Handle(handle), Some(&FILE_TYPE), AccessMask::NONE)?;
+    if let Some(pipe) = ob::downcast::<PipeFile>(&object) {
+        associate(&**pipe, &information)?;
+    } else if let Some(file) = ob::downcast::<DeviceFile>(&object) {
+        associate(&**file, &information)?;
+    } else if ob::downcast::<File>(&object).is_some_and(|file| file.is_synchronous()) {
+        return Err(STATUS_INVALID_PARAMETER);
+    } else {
+        return Err(super::file::SET_CLASSES.report(FILE_COMPLETION_INFORMATION));
+    }
+    write_iosb(iosb, STATUS_SUCCESS, 0)
+}
+
+fn associate(file: &dyn IoFile, information: &FileCompletionInformation32) -> Result<(), NtStatus> {
+    if file.is_synchronous() || file.completion().is_associated() {
+        return Err(STATUS_INVALID_PARAMETER);
+    }
+    let port = reference(information.port, IO_COMPLETION_MODIFY_STATE)?;
+    file.completion().associate(port, information.key)
 }
 
 /// NtQueryIoCompletion(IoCompletionHandle, InformationClass, Information,

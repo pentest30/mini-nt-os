@@ -1,0 +1,51 @@
+# M9, completion ports of files, and WSAAsyncSelect (docs/compat/m9-reseau.md,
+# step 4): ASYNC1.EXE (tests/native/async1.c, MinGW, linked to ReactOS's
+# ws2_32) takes the place of winlogon.exe, which smss starts as its initial
+# command once csrss runs. Without a network card, on four processors:
+# - CreateIoCompletionPort on a socket: the packet of a receive that ends at
+#   once, later (997 is WSA_IO_PENDING, 258 WAIT_TIMEOUT), cancelled by CancelIo,
+#   by the end of its thread or by closesocket (ERROR_OPERATION_ABORTED, 995);
+#   none for a receive with an event; a second port refused
+#   (ERROR_INVALID_PARAMETER, 87), and a completion routine (WSAEINVAL, 10022);
+# - a file of a volume, whose I/O Mino still does in the call: refused
+#   (ERROR_INVALID_FUNCTION, 1), and left as it was;
+# - on a named pipe, refused if it was not opened for overlapped I/O; the end
+#   of its other end (ERROR_BROKEN_PIPE, 109);
+# - BindIoCompletionCallback: ReactOS's ntdll starts no thread for it, and
+#   tells it of no error;
+# - four threads that serve eight connections by one port, a packet a call;
+# - WSAAsyncSelect: FD_READ 1, FD_WRITE 2, FD_ACCEPT 8, FD_CONNECT 16, FD_CLOSE
+#   32, printed in hexadecimal. ReactOS's msafd knows of a connection, and
+#   lets go of its two events again, only when the thread waits alertably
+#   (10057 is WSAENOTCONN), and gives FD_CONNECT no error (nobody there: 10);
+# - 128 pages by 16 connections at once, in one thread, message by message.
+features = test-smss, interactive
+requires = userland, native
+initial-command = ASYNC1.EXE
+smp      = 4
+cpus     = default, intel
+timeout  = 180
+
+expect = [async] started
+expect = [async] port: a receive over at once, 0; its packet 0, 3 bytes
+expect = [async] port: one that waits, 997, no packet yet, 258; then 0, 5 bytes
+expect = [async] port: one with an event, 997, sets it; no packet, 258
+expect = [async] port: refused, a second port 87, a routine 10022
+expect = [async] port: CancelIo 995, the end of a thread 995, closesocket 995
+expect = [async] port: a file of a disk, error 1; it has 5 bytes, then 5
+expect = [async] pipe: connected 0, 7 bytes read, its end 109; not opened for that, 87
+expect = [async] pool: nobody calls its routine, 258, before a work item; then error 0, 9 bytes
+expect = [async] pool: called for a closed socket, error 0, 0 bytes
+expect = [async] server: 4 threads, 8 connections, every byte right, a packet for each call
+expect = [async] window: connect 10035; 12 for the caller, 8 for the listener
+expect = [async] window: getpeername 10057, and after an alertable wait 0
+expect = [async] window: that wait brings 12 again
+expect = [async] window: 1 for some bytes, 0 for more unread
+expect = [async] window: 1 after a receive that leaves some, 0 after the last; recv 10035
+expect = [async] window: 2 after a send, 20 at the end
+expect = [async] window: nobody there, connect 10035, then 10
+expect = [async] browser: 128 pages, 16 at once, every byte right
+expect = [async] PASS
+
+forbid = [async] FAIL
+forbid = *** STOP:
