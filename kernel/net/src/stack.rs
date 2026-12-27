@@ -14,7 +14,7 @@ use smoltcp::wire::{EthernetAddress, Icmpv4Packet, Icmpv4Repr, IpAddress, IpCidr
 
 use crate::tcp::{asked, ConnectError, Tcp, TcpConnection, TcpListener, TcpState};
 use crate::udp::{Datagram, SendError, Udp, UdpPort, DATAGRAM_BYTES};
-use crate::wire::{Link, MacAddress, Wire};
+use crate::wire::{Link, MacAddress, Traffic, Wire};
 
 /// 127.0.0.1/8, which every stack has.
 const LOOPBACK: (Ipv4Addr, u8) = (Ipv4Addr::LOCALHOST, 8);
@@ -38,9 +38,12 @@ const RETRY: u64 = 10_000;
 const INTRODUCTION: u64 = 10_000_000;
 
 /// How often the stack tries again the datagrams whose next hop has not answered
-/// (250 ms, in 100 ns): often enough for `smoltcp` to ask for the next one as
-/// soon as it may, a second after the last.
+/// (250 ms, in 100 ns).
 const NEIGHBOUR: u64 = 2_500_000;
+
+/// How long an address that is taken away serves what was open (2 s, in 100 ns):
+/// ReactOS's DHCP client takes it away and gives it back when it renews its lease.
+const FAREWELL: u64 = 20_000_000;
 
 /// The identifier of Mino's echo requests, and how many of them, or of their
 /// replies, wait at most.
@@ -76,6 +79,16 @@ pub enum AddressError {
     Gateway,
 }
 
+/// The card of a stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardState {
+    pub address: MacAddress,
+    /// In bits a second; `None` when its cable is out.
+    pub speed: Option<u64>,
+    pub sent: Traffic,
+    pub received: Traffic,
+}
+
 /// Why [`Stack::send_echo`] sent nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EchoError {
@@ -104,6 +117,9 @@ pub struct Stack {
     tcp: Tcp,
     /// The address on the card's network, its prefix, and the gateway.
     network: Option<(Ipv4Cidr, Option<Ipv4Addr>)>,
+    /// When the address that was taken away is lost for good, in 100 ns: until
+    /// then it is there, for what was open only.
+    farewell: Option<u64>,
     /// When its own addresses are due again, in 100 ns.
     introduction: u64,
 }
@@ -116,6 +132,16 @@ fn instant(time: u64) -> Instant {
 /// Whether a machine of any network can have `address`.
 fn is_a_machine(address: Ipv4Addr) -> bool {
     !(address.is_unspecified() || address.is_multicast() || address.is_broadcast())
+}
+
+/// Whether a machine of `network` can have `address`.
+fn is_of(network: Ipv4Cidr, address: Ipv4Addr) -> bool {
+    // A network of one or two addresses (/32, /31) has none to spare.
+    let reserved = [Some(network.network().address()), network.broadcast()];
+    is_a_machine(address)
+        && !address.is_loopback()
+        && network.contains_addr(&address)
+        && (network.prefix_len() > 30 || !reserved.contains(&Some(address)))
 }
 
 /// A socket for Mino's echo requests and their replies.
@@ -148,7 +174,8 @@ impl Stack {
         let mut sockets = SocketSet::new(Vec::new());
         let echo = sockets.add(echo_socket());
         let (udp, tcp) = (Udp::new(), Tcp::new());
-        let mut stack = Self { wire, interface, sockets, echo, udp, tcp, network: None, introduction: 0 };
+        let mut stack =
+            Self { wire, interface, sockets, echo, udp, tcp, network: None, farewell: None, introduction: 0 };
         stack.install(&[LOOPBACK]);
         stack
     }
@@ -183,25 +210,82 @@ impl Stack {
             return Err(AddressError::Prefix);
         }
         let network = Ipv4Cidr::new(address, prefix);
-        // A network of one or two addresses (/32, /31) has none to spare.
-        let reserved = [Some(network.network().address()), network.broadcast()];
-        let usable = |address: Ipv4Addr| {
-            is_a_machine(address) && !address.is_loopback() && (prefix > 30 || !reserved.contains(&Some(address)))
-        };
-        if !usable(address) {
+        if !is_of(network, address) {
             return Err(AddressError::Address);
         }
-        if gateway.is_some_and(|gateway| !usable(gateway) || !network.contains_addr(&gateway) || gateway == address) {
+        if gateway.is_some_and(|gateway| gateway == address || !is_of(network, gateway)) {
             return Err(AddressError::Gateway);
         }
         self.install(&[(address, prefix), LOOPBACK]);
+        self.network = Some((network, None));
+        self.farewell = None;
+        self.wire.set_named(true);
+        self.route_by(gateway);
+        Ok(())
+    }
+
+    /// What is not for the network goes by `gateway`, one of its machines.
+    fn route_by(&mut self, gateway: Option<Ipv4Addr>) {
         let routes = self.interface.routes_mut();
         routes.remove_default_ipv4_route();
         if let Some(gateway) = gateway {
             routes.add_default_ipv4_route(gateway).expect("the only route");
         }
-        self.network = Some((network, gateway));
+        if let Some((_, old)) = &mut self.network {
+            *old = gateway;
+        }
+    }
+
+    /// Changes the gateway only, or takes it away.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn set_gateway(&mut self, gateway: Option<Ipv4Addr>) -> Result<(), AddressError> {
+        let reaches =
+            |gateway| self.network.is_some_and(|(network, _)| gateway != network.address() && is_of(network, gateway));
+        if !gateway.is_none_or(reaches) {
+            return Err(AddressError::Gateway);
+        }
+        self.route_by(gateway);
         Ok(())
+    }
+
+    /// Takes the address of the card away, and the gateway. What was open goes on
+    /// for 2 s, and longer if the same address comes back in that time. `now` is
+    /// the clock of [`Stack::poll`], to call after this.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn remove_address(&mut self, now: u64) {
+        if self.network.take().is_some() {
+            self.farewell = Some(now + FAREWELL);
+            self.wire.set_named(false);
+        }
+    }
+
+    /// The address of the card, and the bits of its network.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn network(&self) -> Option<(Ipv4Addr, u8)> {
+        self.network.map(|(network, _)| (network.address(), network.prefix_len()))
+    }
+
+    /// The machine by which the others are reached.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn gateway(&self) -> Option<Ipv4Addr> {
+        self.network?.1
+    }
+
+    /// The card, or `None` without one.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn card(&self) -> Option<CardState> {
+        let (speed, sent, received) = self.wire.card()?;
+        Some(CardState { address: self.wire.address(), speed, sent, received })
     }
 
     /// Receives the frames that wait, [`FRAMES_PER_POLL`] at most, and sends
@@ -213,6 +297,11 @@ impl Stack {
         let time = instant(now);
         self.wire.set_time(now);
         self.interface.poll_maintenance(time);
+        if self.farewell.is_some_and(|end| now >= end) {
+            self.farewell = None;
+            self.route_by(None);
+            self.install(&[LOOPBACK]);
+        }
         if now >= self.introduction && self.wire.introduce() {
             self.introduction = now + INTRODUCTION;
         }
@@ -231,8 +320,8 @@ impl Stack {
             received += 1;
         }
         self.tcp.update(&mut self.sockets, now);
-        self.ask_for_neighbours();
         self.udp.send_all(&mut self.interface, &mut self.wire, time, now);
+        self.ask_for_neighbours();
         // One frame of each socket at a time.
         for _ in 0..SENDS_PER_POLL {
             let result = self.interface.poll_egress(time, &mut self.wire, &mut self.sockets);
@@ -249,20 +338,24 @@ impl Stack {
         }
         let retry = self.udp.has_outgoing().then_some(now + NEIGHBOUR);
         let end = self.tcp.next();
+        let own = [retry, end, self.farewell].into_iter().flatten();
         match self.interface.poll_at(time, &self.sockets) {
             Some(due) if due <= time => Next::Now,
-            due => match due.map(|due| due.total_micros() as u64 * 10).into_iter().chain(retry).chain(end).min() {
+            due => match due.map(|due| due.total_micros() as u64 * 10).into_iter().chain(own).min() {
                 Some(due) => Next::At(due),
                 None => Next::Idle,
             },
         }
     }
 
-    /// Asks for the neighbours that the connections go by, each in its own time.
+    /// Asks for the neighbours that the connections go by, and those that the
+    /// datagrams which could not leave wait for, each in its own time: `smoltcp`
+    /// asks for one a second, whoever it is.
     fn ask_for_neighbours(&mut self) {
         let Some((network, _)) = self.network else { return };
         let ways = self.tcp.remotes().filter_map(|to| self.way_to(to));
-        let neighbours = ways.map(|(_, hop)| hop).filter(|&hop| !self.wire.owns(hop)).collect();
+        let hops = ways.map(|(_, hop)| hop).chain(self.udp.hops());
+        let neighbours = hops.filter(|&hop| !self.wire.owns(hop) && !self.is_shared(hop)).collect();
         self.wire.ask(network.address(), &neighbours);
     }
 
@@ -277,7 +370,7 @@ impl Stack {
     /// # IRQL
     /// PASSIVE_LEVEL.
     pub fn owns(&self, address: Ipv4Addr) -> bool {
-        self.wire.owns(address)
+        address == LOOPBACK.0 || self.network().is_some_and(|(own, _)| own == address)
     }
 
     /// Whether every machine of a network hears `address`: a broadcast or a
@@ -291,8 +384,12 @@ impl Stack {
     /// How a packet reaches `to`: the address of Mino's that it leaves by, and
     /// the neighbour it goes to first. `None` if no route leads there.
     fn way_to(&self, to: Ipv4Addr) -> Option<(Ipv4Addr, Ipv4Addr)> {
-        if self.wire.owns(to) {
+        if self.owns(to) {
             return Some((to, to));
+        }
+        if self.network.is_none() && to.is_broadcast() && self.wire.card().is_some() {
+            // It asks everyone for an address, from none.
+            return Some((Ipv4Addr::UNSPECIFIED, to));
         }
         let (network, gateway) = self.network?;
         if to.is_loopback() {

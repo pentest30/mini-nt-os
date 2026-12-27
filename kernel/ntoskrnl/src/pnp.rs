@@ -106,6 +106,42 @@ pub fn register_instance(instance: &Instance) -> Result<(), NtStatus> {
     Ok(())
 }
 
+/// La classe d'installation des cartes réseau (GUID_DEVCLASS_NET), telle que la
+/// ruche épinglée l'écrit.
+const NET_CLASS: &str = "{4D36E972-E325-11CE-BFC1-08002BE10318}";
+
+/// Inscrit la carte réseau `adapter` (un GUID entre accolades), comme
+/// l'installation de réseau de ReactOS le fait (`netcfgx`, InstallNetDevice, lu
+/// comme spécification) :
+/// - sous sa classe, son nom et `description`, où `ipconfig` les lit, et sa
+///   liaison, où le service DHCP la reconnaît ;
+/// - sous `Control\Network`, le nom de sa connexion, `connection` ;
+/// - sous les paramètres de TCP/IP, ses réglages. Ceux-là restent : le service DHCP
+///   y écrit son bail, et l'utilisateur peut y mettre une adresse fixe. Le noyau
+///   n'écrit donc que ceux d'une carte nouvelle, dont DHCP donne l'adresse.
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn register_network_adapter(adapter: &str, description: &str, connection: &str) -> Result<(), NtStatus> {
+    let control_set = open_key(CONTROL_SET)?;
+    let class = create_path(&control_set, &format!("Control\\Class\\{NET_CLASS}\\0000"))?;
+    class.set_value(&units("DriverDesc"), REG_SZ, sz(description))?;
+    class.set_value(&units("NetCfgInstanceId"), REG_SZ, sz(adapter))?;
+    create_path(&class, "Linkage")?.set_value(&units("RootDevice"), REG_SZ, sz(adapter))?;
+    let network = create_path(&control_set, &format!("Control\\Network\\{NET_CLASS}\\{adapter}\\Connection"))?;
+    network.set_value(&units("Name"), REG_SZ, sz(connection))?;
+
+    let interfaces = open_key(&format!("{CONTROL_SET}\\Services\\Tcpip\\Parameters\\Interfaces"))?;
+    let (settings, is_new) = interfaces.create_subkey(adapter, &[], false)?;
+    if is_new {
+        settings.set_value(&units("EnableDHCP"), REG_DWORD, 1u32.to_le_bytes().to_vec())?;
+        for name in ["IPAddress", "SubnetMask", "DefaultGateway"] {
+            settings.set_value(&units(name), REG_MULTI_SZ, multi_sz(&[String::from("0.0.0.0")]))?;
+        }
+    }
+    Ok(())
+}
+
 /// Le nom d'une interface sans son préfixe : `<instance>#{classe}`, les `\`
 /// de l'instance changés en `#` (IopBuildSymbolicLinkName).
 pub fn interface_name(instance: &str, class: Guid) -> String {

@@ -15,11 +15,15 @@ use crate::endpoint::{EndpointFile, Socket};
 use crate::{Afd, Sockets};
 
 mod datagram;
+mod interfaces;
 mod program;
 mod select;
 mod stream;
 
 use program::*;
+
+/// The name of the card, for the registry.
+const CARD: &str = "{4D494E4F-0000-0000-0000-000000000002}";
 
 /// The sockets of a machine without a card.
 fn sockets() -> Arc<Sockets> {

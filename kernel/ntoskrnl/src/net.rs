@@ -52,6 +52,11 @@ use crate::dma::PAGE_SIZE;
 const PRIORITY: u8 = 13;
 /// Une milliseconde, en 100 ns.
 const MILLISECOND: u64 = 10_000;
+/// Le nom de la carte dans le registre et pour `iphlpapi` : un GUID, qui est
+/// toujours le même, car Mino n'a qu'une carte.
+const ADAPTER: &str = "{4D494E4F-0000-0000-0000-000000000002}";
+/// Le nom de sa connexion, celui que `netcfgx` donne à la première.
+const CONNECTION: &str = "Network Connection";
 /// Combien de temps l'interruption d'essai peut mettre à venir.
 const FIRST_INTERRUPT_MS: u32 = 100;
 
@@ -141,6 +146,10 @@ impl Link for CardLink {
         self.0.can_send() || self.0.link().is_none()
     }
 
+    fn speed(&self) -> Option<u64> {
+        self.0.link().map(|link| u64::from(link.megabits) * 1_000_000)
+    }
+
     fn send(&mut self, frame: &[u8]) {
         // Refusée seulement par un anneau plein sans câble (`ready`).
         let _ = self.0.send(frame);
@@ -206,20 +215,27 @@ fn find_card() -> Option<(Card<Mmio>, Option<u8>)> {
     Some((card, adapter.line()))
 }
 
-/// Inscrit `\Device\Afd` et `\Device\Tcp`, carte ou pas.
+/// Inscrit `\Device\Afd` et `\Device\Tcp`, carte ou pas, et la carte dans le
+/// registre.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, au démarrage, une fois, quand l'espace de noms est là.
+/// PASSIVE_LEVEL, au démarrage, une fois, quand l'espace de noms et la ruche
+/// SYSTEM sont là.
 pub fn register() {
     let Some(network) = NETWORK.get() else { return };
     let drivers: [(&str, Arc<dyn Driver>); 2] = [
         (abi::afd::DEVICE_NAME, Arc::new(afd::Afd(network.sockets.clone()))),
-        (abi::tdi::TCP_DEVICE_NAME, Arc::new(afd::Tcp(network.sockets.clone()))),
+        (abi::tdi::TCP_DEVICE_NAME, Arc::new(afd::Tcp { sockets: network.sockets.clone(), card: ADAPTER })),
     ];
     for (name, driver) in drivers {
         let device: ob::ObjectRef = io_manager::Device::with_driver(driver);
         if let Err(status) = ob::namespace().insert(&device, name, None, abi::object::OBJ_PERMANENT) {
             log::error!("[boot] net: {name} not registered: {status}");
+        }
+    }
+    if network.interrupts.is_some() {
+        if let Err(status) = crate::pnp::register_network_adapter(ADAPTER, e1000::MODEL, CONNECTION) {
+            log::warn!("[boot] net: the card is not in the registry: {status}");
         }
     }
 }
