@@ -28,6 +28,8 @@ pub(crate) struct State {
     pub(crate) endpoints: BTreeMap<u64, Endpoint>,
     /// The `select`s that wait.
     pub(crate) polls: VecDeque<Poll>,
+    /// How often their sockets were looked at.
+    pub(crate) looks: u64,
     last: u64,
     /// The addresses given so far: each has its number.
     pub(crate) bindings: u32,
@@ -78,8 +80,15 @@ impl Sockets {
     /// # IRQL
     /// PASSIVE_LEVEL.
     pub fn new(stack: Stack, seed: u64, clock: fn() -> u64, wake: fn()) -> Arc<Self> {
-        let state =
-            State { stack, endpoints: BTreeMap::new(), polls: VecDeque::new(), last: 0, bindings: 0, random: seed };
+        let state = State {
+            stack,
+            endpoints: BTreeMap::new(),
+            polls: VecDeque::new(),
+            looks: 0,
+            last: 0,
+            bindings: 0,
+            random: seed,
+        };
         Arc::new(Self { state: KGuardedMutex::new(state), clock, wake })
     }
 

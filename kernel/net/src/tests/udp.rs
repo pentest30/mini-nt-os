@@ -75,8 +75,11 @@ fn an_empty_datagram_waits_for_its_neighbour() {
     let mine = mino.open_udp(None, 2000, WINDOW).unwrap();
     let theirs = other.open_udp(None, 69, WINDOW).unwrap();
     mino.send_udp(&mine, end(ANY, 2000), end(OTHER_IP, 69), Vec::new(), 0).unwrap();
+    assert!(!other.is_readable_udp(&theirs));
     exchange(&mut mino, &mut other, 0);
+    assert!(other.is_readable_udp(&theirs), "it has no byte, and it is there");
     assert_eq!(other.receive_udp(&theirs), Some(Datagram { from: end(MINO_IP, 2000), data: Vec::new() }));
+    assert!(!other.is_readable_udp(&theirs));
     assert_eq!(settle(&mut mino, 0), Next::Idle);
 }
 

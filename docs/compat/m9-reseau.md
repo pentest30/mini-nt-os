@@ -358,13 +358,15 @@ ceux qui attendent.
 - Le scénario `thread-kill` tue aussi des threads dans un `select`.
 - Sur l'hôte : chaque socket d'un `select`, son heure, ce qui la finit, les handles et les longueurs faux, les limites ;
   ce qu'un événement note, rend et rappelle.
-- Quarante-huit altérations du code : 47 vues d'abord, la dernière après un test de plus (la place d'un petit datagramme
-  n'est pas celle du plus long).
+- Quarante-huit altérations du code : 46 vues d'abord, deux après un test de plus (la place d'un petit datagramme n'est
+  pas celle du plus long ; un datagramme vide se lit, que seuls les tests d'AFD voyaient, pas ceux de `net`).
+- Sans carte réseau, une fois, à la main : les heures sont tenues aussi.
 
 **Écarts et limites.**
 - Pas encore : WSAAsyncSelect, les messages de Winsock à une fenêtre. Son fichier de contrôle demande un port de
-  complétion (FileCompletionInformation), qu'Io ne sait pas associer à un fichier. L'appel réussit, sans rien envoyer à la
-  fenêtre : `msafd` ne regarde pas l'erreur. Le journal nomme la classe refusée.
+  complétion (FileCompletionInformation), qu'Io ne sait pas associer à un fichier. D'après les sources de `msafd`, et non
+  un run : l'appel réussit, car `msafd` ne regarde pas l'erreur, et la fenêtre ne reçoit rien ; son attente, acceptée
+  maintenant, reste dans le noyau jusqu'à la fermeture du socket. Le journal nomme la classe refusée.
 - Une place pour le plus long datagramme (1 472 octets) fait dire qu'on peut écrire.
 - Un socket fermé en réception par `shutdown` n'est jamais prêt à lire, comme dans ReactOS.
 - Les 16 384 sockets surveillés sont communs à tous les programmes : un seul peut les prendre. Le `select` d'un autre

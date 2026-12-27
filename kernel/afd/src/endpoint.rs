@@ -87,8 +87,10 @@ pub(crate) struct Endpoint {
     pub(crate) receive_closed: bool,
     /// Its `WSAEventSelect`.
     pub(crate) selection: Option<Selection>,
-    /// Its level when it was last looked at (`crate::select`).
+    /// Its level when a `select` last looked at it, and which look it was
+    /// ([`State::looks`](crate::sockets::State::looks)).
     pub(crate) level: u32,
+    pub(crate) looked: u64,
 }
 
 impl Default for Endpoint {
@@ -106,6 +108,7 @@ impl Default for Endpoint {
             receive_closed: false,
             selection: None,
             level: 0,
+            looked: 0,
         }
     }
 }

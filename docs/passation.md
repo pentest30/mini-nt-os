@@ -6,8 +6,8 @@
   - **Fait** : `select`, WSAEventSelect et WSAEnumNetworkEvents, sur les sockets UDP. Un contrôle d'Io trouve les fichiers
     et les événements que désignent les handles de son appelant : `accept` en aura besoin aussi.
   - **Vérifié** le 2026-12-27 (AMD, Intel) : `select` et `udp` à quatre processeurs, `winsock`, `net-ping`, `thread-kill`.
-  - **Pas fait** : WSAAsyncSelect, qui demande d'associer un port de complétion à un fichier de pilote. L'appel
-    réussit et la fenêtre ne reçoit rien.
+  - **Pas fait** : WSAAsyncSelect, qui demande d'associer un port de complétion à un fichier de pilote. D'après les
+    sources de `msafd` (pas essayé), l'appel réussit et la fenêtre ne reçoit rien.
   - **Pas vérifié** : dans VirtualBox.
   - **Ensuite** : TCP, en client puis en serveur.
 

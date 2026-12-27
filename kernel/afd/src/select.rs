@@ -121,19 +121,27 @@ impl State {
         deferred: &mut Deferred,
         signals: &mut Vec<Arc<dyn UserEvent>>,
     ) -> Option<u64> {
-        for endpoint in self.endpoints.values_mut() {
-            if self.polls.is_empty() && endpoint.selection.is_none() {
-                continue;
-            }
-            endpoint.level = endpoint.ready(&self.stack);
+        for endpoint in self.endpoints.values_mut().filter(|endpoint| endpoint.selection.is_some()) {
+            let level = endpoint.ready(&self.stack);
             if let Some(selection) = &mut endpoint.selection {
-                if selection.record(endpoint.level) {
+                if selection.record(level) {
                     signals.push(selection.event.clone());
                 }
             }
         }
         if self.polls.is_empty() {
             return None;
+        }
+        // Each socket once, however many wait for it.
+        self.looks = self.looks.wrapping_add(1);
+        for socket in self.polls.iter().flat_map(|poll| &poll.sockets) {
+            match self.endpoints.get_mut(&socket.id) {
+                Some(endpoint) if endpoint.looked != self.looks => {
+                    endpoint.looked = self.looks;
+                    endpoint.level = endpoint.ready(&self.stack);
+                }
+                _ => {}
+            }
         }
         let now = clock();
         let mut waiting = VecDeque::new();
