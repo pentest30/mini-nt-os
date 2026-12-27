@@ -488,7 +488,14 @@ impl Scenario {
                     let secs = value.parse().map_err(|_| format!("{}: timeout `{value}` is not a number", at()))?;
                     sc.timeout = Duration::from_secs(secs);
                 }
-                "expect" => sc.expect.push(value.split('|').map(|m| m.trim().to_string()).collect()),
+                "expect" => {
+                    let any: Vec<String> = value.split('|').map(|m| m.trim().to_string()).collect();
+                    // An empty marker is in every log.
+                    if any.iter().any(String::is_empty) {
+                        return Err(format!("{}: `{value}` has an empty marker (`|` separates them)", at()));
+                    }
+                    sc.expect.push(any);
+                }
                 "expect-last" => sc.expect_last.push(Sequence::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "power-cut" => {
                     let (boot, after) = value
@@ -841,6 +848,9 @@ requires = userland
         assert_eq!(sc.cpus.iter().map(Cpu::name).collect::<Vec<_>>(), ["default", "intel"]);
         assert_eq!(sc.timeout, Duration::from_secs(30));
         assert_eq!(sc.expect, [vec!["ready"], vec!["hit", "skipped"]]);
+        for empty in ["expect = |a", "expect = a | ", "expect ="] {
+            assert!(Scenario::parse("x", empty).is_err(), "`{empty}` would be in every log");
+        }
         assert!(sc.requires_userland);
         assert!(!Scenario::parse("x", "expect = a").unwrap().requires_userland);
         let both = Scenario::parse("x", "expect = a\nrequires = userland, native").unwrap();
