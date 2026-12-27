@@ -369,10 +369,28 @@ fn drive(options: &str, file: &Path, protocol: &str) -> String {
     format!("{options},file={protocol}{}", file.display().to_string().replace(',', ",,"))
 }
 
+/// Refuses a RAM disk of `size` bytes that the loader would not take: it would
+/// say so on the serial port only, and stop there.
+fn check_ramdisk(size: u64) -> Result<()> {
+    if size <= abi::RAMDISK_MAX_BYTES {
+        return Ok(());
+    }
+    Err(format!(
+        "the RAM disk has {size} bytes, and the loader takes {} at most (abi::RAMDISK_MAX_BYTES): put files on a system disk",
+        abi::RAMDISK_MAX_BYTES
+    ))
+}
+
 /// Lays out a fresh ESP in `run_dir/esp`: the loader as the removable-media
 /// boot file, the kernel, and the FAT ramdisk from mkfat, with `extra_files`
-/// (`HOST_PATH:FAT_NAME`) added to it.
-pub fn assemble_esp(ws: &Workspace, run_dir: &Path, artifacts: &Artifacts, extra_files: &[String]) -> Result<PathBuf> {
+/// (`HOST_PATH:FAT_NAME`) added to it and `free_mib` MiB free at least.
+pub fn assemble_esp(
+    ws: &Workspace,
+    run_dir: &Path,
+    artifacts: &Artifacts,
+    extra_files: &[String],
+    free_mib: u32,
+) -> Result<PathBuf> {
     if run_dir.exists() {
         fs::remove_dir_all(run_dir).map_err(io_error(run_dir))?;
     }
@@ -385,10 +403,12 @@ pub fn assemble_esp(ws: &Workspace, run_dir: &Path, artifacts: &Artifacts, extra
     copy(&artifacts.kernel, &esp.join("kernel.elf"))?;
 
     let ramdisk = esp.join("fat.img");
-    let ramdisk = ramdisk.to_str().ok_or_else(|| format!("non UTF-8 path: {}", ramdisk.display()))?;
-    let mut mkfat = vec!["run", "--quiet", "-p", "mkfat", "--", ramdisk];
+    let name = ramdisk.to_str().ok_or_else(|| format!("non UTF-8 path: {}", ramdisk.display()))?;
+    let free_mib = free_mib.to_string();
+    let mut mkfat = vec!["run", "--quiet", "-p", "mkfat", "--", name, "--free-mib", &free_mib];
     mkfat.extend(extra_files.iter().map(String::as_str));
     cargo(ws, &mkfat)?;
+    check_ramdisk(fs::metadata(&ramdisk).map_err(io_error(&ramdisk))?.len())?;
     Ok(esp)
 }
 
@@ -726,7 +746,8 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 #[cfg(test)]
 mod tests {
     use super::{
-        accelerator, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, Firmware, Machine, Network, Options, Vga,
+        accelerator, check_ramdisk, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, Firmware, Machine, Network,
+        Options, Vga,
     };
     use std::path::PathBuf;
 
@@ -768,6 +789,12 @@ mod tests {
         };
         let command = machine.command(&options).expect("a command");
         command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn a_ramdisk_too_large_for_the_loader_is_refused_before_the_boot() {
+        assert_eq!(check_ramdisk(abi::RAMDISK_MAX_BYTES), Ok(()));
+        assert!(check_ramdisk(abi::RAMDISK_MAX_BYTES + 1).unwrap_err().contains("RAMDISK_MAX_BYTES"));
     }
 
     #[test]
