@@ -1,17 +1,21 @@
 ; The exports of ws2_32.dll (ReactOS 0.4.16, i386) that the Winsock tests
-; (`tests/native/sock1.c`, `udp1.c`, `select1.c`) call, for their import library
+; (`tests/native/sock1.c`, `udp1.c`, `select1.c`, `tcp1.c`) call, for their import library
 ; (`cargo xtask` builds it with dlltool --kill-at). A program that imports it brings ws2_32 to the
 ; boot disk through the import closure.
 LIBRARY ws2_32.dll
 EXPORTS
+WSAAccept@20
 WSACleanup@0
 WSAEnumNetworkEvents@12
 WSAEnumProtocolsW@12
 WSAEventSelect@12
 WSAGetLastError@0
 WSAGetOverlappedResult@20
+WSARecv@28
 WSARecvFrom@36
+WSASend@28
 WSAStartup@8
+accept@12
 bind@12
 closesocket@4
 connect@12
@@ -22,6 +26,7 @@ getservbyname@8
 getsockname@12
 getsockopt@20
 ioctlsocket@12
+listen@8
 recv@16
 recvfrom@24
 select@20

@@ -58,6 +58,8 @@
 #define CHILD_KILLED 0x52
 #define CHILD_ENDED 0x53
 #define WM_ASK (WM_APP + 1)
+/* Where the TCP sockets listen. */
+#define PORT 7000
 
 #define FAIL(format, ...)                                                                                              \
     do {                                                                                                               \
@@ -107,8 +109,14 @@ __declspec(dllimport) LONG NTAPI NtRemoveIoCompletion(HANDLE, PVOID *, PVOID *, 
 #define THREAD_BASIC_INFORMATION_CLASS 0
 #define FSCTL_PIPE_WAIT 0x110018
 #define IOCTL_AFD_BIND 0x12003
+#define IOCTL_AFD_CONNECT 0x12007
+#define IOCTL_AFD_START_LISTEN 0x1200B
+#define IOCTL_AFD_WAIT_FOR_LISTEN 0x1200C
+#define IOCTL_AFD_ACCEPT 0x12010
 #define IOCTL_AFD_RECV 0x12017
+#define IOCTL_AFD_SEND 0x1201F
 #define IOCTL_AFD_SELECT 0x12024
+#define IOCTL_AFD_DISCONNECT 0x1202B
 #ifndef FILE_SYNCHRONOUS_IO_NONALERT
 #define FILE_SYNCHRONOUS_IO_NONALERT 0x20
 #endif
@@ -471,17 +479,43 @@ static DWORD WINAPI listens(LPVOID parameter)
     return ConnectNamedPipe(object, 0);
 }
 
-/* What recv() asks of AFD, which signals `other`: msafd's own event would stay
-   open after the thread. */
-static DWORD WINAPI receives_datagram(LPVOID parameter)
+/* What recv() and send() ask of AFD, which signals `other`: msafd's own event
+   would stay open after the thread. */
+static DWORD waits_for_bytes(ULONG code, ULONG length)
 {
-    static char bytes[64];
-    static struct { ULONG Length; char *Buffer; } buffer = {sizeof(bytes), bytes};
+    static char bytes[256 * 1024];
+    static struct { ULONG Length; char *Buffer; } buffer = {0, bytes};
     static IO_STATUS block;
-    ULONG info[4] = {(ULONG)&buffer, 1, 0, 0x20};
+    ULONG info[4] = {(ULONG)&buffer, 1, 0, code == IOCTL_AFD_RECV ? 0x20 : 0};
+    buffer.Length = length;
+    LONG status = NtDeviceIoControlFile(object, other, 0, 0, &block, code, info, sizeof(info), 0, 0);
+    if (status != STATUS_PENDING) FAIL("the bytes of a socket: %08lx", status);
+    entered = 1;
+    return WaitForSingleObject(other, INFINITE);
+}
+
+static DWORD WINAPI receives_bytes(LPVOID parameter)
+{
     (void)parameter;
-    LONG status = NtDeviceIoControlFile(object, other, 0, 0, &block, IOCTL_AFD_RECV, info, sizeof(info), 0, 0);
-    if (status != STATUS_PENDING) FAIL("the receive of a datagram: %08lx", status);
+    return waits_for_bytes(IOCTL_AFD_RECV, 64);
+}
+
+/* More than the stack keeps for a connection: the other end never reads. */
+static DWORD WINAPI sends_bytes(LPVOID parameter)
+{
+    (void)parameter;
+    return waits_for_bytes(IOCTL_AFD_SEND, 256 * 1024);
+}
+
+/* The first half of accept(): nobody calls. */
+static DWORD WINAPI accepts(LPVOID parameter)
+{
+    static IO_STATUS block;
+    static BYTE caller[26];
+    (void)parameter;
+    LONG status = NtDeviceIoControlFile(object, other, 0, 0, &block, IOCTL_AFD_WAIT_FOR_LISTEN, 0, 0, caller,
+                                        sizeof(caller));
+    if (status != STATUS_PENDING) FAIL("the accept of a socket: %08lx", status);
     entered = 1;
     return WaitForSingleObject(other, INFINITE);
 }
@@ -731,9 +765,9 @@ static void new_busy_pipe(void)
 
 static void new_overlapped_pipe(void) { new_connected_pipe(FILE_FLAG_OVERLAPPED); }
 
-/* `object`, a UDP socket on a port that AFD chooses, as msafd opens it: an
-   extended attribute says what it is. */
-static void new_socket(void)
+/* A UDP or TCP socket, as msafd opens it: an extended attribute says what it
+   is. */
+static HANDLE socket_of(BOOL tcp)
 {
     static struct {
         ULONG Next;
@@ -742,18 +776,86 @@ static void new_socket(void)
         char Name[16];
         ULONG EndpointFlags, Group, TransportLength;
         WCHAR Transport[12];
-    } attribute = {0, 0, 15, 36, "AfdOpenPacketXX", 0x11, 0, 22, L"\\Device\\Udp"};
-    /* AFD_BIND_DATA: any port of any address. */
-    static USHORT any[13] = {2, 0, 1, 0, 14, 2};
+    } udp_socket = {0, 0, 15, 36, "AfdOpenPacketXX", 0x11, 0, 22, L"\\Device\\Udp"},
+      tcp_socket = {0, 0, 15, 36, "AfdOpenPacketXX", 0, 0, 22, L"\\Device\\Tcp"};
     NAME name = name_of(L"\\Device\\Afd\\Endpoint");
     ATTRIBUTES attributes = {sizeof(attributes), 0, &name, 0x40, 0, 0};
     IO_STATUS block;
-    need_nt(NtCreateFile(&object, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &attributes, &block, 0, 0,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE, 3, 0, &attribute, sizeof(attribute)),
+    HANDLE socket;
+    need_nt(NtCreateFile(&socket, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &attributes, &block, 0, 0,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE, 3, 0, tcp ? &tcp_socket : &udp_socket,
+                         sizeof(udp_socket)),
             "NtCreateFile of a socket");
-    need_nt(NtDeviceIoControlFile(object, 0, 0, 0, &block, IOCTL_AFD_BIND, any, sizeof(any), 0, 0), "AFD_BIND");
+    return socket;
+}
+
+/* What AFD does at once, or finishes soon: `other` says when. */
+static void afd(HANDLE socket, ULONG code, void *in, ULONG in_length, void *out, ULONG out_length, const char *what)
+{
+    IO_STATUS block;
+    LONG status = NtDeviceIoControlFile(socket, other, 0, 0, &block, code, in, in_length, out, out_length);
+    if (status == STATUS_PENDING) {
+        need(WaitForSingleObject(other, 5000) == WAIT_OBJECT_0, what);
+        status = block.Status;
+    }
+    need_nt(status, what);
+    ResetEvent(other);
+}
+
+/* AFD_BIND_DATA: `port` of any address, or any port. */
+static void bind_socket(HANDLE socket, USHORT port)
+{
+    USHORT data[13] = {2, 0, 1, 0, 14, 2, (USHORT)(port << 8 | port >> 8)};
+    afd(socket, IOCTL_AFD_BIND, data, sizeof(data), 0, 0, "AFD_BIND");
+}
+
+/* `object`, a UDP socket on a port that AFD chooses. */
+static void new_socket(void)
+{
     other = CreateEventW(0, FALSE, FALSE, 0);
     need(other != 0, "CreateEventW");
+    object = socket_of(FALSE);
+    bind_socket(object, 0);
+}
+
+/* `object`, a TCP socket that listens on PORT. */
+static void new_listening_socket(void)
+{
+    ULONG listen[3] = {0, 5, 0};
+    other = CreateEventW(0, FALSE, FALSE, 0);
+    need(other != 0, "CreateEventW");
+    object = socket_of(TRUE);
+    bind_socket(object, PORT);
+    afd(object, IOCTL_AFD_START_LISTEN, listen, sizeof(listen), 0, 0, "AFD_START_LISTEN");
+}
+
+/* `object` and `third`, the two ends of a connection. */
+static void new_connection(void)
+{
+    /* AFD_CONNECT_INFO: PORT of 127.0.0.1. */
+    USHORT to[17] = {0, 0, 0, 0, 0, 0, 1, 0, 14, 2, (USHORT)(PORT << 8 | PORT >> 8), 127, 1 << 8};
+    ULONG caller[7], accept[3] = {0};
+    HANDLE listener;
+    new_listening_socket();
+    listener = object;
+    object = socket_of(TRUE);
+    bind_socket(object, 0);
+    afd(object, IOCTL_AFD_CONNECT, to, sizeof(to), 0, 0, "AFD_CONNECT");
+    afd(listener, IOCTL_AFD_WAIT_FOR_LISTEN, 0, 0, caller, 26, "AFD_WAIT_FOR_LISTEN");
+    third = socket_of(TRUE);
+    accept[1] = caller[0];
+    accept[2] = (ULONG)third;
+    afd(listener, IOCTL_AFD_ACCEPT, accept, sizeof(accept), 0, 0, "AFD_ACCEPT");
+    CloseHandle(listener);
+}
+
+/* An end that shuts down is known for a while: this one cuts. */
+static void cut_connection(void)
+{
+    ULONG abort[4] = {4};
+    ResetEvent(other);
+    afd(object, IOCTL_AFD_DISCONNECT, abort, sizeof(abort), 0, 0, "AFD_DISCONNECT");
+    close_objects();
 }
 
 static void new_port(void)
@@ -833,7 +935,10 @@ static const CASE cases[] = {
     {"a pipe's overlapped read", KILL, reads_pipe_overlapped, 0, new_overlapped_pipe, 0, close_objects},
     {"a pipe's listen", KILL, listens, 0, new_listening_pipe, 0, close_objects},
     {"a wait for a pipe's instance", KILL, waits_for_pipe, 0, new_busy_pipe, 0, close_objects},
-    {"a socket's receive", KILL, receives_datagram, 0, new_socket, 0, close_objects},
+    {"a socket's receive", KILL, receives_bytes, 0, new_socket, 0, close_objects},
+    {"a socket's accept", KILL, accepts, 0, new_listening_socket, 0, close_objects},
+    {"a connection's receive", KILL, receives_bytes, 0, new_connection, 0, cut_connection},
+    {"a connection's send", KILL, sends_bytes, 0, new_connection, 0, cut_connection},
     {"select", KILL, selects, 0, new_socket, 0, close_objects},
     {"a completion port", KILL, waits_for_completion, 0, new_completion_port, 0, close_objects},
     /* Lpc. */

@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::fs;
+use std::net::SocketAddrV4;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -253,8 +254,9 @@ pub enum Network {
     /// has (`cargo xtask run`).
     Open,
     /// A card cut off the host and the world (`restrict=on`), every frame
-    /// recorded in this file.
-    Isolated(PathBuf),
+    /// recorded in the file `capture`; `echo`: where the guest finds the echo
+    /// server of `xtask` (`crate::echo`), if it does.
+    Isolated { capture: PathBuf, echo: Option<SocketAddrV4> },
 }
 
 /// The codec of the sound card, and where its sound goes.
@@ -338,9 +340,15 @@ impl Machine {
             Network::Open => {
                 cmd.args(["-nic", "user,model=e1000"]);
             }
-            Network::Isolated(capture) => {
+            Network::Isolated { capture, echo } => {
                 let capture = capture.display().to_string().replace(',', ",,");
-                cmd.args(["-netdev", "user,id=net,restrict=on"]);
+                let mut network = String::from("user,id=net,restrict=on");
+                if let Some(guest) = echo {
+                    // QEMU calls the server once, when it starts: one
+                    // connection of the guest at a time.
+                    network += &format!(",guestfwd=tcp:{guest}-tcp:{}", crate::echo::start()?);
+                }
+                cmd.args(["-netdev", &network]);
                 cmd.args(["-device", &format!("e1000,netdev=net,mac={GUEST_MAC}")]);
                 cmd.arg("-object").arg(format!("filter-dump,id=capture,netdev=net,file={capture}"));
             }
@@ -474,7 +482,7 @@ pub fn boot_and_watch(
         }
     }
     // What crossed the network card (the last boot's capture, as the sound).
-    if let (true, Network::Isolated(capture)) = (outcome.passed, &last.network) {
+    if let (true, Network::Isolated { capture, .. }) = (outcome.passed, &last.network) {
         match crate::pcap::check_file(capture, &scenario.frames) {
             Ok(count) => println!("xtask: {}: {}: {count} frames", scenario.name, crate::pcap::FILE),
             Err(why) => return Ok(Outcome { passed: false, reason: why, elapsed: start.elapsed(), ..outcome }),
@@ -786,12 +794,16 @@ mod tests {
         let with = |network| arguments_of(None, 1, Vga::Standard, network);
         let pair = |arguments: &[String], a: &str, b: &str| arguments.windows(2).any(|pair| pair == [a, b]);
         assert!(pair(&with(Network::None), "-nic", "none"), "QEMU gives a card, open to the host, by default");
-        let isolated = with(Network::Isolated(PathBuf::from("a,b/net.pcap")));
+        let isolated = with(Network::Isolated { capture: PathBuf::from("a,b/net.pcap"), echo: None });
         assert!(pair(&isolated, "-netdev", "user,id=net,restrict=on"), "{isolated:?}");
         assert!(pair(&isolated, "-device", "e1000,netdev=net,mac=52:54:00:12:34:56"), "{isolated:?}");
         let dump = "filter-dump,id=capture,netdev=net,file=a,,b/net.pcap";
         assert!(pair(&isolated, "-object", dump), "{isolated:?}");
         assert!(pair(&with(Network::Open), "-nic", "user,model=e1000"));
+        let echo = Some(crate::echo::parse("10.0.2.100:7").unwrap());
+        let echoed = with(Network::Isolated { capture: PathBuf::from("net.pcap"), echo });
+        let start = "user,id=net,restrict=on,guestfwd=tcp:10.0.2.100:7-tcp:127.0.0.1:";
+        assert!(echoed.iter().any(|argument| argument.starts_with(start)), "{echoed:?}");
     }
 
     #[test]

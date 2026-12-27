@@ -95,6 +95,9 @@
 //! - `frame = TEXT` (with `net`): the capture must have a frame that reads so
 //!   (`arp who-has 10.0.2.2 tell 10.0.2.15`, `xtask/src/pcap.rs`), one line
 //!   per frame, in order, others between them or not.
+//! - `echo = ADDRESS:PORT` (with `net`): the guest finds there, in QEMU's
+//!   network (`10.0.2.100:7`), a server of `xtask` that sends back what it gets
+//!   (`crate::echo`). It serves one connection for each start of QEMU.
 //! - `vga = vmware`: the guest has the VMware SVGA II card of QEMU (`-vga
 //!   vmware`, 2D only) instead of the standard VGA (`vmsvga-2d`).
 //! - `power-cut = BOOT => MARKER => …` (BOOT before the last): that boot ends
@@ -138,6 +141,7 @@
 //!   which userinit starts after the logon.
 
 use std::fs;
+use std::net::SocketAddrV4;
 use std::path::Path;
 use std::time::Duration;
 
@@ -214,6 +218,9 @@ pub struct Scenario {
     pub audio: Option<Audio>,
     /// The guest has a network card (`net = e1000`), its frames recorded.
     pub net: bool,
+    /// Where it finds the echo server of `xtask` (`echo = 10.0.2.100:7`,
+    /// `crate::echo`), which serves one connection at a time.
+    pub echo: Option<SocketAddrV4>,
     /// The frames that must have crossed it, in order (`frame = TEXT`,
     /// `crate::pcap`).
     pub frames: Vec<String>,
@@ -398,7 +405,7 @@ impl Scenario {
     /// The machine's network card, its frames recorded in `run_dir`.
     pub fn network(&self, run_dir: &Path) -> Network {
         if self.net {
-            Network::Isolated(run_dir.join(crate::pcap::FILE))
+            Network::Isolated { capture: run_dir.join(crate::pcap::FILE), echo: self.echo }
         } else {
             Network::None
         }
@@ -436,6 +443,7 @@ impl Scenario {
             smp: None,
             audio: None,
             net: false,
+            echo: None,
             frames: Vec::new(),
             vga: Vga::Standard,
             sound: Vec::new(),
@@ -566,6 +574,7 @@ impl Scenario {
                     _ => return Err(format!("{}: unknown net `{value}`", at())),
                 },
                 "frame" => sc.frames.push(value.to_string()),
+                "echo" => sc.echo = Some(crate::echo::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "vga" => match value {
                     "vmware" => sc.vga = Vga::Vmware,
                     _ => return Err(format!("{}: unknown vga `{value}`", at())),
@@ -636,8 +645,8 @@ impl Scenario {
         if (!sc.sound.is_empty() || !sc.voices.is_empty()) && sc.audio != Some(Audio::Hda) {
             return Err(format!("{name}/{SCENARIO_FILE}: `sound` or `voice` without `audio = hda`"));
         }
-        if !sc.frames.is_empty() && !sc.net {
-            return Err(format!("{name}/{SCENARIO_FILE}: `frame` without `net = e1000`"));
+        if (!sc.frames.is_empty() || sc.echo.is_some()) && !sc.net {
+            return Err(format!("{name}/{SCENARIO_FILE}: `frame` or `echo` without `net = e1000`"));
         }
         if sc.sound_gap_ms.is_some() && sc.sound.is_empty() {
             return Err(format!("{name}/{SCENARIO_FILE}: `sound-gap` without `sound` tones"));
@@ -1026,8 +1035,14 @@ requires = userland
         let frames = "expect = a\nframe = arp who-has 10.0.2.2 tell 10.0.2.15\nframe = b\n";
         let scenario = Scenario::parse("x", &format!("{frames}net = e1000")).unwrap();
         assert_eq!(scenario.frames, ["arp who-has 10.0.2.2 tell 10.0.2.15", "b"]);
-        assert_eq!(scenario.network(Path::new("run")), Network::Isolated(Path::new("run").join("net.pcap")));
+        let capture = Path::new("run").join("net.pcap");
+        assert_eq!(scenario.network(Path::new("run")), Network::Isolated { capture: capture.clone(), echo: None });
         assert!(Scenario::parse("x", frames).is_err(), "no `net`");
+        let scenario = Scenario::parse("x", "expect = a\nnet = e1000\necho = 10.0.2.100:7").unwrap();
+        let echo = Some("10.0.2.100:7".parse().unwrap());
+        assert_eq!(scenario.network(Path::new("run")), Network::Isolated { capture, echo });
+        assert!(Scenario::parse("x", "expect = a\necho = 10.0.2.100:7").is_err(), "no `net`");
+        assert!(Scenario::parse("x", "expect = a\nnet = e1000\necho = 10.0.2.2:7").is_err());
         assert!(Scenario::parse("x", "expect = a\nnet = rtl8139").is_err());
         assert_eq!(Scenario::parse("x", "expect = a").unwrap().network(Path::new("run")), Network::None);
     }

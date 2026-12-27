@@ -5,8 +5,11 @@
 //! the list for the socket's own: the list has each bound socket, the last one
 //! last.
 //!
-//! Pas encore : le reste, que demande `iphlpapi` (étape 5), et les options que
-//! `wshtcpip` donne par là (IP_TTL…).
+//! `setsockopt` of TCP_NODELAY comes by here too, for the socket that `wshtcpip`
+//! took from the list.
+//!
+//! Pas encore : le reste, que demande `iphlpapi` (étape 5), et les options d'IP
+//! que `wshtcpip` donne par là (IP_TTL…).
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -38,14 +41,32 @@ impl Driver for Tcp {
 struct TcpFile(Arc<Sockets>);
 
 impl TcpFile {
-    /// The entities: the UDP sockets that have an address, in the order they got
-    /// it.
+    /// The entities: the sockets that have an address, in the order they got it.
     fn entities(&self) -> Vec<u8> {
-        let mut numbers: Vec<u32> = self.0.with(|state, _| {
-            state.endpoints.values().filter_map(|endpoint| endpoint.bound.as_ref().map(|bound| bound.number)).collect()
+        let mut sockets: Vec<(u32, u32)> = self.0.with(|state, _| {
+            let kind = |udp| if udp { CL_TL_ENTITY } else { CO_TL_ENTITY };
+            let sockets = state.endpoints.values();
+            sockets.filter_map(|socket| Some((socket.address()?.number, kind(socket.is_udp())))).collect()
         });
-        numbers.sort_unstable();
-        numbers.into_iter().flat_map(|number| entity(CL_TL_ENTITY, number)).collect()
+        sockets.sort_unstable();
+        sockets.into_iter().flat_map(|(number, kind)| entity(kind, number)).collect()
+    }
+
+    /// InfoTdiSetInformationEx: TCP_NODELAY of a socket.
+    fn set(&self, control: &Control) -> Result<Completed, NtStatus> {
+        let set = SetInformation::parse(control.input).ok_or(STATUS_INVALID_PARAMETER)?;
+        let no_delay = (CO_TL_ENTITY, INFO_CLASS_PROTOCOL, INFO_TYPE_CONNECTION, TCP_SOCKET_NODELAY);
+        if (set.entity, set.class, set.kind, set.id) != no_delay {
+            return Err(refuse(control.code));
+        }
+        // A BOOL, or its first byte only: `wshtcpip` lets both through.
+        let value = set.value.first().ok_or(STATUS_INVALID_PARAMETER)?;
+        self.0.with(|state, _| {
+            let mut streams = state.endpoints.values_mut().filter_map(|socket| socket.stream.as_mut());
+            let stream = streams.find(|stream| stream.address.number == set.instance);
+            stream.ok_or(STATUS_INVALID_PARAMETER)?.set_no_delay(*value != 0, &mut state.stack);
+            Ok(Completed::status(STATUS_SUCCESS, 0))
+        })
     }
 
     /// InfoTdiQueryInformationEx: the whole answer, or only its size when the
@@ -67,7 +88,7 @@ impl DeviceControl for TcpFile {
     fn control(&self, control: &Control, _request: &Arc<Request>) -> Result<Io, NtStatus> {
         match control.code {
             IOCTL_TCP_QUERY_INFORMATION_EX => self.query(control).map(Io::Done),
-            IOCTL_TCP_SET_INFORMATION_EX => Err(refuse(control.code)),
+            IOCTL_TCP_SET_INFORMATION_EX => self.set(control).map(Io::Done),
             _ => Err(STATUS_NOT_SUPPORTED),
         }
     }

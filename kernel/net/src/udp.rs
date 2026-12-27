@@ -107,7 +107,7 @@ fn cost(data: &[u8]) -> usize {
     data.len() + OVERHEAD
 }
 
-fn endpoint(end: SocketAddrV4) -> IpEndpoint {
+pub(crate) fn endpoint(end: SocketAddrV4) -> IpEndpoint {
     IpEndpoint::new(IpAddress::Ipv4(*end.ip()), end.port())
 }
 

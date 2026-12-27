@@ -27,6 +27,7 @@
 mod apps;
 mod ci;
 mod docs;
+mod echo;
 mod fat32;
 mod game;
 mod ghost_recon;

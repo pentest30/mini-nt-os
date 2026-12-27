@@ -16,7 +16,9 @@
 //!   takes the record. Each does its two halves under the lock: an event set
 //!   later would wake the program for a record already taken. It is recorded
 //!   again only after the program did what it calls for: a receive for FD_READ, a
-//!   send without room for FD_WRITE.
+//!   send without room for FD_WRITE, an `accept` for FD_ACCEPT. The end of a
+//!   connection (FD_CLOSE) comes once, and that of a `connect` (FD_CONNECT), with
+//!   what it says of them ([`Level`]).
 
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -32,13 +34,33 @@ use io_manager::device_file::{Control, UserEvent};
 use io_manager::request::{Completed, Deferred, Io, Request, UserWrite};
 use ke::dispatcher::IO_NETWORK_INCREMENT;
 
-use crate::endpoint::{done, Endpoint, EndpointFile};
+use crate::endpoint::{done, Endpoint, EndpointFile, Waiting};
 use crate::sockets::State;
 
 /// The sockets of a call at most (`msafd` gives 64).
 const SOCKETS: usize = 1024;
 /// Those of all the calls that wait: they are in the kernel's memory.
 const WATCHED: usize = 16 * 1024;
+
+/// The events that make FD_CONNECT, and those that make FD_CLOSE.
+const CALLED: u32 = AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL;
+const CLOSED: u32 = AFD_EVENT_DISCONNECT | AFD_EVENT_ABORT | AFD_EVENT_CLOSE;
+
+/// What can be done with a socket now.
+#[derive(Clone, Copy)]
+pub(crate) struct Level {
+    /// `AFD_EVENT_*`.
+    pub(crate) events: u32,
+    /// How its `connect` ended, and its connection, if they did.
+    pub(crate) connect: NtStatus,
+    pub(crate) close: NtStatus,
+}
+
+impl Default for Level {
+    fn default() -> Self {
+        Self { events: 0, connect: STATUS_SUCCESS, close: STATUS_SUCCESS }
+    }
+}
 
 /// A socket of a `select`.
 struct Watched {
@@ -97,15 +119,31 @@ pub(crate) struct Selection {
     /// What would be recorded if it came.
     armed: u32,
     /// What came since the last `WSAEnumNetworkEvents`.
-    recorded: u32,
+    recorded: Level,
 }
 
 impl Selection {
+    fn new(event: Arc<dyn UserEvent>, asked: u32) -> Self {
+        Self { event, asked, armed: u32::MAX, recorded: Level::default() }
+    }
+
+    /// The same, for the socket of a connection that this one accepted.
+    pub(crate) fn again(&self) -> Self {
+        Self::new(self.event.clone(), self.asked)
+    }
+
     /// Records what `level` has; whether there is something new.
-    fn record(&mut self, level: u32) -> bool {
-        let new = level & self.asked & self.armed;
+    fn record(&mut self, level: Level) -> bool {
+        let new = level.events & self.asked & self.armed;
         self.armed &= !new;
-        self.recorded |= new;
+        self.recorded.events |= new;
+        if new & CALLED != 0 {
+            self.recorded.connect = level.connect;
+        }
+        if new & CLOSED != 0 {
+            self.armed &= !CLOSED;
+            self.recorded.close = level.close;
+        }
         new != 0
     }
 
@@ -136,7 +174,7 @@ impl State {
             match self.endpoints.get_mut(&socket.id) {
                 Some(endpoint) if endpoint.looked != self.looks => {
                     endpoint.looked = self.looks;
-                    endpoint.level = endpoint.ready(&self.stack);
+                    endpoint.level = endpoint.ready(&self.stack).events;
                 }
                 _ => {}
             }
@@ -184,22 +222,25 @@ impl Endpoint {
     /// What can be done with it now (`AFD_EVENT_*`). There is room to send if the
     /// longest datagram has: a program that sends after a `select` is not told
     /// each time that it would block.
-    fn ready(&self, stack: &net::Stack) -> u32 {
+    fn ready(&self, stack: &net::Stack) -> Level {
+        let sends = !self.send_closed && !self.waiting.iter().any(Waiting::is_send);
+        if let Some(stream) = &self.stream {
+            return stream.level(sends, self.receive_closed, stack);
+        }
         if !self.is_udp() {
-            return 0;
+            return Level::default();
         }
         let bound = self.bound.as_ref();
-        let sends_wait = self.waiting.iter().any(|waiting| waiting.is_send());
         let room =
             bound.is_none_or(|bound| stack.has_room_udp(&bound.port, net::DATAGRAM_BYTES, self.send_window as usize));
         let mut level = 0;
         if !self.receive_closed && bound.is_some_and(|bound| stack.is_readable_udp(&bound.port)) {
             level |= AFD_EVENT_RECEIVE;
         }
-        if room && !sends_wait && !self.send_closed {
+        if room && sends {
             level |= AFD_EVENT_SEND;
         }
-        level
+        Level { events: level, ..Level::default() }
     }
 }
 
@@ -235,7 +276,7 @@ impl EndpointFile {
                     other.info.exclusive != 0 && other.sockets.iter().any(|socket| poll.watches(socket.id))
                 });
             }
-            let level = |id| state.endpoints.get(&id).map_or(0, |endpoint| endpoint.ready(&state.stack));
+            let level = |id| state.endpoints.get(&id).map_or(0, |endpoint| endpoint.ready(&state.stack).events);
             if let Some(completed) = poll.look(now, level) {
                 return Ok(Io::Done(completed));
             }
@@ -257,11 +298,8 @@ impl EndpointFile {
     /// AfdEventSelect: another one, or none, takes the place of the last.
     pub(crate) fn event_select(&self, control: &Control) -> Result<Completed, NtStatus> {
         let EventSelect { event, events } = EventSelect::parse(control.input).ok_or(STATUS_INVALID_PARAMETER)?;
-        let selection = if event == 0 || events == 0 {
-            None
-        } else {
-            Some(Selection { event: control.user.event(event)?, asked: events, armed: u32::MAX, recorded: 0 })
-        };
+        let selection =
+            if event == 0 || events == 0 { None } else { Some(Selection::new(control.user.event(event)?, events)) };
         let before = self.with(|endpoint, _| Ok(core::mem::replace(&mut endpoint.selection, selection)))?;
         drop(before);
         Ok(done())
@@ -272,13 +310,17 @@ impl EndpointFile {
     pub(crate) fn network_events(&self, control: &Control) -> Result<Completed, NtStatus> {
         let event = NetworkEvents::event_to_reset(control.input).ok_or(STATUS_INVALID_PARAMETER)?;
         let to_reset = if event == 0 { None } else { Some(control.user.event(event)?) };
-        let events = self.with(|endpoint, _| {
+        let came = self.with(|endpoint, _| {
             if let Some(event) = &to_reset {
                 event.reset();
             }
-            Ok(endpoint.selection.as_mut().map_or(0, |selection| core::mem::take(&mut selection.recorded)))
+            let selection = endpoint.selection.as_mut();
+            Ok(selection.map_or_else(Level::default, |selection| core::mem::take(&mut selection.recorded)))
         })?;
-        let answer = NetworkEvents { event, events, status: [0; 10] };
+        let mut status = [0; 10];
+        status[FD_CONNECT_BIT] = came.connect.0 as i32;
+        status[FD_CLOSE_BIT] = came.close.0 as i32;
+        let answer = NetworkEvents { event, events: came.events, status };
         let write = UserWrite { address: control.input_address, bytes: answer.to_bytes().into() };
         Ok(Completed { writes: Vec::from([write]), ..done() })
     }

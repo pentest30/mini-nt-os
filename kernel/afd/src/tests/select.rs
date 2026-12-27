@@ -11,17 +11,12 @@ const ENDLESS: i64 = i64::MAX;
 /// A second, in 100 ns.
 const SECOND: u64 = 10_000_000;
 
-/// The sockets of a machine whose clock is the test's.
-fn sockets() -> Arc<Sockets> {
-    Sockets::new(net::Stack::new(None, 1, 0), 1, || NOW.get(), || WOKEN.set(WOKEN.get() + 1))
-}
-
 /// What a `select` says of its sockets.
 #[derive(Debug, PartialEq, Eq)]
-struct Said {
-    status: NtStatus,
+pub(super) struct Said {
+    pub(super) status: NtStatus,
     /// The handle of each, and what came to it.
-    sockets: Vec<(u32, u32)>,
+    pub(super) sockets: Vec<(u32, u32)>,
 }
 
 fn said(completed: &Completed) -> Said {
@@ -39,47 +34,47 @@ fn question(timeout: i64, exclusive: u32, sockets: &[(u32, u32)]) -> Vec<u8> {
     bytes
 }
 
-impl Udp {
+impl Caller {
     /// Gives the program handles to `others`, from 4.
-    fn knows(&self, others: &[&Udp]) {
+    pub(super) fn knows(&self, others: &[&Caller]) {
         *self.program.files.borrow_mut() = others.iter().map(|other| DeviceFile::create(other.file.clone())).collect();
     }
 
-    fn select_as(&self, thread: u32, bytes: &[u8]) -> Result<Option<Said>, NtStatus> {
+    pub(super) fn select_as(&self, thread: u32, bytes: &[u8]) -> Result<Option<Said>, NtStatus> {
         Ok(self.ask_as(thread, IOCTL_AFD_SELECT, bytes, bytes)?.map(|completed| said(&completed)))
     }
 
-    fn select(&self, timeout: i64, sockets: &[(u32, u32)]) -> Option<Said> {
+    pub(super) fn select(&self, timeout: i64, sockets: &[(u32, u32)]) -> Option<Said> {
         self.select_as(4, &question(timeout, 0, sockets)).unwrap()
     }
 
     /// The ends of the `select`s that waited.
-    fn selected(&self) -> Vec<Said> {
+    pub(super) fn selected(&self) -> Vec<Said> {
         self.ends().iter().map(said).collect()
     }
 
-    fn event_select(&self, event: u32, events: u32) -> Result<Completed, NtStatus> {
+    pub(super) fn event_select(&self, event: u32, events: u32) -> Result<Completed, NtStatus> {
         self.ask(IOCTL_AFD_EVENT_SELECT, &words(&[event, events]), &[])
     }
 
     /// `WSAEnumNetworkEvents`: what came; the answer is where the question was.
-    fn came(&self, event: u32) -> Result<u32, NtStatus> {
+    pub(super) fn came(&self, event: u32) -> Result<u32, NtStatus> {
+        let (events, status) = self.came_how(event)?;
+        assert_eq!(status, [0; 10]);
+        Ok(events)
+    }
+
+    /// The same, and how each ended.
+    pub(super) fn came_how(&self, event: u32) -> Result<(u32, [u32; 10]), NtStatus> {
         let mut question = [0xEE; 48];
         question[..4].copy_from_slice(&event.to_le_bytes());
         self.program.put(ARRAY, &question);
         let completed = self.ask(IOCTL_AFD_ENUM_NETWORK_EVENTS, &question, &[])?;
         assert_eq!((completed.information, completed.data.len()), (0, 0));
         let answer = self.program.at(ARRAY, 48);
-        assert_eq!((&answer[..4], &answer[8..]), (&event.to_le_bytes()[..], &[0; 40][..]));
-        Ok(u32::from_le_bytes(answer[4..8].try_into().unwrap()))
-    }
-
-    /// A new event of the program, whose handle is the first.
-    fn event(&self, sockets: &Arc<Sockets>) -> Arc<Event> {
-        let event =
-            Arc::new(Event { sockets: sockets.clone(), signalled: AtomicBool::new(false), sets: AtomicU32::new(0) });
-        self.program.events.borrow_mut().push(event.clone());
-        event
+        let word = |at: usize| u32::from_le_bytes(answer[4 * at..][..4].try_into().unwrap());
+        assert_eq!(word(0), event);
+        Ok((word(1), core::array::from_fn(|at| word(at + 2))))
     }
 }
 
@@ -96,8 +91,8 @@ fn success(sockets: &[(u32, u32)]) -> Said {
 
 #[test]
 fn a_select_says_what_each_socket_has_now() {
-    let sockets = sockets();
-    let (one, two) = (Udp::bound(&sockets, 1000), Udp::bound(&sockets, 2000));
+    let sockets = timed_sockets();
+    let (one, two) = (Caller::udp_at(&sockets, 1000), Caller::udp_at(&sockets, 2000));
     one.knows(&[&one, &two]);
     let nothing = Said { status: STATUS_TIMEOUT, sockets: vec![(4, 0), (8, 0)] };
     assert_eq!(one.select(0, &[(4, READ), (8, READ)]), Some(nothing));
@@ -113,10 +108,10 @@ fn a_select_says_what_each_socket_has_now() {
     assert_eq!(one.select(0, &[(8, READ)]).unwrap().status, STATUS_TIMEOUT);
 
     // A socket without an address has room; a control file has nothing.
-    let new = Udp::new(&sockets);
+    let new = Caller::udp(&sockets);
     new.knows(&[&new]);
     assert_eq!(new.select(0, &[(4, READ | WRITE)]), Some(success(&[(4, WRITE)])));
-    let control = Udp { file: Arc::new(EndpointFile::open(&sockets)), program: Program::new(), ends: Ends::default() };
+    let control = Caller::control(&sockets);
     control.knows(&[&control, &one]);
     assert_eq!(control.select(0, &[(4, u32::MAX)]).unwrap().status, STATUS_TIMEOUT);
     assert_eq!(control.select(0, &[(8, WRITE)]), Some(success(&[(8, WRITE)])), "it asks for others");
@@ -124,8 +119,8 @@ fn a_select_says_what_each_socket_has_now() {
 
 #[test]
 fn a_select_waits_for_a_socket_or_for_its_time() {
-    let sockets = sockets();
-    let (one, two) = (Udp::bound(&sockets, 1000), Udp::bound(&sockets, 2000));
+    let sockets = timed_sockets();
+    let (one, two) = (Caller::udp_at(&sockets, 1000), Caller::udp_at(&sockets, 2000));
     one.knows(&[&one, &two]);
     two.knows(&[&two]);
     NOW.set(5 * SECOND);
@@ -152,8 +147,8 @@ fn a_select_waits_for_a_socket_or_for_its_time() {
 
 #[test]
 fn a_select_sees_what_the_programs_change() {
-    let sockets = sockets();
-    let socket = Udp::bound(&sockets, 1000);
+    let sockets = timed_sockets();
+    let socket = Caller::udp_at(&sockets, 1000);
     socket.knows(&[&socket]);
     // Smaller than the longest datagram: room again once nothing is on its way.
     set(&*socket.file, AFD_INFO_SEND_WINDOW_SIZE, 100).unwrap();
@@ -172,7 +167,7 @@ fn a_select_sees_what_the_programs_change() {
     settle(&sockets);
     socket.send_to(end(LOOP, 1000), b"to itself", 0).unwrap();
     settle(&sockets);
-    let ready = |socket: &Udp| socket.select(0, &[(4, READ | WRITE)]).unwrap().sockets[0].1;
+    let ready = |socket: &Caller| socket.select(0, &[(4, READ | WRITE)]).unwrap().sockets[0].1;
     assert_eq!(ready(&socket), READ | WRITE);
     socket.ask(IOCTL_AFD_DISCONNECT, &[&words(&[AFD_DISCONNECT_SEND])[..], &[0; 12]].concat(), &[]).unwrap();
     assert_eq!(ready(&socket), READ);
@@ -185,9 +180,9 @@ fn a_send_that_waits_leaves_no_room() {
     let mut stack = net::Stack::new(Some(Box::new(Deserted)), 1, 0);
     stack.set_address(Ipv4Addr::new(10, 0, 2, 15), 24, None).unwrap();
     let sockets = Sockets::new(stack, 1, || NOW.get(), || {});
-    let socket = Udp::bound(&sockets, 1000);
+    let socket = Caller::udp_at(&sockets, 1000);
     socket.knows(&[&socket]);
-    let event = socket.event(&sockets);
+    let event = socket.event();
     socket.event_select(EVENTS, WRITE).unwrap();
     assert_eq!((event.state(), socket.came(EVENTS)), ((true, 1), Ok(WRITE)));
 
@@ -204,9 +199,9 @@ fn a_send_that_waits_leaves_no_room() {
 
 #[test]
 fn a_select_ends_with_what_it_is_asked_on() {
-    let sockets = sockets();
-    let (one, two) = (Udp::bound(&sockets, 1000), Udp::bound(&sockets, 2000));
-    let asker = Udp::bound(&sockets, 3000);
+    let sockets = timed_sockets();
+    let (one, two) = (Caller::udp_at(&sockets, 1000), Caller::udp_at(&sockets, 2000));
+    let asker = Caller::udp_at(&sockets, 3000);
     asker.knows(&[&one, &two]);
     let both = question(ENDLESS, 0, &[(4, READ), (8, READ)]);
     let cancelled = |sockets: &[(u32, u32)]| Said { status: STATUS_CANCELLED, sockets: sockets.to_vec() };
@@ -228,8 +223,8 @@ fn a_select_ends_with_what_it_is_asked_on() {
 
 #[test]
 fn an_exclusive_select_takes_the_place_of_the_last() {
-    let sockets = sockets();
-    let (one, two) = (Udp::bound(&sockets, 1000), Udp::bound(&sockets, 2000));
+    let sockets = timed_sockets();
+    let (one, two) = (Caller::udp_at(&sockets, 1000), Caller::udp_at(&sockets, 2000));
     one.knows(&[&one, &two]);
     let ask = |exclusive, handle| one.select_as(4, &question(ENDLESS, exclusive, &[(handle, READ)]));
     for (exclusive, handle) in [(1, 4), (1, 8), (0, 4)] {
@@ -244,8 +239,8 @@ fn an_exclusive_select_takes_the_place_of_the_last() {
 
 #[test]
 fn a_select_that_makes_no_sense_is_refused() {
-    let sockets = sockets();
-    let socket = Udp::bound(&sockets, 1000);
+    let sockets = timed_sockets();
+    let socket = Caller::udp_at(&sockets, 1000);
     socket.knows(&[&socket]);
     /// A file that is not AFD's.
     struct Other;
@@ -281,9 +276,9 @@ fn a_select_that_makes_no_sense_is_refused() {
 
 #[test]
 fn an_event_says_once_what_came_until_the_program_answers_it() {
-    let sockets = sockets();
-    let (one, two) = (Udp::bound(&sockets, 1000), Udp::bound(&sockets, 2000));
-    let event = one.event(&sockets);
+    let sockets = timed_sockets();
+    let (one, two) = (Caller::udp_at(&sockets, 1000), Caller::udp_at(&sockets, 2000));
+    let event = one.event();
     let send = || {
         two.send_to(end(LOOP, 1000), b"datagram", 0).unwrap();
         settle(&sockets);
@@ -311,9 +306,9 @@ fn an_event_says_once_what_came_until_the_program_answers_it() {
 
 #[test]
 fn another_selection_forgets_the_last() {
-    let sockets = sockets();
-    let (one, two) = (Udp::bound(&sockets, 1000), Udp::bound(&sockets, 2000));
-    let (first, second) = (one.event(&sockets), one.event(&sockets));
+    let sockets = timed_sockets();
+    let (one, two) = (Caller::udp_at(&sockets, 1000), Caller::udp_at(&sockets, 2000));
+    let (first, second) = (one.event(), one.event());
     one.event_select(EVENTS, READ | WRITE).unwrap();
     assert_eq!(first.state(), (true, 1), "room to send, now");
     two.send_to(end(LOOP, 1000), b"datagram", 0).unwrap();
