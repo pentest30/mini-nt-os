@@ -13,7 +13,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
 | 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur, WSAAsyncSelect, ConnectEx | fait |
-| 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | `iphlpapi`, DHCP : faits |
+| 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | fait |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
 | 7 | Le navigateur, au choix du mainteneur | |
 
@@ -580,3 +580,24 @@ un chemin qui finit par `\` échouait. C'est corrigé dans `cm`, à part.
 - Une passerelle et un serveur de noms donnés par le bail : sur un réseau coupé (`restrict=on`), QEMU n'en met pas dans
   ses offres.
 - Le renouvellement que le service fait seul, à la moitié du bail (12 h ici), et un bail qui expire.
+
+## Étape 5, troisième pas — Trouver une machine par son nom (2026-12-27)
+
+`gethostbyname` et `getaddrinfo` répondent (scénario `dns`, AMD et Intel, quatre processeurs). Le noyau n'y a rien gagné
+de neuf.
+
+**Le service.** Dnscache (`dnsrslvr.dll` dans `svchost -k NetworkService`, sous le compte NetworkService) n'est pas non
+plus dans la ruche épinglée : la couche Mino l'inscrit d'après `nettcpip.inf`. Un programme lui demande un nom par RPC
+(`ncalrpc`). Il cherche dans son cache, où il a mis le fichier `hosts`, puis interroge par UDP le serveur de noms de la
+carte : `NameServer`, écrit par l'utilisateur, sinon `DhcpNameServer`, celui du bail.
+
+**Ce que le scénario montre** (`tests/native/dns1.c`, le shell d'Administrator).
+- `localhost`, du fichier `hosts` ; le nom de la machine, dont l'adresse vient de DHCP.
+- Un nom qu'un serveur connaît, puis le même sans nouvelle question (le cache), un alias, un nom que personne n'a
+  (WSAHOST_NOT_FOUND).
+- Une connexion TCP à une machine appelée par son nom.
+- `ipconfig /flushdns` : le nom est redemandé.
+
+**Le serveur de noms du scénario** est un thread du programme, sur 127.0.0.1, que la carte a pour serveur fixe : QEMU ne
+laisse passer aucun datagramme vers un serveur de noms quand le réseau est coupé. Aucune question ne traverse donc la
+carte en CI.

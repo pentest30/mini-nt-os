@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **Une machine se trouve par son nom** (`claude/m9-dns`, M9, `tools/mkhive`, `xtask` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-5-troisième-pas--trouver-une-machine-par-son-nom-2026-12-27)).
+  - **Fait** : le service DNS de ReactOS (Dnscache) démarre avec le système ; `gethostbyname`, `getaddrinfo`,
+    `ipconfig /flushdns`. L'étape 5 est finie.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `dns`.
+  - **Dépend** de la PR du service DHCP, dont sa branche part.
+  - **Ensuite** : l'étape 6, 100 Mio d'un serveur HTTP de `xtask` et leur SHA-256.
+
 - **La carte reçoit son adresse par DHCP** (`claude/m9-dhcp`, M9, `tools/mkhive`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-5-deuxième-pas--ladresse-vient-de-dhcp-2026-12-27)).
   - **Fait** : le service DHCP de ReactOS démarre avec le système ; `ipconfig /all`, `/renew` et `/release`.
@@ -9,7 +17,6 @@
     renouvellement à la moitié du bail, VirtualBox.
   - **Dépend** des PR [354](https://github.com/pentest30/mini-nt-os/pull/354) à
     [359](https://github.com/pentest30/mini-nt-os/pull/359), dont sa branche part.
-  - **Ensuite** : Dnscache, le service des noms.
 
 - **`iphlpapi` répond, et une carte sans adresse peut en demander une** (`claude/m9-iphlpapi`, M9, `kernel/net`,
   `kernel/afd`, `abi`, `ntoskrnl` ;
