@@ -121,5 +121,6 @@ io-manager       = { path = "../io" }
 hda              = { path = "../../drivers/audio/hda" }
 e1000            = { path = "../../drivers/net/e1000" }
 net              = { path = "../net" }
+afd              = { path = "../afd" }
 x86_64           = { workspace = true }
 log              = { workspace = true }

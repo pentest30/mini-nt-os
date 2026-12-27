@@ -12,7 +12,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 2 | La crate `kernel/net` et `smoltcp`, la boucle locale, un `ping` | fait |
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
-| 4 | AFD : UDP, TCP en client puis en serveur, `select`, les événements | |
+| 4 | AFD : ouvrir un socket (fait), UDP, TCP en client puis en serveur, `select`, les événements | en cours |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
 | 7 | Le navigateur, au choix du mainteneur | |
@@ -40,8 +40,8 @@ Relevé le 2026-12-26 dans les sources de ReactOS 0.4.16 (`51bfc703`), lues comm
 - **Les catalogues de Winsock** ne sont pas dans la ruche épinglée : ils viennent de `nettcpip.inf`, que `syssetup`
   installe, et `xtask` depuis l'étape 3.
 
-Ce qui manque à Mino pour cela, avant toute pile : NtCreateFile refuse un attribut étendu ; un contrôle de périphérique
-(`io::device_file::Control`) ne sait pas trouver le fichier d'un autre handle.
+Ce qui manque encore à Mino pour cela : un contrôle de périphérique (`io::device_file::Control`) ne sait pas trouver le
+fichier d'un autre handle, ce que demandent AFD_SELECT et AFD_ACCEPT.
 
 ## Étape 1 — La carte et sa première trame (2026-12-26)
 
@@ -215,7 +215,7 @@ trace temporaire des appels système, retirée depuis, a donné l'ordre des dema
 Les services Tcpip, Dhcp et Dnscache de ce même fichier attendent l'étape 5. TCP et l'IP brut portent le même numéro de
 catalogue, 1003 : c'est ainsi dans le fichier de ReactOS.
 
-**Les deux blocages du noyau.**
+**Les deux blocages du noyau**, levés à l'étape 4.
 1. NtCreateFile refuse tout attribut étendu (`STATUS_EAS_NOT_SUPPORTED`), avant même de chercher le nom.
 2. `\Device\Afd` n'existe pas.
 
@@ -240,3 +240,28 @@ toujours le socket en asynchrone et attend lui-même sur un événement. Chaque 
 
 **Un défaut de ReactOS** vu au passage : quand l'ouverture échoue, `WSPSocket` libère deux fois son tampon (« Trying to
 free an invalid address »). Il ne se montre que sur cet échec : rien à corriger une fois AFD là.
+
+## Étape 4, premier pas — Ouvrir un socket (2026-12-26)
+
+`socket` et `closesocket` réussissent pour TCP, UDP et ICMP (scénario `winsock`, AMD et Intel). Rien ne passe encore par
+la pile.
+
+**L'attribut étendu de NtCreateFile** (`sys::file`). Sa liste est copiée du processus et vérifiée avant toute recherche du
+nom, comme par IoCreateFile : 64 Kio au plus, chaque entrée dans le tampon, son nom fini par un nul, la suivante plus loin
+et alignée sur 4 octets (`abi::file::ExtendedAttribute`). Une longueur sans tampon ne compte pas. Le fichier d'un pilote la
+reçoit avant que l'appelant ait son handle (`io::device_file::DeviceControl::set_extended_attributes`) ; un pilote qui n'en
+attend pas la refuse. Les volumes et les tubes la refusent aussi (`STATUS_EAS_NOT_SUPPORTED`), sans créer le fichier.
+
+**`\Device\Afd`** (`kernel/afd`, structures dans `abi::afd`), présent avec ou sans carte réseau :
+- tout nom s'ouvre sous le périphérique, comme dans ReactOS : `Endpoint`, `AsyncSelectHlp` ;
+- avec l'attribut, le fichier est un socket. Son transport n'est pas vérifié à l'ouverture : ReactOS non plus ne le
+  cherche qu'au premier `bind` ;
+- AFD_GET_INFO et AFD_SET_INFO : les deux tampons (8 Kio, comme XP), le mode non bloquant, SO_OOBINLINE, ce qui attend
+  d'être lu (rien) ;
+- AFD_SET_CONTEXT, AFD_GET_CONTEXT et sa taille : ce que `msafd` range avec le socket.
+
+**Écart avec ReactOS** : son AFD ne change la taille d'un tampon que sur un socket sans connexion, ou déjà connecté ; Mino la
+change toujours, comme XP. `msafd` plafonne lui-même le tampon de réception à 8 Kio.
+
+**Pas encore** : le reste. Un contrôle qu'AFD connaît mais ne sert pas rend `STATUS_NOT_IMPLEMENTED`, que Winsock traduit
+en 10045 (WSAEOPNOTSUPP) ; il est journalisé une fois.

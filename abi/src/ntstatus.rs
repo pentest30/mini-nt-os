@@ -66,6 +66,9 @@ pub const STATUS_BUFFER_OVERFLOW: NtStatus = NtStatus(0x8000_0005);
 /// NtQueryDirectoryFile: no entry left to return.
 pub const STATUS_NO_MORE_FILES: NtStatus = NtStatus(0x8000_0006);
 pub const STATUS_DEVICE_BUSY: NtStatus = NtStatus(0x8000_0011);
+/// NtCreateFile: the extended attributes are not laid out as a list of
+/// FILE_FULL_EA_INFORMATION.
+pub const STATUS_EA_LIST_INCONSISTENT: NtStatus = NtStatus(0x8000_0014);
 pub const STATUS_PARTIAL_COPY: NtStatus = NtStatus(0x8000_000D);
 pub const STATUS_NO_MORE_ENTRIES: NtStatus = NtStatus(0x8000_001A);
 pub const STATUS_UNSUCCESSFUL: NtStatus = NtStatus(0xC000_0001);
@@ -105,6 +108,10 @@ pub const STATUS_NOT_COMMITTED: NtStatus = NtStatus(0xC000_002D);
 pub const STATUS_PORT_MESSAGE_TOO_LONG: NtStatus = NtStatus(0xC000_002F);
 pub const STATUS_INVALID_PARAMETER_MIX: NtStatus = NtStatus(0xC000_0030);
 pub const STATUS_EAS_NOT_SUPPORTED: NtStatus = NtStatus(0xC000_004F);
+/// More bytes of extended attributes than the kernel takes.
+pub const STATUS_EA_TOO_LARGE: NtStatus = NtStatus(0xC000_0050);
+/// The control is not one of the device's.
+pub const STATUS_NOT_SUPPORTED: NtStatus = NtStatus(0xC000_00BB);
 pub const STATUS_OBJECT_NAME_INVALID: NtStatus = NtStatus(0xC000_0033);
 pub const STATUS_OBJECT_NAME_NOT_FOUND: NtStatus = NtStatus(0xC000_0034);
 pub const STATUS_OBJECT_NAME_COLLISION: NtStatus = NtStatus(0xC000_0035);

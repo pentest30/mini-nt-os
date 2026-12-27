@@ -8,7 +8,10 @@
  *   the registry only);
  * - the computer's name, a service's port and a host's address (mswsock, the
  *   provider of names);
- * - a socket of each kind (msafd, which opens \Device\Afd\Endpoint).
+ * - a socket of each kind (msafd, which opens \Device\Afd\Endpoint), the
+ *   values that the kernel keeps for it, and its bind;
+ * - the extended attributes of NtCreateFile, by which msafd says what socket it
+ *   wants: on a file, which takes none, and laid out as they cannot be.
  *
  * Each result goes to the debug port (DbgPrint), where the scenario looks
  * for it; the program ends with EXIT_STATUS.
@@ -30,6 +33,16 @@ typedef unsigned int SOCKET;
 #define SOCK_DGRAM 2
 #define SOCK_RAW 3
 #define IPPROTO_ICMP 1
+#define SOL_SOCKET 0xFFFF
+#define SO_SNDBUF 0x1001
+#define SO_RCVBUF 0x1002
+#define FIONBIO 0x8004667E
+#define FIONREAD 0x4004667F
+#define GENERIC_READ 0x80000000
+#define SYNCHRONIZE 0x00100000
+#define OBJ_CASE_INSENSITIVE 0x40
+#define FILE_OPEN 1
+#define FILE_OPEN_IF 3
 
 /* The i386 layouts of winsock2.h. */
 typedef struct {
@@ -80,6 +93,50 @@ typedef struct {
     char *s_proto;
 } SERVENT;
 
+typedef struct {
+    WORD family;
+    WORD port;
+    DWORD address;
+    char zero[8];
+} SOCKADDR_IN;
+
+typedef struct {
+    WORD length;
+    WORD maximum;
+    const WCHAR *buffer;
+} UNICODE_STRING;
+
+typedef struct {
+    DWORD length;
+    void *root;
+    UNICODE_STRING *name;
+    DWORD attributes;
+    void *security;
+    void *quality;
+} OBJECT_ATTRIBUTES;
+
+typedef struct {
+    DWORD status;
+    DWORD information;
+} IO_STATUS_BLOCK;
+
+/* FILE_FULL_EA_INFORMATION with a name of three characters and a value of
+   four bytes. */
+typedef struct {
+    DWORD next;
+    unsigned char flags;
+    unsigned char name_length;
+    WORD value_length;
+    char name[4];
+    char value[4];
+} EA;
+
+_Static_assert(sizeof(EA) == 16, "EA");
+
+__declspec(dllimport) DWORD __stdcall NtCreateFile(void **file, DWORD access, OBJECT_ATTRIBUTES *attributes,
+                                                  IO_STATUS_BLOCK *iosb, void *allocation, DWORD file_attributes,
+                                                  DWORD share, DWORD disposition, DWORD options, void *ea, DWORD length);
+__declspec(dllimport) DWORD __stdcall NtClose(void *handle);
 __declspec(dllimport) unsigned long __cdecl DbgPrint(const char *format, ...);
 __declspec(dllimport) void __stdcall ExitProcess(UINT code);
 __declspec(dllimport) int __stdcall WSAStartup(WORD version, WSADATA *data);
@@ -91,9 +148,44 @@ __declspec(dllimport) HOSTENT *__stdcall gethostbyname(const char *name);
 __declspec(dllimport) SERVENT *__stdcall getservbyname(const char *name, const char *protocol);
 __declspec(dllimport) SOCKET __stdcall socket(int family, int type, int protocol);
 __declspec(dllimport) int __stdcall closesocket(SOCKET socket);
+__declspec(dllimport) int __stdcall bind(SOCKET socket, const SOCKADDR_IN *address, int length);
+__declspec(dllimport) int __stdcall ioctlsocket(SOCKET socket, long command, DWORD *argument);
+__declspec(dllimport) int __stdcall getsockopt(SOCKET socket, int level, int option, char *value, int *length);
+__declspec(dllimport) int __stdcall setsockopt(SOCKET socket, int level, int option, const char *value, int length);
 
 static WSADATA data;
 static WSAPROTOCOL_INFOW protocols[8];
+
+/* 0, or Winsock's error. */
+static int error_of(int result)
+{
+    return result == 0 ? 0 : WSAGetLastError();
+}
+
+static int option(SOCKET s, int option)
+{
+    int value = -1, length = sizeof(value);
+
+    getsockopt(s, SOL_SOCKET, option, (char *)&value, &length);
+    return value;
+}
+
+/* What the kernel keeps for the socket: its two buffers, what waits to be read,
+   whether its calls wait. */
+static void values(const char *kind, SOCKET s)
+{
+    SOCKADDR_IN any = { AF_INET, 0, 0, { 0 } };
+    int size = 5000, read, block;
+    DWORD waiting = ~0u, on = 1;
+
+    DbgPrint("[sock] %s buffers: %d to receive, %d to send\n", kind, option(s, SO_RCVBUF), option(s, SO_SNDBUF));
+    setsockopt(s, SOL_SOCKET, SO_SNDBUF, (const char *)&size, sizeof(size));
+    DbgPrint("[sock] %s buffer to send: %d\n", kind, option(s, SO_SNDBUF));
+    read = error_of(ioctlsocket(s, FIONREAD, &waiting));
+    block = error_of(ioctlsocket(s, FIONBIO, &on));
+    DbgPrint("[sock] %s FIONREAD: error %d, %lu bytes; FIONBIO: error %d\n", kind, read, waiting, block);
+    DbgPrint("[sock] bind %s: error %d\n", kind, error_of(bind(s, &any, sizeof(any))));
+}
 
 static void try_socket(const char *kind, int type, int protocol)
 {
@@ -104,6 +196,7 @@ static void try_socket(const char *kind, int type, int protocol)
         return;
     }
     DbgPrint("[sock] socket %s: opened\n", kind);
+    values(kind, s);
     DbgPrint("[sock] closesocket %s: %d\n", kind, closesocket(s));
 }
 
@@ -135,6 +228,43 @@ static void names(void)
         DbgPrint("[sock] gethostbyname localhost: error %d\n", WSAGetLastError());
 }
 
+static DWORD open_with(const WCHAR *path, WORD characters, DWORD disposition, void *ea, DWORD length)
+{
+    UNICODE_STRING name = { characters * 2, characters * 2, path };
+    OBJECT_ATTRIBUTES attributes = { sizeof(attributes), 0, &name, OBJ_CASE_INSENSITIVE, 0, 0 };
+    IO_STATUS_BLOCK iosb;
+    void *file;
+    DWORD status = NtCreateFile(&file, GENERIC_READ | SYNCHRONIZE, &attributes, &iosb, 0, 0, 7, disposition, 0, ea, length);
+
+    if (status == 0)
+        NtClose(file);
+    return status;
+}
+
+#define OPEN_WITH(path, disposition, ea, length) \
+    open_with(path, sizeof(path) / sizeof(WCHAR) - 1, disposition, ea, length)
+
+static void extended_attributes(void)
+{
+    static EA ea = { 0, 0, 3, 4, "One", { 1, 2, 3, 4 } };
+    static const WCHAR ntdll[] = L"\\SystemRoot\\system32\\ntdll.dll";
+    static const WCHAR absent[] = L"\\SystemRoot\\absent.txt";
+    static const WCHAR endpoint[] = L"\\Device\\Afd\\Endpoint";
+
+    DbgPrint("[sock] a file with an attribute: %08lx, without: %08lx\n",
+             OPEN_WITH(ntdll, FILE_OPEN, &ea, sizeof(ea)), OPEN_WITH(ntdll, FILE_OPEN, 0, sizeof(ea)));
+    DbgPrint("[sock] a file to create with an attribute: %08lx, and it is not: %08lx\n",
+             OPEN_WITH(absent, FILE_OPEN_IF, &ea, sizeof(ea)), OPEN_WITH(absent, FILE_OPEN, 0, 0));
+    DbgPrint("[sock] AFD with an attribute that is not its own: %08lx, without: %08lx\n",
+             OPEN_WITH(endpoint, FILE_OPEN_IF, &ea, sizeof(ea)), OPEN_WITH(endpoint, FILE_OPEN_IF, 0, 0));
+    ea.next = 4;
+    DbgPrint("[sock] an attribute inside another: %08lx\n", OPEN_WITH(endpoint, FILE_OPEN_IF, &ea, sizeof(ea)));
+    ea.next = 0;
+    DbgPrint("[sock] an attribute cut short: %08lx, out of the process: %08lx\n",
+             OPEN_WITH(endpoint, FILE_OPEN_IF, &ea, sizeof(ea) - 1),
+             OPEN_WITH(endpoint, FILE_OPEN_IF, (void *)0x80000000, sizeof(ea)));
+}
+
 DWORD __stdcall GuiStartup(void)
 {
     DWORD size = sizeof(protocols);
@@ -153,6 +283,7 @@ DWORD __stdcall GuiStartup(void)
         try_socket("TCP", SOCK_STREAM, 0);
         try_socket("UDP", SOCK_DGRAM, 0);
         try_socket("ICMP", SOCK_RAW, IPPROTO_ICMP);
+        extended_attributes();
         names();
         DbgPrint("[sock] WSACleanup: %d\n", WSACleanup());
     }

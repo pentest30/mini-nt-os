@@ -7,9 +7,14 @@
 //! not in it on 2026-12-24, and two of them failed on `main` with nobody to
 //! see it.
 //!
-//! A scenario in the matrix can still be skipped there, for lack of a tool the
-//! job does not install: CI calls `cargo xtask test --no-skip`, which fails
-//! then.
+//! A job fetches ReactOS and installs the compilers only if it says so
+//! (`userland: true`, `native: true`…): one whose scenarios need them must.
+//! `winsock` was in a job that said neither, on 2026-12-26: `--no-skip` would
+//! have made it fail on `main`.
+//!
+//! A scenario in the matrix can still be skipped there, for lack of another
+//! tool the job does not install: CI calls `cargo xtask test --no-skip`, which
+//! fails then.
 
 use std::path::Path;
 
@@ -28,7 +33,10 @@ const LEFT_OUT: [(&str, &str); 0] = [];
 pub fn check(root: &Path) -> Result<()> {
     let workflow = std::fs::read_to_string(root.join(WORKFLOW)).map_err(|e| format!("{WORKFLOW}: {e}"))?;
     let scenarios = scenario::load_all(&root.join("tests").join("boot"), &[])?;
-    let problems = problems(&scenarios, &scenarios_run(&workflow), &LEFT_OUT);
+    let jobs = jobs(&workflow);
+    let run: Vec<&str> = jobs.iter().flat_map(|job| job.scenarios.iter().copied()).collect();
+    let mut problems = problems(&scenarios, &run, &LEFT_OUT);
+    problems.extend(jobs.iter().flat_map(|job| job.lacks(&scenarios)));
     if problems.is_empty() {
         Ok(())
     } else {
@@ -51,19 +59,51 @@ fn local_need(sc: &Scenario) -> Option<&'static str> {
     .find_map(|(needed, what)| needed.then_some(what))
 }
 
-/// The names after each `--scenario` of the workflow, its comments left out.
-fn scenarios_run(workflow: &str) -> Vec<&str> {
-    let mut names = Vec::new();
+/// An entry of the workflow's matrix, or another list item of the workflow.
+#[derive(Debug, Default, PartialEq)]
+struct Job<'a> {
+    /// The names after each `--scenario`.
+    scenarios: Vec<&'a str>,
+    /// The keys whose value is `true`: what the job fetches or installs.
+    installs: Vec<&'a str>,
+}
+
+/// The items of the workflow, each from its `- name:`, comments left out.
+fn jobs(workflow: &str) -> Vec<Job<'_>> {
+    let mut jobs = vec![Job::default()];
     for line in workflow.lines() {
         // A comment starts at a `#` that starts the line or follows a blank.
-        let mut words = line.split_whitespace().take_while(|word| !word.starts_with('#'));
-        while let Some(word) = words.next() {
-            if word == "--scenario" {
-                names.extend(words.next());
+        let words: Vec<&str> = line.split_whitespace().take_while(|word| !word.starts_with('#')).collect();
+        if words.starts_with(&["-", "name:"]) {
+            jobs.push(Job::default());
+        }
+        let job = jobs.last_mut().expect("there is one from the start");
+        if let [key, "true"] = words[..] {
+            job.installs.extend(key.strip_suffix(':'));
+        }
+        job.scenarios.extend(words.windows(2).filter(|pair| pair[0] == "--scenario").map(|pair| pair[1]));
+    }
+    jobs
+}
+
+impl Job<'_> {
+    /// What the job's scenarios need that it neither fetches nor installs.
+    fn lacks(&self, scenarios: &[Scenario]) -> Vec<String> {
+        let mut problems = Vec::new();
+        for sc in scenarios.iter().filter(|sc| self.scenarios.contains(&sc.name.as_str())) {
+            for (needed, key) in [
+                (sc.requires_userland, "userland"),
+                (sc.requires_native, "native"),
+                (sc.requires_rostests, "rostests"),
+                (sc.ntfs_disk, "ntfs"),
+            ] {
+                if needed && !self.installs.contains(&key) {
+                    problems.push(format!("the job of `{}` lacks `{key}: true`, which it needs", sc.name));
+                }
             }
         }
+        problems
     }
-    names
 }
 
 /// What does not agree between the scenarios, those CI runs (`run`) and those
@@ -135,7 +175,34 @@ jobs:
     steps:
       - run: cargo xtask test --boot ${{ matrix.args }}
 ";
-        assert_eq!(scenarios_run(workflow), ["menu", "next-menu", "cmd", "console"]);
+        let run: Vec<_> = jobs(workflow).into_iter().flat_map(|job| job.scenarios).collect();
+        assert_eq!(run, ["menu", "next-menu", "cmd", "console"]);
+    }
+
+    #[test]
+    fn a_job_that_lacks_what_its_scenarios_need_is_reported() {
+        let scenarios = [scenario("winsock", "requires = userland, native"), scenario("smoke", "")];
+        let workflow = |keys: &str| {
+            format!(
+                "\
+          - name: another job
+            args: --scenario smoke
+          - name: Winsock
+            args: --scenario smoke --scenario winsock
+{keys}
+          - name: the next job
+            args: --scenario smoke
+            userland: true
+            native: true
+"
+            )
+        };
+        let lacks = |keys: &str| -> Vec<String> {
+            jobs(&workflow(keys)).iter().flat_map(|job| job.lacks(&scenarios)).collect()
+        };
+        assert_eq!(lacks("            userland: true\n            native: true"), [""; 0]);
+        assert_eq!(lacks("            userland: true"), ["the job of `winsock` lacks `native: true`, which it needs"]);
+        assert_eq!(lacks("            userland: false\n            # native: true").len(), 2);
     }
 
     #[test]

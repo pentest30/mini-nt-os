@@ -12,12 +12,15 @@
 //! n'a pas de ligne que Mino sache ouvrir, son interruption d'essai n'arrive
 //! pas, ou une autre carte tient la ligne ([`Network::polled`]).
 //!
-//! Pas encore : AFD, sans lequel aucun programme n'atteint la pile ; une pile
-//! sans carte, qui viendra avec lui. La carte n'a donc pas d'adresse, sauf dans
+//! `\Device\Afd` (`kernel/afd`) ouvre les sockets des programmes ([`register`]).
+//!
+//! Pas encore : ce qui les relie à la pile ; une pile sans carte, qui viendra
+//! avec. La carte n'a donc pas d'adresse, sauf dans
 //! la feature `test-net` : `self_test` lui en donne une, puis demande des échos
 //! à elle-même et à la passerelle de QEMU.
 
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -171,6 +174,17 @@ pub fn start() {
         network.polled.store(true, Ordering::Release);
     }
     crate::spawn_kernel_thread(PRIORITY, serve, ptr::null_mut());
+}
+
+/// Inscrit `\Device\Afd`, carte ou pas.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, au démarrage, une fois, quand l'espace de noms est là.
+pub fn register() {
+    let device: ob::ObjectRef = io_manager::Device::with_driver(Arc::new(afd::Afd));
+    if let Err(status) = ob::namespace().insert(&device, abi::afd::DEVICE_NAME, None, abi::object::OBJ_PERMANENT) {
+        log::error!("[boot] net: {} not registered: {status}", abi::afd::DEVICE_NAME);
+    }
 }
 
 /// Le thread du réseau.

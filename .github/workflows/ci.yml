@@ -99,6 +99,8 @@ jobs:
             args: --scenario net-ping
           - name: Winsock's catalog and names, a floor where socket() stops (M9, AMD + Intel)
             args: --scenario winsock
+            userland: true
+            native: true
           - name: no \Device\Svga0 where the card does not draw (M8, ADR-033)
             args: --scenario svga-device
             userland: true

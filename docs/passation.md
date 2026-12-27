@@ -1,14 +1,20 @@
 # Notes de passation
 
+- **Un programme ouvre des sockets** (`claude/m9-afd-ouverture`, M9, `kernel/afd`, `io`, `abi`, `ntoskrnl` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-premier-pas--ouvrir-un-socket-2026-12-26)).
+  - **Fait** : NtCreateFile donne les attributs étendus d'une ouverture au fichier d'un pilote ; `\Device\Afd` ouvre un
+    socket TCP, UDP ou ICMP, et garde ses tampons, son mode et le contexte de `msafd`.
+  - **Le plancher** (scénario `winsock`) : `bind` rend 10045, rien ne passe encore par la pile.
+  - **Ensuite** : UDP. `bind` demande aussi `\Device\Tcp` : `wshtcpip` y lit la liste des entités à chaque `bind`, quel
+    que soit le socket, et le fait échouer sinon.
+
 - **Un programme Winsock va jusqu'à `socket`** (`claude/m9-sonde-winsock`, M9, `xtask`, `tools/mkhive`, sans changement du
   noyau ; [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-3--jusquoù-va-un-programme-winsock-2026-12-26)).
   - **Fait** : les catalogues de Winsock, tirés du `nettcpip.inf` épinglé, sont dans la ruche SYSTEM de chaque disque ;
     WSAStartup, WSAEnumProtocols, `gethostname` et `getservbyname` répondent.
-  - **Le plancher** (scénario `winsock`) : `socket` rend 10050, car NtCreateFile refuse un attribut étendu et
-    `\Device\Afd` n'existe pas ; `gethostbyname` rend 11001, faute du service Dnscache.
+  - **Le plancher** (scénario `winsock`) : `gethostbyname` rend 11001, faute du service Dnscache.
   - **À surveiller** : ces fichiers ajoutent 0,7 Mo au disque de démarrage. Celui de `logon` fait 66,4 Mo sur les 67,1
     (64 Mio) que prend le chargeur ; au-delà, il s'arrête en le disant (`RAMDISK_MAX_SIZE`).
-  - **Ensuite** : l'étape 4, AFD. Commencer par l'attribut étendu, l'ouverture et UDP.
 
 - **La carte réseau interrompt, et un thread sert la pile** (`claude/m9-thread-reseau`, M9, `hal`, `drivers/net`,
   `kernel/net`, `ntoskrnl` ;

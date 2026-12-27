@@ -424,6 +424,7 @@ mini-nt-os/
 │   ├── hal/  ke/  mm/  ob/  ps/  io/  cm/  se/  lpc/  ex/  rtl/  kd/
 │   ├── ks/              # kernel streaming : filtres, pins, propriétés (le son, ADR-030)
 │   ├── net/             # pile TCP/IP : smoltcp et la boucle locale (ADR-035)
+│   ├── afd/             # \Device\Afd : les sockets des programmes (ADR-035)
 │   └── win32k/          # user/  gdi/  font/  display/
 ├── drivers/
 │   ├── storage/{ata,virtio-blk,ahci,partmgr}

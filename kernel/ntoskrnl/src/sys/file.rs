@@ -29,10 +29,12 @@
 //! FILE_DELETE_ON_CLOSE (NtCreateFile) le mettent en attente, et le fichier
 //! part avec le dernier handle de ses ouvertures (`io_manager::File`).
 //!
-//! Pas encore : les attributs étendus (`STATUS_EAS_NOT_SUPPORTED`), le
-//! partage, les E/S asynchrones des volumes (un événement ou une APC de fin :
-//! `STATUS_NOT_IMPLEMENTED`, journalisé une fois ; celles des tubes sont
-//! faites), le renommage.
+//! Les attributs étendus d'une ouverture vont au fichier d'un pilote (AFD) ;
+//! les volumes et les tubes n'en gardent pas (`STATUS_EAS_NOT_SUPPORTED`).
+//!
+//! Pas encore : le partage, les E/S asynchrones des volumes (un événement ou
+//! une APC de fin : `STATUS_NOT_IMPLEMENTED`, journalisé une fois ; celles des
+//! tubes sont faites), le renommage.
 
 use abi::file::{
     directory_entry_layout, FileAttributeTagInformation, FileInternalInformation, FILE_ALLOCATION_INFORMATION,
@@ -41,6 +43,7 @@ use abi::file::{
     FILE_INTERNAL_INFORMATION, FILE_LIST_DIRECTORY, FILE_READ_DATA, FILE_USE_FILE_POINTER_POSITION, FILE_WRITE_DATA,
     FILE_WRITE_TO_END_OF_FILE,
 };
+use abi::file::{ExtendedAttribute, FileRename, FileRenameInformation32, FILE_RENAME_INFORMATION, RENAME_NAME_OFFSET};
 use abi::file::{
     FileBasicInformation, FileEaInformation, FileFsAttributeInformation, FileFsDeviceInformation,
     FileFsFullSizeInformation, FileFsSizeInformation, FileFsVolumeInformation, FileNameInformation,
@@ -51,14 +54,14 @@ use abi::file::{
     FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_POSITION_INFORMATION, FILE_READ_ATTRIBUTES, FILE_SHARE_VALID_FLAGS,
     FILE_STANDARD_INFORMATION, FILE_VALID_OPTION_FLAGS, FILE_WRITE_ATTRIBUTES,
 };
-use abi::file::{FileRename, FileRenameInformation32, FILE_RENAME_INFORMATION, RENAME_NAME_OFFSET};
 use abi::ntstatus::{
     NtStatus, STATUS_ACCESS_DENIED, STATUS_BUFFER_OVERFLOW, STATUS_DEVICE_BUSY, STATUS_DEVICE_NOT_READY,
-    STATUS_DISK_FULL, STATUS_EAS_NOT_SUPPORTED, STATUS_END_OF_FILE, STATUS_FILE_LOCK_CONFLICT,
-    STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER,
-    STATUS_IO_DEVICE_ERROR, STATUS_NOT_IMPLEMENTED, STATUS_NOT_SAME_DEVICE, STATUS_NO_MORE_FILES,
-    STATUS_NO_SUCH_DEVICE, STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_INVALID, STATUS_OBJECT_NAME_NOT_FOUND,
-    STATUS_OBJECT_PATH_SYNTAX_BAD, STATUS_OBJECT_TYPE_MISMATCH, STATUS_REVISION_MISMATCH, STATUS_SUCCESS,
+    STATUS_DISK_FULL, STATUS_EAS_NOT_SUPPORTED, STATUS_EA_LIST_INCONSISTENT, STATUS_EA_TOO_LARGE, STATUS_END_OF_FILE,
+    STATUS_FILE_LOCK_CONFLICT, STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_INFO_CLASS,
+    STATUS_INVALID_PARAMETER, STATUS_IO_DEVICE_ERROR, STATUS_NOT_IMPLEMENTED, STATUS_NOT_SAME_DEVICE,
+    STATUS_NO_MORE_FILES, STATUS_NO_SUCH_DEVICE, STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_INVALID,
+    STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_SYNTAX_BAD, STATUS_OBJECT_TYPE_MISMATCH, STATUS_REVISION_MISMATCH,
+    STATUS_SUCCESS,
 };
 use abi::object::{OBJ_CASE_INSENSITIVE, OBJ_INHERIT};
 use abi::pipe::{FilePipeInformation, FilePipeLocalInformation, FILE_PIPE_INFORMATION, FILE_PIPE_LOCAL_INFORMATION};
@@ -105,7 +108,28 @@ struct Open {
     share: u32,
     disposition: u32,
     options: u32,
-    ea_length: u32,
+    /// EaBuffer et EaLength.
+    extended_attributes: (u32, u32),
+}
+
+/// La plus longue liste d'attributs étendus, bornée comme le tampon d'un
+/// contrôle (`sys::device`) : un appel ne prend pas plus de pool.
+const EXTENDED_ATTRIBUTES: usize = 64 * 1024;
+
+/// La liste d'attributs étendus de l'appelant, copiée et vérifiée comme par
+/// IoCreateFile (IoCheckEaBufferValidity) ; vide sans tampon ou sans longueur.
+fn capture_extended_attributes((address, length): (u32, u32)) -> Result<Vec<u8>, NtStatus> {
+    let length = length as usize;
+    if address == 0 || length == 0 {
+        return Ok(Vec::new());
+    }
+    if length > EXTENDED_ATTRIBUTES {
+        return Err(STATUS_EA_TOO_LARGE);
+    }
+    ke::usermem::probe_for_read(u64::from(address), length, 4)?;
+    let mut list = alloc::vec![0; length];
+    ke::usermem::copy_from_user(&mut list, u64::from(address))?;
+    ExtendedAttribute::is_list(&list).then_some(list).ok_or(STATUS_EA_LIST_INCONSISTENT)
 }
 
 /// Le fichier que désigne `name` : le nom d'un périphérique de pilote, sans
@@ -135,19 +159,23 @@ fn create_file(out: u32, attributes: u32, iosb: u32, open: Open) -> Result<(), N
     {
         return Err(STATUS_INVALID_PARAMETER);
     }
-    if open.ea_length != 0 {
-        return Err(STATUS_EAS_NOT_SUPPORTED);
-    }
+    let extended_attributes = capture_extended_attributes(open.extended_attributes)?;
     let out = UserPtr::<u32>::new(out);
     out.write(&0)?;
     ke::usermem::probe_for_write(u64::from(iosb), size_of::<IoStatusBlock32>(), 4)?;
     let captured = capture_raw_attributes(attributes)?;
     let attributes = captured.attributes;
+    let opening = super::device::Opening {
+        desired: open.desired,
+        options: open.options,
+        attributes,
+        extended_attributes: &extended_attributes,
+    };
     // A name relative to a driver's file goes to it as it is (a KS pin
     // under its filter: binary after its first `\`).
     if let Some(parent) = captured.root.as_ref().and_then(ob::downcast::<io_manager::DeviceFile>) {
         let units = captured.name.unwrap_or_default();
-        return super::device::open_relative(&parent, &units, &out, iosb, open.desired, open.options, attributes);
+        return super::device::open_relative(&parent, &units, &out, iosb, &opening);
     }
     let name = match captured.name {
         None => alloc::string::String::new(),
@@ -157,11 +185,16 @@ fn create_file(out: u32, attributes: u32, iosb: u32, open: Open) -> Result<(), N
     let namespace = ob::namespace();
     let (file, information, granted) = match open_name(&name, root, attributes) {
         Ok(object) => {
+            if let Some(device_file) = ob::downcast::<io_manager::DeviceFile>(&object) {
+                return super::device::open(device_file, &out, iosb, &opening);
+            }
+            // Nothing is open yet: looking a name up leaves a volume and a pipe
+            // as they were.
+            if !extended_attributes.is_empty() {
+                return Err(STATUS_EAS_NOT_SUPPORTED);
+            }
             if let Some(pipe) = ob::downcast::<io_manager::PipeFile>(&object) {
                 return super::pipe::open(pipe, &out, iosb, open.desired, open.options, attributes);
-            }
-            if let Some(device_file) = ob::downcast::<io_manager::DeviceFile>(&object) {
-                return super::device::open(device_file, &out, iosb, open.desired, open.options, attributes);
             }
             let file = ob::downcast::<File>(&object).ok_or(STATUS_OBJECT_TYPE_MISMATCH)?;
             // A trailing `\` names a directory only (vfatfs's VfatCreateFile).
@@ -177,6 +210,9 @@ fn create_file(out: u32, attributes: u32, iosb: u32, open: Open) -> Result<(), N
             (file, information, granted)
         }
         Err(STATUS_OBJECT_NAME_NOT_FOUND) if io_manager::creates(open.disposition) => {
+            if !extended_attributes.is_empty() {
+                return Err(STATUS_EAS_NOT_SUPPORTED);
+            }
             io_manager::check_disposition(open.disposition, open.options)?;
             let (directory, last) = io_manager::split_to_create(&name, open.options)?;
             // The directory exists: without it, the name's own lookup would
@@ -212,12 +248,13 @@ fn create_file(out: u32, attributes: u32, iosb: u32, open: Open) -> Result<(), N
 /// disposition (`FILE_CREATED` pour un nom absent, dans un répertoire qui
 /// existe : `STATUS_OBJECT_PATH_NOT_FOUND` sinon).
 pub(super) fn nt_create_file(arguments: &[u32]) -> NtStatus {
-    let [out, desired, attributes, iosb, _allocation, file_attributes, share, disposition, options, _ea, ea_length] =
+    let [out, desired, attributes, iosb, _allocation, file_attributes, share, disposition, options, ea, ea_length] =
         arguments[..11]
     else {
         unreachable!("11 arguments")
     };
-    let open = Open { desired, file_attributes, share, disposition, options, ea_length };
+    let extended_attributes = (ea, ea_length);
+    let open = Open { desired, file_attributes, share, disposition, options, extended_attributes };
     status(create_file(out, attributes, iosb, open))
 }
 
@@ -225,7 +262,8 @@ pub(super) fn nt_create_file(arguments: &[u32]) -> NtStatus {
 /// ShareAccess, OpenOptions) : NtCreateFile avec `FILE_OPEN`.
 pub(super) fn nt_open_file(arguments: &[u32]) -> NtStatus {
     let [out, desired, attributes, iosb, share, options] = arguments[..6] else { unreachable!("6 arguments") };
-    let open = Open { desired, file_attributes: 0, share, disposition: FILE_OPEN, options, ea_length: 0 };
+    let disposition = FILE_OPEN;
+    let open = Open { desired, file_attributes: 0, share, disposition, options, extended_attributes: (0, 0) };
     status(create_file(out, attributes, iosb, open))
 }
 

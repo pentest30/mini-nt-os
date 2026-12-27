@@ -64,16 +64,30 @@ fn device_file(handle: u32, access: AccessMask) -> Option<Result<Arc<Object<Devi
     Some(if granted.contains(access) { Ok(file) } else { Err(STATUS_ACCESS_DENIED) })
 }
 
+/// Ce que l'appelant demande d'un fichier de pilote.
+pub(super) struct Opening<'a> {
+    pub(super) desired: u32,
+    /// `FILE_SYNCHRONOUS_IO_*`.
+    pub(super) options: u32,
+    /// `OBJ_*`.
+    pub(super) attributes: u32,
+    /// Ses attributs étendus, vérifiés ; vide sans eux.
+    pub(super) extended_attributes: &'a [u8],
+}
+
 /// NtCreateFile et NtOpenFile d'un nom sous un périphérique de pilote : le
-/// handle du fichier que le pilote a ouvert, et `FILE_OPENED`.
+/// handle du fichier que le pilote a ouvert, qui reçoit d'abord les attributs
+/// étendus de l'appelant, et `FILE_OPENED`.
 pub(super) fn open(
     file: Arc<Object<DeviceFile>>,
     out: &UserPtr<u32>,
     iosb: u32,
-    desired: u32,
-    options: u32,
-    attributes: u32,
+    opening: &Opening,
 ) -> Result<(), NtStatus> {
+    let &Opening { desired, options, attributes, extended_attributes } = opening;
+    if !extended_attributes.is_empty() {
+        file.control().set_extended_attributes(extended_attributes)?;
+    }
     file.set_mode(options);
     let process = super::current_process();
     let handle_attributes = HandleAttributes { inherit: attributes & OBJ_INHERIT != 0, protect_from_close: false };
@@ -95,13 +109,11 @@ pub(super) fn open_relative(
     units: &[u16],
     out: &UserPtr<u32>,
     iosb: u32,
-    desired: u32,
-    options: u32,
-    attributes: u32,
+    opening: &Opening,
 ) -> Result<(), NtStatus> {
     let name: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
     let control = parent.control().create(&name)?;
-    open(DeviceFile::create(control), out, iosb, desired, options, attributes)
+    open(DeviceFile::create(control), out, iosb, opening)
 }
 
 /// La mémoire du processus courant, pour un contrôle.

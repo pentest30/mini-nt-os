@@ -1,6 +1,7 @@
 //! ABI crate (02 §10): `#[repr(C)]` layouts fixed by a contract that both
 //! sides must honour, with no other definition anywhere (CLAUDE.md, rule 5).
 //!
+//! - [`afd`]: the sockets of `\Device\Afd`, as `msafd` opens and controls them.
 //! - [`bugcheck`]: the codes of the fatal error screen (`KeBugCheckEx`).
 //! - [`context`]: the x86 `CONTEXT` of a thread.
 //! - [`exception`]: the x86 `EXCEPTION_RECORD`.
@@ -27,6 +28,7 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod afd;
 pub mod bugcheck;
 pub mod context;
 pub mod display;

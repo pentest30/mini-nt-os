@@ -531,6 +531,8 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     sound::start();
     // What draws through the SVGA II card, if it does (ADR-033).
     svga::register();
+    // What opens the sockets of the programs (M9).
+    net::register();
     userland::install_fonts();
     if cfg!(feature = "test-persistence") {
         persistence_test();
