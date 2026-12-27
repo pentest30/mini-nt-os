@@ -124,6 +124,11 @@ molette. Le contrôleur de cette machine (puce PIIX3) n'offre pas d'interruption
 10 ms, un chemin que QEMU ne montre pas. VirtualBox garde un contrôleur PS/2 ; le noyau de l'essai l'ignorait, par une ligne
 changée dans `hal::ps2::detect`, pour que rien ne passe par lui.
 
+**Sous WHPX**, l'accélérateur de QEMU sur le PC du mainteneur, QEMU s'arrêtait au premier accès au contrôleur
+(`decode->rex.rex`) : d'une lecture volatile, le compilateur avait fait un `test` du registre en mémoire, que QEMU ne sait
+pas émuler. Chaque accès est maintenant un `mov` seul (`xhci::registers`), et `usb-controllers` passe avec
+`--accel whpx`. La CI, sans WHPX, ne le verrait pas.
+
 **Pas vérifié** : sur un vrai PC, avec un vrai clavier ou une vraie souris.
 
 **Pas encore** :

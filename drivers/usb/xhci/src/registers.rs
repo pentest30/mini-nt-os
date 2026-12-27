@@ -1,5 +1,7 @@
 //! The registers of the controller, in the memory of its BAR 0.
 
+use core::arch::asm;
+
 /// The registers, by offset in BAR 0, 32 bits at a time: a 64-bit register is
 /// written as two halves, the low one first (xHCI 5.1).
 ///
@@ -16,6 +18,11 @@ pub trait Registers {
 }
 
 /// The registers mapped at a kernel address.
+///
+/// Each access is one `mov`. From a volatile read, the compiler may make a
+/// `test` of the register in memory: a virtual machine that emulates the
+/// controller has to emulate that instruction, and QEMU under WHPX, which cannot,
+/// ends.
 #[derive(Clone, Copy, Debug)]
 pub struct Mmio {
     base: usize,
@@ -38,14 +45,20 @@ impl Mmio {
 impl Registers for Mmio {
     fn read(&self, offset: usize) -> u32 {
         assert!(offset.is_multiple_of(4) && offset + 4 <= self.bytes, "a register outside the BAR");
+        let value: u32;
         // SAFETY: a register of the BAR (asserted), which `new`'s contract keeps
-        // mapped; volatile, as the controller changes it.
-        unsafe { core::ptr::read_volatile((self.base + offset) as *const u32) }
+        // mapped; an `asm!` that may read memory, so never removed nor merged.
+        unsafe {
+            asm!("mov {:e}, dword ptr [{}]", out(reg) value, in(reg) self.base + offset, options(nostack, preserves_flags));
+        }
+        value
     }
 
     fn write(&self, offset: usize, value: u32) {
         assert!(offset.is_multiple_of(4) && offset + 4 <= self.bytes, "a register outside the BAR");
         // SAFETY: as `read`.
-        unsafe { core::ptr::write_volatile((self.base + offset) as *mut u32, value) }
+        unsafe {
+            asm!("mov dword ptr [{}], {:e}", in(reg) self.base + offset, in(reg) value, options(nostack, preserves_flags));
+        }
     }
 }
