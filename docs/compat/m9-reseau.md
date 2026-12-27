@@ -605,5 +605,6 @@ est seul dans son groupe.
 
 **Pas vérifié en CI.**
 - Une passerelle et un serveur de noms donnés par le bail : sur un réseau coupé (`restrict=on`), QEMU n'en met pas dans
-  ses offres.
+  ses offres. Essayé à la main le 2026-12-27 sur son réseau ouvert (AMD, un démarrage) : `ipconfig /all` montre les deux,
+  et une connexion vers Internet passe par la passerelle.
 - Le renouvellement que le service fait seul, à la moitié du bail (12 h ici), et un bail qui expire.
