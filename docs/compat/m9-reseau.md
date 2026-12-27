@@ -408,6 +408,32 @@ Un programme appelle, écoute, accepte, échange et ferme, avec un autre program
 **Ce qui est borné** : 256 connexions en tout, avec 64 Kio reçus et 16 Kio envoyés chacune ; 200 en attente par port ;
 16 Mio d'envois qui attendent, pour tous les programmes (WSAENOBUFS au-delà).
 
+**Une machine absente n'arrête qu'elle-même** (corrigé le 2026-12-27). `smoltcp` ne pose qu'une question ARP par seconde,
+celle du premier de ses sockets qui attend un voisin. Un appel à une machine éteinte prenait donc chaque tour : pendant ses
+21 s, aucun appel vers une autre machine encore inconnue ne partait, et une connexion ouverte s'arrêtait dès que l'adresse
+de son voisin, ou de la passerelle, était oubliée (60 s). Des datagrammes vers une machine absente avaient le même effet.
+Mino demande maintenant lui-même les voisins de ses connexions (`Wire::ask`) : chacun une fois par seconde au plus tant
+qu'il se tait, puis de nouveau au bout de 50 s, avant l'oubli. `smoltcp` les apprend par les réponses ; sa propre question ne
+sort pas si Mino vient de la poser. Trouvé par la sonde de ConnectEx, où un appel attend une machine absente pendant que
+d'autres se font.
+
+**Un appel sur des extrémités qui viennent de servir** (corrigé le 2026-12-27). En CI, un `connect` de la foule de `tcp`
+est resté 21 s sans réponse (WSAETIMEDOUT). L'autre côté gardait une connexion entre les mêmes extrémités, dont il attendait
+le dernier accusé de réception :
+- Une connexion dont les deux fins sont dites attend encore les segments en retard. Quand les 256 places étaient prises, Mino
+  jetait son socket aussitôt, avant qu'il ait accusé réception de la dernière fin. Maintenant, celle qui attend depuis le
+  plus longtemps lui laisse sa place (`Tcp::rest`).
+- Un accusé peut manquer quand même : un câble le perd, et l'essai plus bas montre qu'il en manque aussi sur la boucle
+  locale, pour une raison qui n'est pas établie. L'autre
+  machine ne répond alors pas à l'appel, elle redit sa fin. L'appelant doit la refuser (RFC 9293, 3.10.7.3), ce qui la
+  libère. `smoltcp` ne refuse qu'un simple accusé et se tait devant une fin ou des données : les deux s'attendaient. Mino
+  lui présente ce segment comme un simple accusé (`Tcp::hear_caller`), et l'appel aboutit à sa copie suivante.
+
+Le port d'un appel est tiré au hasard parmi 16 384 : il fallait retomber sur une de ces connexions, d'où un échec rare. Avec
+512 ports et deux foules de suite (AMD, quatre processeurs, deux démarrages chaque fois), l'échec se reproduit : 1 puis 3
+appels sans réponse sans la correction, aucun avec elle. Le refus seul suffit ici (aucun), l'accusé seul non (3, puis
+aucun).
+
 **La vérification.**
 - Le scénario `tcp` : un refus, puis une connexion ; 4 Mio dans chaque sens à la fois ; les fins, propres ou coupées ; un
   `closesocket` qui rend la main à l'autre thread ; des appels asynchrones ; WSAAccept et sa condition ; `select` et les
@@ -434,6 +460,8 @@ Un programme appelle, écoute, accepte, échange et ferme, avec un autre program
   handle. À plusieurs processeurs, l'autre bout peut donc lire cette fin (0) avant la coupure (10054), qui suit toujours ;
   XP coupe directement.
 - SO_RCVBUF et SO_SNDBUF sont gardés, sans effet sur la pile.
+- Le port qu'AFD choisit pour un appel peut être celui d'une connexion qui finit : l'appel est refusé (WSAEADDRINUSE). Vu
+  une fois sur 5 760 appels, avec 512 ports au lieu de 16 384. C'est un défaut de Mino, à corriger (passation).
 - Les 256 connexions et les 16 Mio sont communs à tous les programmes : un seul peut les prendre.
 - Un appel venu de l'extérieur par la carte n'a pas d'essai dans Mino : `tcp` n'appelle que vers l'extérieur. Les tests de
   `kernel/net` et de `kernel/afd` le font, entre deux machines reliées par un câble simulé.
