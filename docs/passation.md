@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **La carte reçoit son adresse par DHCP** (`claude/m9-dhcp`, M9, `tools/mkhive`, `xtask` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-5-deuxième-pas--ladresse-vient-de-dhcp-2026-12-27)).
+  - **Fait** : le service DHCP de ReactOS démarre avec le système ; `ipconfig /all`, `/renew` et `/release`.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `dhcp`. À un processeur, AMD : `logon`,
+    `session-work`, `session-services`, `session-shutdown`, `com-local-server`, où le service tourne sans carte.
+  - **Pas vérifié** : un bail qui donne une passerelle et un serveur de noms (QEMU n'en met pas sur un réseau coupé), le
+    renouvellement à la moitié du bail, VirtualBox.
+  - **Dépend** des PR [354](https://github.com/pentest30/mini-nt-os/pull/354) à
+    [359](https://github.com/pentest30/mini-nt-os/pull/359), dont sa branche part.
+  - **Ensuite** : Dnscache, le service des noms.
+
 - **`iphlpapi` répond, et une carte sans adresse peut en demander une** (`claude/m9-iphlpapi`, M9, `kernel/net`,
   `kernel/afd`, `abi`, `ntoskrnl` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-5-premier-pas--iphlpapi-et-une-carte-sans-adresse-2026-12-27)).
