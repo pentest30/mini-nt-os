@@ -20,6 +20,11 @@ const fn afd_control(operation: u32) -> u32 {
     (FILE_DEVICE_NETWORK << 12) | (operation << 2) | 3
 }
 
+/// _AFD_CONTROL_CODE(operation, METHOD_BUFFERED).
+const fn buffered_control(operation: u32) -> u32 {
+    (FILE_DEVICE_NETWORK << 12) | (operation << 2)
+}
+
 /// In, [`BindData`].
 pub const IOCTL_AFD_BIND: u32 = afd_control(0);
 /// In, AFD_CONNECT_INFO ([`connect_address`]).
@@ -32,6 +37,8 @@ pub const IOCTL_AFD_RECV_DATAGRAM: u32 = afd_control(6);
 pub const IOCTL_AFD_SEND: u32 = afd_control(7);
 /// In, [`SendDatagram`].
 pub const IOCTL_AFD_SEND_DATAGRAM: u32 = afd_control(8);
+/// In and out, AFD_POLL_INFO ([`PollInfo`]).
+pub const IOCTL_AFD_SELECT: u32 = buffered_control(9);
 /// In, AFD_DISCONNECT_INFO, which begins by its `AFD_DISCONNECT_*` (u32).
 pub const IOCTL_AFD_DISCONNECT: u32 = afd_control(10);
 /// Out, a TDI_ADDRESS_INFO ([`crate::tdi::address_info`]).
@@ -49,6 +56,10 @@ pub const IOCTL_AFD_GET_CONTEXT: u32 = afd_control(16);
 pub const IOCTL_AFD_SET_CONTEXT: u32 = afd_control(17);
 /// In, [`AfdInfo`] with its class; out, the same with its value.
 pub const IOCTL_AFD_GET_INFO: u32 = afd_control(30);
+/// In, [`EventSelect`].
+pub const IOCTL_AFD_EVENT_SELECT: u32 = afd_control(33);
+/// In, and out in the same buffer, [`NetworkEvents`].
+pub const IOCTL_AFD_ENUM_NETWORK_EVENTS: u32 = afd_control(34);
 
 /// The operation of an AFD control, whatever its method (the two low bits);
 /// `None` for a code that is not AFD's.
@@ -322,6 +333,126 @@ pub const AFD_DISCONNECT_ABORT: u32 = 0x4;
 /// The socket has no peer any more.
 pub const AFD_DISCONNECT_DATAGRAM: u32 = 0x8;
 
+/// What happens to a socket: something to read.
+pub const AFD_EVENT_RECEIVE: u32 = 1 << 0;
+/// Room to send.
+pub const AFD_EVENT_SEND: u32 = 1 << 2;
+
+/// AFD_HANDLE: a socket of an AFD_POLL_INFO.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PollHandle {
+    pub handle: u32,
+    /// `AFD_EVENT_*`: those waited for, then those that came.
+    pub events: u32,
+    pub status: i32,
+}
+
+/// AFD_POLL_INFO, up to its sockets.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PollInfo {
+    /// In 100 ns: none (0), from now (negative), or without end (`msafd` gives
+    /// `i64::MAX`).
+    pub timeout: i64,
+    pub count: u32,
+    /// Not 0: it ends, cancelled, the exclusive ones on its sockets before it.
+    pub exclusive: u32,
+}
+
+const _: () = {
+    assert!(size_of::<PollHandle>() == 12);
+    assert!(size_of::<PollInfo>() == 16);
+    assert!(offset_of!(PollInfo, count) == 8);
+    assert!(offset_of!(PollInfo, exclusive) == 12);
+};
+
+impl PollInfo {
+    /// The structure and its sockets; `None` if they go past `bytes`, which may
+    /// be longer than they are.
+    pub fn parse(bytes: &[u8]) -> Option<(Self, impl Iterator<Item = PollHandle> + '_)> {
+        let info = Self {
+            timeout: i64::from_le_bytes(*bytes.first_chunk()?),
+            count: get32(bytes, offset_of!(Self, count))?,
+            exclusive: get32(bytes, offset_of!(Self, exclusive))?,
+        };
+        let length = (info.count as usize).checked_mul(size_of::<PollHandle>())?;
+        let handles = bytes[size_of::<Self>()..].get(..length)?;
+        let handles = handles.chunks_exact(size_of::<PollHandle>()).filter_map(|entry| {
+            Some(PollHandle { handle: get32(entry, 0)?, events: get32(entry, 4)?, status: get32(entry, 8)? as i32 })
+        });
+        Some((info, handles))
+    }
+
+    /// The bytes of the structure, which those of its `count` sockets follow.
+    pub fn to_bytes(&self) -> [u8; size_of::<Self>()] {
+        let mut bytes = [0; size_of::<Self>()];
+        bytes[..8].copy_from_slice(&self.timeout.to_le_bytes());
+        bytes[8..12].copy_from_slice(&self.count.to_le_bytes());
+        bytes[12..].copy_from_slice(&self.exclusive.to_le_bytes());
+        bytes
+    }
+}
+
+impl PollHandle {
+    pub fn to_bytes(&self) -> [u8; size_of::<Self>()] {
+        let mut bytes = [0; size_of::<Self>()];
+        for (at, word) in [self.handle, self.events, self.status as u32].into_iter().enumerate() {
+            bytes[4 * at..][..4].copy_from_slice(&word.to_le_bytes());
+        }
+        bytes
+    }
+}
+
+/// AFD_EVENT_SELECT_INFO: the event to set when one of `events` comes, or 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventSelect {
+    pub event: u32,
+    /// `AFD_EVENT_*`.
+    pub events: u32,
+}
+
+impl EventSelect {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        Some(Self { event: get32(bytes, 0)?, events: get32(bytes, 4)? })
+    }
+}
+
+/// AFD_ENUM_NETWORK_EVENTS_INFO: an event to reset, or 0; what came.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetworkEvents {
+    pub event: u32,
+    /// `AFD_EVENT_*`.
+    pub events: u32,
+    /// How each ended, by the number that Winsock gives it (FD_READ_BIT…), which
+    /// is not AFD's.
+    pub status: [i32; 10],
+}
+
+const _: () = {
+    assert!(size_of::<NetworkEvents>() == 48);
+    assert!(offset_of!(NetworkEvents, status) == 8);
+};
+
+impl NetworkEvents {
+    pub const BYTES: usize = size_of::<Self>();
+
+    /// The event to reset; `None` if `bytes` is shorter than the structure.
+    pub fn event_to_reset(bytes: &[u8]) -> Option<u32> {
+        get32(bytes.get(..Self::BYTES)?, 0)
+    }
+
+    pub fn to_bytes(&self) -> [u8; Self::BYTES] {
+        let mut bytes = [0; Self::BYTES];
+        let words = [self.event, self.events].into_iter().chain(self.status.iter().map(|&status| status as u32));
+        for (at, word) in words.enumerate() {
+            bytes[4 * at..][..4].copy_from_slice(&word.to_le_bytes());
+        }
+        bytes
+    }
+}
+
 fn get32(bytes: &[u8], at: usize) -> Option<u32> {
     bytes.get(at..)?.first_chunk().map(|bytes| u32::from_le_bytes(*bytes))
 }
@@ -339,7 +470,9 @@ mod tests {
         assert_eq!(IOCTL_AFD_SET_CONTEXT, 0x12047);
         assert_eq!(operation(IOCTL_AFD_GET_INFO), Some(30));
         // AFD_SELECT is METHOD_BUFFERED.
-        assert_eq!(operation(0x12024), Some(9));
+        assert_eq!(IOCTL_AFD_SELECT, 0x12024);
+        assert_eq!((IOCTL_AFD_EVENT_SELECT, IOCTL_AFD_ENUM_NETWORK_EVENTS), (0x12087, 0x1208B));
+        assert_eq!(operation(IOCTL_AFD_SELECT), Some(9));
         assert_eq!(operation(0x0022_2003), None);
         assert_eq!(operation(0x1001_2024), None);
     }
@@ -387,6 +520,44 @@ mod tests {
         bytes[8] = 0;
         assert!(!AfdInfo::parse(&bytes).unwrap().boolean());
         assert_eq!(AfdInfo::parse(&bytes[..23]), None);
+    }
+
+    #[test]
+    fn a_poll_says_its_sockets_and_comes_back_whole() {
+        let sockets = [PollHandle { handle: 4, events: 5, status: 6 }, PollHandle { handle: 7, events: 8, status: -9 }];
+        let info = PollInfo { timeout: -10_000, count: 2, exclusive: 1 };
+        let mut bytes = [0; 40];
+        bytes[..16].copy_from_slice(&info.to_bytes());
+        bytes[16..28].copy_from_slice(&sockets[0].to_bytes());
+        bytes[28..].copy_from_slice(&sockets[1].to_bytes());
+        assert_eq!((bytes[8], bytes[12], bytes[16], bytes[20], bytes[24], bytes[28]), (2, 1, 4, 5, 6, 7));
+        let count = |bytes: &[u8]| PollInfo::parse(bytes).map(|(_, sockets)| sockets.count());
+        let (parsed, found) = PollInfo::parse(&bytes).unwrap();
+        assert_eq!(parsed, info);
+        assert!(found.eq(sockets));
+        // `msafd` gives the whole structure, padded, for one socket.
+        bytes[8] = 1;
+        assert!(PollInfo::parse(&bytes).unwrap().1.eq([sockets[0]]));
+        for many in [3u32, 0x1555_5556, u32::MAX] {
+            bytes[8..12].copy_from_slice(&many.to_le_bytes());
+            assert_eq!(count(&bytes), None);
+        }
+        assert_eq!(count(&bytes[..15]), None);
+        bytes[8..12].fill(0);
+        assert_eq!(count(&bytes[..16]), Some(0));
+    }
+
+    #[test]
+    fn the_events_that_came_are_after_the_one_to_reset() {
+        let mut status = [0; 10];
+        status[5] = -1;
+        let bytes = NetworkEvents { event: 0x44, events: AFD_EVENT_SEND, status }.to_bytes();
+        assert_eq!((bytes[0], bytes[4]), (0x44, 4));
+        assert_eq!((&bytes[24..28], &bytes[28..32]), (&[0; 4][..], &[0xFF; 4][..]));
+        assert_eq!(NetworkEvents::event_to_reset(&bytes), Some(0x44));
+        assert_eq!(NetworkEvents::event_to_reset(&bytes[..47]), None);
+        assert_eq!(EventSelect::parse(&bytes[..8]), Some(EventSelect { event: 0x44, events: 4 }));
+        assert_eq!(EventSelect::parse(&bytes[..7]), None);
     }
 
     /// The words 1, 2, 3… : each field says which one it is.

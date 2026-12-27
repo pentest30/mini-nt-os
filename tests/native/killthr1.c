@@ -108,6 +108,7 @@ __declspec(dllimport) LONG NTAPI NtRemoveIoCompletion(HANDLE, PVOID *, PVOID *, 
 #define FSCTL_PIPE_WAIT 0x110018
 #define IOCTL_AFD_BIND 0x12003
 #define IOCTL_AFD_RECV 0x12017
+#define IOCTL_AFD_SELECT 0x12024
 #ifndef FILE_SYNCHRONOUS_IO_NONALERT
 #define FILE_SYNCHRONOUS_IO_NONALERT 0x20
 #endif
@@ -485,6 +486,23 @@ static DWORD WINAPI receives_datagram(LPVOID parameter)
     return WaitForSingleObject(other, INFINITE);
 }
 
+/* What select() asks of AFD without a time: something to read in `object`. */
+static DWORD WINAPI selects(LPVOID parameter)
+{
+    static struct { LONGLONG Timeout; ULONG Count, Exclusive; HANDLE Socket; ULONG Events; LONG Status; ULONG Pad; } info;
+    static IO_STATUS block;
+    (void)parameter;
+    info.Timeout = MAXLONGLONG;
+    info.Count = 1;
+    info.Socket = object;
+    info.Events = 1;
+    LONG status = NtDeviceIoControlFile(object, other, 0, 0, &block, IOCTL_AFD_SELECT, &info, sizeof(info), &info,
+                                        sizeof(info));
+    if (status != STATUS_PENDING) FAIL("the select of a socket: %08lx", status);
+    entered = 1;
+    return WaitForSingleObject(other, INFINITE);
+}
+
 /* What WaitNamedPipeW(PIPE, NMPWAIT_WAIT_FOREVER) asks of NPFS, whose
    handle, `third`, is its caller's here. */
 static DWORD WINAPI waits_for_pipe(LPVOID parameter)
@@ -816,6 +834,7 @@ static const CASE cases[] = {
     {"a pipe's listen", KILL, listens, 0, new_listening_pipe, 0, close_objects},
     {"a wait for a pipe's instance", KILL, waits_for_pipe, 0, new_busy_pipe, 0, close_objects},
     {"a socket's receive", KILL, receives_datagram, 0, new_socket, 0, close_objects},
+    {"select", KILL, selects, 0, new_socket, 0, close_objects},
     {"a completion port", KILL, waits_for_completion, 0, new_completion_port, 0, close_objects},
     /* Lpc. */
     {"NtConnectPort", KILL, connects, 0, 0, receive, refuse_late},

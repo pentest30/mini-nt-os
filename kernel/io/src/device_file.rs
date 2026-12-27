@@ -24,10 +24,11 @@
 //! écritures.
 
 use alloc::sync::Arc;
+use core::any::Any;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use abi::file::{FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT};
-use abi::ntstatus::NtStatus;
+use abi::ntstatus::{NtStatus, STATUS_INVALID_HANDLE};
 use ob::{create_object, Object};
 
 use crate::file::FILE_TYPE;
@@ -43,8 +44,24 @@ pub trait Driver: Send + Sync {
     fn create(&self, remaining: &str) -> Result<Arc<dyn DeviceControl>, NtStatus>;
 }
 
-/// La mémoire du processus qui fait un contrôle, lue pendant le contrôle
-/// (les adresses d'un tampon METHOD_NEITHER).
+/// Un événement du processus qui fait un contrôle, que le pilote garde pour le
+/// signaler (WSAEventSelect d'AFD).
+pub trait UserEvent: Send + Sync {
+    /// KeSetEvent ; le thread réveillé est relevé d'`increment`.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    fn set(&self, increment: u8);
+
+    /// KeClearEvent.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    fn reset(&self);
+}
+
+/// Le processus qui fait un contrôle, pendant ce contrôle : sa mémoire (les
+/// adresses d'un tampon METHOD_NEITHER), et ce que désignent ses handles.
 pub trait UserMemory {
     /// Les `length` octets en `address`, sondés : une adresse hors du mode
     /// utilisateur ou une faute rendent leur statut.
@@ -71,6 +88,28 @@ pub trait UserMemory {
         }
         Ok(())
     }
+
+    /// Le fichier de pilote que désigne `handle` (AFD_SELECT nomme ses
+    /// sockets) ; `STATUS_INVALID_HANDLE` pour autre chose. Le pilote y
+    /// reconnaît le sien par `Any`. La référence peut être la dernière si le
+    /// handle se ferme : la lâcher hors des verrous que prend
+    /// [`DeviceControl::cleanup`].
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn device_file(&self, handle: u32) -> Result<Arc<Object<DeviceFile>>, NtStatus> {
+        let _ = handle;
+        Err(STATUS_INVALID_HANDLE)
+    }
+
+    /// L'événement que désigne `handle`, avec le droit de le changer.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn event(&self, handle: u32) -> Result<Arc<dyn UserEvent>, NtStatus> {
+        let _ = handle;
+        Err(STATUS_INVALID_HANDLE)
+    }
 }
 
 /// Une mémoire où rien ne se lit (`STATUS_ACCESS_VIOLATION`) : les tests, un
@@ -89,15 +128,18 @@ pub struct Control<'a> {
     pub code: u32,
     /// Le tampon d'entrée.
     pub input: &'a [u8],
+    /// Son adresse chez l'appelant : un contrôle METHOD_NEITHER peut y rendre sa
+    /// réponse (AFD_ENUM_NETWORK_EVENTS).
+    pub input_address: u32,
     /// Le tampon de sortie tel que l'appelant l'a donné (`output_length`
     /// octets).
     pub output: &'a [u8],
-    /// La mémoire de l'appelant.
+    /// L'appelant.
     pub user: &'a dyn UserMemory,
 }
 
 /// Un fichier ouvert d'un pilote.
-pub trait DeviceControl: Send + Sync {
+pub trait DeviceControl: Any + Send + Sync {
     /// IRP_MJ_DEVICE_CONTROL : un statut d'erreur (rien n'est écrit chez
     /// l'appelant) ; la fin du contrôle, dont les données vont au tampon de
     /// sortie ; ou [`Io::Pending`] : le pilote garde `request` et la

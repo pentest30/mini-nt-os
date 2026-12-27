@@ -19,6 +19,7 @@ use io_manager::request::{Completed, Deferred, Io, Request};
 use net::Stack;
 
 use crate::datagram::{Bound, Receive, Send};
+use crate::select::Selection;
 use crate::sockets::Sockets;
 
 /// SO_RCVBUF and SO_SNDBUF of a new socket, as on XP.
@@ -59,6 +60,12 @@ pub(crate) struct Waiting {
     pub(crate) work: Work,
 }
 
+impl Waiting {
+    pub(crate) fn is_send(&self) -> bool {
+        matches!(self.work, Work::Send(_))
+    }
+}
+
 /// A file of AFD, under the lock of [`Sockets`].
 pub(crate) struct Endpoint {
     /// `None`: a control file.
@@ -78,6 +85,10 @@ pub(crate) struct Endpoint {
     /// `shutdown`: it sends, it receives, no more.
     pub(crate) send_closed: bool,
     pub(crate) receive_closed: bool,
+    /// Its `WSAEventSelect`.
+    pub(crate) selection: Option<Selection>,
+    /// Its level when it was last looked at (`crate::select`).
+    pub(crate) level: u32,
 }
 
 impl Default for Endpoint {
@@ -93,6 +104,8 @@ impl Default for Endpoint {
             waiting: VecDeque::new(),
             send_closed: false,
             receive_closed: false,
+            selection: None,
+            level: 0,
         }
     }
 }
@@ -119,6 +132,17 @@ fn kept(bytes: &[u8]) -> Result<Vec<u8>, NtStatus> {
 }
 
 impl Endpoint {
+    pub(crate) fn is_udp(&self) -> bool {
+        self.socket.as_ref().is_some_and(Socket::is_udp)
+    }
+
+    /// The program did what `events` call for ([`Selection::rearm`]).
+    pub(crate) fn rearm(&mut self, events: u32) {
+        if let Some(selection) = &mut self.selection {
+            selection.rearm(events);
+        }
+    }
+
     /// Finishes the requests that can be, in their order, the receives and the
     /// sends apart; whether something was given to the stack to send.
     pub(crate) fn serve(&mut self, stack: &mut Stack, now: u64, deferred: &mut Deferred) -> bool {
@@ -170,7 +194,7 @@ impl Endpoint {
             AFD_INFO_RECEIVE_WINDOW_SIZE => ulong(self.receive_window),
             AFD_INFO_SEND_WINDOW_SIZE => ulong(self.send_window),
             AFD_INFO_SENDS_IN_PROGRESS => {
-                let waiting = self.waiting.iter().filter(|waiting| matches!(waiting.work, Work::Send(_))).count();
+                let waiting = self.waiting.iter().filter(|waiting| waiting.is_send()).count();
                 ulong((waiting + self.bound.as_ref().map_or(0, |bound| stack.unsent_udp(&bound.port))) as u32)
             }
             // FIONREAD: all that waits, not the next datagram only.
@@ -281,10 +305,14 @@ impl DeviceControl for EndpointFile {
                 drop(before);
                 Ok(done())
             }
+            IOCTL_AFD_SELECT => return self.select(control, request),
+            IOCTL_AFD_EVENT_SELECT => self.event_select(control),
+            IOCTL_AFD_ENUM_NETWORK_EVENTS => self.network_events(control),
             code => {
-                return match self.with(|endpoint, _| Ok(endpoint.socket.as_ref().map(Socket::is_udp)))? {
-                    Some(true) => self.datagram(control, request),
-                    _ => Err(refuse(code)),
+                return if self.with(|endpoint, _| Ok(endpoint.is_udp()))? {
+                    self.datagram(control, request)
+                } else {
+                    Err(refuse(code))
                 }
             }
         }
@@ -293,6 +321,7 @@ impl DeviceControl for EndpointFile {
 
     fn cancel(&self, thread: u32) {
         self.sockets.with(|state, deferred| {
+            state.cancel_polls_of(self.id, thread, deferred);
             let Ok((endpoint, _)) = state.endpoint(self.id) else { return };
             for waiting in core::mem::take(&mut endpoint.waiting) {
                 if waiting.request.requester().thread_id() == thread {

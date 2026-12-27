@@ -15,3 +15,4 @@ log        = { workspace = true }
 
 [dev-dependencies]
 hal        = { path = "../hal" }
+ob         = { path = "../ob" }

@@ -556,8 +556,9 @@ mod tests {
                 .to_bytes();
         let user = io_manager::device_file::NoUserMemory;
         let pending = io_manager::request::Request::new(1, alloc::boxed::Box::new(Nobody));
-        let call =
-            |code, output: &[u8]| file.control(&Control { code, input: &request, output, user: &user }, &pending);
+        let call = |code, output: &[u8]| {
+            file.control(&Control { code, input: &request, input_address: 0, output, user: &user }, &pending)
+        };
         let Ok(Io::Done(completed)) = call(IOCTL_KS_PROPERTY, &[0; 4]) else { panic!("done") };
         assert_eq!((completed.data, completed.information), (3u32.to_le_bytes().to_vec(), 4));
         let Ok(Io::Done(size)) = call(IOCTL_KS_PROPERTY, &[]) else { panic!("done") };

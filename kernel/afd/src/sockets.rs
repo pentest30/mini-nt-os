@@ -1,8 +1,9 @@
 //! The sockets of all the programs, and the stack that serves them, under one
 //! lock.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 use abi::ntstatus::{NtStatus, STATUS_CANCELLED, STATUS_INVALID_PARAMETER};
 use io_manager::request::Deferred;
@@ -11,6 +12,7 @@ use ke::KGuardedMutex;
 use net::{Next, Stack};
 
 use crate::endpoint::Endpoint;
+use crate::select::Poll;
 
 pub struct Sockets {
     state: KGuardedMutex<State>,
@@ -24,6 +26,8 @@ pub(crate) struct State {
     pub(crate) stack: Stack,
     /// The files of AFD, by their identifier.
     pub(crate) endpoints: BTreeMap<u64, Endpoint>,
+    /// The `select`s that wait.
+    pub(crate) polls: VecDeque<Poll>,
     last: u64,
     /// The addresses given so far: each has its number.
     pub(crate) bindings: u32,
@@ -74,16 +78,34 @@ impl Sockets {
     /// # IRQL
     /// PASSIVE_LEVEL.
     pub fn new(stack: Stack, seed: u64, clock: fn() -> u64, wake: fn()) -> Arc<Self> {
-        let state = State { stack, endpoints: BTreeMap::new(), last: 0, bindings: 0, random: seed };
+        let state =
+            State { stack, endpoints: BTreeMap::new(), polls: VecDeque::new(), last: 0, bindings: 0, random: seed };
         Arc::new(Self { state: KGuardedMutex::new(state), clock, wake })
+    }
+
+    /// Does `work` under the lock, then tells those who watch the sockets what it
+    /// changed; once the lock is free, sets their events and finishes the
+    /// requests. The answer, and when a `select` ends by itself.
+    fn locked<T>(&self, work: impl FnOnce(&mut State, &mut Deferred) -> T) -> (T, Option<u64>) {
+        let mut deferred = Deferred::with_increment(IO_NETWORK_INCREMENT);
+        let mut signals = Vec::new();
+        let mut state = self.state.lock();
+        let answer = work(&mut state, &mut deferred);
+        let end = state.watch(self.clock, &mut deferred, &mut signals);
+        drop(state);
+        signals.iter().for_each(|event| event.set(IO_NETWORK_INCREMENT));
+        deferred.run();
+        (answer, end)
     }
 
     /// Does `work` under the lock, then finishes the requests that it gave.
     pub(crate) fn with<T>(&self, work: impl FnOnce(&mut State, &mut Deferred) -> T) -> T {
-        let mut deferred = Deferred::with_increment(IO_NETWORK_INCREMENT);
-        let answer = work(&mut self.state.lock(), &mut deferred);
-        deferred.run();
-        answer
+        self.locked(work).0
+    }
+
+    /// Wakes the thread of the network, once the lock is free.
+    pub(crate) fn wake(&self) {
+        (self.wake)();
     }
 
     /// The time of the stack's clock, in 100 ns.
@@ -97,7 +119,11 @@ impl Sockets {
     /// # IRQL
     /// PASSIVE_LEVEL.
     pub fn poll(&self) -> Next {
-        self.with(|state, deferred| state.poll(self.now(), deferred))
+        match self.locked(|state, deferred| state.poll(self.now(), deferred)) {
+            (Next::Idle, Some(end)) => Next::At(end),
+            (Next::At(time), Some(end)) => Next::At(time.min(end)),
+            (next, _) => next,
+        }
     }
 
     /// Does `work`, which may have given the stack something to send, then sends
@@ -108,7 +134,7 @@ impl Sockets {
             Ok::<_, NtStatus>((answer, state.poll(self.now(), deferred)))
         })?;
         if next != Next::Idle {
-            (self.wake)();
+            self.wake();
         }
         Ok(answer)
     }
@@ -135,6 +161,7 @@ impl Sockets {
     /// free. Once is enough, twice does nothing more.
     pub(crate) fn close(&self, id: u64) {
         let closed = self.with(|state, deferred| {
+            state.end_polls_of(id, deferred);
             let mut endpoint = state.endpoints.remove(&id)?;
             for waiting in endpoint.waiting.drain(..) {
                 deferred.finish_status(waiting.request, STATUS_CANCELLED, 0);

@@ -2,14 +2,18 @@
 //! `msafd` gives, laid in a memory of the test.
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 use abi::tdi::*;
-use io_manager::device_file::UserMemory;
+use io_manager::device_file::{UserEvent, UserMemory};
+use io_manager::DeviceFile;
 use net::{Ipv4Addr, SocketAddrV4};
 
 use super::*;
 use crate::Tcp;
+
+mod select;
 
 const LOOP: Ipv4Addr = Ipv4Addr::LOCALHOST;
 const ANY: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
@@ -18,17 +22,43 @@ const ANY: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
 const BASE: u32 = 0x1_0000;
 const BYTES: usize = 0x2_0000;
 
-/// The memory of a program.
-struct Program(RefCell<Vec<u8>>);
+/// An event of a program: what it is, and how often it was set.
+#[derive(Default)]
+struct Event {
+    signalled: AtomicBool,
+    sets: AtomicU32,
+}
+
+impl UserEvent for Event {
+    fn set(&self, increment: u8) {
+        assert_eq!(increment, ke::dispatcher::IO_NETWORK_INCREMENT);
+        self.signalled.store(true, Ordering::Relaxed);
+        self.sets.fetch_add(1, Ordering::Relaxed);
+    }
+    fn reset(&self) {
+        self.signalled.store(false, Ordering::Relaxed);
+    }
+}
+
+/// The memory of a program, and its handles: its files from 4, its events from
+/// [`EVENTS`].
+struct Program {
+    memory: RefCell<Vec<u8>>,
+    files: RefCell<Vec<Arc<ob::Object<DeviceFile>>>>,
+    events: RefCell<Vec<Arc<Event>>>,
+}
+
+/// The handle of a program's first event.
+const EVENTS: u32 = 0x1000;
 
 impl Program {
     fn new() -> Self {
-        Self(RefCell::new(vec![0; BYTES]))
+        Self { memory: RefCell::new(vec![0; BYTES]), files: RefCell::default(), events: RefCell::default() }
     }
 
     fn put(&self, address: u32, bytes: &[u8]) {
         let at = (address - BASE) as usize;
-        self.0.borrow_mut()[at..][..bytes.len()].copy_from_slice(bytes);
+        self.memory.borrow_mut()[at..][..bytes.len()].copy_from_slice(bytes);
     }
 
     /// What the end of a request writes.
@@ -47,7 +77,15 @@ impl UserMemory for Program {
             return Ok(Vec::new());
         }
         let at = address.checked_sub(BASE).ok_or(STATUS_ACCESS_VIOLATION)? as usize;
-        self.0.borrow().get(at..at + length).map(Vec::from).ok_or(STATUS_ACCESS_VIOLATION)
+        self.memory.borrow().get(at..at + length).map(Vec::from).ok_or(STATUS_ACCESS_VIOLATION)
+    }
+    fn device_file(&self, handle: u32) -> Result<Arc<ob::Object<DeviceFile>>, NtStatus> {
+        let at = (handle as usize / 4).checked_sub(1).ok_or(STATUS_INVALID_HANDLE)?;
+        self.files.borrow().get(at).cloned().ok_or(STATUS_INVALID_HANDLE)
+    }
+    fn event(&self, handle: u32) -> Result<Arc<dyn UserEvent>, NtStatus> {
+        let at = handle.checked_sub(EVENTS).ok_or(STATUS_INVALID_HANDLE)? as usize / 4;
+        self.events.borrow().get(at).map(|event| event.clone() as _).ok_or(STATUS_INVALID_HANDLE)
     }
 }
 
@@ -110,7 +148,10 @@ impl Udp {
     /// `None`: the request waits.
     fn ask_as(&self, thread: u32, code: u32, input: &[u8], output: &[u8]) -> Result<Option<Completed>, NtStatus> {
         let request = Request::new(1, Box::new(Thread { id: thread, ends: self.ends.clone() }));
-        match self.file.control(&Control { code, input, output, user: &self.program }, &request)? {
+        match self
+            .file
+            .control(&Control { code, input, input_address: ARRAY, output, user: &self.program }, &request)?
+        {
             Io::Done(completed) => {
                 self.program.finish(&completed);
                 Ok(Some(completed))

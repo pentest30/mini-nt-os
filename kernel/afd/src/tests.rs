@@ -46,7 +46,7 @@ impl Requester for Nobody {
 
 fn ask(file: &dyn DeviceControl, code: u32, input: &[u8], output: &[u8]) -> Result<Completed, NtStatus> {
     let request = Request::new(1, Box::new(Nobody));
-    match file.control(&Control { code, input, output, user: &NoUserMemory }, &request)? {
+    match file.control(&Control { code, input, input_address: 0, output, user: &NoUserMemory }, &request)? {
         Io::Done(completed) => Ok(completed),
         Io::Pending => panic!("the control waits"),
     }

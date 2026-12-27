@@ -1,0 +1,42 @@
+# M9, select and the events of Winsock (docs/compat/m9-reseau.md, step 4):
+# SELECT1.EXE (tests/native/select1.c, MinGW, linked to ReactOS's ws2_32) takes
+# the place of winlogon.exe, which smss starts as its initial command once csrss
+# runs. AFD answers (kernel/afd, `select`), on UDP sockets:
+# - what is there now, to read and to write; select of no socket (WSAEINVAL,
+#   which msafd says itself);
+# - its time, on a network where nothing else happens: AFD wakes its thread;
+# - three sockets, one of which gets a datagram, then is closed, by another
+#   thread (WSAENOTSOCK);
+# - WSAEventSelect: FD_WRITE (2) at once, FD_READ (1) once for each receive;
+# - four threads on four processors, each a server's loop on eight sockets of its
+#   own: 6 400 datagrams, all found by select;
+# - by the card, the answer of the TFTP server that QEMU plays.
+#
+# Not there yet: WSAAsyncSelect, whose file wants a completion port.
+features = test-smss, net-qemu-address
+requires = userland, native
+initial-command = SELECT1.EXE
+net      = e1000
+smp      = 4
+cpus     = default, intel
+timeout  = 180
+
+expect = [boot] net: address 10.0.2.15 on QEMU's network
+expect = [select] started
+expect = [select] now: 2 ready: read 0 1, write 1, except 0
+expect = [select] now: of no socket, error 10022
+expect = [select] time: 30, 250 and 1000 ms, each kept
+expect = [select] waits: ended by the datagram of socket 1
+expect = [select] waits: a socket closed by another thread, error 10038
+expect = [select] events: 2 at once, then 0; the event reset
+expect = [select] events: 1 for a datagram, 1 again after a receive
+expect = [select] events: the socket does not wait, error 10035; none once cancelled
+expect = [select] 4 threads: 200 rounds of 8 sockets each, every datagram found
+expect = [select] TFTP: select sees the answer of 10.0.2.2
+expect = [select] PASS
+
+frame = udp 10.0.2.15:7100 > 10.0.2.2:69 16 bytes
+frame = udp 10.0.2.2:69 > 10.0.2.15:7100 21 bytes
+
+forbid = [select] FAIL
+forbid = *** STOP:

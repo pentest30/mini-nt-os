@@ -27,10 +27,12 @@ use alloc::vec::Vec;
 
 use abi::file::{IoStatusBlock32, FILE_OPENED, FILE_READ_DATA, FILE_WRITE_DATA};
 use abi::ntstatus::{
-    NtStatus, STATUS_ACCESS_DENIED, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_PARAMETER, STATUS_SUCCESS,
+    NtStatus, STATUS_ACCESS_DENIED, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_HANDLE, STATUS_INVALID_PARAMETER,
+    STATUS_SUCCESS,
 };
 use abi::object::OBJ_INHERIT;
-use io_manager::device_file::{Control, UserMemory};
+use ex::event::{Event, EVENT_MODIFY_STATE, EVENT_TYPE};
+use io_manager::device_file::{Control, UserEvent, UserMemory};
 use io_manager::DeviceFile;
 use ke::usermem::UserPtr;
 use ob::{AccessMask, Handle, HandleAttributes, Object};
@@ -116,8 +118,21 @@ pub(super) fn open_relative(
     open(DeviceFile::create(control), out, iosb, opening)
 }
 
-/// La mémoire du processus courant, pour un contrôle.
+/// Le processus courant, pour un contrôle.
 struct Caller;
+
+/// Un événement de l'appelant, que garde un pilote.
+struct CallerEvent(Arc<Object<Event>>);
+
+impl UserEvent for CallerEvent {
+    fn set(&self, increment: u8) {
+        self.0.set_with(increment);
+    }
+
+    fn reset(&self) {
+        self.0.reset();
+    }
+}
 
 impl UserMemory for Caller {
     fn read(&self, address: u32, length: usize) -> Result<Vec<u8>, NtStatus> {
@@ -129,6 +144,16 @@ impl UserMemory for Caller {
             ke::usermem::copy_from_user(&mut bytes, u64::from(address))?;
         }
         Ok(bytes)
+    }
+
+    fn device_file(&self, handle: u32) -> Result<Arc<Object<DeviceFile>>, NtStatus> {
+        device_file(handle, AccessMask(0)).ok_or(STATUS_INVALID_HANDLE)?
+    }
+
+    fn event(&self, handle: u32) -> Result<Arc<dyn UserEvent>, NtStatus> {
+        let table = &super::current_process().handle_table;
+        let event = table.reference_as::<Event>(Handle(handle), &EVENT_TYPE, EVENT_MODIFY_STATE)?;
+        Ok(Arc::new(CallerEvent(event)))
     }
 }
 
@@ -180,17 +205,17 @@ fn control(
     apc: (u32, u32),
     iosb: u32,
     code: u32,
-    (input, input_length): (u32, u32),
+    (input_address, input_length): (u32, u32),
     (output, output_length): (u32, u32),
 ) -> Result<NtStatus, NtStatus> {
-    let input = capture(input, input_length)?;
+    let input = capture(input_address, input_length)?;
     let output_bytes_given = capture(output, output_length)?;
     if output_length != 0 {
         ke::usermem::probe_for_write(u64::from(output), output_length as usize, 1)?;
     }
     let call = Call::start(file, event, apc, iosb, (output, output_length as usize))?;
     let request = call.request();
-    let control = Control { code, input: &input, output: &output_bytes_given, user: &Caller };
+    let control = Control { code, input: &input, input_address, output: &output_bytes_given, user: &Caller };
     let result = call.file.control().control(&control, &request);
     Ok(call.finish(result, &request))
 }
