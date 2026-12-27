@@ -13,7 +13,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
 | 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur, WSAAsyncSelect, ConnectEx | fait |
-| 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
+| 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | `iphlpapi` : fait |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
 | 7 | Le navigateur, au choix du mainteneur | |
 
@@ -517,3 +517,40 @@ appel annulé, un autre dont le thread finit. Les tests d'hôte d'AFD ajoutent l
   `msafd` ne traduirait pas en WSAECONNREFUSED.
 - SO_CONNECT_TIME reste faux après ConnectEx, comme dans ReactOS.
 - AcceptEx et DisconnectEx ne sont que des ébauches dans le `msafd` de ReactOS.
+
+## Étape 5, premier pas — `iphlpapi` et une carte sans adresse (2026-12-27)
+
+`iphlpapi` liste les interfaces, leurs adresses et leurs routes, et donne à la carte son adresse et sa passerelle : ce
+que font `ipconfig` et le service DHCP (scénario `iphlpapi`, AMD et Intel, quatre processeurs).
+
+**`\Device\Tcp`** (`afd::interfaces`, `abi::mib`, `abi::tdi`).
+- La liste des entités commence par celles des interfaces : la boucle locale, puis la carte. Une interface a le même
+  numéro partout (son index, celui de ses entités, son rang), car `iphlpapi` mêle les trois. Les sockets viennent après :
+  `wshtcpip` prend le dernier pour le sien.
+- La boucle locale a l'index 0 : le client DHCP prend un contexte d'adresse nul pour « pas d'adresse ».
+- La carte s'appelle `{4D494E4F-0000-0000-0000-000000000002}`. Sans câble, elle est dite débranchée.
+- IOCTL_SET_IP_ADDRESS donne l'adresse et rend son contexte ; une adresse que Mino a déjà est refusée
+  (`STATUS_DUPLICATE_OBJECTID`). IOCTL_DELETE_IP_ADDRESS la reprend.
+- Une route : celle de la passerelle, ajoutée ou retirée. Une autre rend `STATUS_NOT_IMPLEMENTED`. `iphlpapi` dit de toute
+  façon que l'appel a réussi (il prend le BOOL de DeviceIoControl pour un NTSTATUS).
+
+**La pile** (`net::Stack`).
+- **Sans adresse**, un socket envoie à 255.255.255.255 depuis 0.0.0.0. Un serveur DHCP peut répondre à l'adresse qu'il
+  offre, que la pile ne connaît pas encore : tant que la carte n'a pas d'adresse, un datagramme pour le port 68 envoyé à sa
+  station passe pour une diffusion (`wire::readdress`).
+- **Une adresse reprise** sert encore 2 s aux connexions ouvertes : à chaque renouvellement de son bail, le client DHCP
+  de ReactOS la rend puis la redonne. La même adresse revenue, les connexions continuent ; sinon, elles sont coupées.
+- **Les voisins** qu'attendent des datagrammes sont demandés chacun à son tour, comme ceux des connexions : `smoltcp` n'en
+  demande qu'un par seconde, et le deuxième attendait.
+
+**Le registre** (`ntoskrnl::pnp::register_network_adapter`), ce que `netcfgx` écrit d'une carte :
+- `Control\Class\{4D36E972-…}\0000` (son nom, son modèle, `Linkage\RootDevice`) et `Control\Network\…\Connection`,
+  refaits à chaque démarrage ;
+- `Tcpip\Parameters\Interfaces\{…}`, qui reste sur le disque : `EnableDHCP` à 1, écrit une seule fois. L'utilisateur
+  peut le mettre à 0 et donner une adresse fixe.
+
+**Écarts et limites.**
+- Les voisins (GetIpNetTable) sont dits absents, et les compteurs d'IP nuls : `smoltcp` ne les donne pas.
+- `\Device\Ip` n'existe pas : SendARP échoue. Le client DHCP s'en sert pour savoir si une adresse 169.254.x.y est prise, et
+  la croit alors libre.
+- `netstat` ne liste pas encore les connexions.

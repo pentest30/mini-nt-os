@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **`iphlpapi` répond, et une carte sans adresse peut en demander une** (`claude/m9-iphlpapi`, M9, `kernel/net`,
+  `kernel/afd`, `abi`, `ntoskrnl` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-5-premier-pas--iphlpapi-et-une-carte-sans-adresse-2026-12-27)).
+  - **Fait** : les interfaces, leurs adresses et leurs routes par `\Device\Tcp` ; AddIPAddress, DeleteIPAddress, la
+    passerelle ; la carte dans le registre ; les voisins des datagrammes demandés chacun à son tour.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `iphlpapi`, et les tests d'hôte de `net` et d'`afd`.
+  - **Dépend** des PR [354](https://github.com/pentest30/mini-nt-os/pull/354),
+    [355](https://github.com/pentest30/mini-nt-os/pull/355) et [356](https://github.com/pentest30/mini-nt-os/pull/356),
+    dont sa branche part.
+  - **Ensuite** : le service DHCP de ReactOS (`dhcpcsvc.dll` sous `svchost`), puis Dnscache.
+
 - **ConnectEx marche** (`claude/m9-connect-ex`, M9, `kernel/afd`, `abi` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-sixième-pas--connectex-2026-12-27)).
   - **Fait** : un appel et ses premiers octets en une E/S asynchrone, SO_UPDATE_CONNECT_CONTEXT.

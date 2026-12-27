@@ -1012,8 +1012,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   un paquet (`sys::io_call::Notice`) ; scénario `async-select` (`tests/native/async1.c`). Le `msafd` de ReactOS lit un
   socket surveillé que `closesocket` vient de libérer : à plusieurs processeurs, le programme peut en mourir. ConnectEx
   marche (IOCTL_AFD_SUPER_CONNECT : un appel et ses premiers octets, en une E/S) ; scénario `connect-ex`
-  (`tests/native/connex1.c`). Pas encore : DHCP. Le PC du
-  mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
+  (`tests/native/connex1.c`). `iphlpapi` répond (`afd::interfaces`, `abi::mib` : les interfaces, les adresses, les
+  routes et la passerelle par `\Device\Tcp`), et la carte est dans le registre
+  (`ntoskrnl::pnp::register_network_adapter`) ; une carte sans adresse envoie des diffusions, et une adresse reprise sert 2 s
+  à ce qui était ouvert (`net::Stack::remove_address`) ; scénario `iphlpapi` (`tests/native/ipcfg1.c`). Pas encore : les
+  services DHCP et DNS. Le PC du mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
