@@ -118,7 +118,13 @@ Les tests hôte vont où QEMU ne va pas : cent branchements de suite sans mémoi
 refuse, un descripteur de rapport abîmé à chaque octet, un récepteur sans fil dont la souris n'est pas le premier rapport,
 un périphérique à basse vitesse (1,5 Mbit/s), comme beaucoup de vraies souris : QEMU n'en a pas.
 
-**Pas vérifié** : dans VirtualBox, sur un vrai PC, avec un vrai clavier.
+**Dans VirtualBox** 7.2 (à la main, le 2026-12-27, un processeur, le clavier et la souris USB de la machine) : les
+programmes des scénarios `keyboard` et `mouse` reçoivent les touches, le déplacement, les clics, le double-clic et la
+molette. Le contrôleur de cette machine (puce PIIX3) n'offre pas d'interruption par message : Mino le regarde toutes les
+10 ms, un chemin que QEMU ne montre pas. VirtualBox garde un contrôleur PS/2 ; le noyau de l'essai l'ignorait, par une ligne
+changée dans `hal::ps2::detect`, pour que rien ne passe par lui.
+
+**Pas vérifié** : sur un vrai PC, avec un vrai clavier ou une vraie souris.
 
 **Pas encore** :
 
