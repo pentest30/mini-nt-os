@@ -8,7 +8,7 @@
   - **Pas vérifié** : un bail qui donne une passerelle et un serveur de noms (QEMU n'en met pas sur un réseau coupé), le
     renouvellement à la moitié du bail, VirtualBox.
   - **Dépend** des PR [354](https://github.com/pentest30/mini-nt-os/pull/354) à
-    [359](https://github.com/pentest30/mini-nt-os/pull/359), dont sa branche part.
+    [361](https://github.com/pentest30/mini-nt-os/pull/361), dont sa branche part.
   - **Ensuite** : Dnscache, le service des noms.
 
 - **Un disque ne démarre plus d'office les services dont il n'a pas les fichiers** (`claude/services-absents`, `xtask` et
