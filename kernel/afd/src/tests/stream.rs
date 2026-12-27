@@ -543,6 +543,27 @@ fn a_send_that_stops_half_way_cuts() {
     assert_eq!((read, server.read(1)), (data.len(), Err(STATUS_CANT_WAIT)));
 }
 
+/// Nothing of it may leave: the program would not know, and send it again.
+#[test]
+fn a_send_that_has_no_place_to_wait_sends_nothing() {
+    let sockets = timed_sockets();
+    let (client, server) = pair(&sockets);
+    for _ in 0..1024 {
+        assert_eq!(client.read_as(8, 1, 0, 0), Ok(None));
+    }
+    let data = bytes(120 * 1024);
+    assert_eq!(client.write_as(4, &data, 0), Err(STATUS_INSUFFICIENT_RESOURCES));
+    flow(&sockets);
+    assert_eq!(server.read(100), Err(STATUS_CANT_WAIT));
+    // One that does not wait says how much it sent.
+    assert_eq!(client.write(&data), Ok(16 * 1024));
+    flow(&sockets);
+    assert!(server.read(0x1_0000).unwrap() == data[..16 * 1024]);
+    // Once there is a place, it waits there.
+    client.file.cancel(8);
+    assert_eq!(client.write_as(4, &data, 0), Ok(None));
+}
+
 #[test]
 fn a_socket_that_closes_ends_its_connection() {
     let sockets = timed_sockets();

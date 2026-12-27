@@ -44,7 +44,7 @@ use net::{ConnectError, SocketAddrV4, Stack, TcpConnection, TcpListener, TcpStat
 use crate::address::{ip, Address};
 use crate::endpoint::{answer, done, EndpointFile, Waiting, Work};
 use crate::select::{Level, Selection};
-use crate::transfer::{buffers, buffers_to_fill, end_or_wait, spread, total};
+use crate::transfer::{buffers, buffers_to_fill, end_or_wait, is_full, spread, total};
 
 /// The most bytes that the sends of all the programs keep in the kernel.
 const SENDING: usize = 16 * 1024 * 1024;
@@ -602,9 +602,14 @@ impl EndpointFile {
                 return Err(STATUS_END_OF_FILE);
             }
             let stream = endpoint.stream.as_ref().ok_or(STATUS_INVALID_CONNECTION)?;
+            let immediate = info.immediate(endpoint.non_blocking);
+            // Refused before the stack has a part of it, which would leave without
+            // the program knowing.
+            if !immediate && is_full(endpoint) {
+                return Err(STATUS_INSUFFICIENT_RESOURCES);
+            }
             // Those that wait go first.
             let queued = endpoint.waiting.iter().any(Waiting::is_send);
-            let immediate = info.immediate(endpoint.non_blocking);
             let mut end = if queued { None } else { send.give(stream, stack) };
             if end.is_none() && immediate && send.given > 0 {
                 end = Some(send.complete());

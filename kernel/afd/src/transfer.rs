@@ -63,6 +63,11 @@ pub(crate) fn spread<'a>(buffers: &[WsaBuffer], data: &'a [u8]) -> (Vec<UserWrit
     (writes, rest)
 }
 
+/// Whether no more request can wait on `endpoint`.
+pub(crate) fn is_full(endpoint: &Endpoint) -> bool {
+    endpoint.waiting.len() >= WAITING
+}
+
 /// What a call does that can wait: its end, or its place among those that wait.
 pub(crate) fn end_or_wait(
     endpoint: &mut Endpoint,
@@ -76,7 +81,7 @@ pub(crate) fn end_or_wait(
         Some(completed) if completed.status.0 >> 30 == 3 => Err(completed.status),
         Some(completed) => Ok(Io::Done(completed)),
         None if immediate => Err(STATUS_CANT_WAIT),
-        None if endpoint.waiting.len() >= WAITING => Err(STATUS_INSUFFICIENT_RESOURCES),
+        None if is_full(endpoint) => Err(STATUS_INSUFFICIENT_RESOURCES),
         None => {
             endpoint.waiting.push_back(Waiting { request: request.clone(), work });
             Ok(Io::Pending)
