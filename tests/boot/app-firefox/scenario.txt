@@ -27,8 +27,7 @@ cpus = default, intel
 timeout = 900
 
 keys = [appbench] route step: yellow picture => tab ret
-# OK stays grey for the first two seconds of the dialog.
-keys = [appbench] route step: file asked => pause:3000 ret
+keys = [appbench] route step: file asked => ret
 
 expect = [appbench] installer ended: exit code 0
 expect = [appbench] route step: page titled
