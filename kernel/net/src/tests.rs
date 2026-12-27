@@ -10,11 +10,13 @@ use smoltcp::phy::{ChecksumCapabilities, Device, RxToken, TxToken};
 use smoltcp::time::Instant;
 use smoltcp::wire::{
     ArpOperation, ArpPacket, ArpRepr, EthernetAddress, EthernetFrame, EthernetProtocol, EthernetRepr, Icmpv4Packet,
-    Icmpv4Repr, IpProtocol, Ipv4Packet, Ipv4Repr,
+    Icmpv4Repr, IpProtocol, Ipv4Packet, Ipv4Repr, UdpPacket, UdpRepr,
 };
 
 use super::wire::Wire;
 use super::*;
+
+mod udp;
 
 const MINO: MacAddress = [0x52, 0x54, 0, 0, 0, 1];
 const OTHER: MacAddress = [0x52, 0x54, 0, 0, 0, 2];
@@ -133,6 +135,31 @@ fn echo(from: Ipv4Addr, to: Ipv4Addr, icmp: Icmpv4Repr) -> Vec<u8> {
     let mut packet = Ipv4Packet::new_unchecked(&mut bytes[..]);
     ip.emit(&mut packet, &checksums);
     icmp.emit(&mut Icmpv4Packet::new_unchecked(packet.payload_mut()), &checksums);
+    ethernet(OTHER, MINO, EthernetProtocol::Ipv4, &bytes)
+}
+
+/// A datagram from port 9 of the other machine to `port` of Mino.
+fn datagram(port: u16, data: &[u8]) -> Vec<u8> {
+    let checksums = ChecksumCapabilities::default();
+    let udp = UdpRepr { src_port: 9, dst_port: port };
+    let ip = Ipv4Repr {
+        src_addr: OTHER_IP,
+        dst_addr: MINO_IP,
+        next_header: IpProtocol::Udp,
+        payload_len: udp.header_len() + data.len(),
+        hop_limit: 64,
+    };
+    let mut bytes = std::vec![0; ip.buffer_len() + ip.payload_len];
+    let mut packet = Ipv4Packet::new_unchecked(&mut bytes[..]);
+    ip.emit(&mut packet, &checksums);
+    udp.emit(
+        &mut UdpPacket::new_unchecked(packet.payload_mut()),
+        &OTHER_IP.into(),
+        &MINO_IP.into(),
+        data.len(),
+        |payload| payload.copy_from_slice(data),
+        &checksums,
+    );
     ethernet(OTHER, MINO, EthernetProtocol::Ipv4, &bytes)
 }
 
@@ -411,7 +438,12 @@ fn correct_checksums(frame: &mut [u8]) {
     let Ok(mut frame) = EthernetFrame::new_checked(frame) else { return };
     let Ok(mut packet) = Ipv4Packet::new_checked(frame.payload_mut()) else { return };
     packet.fill_checksum();
-    if let Ok(mut icmp) = Icmpv4Packet::new_checked(packet.payload_mut()) {
+    let (from, to) = (packet.src_addr().into(), packet.dst_addr().into());
+    if packet.next_header() == IpProtocol::Udp {
+        if let Ok(mut udp) = UdpPacket::new_checked(packet.payload_mut()) {
+            udp.fill_checksum(&from, &to);
+        }
+    } else if let Ok(mut icmp) = Icmpv4Packet::new_checked(packet.payload_mut()) {
         icmp.fill_checksum();
     }
 }
@@ -422,6 +454,7 @@ fn correct_checksums(frame: &mut [u8]) {
 #[test]
 fn damaged_frames_change_nothing() {
     let (mut mino, cable) = mino();
+    let port = mino.open_udp(None, 2000, 4096).unwrap();
     let reply = Icmpv4Repr::EchoReply { ident: 0x4D4E, seq_no: 9, data: b"reply" };
     let good = [
         request(OTHER_IP, MINO_IP),
@@ -429,6 +462,8 @@ fn damaged_frames_change_nothing() {
         echo(OTHER_IP, MINO_IP, reply),
         arp(ArpOperation::Request, OTHER_IP, MINO_IP),
         arp(ArpOperation::Reply, OTHER_IP, MINO_IP),
+        datagram(2000, b"for a socket"),
+        datagram(2001, b"for nobody"),
     ];
     // xorshift64: the same frames at every run.
     let mut state = 0x9E37_79B9_7F4A_7C15_u64;
@@ -438,7 +473,7 @@ fn damaged_frames_change_nothing() {
         state ^= state << 17;
         (state % below as u64) as usize
     };
-    let (mut now, mut answered) = (0, 0);
+    let (mut now, mut answered, mut received) = (0, 0, 0);
     for _ in 0..50_000 {
         let mut frame = good[random(good.len())].clone();
         for _ in 0..random(4) {
@@ -459,9 +494,14 @@ fn damaged_frames_change_nothing() {
         now += MILLISECOND;
         settle(&mut mino, now);
         while mino.receive_echo().is_some() {}
+        while let Some(datagram) = mino.receive_udp(&port) {
+            assert!(datagram.data.len() <= DATAGRAM_BYTES);
+            received += 1;
+        }
         answered += cable.sent().len();
     }
-    assert!((10_000..50_000).contains(&answered), "{answered} answers: some frames pass every check, some do not");
+    assert!((5_000..50_000).contains(&answered), "{answered} answers: some frames pass every check, some do not");
+    assert!((1_000..10_000).contains(&received), "{received} datagrams: some are good, some are not");
     cable.give(arp(ArpOperation::Request, OTHER_IP, MINO_IP));
     cable.give(request(OTHER_IP, MINO_IP));
     settle(&mut mino, now + MILLISECOND);

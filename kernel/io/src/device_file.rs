@@ -52,6 +52,25 @@ pub trait UserMemory {
     /// # IRQL
     /// PASSIVE_LEVEL.
     fn read(&self, address: u32, length: usize) -> Result<alloc::vec::Vec<u8>, NtStatus>;
+
+    /// Que les `length` octets en `address` sont là, pour une fin qui y écrira
+    /// (`Completed::writes`) : ce que ProbeForWrite dit avant de prendre des
+    /// données qu'une faute perdrait. Un octet de chaque page est lu ; une page en
+    /// lecture seule passe.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn probe(&self, address: u32, length: usize) -> Result<(), NtStatus> {
+        const PAGE: u64 = 4096;
+        let end = u64::from(address) + length as u64;
+        let mut at = u64::from(address);
+        while at < end {
+            let byte = u32::try_from(at).map_err(|_| abi::ntstatus::STATUS_ACCESS_VIOLATION)?;
+            self.read(byte, 1)?;
+            at = (at / PAGE + 1) * PAGE;
+        }
+        Ok(())
+    }
 }
 
 /// Une mémoire où rien ne se lit (`STATUS_ACCESS_VIOLATION`) : les tests, un

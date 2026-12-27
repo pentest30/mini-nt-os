@@ -18,6 +18,7 @@
 //! - [`service`], [`services`]: the system service tables, generated from the
 //!   pinned ReactOS version by `tools/syscall-gen` (ADR-002).
 //! - [`shared_data`]: `KUSER_SHARED_DATA`, as on XP SP2.
+//! - [`tdi`]: the addresses of TDI, and what `\Device\Tcp` is asked.
 //! - [`user`]: what USER (win32k) shares with its i386 clients:
 //!   `USERCONNECT`, `SHAREDINFO`, the handle table, `CLIENTINFO`.
 //! - [`vmmdev`]: the requests of VirtualBox's integration device (the
@@ -57,6 +58,7 @@ pub mod setup;
 pub mod shared_data;
 pub mod svga;
 pub mod system_information;
+pub mod tdi;
 pub mod teb32;
 pub mod user;
 pub mod vmmdev;

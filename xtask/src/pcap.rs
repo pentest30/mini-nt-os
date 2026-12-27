@@ -4,10 +4,11 @@
 //!
 //! Each frame is described in one line, close to tcpdump's: `arp who-has
 //! 10.0.2.2 tell 10.0.2.15`, `arp reply 10.0.2.2 is-at 52:55:0a:00:02:02`,
-//! `icmp 10.0.2.15 > 10.0.2.2 echo request seq 0`, or its type and its length
-//! for one this module does not read. The expected
-//! lines must be there whole, in order; others may come between them. The
-//! description of the whole file is written beside it (`net.txt`).
+//! `icmp 10.0.2.15 > 10.0.2.2 echo request seq 0`, `udp 10.0.2.15:7100 >
+//! 10.0.2.2:69 16 bytes`, or its type and its length for one this module does
+//! not read. The expected lines must be there whole, in order; others may come
+//! between them. The description of the whole file is written beside it
+//! (`net.txt`).
 //!
 //! A capture is one more witness than the guest's own log: a guest that
 //! believed it had sent a frame, or that answered itself, would not pass.
@@ -72,20 +73,36 @@ fn describe(frame: &[u8]) -> String {
     let other = || format!("ethertype {kind:#06x}, {} bytes", frame.len());
     match (kind, &frame[14..]) {
         (0x0806, packet) if packet.len() >= 28 && packet[..6] == [0, 1, 8, 0, 6, 4] => arp(packet),
-        (0x0800, packet) => echo(packet).unwrap_or_else(other),
+        (0x0800, packet) => ipv4(packet).unwrap_or_else(other),
         _ => other(),
     }
 }
 
-/// An echo request or reply in an IPv4 packet (RFC 792), whole; `None` for
-/// another packet.
-fn echo(packet: &[u8]) -> Option<String> {
+/// An echo or a datagram in an IPv4 packet, whole or the first of its
+/// fragments; `None` for another packet.
+fn ipv4(packet: &[u8]) -> Option<String> {
     let header = usize::from(*packet.first()? & 0x0F) * 4;
     let first_fragment = packet.get(6)? & 0x1F == 0 && *packet.get(7)? == 0;
-    if packet[0] >> 4 != 4 || header < 20 || !first_fragment || *packet.get(9)? != 1 {
+    if packet[0] >> 4 != 4 || header < 20 || !first_fragment {
         return None;
     }
-    let icmp = packet.get(header..)?;
+    let data = packet.get(header..)?;
+    match *packet.get(9)? {
+        1 => echo(packet, data),
+        17 => udp(packet, data),
+        _ => None,
+    }
+}
+
+/// A datagram (RFC 768): its ends, and how much data it says it has.
+fn udp(packet: &[u8], udp: &[u8]) -> Option<String> {
+    let word = |at: usize| Some(u16::from_be_bytes([*udp.get(at)?, *udp.get(at + 1)?]));
+    let bytes = word(4)?.checked_sub(8)?;
+    Some(format!("udp {}:{} > {}:{} {bytes} bytes", ip(packet, 12), word(0)?, ip(packet, 16), word(2)?))
+}
+
+/// An echo request or reply (RFC 792).
+fn echo(packet: &[u8], icmp: &[u8]) -> Option<String> {
     let kind = match icmp.get(..2)? {
         [8, 0] => "request",
         [0, 0] => "reply",
@@ -168,6 +185,20 @@ mod tests {
         for cut in 15..42 {
             assert_eq!(describe(&frame[..cut]), format!("ethertype 0x0800, {cut} bytes"));
         }
+    }
+
+    #[test]
+    fn a_datagram_reads_as_its_ends_and_its_length() {
+        let mut frame = vec![0; 14];
+        frame[12] = 8;
+        frame.extend([0x45, 0, 0, 31, 0, 0, 0, 0, 64, 17, 0, 0, 10, 0, 2, 15, 10, 0, 2, 2]);
+        frame.extend([0x1B, 0xBC, 0, 69, 0, 11, 0, 0, 1, 2, 3]);
+        assert_eq!(describe(&frame), "udp 10.0.2.15:7100 > 10.0.2.2:69 3 bytes");
+        assert_eq!(describe(&frame[..39]), "ethertype 0x0800, 39 bytes", "its length is cut");
+        frame[39] = 7;
+        assert_eq!(describe(&frame), "ethertype 0x0800, 45 bytes", "a length that is not one");
+        frame[21] = 1;
+        assert_eq!(describe(&frame), "ethertype 0x0800, 45 bytes", "a fragment");
     }
 
     #[test]

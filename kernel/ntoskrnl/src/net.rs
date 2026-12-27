@@ -12,12 +12,16 @@
 //! n'a pas de ligne que Mino sache ouvrir, son interruption d'essai n'arrive
 //! pas, ou une autre carte tient la ligne ([`Network::polled`]).
 //!
-//! `\Device\Afd` (`kernel/afd`) ouvre les sockets des programmes ([`register`]).
+//! Sans carte, la pile est là aussi : les programmes se parlent par la boucle
+//! locale.
 //!
-//! Pas encore : ce qui les relie à la pile ; une pile sans carte, qui viendra
-//! avec. La carte n'a donc pas d'adresse, sauf dans
-//! la feature `test-net` : `self_test` lui en donne une, puis demande des échos
-//! à elle-même et à la passerelle de QEMU.
+//! Les sockets des programmes ([`afd::Sockets`]) tiennent la pile sous leur
+//! verrou ; `\Device\Afd` et `\Device\Tcp` y mènent ([`register`]).
+//!
+//! Pas encore : une adresse pour la carte, que donnera DHCP (étape 5). Deux
+//! features lui donnent celle du réseau de QEMU : `net-qemu-address` au
+//! démarrage, pour les programmes d'un scénario ; `test-net` dans `self_test`,
+//! qui demande ensuite des échos à la carte elle-même et à la passerelle.
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -25,17 +29,18 @@ use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use afd::Sockets;
 use e1000::card::{Card, CardError, Interrupts, Link as Connection, Memory, Mmio};
 use e1000::card::{RECEIVE_BYTES, REGISTER_BYTES, RINGS_BYTES, SEND_BYTES};
 use hal::dma::Dma;
 use hal::pic::Service;
 use hal::sync::Once;
 use hal::timer::precise_time;
+use io_manager::device_file::Driver;
 use io_manager::request::IoEvent;
 use ke::dispatcher::{ke_delay_execution_thread, ke_wait_for_single_object, ProcessorMode, IO_NO_INCREMENT};
 use ke::dpc::{ke_insert_queue_dpc, KDpc};
 use ke::sched::KePlatform;
-use ke::KGuardedMutex;
 use net::{Link, MacAddress, Pace, Stack, Step};
 
 use crate::dma::PAGE_SIZE;
@@ -50,10 +55,21 @@ const MILLISECOND: u64 = 10_000;
 /// Combien de temps l'interruption d'essai peut mettre à venir.
 const FIRST_INTERRUPT_MS: u32 = 100;
 
-/// La carte et ce qui la sert.
+/// Le réseau de QEMU (`-netdev user`) : l'adresse qu'il donne à l'invité, et
+/// celle de la passerelle, qu'il joue lui-même. VirtualBox (NAT) a les mêmes.
+#[cfg(any(feature = "test-net", feature = "net-qemu-address"))]
+mod qemu {
+    use net::Ipv4Addr;
+
+    pub const GUEST: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
+    pub const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
+    pub const PREFIX: u8 = 24;
+}
+
+/// La pile, ses sockets, et la carte s'il y en a une.
 struct Network {
-    stack: KGuardedMutex<Stack>,
-    interrupts: Interrupts<Mmio>,
+    sockets: Arc<Sockets>,
+    interrupts: Option<Interrupts<Mmio>>,
     /// Réveille le thread : une interruption, ou une demande à la pile.
     wake: IoEvent,
     /// Aucune interruption ne vient de la carte : l'horloge la fait regarder.
@@ -77,7 +93,7 @@ fn claim() -> bool {
     if ping::DEAF.load(Ordering::Relaxed) {
         return false;
     }
-    if !network.interrupts.claim() {
+    if !network.interrupts.as_ref().is_some_and(Interrupts::claim) {
         return false;
     }
     network.taken.fetch_add(1, Ordering::Relaxed);
@@ -101,6 +117,11 @@ fn queue_the_dpc() {
 }
 
 fn wake_the_thread(_dpc: *const KDpc, _context: *mut c_void, _arg1: *mut c_void, _arg2: *mut c_void) {
+    wake();
+}
+
+/// Réveille le thread du réseau : la pile a de quoi faire.
+fn wake() {
     if let Some(network) = NETWORK.get() {
         network.wake.set_with(IO_NO_INCREMENT);
     }
@@ -130,19 +151,48 @@ impl Link for CardLink {
     }
 }
 
-/// Met en route la carte réseau, si la machine en a une, et le thread qui sert
-/// la pile. Une carte qui refuse est laissée, et le démarrage continue.
+/// Met en route la carte réseau, si la machine en a une, puis la pile et le
+/// thread qui la sert. Une carte qui refuse est laissée : la pile est sans carte.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, au démarrage, une fois, avant les autres processeurs.
 pub fn start() {
-    let Some(adapter) = e1000::Adapter::probe() else { return };
+    let card = find_card();
+    let (interrupts, line) = match &card {
+        Some((card, line)) => (Some(card.interrupts()), Some(*line)),
+        None => (None, None),
+    };
+    let link = card.map(|(card, _)| Box::new(CardLink(card)) as Box<dyn Link>);
+    #[cfg_attr(not(feature = "net-qemu-address"), expect(unused_mut, reason = "the feature gives it an address"))]
+    let mut stack = Stack::new(link, seed(), precise_time());
+    #[cfg(feature = "net-qemu-address")]
+    if interrupts.is_some() {
+        stack.set_address(qemu::GUEST, qemu::PREFIX, Some(qemu::GATEWAY)).expect("QEMU's address");
+        log::info!("[boot] net: address {} on QEMU's network", qemu::GUEST);
+    }
+    let network = NETWORK.call_once(|| Network {
+        sockets: Sockets::new(stack, seed(), precise_time, wake),
+        interrupts,
+        wake: IoEvent::new(false),
+        polled: AtomicBool::new(false),
+        taken: AtomicU32::new(0),
+        passes: AtomicU32::new(0),
+    });
+    if let Some(line) = line {
+        network.connect(line);
+    }
+    crate::spawn_kernel_thread(PRIORITY, serve, ptr::null_mut());
+}
+
+/// La carte réseau de la machine, en route, et sa ligne d'interruption.
+fn find_card() -> Option<(Card<Mmio>, Option<u8>)> {
+    let adapter = e1000::Adapter::probe()?;
     let f = adapter.function;
     let card = match bring_up(&adapter) {
         Ok(card) => card,
         Err(reason) => {
             log::warn!("[boot] net: {} at {:02x}:{:02x}.{}: {reason}", e1000::MODEL, f.bus, f.device, f.function);
-            return;
+            return None;
         }
     };
     log::info!(
@@ -153,37 +203,24 @@ pub fn start() {
         f.function,
         Shown(card.address())
     );
-    let interrupts = card.interrupts();
-    let network = NETWORK.call_once(|| Network {
-        stack: KGuardedMutex::new(Stack::new(Some(Box::new(CardLink(card))), seed(), precise_time())),
-        interrupts,
-        wake: IoEvent::new(false),
-        polled: AtomicBool::new(false),
-        taken: AtomicU32::new(0),
-        passes: AtomicU32::new(0),
-    });
-    let refusal = match adapter.line() {
-        None => Some("the firmware gives it no interrupt line"),
-        Some(line) => hal::pic::connect(line, &LINE).err().map(|refusal| match refusal {
-            hal::pic::Refusal::NotForPci => "its interrupt line is not one of a PCI card",
-            hal::pic::Refusal::Taken => "its interrupt line has a driver already",
-        }),
-    };
-    if let Some(reason) = refusal {
-        log::warn!("[boot] net: {reason}");
-        network.polled.store(true, Ordering::Release);
-    }
-    crate::spawn_kernel_thread(PRIORITY, serve, ptr::null_mut());
+    Some((card, adapter.line()))
 }
 
-/// Inscrit `\Device\Afd`, carte ou pas.
+/// Inscrit `\Device\Afd` et `\Device\Tcp`, carte ou pas.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, au démarrage, une fois, quand l'espace de noms est là.
 pub fn register() {
-    let device: ob::ObjectRef = io_manager::Device::with_driver(Arc::new(afd::Afd));
-    if let Err(status) = ob::namespace().insert(&device, abi::afd::DEVICE_NAME, None, abi::object::OBJ_PERMANENT) {
-        log::error!("[boot] net: {} not registered: {status}", abi::afd::DEVICE_NAME);
+    let Some(network) = NETWORK.get() else { return };
+    let drivers: [(&str, Arc<dyn Driver>); 2] = [
+        (abi::afd::DEVICE_NAME, Arc::new(afd::Afd(network.sockets.clone()))),
+        (abi::tdi::TCP_DEVICE_NAME, Arc::new(afd::Tcp(network.sockets.clone()))),
+    ];
+    for (name, driver) in drivers {
+        let device: ob::ObjectRef = io_manager::Device::with_driver(driver);
+        if let Err(status) = ob::namespace().insert(&device, name, None, abi::object::OBJ_PERMANENT) {
+            log::error!("[boot] net: {name} not registered: {status}");
+        }
     }
 }
 
@@ -200,17 +237,20 @@ fn serve(_context: *mut c_void) {
         network.wake.clear();
         network.passes.fetch_add(1, Ordering::Relaxed);
         let polled = network.polled.load(Ordering::Acquire);
-        if polled && !told_polled {
-            told_polled = true;
-            // Fermée pour de bon : elle ne tient pas une ligne partagée.
-            network.interrupts.close();
-            log::warn!("[net] no interrupt from the card: it is looked at every 10 ms");
+        if let Some(interrupts) = &network.interrupts {
+            if polled && !told_polled {
+                told_polled = true;
+                // Fermée pour de bon : elle ne tient pas une ligne partagée.
+                interrupts.close();
+                log::warn!("[net] no interrupt from the card: it is looked at every 10 ms");
+            }
+            if interrupts.link_changed() || polled {
+                network.show_link(&mut link);
+            }
         }
-        if network.interrupts.link_changed() || polled {
-            network.show_link(&mut link);
-        }
-        let next = network.stack.lock().poll(precise_time());
-        let open = (!polled).then_some(|| network.interrupts.open());
+        let next = network.sockets.poll();
+        // Sans carte, il n'y a rien à rouvrir ni à regarder.
+        let open = (!polled).then_some(|| network.interrupts.as_ref().is_some_and(Interrupts::open));
         match pace.after(next, precise_time(), open) {
             Step::Again => {}
             Step::Pause(time) => sleep(time),
@@ -220,14 +260,29 @@ fn serve(_context: *mut c_void) {
 }
 
 impl Network {
+    /// Relie la carte à sa ligne ; sans ligne, l'horloge la fera regarder.
+    fn connect(&self, line: Option<u8>) {
+        let refusal = match line {
+            None => "the firmware gives it no interrupt line",
+            Some(line) => match hal::pic::connect(line, &LINE) {
+                Ok(()) => return,
+                Err(hal::pic::Refusal::NotForPci) => "its interrupt line is not one of a PCI card",
+                Err(hal::pic::Refusal::Taken) => "its interrupt line has a driver already",
+            },
+        };
+        log::warn!("[boot] net: {refusal}");
+        self.polled.store(true, Ordering::Release);
+    }
+
     /// Fait interrompre la carte une fois : rien d'autre ne dirait que sa ligne
     /// ne mène pas où le firmware l'a noté.
     fn try_interrupts(&self) {
+        let Some(interrupts) = &self.interrupts else { return };
         if self.polled.load(Ordering::Acquire) {
             return;
         }
-        self.interrupts.open();
-        self.interrupts.raise();
+        interrupts.open();
+        interrupts.raise();
         for _ in 0..FIRST_INTERRUPT_MS {
             if self.taken.load(Ordering::Relaxed) != 0 {
                 return;
@@ -239,7 +294,8 @@ impl Network {
 
     /// Journalise l'état du lien, s'il n'est plus celui de `shown`.
     fn show_link(&self, shown: &mut Option<Option<Connection>>) {
-        let link = self.interrupts.link();
+        let Some(interrupts) = &self.interrupts else { return };
+        let link = interrupts.link();
         if shown.replace(link) == Some(link) {
             return;
         }
@@ -326,15 +382,10 @@ pub use ping::self_test;
 mod ping {
     use alloc::vec::Vec;
 
+    use super::qemu::{GATEWAY, GUEST, PREFIX};
     use super::*;
     use net::{Ipv4Addr, ECHO_DATA_BYTES};
 
-    /// Les adresses du réseau de QEMU (`-netdev user`) : celle qu'il donne à
-    /// l'invité, et celle de la passerelle, qu'il joue lui-même. VirtualBox (NAT)
-    /// a les mêmes.
-    const GUEST: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
-    const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
-    const PREFIX: u8 = 24;
     /// Plus que les descripteurs de l'un et de l'autre anneau (128 et 64), deux
     /// fois.
     const ECHOES: u16 = 300;
@@ -362,8 +413,9 @@ mod ping {
     }
 
     fn run() -> Result<(), &'static str> {
-        let network = NETWORK.get().ok_or("no card")?;
-        network.wait_for(LINK_MS, || network.interrupts.link()).ok_or("the link stays down")?;
+        let network = NETWORK.get().ok_or("no network")?;
+        let interrupts = network.interrupts.as_ref().ok_or("no card")?;
+        network.wait_for(LINK_MS, || interrupts.link()).ok_or("the link stays down")?;
         network.echo(Ipv4Addr::LOCALHOST, 0)?;
         network.ask(|stack| stack.set_address(GUEST, PREFIX, Some(GATEWAY))).map_err(|_| "the address is refused")?;
         network.echo(GUEST, 0)?;
@@ -399,7 +451,7 @@ mod ping {
         }
 
         DEAF.store(true, Ordering::Relaxed);
-        network.interrupts.raise();
+        interrupts.raise();
         let polled = || network.polled.load(Ordering::Acquire).then_some(());
         network.wait_for(REPLY_MS, polled).ok_or("a line that nobody claims stays open")?;
         for sequence in 0..POLLED_ECHOES {
@@ -412,8 +464,8 @@ mod ping {
     impl Network {
         /// Demande quelque chose à la pile, que le thread fait ensuite avancer.
         fn ask<T>(&self, request: impl FnOnce(&mut Stack) -> T) -> T {
-            let answer = request(&mut self.stack.lock());
-            self.wake.set_with(IO_NO_INCREMENT);
+            let answer = self.sockets.with_stack(request);
+            wake();
             answer
         }
 
@@ -428,8 +480,9 @@ mod ping {
         fn echo_of(&self, to: Ipv4Addr, sequence: u16, length: usize) -> Result<usize, &'static str> {
             let data: Vec<u8> = (0..length).map(|at| (at ^ usize::from(sequence)) as u8).collect();
             self.ask(|stack| stack.send_echo(to, sequence, &data)).map_err(|_| "the stack refuses an echo request")?;
-            let reply =
-                self.wait_for(REPLY_MS, || self.stack.lock().receive_echo()).ok_or("no reply to an echo request")?;
+            let reply = self
+                .wait_for(REPLY_MS, || self.sockets.with_stack(Stack::receive_echo))
+                .ok_or("no reply to an echo request")?;
             let same = reply.from == to && reply.sequence == sequence && reply.data == data;
             same.then_some(length).ok_or("a reply that is not to the request")
         }

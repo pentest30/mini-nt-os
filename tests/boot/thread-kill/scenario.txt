@@ -1,7 +1,7 @@
 # What a killed thread leaves in the kernel (tests/native/killthr1.c, MinGW,
 # linked to ReactOS's kernel32 and user32): KILLTHR1.EXE takes the place of
-# winlogon.exe. It ends 432 threads of 29 kinds and 16 processes of 4 kinds:
-# in Ke's waits, a pipe's I/O, LPC, win32k's waits, loops and callbacks, or
+# winlogon.exe. It ends 444 threads of 30 kinds and 16 processes of 4 kinds:
+# in Ke's waits, a pipe's I/O, a socket's, LPC, win32k's waits, loops and callbacks, or
 # anywhere in a service that never waits. The kernel's pools must hold no
 # more after them than before (ADR-034).
 #

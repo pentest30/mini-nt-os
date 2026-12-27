@@ -84,6 +84,10 @@ __declspec(dllimport) LONG NTAPI NtQueryAttributesFile(const ATTRIBUTES *, PVOID
 __declspec(dllimport) LONG NTAPI NtOpenFile(PHANDLE, ACCESS_MASK, const ATTRIBUTES *, IO_STATUS *, ULONG, ULONG);
 __declspec(dllimport) LONG NTAPI NtFsControlFile(HANDLE, HANDLE, PVOID, PVOID, IO_STATUS *, ULONG, PVOID, ULONG, PVOID,
                                                  ULONG);
+__declspec(dllimport) LONG NTAPI NtCreateFile(PHANDLE, ACCESS_MASK, const ATTRIBUTES *, IO_STATUS *, PLARGE_INTEGER,
+                                              ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
+__declspec(dllimport) LONG NTAPI NtDeviceIoControlFile(HANDLE, HANDLE, PVOID, PVOID, IO_STATUS *, ULONG, PVOID, ULONG,
+                                                       PVOID, ULONG);
 __declspec(dllimport) LONG NTAPI NtSuspendThread(HANDLE, PULONG);
 __declspec(dllimport) LONG NTAPI NtCreatePort(PHANDLE, const ATTRIBUTES *, ULONG, ULONG, ULONG);
 __declspec(dllimport) LONG NTAPI NtConnectPort(PHANDLE, const NAME *, QOS *, PVOID, PVOID, PULONG, PVOID, PULONG);
@@ -102,6 +106,8 @@ __declspec(dllimport) LONG NTAPI NtRemoveIoCompletion(HANDLE, PVOID *, PVOID *, 
 #define TEB_WIN32_THREAD_INFO 0x40
 #define THREAD_BASIC_INFORMATION_CLASS 0
 #define FSCTL_PIPE_WAIT 0x110018
+#define IOCTL_AFD_BIND 0x12003
+#define IOCTL_AFD_RECV 0x12017
 #ifndef FILE_SYNCHRONOUS_IO_NONALERT
 #define FILE_SYNCHRONOUS_IO_NONALERT 0x20
 #endif
@@ -464,6 +470,21 @@ static DWORD WINAPI listens(LPVOID parameter)
     return ConnectNamedPipe(object, 0);
 }
 
+/* What recv() asks of AFD, which signals `other`: msafd's own event would stay
+   open after the thread. */
+static DWORD WINAPI receives_datagram(LPVOID parameter)
+{
+    static char bytes[64];
+    static struct { ULONG Length; char *Buffer; } buffer = {sizeof(bytes), bytes};
+    static IO_STATUS block;
+    ULONG info[4] = {(ULONG)&buffer, 1, 0, 0x20};
+    (void)parameter;
+    LONG status = NtDeviceIoControlFile(object, other, 0, 0, &block, IOCTL_AFD_RECV, info, sizeof(info), 0, 0);
+    if (status != STATUS_PENDING) FAIL("the receive of a datagram: %08lx", status);
+    entered = 1;
+    return WaitForSingleObject(other, INFINITE);
+}
+
 /* What WaitNamedPipeW(PIPE, NMPWAIT_WAIT_FOREVER) asks of NPFS, whose
    handle, `third`, is its caller's here. */
 static DWORD WINAPI waits_for_pipe(LPVOID parameter)
@@ -692,6 +713,31 @@ static void new_busy_pipe(void)
 
 static void new_overlapped_pipe(void) { new_connected_pipe(FILE_FLAG_OVERLAPPED); }
 
+/* `object`, a UDP socket on a port that AFD chooses, as msafd opens it: an
+   extended attribute says what it is. */
+static void new_socket(void)
+{
+    static struct {
+        ULONG Next;
+        BYTE Flags, NameLength;
+        USHORT ValueLength;
+        char Name[16];
+        ULONG EndpointFlags, Group, TransportLength;
+        WCHAR Transport[12];
+    } attribute = {0, 0, 15, 36, "AfdOpenPacketXX", 0x11, 0, 22, L"\\Device\\Udp"};
+    /* AFD_BIND_DATA: any port of any address. */
+    static USHORT any[13] = {2, 0, 1, 0, 14, 2};
+    NAME name = name_of(L"\\Device\\Afd\\Endpoint");
+    ATTRIBUTES attributes = {sizeof(attributes), 0, &name, 0x40, 0, 0};
+    IO_STATUS block;
+    need_nt(NtCreateFile(&object, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &attributes, &block, 0, 0,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE, 3, 0, &attribute, sizeof(attribute)),
+            "NtCreateFile of a socket");
+    need_nt(NtDeviceIoControlFile(object, 0, 0, 0, &block, IOCTL_AFD_BIND, any, sizeof(any), 0, 0), "AFD_BIND");
+    other = CreateEventW(0, FALSE, FALSE, 0);
+    need(other != 0, "CreateEventW");
+}
+
 static void new_port(void)
 {
     ATTRIBUTES attributes = {sizeof(attributes), 0, 0, 0, 0, 0};
@@ -769,6 +815,7 @@ static const CASE cases[] = {
     {"a pipe's overlapped read", KILL, reads_pipe_overlapped, 0, new_overlapped_pipe, 0, close_objects},
     {"a pipe's listen", KILL, listens, 0, new_listening_pipe, 0, close_objects},
     {"a wait for a pipe's instance", KILL, waits_for_pipe, 0, new_busy_pipe, 0, close_objects},
+    {"a socket's receive", KILL, receives_datagram, 0, new_socket, 0, close_objects},
     {"a completion port", KILL, waits_for_completion, 0, new_completion_port, 0, close_objects},
     /* Lpc. */
     {"NtConnectPort", KILL, connects, 0, 0, receive, refuse_late},

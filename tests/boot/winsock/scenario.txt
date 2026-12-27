@@ -14,7 +14,9 @@
 # - The extended attributes of NtCreateFile: a file of a volume takes none
 #   (STATUS_EAS_NOT_SUPPORTED), and is not created with one; AFD takes only its
 #   own; a list that is not one, or is not the process's, is refused.
-# - A floor until UDP (step 4): AFD does not bind yet (WSAEOPNOTSUPP, 10045).
+# - bind, to any port of any address: a UDP socket gets one, without a card
+#   (the scenario `udp` tries the rest). A floor until TCP and raw IP: they do
+#   not bind yet (WSAEOPNOTSUPP, 10045).
 # - A floor until the DNS service (step 5): gethostbyname, even of
 #   localhost, is an RPC to Dnscache (\pipe\lrpc\DNSResolver), which does not
 #   run: WSAHOST_NOT_FOUND (11001).
@@ -40,7 +42,7 @@ expect = [sock] socket UDP: opened
 expect = [sock] UDP buffers: 8192 to receive, 8192 to send
 expect = [sock] UDP buffer to send: 5000
 expect = [sock] UDP FIONREAD: error 0, 0 bytes; FIONBIO: error 0
-expect = [sock] bind UDP: error 10045
+expect = [sock] bind UDP: error 0
 expect = [sock] closesocket UDP: 0
 expect = [sock] socket ICMP: opened
 expect = [sock] ICMP buffers: 8192 to receive, 8192 to send

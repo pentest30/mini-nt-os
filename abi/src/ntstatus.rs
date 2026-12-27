@@ -112,6 +112,18 @@ pub const STATUS_EAS_NOT_SUPPORTED: NtStatus = NtStatus(0xC000_004F);
 pub const STATUS_EA_TOO_LARGE: NtStatus = NtStatus(0xC000_0050);
 /// The control is not one of the device's.
 pub const STATUS_NOT_SUPPORTED: NtStatus = NtStatus(0xC000_00BB);
+/// The call would wait, and its caller does not want to (WSAEWOULDBLOCK).
+pub const STATUS_CANT_WAIT: NtStatus = NtStatus(0xC000_00D8);
+/// The socket has no peer.
+pub const STATUS_INVALID_CONNECTION: NtStatus = NtStatus(0xC000_0140);
+/// Not an address of this machine, or not one that a machine can have.
+pub const STATUS_INVALID_ADDRESS: NtStatus = NtStatus(0xC000_0141);
+/// The address and the port are another socket's.
+pub const STATUS_ADDRESS_ALREADY_EXISTS: NtStatus = NtStatus(0xC000_020A);
+/// No route leads there.
+pub const STATUS_NETWORK_UNREACHABLE: NtStatus = NtStatus(0xC000_023C);
+/// An address of another family than the socket's.
+pub const STATUS_PROTOCOL_NOT_SUPPORTED: NtStatus = NtStatus(0xC000_A013);
 pub const STATUS_OBJECT_NAME_INVALID: NtStatus = NtStatus(0xC000_0033);
 pub const STATUS_OBJECT_NAME_NOT_FOUND: NtStatus = NtStatus(0xC000_0034);
 pub const STATUS_OBJECT_NAME_COLLISION: NtStatus = NtStatus(0xC000_0035);
