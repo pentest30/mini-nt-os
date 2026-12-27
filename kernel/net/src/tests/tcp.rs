@@ -335,6 +335,23 @@ fn a_reader_that_stops_holds_its_sender_without_cutting_it() {
     assert!(received == data);
 }
 
+/// Two small sends: the second waits for the first to be acknowledged, unless the
+/// program is in a hurry.
+#[test]
+fn a_small_send_waits_for_the_one_before_it_or_not() {
+    for (no_delay, first) in [(false, &b"one"[..]), (true, b"one, two")] {
+        let (mut machines, here, there) = Machines::pair();
+        machines.mino.set_no_delay_tcp(&here, no_delay);
+        for data in [&b"one"[..], b", two"] {
+            assert_eq!(machines.mino.send_tcp(&here, data), data.len());
+            machines.exchange();
+        }
+        assert_eq!(read(&mut machines.other, &there), first, "in a hurry: {no_delay}");
+        machines.pass(20 * MILLISECOND);
+        assert_eq!(read(&mut machines.other, &there), b"one, two"[first.len()..]);
+    }
+}
+
 #[test]
 fn what_no_one_reads_resets_the_connection() {
     // Data was there when it closed.

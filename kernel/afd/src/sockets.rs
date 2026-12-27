@@ -11,8 +11,9 @@ use ke::dispatcher::IO_NETWORK_INCREMENT;
 use ke::KGuardedMutex;
 use net::{Next, Stack};
 
-use crate::endpoint::Endpoint;
+use crate::endpoint::{Endpoint, Waiting};
 use crate::select::Poll;
+use crate::stream::Sending;
 
 pub struct Sockets {
     state: KGuardedMutex<State>,
@@ -20,6 +21,8 @@ pub struct Sockets {
     clock: fn() -> u64,
     /// Wakes the thread that calls [`Sockets::poll`].
     wake: fn(),
+    /// What the sends of TCP keep in the kernel.
+    pub(crate) sending: Sending,
 }
 
 pub(crate) struct State {
@@ -89,7 +92,7 @@ impl Sockets {
             bindings: 0,
             random: seed,
         };
-        Arc::new(Self { state: KGuardedMutex::new(state), clock, wake })
+        Arc::new(Self { state: KGuardedMutex::new(state), clock, wake, sending: Sending::default() })
     }
 
     /// Does `work` under the lock, then tells those who watch the sockets what it
@@ -137,9 +140,12 @@ impl Sockets {
 
     /// Does `work`, which may have given the stack something to send, then sends
     /// it at once: the thread of the network has only the rest to do.
-    pub(crate) fn with_poll<T>(&self, work: impl FnOnce(&mut State) -> Result<T, NtStatus>) -> Result<T, NtStatus> {
+    pub(crate) fn with_poll<T>(
+        &self,
+        work: impl FnOnce(&mut State, &mut Deferred) -> Result<T, NtStatus>,
+    ) -> Result<T, NtStatus> {
         let (answer, next) = self.with(|state, deferred| {
-            let answer = work(state)?;
+            let answer = work(state, deferred)?;
             Ok::<_, NtStatus>((answer, state.poll(self.now(), deferred)))
         })?;
         if next != Next::Idle {
@@ -169,16 +175,22 @@ impl Sockets {
     /// The file `id` closes: its requests finish, cancelled, and its port is
     /// free. Once is enough, twice does nothing more.
     pub(crate) fn close(&self, id: u64) {
-        let closed = self.with(|state, deferred| {
+        let now = self.now();
+        // The end of a connection leaves at once.
+        let closed = self.with_poll(|state, deferred| {
             state.end_polls_of(id, deferred);
-            let mut endpoint = state.endpoints.remove(&id)?;
+            let mut endpoint = state.endpoints.remove(&id).ok_or(STATUS_INVALID_PARAMETER)?;
+            let sending = endpoint.waiting.iter().any(Waiting::is_send);
             for waiting in endpoint.waiting.drain(..) {
                 deferred.finish_status(waiting.request, STATUS_CANCELLED, 0);
             }
             if let Some(bound) = endpoint.bound.take() {
                 state.stack.close_udp(bound.port);
             }
-            Some(endpoint)
+            if let Some(stream) = endpoint.stream.take() {
+                stream.close(sending, &mut state.stack, now);
+            }
+            Ok(endpoint)
         });
         drop(closed);
     }

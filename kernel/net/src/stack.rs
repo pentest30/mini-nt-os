@@ -511,6 +511,15 @@ impl Stack {
         self.tcp.send(&mut self.sockets, connection, data)
     }
 
+    /// Whether what is sent leaves at once, however little (TCP_NODELAY), rather
+    /// than wait for the other machine to acknowledge what left before it.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn set_no_delay_tcp(&mut self, connection: &TcpConnection, no_delay: bool) {
+        self.tcp.set_no_delay(&mut self.sockets, connection, no_delay);
+    }
+
     /// Whether [`Stack::send_tcp`] would take something.
     ///
     /// # IRQL

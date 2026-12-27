@@ -15,6 +15,11 @@ use crate::endpoint::{EndpointFile, Socket};
 use crate::{Afd, Sockets};
 
 mod datagram;
+mod program;
+mod select;
+mod stream;
+
+use program::*;
 
 /// The sockets of a machine without a card.
 fn sockets() -> Arc<Sockets> {

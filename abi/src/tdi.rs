@@ -155,14 +155,67 @@ impl QueryInformation {
     }
 }
 
+/// TCP_REQUEST_SET_INFORMATION_EX: a TDIObjectID, then a value and its size.
+#[repr(C)]
+struct SetInformationHeader {
+    entity: u32,
+    instance: u32,
+    class: u32,
+    kind: u32,
+    id: u32,
+    /// BufferSize: the bytes of the value, which follow.
+    length: u32,
+}
+
+const _: () = assert!(size_of::<SetInformationHeader>() == 24);
+
+/// What a TCP_REQUEST_SET_INFORMATION_EX sets, and to what.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetInformation<'a> {
+    /// The entity it is about (TDIEntityID).
+    pub entity: u32,
+    pub instance: u32,
+    /// `INFO_CLASS_*`.
+    pub class: u32,
+    /// `INFO_TYPE_*`.
+    pub kind: u32,
+    pub id: u32,
+    pub value: &'a [u8],
+}
+
+impl<'a> SetInformation<'a> {
+    /// `None` if the value goes past `bytes`, which may be longer.
+    pub fn parse(bytes: &'a [u8]) -> Option<Self> {
+        let word = |at: usize| get32(bytes, 4 * at);
+        let length = word(5)? as usize;
+        Some(Self {
+            entity: word(0)?,
+            instance: word(1)?,
+            class: word(2)?,
+            kind: word(3)?,
+            id: word(4)?,
+            value: bytes[size_of::<SetInformationHeader>()..].get(..length)?,
+        })
+    }
+}
+
 /// QueryInformation.class: about the entities themselves.
 pub const INFO_CLASS_GENERIC: u32 = 0x100;
 /// QueryInformation.kind.
 pub const INFO_TYPE_PROVIDER: u32 = 0x100;
+/// SetInformation.class: about a protocol.
+pub const INFO_CLASS_PROTOCOL: u32 = 0x200;
+/// SetInformation.kind: of one connection.
+pub const INFO_TYPE_CONNECTION: u32 = 0x300;
+/// SetInformation.id, of a connection: what it is given to send does not wait
+/// for more (TCP_NODELAY).
+pub const TCP_SOCKET_NODELAY: u32 = 1;
 /// QueryInformation.id, of the generic class: the list of the entities.
 pub const ENTITY_LIST_ID: u32 = 0;
 /// QueryInformation.entity, of the generic class.
 pub const GENERIC_ENTITY: u32 = 0;
+/// An entity: a transport with connections.
+pub const CO_TL_ENTITY: u32 = 0x400;
 /// An entity: a transport without connections.
 pub const CL_TL_ENTITY: u32 = 0x401;
 
@@ -233,5 +286,24 @@ mod tests {
         assert_eq!((query.entity, query.context), (GENERIC_ENTITY, [0, 0, 0, 9]));
         assert_eq!(QueryInformation::parse(&bytes[..35]), None);
         assert_eq!(entity(CL_TL_ENTITY, 3), [1, 4, 0, 0, 3, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_value_to_set_is_whole_or_refused() {
+        // The words 1 to 5, the size of the value, then more than the value.
+        let mut bytes = [0; 32];
+        (0..5).for_each(|at| bytes[4 * at] = at as u8 + 1);
+        bytes[20] = 4;
+        bytes[24..].copy_from_slice(b"valuable");
+        let set = SetInformation { entity: 1, instance: 2, class: 3, kind: 4, id: 5, value: b"valu" };
+        assert_eq!(SetInformation::parse(&bytes), Some(set));
+        assert_eq!(SetInformation::parse(&bytes[..28]), Some(set));
+        for length in 0..28 {
+            assert_eq!(SetInformation::parse(&bytes[..length]), None, "{length} bytes");
+        }
+        bytes[20..24].fill(0xFF);
+        assert_eq!(SetInformation::parse(&bytes), None);
+        bytes[20..24].fill(0);
+        assert_eq!(SetInformation::parse(&bytes[..24]).map(|set| set.value), Some(&[][..]));
     }
 }

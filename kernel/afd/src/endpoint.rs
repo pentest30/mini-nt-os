@@ -18,9 +18,11 @@ use io_manager::device_file::{Control, DeviceControl};
 use io_manager::request::{Completed, Deferred, Io, Request};
 use net::Stack;
 
-use crate::datagram::{Bound, Receive, Send};
+use crate::address::Address;
+use crate::datagram::{self, Bound};
 use crate::select::Selection;
 use crate::sockets::Sockets;
+use crate::stream::{self, Stream};
 
 /// SO_RCVBUF and SO_SNDBUF of a new socket, as on XP.
 const DEFAULT_WINDOW: u32 = 8192;
@@ -28,8 +30,9 @@ const DEFAULT_WINDOW: u32 = 8192;
 /// memory is everyone's.
 const LARGEST_WINDOW: u32 = 256 * 1024;
 
-/// The device of UDP, as `msafd` names a socket's transport.
+/// The devices of UDP and TCP, as `msafd` names a socket's transport.
 const UDP: &str = r"\Device\Udp";
+const TCP: &str = abi::tdi::TCP_DEVICE_NAME;
 
 /// What a socket is, from the extended attribute that opened it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,12 +49,23 @@ impl Socket {
         self.flags & (AFD_ENDPOINT_CONNECTIONLESS | AFD_ENDPOINT_RAW) == AFD_ENDPOINT_CONNECTIONLESS
             && self.transport.eq_ignore_ascii_case(UDP)
     }
+
+    fn is_tcp(&self) -> bool {
+        self.flags & (AFD_ENDPOINT_CONNECTIONLESS | AFD_ENDPOINT_MESSAGE_ORIENTED | AFD_ENDPOINT_RAW) == 0
+            && self.transport.eq_ignore_ascii_case(TCP)
+    }
 }
 
 /// What a request waits for.
 pub(crate) enum Work {
-    Receive(Receive),
-    Send(Send),
+    /// Of a UDP socket.
+    Receive(datagram::Receive),
+    Send(datagram::Send),
+    /// Of a TCP socket.
+    Connect,
+    Accept,
+    Read(stream::Receive),
+    Write(stream::Send),
 }
 
 /// A request that waits.
@@ -62,7 +76,12 @@ pub(crate) struct Waiting {
 
 impl Waiting {
     pub(crate) fn is_send(&self) -> bool {
-        matches!(self.work, Work::Send(_))
+        matches!(self.work, Work::Send(_) | Work::Write(_))
+    }
+
+    /// Whether the stack has a part of what it sends, and not the rest.
+    pub(crate) fn is_cut(&self) -> bool {
+        matches!(&self.work, Work::Write(send) if send.is_cut())
     }
 }
 
@@ -78,8 +97,9 @@ pub(crate) struct Endpoint {
     pub(crate) send_window: u32,
     /// What `msafd` keeps here, once it has.
     context: Option<Vec<u8>>,
-    /// Its address, once bound.
+    /// What it is once it has an address: a UDP socket, or a TCP one.
     pub(crate) bound: Option<Bound>,
+    pub(crate) stream: Option<Stream>,
     /// The requests that wait, the first come first.
     pub(crate) waiting: VecDeque<Waiting>,
     /// `shutdown`: it sends, it receives, no more.
@@ -103,6 +123,7 @@ impl Default for Endpoint {
             send_window: DEFAULT_WINDOW,
             context: None,
             bound: None,
+            stream: None,
             waiting: VecDeque::new(),
             send_closed: false,
             receive_closed: false,
@@ -139,6 +160,15 @@ impl Endpoint {
         self.socket.as_ref().is_some_and(Socket::is_udp)
     }
 
+    pub(crate) fn is_tcp(&self) -> bool {
+        self.socket.as_ref().is_some_and(Socket::is_tcp)
+    }
+
+    pub(crate) fn address(&self) -> Option<&Address> {
+        let datagrams = self.bound.as_ref().map(|bound| &bound.address);
+        datagrams.or(self.stream.as_ref().map(|stream| &stream.address))
+    }
+
     /// The program did what `events` call for ([`Selection::rearm`]).
     pub(crate) fn rearm(&mut self, events: u32) {
         if let Some(selection) = &mut self.selection {
@@ -149,6 +179,9 @@ impl Endpoint {
     /// Finishes the requests that can be, in their order, the receives and the
     /// sends apart; whether something was given to the stack to send.
     pub(crate) fn serve(&mut self, stack: &mut Stack, now: u64, deferred: &mut Deferred) -> bool {
+        if let Some(stream) = &mut self.stream {
+            return stream.serve(&mut self.waiting, self.receive_closed, stack, now, deferred);
+        }
         if self.waiting.is_empty() {
             return false;
         }
@@ -175,7 +208,7 @@ impl Endpoint {
                     sent |= sends;
                     end
                 }
-                Work::Receive(_) | Work::Send(_) => None,
+                _ => None,
             };
             match end {
                 Some(completed) => deferred.finish(waiting.request, completed),
@@ -198,11 +231,15 @@ impl Endpoint {
             AFD_INFO_SEND_WINDOW_SIZE => ulong(self.send_window),
             AFD_INFO_SENDS_IN_PROGRESS => {
                 let waiting = self.waiting.iter().filter(|waiting| waiting.is_send()).count();
-                ulong((waiting + self.bound.as_ref().map_or(0, |bound| stack.unsent_udp(&bound.port))) as u32)
+                let datagrams = self.bound.as_ref().map_or(0, |bound| stack.unsent_udp(&bound.port));
+                // SO_LINGER waits for them: until the other machine has it all.
+                let unsent = self.stream.as_ref().is_some_and(|stream| stream.has_unsent(stack));
+                ulong((waiting + datagrams + usize::from(unsent)) as u32)
             }
             // FIONREAD: all that waits, not the next datagram only.
             AFD_INFO_RECEIVE_CONTENT_SIZE => {
-                ulong(self.bound.as_ref().map_or(0, |bound| stack.received_udp(&bound.port)) as u32)
+                let datagrams = self.bound.as_ref().map_or(0, |bound| stack.received_udp(&bound.port));
+                ulong((datagrams + self.stream.as_ref().map_or(0, |stream| stream.received(stack))) as u32)
             }
             // The type of a group, in the high half, is 0: none of its own.
             AFD_INFO_GROUP_ID_TYPE => {
@@ -276,6 +313,24 @@ impl EndpointFile {
             code => Err(refuse(code)),
         }
     }
+
+    /// What `control` does on a TCP socket.
+    fn stream(&self, control: &Control, request: &Arc<Request>) -> Result<Io, NtStatus> {
+        match control.code {
+            IOCTL_AFD_BIND => self.bind(control).map(Io::Done),
+            IOCTL_AFD_CONNECT => self.call(control, request),
+            IOCTL_AFD_START_LISTEN => self.listen(control).map(Io::Done),
+            IOCTL_AFD_WAIT_FOR_LISTEN => self.wait_for_connection(control, request),
+            IOCTL_AFD_ACCEPT => self.accept(control).map(Io::Done),
+            IOCTL_AFD_DEFER_ACCEPT => self.defer(control).map(Io::Done),
+            IOCTL_AFD_SEND => self.write(control, request),
+            IOCTL_AFD_RECV => self.read(control, request),
+            IOCTL_AFD_DISCONNECT => self.shut_down(control).map(Io::Done),
+            IOCTL_AFD_GET_SOCK_NAME => self.stream_name(control).map(Io::Done),
+            IOCTL_AFD_GET_PEER_NAME => self.stream_peer(control).map(Io::Done),
+            code => Err(refuse(code)),
+        }
+    }
 }
 
 impl DeviceControl for EndpointFile {
@@ -312,10 +367,10 @@ impl DeviceControl for EndpointFile {
             IOCTL_AFD_EVENT_SELECT => self.event_select(control),
             IOCTL_AFD_ENUM_NETWORK_EVENTS => self.network_events(control),
             code => {
-                return if self.with(|endpoint, _| Ok(endpoint.is_udp()))? {
-                    self.datagram(control, request)
-                } else {
-                    Err(refuse(code))
+                return match self.with(|endpoint, _| Ok((endpoint.is_udp(), endpoint.is_tcp())))? {
+                    (true, _) => self.datagram(control, request),
+                    (_, true) => self.stream(control, request),
+                    _ => Err(refuse(code)),
                 }
             }
         }
@@ -323,16 +378,24 @@ impl DeviceControl for EndpointFile {
     }
 
     fn cancel(&self, thread: u32) {
-        self.sockets.with(|state, deferred| {
+        let now = self.sockets.now();
+        // An error: the file is closed, and nothing of it waits.
+        let _ = self.sockets.with_poll(|state, deferred| {
             state.cancel_polls_of(self.id, thread, deferred);
-            let Ok((endpoint, _)) = state.endpoint(self.id) else { return };
+            let (endpoint, stack) = state.endpoint(self.id)?;
+            let mut cut = false;
             for waiting in core::mem::take(&mut endpoint.waiting) {
                 if waiting.request.requester().thread_id() == thread {
+                    cut |= waiting.is_cut();
                     deferred.finish_status(waiting.request, STATUS_CANCELLED, 0);
                 } else {
                     endpoint.waiting.push_back(waiting);
                 }
             }
+            if let Some(stream) = &mut endpoint.stream {
+                stream.give_up(cut, &endpoint.waiting, stack, now);
+            }
+            Ok(())
         });
     }
 

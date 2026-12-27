@@ -6,7 +6,9 @@
 
 use core::mem::{offset_of, size_of};
 
-use crate::tdi::TransportAddress;
+use core::net::SocketAddrV4;
+
+use crate::tdi::{TransportAddress, TRANSPORT_ADDRESS_BYTES};
 
 /// The name of the device in the kernel's namespace.
 pub const DEVICE_NAME: &str = r"\Device\Afd";
@@ -29,6 +31,12 @@ const fn buffered_control(operation: u32) -> u32 {
 pub const IOCTL_AFD_BIND: u32 = afd_control(0);
 /// In, AFD_CONNECT_INFO ([`connect_address`]).
 pub const IOCTL_AFD_CONNECT: u32 = afd_control(1);
+/// In, AFD_LISTEN_DATA ([`backlog`]).
+pub const IOCTL_AFD_START_LISTEN: u32 = afd_control(2);
+/// Out, AFD_RECEIVED_ACCEPT_DATA ([`received_connection`]).
+pub const IOCTL_AFD_WAIT_FOR_LISTEN: u32 = buffered_control(3);
+/// In, [`AcceptData`].
+pub const IOCTL_AFD_ACCEPT: u32 = buffered_control(4);
 /// In, [`TransferInfo`].
 pub const IOCTL_AFD_RECV: u32 = afd_control(5);
 /// In, [`ReceiveDatagram`].
@@ -60,6 +68,8 @@ pub const IOCTL_AFD_GET_INFO: u32 = afd_control(30);
 pub const IOCTL_AFD_EVENT_SELECT: u32 = afd_control(33);
 /// In, and out in the same buffer, [`NetworkEvents`].
 pub const IOCTL_AFD_ENUM_NETWORK_EVENTS: u32 = afd_control(34);
+/// In, [`DeferData`].
+pub const IOCTL_AFD_DEFER_ACCEPT: u32 = afd_control(35);
 
 /// The operation of an AFD control, whatever its method (the two low bits);
 /// `None` for a code that is not AFD's.
@@ -212,6 +222,80 @@ pub fn connect_address(bytes: &[u8]) -> Option<TransportAddress> {
     TransportAddress::parse(bytes.get(12..)?)
 }
 
+/// AFD_LISTEN_DATA.
+#[repr(C)]
+struct ListenData {
+    /// BOOLEAN.
+    use_san: u32,
+    backlog: u32,
+    /// BOOLEAN.
+    use_delayed_acceptance: u32,
+}
+
+/// AFD_ACCEPT_DATA: a connection that waits takes the place of a new socket.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AcceptData {
+    pub use_san: u32,
+    /// The connection, as [`received_connection`] named it.
+    pub sequence: u32,
+    /// The new socket, in spite of its name in ReactOS (`ListenHandle`).
+    pub handle: u32,
+}
+
+/// AFD_DEFER_ACCEPT_DATA: the program does not take a connection now.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeferData {
+    /// As in [`AcceptData`].
+    pub sequence: u32,
+    /// BOOLEAN: never; otherwise the next accept has it again.
+    pub reject: u32,
+}
+
+const _: () = {
+    assert!(size_of::<ListenData>() == 12);
+    assert!(offset_of!(ListenData, backlog) == 4);
+    assert!(size_of::<AcceptData>() == 12);
+    assert!(offset_of!(AcceptData, sequence) == 4);
+    assert!(offset_of!(AcceptData, handle) == 8);
+    assert!(size_of::<DeferData>() == 8);
+    assert!(offset_of!(DeferData, reject) == 4);
+};
+
+/// The connections that may wait on a socket that listens, from an
+/// AFD_LISTEN_DATA: what `listen` was given.
+pub fn backlog(bytes: &[u8]) -> Option<u32> {
+    get32(bytes.get(..size_of::<ListenData>())?, offset_of!(ListenData, backlog))
+}
+
+/// The bytes of an AFD_RECEIVED_ACCEPT_DATA with an IPv4 address.
+pub const RECEIVED_CONNECTION_BYTES: usize = 4 + TRANSPORT_ADDRESS_BYTES;
+
+/// AFD_RECEIVED_ACCEPT_DATA: the number of a connection that waits, and who
+/// called.
+pub fn received_connection(sequence: u32, from: SocketAddrV4) -> [u8; RECEIVED_CONNECTION_BYTES] {
+    let mut bytes = [0; RECEIVED_CONNECTION_BYTES];
+    bytes[..4].copy_from_slice(&sequence.to_le_bytes());
+    bytes[4..].copy_from_slice(&TransportAddress::of(from));
+    bytes
+}
+
+impl AcceptData {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        let word = |at: usize| get32(bytes, 4 * at);
+        Some(Self { use_san: word(0)?, sequence: word(1)?, handle: word(2)? })
+    }
+}
+
+impl DeferData {
+    /// Only the low byte of the BOOLEAN is the caller's.
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        let bytes = bytes.get(..size_of::<Self>())?;
+        Some(Self { sequence: get32(bytes, 0)?, reject: bytes[offset_of!(Self, reject)].into() })
+    }
+}
+
 /// AfdFlags: a call on a socket that does not wait.
 pub const AFD_OVERLAPPED: u32 = 0x2;
 pub const AFD_IMMEDIATE: u32 = 0x4;
@@ -337,6 +421,18 @@ pub const AFD_DISCONNECT_DATAGRAM: u32 = 0x8;
 pub const AFD_EVENT_RECEIVE: u32 = 1 << 0;
 /// Room to send.
 pub const AFD_EVENT_SEND: u32 = 1 << 2;
+/// The other end has nothing more to send, and all it sent was read.
+pub const AFD_EVENT_DISCONNECT: u32 = 1 << 3;
+/// This end cut the connection.
+pub const AFD_EVENT_ABORT: u32 = 1 << 4;
+/// The connection was cut.
+pub const AFD_EVENT_CLOSE: u32 = 1 << 5;
+/// `connect` succeeded.
+pub const AFD_EVENT_CONNECT: u32 = 1 << 6;
+/// A connection waits to be accepted.
+pub const AFD_EVENT_ACCEPT: u32 = 1 << 7;
+/// `connect` failed.
+pub const AFD_EVENT_CONNECT_FAIL: u32 = 1 << 8;
 
 /// AFD_HANDLE: a socket of an AFD_POLL_INFO.
 #[repr(C)]
@@ -429,6 +525,11 @@ pub struct NetworkEvents {
     /// is not AFD's.
     pub status: [i32; 10],
 }
+
+/// Where [`NetworkEvents::status`] says how `connect` ended (FD_CONNECT_BIT).
+pub const FD_CONNECT_BIT: usize = 4;
+/// Where it says how the connection did (FD_CLOSE_BIT).
+pub const FD_CLOSE_BIT: usize = 5;
 
 const _: () = {
     assert!(size_of::<NetworkEvents>() == 48);
@@ -593,8 +694,28 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_that_waits_is_named_then_taken_or_left() {
+        assert_eq!((IOCTL_AFD_START_LISTEN, IOCTL_AFD_DEFER_ACCEPT), (0x1200B, 0x1208F));
+        // METHOD_BUFFERED.
+        assert_eq!((IOCTL_AFD_WAIT_FOR_LISTEN, IOCTL_AFD_ACCEPT), (0x1200C, 0x12010));
+        assert_eq!(backlog(&words::<12>()), Some(2));
+        assert_eq!(backlog(&words::<11>()), None);
+        let accept = AcceptData { use_san: 1, sequence: 2, handle: 3 };
+        assert_eq!(AcceptData::parse(&words::<12>()), Some(accept));
+        assert_eq!(AcceptData::parse(&words::<11>()), None);
+        let mut defer = words::<8>();
+        defer[5..].fill(0xEE);
+        assert_eq!(DeferData::parse(&defer), Some(DeferData { sequence: 1, reject: 2 }));
+        assert_eq!(DeferData::parse(&defer[..7]), None);
+        let from = SocketAddrV4::new([10, 0, 2, 2].into(), 0x1234);
+        let bytes = received_connection(7, from);
+        assert_eq!((&bytes[..4], bytes.len()), (&[7, 0, 0, 0][..], 26));
+        assert_eq!(TransportAddress::parse(&bytes[4..]), Some(TransportAddress::Ip(from)));
+    }
+
+    #[test]
     fn a_bind_and_a_connection_name_an_address() {
-        let end = core::net::SocketAddrV4::new([10, 0, 2, 2].into(), 69);
+        let end = SocketAddrV4::new([10, 0, 2, 2].into(), 69);
         let mut bytes = [0; 12 + crate::tdi::TRANSPORT_ADDRESS_BYTES];
         bytes[12..].copy_from_slice(&TransportAddress::of(end));
         assert_eq!(connect_address(&bytes), Some(TransportAddress::Ip(end)));

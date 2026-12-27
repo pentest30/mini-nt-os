@@ -595,6 +595,14 @@ impl Tcp {
         self.of(sockets, connection).and_then(|socket| socket.send_slice(data).ok()).unwrap_or(0)
     }
 
+    /// Whether what it is given to send leaves at once, even if little, rather
+    /// than after what the other machine has not acknowledged yet (Nagle).
+    pub(crate) fn set_no_delay(&mut self, sockets: &mut Sockets, connection: &TcpConnection, no_delay: bool) {
+        if let Some(socket) = self.of(sockets, connection) {
+            socket.set_nagle_enabled(!no_delay);
+        }
+    }
+
     pub(crate) fn has_room(&self, sockets: &Sockets, connection: &TcpConnection) -> bool {
         self.connections.get(&connection.0).is_some_and(|connection| {
             connection.state == TcpState::Connected

@@ -122,6 +122,12 @@ pub const STATUS_INVALID_ADDRESS: NtStatus = NtStatus(0xC000_0141);
 pub const STATUS_ADDRESS_ALREADY_EXISTS: NtStatus = NtStatus(0xC000_020A);
 /// No route leads there.
 pub const STATUS_NETWORK_UNREACHABLE: NtStatus = NtStatus(0xC000_023C);
+/// The other machine reset the connection (WSAECONNRESET).
+pub const STATUS_FILE_CLOSED: NtStatus = NtStatus(0xC000_0128);
+/// This machine gave the connection up (WSAECONNABORTED).
+pub const STATUS_LOCAL_DISCONNECT: NtStatus = NtStatus(0xC000_013B);
+/// The other machine refused the connection (WSAECONNREFUSED).
+pub const STATUS_REMOTE_NOT_LISTENING: NtStatus = NtStatus(0xC000_00BC);
 /// An address of another family than the socket's.
 pub const STATUS_PROTOCOL_NOT_SUPPORTED: NtStatus = NtStatus(0xC000_A013);
 pub const STATUS_OBJECT_NAME_INVALID: NtStatus = NtStatus(0xC000_0033);
