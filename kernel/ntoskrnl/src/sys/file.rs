@@ -54,6 +54,7 @@ use abi::file::{
     FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_POSITION_INFORMATION, FILE_READ_ATTRIBUTES, FILE_SHARE_VALID_FLAGS,
     FILE_STANDARD_INFORMATION, FILE_VALID_OPTION_FLAGS, FILE_WRITE_ATTRIBUTES,
 };
+use abi::file::{FileCompletionInformation32, FILE_COMPLETION_INFORMATION};
 use abi::ntstatus::{
     NtStatus, STATUS_ACCESS_DENIED, STATUS_BUFFER_OVERFLOW, STATUS_DEVICE_BUSY, STATUS_DEVICE_NOT_READY,
     STATUS_DISK_FULL, STATUS_EAS_NOT_SUPPORTED, STATUS_EA_LIST_INCONSISTENT, STATUS_EA_TOO_LARGE, STATUS_END_OF_FILE,
@@ -778,7 +779,7 @@ fn prepare_status(error: io_manager::install::PrepareError) -> NtStatus {
 }
 
 /// Les classes de NtSetInformationFile demandées sans être implémentées.
-static SET_CLASSES: super::ClassReport = super::ClassReport::new("NtSetInformationFile");
+pub(super) static SET_CLASSES: super::ClassReport = super::ClassReport::new("NtSetInformationFile");
 
 /// NtSetInformationFile(FileHandle, IoStatusBlock, FileInformation, Length,
 /// FileInformationClass) : FileBasicInformation (les dates et les attributs,
@@ -789,7 +790,9 @@ static SET_CLASSES: super::ClassReport = super::ClassReport::new("NtSetInformati
 /// FileDispositionInformation (l'effacement en attente ou annulé, `DELETE` :
 /// `io_manager::File::set_delete_pending`), FileRenameInformation (un
 /// nouveau nom sur le même volume, `DELETE` : [`rename_file`]) ;
-/// FilePipeInformation d'un tube (ses modes, `FILE_WRITE_ATTRIBUTES`).
+/// FilePipeInformation d'un tube (ses modes, `FILE_WRITE_ATTRIBUTES`) ;
+/// FileCompletionInformation d'un tube ou du fichier d'un pilote (son port de
+/// complétion : [`super::completion::associate_file`]).
 pub(super) fn nt_set_information_file(arguments: &[u32]) -> NtStatus {
     status(set_information_file(arguments))
 }
@@ -807,10 +810,14 @@ fn set_information_file(arguments: &[u32]) -> Result<(), NtStatus> {
         FILE_DISPOSITION_INFORMATION => (1, AccessMask::DELETE.0),
         FILE_RENAME_INFORMATION => (size_of::<FileRenameInformation32>(), AccessMask::DELETE.0),
         FILE_PIPE_INFORMATION => (size_of::<FilePipeInformation>(), FILE_WRITE_ATTRIBUTES),
+        FILE_COMPLETION_INFORMATION => (size_of::<FileCompletionInformation32>(), 0),
         _ => return Err(SET_CLASSES.report(class)),
     };
     if (length as usize) < size {
         return Err(STATUS_INFO_LENGTH_MISMATCH);
+    }
+    if class == FILE_COMPLETION_INFORMATION {
+        return super::completion::associate_file(handle, iosb, buffer);
     }
     if let Some(pipe) = super::pipe::pipe_file(handle, AccessMask(access))? {
         if class != FILE_PIPE_INFORMATION {

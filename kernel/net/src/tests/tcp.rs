@@ -162,6 +162,117 @@ fn a_machine_that_is_not_there_has_21_seconds() {
     }
 }
 
+/// `smoltcp` asks for one neighbour a second, that of its first socket: the
+/// calls to a machine that is not there would take each turn.
+#[test]
+fn a_machine_that_is_not_there_holds_nobody_but_itself() {
+    let mut machines = Machines::new();
+    let listener = machines.other.listen_tcp(None, 80, 5);
+    let to_nobody = |machines: &mut Machines, port| {
+        machines.mino.connect_tcp(end(ANY, port), end(SILENT, 80), machines.now).unwrap()
+    };
+    let mut silent = to_nobody(&mut machines, 2000);
+    machines.pass(SECOND / 2);
+    let (here, there) = machines.connected(&listener, 80);
+
+    // Nor a connection whose neighbour was forgotten since.
+    for port in 2001..2008 {
+        machines.pass(22 * SECOND);
+        assert_eq!(machines.mino.state_tcp(&silent), TcpState::Silent);
+        machines.mino.close_tcp(silent, machines.now);
+        silent = to_nobody(&mut machines, port);
+        machines.pass(SECOND / 2);
+    }
+    assert_eq!(machines.mino.send_tcp(&here, b"after minutes"), 13);
+    machines.exchange();
+    assert_eq!(read(&mut machines.other, &there), b"after minutes");
+}
+
+/// Nor do datagrams to a machine that is not there hold a call.
+#[test]
+fn datagrams_that_wait_do_not_hold_a_call() {
+    let mut machines = Machines::new();
+    let _listener = machines.other.listen_tcp(None, 80, 5);
+    let port = machines.mino.open_udp(None, 2000, 8192).unwrap();
+    let mut here = None;
+    for turn in 0..12 {
+        machines.mino.send_udp(&port, end(ANY, 2000), end(SILENT, 9), b"x".to_vec(), machines.now).unwrap();
+        machines.pass(SECOND / 4);
+        if turn == 1 {
+            here = Some(machines.call(2000));
+        }
+    }
+    assert_eq!(machines.mino.state_tcp(&here.unwrap()), TcpState::Connected);
+}
+
+/// Each neighbour is asked for once a second until it answers.
+#[test]
+fn a_neighbour_is_asked_for_once_a_second() {
+    let mut machines = Machines::new();
+    let others: Vec<Ipv4Addr> = (100..140).map(|host| Ipv4Addr::new(10, 0, 2, host)).collect();
+    // The first is behind the gateway.
+    let calls: Vec<_> = [Ipv4Addr::new(1, 1, 1, 1), SILENT]
+        .iter()
+        .chain(&others)
+        .zip(3000..)
+        .map(|(&to, port)| machines.mino.connect_tcp(end(ANY, port), end(to, 80), machines.now).unwrap())
+        .collect();
+    let mut asked_for = Vec::new();
+    for turn in 0..30 {
+        settle(&mut machines.mino, machines.now);
+        let mut requests = asked(&machines.cable);
+        if turn == 1 {
+            machines.cable.give(arp(ArpOperation::Reply, OTHER_IP, MINO_IP));
+        }
+        requests.sort();
+        asked_for.push(requests);
+        machines.now += SECOND / 10;
+    }
+    let all: Vec<_> = [&[OTHER_IP, SILENT][..], &others].concat();
+    for (turn, requests) in asked_for.iter().enumerate() {
+        let expected = match turn {
+            0 => &all[..],
+            10 | 20 => &all[1..],
+            _ => &[],
+        };
+        assert_eq!(requests, expected, "after {turn} tenths of a second");
+    }
+    calls.into_iter().for_each(|call| machines.mino.close_tcp(call, machines.now));
+
+    // The times that the stack gives are in whole microseconds.
+    let mut machines = Machines::new();
+    machines.now += 7;
+    let end_of_test = machines.now + 10 * SECOND;
+    let _call = machines.mino.connect_tcp(end(ANY, 2000), end(SILENT, 80), machines.now).unwrap();
+    while machines.now < end_of_test {
+        let Next::At(due) = settle(&mut machines.mino, machines.now) else { panic!("it waits") };
+        machines.now = due;
+    }
+    assert_eq!(asked(&machines.cable), [SILENT; 11], "at once, then after each second");
+}
+
+/// An ARP packet that `smoltcp` does not believe tells nothing to Mino either: it
+/// asks again.
+#[test]
+fn a_neighbour_that_lies_is_asked_for_again() {
+    // The operation, the start of the sender's Ethernet address, that of the
+    // station the frame goes to.
+    for (at, lie) in [(14 + 6, [0, 9]), (14 + 8, [0xFF, 0xFF]), (0, [0x52, 0x55])] {
+        let mut machines = Machines::new();
+        let _silent = machines.mino.connect_tcp(end(ANY, 2000), end(SILENT, 80), machines.now).unwrap();
+        let here = machines.call(2001);
+        settle(&mut machines.mino, machines.now);
+        assert_eq!(asked(&machines.cable), [OTHER_IP, SILENT]);
+        let mut frame = arp(ArpOperation::Reply, OTHER_IP, MINO_IP);
+        frame[at..at + 2].copy_from_slice(&lie);
+        machines.cable.give(frame);
+        machines.now += SECOND;
+        settle(&mut machines.mino, machines.now);
+        assert_eq!(asked(&machines.cable), [OTHER_IP, SILENT], "{lie:?}");
+        assert_eq!(machines.mino.state_tcp(&here), TcpState::Connecting);
+    }
+}
+
 #[test]
 fn a_call_that_cannot_go_is_refused() {
     let (mut mino, _cable) = mino();

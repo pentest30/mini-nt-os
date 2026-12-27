@@ -1,9 +1,25 @@
 # Notes de passation
 
+- **Une fenêtre reçoit les événements de ses sockets** (`claude/m9-async-select`, M9, `io`, `ntoskrnl`, `abi` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-cinquième-pas--wsaasyncselect-et-les-ports-de-complétion-2026-12-27)).
+  - **Fait** : un port de complétion s'associe à un tube ou au fichier d'un pilote (CreateIoCompletionPort,
+    BindIoCompletionCallback), et la fin de chaque E/S y met un paquet. `msafd` en fait WSAAsyncSelect.
+  - **Vérifié** le 2026-12-27 (AMD, Intel) : `async-select`, `select`, `tcp` et `udp` à quatre processeurs, `pipes`,
+    `session-services`, `com-local-server` (AMD), `thread-kill` (aussi à quatre processeurs), qui tue des threads dont une
+    lecture finit dans un port.
+  - **Pas vérifié** : dans VirtualBox.
+  - **Défaut de ReactOS trouvé** : `msafd` lit un socket surveillé que `closesocket` vient de libérer. À plusieurs
+    processeurs, le programme peut en mourir. Le noyau n'y peut rien. Une correction de `msafd` demande, selon l'ADR-032,
+    un ticket chez ReactOS : aucun n'existe.
+  - **Pas fait** : associer un fichier d'un volume, dont les E/S se font encore dans l'appel.
+  - **Ensuite** : ConnectEx, puis l'étape 5.
+
 - **Un programme parle en TCP, en client et en serveur** (`claude/m9-tcp`, M9, `kernel/net`, `kernel/afd`, `abi`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-quatrième-pas--tcp-2026-12-27)).
   - **Fait** : `connect`, `listen`, `accept` et WSAAccept, `send`, `recv`, `shutdown`, `closesocket`, TCP_NODELAY, `select` et
     WSAEventSelect sur ces sockets. `xtask` a un serveur d'écho pour l'invité (`echo`).
+  - **Corrigé depuis** (`claude/m9-neighbours`, `kernel/net`) : tant qu'un programme appelait une machine absente, aucun
+    appel vers une autre machine encore inconnue ne partait. Mino pose lui-même les questions ARP de ses connexions.
   - **Vérifié** le 2026-12-27 (AMD, Intel) : `tcp`, `select` et `udp` à quatre processeurs, `winsock`, `net-ping`,
     `thread-kill` (aussi à quatre processeurs), qui tue des threads dans un `accept`, une réception et un envoi.
   - **Corrigé depuis** (`claude/m9-tcp-dernier-accuse`, `kernel/net`) : un appel pouvait rester 21 s sans réponse sur des
@@ -11,7 +27,6 @@
   - **À corriger** : le port qu'AFD choisit pour un appel (`State::choose`) peut être celui d'une connexion qui finit, et
     l'appel est refusé (10048). Il doit aussi éviter les ports des connexions que la pile tient encore.
   - **Pas vérifié** : dans VirtualBox ; un appel venu de l'extérieur par la carte.
-  - **Ensuite** : WSAAsyncSelect et ConnectEx, puis l'étape 5 (`iphlpapi`, les services DHCP et DNS).
   - **Le disque de démarrage** : celui de `logon` fait 66,4 Mo, et l'étape 5 y ajoute des DLL. Le chargeur en prend 128 Mio
     depuis le 2026-12-27 (`abi::RAMDISK_MAX_BYTES`), au lieu de 64 ; au-delà, `xtask` le dit en construisant le disque
     (scénario `large-ramdisk`).
@@ -22,8 +37,6 @@
   - **Fait** : `select`, WSAEventSelect et WSAEnumNetworkEvents, sur les sockets UDP. Un contrôle d'Io trouve les fichiers
     et les événements que désignent les handles de son appelant : `accept` en aura besoin aussi.
   - **Vérifié** le 2026-12-27 (AMD, Intel) : `select` et `udp` à quatre processeurs, `winsock`, `net-ping`, `thread-kill`.
-  - **Pas fait** : WSAAsyncSelect, qui demande d'associer un port de complétion à un fichier de pilote. D'après les
-    sources de `msafd` (pas essayé), l'appel réussit et la fenêtre ne reçoit rien.
   - **Corrigé à la relecture** : l'événement était signalé une fois le verrou rendu, parfois après que
     WSAEnumNetworkEvents avait pris sa note.
   - **Pas vérifié** : dans VirtualBox.

@@ -955,7 +955,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `Request::wait_cancelled`, un client LPC désinscrit) ; une attente en mode noyau doit être bornée par le noyau ; une
   boucle modale de win32k passe par `queue::check_end`. Un APC noyau normal, donc la suspension, tombe encore au milieu
   d'un service : `ke::apc::CriticalRegion` là où d'autres threads attendent la suite (`io::request::Deferred`).
-  Scénario `thread-kill` (`tests/native/killthr1.c` : 38 sortes de fins, les pools et les pages libres avant et après,
+  Scénario `thread-kill` (`tests/native/killthr1.c` : 39 sortes de fins, les pools et les pages libres avant et après,
   moins ce qu'un processus vivant garde, ses événements, par SystemHandleInformation, et ses threads GUI, par leur TEB).
   Une référence prise sous un verrou par `Weak::upgrade` peut être la dernière : la lâcher une fois le verrou rendu, si
   sa destruction le prend (`ps::ethread::client_exists`).
@@ -1007,7 +1007,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   appel qui arrive, la connexion d'un socket fermé menée à sa fin, les délais d'XP) et `afd::stream` (`connect`, `accept`
   en deux demandes, un envoi à moitié parti qui coupe la connexion, FD_CONNECT, FD_ACCEPT, FD_CLOSE, TCP_NODELAY par
   `\Device\Tcp`) ; `afd::address` donne les ports, `afd::transfer` lit les tampons, pour UDP et TCP ; scénario `tcp`
-  (`tests/native/tcp1.c`). Pas encore : WSAAsyncSelect, ConnectEx, DHCP. Le PC du
+  (`tests/native/tcp1.c`). WSAAsyncSelect et les ports de complétion marchent : un tube ou le fichier d'un pilote
+  s'associe à un port (FileCompletionInformation : `io_manager::completion::CompletionContext`), où la fin de ses E/S met
+  un paquet (`sys::io_call::Notice`) ; scénario `async-select` (`tests/native/async1.c`). Le `msafd` de ReactOS lit un
+  socket surveillé que `closesocket` vient de libérer : à plusieurs processeurs, le programme peut en mourir. Pas
+  encore : ConnectEx, DHCP. Le PC du
   mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la

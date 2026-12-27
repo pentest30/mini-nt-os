@@ -12,8 +12,7 @@
 //! Pas encore : l'attente d'une instance (FSCTL_PIPE_WAIT) d'un fichier
 //! asynchrone se fait aussi dans l'appel ; une attente synchrone ne
 //! s'interrompt pas pour une APC (`FILE_SYNCHRONOUS_IO_ALERT` est traité
-//! comme `NONALERT`) ; les ports de complétion (ApcContext) ;
-//! FSCTL_PIPE_IMPERSONATE et les événements de tube
+//! comme `NONALERT`) ; FSCTL_PIPE_IMPERSONATE et les événements de tube
 //! (`STATUS_NOT_IMPLEMENTED`, journalisé une fois) ; les attributs d'un
 //! tube autres que ses modes, son état et son nom.
 

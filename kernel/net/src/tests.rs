@@ -27,6 +27,8 @@ const OTHER_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
 const MILLISECOND: u64 = 10_000;
 const SECOND: u64 = 1_000 * MILLISECOND;
 const ANY: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
+/// A machine that is not there.
+const SILENT: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 99);
 
 /// One end of a cable: what it receives, what it sends.
 #[derive(Clone, Default)]
@@ -76,6 +78,21 @@ impl Link for Card {
         buffer[..frame.len()].copy_from_slice(&frame);
         Some(frame.len())
     }
+}
+
+/// The addresses that `cable` was asked for, in order.
+fn asked(cable: &Cable) -> Vec<Ipv4Addr> {
+    let requests = cable.sent().into_iter().filter_map(|frame| {
+        let frame = EthernetFrame::new_checked(&frame[..]).unwrap();
+        let ArpRepr::EthernetIpv4 { operation, target_protocol_addr, .. } =
+            ArpRepr::parse(&ArpPacket::new_checked(frame.payload()).ok()?).ok()?
+        else {
+            return None;
+        };
+        (frame.ethertype() == EthernetProtocol::Arp && operation == ArpOperation::Request)
+            .then_some(target_protocol_addr)
+    });
+    requests.collect()
 }
 
 fn stack(cable: &Cable, address: MacAddress) -> Stack {

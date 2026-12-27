@@ -22,8 +22,8 @@
 //! s'inscrit dans [`lazy_writer::MOUNTED`].
 //!
 //! Pas encore : IRP et piles de périphériques, pilotes de disque, E/S
-//! asynchrones des volumes (seuls les tubes en ont), l'association d'un
-//! fichier à un port de complétion.
+//! asynchrones des volumes (seuls les tubes et les fichiers d'un pilote en
+//! ont) et leur association à un port de complétion.
 //!
 //! Le reste de ce module (`open_fat_file`, `open_game_file`, le volume
 //! « demo », [`DeviceObject`], [`Irp`]) sert l'ancienne architecture : ne pas
@@ -62,8 +62,8 @@ pub mod sector_cache;
 pub mod volume;
 
 pub use completion::{
-    IoCompletion, Packet, IO_COMPLETION_ALL_ACCESS, IO_COMPLETION_MODIFY_STATE, IO_COMPLETION_QUERY_STATE,
-    IO_COMPLETION_TYPE,
+    CompletionContext, IoCompletion, Packet, IO_COMPLETION_ALL_ACCESS, IO_COMPLETION_MODIFY_STATE,
+    IO_COMPLETION_QUERY_STATE, IO_COMPLETION_TYPE,
 };
 pub use device::{Device, DEVICE_TYPE};
 pub use device_file::DeviceFile;

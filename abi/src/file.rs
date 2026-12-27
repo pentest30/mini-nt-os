@@ -110,6 +110,9 @@ pub const FILE_END_OF_FILE_INFORMATION: u32 = 20;
 /// (`DeleteFileW` asks it before deleting).
 pub const FILE_ATTRIBUTE_TAG_INFORMATION: u32 = 35;
 pub const FILE_NETWORK_OPEN_INFORMATION: u32 = 34;
+/// FileCompletionInformation (NtSetInformationFile): the completion port that
+/// the ends of the file's operations go to ([`FileCompletionInformation32`]).
+pub const FILE_COMPLETION_INFORMATION: u32 = 30;
 /// FileNameInformation: the path of the file from the root of its volume.
 pub const FILE_NAME_INFORMATION: u32 = 9;
 /// FileRenameInformation (NtSetInformationFile): a new name, in the same
@@ -764,7 +767,25 @@ impl FileNetworkOpenInformation {
     }
 }
 
+/// FILE_COMPLETION_INFORMATION of a 32-bit process.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileCompletionInformation32 {
+    /// The handle of the completion port.
+    pub port: u32,
+    /// What each of its packets for this file carries.
+    pub key: u32,
+}
+
+impl FileCompletionInformation32 {
+    pub fn from_bytes(bytes: &[u8; size_of::<Self>()]) -> Self {
+        Self { port: get32(bytes, offset_of!(Self, port)), key: get32(bytes, offset_of!(Self, key)) }
+    }
+}
+
 const _: () = {
+    assert!(size_of::<FileCompletionInformation32>() == 8);
+    assert!(offset_of!(FileCompletionInformation32, key) == 4);
     assert!(size_of::<IoStatusBlock32>() == 8);
     assert!(size_of::<FileFsDeviceInformation>() == 8);
     assert!(size_of::<FileBasicInformation>() == 40);

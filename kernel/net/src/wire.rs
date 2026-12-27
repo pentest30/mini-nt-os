@@ -15,9 +15,15 @@
 //! that names 127.0.0.0/8, is dropped (RFC 1122, 3.2.1.3). Otherwise a
 //! neighbour could reach what listens on 127.0.0.1 only, or take over Mino's
 //! traffic to itself by an ARP reply.
+//!
+//! **The neighbours.** `smoltcp` asks for one a second, always that of its first
+//! socket that lacks one: calls to a machine that is not there would keep all the
+//! others from their neighbours. Mino asks itself for those of its connections
+//! ([`Wire::ask`]), each once a second, and `smoltcp` learns them from the
+//! replies. Its own requests leave too, unless Mino has just asked.
 
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::net::Ipv4Addr;
@@ -37,6 +43,14 @@ pub const MAXIMUM_FRAME: usize = 1514;
 /// Frames of the local loop that wait to be received: past it, the stack
 /// sends nothing until it has read some.
 const LOCAL_FRAMES: usize = 64;
+
+/// How long a neighbour has to answer before it is asked for again (100 ns). The
+/// sockets that wait for one try again after a second, which `smoltcp` counts in
+/// whole microseconds: they must not come just before.
+const ANSWER: u64 = 10_000_000 - 10;
+/// How long a neighbour that was heard is not asked for: `smoltcp` forgets it
+/// after 60 s (50 s, in 100 ns).
+const FRESH: u64 = 500_000_000;
 
 /// A network card, as the stack uses it: whole Ethernet frames, without their
 /// check sequence.
@@ -78,6 +92,28 @@ struct Port {
     local: VecDeque<Vec<u8>>,
     /// The frames the stack sent, wherever they went.
     sent: u64,
+    /// The neighbours that the connections go by, and no others.
+    neighbours: BTreeMap<Ipv4Addr, Neighbour>,
+    /// The time of the poll, in 100 ns.
+    now: u64,
+}
+
+/// When a neighbour was last asked for, and when `smoltcp` last heard where it is.
+#[derive(Clone, Copy, Default)]
+struct Neighbour {
+    asked: Option<u64>,
+    heard: Option<u64>,
+}
+
+impl Neighbour {
+    /// Whether it still has time to answer.
+    fn is_asked(&self, now: u64) -> bool {
+        self.asked.is_some_and(|asked| now < asked + ANSWER)
+    }
+
+    fn is_known(&self, now: u64) -> bool {
+        self.heard.is_some_and(|heard| now < heard + FRESH)
+    }
 }
 
 /// Where a frame that the stack sends goes.
@@ -90,13 +126,45 @@ enum Way {
 
 impl Wire {
     pub(crate) fn new(link: Option<Box<dyn Link>>, address: MacAddress) -> Self {
-        let port = Port { link, address, own: Vec::new(), local: VecDeque::new(), sent: 0 };
+        let port = Port {
+            link,
+            address,
+            own: Vec::new(),
+            local: VecDeque::new(),
+            sent: 0,
+            neighbours: BTreeMap::new(),
+            now: 0,
+        };
         Self { port, buffer: Box::new([0; MAXIMUM_FRAME]), looked: None }
     }
 
-    /// The stack's addresses change to `own`.
+    /// The stack's addresses change to `own`, and it forgets its neighbours.
     pub(crate) fn set_own(&mut self, own: Vec<Ipv4Addr>) {
         self.port.own = own;
+        self.port.neighbours.clear();
+    }
+
+    /// The time of what follows, in 100 ns.
+    pub(crate) fn set_time(&mut self, now: u64) {
+        self.port.now = now;
+    }
+
+    /// Asks, from `own`, for those of `neighbours` that are not known, and that
+    /// have not been asked for within a second. The others are not followed any
+    /// more. Without room on the card, the next poll asks.
+    pub(crate) fn ask(&mut self, own: Ipv4Addr, neighbours: &BTreeSet<Ipv4Addr>) {
+        let port = &mut self.port;
+        port.neighbours.retain(|address, _| neighbours.contains(address));
+        for &address in neighbours {
+            let neighbour = *port.neighbours.entry(address).or_default();
+            if neighbour.is_known(port.now) || neighbour.is_asked(port.now) {
+                continue;
+            }
+            if !port.ready() {
+                break;
+            }
+            port.send(&request((port.address, own), address));
+        }
     }
 
     /// Tells the stack, by the local loop, that its own addresses are at its
@@ -163,10 +231,24 @@ impl Port {
         Way::Card
     }
 
+    /// Whether `frame`, that would leave by the card, asks for a neighbour that has
+    /// just been asked for. If not, it has been now.
+    fn asks_again(&mut self, frame: &[u8]) -> bool {
+        let Ok(ethernet) = EthernetFrame::new_checked(frame) else { return false };
+        let Ends { arp_request: true, to: Some(to), .. } = Ends::of(&ethernet) else { return false };
+        let Some(neighbour) = self.neighbours.get_mut(&to) else { return false };
+        let again = neighbour.is_asked(self.now);
+        if !again {
+            neighbour.asked = Some(self.now);
+        }
+        again
+    }
+
     fn send(&mut self, frame: &[u8]) {
         self.sent += 1;
         match self.way(frame) {
             Way::Local => self.local.push_back(frame.into()),
+            Way::Card if self.asks_again(frame) => {}
             Way::Card => {
                 if let Some(link) = &mut self.link {
                     link.send(frame);
@@ -176,11 +258,22 @@ impl Port {
         }
     }
 
-    /// Whether a frame from the card may go to the stack.
-    fn admits(&self, frame: &[u8]) -> bool {
+    /// Whether a frame from the card may go to the stack. If it says where a
+    /// neighbour is, `smoltcp` will know it.
+    fn admits(&mut self, frame: &[u8]) -> bool {
         let Ok(ethernet) = EthernetFrame::new_checked(frame) else { return false };
         let ends = Ends::of(&ethernet);
-        !ends.name_the_loop() && !ends.from.is_some_and(|from| self.own.contains(&from))
+        if ends.name_the_loop() || ends.from.is_some_and(|from| self.own.contains(&from)) {
+            return false;
+        }
+        let station = ethernet.dst_addr();
+        let hears = station == EthernetAddress(self.address) || !station.is_unicast();
+        if let Some((from, _)) = told(&ethernet).filter(|(_, to)| hears && self.own.contains(to)) {
+            if let Some(neighbour) = self.neighbours.get_mut(&from) {
+                neighbour.heard = Some(self.now);
+            }
+        }
+        true
     }
 
     /// The next frame for the stack, copied in `buffer`: its length.
@@ -196,17 +289,54 @@ impl Port {
     }
 }
 
+/// Whom an ARP packet tells the place of, and to whom, if `smoltcp` believes it:
+/// it ignores an unknown operation, and a group's address.
+fn told(frame: &EthernetFrame<&[u8]>) -> Option<(Ipv4Addr, Ipv4Addr)> {
+    if frame.ethertype() != EthernetProtocol::Arp {
+        return None;
+    }
+    match ArpRepr::parse(&ArpPacket::new_checked(frame.payload()).ok()?).ok()? {
+        ArpRepr::EthernetIpv4 { operation: ArpOperation::Unknown(_), .. } => None,
+        ArpRepr::EthernetIpv4 { source_hardware_addr, source_protocol_addr, target_protocol_addr, .. } => {
+            source_hardware_addr.is_unicast().then_some((source_protocol_addr, target_protocol_addr))
+        }
+        _ => None,
+    }
+}
+
 /// An ARP reply from `address`, at the Ethernet address `station`, to itself.
 fn introduction(station: MacAddress, address: Ipv4Addr) -> Vec<u8> {
     let station = EthernetAddress(station);
-    let arp = ArpRepr::EthernetIpv4 {
-        operation: ArpOperation::Reply,
-        source_hardware_addr: station,
-        source_protocol_addr: address,
-        target_hardware_addr: station,
-        target_protocol_addr: address,
-    };
-    let header = EthernetRepr { src_addr: station, dst_addr: station, ethertype: EthernetProtocol::Arp };
+    arp(
+        station,
+        ArpRepr::EthernetIpv4 {
+            operation: ArpOperation::Reply,
+            source_hardware_addr: station,
+            source_protocol_addr: address,
+            target_hardware_addr: station,
+            target_protocol_addr: address,
+        },
+    )
+}
+
+/// An ARP request for `address`, from an Ethernet address and the IPv4 one there.
+fn request((station, own): (MacAddress, Ipv4Addr), address: Ipv4Addr) -> Vec<u8> {
+    arp(
+        EthernetAddress::BROADCAST,
+        ArpRepr::EthernetIpv4 {
+            operation: ArpOperation::Request,
+            source_hardware_addr: EthernetAddress(station),
+            source_protocol_addr: own,
+            target_hardware_addr: EthernetAddress([0; 6]),
+            target_protocol_addr: address,
+        },
+    )
+}
+
+/// The frame that carries `arp` from its sender to the station `to`.
+fn arp(to: EthernetAddress, arp: ArpRepr) -> Vec<u8> {
+    let ArpRepr::EthernetIpv4 { source_hardware_addr: from, .. } = arp else { return Vec::new() };
+    let header = EthernetRepr { src_addr: from, dst_addr: to, ethertype: EthernetProtocol::Arp };
     let mut bytes = vec![0; header.buffer_len() + arp.buffer_len()];
     let mut frame = EthernetFrame::new_unchecked(&mut bytes[..]);
     header.emit(&mut frame);
