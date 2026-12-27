@@ -1,5 +1,14 @@
 # Notes de passation
 
+- **Un disque ne démarre plus d'office les services dont il n'a pas les fichiers** (`claude/services-absents`, `xtask` et
+  `tools/mkhive`, sans changement du noyau ;
+  [`compat/m8-son.md`](compat/m8-son.md#servicesexe-peut-arrêter-deux-fois-un-svchost-2026-12-25)).
+  - **Pourquoi** : ces services s'arrêtaient aussitôt, et une course de `services.exe` pouvait emporter le `svchost` qu'ils
+    partagent avec le client DHCP (vu une fois, à quatre processeurs).
+  - **Fait** : onze services passent au démarrage à la demande sur les petits disques ; un disque qui porte tout ReactOS
+    garde sa ruche. `session-services` interdit de nouveau tout ordre de `services.exe` qui échoue.
+  - **Pas fait** : la course de `services.exe` elle-même, qui n'est pas signalée à ReactOS.
+
 - **Un programme parle en TCP, en client et en serveur** (`claude/m9-tcp`, M9, `kernel/net`, `kernel/afd`, `abi`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-quatrième-pas--tcp-2026-12-27)).
   - **Fait** : `connect`, `listen`, `accept` et WSAAccept, `send`, `recv`, `shutdown`, `closesocket`, TCP_NODELAY, `select` et
