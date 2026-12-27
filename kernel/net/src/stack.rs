@@ -6,12 +6,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::net::{Ipv4Addr, SocketAddrV4};
 
-use smoltcp::iface::{Config, Interface, PollIngressSingleResult, SocketHandle, SocketSet};
+use smoltcp::iface::{Config, Interface, PollIngressSingleResult, PollResult, SocketHandle, SocketSet};
 use smoltcp::phy::ChecksumCapabilities;
 use smoltcp::socket::icmp;
 use smoltcp::time::Instant;
 use smoltcp::wire::{EthernetAddress, Icmpv4Packet, Icmpv4Repr, IpAddress, IpCidr, Ipv4Cidr};
 
+use crate::tcp::{asked, ConnectError, Tcp, TcpConnection, TcpListener, TcpState};
 use crate::udp::{Datagram, SendError, Udp, UdpPort, DATAGRAM_BYTES};
 use crate::wire::{Link, MacAddress, Wire};
 
@@ -24,6 +25,8 @@ const NO_CARD: MacAddress = [0x02, 0, 0, 0, 0, 1];
 /// Frames that one [`Stack::poll`] receives at most: its caller holds the
 /// stack, and a neighbour may send without end.
 const FRAMES_PER_POLL: usize = 64;
+/// How many frames each socket sends at most in one [`Stack::poll`].
+const SENDS_PER_POLL: usize = 16;
 
 /// How long a stack that has something to send, and no room on its card, waits
 /// before trying again (1 ms, in 100 ns).
@@ -98,6 +101,7 @@ pub struct Stack {
     sockets: SocketSet<'static>,
     echo: SocketHandle,
     udp: Udp,
+    tcp: Tcp,
     /// The address on the card's network, its prefix, and the gateway.
     network: Option<(Ipv4Cidr, Option<Ipv4Addr>)>,
     /// When its own addresses are due again, in 100 ns.
@@ -143,7 +147,8 @@ impl Stack {
         let interface = Interface::new(config, &mut wire, instant(now));
         let mut sockets = SocketSet::new(Vec::new());
         let echo = sockets.add(echo_socket());
-        let mut stack = Self { wire, interface, sockets, echo, udp: Udp::new(), network: None, introduction: 0 };
+        let (udp, tcp) = (Udp::new(), Tcp::new());
+        let mut stack = Self { wire, interface, sockets, echo, udp, tcp, network: None, introduction: 0 };
         stack.install(&[LOOPBACK]);
         stack
     }
@@ -158,6 +163,7 @@ impl Stack {
             }
         });
         self.wire.set_own(addresses.iter().map(|&(address, _)| address).collect());
+        self.tcp.lose_addresses(&mut self.sockets, |address| self.wire.owns(address));
         // `update_ip_addrs` emptied the table of neighbours.
         self.introduction = 0;
     }
@@ -211,15 +217,27 @@ impl Stack {
         }
         let mut received = 0;
         while received < FRAMES_PER_POLL {
-            match self.interface.poll_ingress_single(time, &mut self.wire, &mut self.sockets) {
-                PollIngressSingleResult::None => break,
-                PollIngressSingleResult::SocketStateChanged => self.udp.collect(&mut self.sockets),
-                PollIngressSingleResult::PacketProcessed => {}
+            let Some(frame) = self.wire.look() else { break };
+            if let Some((local, remote)) = asked(frame).filter(|(local, _)| self.wire.owns(*local.ip())) {
+                self.tcp.open_door(&mut self.sockets, local, remote);
+            }
+            let result = self.interface.poll_ingress_single(time, &mut self.wire, &mut self.sockets);
+            self.tcp.close_door(&mut self.sockets, now);
+            if result == PollIngressSingleResult::SocketStateChanged {
+                self.udp.collect(&mut self.sockets);
             }
             received += 1;
         }
-        self.interface.poll_egress(time, &mut self.wire, &mut self.sockets);
+        self.tcp.update(&mut self.sockets, now);
         self.udp.send_all(&mut self.interface, &mut self.wire, time, now);
+        // One frame of each socket at a time.
+        for _ in 0..SENDS_PER_POLL {
+            let result = self.interface.poll_egress(time, &mut self.wire, &mut self.sockets);
+            if result == PollResult::None || !self.wire.ready() {
+                break;
+            }
+        }
+        self.tcp.expire(&mut self.sockets);
         if received == FRAMES_PER_POLL || self.wire.holds_local_frames() {
             return Next::Now;
         }
@@ -227,13 +245,20 @@ impl Stack {
             return Next::At(now + RETRY);
         }
         let retry = self.udp.has_outgoing().then_some(now + NEIGHBOUR);
+        let end = self.tcp.next();
         match self.interface.poll_at(time, &self.sockets) {
             Some(due) if due <= time => Next::Now,
-            due => match due.map(|due| due.total_micros() as u64 * 10).into_iter().chain(retry).min() {
+            due => match due.map(|due| due.total_micros() as u64 * 10).into_iter().chain(retry).chain(end).min() {
                 Some(due) => Next::At(due),
                 None => Next::Idle,
             },
         }
+    }
+
+    /// The connections that the stack holds, whoever's they are.
+    #[cfg(test)]
+    pub(crate) fn connections(&self) -> usize {
+        self.tcp.count()
     }
 
     /// Whether `address` is one of the stack's own.
@@ -361,17 +386,13 @@ impl Stack {
         self.udp.is_readable(port)
     }
 
-    /// Whether a datagram of `length` bytes from `from`, 0.0.0.0 if any address
-    /// will do, can go to `to`: the ends of the datagram, and its next hop.
-    fn check_udp(
+    /// Whether something from `from`, 0.0.0.0 if any address will do, can go to
+    /// `to`: its two ends, and its next hop.
+    fn route(
         &self,
         from: SocketAddrV4,
         to: SocketAddrV4,
-        length: usize,
     ) -> Result<((SocketAddrV4, SocketAddrV4), Ipv4Addr), SendError> {
-        if length > DATAGRAM_BYTES {
-            return Err(SendError::Length);
-        }
         if to.ip().is_unspecified() || to.port() == 0 || from.port() == 0 {
             return Err(SendError::Address);
         }
@@ -398,8 +419,172 @@ impl Stack {
         data: Vec<u8>,
         now: u64,
     ) -> Result<(), SendError> {
-        let (ends, hop) = self.check_udp(from, to, data.len())?;
+        if data.len() > DATAGRAM_BYTES {
+            return Err(SendError::Length);
+        }
+        let (ends, hop) = self.route(from, to)?;
         self.udp.send(port, ends, hop, data, now)
+    }
+
+    /// Asks `to` for a connection from `from` (0.0.0.0: any address will do), by
+    /// the next [`Stack::poll`]; `now` is its clock. It is
+    /// [`TcpState::Connecting`] until the other machine answers, or for 21 s.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn connect_tcp(
+        &mut self,
+        from: SocketAddrV4,
+        to: SocketAddrV4,
+        now: u64,
+    ) -> Result<TcpConnection, ConnectError> {
+        if self.is_shared(*to.ip()) {
+            return Err(ConnectError::Address);
+        }
+        let (ends, _) = self.route(from, to).map_err(|error| match error {
+            SendError::Unreachable => ConnectError::Unreachable,
+            SendError::Source => ConnectError::Source,
+            _ => ConnectError::Address,
+        })?;
+        // To itself: the two would never agree on who called.
+        if ends.0 == ends.1 {
+            return Err(ConnectError::Address);
+        }
+        self.tcp.connect(&mut self.sockets, &mut self.interface, ends, now)
+    }
+
+    /// Listens on a TCP port, not 0, of `address`, one of the stack's own, or of
+    /// all of them. `backlog` connections, from 1 to 200, wait there to be
+    /// accepted; the next ones are refused. The caller listens on an address and
+    /// a port once: of two, one has them all.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn listen_tcp(&mut self, address: Option<Ipv4Addr>, port: u16, backlog: usize) -> TcpListener {
+        self.tcp.listen(address, port, backlog)
+    }
+
+    /// Whether a connection waits to be accepted.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn has_ready_tcp(&self, listener: &TcpListener) -> bool {
+        self.tcp.has_ready(listener)
+    }
+
+    /// The oldest connection that waits to be accepted: the caller's from now on.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn accept_tcp(&mut self, listener: &TcpListener) -> Option<TcpConnection> {
+        self.tcp.accept(listener)
+    }
+
+    /// Stops listening. The connections that wait to be accepted are reset.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn close_listener(&mut self, listener: TcpListener, now: u64) {
+        self.tcp.close_listener(&mut self.sockets, listener, now);
+    }
+
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn state_tcp(&self, connection: &TcpConnection) -> TcpState {
+        self.tcp.state(connection)
+    }
+
+    /// Mino's end of the connection, and the other's.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn ends_tcp(&self, connection: &TcpConnection) -> Option<(SocketAddrV4, SocketAddrV4)> {
+        self.tcp.ends(connection)
+    }
+
+    /// Takes the start of `data`, as much as there is room for, to send it by the
+    /// next [`Stack::poll`]; how much. None after [`Stack::finish_tcp`].
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn send_tcp(&mut self, connection: &TcpConnection, data: &[u8]) -> usize {
+        self.tcp.send(&mut self.sockets, connection, data)
+    }
+
+    /// Whether [`Stack::send_tcp`] would take something.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn has_room_tcp(&self, connection: &TcpConnection) -> bool {
+        self.tcp.has_room(&self.sockets, connection)
+    }
+
+    /// The bytes sent that the other machine has not acknowledged.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn unsent_tcp(&self, connection: &TcpConnection) -> usize {
+        self.tcp.unsent(&self.sockets, connection)
+    }
+
+    /// Copies what was received in `buffer`; how much. The next
+    /// [`Stack::poll`] tells the other machine that there is room again.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn receive_tcp(&mut self, connection: &TcpConnection, buffer: &mut [u8]) -> usize {
+        self.tcp.receive(&mut self.sockets, connection, buffer, false)
+    }
+
+    /// The same, but what is copied stays there for the next one.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn peek_tcp(&mut self, connection: &TcpConnection, buffer: &mut [u8]) -> usize {
+        self.tcp.receive(&mut self.sockets, connection, buffer, true)
+    }
+
+    /// The bytes received that wait to be read.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn received_tcp(&self, connection: &TcpConnection) -> usize {
+        self.tcp.received(&self.sockets, connection)
+    }
+
+    /// Whether the other machine has nothing more to send, and all it sent was
+    /// read.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn has_ended_tcp(&self, connection: &TcpConnection) -> bool {
+        self.tcp.has_ended(&self.sockets, connection)
+    }
+
+    /// Nothing more will be sent (`shutdown`): the other machine hears it after
+    /// what waits, and can still send.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn finish_tcp(&mut self, connection: &TcpConnection) {
+        self.tcp.finish(&mut self.sockets, connection);
+    }
+
+    /// Closes the connection. What was sent still leaves; one with data that no
+    /// one read is reset.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn close_tcp(&mut self, connection: TcpConnection, now: u64) {
+        self.tcp.close(&mut self.sockets, connection, now);
+    }
+
+    /// Resets the connection: what was not sent is lost.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn abort_tcp(&mut self, connection: TcpConnection, now: u64) {
+        self.tcp.abort(&mut self.sockets, connection, now);
     }
 
     /// Asks `to` for an echo (`ping`) of `data`: sent by the next

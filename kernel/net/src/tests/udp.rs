@@ -4,28 +4,6 @@
 use super::*;
 
 const WINDOW: usize = 8192;
-const ANY: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
-const SECOND: u64 = 1_000 * MILLISECOND;
-
-fn end(address: Ipv4Addr, port: u16) -> SocketAddrV4 {
-    SocketAddrV4::new(address, port)
-}
-
-/// Mino and the other machine, 10.0.2.2/24, on a cable.
-fn two() -> (Stack, Stack) {
-    let (mino, cable) = mino();
-    let mut other = stack(&cable.other_end(), OTHER);
-    other.set_address(OTHER_IP, 24, None).unwrap();
-    (mino, other)
-}
-
-/// Polls both until neither has something for the other at `now`.
-fn exchange(mino: &mut Stack, other: &mut Stack, now: u64) {
-    for _ in 0..8 {
-        settle(mino, now);
-        settle(other, now);
-    }
-}
 
 /// The addresses that `cable` was asked for, in order.
 fn asked(cable: &Cable) -> Vec<Ipv4Addr> {

@@ -16,6 +16,7 @@ use smoltcp::wire::{
 use super::wire::Wire;
 use super::*;
 
+mod tcp;
 mod udp;
 
 const MINO: MacAddress = [0x52, 0x54, 0, 0, 0, 1];
@@ -24,6 +25,8 @@ const MINO_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
 const OTHER_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
 /// A millisecond, and the length of the tests' waits, in 100 ns.
 const MILLISECOND: u64 = 10_000;
+const SECOND: u64 = 1_000 * MILLISECOND;
+const ANY: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
 
 /// One end of a cable: what it receives, what it sends.
 #[derive(Clone, Default)]
@@ -96,6 +99,26 @@ fn settle(stack: &mut Stack, now: u64) -> Next {
         }
     }
     panic!("a stack that never rests");
+}
+
+fn end(address: Ipv4Addr, port: u16) -> SocketAddrV4 {
+    SocketAddrV4::new(address, port)
+}
+
+/// Mino and the other machine, 10.0.2.2/24, on a cable.
+fn two() -> (Stack, Stack) {
+    let (mino, cable) = mino();
+    let mut other = stack(&cable.other_end(), OTHER);
+    other.set_address(OTHER_IP, 24, None).unwrap();
+    (mino, other)
+}
+
+/// Polls both until neither has something for the other at `now`.
+fn exchange(mino: &mut Stack, other: &mut Stack, now: u64) {
+    for _ in 0..8 {
+        settle(mino, now);
+        settle(other, now);
+    }
 }
 
 fn ethernet(from: MacAddress, to: MacAddress, kind: EthernetProtocol, payload: &[u8]) -> Vec<u8> {

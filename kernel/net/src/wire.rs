@@ -64,6 +64,8 @@ pub(crate) struct Wire {
     /// The frame being received: apart, for the stack reads it while it sends
     /// the answer.
     buffer: Box<[u8; MAXIMUM_FRAME]>,
+    /// The length of the frame there, that the stack has not taken yet.
+    looked: Option<usize>,
 }
 
 /// Where the frames go and come from.
@@ -89,7 +91,7 @@ enum Way {
 impl Wire {
     pub(crate) fn new(link: Option<Box<dyn Link>>, address: MacAddress) -> Self {
         let port = Port { link, address, own: Vec::new(), local: VecDeque::new(), sent: 0 };
-        Self { port, buffer: Box::new([0; MAXIMUM_FRAME]) }
+        Self { port, buffer: Box::new([0; MAXIMUM_FRAME]), looked: None }
     }
 
     /// The stack's addresses change to `own`.
@@ -116,6 +118,18 @@ impl Wire {
     /// Whether `address` is one of the stack's own.
     pub(crate) fn owns(&self, address: Ipv4Addr) -> bool {
         self.port.own.contains(&address)
+    }
+
+    /// The next frame that the stack will take.
+    ///
+    /// Without the room to answer it, a frame waits on the card. One of the local
+    /// loop never waits: it leaves its own room to its answer, which goes there
+    /// too, and a full loop empties itself only here.
+    pub(crate) fn look(&mut self) -> Option<&[u8]> {
+        if self.looked.is_none() && (self.holds_local_frames() || self.ready()) {
+            self.looked = self.port.receive(&mut self.buffer);
+        }
+        self.looked.map(|length| &self.buffer[..length])
     }
 
     /// Whether a frame can be sent, wherever it goes.
@@ -238,14 +252,10 @@ impl Device for Wire {
     type RxToken<'a> = Received<'a>;
     type TxToken<'a> = Sender<'a>;
 
-    /// A frame, and the room to answer it: without it, the frame waits on the
-    /// card. One of the local loop never waits: it leaves its own room to its
-    /// answer, which goes there too, and a full loop empties itself only here.
+    /// A frame, and the room to answer it.
     fn receive(&mut self, _now: Instant) -> Option<(Received<'_>, Sender<'_>)> {
-        if !self.holds_local_frames() && !self.ready() {
-            return None;
-        }
-        let length = self.port.receive(&mut self.buffer)?;
+        self.look()?;
+        let length = self.looked.take()?;
         Some((Received { frame: &self.buffer[..length] }, Sender { port: &mut self.port }))
     }
 
