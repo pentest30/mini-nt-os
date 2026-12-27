@@ -5,7 +5,8 @@
 //! - `wire` : ce que la pile prend pour sa carte. Les trames que Mino s'envoie
 //!   (127.0.0.1, sa propre adresse) lui reviennent sans passer par la carte,
 //!   et rien de la boucle locale n'entre ni ne sort par la carte.
-//! - [`Stack`] : l'adresse, la passerelle, le passage des trames ([`Stack::poll`]),
+//! - [`Stack`] : l'adresse, la passerelle (une carte sans adresse demande la sienne
+//!   à tous, comme le veut DHCP), le passage des trames ([`Stack::poll`]),
 //!   l'écho ICMP (`ping`), les ports UDP ([`UdpPort`], `udp`), les connexions et
 //!   les écoutes de TCP ([`TcpConnection`], [`TcpListener`], `tcp`).
 //! - [`Pace`] : quand le thread qui la fait avancer y revient.
@@ -32,10 +33,10 @@ mod wire;
 
 pub use core::net::{Ipv4Addr, SocketAddrV4};
 pub use pace::{Pace, Step};
-pub use stack::{AddressError, Echo, EchoError, Next, Stack, ECHO_DATA_BYTES};
+pub use stack::{AddressError, CardState, Echo, EchoError, Next, Stack, ECHO_DATA_BYTES};
 pub use tcp::{ConnectError, TcpConnection, TcpListener, TcpState};
 pub use udp::{Datagram, SendError, UdpPort, DATAGRAM_BYTES};
-pub use wire::{Link, MacAddress, MAXIMUM_FRAME};
+pub use wire::{Link, MacAddress, Traffic, MAXIMUM_FRAME};
 
 #[cfg(test)]
 mod tests;

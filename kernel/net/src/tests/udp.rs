@@ -115,8 +115,8 @@ fn a_broadcast_leaves_at_once() {
     assert_eq!(mino.receive_udp(&mine).map(|datagram| datagram.from), Some(end(OTHER_IP, 67)));
 }
 
-/// Of three neighbours, two are not there: the third gets its datagram as soon
-/// as `smoltcp` may ask for it, whatever waits before.
+/// Of three neighbours, two are not there: the third is asked for at once, though
+/// `smoltcp` asks for one a second, and gets its datagram.
 #[test]
 fn a_silent_neighbour_holds_nobody_but_itself() {
     let (mut mino, cable) = mino();
@@ -125,22 +125,26 @@ fn a_silent_neighbour_holds_nobody_but_itself() {
     for to in [silent[0], silent[1], silent[0], OTHER_IP] {
         mino.send_udp(&port, end(ANY, 2000), end(to, 9), b"x".to_vec(), 0).unwrap();
     }
+    settle(&mut mino, 0);
+    assert_eq!(asked(&cable), [silent[0], OTHER_IP, silent[1]]);
+    cable.give(arp(ArpOperation::Reply, OTHER_IP, MINO_IP));
+    settle(&mut mino, 0);
+    assert_eq!(mino.unsent_udp(&port), 3);
+    assert_eq!(cable.sent().iter().filter_map(|frame| ipv4_ends(frame)).count(), 1);
+    // The next ones to it leave without a question.
+    mino.send_udp(&port, end(ANY, 2000), end(OTHER_IP, 9), b"x".to_vec(), 0).unwrap();
+    settle(&mut mino, SECOND / 2);
+    assert_eq!((asked(&cable), mino.unsent_udp(&port)), (Vec::new(), 3));
+
+    // The others are asked for once a second.
+    let mut now = SECOND / 2;
     let mut asked_for = Vec::new();
-    let mut now = 0;
-    while mino.unsent_udp(&port) == 4 {
-        assert!(now < 3 * SECOND, "the third neighbour waits for the others");
-        let next = settle(&mut mino, now);
-        let requests = asked(&cable);
-        if requests.contains(&OTHER_IP) {
-            cable.give(arp(ArpOperation::Reply, OTHER_IP, MINO_IP));
-            settle(&mut mino, now);
-        }
-        asked_for.extend(requests);
-        let Next::At(due) = next else { panic!("datagrams wait: {next:?}") };
+    while now < 3 * SECOND {
+        let Next::At(due) = settle(&mut mino, now) else { panic!("datagrams wait") };
+        asked_for.extend(asked(&cable));
         now = due.max(now + 1);
     }
-    assert_eq!(asked_for, [silent[0], silent[1], OTHER_IP], "each in its turn");
-    assert_eq!(cable.sent().iter().filter_map(|frame| ipv4_ends(frame)).count(), 1);
+    assert_eq!(asked_for, [silent[0], silent[1], silent[0], silent[1]]);
 
     // The others are lost, and nothing remains to be done.
     assert_eq!(settle(&mut mino, 3 * SECOND), Next::Idle);
