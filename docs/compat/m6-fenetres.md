@@ -457,7 +457,7 @@ que passer outre `CS_OWNDC` et `CS_CLASSDC`) et Wine (ReactOS rend NULL) ; seul 
 mettre à jour n'est pas vide : `user32` ne fait que le comparer à NULL.
 
 Ce qui manque : NtGdiSetRectRgn (`gdi32` change lui-même une région qui a ses attributs), les autres formes de région
-(ellipses, polygones, ExtCreateRegion), OffsetRgn, EqualRgn, PtInRegion, RectInRegion, GetClipRgn,
+(ellipses, polygones, ExtCreateRegion), OffsetRgn (fait à l'étape 52), EqualRgn, PtInRegion, RectInRegion, GetClipRgn,
 ExcludeClipRect, IntersectClipRect, OffsetClipRgn, SetMetaRgn, `DCX_INTERSECTUPDATE` (journalisé une fois), les DC
 d'une fenêtre ou d'une classe (`CS_OWNDC`, `CS_CLASSDC` : un DC du cache, journalisé une fois), les régions et les DC
 d'un processus rendus à sa fin, le cache de handles du PEB. Sans test : NtGdiDeleteObjectApp d'un autre objet qu'un DC
@@ -2493,7 +2493,8 @@ clavier, le mot n'est que des touches système ; à la fin, « cow » va au cham
 Vu au M9, le 2026-12-27, en ouvrant une page dans Firefox 3.6.28 : les couleurs et les images étaient justes, mais il
 n'y avait aucun texte, ni dans la page ni dans les menus. Des bandes restaient noires : la barre de menus, le bord gauche,
 la barre d'état. Les deux causes ont été séparées par trois runs : sans aucun de ces services, rien ne va ; avec le premier
-seul, le texte est là et les bandes restent ; avec les deux premiers, la fenêtre est entière.
+seul, le texte est là, mais la barre de menus n'est pas venue pendant la minute où le run l'a attendue ; avec les deux
+premiers, elle vient dans la même seconde que le texte, et la fenêtre est entière.
 
 | Service | Qui l'appelle | Sans lui |
 |---|---|---|
