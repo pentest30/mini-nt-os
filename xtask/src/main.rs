@@ -390,6 +390,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
             sound: None,
             network: qemu::Network::Open,
             vga: qemu::Vga::default(),
+            ps2: true,
         };
         return run_machine(&machine, &options, headless, gdb);
     }
@@ -417,6 +418,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
         sound: None,
         network: qemu::Network::Open,
         vga: qemu::Vga::default(),
+        ps2: true,
     };
     run_machine(&machine, &options, headless, gdb)
 }
@@ -692,6 +694,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     sound: sc.audio.map(|audio| audio.card(&run_dir)),
                     network: sc.network(&run_dir),
                     vga: sc.vga,
+                    ps2: sc.ps2,
                 })
             } else {
                 None
@@ -714,6 +717,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 sound: sc.audio.map(|audio| audio.card(&run_dir)),
                 network: sc.network(&run_dir),
                 vga: sc.vga,
+                ps2: sc.ps2,
             };
             let ntfs_hash =
                 if sc.ntfs_disk { Some(ntfs_disk::digest(attached_disk.as_ref().expect("NTFS disk"))?) } else { None };

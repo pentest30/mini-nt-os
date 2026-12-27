@@ -1,5 +1,14 @@
 # Notes de passation
 
+- **Un PC sans contrôleur PS/2 est reconnu** (`claude/m9-sans-ps2`, M9, `hal`, `xtask`), le premier pas de l'USB : beaucoup de
+  PC récents n'ont plus que lui pour le clavier et la souris.
+  - **Fait** : `hal::ps2::detect` (personne ne répond au port : il se lit `FF`) ; IRQ1 et IRQ12 restent alors fermées, et
+    les commandes du 8042 n'attendent plus en vain. Clé `ps2 = off` d'un scénario.
+  - **Vérifié** le 2026-12-27 (AMD, Intel) : `no-ps2`, `keyboard`, `mouse`, `smoke`.
+  - **Ensuite** : le contrôleur xHCI. Vu dans QEMU : ses registres sont à 32 Gio, hors de la projection directe (4 Gio), et il
+    partage la ligne d'interruption des autres cartes. Il lui faut donc une projection de Mm et une interruption par
+    message (MSI).
+
 - **Mino télécharge 100 Mio et leur SHA-256 est juste** (`claude/m9-telechargement`, M9, `xtask` et `tests`, sans changement du
   noyau ; [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-6--100-mio-par-http-et-leur-sha-256-2026-12-27)).
   - **Fait** : un serveur HTTP dans `xtask` (clé `http`), un disque système plus grand qu'un disque RAM (clé `disk-free`) ; le

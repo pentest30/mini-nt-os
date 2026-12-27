@@ -202,6 +202,9 @@ pub fn start() {
         Some(size) => {
             log::info!("[boot] raw input thread: the PS/2 keyboard and mouse ({size}-byte packets, i8042) to win32k")
         }
-        None => log::info!("[boot] raw input thread: the PS/2 keyboard (i8042) to win32k; no mouse"),
+        None if hal::ps2::controller_present() => {
+            log::info!("[boot] raw input thread: the PS/2 keyboard (i8042) to win32k; no mouse")
+        }
+        None => log::info!("[boot] raw input thread: no PS/2 keyboard or mouse"),
     }
 }

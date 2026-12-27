@@ -1127,6 +1127,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - `http = 10.0.2.100:80` (avec `net`) : un serveur HTTP de `xtask` répond là, une connexion à la fois ; son `/N` a N octets
   que chacun peut recalculer (`xtask/src/http.rs`). La capture ne garde alors que les 128 premiers octets de chaque trame
   (scénario `http`).
+- `ps2 = off` : l'invité n'a pas de contrôleur 8042, donc ni clavier ni souris PS/2, comme un PC récent (scénario
+  `no-ps2`) ; les `keys` n'atteignent alors qu'un clavier USB.
 - `vga = vmware` : la carte SVGA II de QEMU (`-vga vmware`, en 2D seulement) à la place du VGA standard ; l'affichage
   va alors à `gopfb` (scénario `vmsvga-2d`).
 - `audio = hda` : la carte son HD Audio de QEMU (`intel-hda`, l'ICH6, et le codec `hda-output`), dont QEMU écrit

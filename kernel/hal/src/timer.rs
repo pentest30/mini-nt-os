@@ -277,17 +277,23 @@ pub unsafe fn init() {
     log::info!("HAL APIC: {}", if x2apic { "x2APIC mode, registers as MSRs" } else { "xAPIC mode, MMIO registers" });
 
     // ── 0. The 8259s, then the 8042 ──────────────────────────────────────────
-    crate::pic::init();
+    let ps2 = crate::ps2::detect();
+    crate::pic::init(ps2);
     // Le contrôleur 8042 doit avoir son clavier activé avant que IRQ1 ne
     // produise quoi que ce soit (les émulateurs stricts — VirtualBox — et le
     // matériel réel l'exigent ; QEMU tolère l'oubli) ; de même la souris de son
     // port auxiliaire pour IRQ12.
-    // SAFETY: interrupts are disabled (init's contract), at CPL 0.
-    unsafe { crate::ps2::controller_enable_keyboard() };
-    // SAFETY: interrupts are still disabled (init), after the keyboard.
-    match unsafe { crate::ps2::controller_enable_mouse() } {
-        Some(size) => log::info!("HAL PS/2: keyboard IRQ1 and mouse IRQ12 enabled ({size}-byte packets)"),
-        None => log::info!("HAL PS/2: keyboard IRQ1 enabled; no mouse on the 8042's auxiliary port"),
+    if ps2 {
+        // SAFETY: interrupts are disabled (init's contract), at CPL 0; the
+        // machine has an 8042.
+        unsafe { crate::ps2::controller_enable_keyboard() };
+        // SAFETY: interrupts are still disabled (init), after the keyboard.
+        match unsafe { crate::ps2::controller_enable_mouse() } {
+            Some(size) => log::info!("HAL PS/2: keyboard IRQ1 and mouse IRQ12 enabled ({size}-byte packets)"),
+            None => log::info!("HAL PS/2: keyboard IRQ1 enabled; no mouse on the 8042's auxiliary port"),
+        }
+    } else {
+        log::info!("HAL PS/2: no 8042 controller: IRQ1 and IRQ12 stay closed");
     }
 
     // ── 1. Software-enable local APIC ────────────────────────────────────────

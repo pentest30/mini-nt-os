@@ -107,6 +107,8 @@
 //! - `http = ADDRESS:PORT` (with `net`): the guest finds there an HTTP server of
 //!   `xtask`, whose `/N` has N bytes (`crate::http`), for one connection at a
 //!   time. The capture then has the first 128 bytes of each frame.
+//! - `ps2 = off`: the guest has no 8042, so neither a PS/2 keyboard nor a PS/2
+//!   mouse, as a recent PC (`no-ps2`). `keys` then reach a USB keyboard only.
 //! - `vga = vmware`: the guest has the VMware SVGA II card of QEMU (`-vga
 //!   vmware`, 2D only) instead of the standard VGA (`vmsvga-2d`).
 //! - `power-cut = BOOT => MARKER => …` (BOOT before the last): that boot ends
@@ -244,6 +246,9 @@ pub struct Scenario {
     /// The guest's graphics card: `vga = vmware` (QEMU's `-vga vmware`, the
     /// VMware SVGA II), or the standard VGA without it.
     pub vga: Vga,
+    /// The guest has an 8042, with its PS/2 keyboard and mouse (all but `ps2 =
+    /// off`).
+    pub ps2: bool,
     /// The tones the guest must play, in order (`sound = HZ MS`), checked in
     /// `sound.wav` once QEMU has ended (`crate::wav`).
     pub sound: Vec<crate::wav::Tone>,
@@ -466,6 +471,7 @@ impl Scenario {
             http: None,
             frames: Vec::new(),
             vga: Vga::Standard,
+            ps2: true,
             sound: Vec::new(),
             sound_gap_ms: None,
             voices: Vec::new(),
@@ -617,6 +623,10 @@ impl Scenario {
                 "frame" => sc.frames.push(value.to_string()),
                 "echo" => sc.echo = Some(crate::echo::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "http" => sc.http = Some(crate::echo::parse(value).map_err(|e| format!("{}: {e}", at()))?),
+                "ps2" => match value {
+                    "off" => sc.ps2 = false,
+                    _ => return Err(format!("{}: unknown ps2 `{value}`", at())),
+                },
                 "vga" => match value {
                     "vmware" => sc.vga = Vga::Vmware,
                     _ => return Err(format!("{}: unknown vga `{value}`", at())),
@@ -1145,6 +1155,14 @@ requires = userland
         let duplex = Scenario::parse("x", "expect = a\naudio = hda-duplex").unwrap();
         assert_eq!(duplex.audio, Some(Audio::HdaDuplex));
         assert!(Scenario::parse("x", &format!("{voices}audio = hda-duplex")).is_err(), "no sound.wav to check");
+    }
+
+    #[test]
+    fn a_guest_has_a_ps2_keyboard_unless_told_otherwise() {
+        let ps2 = |line: &str| Scenario::parse("x", &format!("expect = a\n{line}")).map(|sc| sc.ps2);
+        assert_eq!(ps2(""), Ok(true));
+        assert_eq!(ps2("ps2 = off"), Ok(false));
+        assert!(ps2("ps2 = on").is_err());
     }
 
     #[test]

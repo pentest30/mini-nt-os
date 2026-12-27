@@ -240,6 +240,8 @@ pub struct Machine {
     pub sound: Option<SoundCard>,
     pub network: Network,
     pub vga: Vga,
+    /// An 8042 with its PS/2 keyboard and mouse, as QEMU's PC has.
+    pub ps2: bool,
 }
 
 /// The network card of the guest: QEMU's Intel 82540EM (`-device e1000`) on
@@ -358,6 +360,9 @@ impl Machine {
                 let most = if http.is_some() { format!(",maxlen={HEADERS}") } else { String::new() };
                 cmd.arg("-object").arg(format!("filter-dump,id=capture,netdev=net,file={capture}{most}"));
             }
+        }
+        if !self.ps2 {
+            cmd.args(["-machine", "pc,i8042=off"]);
         }
         if self.vga == Vga::Vmware {
             cmd.args(["-vga", "vmware"]);
@@ -775,6 +780,15 @@ mod tests {
 
     /// The same, with this network card.
     fn arguments_of(accel: Option<&str>, processors: u32, vga: Vga, network: Network) -> Vec<String> {
+        arguments_for(accel, |machine| {
+            machine.processors = processors;
+            machine.vga = vga;
+            machine.network = network;
+        })
+    }
+
+    /// The same, for a plain machine that `change` completes.
+    fn arguments_for(accel: Option<&str>, change: impl FnOnce(&mut Machine)) -> Vec<String> {
         // Any existing file stands for QEMU: the command is not run.
         let qemu = std::env::current_exe().expect("the test's executable");
         let options = Options {
@@ -785,19 +799,21 @@ mod tests {
             accel: accel.map(String::from),
             host_cores: None,
         };
-        let machine = Machine {
+        let mut machine = Machine {
             firmware: Firmware::Bios(PathBuf::from("ovmf.fd")),
             esp: PathBuf::from("esp"),
             cpu: Cpu::Default,
             memory_mb: 256,
-            processors,
+            processors: 1,
             data_dir: None,
             system_disk: None,
             boot_disk: None,
             sound: None,
-            network,
-            vga,
+            network: Network::None,
+            vga: Vga::Standard,
+            ps2: true,
         };
+        change(&mut machine);
         let command = machine.command(&options).expect("a command");
         command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()
     }
@@ -817,6 +833,13 @@ mod tests {
         assert_eq!(parse_smp("1"), Ok(1));
         assert_eq!(parse_smp("32"), Ok(32));
         assert!(parse_smp("0").is_err() && parse_smp("33").is_err() && parse_smp("").is_err());
+    }
+
+    #[test]
+    fn a_machine_has_its_8042_unless_told_otherwise() {
+        assert!(!arguments(None).iter().any(|argument| argument == "-machine"));
+        let without = arguments_for(None, |machine| machine.ps2 = false);
+        assert!(without.windows(2).any(|pair| pair == ["-machine", "pc,i8042=off"]), "{without:?}");
     }
 
     #[test]

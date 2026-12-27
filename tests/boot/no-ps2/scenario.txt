@@ -1,0 +1,16 @@
+# M9, real hardware: a PC without an 8042, the controller of a PS/2 keyboard and
+# mouse, as the recent ones whose keyboard is on USB (`ps2 = off`: QEMU's
+# `-machine pc,i8042=off`).
+#
+# No device answers its ports, which read FF: Mino says so, leaves IRQ1 and IRQ12
+# closed, and boots to the end of phase 1 instead of taking FF for keys.
+ps2     = off
+cpus    = default, intel
+timeout = 120
+
+expect = HAL PS/2: no 8042 controller: IRQ1 and IRQ12 stay closed
+expect = [boot] raw input thread: no PS/2 keyboard or mouse
+expect = kernel: phase 1 done
+
+forbid = HAL PS/2: keyboard IRQ1
+forbid = *** STOP:
