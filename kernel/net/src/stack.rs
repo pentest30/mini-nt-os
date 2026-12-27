@@ -572,6 +572,15 @@ impl Stack {
         self.tcp.listen(address, port, backlog)
     }
 
+    /// Whether a connection has `port` on Mino's side, be it one that ends after
+    /// [`Stack::close_tcp`].
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn holds_tcp(&self, port: u16) -> bool {
+        self.tcp.holds(port)
+    }
+
     /// Whether a connection waits to be accepted.
     ///
     /// # IRQL

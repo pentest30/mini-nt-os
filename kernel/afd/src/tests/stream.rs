@@ -773,6 +773,34 @@ fn the_ports_of_tcp_are_not_those_of_udp() {
     assert_eq!(another.over(), [OK]);
 }
 
+/// A call from the port of a connection that ends would be refused, if it goes to
+/// the same machine: AFD does not choose that port.
+#[test]
+fn a_port_whose_connection_still_ends_is_not_chosen() {
+    let sockets = timed_sockets();
+    let server = Caller::listening(&sockets, 80);
+    let client = Caller::tcp_at(&sockets, 50_000);
+    client.call(end(LOOP, 80)).unwrap();
+    flow(&sockets);
+    let other = server.accept(&sockets);
+    // The program is gone; the other end keeps the connection half open.
+    client.file.cleanup();
+    flow(&sockets);
+    let chosen =
+        |udp| sockets.with(|state, _| (0..200_000).any(|_| state.choose(udp, LOOP, 0).unwrap().port() == 50_000));
+    assert!(chosen(true), "that many draws give each port");
+    assert!(!chosen(false));
+    let again = Caller::tcp_at(&sockets, 50_000);
+    assert_eq!(again.call(end(LOOP, 80)), Err(STATUS_ADDRESS_ALREADY_EXISTS), "why not");
+    // Once it is over, the port serves again.
+    again.file.cleanup();
+    other.file.cleanup();
+    flow(&sockets);
+    NOW.set(NOW.get() + 70 * SECOND);
+    flow(&sockets);
+    assert!(chosen(false));
+}
+
 #[test]
 fn what_a_socket_is_not_ready_for_is_refused() {
     let sockets = timed_sockets();
