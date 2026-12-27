@@ -391,6 +391,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
             network: qemu::Network::Open,
             vga: qemu::Vga::default(),
             ps2: true,
+            usb: Vec::new(),
         };
         return run_machine(&machine, &options, headless, gdb);
     }
@@ -419,6 +420,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
         network: qemu::Network::Open,
         vga: qemu::Vga::default(),
         ps2: true,
+        usb: Vec::new(),
     };
     run_machine(&machine, &options, headless, gdb)
 }
@@ -695,6 +697,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     network: sc.network(&run_dir),
                     vga: sc.vga,
                     ps2: sc.ps2,
+                    usb: sc.usb.clone(),
                 })
             } else {
                 None
@@ -718,6 +721,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 network: sc.network(&run_dir),
                 vga: sc.vga,
                 ps2: sc.ps2,
+                usb: sc.usb.clone(),
             };
             let ntfs_hash =
                 if sc.ntfs_disk { Some(ntfs_disk::digest(attached_disk.as_ref().expect("NTFS disk"))?) } else { None };

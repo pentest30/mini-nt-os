@@ -361,6 +361,7 @@ dependencies = [
  "vmsvga",
  "win32k",
  "x86_64",
+ "xhci",
 ]
 
 [[package]]
@@ -724,6 +725,13 @@ dependencies = [
  "const_fn",
  "rustversion",
  "volatile",
+]
+
+[[package]]
+name = "xhci"
+version = "0.1.0"
+dependencies = [
+ "hal",
 ]
 
 [[package]]

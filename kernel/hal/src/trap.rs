@@ -267,12 +267,16 @@ pub(crate) enum Entry {
     Line9,
     Line10,
     Line11,
+    Message0,
+    Message1,
+    Message2,
+    Message3,
 }
 
 /// The `idt` handler of each [`Entry`], where its stub goes.
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
-static HAL_ENTRY_HANDLERS: [core::sync::atomic::AtomicU64; 14] = [const { core::sync::atomic::AtomicU64::new(0) }; 14];
+static HAL_ENTRY_HANDLERS: [core::sync::atomic::AtomicU64; 18] = [const { core::sync::atomic::AtomicU64::new(0) }; 18];
 
 /// Records `handler`, the `idt` handler of `entry`; returns the stub for its
 /// IDT entry. From kernel mode, the stub jumps to the handler, the stack as
@@ -298,6 +302,10 @@ pub(crate) fn entry_stub(entry: Entry, handler: u64) -> u64 {
         fn hal_entry_11();
         fn hal_entry_12();
         fn hal_entry_13();
+        fn hal_entry_14();
+        fn hal_entry_15();
+        fn hal_entry_16();
+        fn hal_entry_17();
     }
     let stubs = [
         hal_entry_0 as *const () as u64,
@@ -314,6 +322,10 @@ pub(crate) fn entry_stub(entry: Entry, handler: u64) -> u64 {
         hal_entry_11 as *const () as u64,
         hal_entry_12 as *const () as u64,
         hal_entry_13 as *const () as u64,
+        hal_entry_14 as *const () as u64,
+        hal_entry_15 as *const () as u64,
+        hal_entry_16 as *const () as u64,
+        hal_entry_17 as *const () as u64,
     ];
     HAL_ENTRY_HANDLERS[entry as usize].store(handler, Ordering::Release);
     stubs[entry as usize]
@@ -563,6 +575,10 @@ core::arch::global_asm!(
     "HAL_INTERRUPT 11",
     "HAL_INTERRUPT 12",
     "HAL_INTERRUPT 13",
+    "HAL_INTERRUPT 14",
+    "HAL_INTERRUPT 15",
+    "HAL_INTERRUPT 16",
+    "HAL_INTERRUPT 17",
 );
 
 #[cfg(test)]

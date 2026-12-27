@@ -1,0 +1,49 @@
+//! xHCI, the controller of the USB ports of a PC (M9, `docs/compat/m9-usb.md`),
+//! written from two public specifications: "eXtensible Host Controller
+//! Interface for Universal Serial Bus", revision 1.2 (cited as xHCI), and
+//! "Universal Serial Bus Specification", revision 2.0.
+//!
+//! The driver and the controller talk by rings in memory ([`ring`]): the driver
+//! pushes commands and transfers, the controller answers with events. A
+//! doorbell register says that a ring has something new; an interrupt says that
+//! the event ring has.
+//!
+//! [`controller::Controller`] is driven at PASSIVE_LEVEL by one thread, which
+//! waits through [`System`]. [`controller::Interrupts`] is the part that the
+//! interrupt handler uses.
+
+#![cfg_attr(not(test), no_std)]
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use hal::dma::Dma;
+
+pub mod capabilities;
+pub mod controller;
+pub mod registers;
+mod ring;
+
+/// What the driver asks of the kernel.
+pub trait System {
+    /// A zeroed block of 2^`order` pages, contiguous, aligned on its size, under
+    /// 4 GiB, given for good. `None` without memory.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    fn memory(&mut self, order: usize) -> Option<Dma>;
+
+    /// A clock, in milliseconds.
+    ///
+    /// # IRQL
+    /// Any.
+    fn now(&self) -> u64;
+
+    /// Waits for the controller's interrupt, `milliseconds` at most. It may come
+    /// back early: the caller looks again.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL. Waits.
+    fn wait(&mut self, milliseconds: u64);
+}
+
+/// Why a controller, or a device on it, is left alone.
+pub type Failure = &'static str;

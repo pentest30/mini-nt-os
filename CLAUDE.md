@@ -1023,6 +1023,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   serveur HTTP de `xtask` (`xtask/src/http.rs`), par un socket puis par `dwnl` (`urlmon`, `wininet`), relus de `C:`, ont le
   SHA-256 attendu ; scénario `http` (`tests/native/http1.c`). Le PC du mainteneur n'a que du Wi-Fi : ce réseau est celui
   des machines virtuelles.
+  L'USB commence ([`docs/compat/m9-usb.md`](docs/compat/m9-usb.md)) : un PC sans contrôleur PS/2 démarre
+  (`hal::ps2::detect`, scénario `no-ps2`), et chaque contrôleur xHCI est mis en route par son thread (`drivers/usb/xhci`,
+  `ntoskrnl::usb`), ses registres projetés où qu'ils soient (`mm::io_space`), son interruption par message (`hal::msi`,
+  `hal::pci::message`) ; scénario `usb-controllers`. Pas encore : ce qui y est branché.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
@@ -1129,6 +1133,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   (scénario `http`).
 - `ps2 = off` : l'invité n'a pas de contrôleur 8042, donc ni clavier ni souris PS/2, comme un PC récent (scénario
   `no-ps2`) ; les `keys` n'atteignent alors qu'un clavier USB.
+- `usb = CONTRÔLEUR PÉRIPHÉRIQUE…` : un contrôleur de ports USB de QEMU (`qemu-xhci`, qui interrompt par MSI-X, ou
+  `nec-usb-xhci`, par MSI) et ce qui y est branché (`usb-kbd`, `usb-mouse`, `usb-tablet`), une ligne par contrôleur
+  (scénario `usb-controllers`).
 - `vga = vmware` : la carte SVGA II de QEMU (`-vga vmware`, en 2D seulement) à la place du VGA standard ; l'affichage
   va alors à `gopfb` (scénario `vmsvga-2d`).
 - `audio = hda` : la carte son HD Audio de QEMU (`intel-hda`, l'ICH6, et le codec `hda-output`), dont QEMU écrit

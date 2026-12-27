@@ -130,7 +130,7 @@ Le chargeur ne charge **que** le noyau et le hive `SYSTEM`. Les pilotes sont li�
 | `0xFFFF_9000_0000_0000` | Base de données PFN |
 | `0xFFFF_A000_0000_0000` | Espace de session : tas de bureau de win32k, surfaces GDI |
 | `0xFFFF_B000_0000_0000` | Piles noyau, chacune avec une page de garde non mappée |
-| `0xFFFF_C000_0000_0000` | Vues système (sections mappées dans le noyau), hyperspace |
+| `0xFFFF_C000_0000_0000` | Vues système (sections mappées dans le noyau), registres des périphériques, hyperspace |
 | `0xFFFF_FFFF_8000_0000` | Image `ntoskrnl` (`.text` en RX, `.rodata` en R, `.data` et `.bss` en RW+NX) |
 
 Points d'invariance :
@@ -433,6 +433,7 @@ mini-nt-os/
 │   ├── video/{gopfb,bochs-dispi,vmsvga}   # vmsvga : la carte SVGA II des machines virtuelles (ADR-033)
 │   ├── audio/hda        # HD Audio (ICH6, ICH9) et son filtre de rendu (ADR-030)
 │   ├── net/e1000        # la carte réseau Intel 82540EM de QEMU et de VirtualBox
+│   ├── usb/xhci         # le contrôleur des ports USB
 │   └── misc/{serial,acpi,pci,rtc}
 ├── libs/
 │   ├── pe/              # parseur PE32/PE32+ no_std (hôte + noyau)

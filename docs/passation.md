@@ -1,5 +1,14 @@
 # Notes de passation
 
+- **Mino met en route les contrôleurs USB** (`claude/m9-usb-controleur`, M9, `drivers/usb/xhci`, `hal`, `mm`, `ntoskrnl` ;
+  [`compat/m9-usb.md`](compat/m9-usb.md)).
+  - **Fait** : le pilote xHCI jusqu'à une commande qui interrompt ; les registres d'une carte projetés au-dessus de 4 Gio
+    (`mm::io_space`) ; les interruptions par message, MSI et MSI-X (`hal::msi`). Clé `usb` d'un scénario.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs, deux contrôleurs) : `usb-controllers`.
+  - **Pas vérifié** : dans VirtualBox, sur un vrai PC.
+  - **Dépend** de la PR [368](https://github.com/pentest30/mini-nt-os/pull/368) (un PC sans PS/2), dont sa branche part.
+  - **Ensuite** : reconnaître un périphérique et suivre ce qu'on branche et débranche, puis le clavier et la souris.
+
 - **Un PC sans contrôleur PS/2 est reconnu** (`claude/m9-sans-ps2`, M9, `hal`, `xtask`), le premier pas de l'USB : beaucoup de
   PC récents n'ont plus que lui pour le clavier et la souris.
   - **Fait** : `hal::ps2::detect` (personne ne répond au port : il se lit `FF`) ; IRQ1 et IRQ12 restent alors fermées, et

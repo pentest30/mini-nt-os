@@ -27,6 +27,7 @@ mod srm;
 mod svga;
 mod sys;
 mod syscall;
+mod usb;
 mod userland;
 
 use abi::BootInfo;
@@ -382,6 +383,8 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     svga::start();
     // The network card (M9) and the thread of its TCP/IP stack.
     net::start();
+    // The controllers of the USB ports (M9), and the thread of each.
+    usb::start();
     hal::idt::set_user_fault_hook(Some(user_fault));
     // What NtShutdownSystem(ShutdownPowerOff) needs to power the machine off.
     match hal::acpi::init(boot_info.rsdp_phys) {

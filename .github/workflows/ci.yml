@@ -97,6 +97,8 @@ jobs:
             args: --scenario vmsvga-2d
           - name: a PC without a PS/2 controller (M9, AMD + Intel)
             args: --scenario no-ps2
+          - name: two USB controllers, by MSI-X and by MSI, smp = 4 (M9, AMD + Intel)
+            args: --scenario usb-controllers
           - name: the network card and the TCP/IP stack, pings to QEMU's gateway (M9, AMD + Intel)
             args: --scenario net-ping
           - name: Winsock's catalog and names, a floor until raw IP and DNS (M9, AMD + Intel)

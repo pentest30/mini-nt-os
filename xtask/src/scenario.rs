@@ -109,6 +109,9 @@
 //!   time. The capture then has the first 128 bytes of each frame.
 //! - `ps2 = off`: the guest has no 8042, so neither a PS/2 keyboard nor a PS/2
 //!   mouse, as a recent PC (`no-ps2`). `keys` then reach a USB keyboard only.
+//! - `usb = CONTROLLER DEVICE…`: the guest has a controller of USB ports, QEMU's
+//!   `qemu-xhci` or `nec-usb-xhci`, with these devices plugged in (`usb-kbd`,
+//!   `usb-mouse`, `usb-tablet`); one line per controller (M9, `usb-controllers`).
 //! - `vga = vmware`: the guest has the VMware SVGA II card of QEMU (`-vga
 //!   vmware`, 2D only) instead of the standard VGA (`vmsvga-2d`).
 //! - `power-cut = BOOT => MARKER => …` (BOOT before the last): that boot ends
@@ -249,6 +252,8 @@ pub struct Scenario {
     /// The guest has an 8042, with its PS/2 keyboard and mouse (all but `ps2 =
     /// off`).
     pub ps2: bool,
+    /// The guest's controllers of USB ports, one per `usb` line.
+    pub usb: Vec<crate::qemu::Usb>,
     /// The tones the guest must play, in order (`sound = HZ MS`), checked in
     /// `sound.wav` once QEMU has ended (`crate::wav`).
     pub sound: Vec<crate::wav::Tone>,
@@ -472,6 +477,7 @@ impl Scenario {
             frames: Vec::new(),
             vga: Vga::Standard,
             ps2: true,
+            usb: Vec::new(),
             sound: Vec::new(),
             sound_gap_ms: None,
             voices: Vec::new(),
@@ -627,6 +633,7 @@ impl Scenario {
                     "off" => sc.ps2 = false,
                     _ => return Err(format!("{}: unknown ps2 `{value}`", at())),
                 },
+                "usb" => sc.usb.push(crate::qemu::Usb::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "vga" => match value {
                     "vmware" => sc.vga = Vga::Vmware,
                     _ => return Err(format!("{}: unknown vga `{value}`", at())),

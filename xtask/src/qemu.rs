@@ -221,6 +221,35 @@ pub enum Vga {
     Vmware,
 }
 
+/// A controller of USB ports and what is plugged in it (`usb =` of a scenario).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Usb {
+    /// QEMU's model: one of [`Usb::CONTROLLERS`].
+    pub controller: String,
+    /// QEMU's models, in the order of the ports: some of [`Usb::DEVICES`].
+    pub devices: Vec<String>,
+}
+
+impl Usb {
+    /// An xHCI that interrupts by MSI-X, and NEC's, by MSI.
+    const CONTROLLERS: [&str; 2] = ["qemu-xhci", "nec-usb-xhci"];
+    const DEVICES: [&str; 3] = ["usb-kbd", "usb-mouse", "usb-tablet"];
+
+    /// `CONTROLLER DEVICE…`.
+    pub fn parse(value: &str) -> Result<Self> {
+        let mut words = value.split_whitespace();
+        let controller = words.next().unwrap_or_default();
+        if !Self::CONTROLLERS.contains(&controller) {
+            return Err(format!("usb: `{controller}` is not one of {:?}", Self::CONTROLLERS));
+        }
+        let devices: Vec<String> = words.map(String::from).collect();
+        if let Some(unknown) = devices.iter().find(|device| !Self::DEVICES.contains(&device.as_str())) {
+            return Err(format!("usb: `{unknown}` is not one of {:?}", Self::DEVICES));
+        }
+        Ok(Self { controller: controller.to_string(), devices })
+    }
+}
+
 /// A virtual machine booting the ESP.
 pub struct Machine {
     pub firmware: Firmware,
@@ -242,6 +271,7 @@ pub struct Machine {
     pub vga: Vga,
     /// An 8042 with its PS/2 keyboard and mouse, as QEMU's PC has.
     pub ps2: bool,
+    pub usb: Vec<Usb>,
 }
 
 /// The network card of the guest: QEMU's Intel 82540EM (`-device e1000`) on
@@ -363,6 +393,12 @@ impl Machine {
         }
         if !self.ps2 {
             cmd.args(["-machine", "pc,i8042=off"]);
+        }
+        for (index, usb) in self.usb.iter().enumerate() {
+            cmd.arg("-device").arg(format!("{},id=usb{index}", usb.controller));
+            for device in &usb.devices {
+                cmd.arg("-device").arg(format!("{device},bus=usb{index}.0"));
+            }
         }
         if self.vga == Vga::Vmware {
             cmd.args(["-vga", "vmware"]);
@@ -763,7 +799,7 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 mod tests {
     use super::{
         accelerator, check_ramdisk, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, Firmware, Machine, Network,
-        Options, Vga,
+        Options, Usb, Vga,
     };
     use std::path::PathBuf;
 
@@ -812,6 +848,7 @@ mod tests {
             network: Network::None,
             vga: Vga::Standard,
             ps2: true,
+            usb: Vec::new(),
         };
         change(&mut machine);
         let command = machine.command(&options).expect("a command");
@@ -833,6 +870,19 @@ mod tests {
         assert_eq!(parse_smp("1"), Ok(1));
         assert_eq!(parse_smp("32"), Ok(32));
         assert!(parse_smp("0").is_err() && parse_smp("33").is_err() && parse_smp("").is_err());
+    }
+
+    #[test]
+    fn each_usb_controller_has_its_own_devices() {
+        let usb = ["qemu-xhci usb-kbd usb-mouse", "nec-usb-xhci"].map(|line| Usb::parse(line).expect("a controller"));
+        let arguments = arguments_for(None, |machine| machine.usb = usb.to_vec());
+        let devices: Vec<&String> =
+            arguments.windows(2).filter(|pair| pair[0] == "-device").map(|pair| &pair[1]).collect();
+        assert_eq!(
+            devices,
+            ["qemu-xhci,id=usb0", "usb-kbd,bus=usb0.0", "usb-mouse,bus=usb0.0", "nec-usb-xhci,id=usb1"]
+        );
+        assert!(Usb::parse("").is_err() && Usb::parse("usb-kbd").is_err() && Usb::parse("qemu-xhci e1000").is_err());
     }
 
     #[test]
