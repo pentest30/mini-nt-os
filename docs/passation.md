@@ -42,8 +42,9 @@
   - **Vérifié** le 2026-12-27 (AMD, Intel) : `tcp`, `select` et `udp` à quatre processeurs, `winsock`, `net-ping`,
     `thread-kill` (aussi à quatre processeurs), qui tue des threads dans un `accept`, une réception et un envoi.
   - **Pas vérifié** : dans VirtualBox ; un appel venu de l'extérieur par la carte.
-  - **À surveiller** : le disque de démarrage de `logon` fait 66,4 Mo sur les 67,1 que prend le chargeur. L'étape 5 y ajoute
-    des DLL : relever cette limite d'abord.
+  - **Le disque de démarrage** : celui de `logon` fait 66,4 Mo, et l'étape 5 y ajoute des DLL. Le chargeur en prend 128 Mio
+    depuis le 2026-12-27 (`abi::RAMDISK_MAX_BYTES`), au lieu de 64 ; au-delà, `xtask` le dit en construisant le disque
+    (scénario `large-ramdisk`).
 
 - **Un programme attend plusieurs sockets** (`claude/m9-afd-select`, M9, `kernel/afd`, `kernel/net`, `io`, `abi`,
   `ntoskrnl` ;
@@ -76,8 +77,7 @@
   - **Fait** : les catalogues de Winsock, tirés du `nettcpip.inf` épinglé, sont dans la ruche SYSTEM de chaque disque ;
     WSAStartup, WSAEnumProtocols, `gethostname` et `getservbyname` répondent.
   - **Le plancher** (scénario `winsock`) : `gethostbyname` rend 11001, faute du service Dnscache.
-  - **À surveiller** : ces fichiers ajoutent 0,7 Mo au disque de démarrage. Celui de `logon` fait 66,4 Mo sur les 67,1
-    (64 Mio) que prend le chargeur ; au-delà, il s'arrête en le disant (`RAMDISK_MAX_SIZE`).
+  - **À savoir** : ces fichiers ajoutent 0,7 Mo au disque de démarrage.
 
 - **La carte réseau interrompt, et un thread sert la pile** (`claude/m9-thread-reseau`, M9, `hal`, `drivers/net`,
   `kernel/net`, `ntoskrnl` ;

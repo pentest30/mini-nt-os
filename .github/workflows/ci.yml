@@ -151,6 +151,8 @@ jobs:
             args: --scenario ke-starvation
           - name: failed assertion, symbolized STOP screen (M1)
             args: --scenario bugcheck
+          - name: a RAM disk of nearly 128 MiB, the most that the loader takes
+            args: --scenario large-ramdisk
           - name: user page fault at DISPATCH_LEVEL, STOP screen (M2)
             args: --scenario page-fault-irql
           - name: kernel read of a reserved user page, STOP screen (M2)

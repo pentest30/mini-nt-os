@@ -1074,7 +1074,7 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   `llvm`). Sans eux, ils sont sautés.
 - `requires = icd` (avec `requires = userland`) : l'ICD Mesa (ADR-027) que `cargo xtask icd-build` a construit et
   vérifié, `WINDOWS\SYSTEM32\MESAICD.DLL`, et ses avis de licence (`WINDOWS\LICENCES`) vont sur un disque système
-  `C:` à part, plus grand que le disque RAM (50 Mio : le chargeur en prend 64 au plus) ; sans l'ICD, le scénario est
+  `C:` à part, plus grand que le disque RAM (50 Mio : trop pour un disque RAM) ; sans l'ICD, le scénario est
   sauté (scénario `d3d9-triangle`).
 - `requires = game` (avec `requires = icd`) : le jeu de référence du M8 (`xtask/src/game.rs` : le moteur Mark V
   et les données de LibreQuake, épinglés, que `cargo xtask fetch-game` vérifie et déballe) va dans `C:\QUAKE` du
@@ -1134,6 +1134,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   noyau mélange), chacun retrouvé d'un seul tenant dans `sound.wav`, avec les tolérances de `sound` (la durée peut
   aussi être bornée par MIN et MAX), les voix suivantes pendant la première, aucune somme qui fait le tour
   (`xtask::wav::voices`, scénario `sound-mix`).
+- `ramdisk-free = MiB` : la place libre du disque RAM (4 Mio sinon) ; le chargeur en prend un de 128 Mio au plus, et
+  `xtask` refuse d'en construire un plus grand (scénario `large-ramdisk`).
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
   charge le chargeur au-dessus de 4 Gio.
 - `session = PROGRAMME.EXE` : le vrai `winlogon` installe le système (`minoinit`, premier démarrage), ouvre la

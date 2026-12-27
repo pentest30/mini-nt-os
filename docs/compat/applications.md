@@ -116,7 +116,7 @@ SHA-256) dans `third_party/apps/<id>/`, ou vérifie une copie déjà là, et les
 scénario `app = ID` (`tests/boot/app-<id>/`) fait un disque système `C:` plus grand (`mkfat --free-mib`,
 `fatfs::build_with_free`) : les fichiers du scénario, le reste de l'arbre de ReactOS (`userland::whole_tree` : tout
 sauf `Fonts` et `system32/config`, que le disque de démarrage fournit), l'installeur et `C:\APPS\PROBE.TXT`. Le disque
-RAM reste celui des autres scénarios, que le chargeur limite à 64 Mio. Sans l'installeur, le scénario est sauté.
+RAM reste celui des autres scénarios, que le chargeur limite à 128 Mio. Sans l'installeur, le scénario est sauté.
 
 `APPBENCH.EXE` (`tests/native/appbench.c`) prend la place de `winlogon` et lit `PROBE.TXT`. Il lance l'installeur en
 silencieux (`msiexec /qn` avec son journal, NSIS `/S`, Inno Setup `/VERYSILENT` avec son journal, SumatraPDF `/s`).
@@ -140,7 +140,7 @@ L'image est celle de `cargo xtask image` (GPT : ESP, puis le volume système), a
 le disque RAM, comme `shell = explorer`). `C:` y est un volume à part, fait comme celui d'un scénario `app = ID`
 (`apps_disk`) : les fichiers du disque RAM, tout l'arbre de ReactOS, les installeurs choisis dans `C:\APPS` sous
 leur nom publié, et la place libre de leurs installations, la somme de leurs `free_mib` (`xtask/src/apps.rs`). Le
-disque RAM de l'ESP reste celui d'une image ordinaire (64 Mio au plus) ; le noyau prend `C:` sur la partition
+disque RAM de l'ESP reste celui d'une image ordinaire (128 Mio au plus) ; le noyau prend `C:` sur la partition
 système. Un installeur que `fetch-apps` n'a pas vérifié est signalé et sauté ; un identifiant inconnu est une
 erreur. `install::create` copie le volume système par flux : il ne passe plus par la mémoire.
 
