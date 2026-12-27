@@ -19,7 +19,7 @@
 # - six threads that call three others, 360 connections;
 # - by the card: QEMU's gateway refuses, and the echo server of xtask (`echo`)
 #   gives back 1 MiB.
-features = test-smss, net-qemu-address
+features = test-smss, interactive, net-qemu-address
 requires = userland, native
 initial-command = TCP1.EXE
 net      = e1000

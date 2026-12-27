@@ -1,7 +1,8 @@
 //! A program of the tests: its memory, its handles, its threads, and the
 //! controls that `msafd` makes of its calls, whatever the socket.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 pub(super) use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
@@ -45,6 +46,8 @@ impl UserEvent for Event {
 /// [`EVENTS`].
 pub(super) struct Program {
     memory: RefCell<Vec<u8>>,
+    /// How many bytes of it the kernel read.
+    pub(super) taken: Cell<usize>,
     pub(super) files: RefCell<Vec<Arc<ob::Object<DeviceFile>>>>,
     pub(super) events: RefCell<Vec<Arc<Event>>>,
 }
@@ -54,7 +57,12 @@ pub(super) const EVENTS: u32 = 0x1000;
 
 impl Program {
     fn new() -> Self {
-        Self { memory: RefCell::new(vec![0; BYTES]), files: RefCell::default(), events: RefCell::default() }
+        Self {
+            memory: RefCell::new(vec![0; BYTES]),
+            taken: Cell::default(),
+            files: RefCell::default(),
+            events: RefCell::default(),
+        }
     }
 
     pub(super) fn put(&self, address: u32, bytes: &[u8]) {
@@ -78,6 +86,7 @@ impl UserMemory for Program {
             return Ok(Vec::new());
         }
         let at = address.checked_sub(BASE).ok_or(STATUS_ACCESS_VIOLATION)? as usize;
+        self.taken.set(self.taken.get() + length);
         self.memory.borrow().get(at..at + length).map(Vec::from).ok_or(STATUS_ACCESS_VIOLATION)
     }
     fn device_file(&self, handle: u32) -> Result<Arc<ob::Object<DeviceFile>>, NtStatus> {
@@ -96,6 +105,7 @@ pub(super) type Ends = Arc<Mutex<Vec<Completed>>>;
 pub(super) struct Thread {
     id: u32,
     ends: Ends,
+    dead: Arc<AtomicBool>,
 }
 
 impl Requester for Thread {
@@ -103,10 +113,11 @@ impl Requester for Thread {
         self.id
     }
     fn abandoned(&self) -> bool {
-        false
+        self.dead.load(Ordering::Relaxed)
     }
     fn deliver(&self, completed: &Completed, increment: u8) {
-        assert_eq!(increment, ke::dispatcher::IO_NETWORK_INCREMENT);
+        // One that no one waits for is dropped, and wakes no one.
+        assert_eq!(increment, if self.abandoned() { 0 } else { ke::dispatcher::IO_NETWORK_INCREMENT });
         self.ends.lock().unwrap().push(completed.clone());
     }
 }
@@ -115,6 +126,8 @@ impl Requester for Thread {
 pub(super) struct Caller {
     pub(super) file: Arc<dyn DeviceControl>,
     pub(super) program: Program,
+    /// Whether the program is over: no one waits for its requests any more.
+    pub(super) dead: Arc<AtomicBool>,
     ends: Ends,
     sockets: Arc<Sockets>,
 }
@@ -137,13 +150,16 @@ impl Caller {
     fn new(sockets: &Arc<Sockets>, flags: u32, transport: &str) -> Self {
         let file = Afd(sockets.clone()).create(r"\Endpoint").unwrap();
         file.set_extended_attributes(&attribute(OPEN_PACKET, flags, 0, transport)).unwrap();
-        Self { file, program: Program::new(), ends: Ends::default(), sockets: sockets.clone() }
+        Self::of(file, sockets)
+    }
+
+    fn of(file: Arc<dyn DeviceControl>, sockets: &Arc<Sockets>) -> Self {
+        Self { file, program: Program::new(), dead: Arc::default(), ends: Ends::default(), sockets: sockets.clone() }
     }
 
     /// A control file.
     pub(super) fn control(sockets: &Arc<Sockets>) -> Self {
-        let file = Arc::new(EndpointFile::open(sockets));
-        Self { file, program: Program::new(), ends: Ends::default(), sockets: sockets.clone() }
+        Self::of(Arc::new(EndpointFile::open(sockets)), sockets)
     }
 
     pub(super) fn udp(sockets: &Arc<Sockets>) -> Self {
@@ -180,7 +196,8 @@ impl Caller {
         input: &[u8],
         output: &[u8],
     ) -> Result<Option<Completed>, NtStatus> {
-        let request = Request::new(1, Box::new(Thread { id: thread, ends: self.ends.clone() }));
+        let request =
+            Request::new(1, Box::new(Thread { id: thread, ends: self.ends.clone(), dead: self.dead.clone() }));
         match self
             .file
             .control(&Control { code, input, input_address: ARRAY, output, user: &self.program }, &request)?
@@ -263,6 +280,49 @@ impl net::Link for Deserted {
     fn receive(&mut self, _buffer: &mut [u8]) -> Option<usize> {
         None
     }
+}
+
+/// The card of one of two machines, at the ends of a cable.
+struct Cabled {
+    number: usize,
+    /// The frames on their way to each.
+    frames: Arc<Mutex<[VecDeque<Vec<u8>>; 2]>>,
+    /// Nothing goes through any more.
+    out: Arc<AtomicBool>,
+}
+
+impl net::Link for Cabled {
+    fn address(&self) -> net::MacAddress {
+        [0x52, 0x54, 0, 0, 0, self.number as u8]
+    }
+    fn ready(&self) -> bool {
+        true
+    }
+    fn send(&mut self, frame: &[u8]) {
+        if !self.out.load(Ordering::Relaxed) {
+            self.frames.lock().unwrap()[1 - self.number].push_back(frame.to_vec());
+        }
+    }
+    fn receive(&mut self, buffer: &mut [u8]) -> Option<usize> {
+        let frame = self.frames.lock().unwrap()[self.number].pop_front()?;
+        buffer[..frame.len()].copy_from_slice(&frame);
+        Some(frame.len())
+    }
+}
+
+/// The address of each of the two machines of [`cabled`].
+pub(super) const MACHINES: [Ipv4Addr; 2] = [Ipv4Addr::new(10, 0, 2, 15), Ipv4Addr::new(10, 0, 2, 16)];
+
+/// The sockets of two machines, and what takes their cable out.
+pub(super) fn cabled() -> ([Arc<Sockets>; 2], Arc<AtomicBool>) {
+    let (frames, out) = (Arc::default(), Arc::<AtomicBool>::default());
+    let machines = [0, 1].map(|number| {
+        let card = Cabled { number, frames: Arc::clone(&frames), out: out.clone() };
+        let mut stack = net::Stack::new(Some(Box::new(card)), 1 + number as u64, 0);
+        stack.set_address(MACHINES[number], 24, None).unwrap();
+        Sockets::new(stack, 1, || NOW.get(), || {})
+    });
+    (machines, out)
 }
 
 /// The sockets of a machine without a card, whose clock is the test's.

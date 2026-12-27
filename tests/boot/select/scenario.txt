@@ -13,7 +13,7 @@
 # - by the card, the answer of the TFTP server that QEMU plays.
 #
 # Not there yet: WSAAsyncSelect, whose file wants a completion port.
-features = test-smss, net-qemu-address
+features = test-smss, interactive, net-qemu-address
 requires = userland, native
 initial-command = SELECT1.EXE
 net      = e1000

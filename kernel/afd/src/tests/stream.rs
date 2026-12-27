@@ -200,12 +200,16 @@ fn a_connection_is_shown_to_one_thread_and_can_come_back() {
     server.file.cancel(4);
     assert_eq!(server.over(), [(STATUS_CANCELLED, 0)]);
 
+    let later = Caller::tcp_at(&sockets, 2004);
+    later.call(end(LOOP, 80)).unwrap();
+    flow(&sockets);
     // Not now: the next `accept` has it, before those that came after.
     let defer = |number: u32, reject: u32| server.ask(IOCTL_AFD_DEFER_ACCEPT, &words(&[number, reject]), &[]);
     defer(all[1].0, 0).unwrap();
     assert_eq!(server.level(), AFD_EVENT_ACCEPT);
     let again = server.show().unwrap().unwrap();
     assert_eq!(again.1.port(), 2001);
+    assert_eq!(server.show().unwrap().unwrap().1.port(), 2004);
     assert_eq!(server.level(), 0);
     // Its former number is nobody's.
     assert_eq!(defer(all[1].0, 0), Err(STATUS_INVALID_PARAMETER));
@@ -214,7 +218,9 @@ fn a_connection_is_shown_to_one_thread_and_can_come_back() {
     defer(again.0, 1).unwrap();
     flow(&sockets);
     assert_eq!(clients[1].read(1), Err(STATUS_FILE_CLOSED));
-    // Those that no one took are cut with the socket that listens.
+    // Those that no one took are cut with the socket that listens, whether they
+    // came back or not.
+    defer(all[3].0, 0).unwrap();
     let kept = Caller::tcp(&sockets);
     server.give(all[0].0, &kept).unwrap();
     server.file.cleanup();
@@ -282,6 +288,46 @@ fn a_call_that_no_machine_answers_has_its_time() {
     assert_eq!(client.name(), Ok(end(Ipv4Addr::new(10, 0, 2, 15), 2000)), "the other thread's still waits");
     client.file.cancel(8);
     assert_eq!((client.over(), client.name()), (vec![(STATUS_CANCELLED, 0)], Ok(end(ANY, 2000))));
+    assert_eq!(client.call(nobody), Ok(None), "it can call again");
+}
+
+/// Moves two machines, and the frames between them.
+fn flow_both(machines: &[Arc<Sockets>; 2]) {
+    (0..20).for_each(|_| machines.iter().for_each(|sockets| flow(sockets)));
+}
+
+#[test]
+fn a_machine_that_goes_silent_is_lost() {
+    let (machines, out) = cabled();
+    let [here, there] = &machines;
+    let server = Caller::listening(there, 80);
+    let client = Caller::tcp_at(here, 2000);
+    assert_eq!(client.call(end(MACHINES[1], 80)), Ok(None));
+    flow_both(&machines);
+    assert_eq!(client.over(), [OK]);
+    let (number, from) = server.show().unwrap().unwrap();
+    assert_eq!(from, end(MACHINES[0], 2000), "a call by the card");
+    let other = Caller::tcp(there);
+    server.give(number, &other).unwrap();
+    client.write(b"by the cable").unwrap();
+    flow_both(&machines);
+    assert_eq!(other.read(100), Ok(b"by the cable".to_vec()));
+
+    // The cable comes out: a connection at rest does not see it, one that sends
+    // does.
+    out.store(true, Ordering::Relaxed);
+    NOW.set(1000 * SECOND);
+    flow_both(&machines);
+    assert_eq!((client.read(1), other.read(1)), (Err(STATUS_CANT_WAIT), Err(STATUS_CANT_WAIT)));
+    client.write(b"lost").unwrap();
+    assert_eq!(client.read_as(4, 9, 0, 0), Ok(None));
+    for time in 1000..1200 {
+        NOW.set(time * SECOND);
+        flow(here);
+    }
+    assert_eq!(client.over(), [(STATUS_LOCAL_DISCONNECT, 0)]);
+    assert_eq!(client.level(), AFD_EVENT_CLOSE | AFD_EVENT_SEND | AFD_EVENT_CONNECT);
+    assert_eq!(client.write(b"x"), Err(STATUS_LOCAL_DISCONNECT));
 }
 
 #[test]
@@ -292,6 +338,7 @@ fn a_long_send_waits_for_the_other_end_to_read() {
     let data = bytes(120 * 1024);
     assert_eq!(client.write_as(4, &data, 0), Ok(None));
     assert_eq!(client.write_as(4, b", then this", 0), Ok(None), "it does not go first");
+    assert_eq!(client.write_as(4, b"", 0), Ok(None), "nor does an empty one");
     flow(&sockets);
     assert_eq!(client.over(), []);
     assert_eq!(client.write(b"nor this"), Err(STATUS_CANT_WAIT));
@@ -301,7 +348,7 @@ fn a_long_send_waits_for_the_other_end_to_read() {
         read.extend(part);
         flow(&sockets);
     }
-    assert_eq!(client.over(), [(STATUS_SUCCESS, 120 * 1024), (STATUS_SUCCESS, 11)]);
+    assert_eq!(client.over(), [(STATUS_SUCCESS, 120 * 1024), (STATUS_SUCCESS, 11), OK]);
     assert!(read == [&data[..], b", then this"].concat(), "{} bytes", read.len());
     NOW.set(SECOND);
     flow(&sockets);
@@ -398,6 +445,11 @@ fn an_end_goes_after_the_sends_that_wait() {
     }
     assert!(read == data, "{} bytes", read.len());
     assert_eq!(client.over(), [(STATUS_SUCCESS, 120 * 1024)]);
+    // It has nothing more to send, even to hear that it cannot.
+    assert_eq!(client.level(), 0);
+    server.shut(AFD_DISCONNECT_ABORT).unwrap();
+    flow(&sockets);
+    assert_eq!(client.level(), AFD_EVENT_CLOSE);
 }
 
 #[test]
@@ -463,6 +515,18 @@ fn a_send_that_stops_half_way_cuts() {
         while server.read(0x1_0000).is_ok_and(|part| !part.is_empty()) {}
         assert_eq!(server.read(1), Err(STATUS_FILE_CLOSED), "closed: {closed}");
     }
+    // Its program ended.
+    let sockets = timed_sockets();
+    let (client, server) = pair(&sockets);
+    client.write_as(4, &data, 0).unwrap();
+    flow(&sockets);
+    client.dead.store(true, Ordering::Relaxed);
+    let mut status = Ok(vec![0]);
+    while status.as_ref().is_ok_and(|part| !part.is_empty()) {
+        status = server.read(0x1_0000);
+        flow(&sockets);
+    }
+    assert_eq!((status, client.over()), (Err(STATUS_FILE_CLOSED), vec![(STATUS_CANCELLED, 0)]));
     // One of which nothing left yet can be cancelled without harm.
     let sockets = timed_sockets();
     let (client, server) = pair(&sockets);
@@ -574,10 +638,14 @@ fn a_send_has_real_buffers_and_not_too_many() {
     let (client, server) = pair(&sockets);
     let mib = 1024 * 1024;
     // The same MiB again and again: AFD counts the bytes.
-    let ask = |length: u32, times: u32| {
+    let ask_so = |length: u32, times: u32, flags: u32| {
         client.program.put(ARRAY, &words(&vec![[length, DATA]; times as usize].concat()));
-        client.ask_as(4, IOCTL_AFD_SEND, &words(&[ARRAY, times, 0, 0]), &[])
+        client.ask_as(4, IOCTL_AFD_SEND, &words(&[ARRAY, times, flags, 0]), &[])
     };
+    let ask = |length: u32, times: u32| ask_so(length, times, 0);
+    // One that does not wait keeps nothing: it reads what there is room for.
+    assert_eq!(ask_so(0x1_0000, 300, AFD_IMMEDIATE).unwrap().unwrap().information, 16 * 1024);
+    assert_eq!(client.program.taken.get(), 300 * 8 + 16 * 1024, "the list of the buffers, and the data");
     assert_eq!(ask(u32::MAX, 3), Err(STATUS_INSUFFICIENT_RESOURCES));
     assert_eq!(ask(mib, 1), Err(STATUS_ACCESS_VIOLATION), "past the memory of the program");
     // 15 MiB, then the rest of 16.
@@ -587,7 +655,10 @@ fn a_send_has_real_buffers_and_not_too_many() {
     assert_eq!(server.write_as(4, b"x", 0), Err(STATUS_INSUFFICIENT_RESOURCES), "of all the programs");
     client.file.cancel(4);
     assert_eq!(client.over(), [(STATUS_CANCELLED, 0); 2]);
-    client.file.cleanup();
+    for end in [&client, &server] {
+        end.file.cleanup();
+        flow(&sockets);
+    }
     let (client, _server) = pair(&sockets);
     assert_eq!(client.write_as(4, b"x", 0).unwrap().unwrap().information, 1, "given back");
 
