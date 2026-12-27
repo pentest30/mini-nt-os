@@ -13,8 +13,9 @@
   - **Fait** : le service DHCP de ReactOS démarre avec le système ; `ipconfig /all`, `/renew` et `/release`.
   - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `dhcp`. À un processeur, AMD : `logon`,
     `session-work`, `session-services`, `session-shutdown`, `com-local-server`, où le service tourne sans carte.
-  - **Pas vérifié** : un bail qui donne une passerelle et un serveur de noms (QEMU n'en met pas sur un réseau coupé), le
-    renouvellement à la moitié du bail, VirtualBox.
+  - **Vérifié à la main** : un bail qui donne une passerelle et un serveur de noms, sur le réseau ouvert de QEMU (il n'en met
+    pas sur un réseau coupé, celui de la CI).
+  - **Pas vérifié** : le renouvellement à la moitié du bail, VirtualBox.
   - **Dépend** des PR [354](https://github.com/pentest30/mini-nt-os/pull/354) à
     [361](https://github.com/pentest30/mini-nt-os/pull/361), dont sa branche part.
 
