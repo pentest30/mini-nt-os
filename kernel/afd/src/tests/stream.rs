@@ -613,8 +613,7 @@ fn a_send_has_real_buffers_and_not_too_many() {
 fn the_events_of_a_connection_come_once_with_what_they_say() {
     let sockets = timed_sockets();
     let event = |socket: &Caller| {
-        let event = Arc::new(Event::default());
-        socket.program.events.borrow_mut().push(event.clone());
+        let event = socket.event();
         socket.event_select(EVENTS, ALL).unwrap();
         event
     };

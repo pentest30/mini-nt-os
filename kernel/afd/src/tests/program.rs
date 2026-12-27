@@ -19,20 +19,24 @@ pub(super) const ANY: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
 pub(super) const BASE: u32 = 0x1_0000;
 pub(super) const BYTES: usize = 0x2_0000;
 
-/// An event of a program: what it is, and how often it was set.
-#[derive(Default)]
+/// An event of a program: what it is, and how often it was set. AFD touches it
+/// under the lock of its sockets only, with the record that goes with it: another
+/// thread's WSAEnumNetworkEvents would come between the two.
 pub(super) struct Event {
+    sockets: Arc<Sockets>,
     pub(super) signalled: AtomicBool,
     pub(super) sets: AtomicU32,
 }
 
 impl UserEvent for Event {
     fn set(&self, increment: u8) {
+        assert!(self.sockets.is_locked(), "set without the lock");
         assert_eq!(increment, ke::dispatcher::IO_NETWORK_INCREMENT);
         self.signalled.store(true, Ordering::Relaxed);
         self.sets.fetch_add(1, Ordering::Relaxed);
     }
     fn reset(&self) {
+        assert!(self.sockets.is_locked(), "reset without the lock");
         self.signalled.store(false, Ordering::Relaxed);
     }
 }
@@ -112,6 +116,7 @@ pub(super) struct Caller {
     pub(super) file: Arc<dyn DeviceControl>,
     pub(super) program: Program,
     ends: Ends,
+    sockets: Arc<Sockets>,
 }
 
 pub(super) fn words(words: &[u32]) -> Vec<u8> {
@@ -132,12 +137,13 @@ impl Caller {
     fn new(sockets: &Arc<Sockets>, flags: u32, transport: &str) -> Self {
         let file = Afd(sockets.clone()).create(r"\Endpoint").unwrap();
         file.set_extended_attributes(&attribute(OPEN_PACKET, flags, 0, transport)).unwrap();
-        Self { file, program: Program::new(), ends: Ends::default() }
+        Self { file, program: Program::new(), ends: Ends::default(), sockets: sockets.clone() }
     }
 
     /// A control file.
     pub(super) fn control(sockets: &Arc<Sockets>) -> Self {
-        Self { file: Arc::new(EndpointFile::open(sockets)), program: Program::new(), ends: Ends::default() }
+        let file = Arc::new(EndpointFile::open(sockets));
+        Self { file, program: Program::new(), ends: Ends::default(), sockets: sockets.clone() }
     }
 
     pub(super) fn udp(sockets: &Arc<Sockets>) -> Self {
@@ -156,6 +162,14 @@ impl Caller {
 
     pub(super) fn udp_at(sockets: &Arc<Sockets>, port: u16) -> Self {
         Self::udp(sockets).at(port)
+    }
+
+    /// A new event of the program, whose handle is the first.
+    pub(super) fn event(&self) -> Arc<Event> {
+        let (sockets, signalled, sets) = (self.sockets.clone(), AtomicBool::new(false), AtomicU32::new(0));
+        let event = Arc::new(Event { sockets, signalled, sets });
+        self.program.events.borrow_mut().push(event.clone());
+        event
     }
 
     /// `None`: the request waits.

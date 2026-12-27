@@ -76,13 +76,6 @@ impl Caller {
         assert_eq!(word(0), event);
         Ok((word(1), core::array::from_fn(|at| word(at + 2))))
     }
-
-    /// A new event of the program, whose handle is the first.
-    fn event(&self) -> Arc<Event> {
-        let event = Arc::new(Event::default());
-        self.program.events.borrow_mut().push(event.clone());
-        event
-    }
 }
 
 impl Event {

@@ -3,7 +3,6 @@
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
-use alloc::vec::Vec;
 
 use abi::ntstatus::{NtStatus, STATUS_CANCELLED, STATUS_INVALID_PARAMETER};
 use io_manager::request::Deferred;
@@ -96,16 +95,14 @@ impl Sockets {
     }
 
     /// Does `work` under the lock, then tells those who watch the sockets what it
-    /// changed; once the lock is free, sets their events and finishes the
-    /// requests. The answer, and when a `select` ends by itself.
+    /// changed; once the lock is free, finishes the requests. The answer, and when
+    /// a `select` ends by itself.
     fn locked<T>(&self, work: impl FnOnce(&mut State, &mut Deferred) -> T) -> (T, Option<u64>) {
         let mut deferred = Deferred::with_increment(IO_NETWORK_INCREMENT);
-        let mut signals = Vec::new();
         let mut state = self.state.lock();
         let answer = work(&mut state, &mut deferred);
-        let end = state.watch(self.clock, &mut deferred, &mut signals);
+        let end = state.watch(self.clock, &mut deferred);
         drop(state);
-        signals.iter().for_each(|event| event.set(IO_NETWORK_INCREMENT));
         deferred.run();
         (answer, end)
     }
@@ -113,6 +110,11 @@ impl Sockets {
     /// Does `work` under the lock, then finishes the requests that it gave.
     pub(crate) fn with<T>(&self, work: impl FnOnce(&mut State, &mut Deferred) -> T) -> T {
         self.locked(work).0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_locked(&self) -> bool {
+        self.state.try_lock().is_none()
     }
 
     /// Wakes the thread of the network, once the lock is free.

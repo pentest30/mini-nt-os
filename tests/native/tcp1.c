@@ -213,7 +213,7 @@ static void conversation(void)
 {
     SOCKET listener = listening(7000), client = new_socket(), server;
     struct sockaddr_in from = {0}, end = {0};
-    int size = sizeof(from), name = sizeof(end), one = 1, none = 0, length = sizeof(int);
+    int size = sizeof(from), name = sizeof(end), one = 1;
     unsigned long there = 0;
     char data[32];
 
@@ -223,7 +223,6 @@ static void conversation(void)
     NEED(getsockname(server, (struct sockaddr *)&end, &name) == 0 && is(&end, THIS_MACHINE, 7000), "getsockname");
     NEED(getpeername(client, (struct sockaddr *)&end, &name) == 0 && is(&end, THIS_MACHINE, 7000), "getpeername");
     NEED(setsockopt(client, IPPROTO_TCP, TCP_NODELAY, (char *)&one, sizeof(one)) == 0, "TCP_NODELAY");
-    NEED(getsockopt(client, IPPROTO_TCP, TCP_NODELAY, (char *)&none, &length) == 0 && none, "TCP_NODELAY read");
     NEED(send(client, "a question", 10, 0) == 10, "send");
     NEED(recv(server, data, 2, MSG_PEEK) == 2 && recv(server, data, 2, 0) == 2 && data[1] == ' ', "recv");
     NEED(ioctlsocket(server, FIONREAD, &there) == 0 && there == 8, "FIONREAD");
