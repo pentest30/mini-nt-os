@@ -3,7 +3,9 @@
 - **ConnectEx marche** (`claude/m9-connect-ex`, M9, `kernel/afd`, `abi` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-sixième-pas--connectex-2026-12-27)).
   - **Fait** : un appel et ses premiers octets en une E/S asynchrone, SO_UPDATE_CONNECT_CONTEXT.
-  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `connect-ex`, @@NEAR@@.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `connect-ex`, `tcp`, `select`, `async-select`,
+    `udp` ; `net-ping` et `thread-kill` à un processeur.
+  - **Trouvé par sa sonde, corrigé à part** (`claude/m9-neighbours`) : un appel à une machine absente arrêtait les autres.
   - **Pas vérifié** : dans VirtualBox.
   - **Ensuite** : l'étape 5 (`iphlpapi`, les services DHCP et DNS), après avoir relevé la limite de 64 Mio du chargeur.
 
