@@ -1010,8 +1010,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`tests/native/tcp1.c`). WSAAsyncSelect et les ports de complétion marchent : un tube ou le fichier d'un pilote
   s'associe à un port (FileCompletionInformation : `io_manager::completion::CompletionContext`), où la fin de ses E/S met
   un paquet (`sys::io_call::Notice`) ; scénario `async-select` (`tests/native/async1.c`). Le `msafd` de ReactOS lit un
-  socket surveillé que `closesocket` vient de libérer : à plusieurs processeurs, le programme peut en mourir. Pas
-  encore : ConnectEx, DHCP. Le PC du
+  socket surveillé que `closesocket` vient de libérer : à plusieurs processeurs, le programme peut en mourir. ConnectEx
+  marche (IOCTL_AFD_SUPER_CONNECT : un appel et ses premiers octets, en une E/S) ; scénario `connect-ex`
+  (`tests/native/connex1.c`). Pas encore : DHCP. Le PC du
   mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la

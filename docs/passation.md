@@ -1,5 +1,12 @@
 # Notes de passation
 
+- **ConnectEx marche** (`claude/m9-connect-ex`, M9, `kernel/afd`, `abi` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-sixième-pas--connectex-2026-12-27)).
+  - **Fait** : un appel et ses premiers octets en une E/S asynchrone, SO_UPDATE_CONNECT_CONTEXT.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `connect-ex`, @@NEAR@@.
+  - **Pas vérifié** : dans VirtualBox.
+  - **Ensuite** : l'étape 5 (`iphlpapi`, les services DHCP et DNS), après avoir relevé la limite de 64 Mio du chargeur.
+
 - **Une fenêtre reçoit les événements de ses sockets** (`claude/m9-async-select`, M9, `io`, `ntoskrnl`, `abi` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-cinquième-pas--wsaasyncselect-et-les-ports-de-complétion-2026-12-27)).
   - **Fait** : un port de complétion s'associe à un tube ou au fichier d'un pilote (CreateIoCompletionPort,
@@ -12,7 +19,6 @@
     processeurs, le programme peut en mourir. Le noyau n'y peut rien. Une correction de `msafd` demande, selon l'ADR-032,
     un ticket chez ReactOS : aucun n'existe.
   - **Pas fait** : associer un fichier d'un volume, dont les E/S se font encore dans l'appel.
-  - **Ensuite** : ConnectEx, puis l'étape 5.
 
 - **Un programme parle en TCP, en client et en serveur** (`claude/m9-tcp`, M9, `kernel/net`, `kernel/afd`, `abi`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-quatrième-pas--tcp-2026-12-27)).

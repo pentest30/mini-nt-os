@@ -12,7 +12,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 2 | La crate `kernel/net` et `smoltcp`, la boucle locale, un `ping` | fait |
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
-| 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur, WSAAsyncSelect | fait, sauf ConnectEx |
+| 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur, WSAAsyncSelect, ConnectEx | fait |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
 | 7 | Le navigateur, au choix du mainteneur | |
@@ -423,7 +423,7 @@ Un programme appelle, écoute, accepte, échange et ferme, avec un autre program
   visible : des gardes redondantes, un peu de mémoire ou un réveil de plus.
 
 **Écarts et limites.**
-- Pas encore : ConnectEx, SO_KEEPALIVE, les données urgentes (elles arrivent avec les autres). AcceptEx et DisconnectEx ne
+- Pas encore : SO_KEEPALIVE, les données urgentes (elles arrivent avec les autres). AcceptEx et DisconnectEx ne
   sont que des ébauches dans `msafd`.
 - Limites de ReactOS, en espace utilisateur : un second `connect` rend 0 au lieu de WSAEISCONN, une connexion remise à plus
   tard rend WSAECONNREFUSED au lieu de WSATRY_AGAIN, `getsockopt` ne sait pas lire TCP_NODELAY.
@@ -477,3 +477,34 @@ fichier à un port.
 - FD_CONNECT et FD_CLOSE sont donnés sans erreur, même quand personne ne répond.
 - BindIoCompletionCallback ne démarre aucun thread : la routine attend que le pool en ait un, par QueueUserWorkItem. Elle ne
   reçoit jamais d'erreur.
+
+## Étape 4, sixième pas — ConnectEx (2026-12-27)
+
+Un programme appelle et envoie ses premiers octets en une seule E/S asynchrone, dont un port de complétion ou un événement
+apprend la fin (scénario `connect-ex`, AMD et Intel, quatre processeurs).
+
+**Dans AFD** (`afd::stream`, IOCTL_AFD_SUPER_CONNECT).
+- La demande attend la connexion, puis que la pile ait tous les octets : sa longueur les dit. Un `send` qui vient après part
+  après ; avant la connexion, il échoue (WSAENOTCONN).
+- Un socket sans adresse, qui appelle déjà ou qui est connecté la refuse (WSAEINVAL). ReactOS réussit sur un socket connecté
+  et perd les octets. XP dit WSAEALREADY ou WSAEISCONN, que `msafd` ne sait pas dire.
+- Sans réponse en 21 s, elle finit avec `STATUS_IO_TIMEOUT` : le `STATUS_TIMEOUT` de `connect` se lit comme un succès dans un
+  port de complétion.
+- Annulée, ou son thread fini, l'appel est abandonné. À moitié envoyée, la connexion est coupée, comme pour un `send`.
+
+**SO_UPDATE_CONNECT_CONTEXT.** `msafd` demande à AFD où en est le socket : la structure partagée qu'il lui a confiée, avec
+l'état d'aujourd'hui (IOCTL_AFD_GET_CONTEXT, à la taille exacte de cette structure), et ses handles TDI, qui n'existent pas.
+`getpeername` marche alors.
+
+**La vérification.** Le scénario essaie les refus, la fin par un port et par un événement, un tampon de 64 Kio, 256
+connexions dont 32 à la fois servies par un seul thread, et la carte : le serveur d'écho de `xtask`, une machine muette, un
+appel annulé, un autre dont le thread finit. Les tests d'hôte d'AFD ajoutent l'envoi à moitié parti.
+
+**Écarts et limites.**
+- 64 Kio de premiers octets au plus : c'est ce qu'Io copie du tampon d'un contrôle. Au-delà, WSAEINVAL.
+- WSAGetOverlappedResult dit WSAENETDOWN d'un appel sans réponse, au lieu de WSAETIMEDOUT : `msafd` ne connaît pas
+  `STATUS_IO_TIMEOUT`. Le port de complétion dit ERROR_SEM_TIMEOUT, comme XP.
+- Un refus se lit ERROR_REM_NOT_LIST (51) par le port, comme dans ReactOS ; XP dit ERROR_CONNECTION_REFUSED (1225), que
+  `msafd` ne traduirait pas en WSAECONNREFUSED.
+- SO_CONNECT_TIME reste faux après ConnectEx, comme dans ReactOS.
+- AcceptEx et DisconnectEx ne sont que des ébauches dans le `msafd` de ReactOS.
