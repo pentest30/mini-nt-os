@@ -488,7 +488,14 @@ impl Scenario {
                     let secs = value.parse().map_err(|_| format!("{}: timeout `{value}` is not a number", at()))?;
                     sc.timeout = Duration::from_secs(secs);
                 }
-                "expect" => sc.expect.push(value.split('|').map(|m| m.trim().to_string()).collect()),
+                "expect" => {
+                    let any: Vec<String> = value.split('|').map(|m| m.trim().to_string()).collect();
+                    // An empty marker is in every log.
+                    if any.iter().any(String::is_empty) {
+                        return Err(format!("{}: `{value}` has an empty marker (`|` separates them)", at()));
+                    }
+                    sc.expect.push(any);
+                }
                 "expect-last" => sc.expect_last.push(Sequence::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "power-cut" => {
                     let (boot, after) = value
@@ -841,6 +848,9 @@ requires = userland
         assert_eq!(sc.cpus.iter().map(Cpu::name).collect::<Vec<_>>(), ["default", "intel"]);
         assert_eq!(sc.timeout, Duration::from_secs(30));
         assert_eq!(sc.expect, [vec!["ready"], vec!["hit", "skipped"]]);
+        for empty in ["expect = |a", "expect = a | ", "expect ="] {
+            assert!(Scenario::parse("x", empty).is_err(), "`{empty}` would be in every log");
+        }
         assert!(sc.requires_userland);
         assert!(!Scenario::parse("x", "expect = a").unwrap().requires_userland);
         let both = Scenario::parse("x", "expect = a\nrequires = userland, native").unwrap();
@@ -989,23 +999,22 @@ requires = userland
     }
 
     /// `session-services` failed twice in CI, on 2026-12-24 and 2026-12-25, on
-    /// a line that is no fault of Mino: services.exe stops twice a service
-    /// process whose services all ended, and its pipe is closed the second
-    /// time (docs/compat/m8-son.md). A service that cannot start still fails
-    /// the scenario.
+    /// a second stop of a service process whose services all ended at once,
+    /// for want of their DLLs (docs/compat/m8-son.md). The disk starts them
+    /// no more (`mkhive::services`): any order that fails is a fault.
     #[test]
-    fn session_services_forbids_a_failed_start_not_a_second_stop() {
+    fn session_services_forbids_any_order_that_fails() {
         let text = include_str!("../../tests/boot/session-services/scenario.txt");
         let sc = Scenario::parse("session-services", text).unwrap();
         let line = |what: &str| format!("[INFO] DbgPrint 44.280: (base/system/services/database.c:1448) {what}\n");
-        assert_eq!(sc.forbidden(&line("TransactNamedPipe(, 1) failed (Error 230)")), None);
-        for start in [
+        for failed in [
+            "TransactNamedPipe(, 1) failed (Error 230)",
             "TransactNamedPipe(DcomLaunch, 80) failed (Error 1)",
-            "TransactNamedPipe(PlugPlay, 80) failed (Error 230)",
-            "TransactNamedPipe(Rpcss, 81) failed (Error 1)",
+            "Starting 'EventLog' failed with error 2",
         ] {
-            assert!(sc.forbidden(&line(start)).is_some(), "{start}");
+            assert!(sc.forbidden(&line(failed)).is_some(), "{failed}");
         }
+        assert_eq!(sc.forbidden(&line("ScmRemoveServiceImage() called")), None);
     }
 
     #[test]

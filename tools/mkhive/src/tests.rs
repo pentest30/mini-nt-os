@@ -266,3 +266,69 @@ fn the_mino_layer_on_the_pinned_hives() {
         }
     }
 }
+
+/// A service of the current control set (2) of `system`.
+fn add_service(system: &mut KeyNode, name: &str, kind: u32, start: u32, image: &str, dll: Option<&str>) {
+    let service = system.key_mut(&format!("ControlSet002\\Services\\{name}"));
+    service.set_value("Type", REG_DWORD, dword(kind));
+    service.set_value("Start", REG_DWORD, dword(start));
+    service.set_value("ImagePath", REG_EXPAND_SZ, sz(image));
+    if let Some(dll) = dll {
+        service.key_mut("Parameters").set_value("ServiceDll", REG_EXPAND_SZ, sz(dll));
+    }
+}
+
+/// The names of the services of `system` that start with the system.
+fn started(system: &KeyNode, services: &str) -> Vec<String> {
+    let start = |key: &&KeyNode| value(key, "", "Start").is_some_and(|v| v.data == dword(2));
+    find(system, services).unwrap().subkeys.iter().filter(start).map(|key| key.name.clone()).collect()
+}
+
+#[test]
+fn a_service_whose_file_the_disk_lacks_starts_on_demand() {
+    let mut hives = sample_hives();
+    let system = hives.get_mut(&Hive::System).unwrap();
+    let shared = "%SystemRoot%\\system32\\svchost.exe -k netsvcs";
+    add_service(system, "DHCP", 0x20, 2, shared, Some("%SystemRoot%\\system32\\dhcpcsvc.dll"));
+    add_service(system, "Themes", 0x20, 2, shared, Some("%SystemRoot%\\system32\\shsvcs.dll"));
+    add_service(system, "Rpcss", 0x10, 2, "\"%systemroot%\\System32\\rpcss.exe\" -x", None);
+    add_service(system, "Spooler", 0x110, 2, "%SystemRoot%\\system32\\spoolsv.exe", None);
+    add_service(system, "BITS", 0x20, 3, shared, Some("%SystemRoot%\\system32\\qmgr.dll"));
+    // What it cannot read, or is not a service, stays.
+    add_service(system, "NoDll", 0x20, 2, shared, None);
+    add_service(system, "Elsewhere", 0x10, 2, "C:\\Tools\\elsewhere.exe", None);
+    add_service(system, "Driver", 0x1, 2, "%SystemRoot%\\system32\\drivers\\absent.sys", None);
+    let files = ["SYSTEM32\\SVCHOST.EXE", "SYSTEM32\\DHCPCSVC.DLL", "SYSTEM32\\RPCSS.EXE"];
+
+    let layer = services::without_their_file(system, |file| files.contains(&file));
+    assert_eq!(layer.add.len(), 2, "{layer:?}");
+    apply(&layer, &mut hives).unwrap();
+    let system = &hives[&Hive::System];
+    assert_eq!(started(system, "ControlSet002\\Services"), ["DHCP", "Rpcss", "NoDll", "Elsewhere", "Driver"]);
+    for absent in ["Themes", "Spooler"] {
+        let key = format!("ControlSet002\\Services\\{absent}");
+        assert_eq!(value(system, &key, "Start").unwrap().data, dword(3), "{absent}: on demand");
+    }
+    // Without svchost.exe, none of its services can start.
+    let layer = services::without_their_file(system, |file| file != "SYSTEM32\\SVCHOST.EXE");
+    assert_eq!(layer.add.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["ControlSet002\\Services\\DHCP"]);
+    // Every file there: nothing to change.
+    assert_eq!(services::without_their_file(system, |_| true), Layer::default());
+}
+
+/// Every service that the pinned hive starts has a path that is read: with
+/// no file at all, none of them starts any more. Skipped without the hive.
+#[test]
+fn the_services_of_the_pinned_hive_are_all_read() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../third_party/reactos/0.4.16/reactos/system32/config/system");
+    let Ok(file) = std::fs::read(path) else {
+        eprintln!("skipped: no {path} (cargo xtask fetch-userland)");
+        return;
+    };
+    let mut hives = BTreeMap::from([(Hive::System, tree(Hive::System, &file).unwrap())]);
+    let services = "ControlSet001\\Services";
+    assert!(started(&hives[&Hive::System], services).contains(&"Themes".to_string()));
+    let layer = services::without_their_file(&hives[&Hive::System], |_| false);
+    apply(&layer, &mut hives).unwrap();
+    assert!(started(&hives[&Hive::System], services).is_empty());
+}

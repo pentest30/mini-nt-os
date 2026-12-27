@@ -1027,8 +1027,9 @@ fn ghost_recon_disk_lines(
 
 /// Writes the FAT32 `image` of `lines` (`HOST:FAT_PATH`) with `free_mib` of
 /// free room, through the file `list`: a whole tree does not fit a command
-/// line.
+/// line. Its SYSTEM hive starts the services whose files it has.
 fn mkfat_disk(ws: &Workspace, list: &Path, image: &Path, lines: &[String], free_mib: u32) -> Result<()> {
+    let lines = userland::start_present_services(lines, &list.with_extension("system"))?;
     std::fs::write(list, lines.join("\n")).map_err(|e| format!("{}: {e}", list.display()))?;
     let image = image.to_str().ok_or_else(|| format!("non UTF-8 path: {}", image.display()))?;
     let (free, list) = (free_mib.to_string(), format!("@{}", list.display()));
