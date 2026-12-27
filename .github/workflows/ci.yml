@@ -280,6 +280,11 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: the DHCP service gets, renews and releases the card's address (M9, AMD + Intel)
+            args: --scenario dhcp
+            userland: true
+            native: true
+            fsck: true
           - name: the kernel's sound filter, a waveOut output and a mixer for winmm (M8, sound)
             args: --scenario sound-devices
             userland: true

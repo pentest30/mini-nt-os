@@ -46,6 +46,19 @@ HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters","Hostname",0x00000000,
 HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters","NV Domain",0x00000000,""
 HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters","Domain",0x00000000,""
 
+; Le client DHCP, que l'installation du réseau de ReactOS inscrit (nettcpip.inf,
+; [dhcp_Service_Inst]) : au démarrage, il demande l'adresse de chaque carte dont
+; EnableDHCP n'est pas à 0 (Tcpip\Parameters\Interfaces). SvcHost a déjà son nom
+; dans le groupe netsvcs.
+HKLM,"SYSTEM\CurrentControlSet\Services\DHCP","DisplayName",0x00000000,"DHCP Client"
+HKLM,"SYSTEM\CurrentControlSet\Services\DHCP","Type",0x00010001,0x20
+HKLM,"SYSTEM\CurrentControlSet\Services\DHCP","Start",0x00010001,2
+HKLM,"SYSTEM\CurrentControlSet\Services\DHCP","ErrorControl",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\DHCP","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k netsvcs"
+HKLM,"SYSTEM\CurrentControlSet\Services\DHCP","Group",0x00000000,"TDI"
+HKLM,"SYSTEM\CurrentControlSet\Services\DHCP","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\DHCP\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\dhcpcsvc.dll"
+
 ; Le répertoire des profils d'un système installé (le LiveCD : \Profiles).
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList","ProfilesDirectory",0x00020000,"%SystemDrive%\Documents and Settings"
 

@@ -1,0 +1,50 @@
+# M9, the DHCP service (docs/compat/m9-reseau.md, step 5): DHCP1.EXE
+# (tests/native/dhcp1.c, MinGW, linked to ReactOS's iphlpapi and ws2_32) as the
+# shell of Administrator. At boot, services.exe starts ReactOS's DHCP client
+# (dhcpcsvc.dll in `svchost -k netsvcs`; tools/mkhive/mino.inf), which asks for the
+# address of the card, by sockets and iphlpapi:
+# - the first lease, of a day, as `ipconfig /all` shows it; the service looks at the
+#   card every 3 s, and asks for nothing while the lease is good;
+# - `ipconfig /renew` (by RPC, \pipe\dhcpcsvc): the service takes the address away
+#   and gives it back, and the open connection to the echo server of xtask goes on;
+# - `ipconfig /release`: no address, WSAENETUNREACH (10051); then a lease again.
+# QEMU's DHCP server names no gateway and no DNS server on a network that is cut off
+# (`restrict=on`).
+features = test-smss, interactive
+requires = userland, native
+session  = DHCP1.EXE
+disk     = system
+boots    = 2
+net      = e1000
+echo     = 10.0.2.100:7
+cpus     = default, intel
+timeout  = 600
+
+expect = [minoinit] done; rebooting
+expect = DHCPCSVC: Adapter Name: [{4D494E4F-0000-0000-0000-000000000002}] (dynamic)
+expect = [dhcp] started
+expect = [dhcp] the first lease: address 10.0.2.15, mask 255.255.255.0, gateway 0.0.0.0, server 10.0.2.2, for 86400 s
+expect = |Ethernet Adapter: Network Connection
+expect = Physical Address. . . . . . . . . : 52-54-00-12-34-56
+expect = DHCP Enabled. . . . . . . . . . . : Yes
+expect = DHCP Server . . . . . . . . . . . : 10.0.2.2
+expect = [dhcp] renewed: address 10.0.2.15, mask 255.255.255.0, gateway 0.0.0.0, server 10.0.2.2, for 86400 s
+expect = [dhcp] released: address 0.0.0.0, unreachable 1, error 10051
+expect = [dhcp] again: address 10.0.2.15, mask 255.255.255.0, gateway 0.0.0.0, server 10.0.2.2, for 86400 s
+expect = [dhcp] PASS
+
+# DHCPDISCOVER and its offer, DHCPREQUEST and its acknowledgement; the renewal,
+# from the address; the address given back; and all of it again.
+frame = udp 0.0.0.0:68 > 255.255.255.255:67 300 bytes
+frame = udp 10.0.2.2:67 > 255.255.255.255:68 548 bytes
+frame = udp 0.0.0.0:68 > 255.255.255.255:67 300 bytes
+frame = udp 10.0.2.2:67 > 255.255.255.255:68 548 bytes
+frame = udp 10.0.2.15:68 > 255.255.255.255:67 300 bytes
+frame = udp 10.0.2.2:67 > 255.255.255.255:68 548 bytes
+frame = udp 10.0.2.15:68 > 255.255.255.255:67 300 bytes
+frame = udp 0.0.0.0:68 > 255.255.255.255:67 300 bytes
+frame = udp 10.0.2.2:67 > 255.255.255.255:68 548 bytes
+
+forbid = [dhcp] FAIL
+forbid = init_client() failed
+forbid = *** STOP:
