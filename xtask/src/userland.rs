@@ -163,6 +163,8 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         "ipconfig.exe",
         // The DNS client, a service of `svchost -k NetworkService`.
         "dnsrslvr.dll",
+        // Downloads a file by urlmon and wininet.
+        "dwnl.exe",
         "drivers/etc/hosts",
         "drivers/etc/networks",
         "drivers/etc/protocol",

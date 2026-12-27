@@ -254,9 +254,10 @@ pub enum Network {
     /// has (`cargo xtask run`).
     Open,
     /// A card cut off the host and the world (`restrict=on`), every frame
-    /// recorded in the file `capture`; `echo`: where the guest finds the echo
-    /// server of `xtask` (`crate::echo`), if it does.
-    Isolated { capture: PathBuf, echo: Option<SocketAddrV4> },
+    /// recorded in the file `capture`; `echo` and `http`: where the guest finds
+    /// the echo server and the HTTP server of `xtask` (`crate::echo`,
+    /// `crate::http`), if it does.
+    Isolated { capture: PathBuf, echo: Option<SocketAddrV4>, http: Option<SocketAddrV4> },
 }
 
 /// The codec of the sound card, and where its sound goes.
@@ -340,7 +341,7 @@ impl Machine {
             Network::Open => {
                 cmd.args(["-nic", "user,model=e1000"]);
             }
-            Network::Isolated { capture, echo } => {
+            Network::Isolated { capture, echo, http } => {
                 let capture = capture.display().to_string().replace(',', ",,");
                 let mut network = String::from("user,id=net,restrict=on");
                 if let Some(guest) = echo {
@@ -348,9 +349,14 @@ impl Machine {
                     // connection of the guest at a time.
                     network += &format!(",guestfwd=tcp:{guest}-tcp:{}", crate::echo::start()?);
                 }
+                if let Some(guest) = http {
+                    network += &format!(",guestfwd=tcp:{guest}-tcp:{}", crate::http::start()?);
+                }
                 cmd.args(["-netdev", &network]);
                 cmd.args(["-device", &format!("e1000,netdev=net,mac={GUEST_MAC}")]);
-                cmd.arg("-object").arg(format!("filter-dump,id=capture,netdev=net,file={capture}"));
+                // A download fills the capture: the headers of its frames do.
+                let most = if http.is_some() { format!(",maxlen={HEADERS}") } else { String::new() };
+                cmd.arg("-object").arg(format!("filter-dump,id=capture,netdev=net,file={capture}{most}"));
             }
         }
         if self.vga == Vga::Vmware {
@@ -363,6 +369,9 @@ impl Machine {
 
 /// The address of the card of a scenario, the one QEMU gives by default.
 const GUEST_MAC: &str = "52:54:00:12:34:56";
+
+/// The bytes that a capture keeps of each frame of a download: its headers, whole.
+const HEADERS: u32 = 128;
 
 /// A `-drive` value; QEMU wants the commas of the file name doubled.
 fn drive(options: &str, file: &Path, protocol: &str) -> String {
@@ -823,16 +832,21 @@ mod tests {
         let with = |network| arguments_of(None, 1, Vga::Standard, network);
         let pair = |arguments: &[String], a: &str, b: &str| arguments.windows(2).any(|pair| pair == [a, b]);
         assert!(pair(&with(Network::None), "-nic", "none"), "QEMU gives a card, open to the host, by default");
-        let isolated = with(Network::Isolated { capture: PathBuf::from("a,b/net.pcap"), echo: None });
+        let isolated = with(Network::Isolated { capture: PathBuf::from("a,b/net.pcap"), echo: None, http: None });
         assert!(pair(&isolated, "-netdev", "user,id=net,restrict=on"), "{isolated:?}");
         assert!(pair(&isolated, "-device", "e1000,netdev=net,mac=52:54:00:12:34:56"), "{isolated:?}");
         let dump = "filter-dump,id=capture,netdev=net,file=a,,b/net.pcap";
         assert!(pair(&isolated, "-object", dump), "{isolated:?}");
         assert!(pair(&with(Network::Open), "-nic", "user,model=e1000"));
         let echo = Some(crate::echo::parse("10.0.2.100:7").unwrap());
-        let echoed = with(Network::Isolated { capture: PathBuf::from("net.pcap"), echo });
+        let echoed = with(Network::Isolated { capture: PathBuf::from("net.pcap"), echo, http: None });
         let start = "user,id=net,restrict=on,guestfwd=tcp:10.0.2.100:7-tcp:127.0.0.1:";
         assert!(echoed.iter().any(|argument| argument.starts_with(start)), "{echoed:?}");
+        let http = Some(crate::echo::parse("10.0.2.100:80").unwrap());
+        let served = with(Network::Isolated { capture: PathBuf::from("net.pcap"), echo: None, http });
+        let start = "user,id=net,restrict=on,guestfwd=tcp:10.0.2.100:80-tcp:127.0.0.1:";
+        assert!(served.iter().any(|argument| argument.starts_with(start)), "{served:?}");
+        assert!(pair(&served, "-object", "filter-dump,id=capture,netdev=net,file=net.pcap,maxlen=128"), "{served:?}");
     }
 
     #[test]

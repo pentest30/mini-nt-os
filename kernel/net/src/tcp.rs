@@ -315,6 +315,11 @@ impl Tcp {
         true
     }
 
+    /// Whether a connection, orphans included, has `port` on Mino's side.
+    pub(crate) fn holds(&self, port: u16) -> bool {
+        self.connections.values().any(|connection| connection.local.port() == port)
+    }
+
     /// Whether no connection has these ends. An orphan that only waits for late
     /// segments leaves them.
     fn free_ends(&mut self, sockets: &mut Sockets, local: SocketAddrV4, remote: SocketAddrV4) -> bool {

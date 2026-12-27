@@ -6,6 +6,16 @@
   - **Vérifié** le 2026-12-27 (AMD, Intel) : `text`, et Firefox 3.6.28 sur une page (sa branche à part).
   - **Pas fait** : une transformation qui met à l'échelle ou qui tourne ; l'image et le contour d'un glyphe.
 
+- **Mino télécharge 100 Mio et leur SHA-256 est juste** (`claude/m9-telechargement`, M9, `xtask` et `tests`, sans changement du
+  noyau ; [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-6--100-mio-par-http-et-leur-sha-256-2026-12-27)).
+  - **Fait** : un serveur HTTP dans `xtask` (clé `http`), un disque système plus grand qu'un disque RAM (clé `disk-free`) ; le
+    fichier pris par un socket, puis par `dwnl` (`urlmon`, `wininet`), relu de `C:`.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `http`.
+  - **Pas vérifié** : dans VirtualBox.
+  - **Ensuite** : l'étape 7, le navigateur, au choix du mainteneur. Il ouvre plusieurs connexions à la fois, ce que le
+    réseau coupé de QEMU ne porte pas vers un serveur de `xtask` : il faudra un autre chemin. Le critère du M9 ne se coche
+    qu'après lui.
+
 - **Une machine se trouve par son nom** (`claude/m9-dns`, M9, `tools/mkhive`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-5-troisième-pas--trouver-une-machine-par-son-nom-2026-12-27)).
   - **Fait** : le service DNS de ReactOS (Dnscache) démarre avec le système ; `gethostbyname`, `getaddrinfo`,
@@ -69,8 +79,8 @@
     `thread-kill` (aussi à quatre processeurs), qui tue des threads dans un `accept`, une réception et un envoi.
   - **Corrigé depuis** (`claude/m9-tcp-dernier-accuse`, `kernel/net`) : un appel pouvait rester 21 s sans réponse sur des
     extrémités qui venaient de servir (vu une fois en CI).
-  - **À corriger** : le port qu'AFD choisit pour un appel (`State::choose`) peut être celui d'une connexion qui finit, et
-    l'appel est refusé (10048). Il doit aussi éviter les ports des connexions que la pile tient encore.
+  - **Corrigé depuis** (`claude/m9-port-libre`, `kernel/afd`, `kernel/net`) : AFD ne donne plus à un appel le port d'une
+    connexion qui finit, qui le faisait refuser (10048).
   - **Pas vérifié** : dans VirtualBox ; un appel venu de l'extérieur par la carte.
   - **Le disque de démarrage** : celui de `logon` fait 66,4 Mo, et l'étape 5 y ajoute des DLL. Le chargeur en prend 128 Mio
     depuis le 2026-12-27 (`abi::RAMDISK_MAX_BYTES`), au lieu de 64 ; au-delà, `xtask` le dit en construisant le disque

@@ -73,6 +73,9 @@
 //!   a file attached as the master of the secondary IDE channel, which the
 //!   boots share; after the last one, `fsck.vfat -n` must find it clean
 //!   (skipped, with a warning, without dosfstools).
+//! - `disk-free = MIB` (with `disk = system`): the system disk is an image of its
+//!   own, with the files of the ramdisk and that much free room, at least: more
+//!   than a ramdisk can have.
 //! - `ramdisk-free = MIB`: leaves that much free room on the RAM disk, at
 //!   least (4 MiB without it); the loader takes 128 MiB of disk at most
 //!   (`abi::RAMDISK_MAX_BYTES`).
@@ -101,6 +104,9 @@
 //! - `echo = ADDRESS:PORT` (with `net`): the guest finds there, in QEMU's
 //!   network (`10.0.2.100:7`), a server of `xtask` that sends back what it gets
 //!   (`crate::echo`). It serves one connection for each start of QEMU.
+//! - `http = ADDRESS:PORT` (with `net`): the guest finds there an HTTP server of
+//!   `xtask`, whose `/N` has N bytes (`crate::http`), for one connection at a
+//!   time. The capture then has the first 128 bytes of each frame.
 //! - `vga = vmware`: the guest has the VMware SVGA II card of QEMU (`-vga
 //!   vmware`, 2D only) instead of the standard VGA (`vmsvga-2d`).
 //! - `power-cut = BOOT => MARKER => …` (BOOT before the last): that boot ends
@@ -211,6 +217,9 @@ pub struct Scenario {
     pub boots: u32,
     /// Guest memory in MiB (`memory`); the QEMU default without it.
     pub memory_mb: Option<u32>,
+    /// Free room of the system disk in MiB, at least, which is then not a copy of
+    /// the RAM disk (`disk-free`).
+    pub disk_free_mib: Option<u32>,
     /// Free room of the RAM disk in MiB, at least (`ramdisk-free`).
     pub ramdisk_free_mib: u32,
     /// Processors of the guest (`smp`, QEMU's `-smp`, ADR-029); without it,
@@ -226,6 +235,9 @@ pub struct Scenario {
     /// Where it finds the echo server of `xtask` (`echo = 10.0.2.100:7`,
     /// `crate::echo`), which serves one connection at a time.
     pub echo: Option<SocketAddrV4>,
+    /// Where it finds the HTTP server of `xtask` (`http = 10.0.2.100:80`,
+    /// `crate::http`).
+    pub http: Option<SocketAddrV4>,
     /// The frames that must have crossed it, in order (`frame = TEXT`,
     /// `crate::pcap`).
     pub frames: Vec<String>,
@@ -410,7 +422,7 @@ impl Scenario {
     /// The machine's network card, its frames recorded in `run_dir`.
     pub fn network(&self, run_dir: &Path) -> Network {
         if self.net {
-            Network::Isolated { capture: run_dir.join(crate::pcap::FILE), echo: self.echo }
+            Network::Isolated { capture: run_dir.join(crate::pcap::FILE), echo: self.echo, http: self.http }
         } else {
             Network::None
         }
@@ -445,11 +457,13 @@ impl Scenario {
             reboot_target: false,
             boots: 1,
             memory_mb: None,
+            disk_free_mib: None,
             ramdisk_free_mib: 0,
             smp: None,
             audio: None,
             net: false,
             echo: None,
+            http: None,
             frames: Vec::new(),
             vga: Vga::Standard,
             sound: Vec::new(),
@@ -581,6 +595,11 @@ impl Scenario {
                         .ok_or_else(|| format!("{}: memory `{value}` is not a number of MiB from 64", at()))?;
                     sc.memory_mb = Some(mib);
                 }
+                "disk-free" => {
+                    let mib = value.parse().ok().filter(|&mib| mib >= 1);
+                    let wrong = || format!("{}: disk-free `{value}` is not a number of MiB from 1", at());
+                    sc.disk_free_mib = Some(mib.ok_or_else(wrong)?);
+                }
                 "ramdisk-free" => {
                     let mib = value.parse().ok().filter(|&mib| mib >= 1);
                     sc.ramdisk_free_mib =
@@ -597,6 +616,7 @@ impl Scenario {
                 },
                 "frame" => sc.frames.push(value.to_string()),
                 "echo" => sc.echo = Some(crate::echo::parse(value).map_err(|e| format!("{}: {e}", at()))?),
+                "http" => sc.http = Some(crate::echo::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "vga" => match value {
                     "vmware" => sc.vga = Vga::Vmware,
                     _ => return Err(format!("{}: unknown vga `{value}`", at())),
@@ -667,8 +687,15 @@ impl Scenario {
         if (!sc.sound.is_empty() || !sc.voices.is_empty()) && sc.audio != Some(Audio::Hda) {
             return Err(format!("{name}/{SCENARIO_FILE}: `sound` or `voice` without `audio = hda`"));
         }
-        if (!sc.frames.is_empty() || sc.echo.is_some()) && !sc.net {
-            return Err(format!("{name}/{SCENARIO_FILE}: `frame` or `echo` without `net = e1000`"));
+        if (!sc.frames.is_empty() || sc.echo.is_some() || sc.http.is_some()) && !sc.net {
+            return Err(format!("{name}/{SCENARIO_FILE}: `frame`, `echo` or `http` without `net = e1000`"));
+        }
+        if sc.http.is_some() && sc.http == sc.echo {
+            return Err(format!("{name}/{SCENARIO_FILE}: `echo` and `http` at the same address"));
+        }
+        let own_disk = sc.app.is_some() || sc.requires_icd || sc.requires_ghost_recon;
+        if sc.disk_free_mib.is_some() && (!sc.system_disk || sc.gpt_disk || own_disk) {
+            return Err(format!("{name}/{SCENARIO_FILE}: `disk-free` goes with `disk = system`, that of the ramdisk"));
         }
         if sc.sound_gap_ms.is_some() && sc.sound.is_empty() {
             return Err(format!("{name}/{SCENARIO_FILE}: `sound-gap` without `sound` tones"));
@@ -875,6 +902,11 @@ requires = userland
         assert_eq!(sc.ramdisk_free_mib, 0, "the free room that mkfat leaves");
         assert_eq!(Scenario::parse("x", "expect = a\nramdisk-free = 62").unwrap().ramdisk_free_mib, 62);
         assert!(Scenario::parse("x", "expect = a\nramdisk-free = 0").is_err());
+        let roomy = Scenario::parse("x", "expect = a\ndisk = system\ndisk-free = 300").unwrap();
+        assert_eq!((sc.disk_free_mib, roomy.disk_free_mib), (None, Some(300)));
+        for wrong in ["disk-free = 300", "disk = system\ndisk-free = 0", "disk = system-gpt\ndisk-free = 300"] {
+            assert!(Scenario::parse("x", &format!("expect = a\n{wrong}")).is_err(), "{wrong}");
+        }
         assert_eq!(sc.smp, None, "the processors of --smp, else one");
         assert_eq!(Scenario::parse("x", "expect = a\nsmp = 4").unwrap().smp, Some(4));
         assert!(Scenario::parse("x", "expect = a\nsmp = 0").is_err(), "no processor");
@@ -1065,11 +1097,19 @@ requires = userland
         let scenario = Scenario::parse("x", &format!("{frames}net = e1000")).unwrap();
         assert_eq!(scenario.frames, ["arp who-has 10.0.2.2 tell 10.0.2.15", "b"]);
         let capture = Path::new("run").join("net.pcap");
-        assert_eq!(scenario.network(Path::new("run")), Network::Isolated { capture: capture.clone(), echo: None });
+        assert_eq!(
+            scenario.network(Path::new("run")),
+            Network::Isolated { capture: capture.clone(), echo: None, http: None }
+        );
         assert!(Scenario::parse("x", frames).is_err(), "no `net`");
         let scenario = Scenario::parse("x", "expect = a\nnet = e1000\necho = 10.0.2.100:7").unwrap();
         let echo = Some("10.0.2.100:7".parse().unwrap());
-        assert_eq!(scenario.network(Path::new("run")), Network::Isolated { capture, echo });
+        assert_eq!(scenario.network(Path::new("run")), Network::Isolated { capture, echo, http: None });
+        let scenario = Scenario::parse("x", "expect = a\nnet = e1000\nhttp = 10.0.2.100:80").unwrap();
+        assert_eq!(scenario.http, Some("10.0.2.100:80".parse().unwrap()));
+        assert!(Scenario::parse("x", "expect = a\nhttp = 10.0.2.100:80").is_err(), "no `net`");
+        let both = "expect = a\nnet = e1000\necho = 10.0.2.100:80\nhttp = 10.0.2.100:80";
+        assert!(Scenario::parse("x", both).is_err(), "one server there");
         assert!(Scenario::parse("x", "expect = a\necho = 10.0.2.100:7").is_err(), "no `net`");
         assert!(Scenario::parse("x", "expect = a\nnet = e1000\necho = 10.0.2.2:7").is_err());
         assert!(Scenario::parse("x", "expect = a\nnet = rtl8139").is_err());
