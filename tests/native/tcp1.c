@@ -314,6 +314,7 @@ static void ends_of_connections(void)
     struct linger now = {1, 0};
     char data[16];
     int after, half, cut, sent, unread;
+    DWORD start;
 
     pair(listener, 7000, ends);
     NEED(send(ends[0], "last", 4, 0) == 4 && shutdown(ends[0], SD_SEND) == 0, "shutdown");
@@ -335,7 +336,10 @@ static void ends_of_connections(void)
     pair(listener, 7000, ends);
     NEED(send(ends[1], "never read", 10, 0) == 10 && ready(ends[0], 5000) == 3, "something to read");
     closesocket(ends[0]);
-    unread = error_of(recv(ends[1], data, sizeof(data), 0));
+    /* closesocket ends the sends, then closes the handle: the other end may see
+     * the end, a recv of 0 bytes, before it is cut. */
+    start = GetTickCount();
+    while ((unread = error_of(recv(ends[1], data, sizeof(data), 0))) == 0 && GetTickCount() - start < 5000) Sleep(1);
     closesocket(ends[1]);
     DbgPrint(TAG "end: cut, recv %d, send %d; closed with bytes unread, recv %d\n", cut, sent, unread);
     closesocket(listener);
