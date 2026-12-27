@@ -12,7 +12,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 2 | La crate `kernel/net` et `smoltcp`, la boucle locale, un `ping` | fait |
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
-| 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur | fait, sauf WSAAsyncSelect |
+| 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur, WSAAsyncSelect | fait, sauf ConnectEx |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
 | 7 | Le navigateur, au choix du mainteneur | |
@@ -365,10 +365,8 @@ ceux qui attendent.
 - Sans carte réseau, une fois, à la main : les heures sont tenues aussi.
 
 **Écarts et limites.**
-- Pas encore : WSAAsyncSelect, les messages de Winsock à une fenêtre. Son fichier de contrôle demande un port de
-  complétion (FileCompletionInformation), qu'Io ne sait pas associer à un fichier. D'après les sources de `msafd`, et non
-  un run : l'appel réussit, car `msafd` ne regarde pas l'erreur, et la fenêtre ne reçoit rien ; son attente, acceptée
-  maintenant, reste dans le noyau jusqu'à la fermeture du socket. Le journal nomme la classe refusée.
+- WSAAsyncSelect, les messages de Winsock à une fenêtre, vient au
+  [cinquième pas](#étape-4-cinquième-pas--wsaasyncselect-et-les-ports-de-complétion-2026-12-27).
 - Une place pour le plus long datagramme (1 472 octets) fait dire qu'on peut écrire.
 - Un socket fermé en réception par `shutdown` n'est jamais prêt à lire, comme dans ReactOS.
 - Les 16 384 sockets surveillés sont communs à tous les programmes : un seul peut les prendre. Le `select` d'un autre
@@ -432,7 +430,53 @@ Un programme appelle, écoute, accepte, échange et ferme, avec un autre program
 - TCP_NODELAY sur un socket accepté reste sans effet : `wshtcpip` le garde pour un `bind` qui ne vient pas. Celui du socket
   qui écoute passe aux connexions qu'il accepte.
 - `shutdown(SD_BOTH)` finit la connexion après les envois ; ReactOS la coupe.
+- `closesocket` alors qu'il reste des octets non lus : le `msafd` de ReactOS demande la fin des envois avant de fermer le
+  handle. À plusieurs processeurs, l'autre bout peut donc lire cette fin (0) avant la coupure (10054), qui suit toujours ;
+  XP coupe directement.
 - SO_RCVBUF et SO_SNDBUF sont gardés, sans effet sur la pile.
 - Les 256 connexions et les 16 Mio sont communs à tous les programmes : un seul peut les prendre.
 - Un appel venu de l'extérieur par la carte n'a pas d'essai dans Mino : `tcp` n'appelle que vers l'extérieur. Les tests de
   `kernel/net` et de `kernel/afd` le font, entre deux machines reliées par un câble simulé.
+
+## Étape 4, cinquième pas — WSAAsyncSelect et les ports de complétion (2026-12-27)
+
+Une fenêtre reçoit les événements de ses sockets, et un programme sert les siens par un port de complétion (scénario
+`async-select`, AMD et Intel, quatre processeurs).
+
+**Ce que `msafd` demande.** WSAAsyncSelect n'est pas un service du noyau. `msafd` ouvre un fichier à lui
+(`\Device\Afd\AsyncSelectHlp`), l'associe à un port de complétion, et y fait un `select` exclusif par socket. Un de ses
+threads attend le port et poste les messages. L'AFD de Mino servait déjà ces `select` ; Io ne savait pas associer un
+fichier à un port.
+
+**Dans Io** (`io_manager::completion::CompletionContext`, `sys::completion::associate_file`, `sys::io_call`).
+- NtSetInformationFile(FileCompletionInformation) associe à un port un tube ou le fichier d'un pilote, une fois pour toutes :
+  `STATUS_INVALID_PARAMETER` s'il est synchrone ou déjà associé. C'est ce que font CreateIoCompletionPort et
+  BindIoCompletionCallback.
+- La fin d'une E/S y met alors un paquet : la clé du fichier, l'ApcContext de l'appel (l'`OVERLAPPED`), son statut et sa
+  longueur. Même si elle finit tout de suite ; pas si l'appel rend une erreur, que son appelant voit ; pas si l'ApcContext
+  est nul (un WSARecv avec un événement). Un thread qui se termine laisse aussi ses paquets.
+- Une APC de fin sur un tel fichier est refusée d'emblée (`STATUS_INVALID_PARAMETER`), comme sur NT.
+
+**La vérification.**
+- Le scénario `async-select` : une réception finie tout de suite, plus tard ou annulée de trois façons ; un tube ; quatre
+  threads qui servent huit connexions, 2 Mio aller et retour, un paquet par appel ; FD_CONNECT, FD_ACCEPT, FD_READ, FD_WRITE et
+  FD_CLOSE ; seize connexions servies par un seul thread, message par message, 5 Mio.
+- Le scénario `thread-kill` tue aussi des threads dont une lecture finit dans un port.
+
+**Écarts et limites.**
+- Un fichier d'un volume ne s'associe pas encore (`STATUS_NOT_IMPLEMENTED`, journalisé une fois) : ses E/S se font dans
+  l'appel.
+- Le nombre de threads qu'un port laisse courir à la fois n'est pas tenu.
+
+**Défauts de ReactOS**, dans ses DLL, vus par la sonde :
+- **Un programme qui ferme un socket surveillé par WSAAsyncSelect peut mourir.** `closesocket` ferme le handle, ce qui met
+  dans le port la fin du `select` en cours, puis libère la structure du socket. Le thread de `msafd` lit ensuite cette
+  structure (`SockAsyncSelectCompletionRoutine`, `dllmain.c`). Vu : `closesocket` suivi d'un `socket`, dont l'ouverture
+  reprend le bloc libéré ; lecture en 0x5D. La branche `master` de ReactOS a le même code (2026-12-27), et leur suivi n'a pas
+  de ticket. Le noyau n'y peut rien : la fin d'un `select` peut précéder de peu la fermeture, et il doit la livrer. La
+  sonde laisse 200 ms à ce thread après chaque fermeture.
+- `connect` sur un socket non bloquant n'apprend sa fin que par une APC : jusqu'à une attente alertable du programme,
+  `getpeername` rend WSAENOTCONN. L'APC réarme alors FD_CONNECT et FD_WRITE, qui viennent une seconde fois.
+- FD_CONNECT et FD_CLOSE sont donnés sans erreur, même quand personne ne répond.
+- BindIoCompletionCallback ne démarre aucun thread : la routine attend que le pool en ait un, par QueueUserWorkItem. Elle ne
+  reçoit jamais d'erreur.
