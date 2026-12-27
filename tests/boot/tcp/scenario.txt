@@ -5,8 +5,8 @@
 # its own server, on four processors:
 # - connect, listen, accept, and what they refuse: nobody there
 #   (WSAECONNREFUSED, 10061), not connected (WSAENOTCONN, 10057), listen before
-#   bind (WSAEINVAL, 10022), a second connect (WSAEISCONN, 10056), an address
-#   taken (WSAEADDRINUSE, 10048);
+#   bind (WSAEINVAL, 10022), an address taken (WSAEADDRINUSE, 10048); a second
+#   connect to the same end succeeds, as in ReactOS: msafd has no WSAEISCONN;
 # - 4 MiB each way at once, every byte checked;
 # - the ends: shutdown (send, WSAESHUTDOWN, 10058), a connection cut or closed
 #   with bytes unread (WSAECONNRESET, 10054);
@@ -32,7 +32,7 @@ expect = [boot] net: address 10.0.2.15 on QEMU's network
 expect = [tcp] started
 expect = [tcp] talk: a question and its answer, each end knows the other
 expect = [tcp] refused: nobody there 10061; not connected, send 10057, recv 10057, listen 10022
-expect = [tcp] refused: then somebody 0, twice 10056; an address taken 10048
+expect = [tcp] refused: then somebody 0, twice 0; an address taken 10048
 expect = [tcp] refused: a port listens again while its connections live
 expect = [tcp] stream: 4 MiB each way, every byte right
 expect = [tcp] end: after shutdown, send 10058, and 5 bytes still come; then 0
