@@ -37,8 +37,8 @@
 //!     from the tree that `cargo xtask rostests-fetch` clones;
 //!   - `icd`: the Mesa ICD of Direct3D (ADR-025), `mesaicd.dll` as
 //!     `cargo xtask icd-build` built and checked it, with its licence
-//!     notices (`xtask/src/icd.rs`). At 50 MiB, it does not fit the ramdisk,
-//!     which the loader takes at 64 MiB at most: the scenario gets a system
+//!     notices (`xtask/src/icd.rs`). At 50 MiB, it is too much for the ramdisk,
+//!     which the loader takes at 128 MiB at most: the scenario gets a system
 //!     disk `C:` of its own, the ramdisk's files and the ICD's (with
 //!     `requires = userland`; no other `disk`, no `app`).
 //!   - `game`: the reference game of M8 (`xtask/src/game.rs`) as
@@ -73,6 +73,9 @@
 //!   a file attached as the master of the secondary IDE channel, which the
 //!   boots share; after the last one, `fsck.vfat -n` must find it clean
 //!   (skipped, with a warning, without dosfstools).
+//! - `ramdisk-free = MIB`: leaves that much free room on the RAM disk, at
+//!   least (4 MiB without it); the loader takes 128 MiB of disk at most
+//!   (`abi::RAMDISK_MAX_BYTES`).
 //! - `disk = target`: attaches a new, blank 128 MiB secondary ATA disk. It is
 //!   never copied from the ramdisk and is not checked as a FAT volume; setup
 //!   scenarios use it as a non-system installation candidate. With `disk =
@@ -208,6 +211,8 @@ pub struct Scenario {
     pub boots: u32,
     /// Guest memory in MiB (`memory`); the QEMU default without it.
     pub memory_mb: Option<u32>,
+    /// Free room of the RAM disk in MiB, at least (`ramdisk-free`).
+    pub ramdisk_free_mib: u32,
     /// Processors of the guest (`smp`, QEMU's `-smp`, ADR-029); without it,
     /// those of `cargo xtask test --smp`, else one.
     pub smp: Option<u32>,
@@ -440,6 +445,7 @@ impl Scenario {
             reboot_target: false,
             boots: 1,
             memory_mb: None,
+            ramdisk_free_mib: 0,
             smp: None,
             audio: None,
             net: false,
@@ -563,6 +569,11 @@ impl Scenario {
                         .filter(|&mib| mib >= 64)
                         .ok_or_else(|| format!("{}: memory `{value}` is not a number of MiB from 64", at()))?;
                     sc.memory_mb = Some(mib);
+                }
+                "ramdisk-free" => {
+                    let mib = value.parse().ok().filter(|&mib| mib >= 1);
+                    sc.ramdisk_free_mib =
+                        mib.ok_or_else(|| format!("{}: ramdisk-free `{value}` is not a number of MiB from 1", at()))?;
                 }
                 "audio" => match value {
                     "hda" => sc.audio = Some(Audio::Hda),
@@ -845,6 +856,9 @@ requires = userland
         assert_eq!(Scenario::parse("x", "expect = a\nmemory = 8192").unwrap().memory_mb, Some(8192));
         assert!(Scenario::parse("x", "expect = a\nmemory = 8G").is_err());
         assert!(Scenario::parse("x", "expect = a\nmemory = 16").is_err(), "too little to boot");
+        assert_eq!(sc.ramdisk_free_mib, 0, "the free room that mkfat leaves");
+        assert_eq!(Scenario::parse("x", "expect = a\nramdisk-free = 62").unwrap().ramdisk_free_mib, 62);
+        assert!(Scenario::parse("x", "expect = a\nramdisk-free = 0").is_err());
         assert_eq!(sc.smp, None, "the processors of --smp, else one");
         assert_eq!(Scenario::parse("x", "expect = a\nsmp = 4").unwrap().smp, Some(4));
         assert!(Scenario::parse("x", "expect = a\nsmp = 0").is_err(), "no processor");

@@ -1,0 +1,15 @@
+# The RAM disk of the boot holds the userland. The loader takes 128 MiB at most
+# (abi::RAMDISK_MAX_BYTES); no other scenario comes near it. This one leaves
+# 125 MiB free on its disk, a volume of 127 MiB with its FATs: the firmware
+# finds that much memory in one piece below 4 GiB, and the kernel mounts the
+# volume, reads it, and has enough left for the self-tests of phase 1.
+ramdisk-free = 125
+cpus    = default
+timeout = 120
+
+expect = [boot] Io: boot volume \Device\Ramdisk0 (FAT32, 13
+expect = [smoke] Mm: PFN round trip ok
+expect = [smoke] Ps: a process reserved 256 MiB and committed it page by page
+expect = [smoke] Io: the installer's engine holds back a thread's termination
+
+forbid = *** STOP:

@@ -11,6 +11,11 @@
 /// 256 is enough for any QEMU or real machine memory map.
 pub const MEMORY_MAP_MAX: usize = 256;
 
+/// The largest RAM disk that the loader takes: 128 MiB. It keeps its memory for
+/// as long as the system runs, half of what a scenario gives to QEMU: what does
+/// not have to be there at boot goes to a system disk.
+pub const RAMDISK_MAX_BYTES: u64 = 128 * 1024 * 1024;
+
 // ── Top-level handoff struct ─────────────────────────────────────────────────
 
 /// Passed (by reference) from the bootloader to `kernel_main`.

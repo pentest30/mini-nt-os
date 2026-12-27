@@ -22,9 +22,6 @@ use uefi::{
 
 /// Maximum size of the kernel file: 16 MiB.
 const KERNEL_MAX_SIZE: usize = 16 * 1024 * 1024;
-/// Maximum size of the ramdisk: 64 MiB. It holds the userland of the boot
-/// volume, the KnownDLLs of `\WINDOWS\system32` included (M4).
-const RAMDISK_MAX_SIZE: usize = 64 * 1024 * 1024;
 
 /// Filenames on the ESP (in the root directory).
 const KERNEL_FILENAME: &CStr16 = uefi::cstr16!("kernel.elf");
@@ -218,7 +215,7 @@ fn rd64(b: &[u8], at: usize) -> u64 {
 }
 
 pub fn load_optional_ramdisk(bt: &BootServices) -> Option<(u64, u64)> {
-    load_file(bt, RAMDISK_FILENAME, RAMDISK_MAX_SIZE, false)
+    load_file(bt, RAMDISK_FILENAME, abi::RAMDISK_MAX_BYTES as usize, false)
 }
 
 fn load_file(bt: &BootServices, filename: &CStr16, max_size: usize, require_present: bool) -> Option<(u64, u64)> {
