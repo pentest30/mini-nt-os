@@ -2493,7 +2493,8 @@ clavier, le mot n'est que des touches système ; à la fin, « cow » va au cham
 Vu au M9, le 2026-12-27, en ouvrant une page dans Firefox 3.6.28 : les couleurs et les images étaient justes, mais il
 n'y avait aucun texte, ni dans la page ni dans les menus. Des bandes restaient noires : la barre de menus, le bord gauche,
 la barre d'état. Les deux causes ont été séparées par trois runs : sans aucun de ces services, rien ne va ; avec le premier
-seul, le texte est là et les bandes restent ; avec les deux premiers, la fenêtre est entière.
+seul, le texte est là, mais la barre de menus n'est pas venue pendant la minute où le run l'a attendue ; avec les deux
+premiers, elle vient dans la même seconde que le texte, et la fenêtre est entière.
 
 | Service | Qui l'appelle | Sans lui |
 |---|---|---|

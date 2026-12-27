@@ -1,5 +1,15 @@
 # Notes de passation
 
+- **Firefox 3.6.28 affiche une page et enregistre 100 Mio au SHA-256 juste** (`claude/m9-firefox`, M9, `xtask` et `tests` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-7--firefox-3628-2026-12-27)). **Le second critère du M9 est coché.**
+  - **Fait** : Firefox dans le banc des applications (`cargo xtask fetch-apps --app firefox`) ; plusieurs serveurs `http` par
+    scénario ; le banc attend un fichier entier (`size`) ou un pixel (`pixel`), et calcule un SHA-256.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs, sur le PC du mainteneur) : `app-firefox`.
+  - **Pas vérifié** : HTTPS, un site d'Internet, le réseau dans VirtualBox. La CI ne lance pas ce scénario : l'installeur
+    reste sur le PC du mainteneur.
+  - **Dépend** de la branche `claude/m9-gdi-firefox` (l'entrée suivante).
+  - **Ensuite** : le reste du M9, le matériel réel : AHCI, NVMe, USB (xHCI, clavier, souris), l'extinction par ACPI.
+
 - **Firefox dessine son texte** (`claude/m9-gdi-firefox`, M9, `win32k`, `ntoskrnl`, `libs/glyph`, `abi` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-52--ce-que-firefox-demande-à-gdi-ntgdimodifyworldtransform-ntgdioffsetrgn-ntgdigetglyphoutline)).
   - **Fait** : la transformation du monde identité acceptée, OffsetRgn d'une région complexe, les mesures d'un glyphe.

@@ -54,8 +54,9 @@ pub struct App {
 /// `steps`, the probe goes through the program's windows instead, the
 /// scenario's `keys` typed at the label each step prints (`start`, `close`,
 /// `window TEXT => LABEL`, `no-window TEXT => LABEL`, `child TEXT =>
-/// LABEL`, `clipboard => LABEL`: `run_window_route` of
-/// `tests/native/appbench.c`).
+/// LABEL`, `clipboard => LABEL`, `size BYTES PATH => LABEL` for a file that has
+/// all its bytes, `pixel X Y RRGGBB => LABEL` for what the screen shows:
+/// `run_window_route` of `tests/native/appbench.c`).
 #[derive(Clone, Copy)]
 pub struct Route {
     pub command: &'static str,
@@ -235,6 +236,45 @@ const OPENOFFICE_ROUTE_STEPS: &[&str] = &[
     "clipboard => copied",
     "close",
 ];
+
+/// Firefox's route, on the network of the scenario: a page of `xtask`'s HTTP
+/// servers (`crate::http`), whose title and colours the probe waits for, then its
+/// link, whose file it saves. The keys are in `tests/boot/app-firefox/scenario.txt`.
+const FIREFOX_ROUTE_STEPS: &[&str] = &[
+    "start http://10.0.2.100/",
+    "window Mino route => page titled",
+    "pixel 11 170 fefeff => text drawn",
+    "pixel 500 40 d4d0c8 => menu bar drawn",
+    "pixel 100 275 8020a0 => script drawn",
+    "pixel 58 361 c03020 => red picture",
+    "pixel 158 361 20a040 => green picture",
+    "pixel 258 361 e0c020 => yellow picture",
+    "window Opening MINO.BIN => file asked",
+    "size 104857600 C:\\APPS\\MINO.BIN => downloaded",
+    "close",
+];
+
+/// The preferences of Firefox's route, in a profile of its own (`C:\APPS`):
+/// - nothing to ask at a first start, nothing to look for on the Internet, which
+///   the scenario does not reach;
+/// - one connection at a time with each server, which is all that QEMU carries to
+///   `xtask` (`crate::http`); Firefox's own figure is 15.
+const FIREFOX_ROUTE_PREFERENCES: &str = r#"user_pref("app.update.enabled", false);
+user_pref("browser.download.dir", "C:\\APPS");
+user_pref("browser.download.folderList", 2);
+user_pref("browser.rights.3.shown", true);
+user_pref("browser.safebrowsing.enabled", false);
+user_pref("browser.safebrowsing.malware.enabled", false);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("extensions.blocklist.enabled", false);
+user_pref("network.http.max-connections-per-server", 1);
+user_pref("network.http.max-persistent-connections-per-server", 1);
+"#;
+
+fn firefox_route_files() -> Vec<(&'static str, Vec<u8>)> {
+    vec![("user.js", FIREFOX_ROUTE_PREFERENCES.as_bytes().to_vec())]
+}
 
 /// Dev-C++'s configuration for the route (`-c C:\APPS`): the keys it
 /// writes itself once its first-time configuration is done (`First=0`, its
@@ -474,6 +514,9 @@ pub enum Kind {
     Inno,
     /// SumatraPDF's own installer: `/s`.
     Sumatra,
+    /// Firefox's: a self-extracting archive, which gives its Nullsoft
+    /// `setup.exe` `-ms`, but not `/S`.
+    Mozilla,
 }
 
 /// Where the installers are on the system disk.
@@ -483,7 +526,7 @@ pub const PROBE_FILE: &str = "PROBE.TXT";
 /// The log the installer writes, when it writes one.
 const INSTALL_LOG: &str = r"C:\APPS\INSTALL.LOG";
 
-pub const APPS: [App; 10] = [
+pub const APPS: [App; 11] = [
     App {
         id: "7zip",
         name: "7-Zip 9.20",
@@ -694,6 +737,27 @@ pub const APPS: [App; 10] = [
             steps: OPENOFFICE_ROUTE_STEPS,
         }),
     },
+    App {
+        id: "firefox",
+        name: "Firefox 3.6.28",
+        file: "Firefox Setup 3.6.28.exe",
+        url: "https://archive.mozilla.org/pub/firefox/releases/3.6.28/win32/en-US/Firefox%20Setup%203.6.28.exe",
+        size: 8_624_296,
+        sha256: "f052c3ad26adba7d2855c048b8f675a1dd2b03c5b8d7de5f0c7518fc2ee2872f",
+        kind: Kind::Mozilla,
+        program: r"C:\Program Files\Mozilla Firefox\firefox.exe",
+        free_mib: 384,
+        install_seconds: 600,
+        program_seconds: 60,
+        memory_mb: 512,
+        route: Some(Route {
+            command: r#""C:\Program Files\Mozilla Firefox\firefox.exe" -no-remote -profile C:\APPS"#,
+            seconds: 300,
+            files: firefox_route_files,
+            output: r"C:\APPS\MINO.BIN",
+            steps: FIREFOX_ROUTE_STEPS,
+        }),
+    },
 ];
 
 /// The application `id` of the bench.
@@ -826,6 +890,7 @@ pub fn probe_commands_for(app: &App, interactive: bool) -> String {
         Kind::NsisSetup => (format!(r#""{installer}" /S /GUILEVEL=qn /PARAM1="/l*v {INSTALL_LOG}""#), true),
         Kind::Inno => (format!(r#""{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{INSTALL_LOG}""#), true),
         Kind::Sumatra => (format!(r#""{installer}" /s"#), false),
+        Kind::Mozilla => (format!(r#""{installer}" -ms"#), false),
     };
     let install = if interactive { format!(r#""{installer}""#) } else { install };
     let mut text = format!("name={}\r\ninstall={install}\r\n", app.name);

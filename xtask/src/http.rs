@@ -1,11 +1,13 @@
 //! The HTTP server (RFC 9112) of a scenario's network (`http = ADDRESS:PORT`):
-//! `GET /N` gives N bytes that anyone can work out, for the guest to download
-//! and to check.
+//! - `/N`, or `/N/NAME`: N bytes that anyone can work out, for the guest to
+//!   download and to check;
+//! - `/color/RRGGBB`: a picture of that colour;
+//! - `/`: a page for a browser ([`PAGE`]).
 //!
-//! QEMU calls the server once, when it starts, and puts there whatever the guest
-//! sends to that address, one connection after the other: the server sees one
-//! stream and never the end of a connection. So each answer says its length, and
-//! the guest has one connection at a time.
+//! QEMU calls the server once for each `http` line, when it starts, and puts there
+//! whatever the guest sends to that address, one connection after the other: the
+//! server sees one stream and never the end of a connection. So each answer says
+//! its length, and the guest has one connection at a time with each address.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -18,6 +20,10 @@ use crate::Result;
 const MOST: u64 = 1 << 30;
 /// The longest request, its headers included.
 const REQUEST: usize = 0x1_0000;
+
+/// A page for the browsers of XP's days: a style sheet, a script that paints a
+/// part of it, pictures from three other addresses, a link to a download.
+const PAGE: &str = include_str!("http_page.html");
 
 /// Starts a server that runs until `xtask` ends, and gives its address, which
 /// only the host reaches.
@@ -79,20 +85,61 @@ fn serve(mut stream: TcpStream) {
     let _ = writer.join();
 }
 
+/// A picture of 16 by 16 pixels of the colour `rgb` (BMP, 24 bits a pixel).
+fn picture(rgb: u32) -> Vec<u8> {
+    const SIDE: u32 = 16;
+    let bits = SIDE * SIDE * 3;
+    let mut bmp = b"BM".to_vec();
+    for field in [54 + bits, 0, 54, 40, SIDE, SIDE, 1 | 24 << 16, 0, bits, 0, 0, 0, 0] {
+        bmp.extend(field.to_le_bytes());
+    }
+    bmp.extend((0..SIDE * SIDE).flat_map(|_| [rgb as u8, (rgb >> 8) as u8, (rgb >> 16) as u8]));
+    bmp
+}
+
+/// What an answer brings.
+enum Body {
+    Whole(Vec<u8>),
+    /// That many of the bytes of [`pieces`].
+    Pieces(u64),
+}
+
+/// What the server has at `path`, with its type.
+fn find(path: &str) -> Option<(&'static str, Body)> {
+    if path == "/" {
+        return Some(("text/html; charset=utf-8", Body::Whole(PAGE.as_bytes().to_vec())));
+    }
+    let mut names = path.strip_prefix('/')?.splitn(2, '/');
+    let (first, second) = (names.next()?, names.next());
+    if first == "color" {
+        return Some(("image/bmp", Body::Whole(picture(u32::from_str_radix(second?, 16).ok()?))));
+    }
+    let length = first.parse().ok().filter(|&length| length <= MOST)?;
+    Some(("application/octet-stream", Body::Pieces(length)))
+}
+
 /// Answers `request`, whose body, if it has one, is taken for the next request.
 fn answer(back: &mut impl Write, request: &str) -> std::io::Result<()> {
     let mut line = request.lines().next().unwrap_or_default().split(' ');
     let (method, path) = (line.next().unwrap_or_default(), line.next().unwrap_or_default());
-    let length = path.strip_prefix('/').and_then(|name| name.parse().ok()).filter(|&length| length <= MOST);
-    let (status, length) = match (method, length) {
-        ("GET" | "HEAD", Some(length)) => ("200 OK", length),
-        ("GET" | "HEAD", None) => ("404 Not Found", 0),
-        _ => ("501 Not Implemented", 0),
+    let nothing = |status| (status, "text/plain", Body::Whole(Vec::new()));
+    let (status, kind, body) = match (method, find(path)) {
+        ("GET" | "HEAD", Some((kind, body))) => ("200 OK", kind, body),
+        ("GET" | "HEAD", None) => nothing("404 Not Found"),
+        _ => nothing("501 Not Implemented"),
     };
-    write!(back, "HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\n\r\n")?;
-    if method == "GET" {
-        for piece in pieces(length) {
-            back.write_all(&piece)?;
+    let length = match &body {
+        Body::Whole(bytes) => bytes.len() as u64,
+        Body::Pieces(length) => *length,
+    };
+    write!(back, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n\r\n")?;
+    match body {
+        _ if method != "GET" => {}
+        Body::Whole(bytes) => back.write_all(&bytes)?,
+        Body::Pieces(length) => {
+            for piece in pieces(length) {
+                back.write_all(&piece)?;
+            }
         }
     }
     back.flush()
@@ -131,8 +178,8 @@ mod tests {
             .unwrap();
         client.write_all(b"/5 HTTP/1.1\r\n\r\nGET /70000 HTTP/1.1\r\n\r\n").unwrap();
         let head = |status: &str, length: u32| {
-            format!("HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\n\r\n")
-                .into_bytes()
+            let kind = if status == "200 OK" { "application/octet-stream" } else { "text/plain" };
+            format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n\r\n").into_bytes()
         };
         let expected = [
             head("200 OK", 5),
@@ -147,5 +194,22 @@ mod tests {
         let mut got = vec![0; expected.len()];
         client.read_exact(&mut got).unwrap();
         assert!(got == expected);
+    }
+
+    #[test]
+    fn a_browser_finds_the_page_and_what_it_names() {
+        let of = |path: &str| {
+            let mut back = Vec::new();
+            answer(&mut back, &format!("GET {path} HTTP/1.1\r\n\r\n")).unwrap();
+            back
+        };
+        assert!(of("/").starts_with(b"HTTP/1.1 200 OK\r\nContent-Type: text/html"));
+        assert_eq!(PAGE.matches("/color/").count(), 3);
+        assert!(of("/color/c03020").ends_with(&[0x20, 0x30, 0xc0]));
+        assert_eq!(picture(0).len(), 54 + 768);
+        assert_eq!(of("/104857/MINO.BIN"), of("/104857"));
+        for none in ["/favicon.ico", "/color", "/color/red", "color", "/2000000000"] {
+            assert!(of(none).starts_with(b"HTTP/1.1 404"), "{none}");
+        }
     }
 }
