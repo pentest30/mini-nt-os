@@ -15,7 +15,7 @@
 //! datagrams to the one it asked for go behind the others, whose turn comes
 //! then.
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::net::{Ipv4Addr, SocketAddrV4};
@@ -69,7 +69,6 @@ pub enum SendError {
 }
 
 struct Port {
-    id: u32,
     socket: SocketHandle,
     /// The only end it hears, once connected.
     peer: Option<SocketAddrV4>,
@@ -77,6 +76,8 @@ struct Port {
     /// The cost of `received`, and the most it can be.
     held: usize,
     window: usize,
+    /// The cost of what it sent that has not left.
+    sent: usize,
 }
 
 /// A datagram that waits to leave.
@@ -92,7 +93,8 @@ struct Outgoing {
 }
 
 pub(crate) struct Udp {
-    ports: Vec<Port>,
+    /// By their identifier.
+    ports: BTreeMap<u32, Port>,
     /// The last port's; an identifier is never given twice.
     last: u32,
     held: usize,
@@ -112,7 +114,7 @@ fn endpoint(end: SocketAddrV4) -> IpEndpoint {
 impl Udp {
     pub(crate) fn new() -> Self {
         Self {
-            ports: Vec::new(),
+            ports: BTreeMap::new(),
             last: 0,
             held: 0,
             outgoing: VecDeque::new(),
@@ -137,21 +139,21 @@ impl Udp {
         socket.bind(IpListenEndpoint { addr: address.map(IpAddress::Ipv4), port }).ok()?;
         self.last = self.last.checked_add(1)?;
         let socket = sockets.add(socket);
-        self.ports.push(Port { id: self.last, socket, peer: None, received: VecDeque::new(), held: 0, window });
+        let port = Port { socket, peer: None, received: VecDeque::new(), held: 0, window, sent: 0 };
+        self.ports.insert(self.last, port);
         Some(UdpPort(self.last))
     }
 
     /// Closes `port`: what it received is lost, what it sent still leaves.
     pub(crate) fn close(&mut self, sockets: &mut SocketSet<'static>, port: UdpPort) {
-        if let Some(at) = self.ports.iter().position(|open| open.id == port.0) {
-            let port = self.ports.swap_remove(at);
+        if let Some(port) = self.ports.remove(&port.0) {
             sockets.remove(port.socket);
             self.held -= port.held;
         }
     }
 
     fn port(&mut self, port: &UdpPort) -> Option<&mut Port> {
-        self.ports.iter_mut().find(|open| open.id == port.0)
+        self.ports.get_mut(&port.0)
     }
 
     pub(crate) fn set_window(&mut self, port: &UdpPort, window: usize) {
@@ -189,10 +191,15 @@ impl Udp {
         self.port(port).map_or(0, |port| port.received.iter().map(|datagram| datagram.data.len()).sum())
     }
 
+    /// Whether a datagram, which may be empty, waits in `port`.
+    pub(crate) fn is_readable(&self, port: &UdpPort) -> bool {
+        self.ports.get(&port.0).is_some_and(|port| !port.received.is_empty())
+    }
+
     /// Takes the datagrams of a frame out of the sockets. One that has no room is
     /// lost; an empty queue has room for any.
     pub(crate) fn collect(&mut self, sockets: &mut SocketSet<'static>) {
-        for port in &mut self.ports {
+        for port in self.ports.values_mut() {
             let socket = sockets.get_mut::<udp::Socket>(port.socket);
             while let Ok((data, metadata)) = socket.recv() {
                 let IpAddress::Ipv4(address) = metadata.endpoint.addr;
@@ -211,13 +218,9 @@ impl Udp {
     /// Whether `port`, which may have `window` bytes on their way, can send
     /// `length` more now. One that has none can always.
     pub(crate) fn has_room(&self, port: &UdpPort, length: usize, window: usize) -> bool {
-        let sent = self.in_flight(port);
+        let sent = self.ports.get(&port.0).map_or(0, |port| port.sent);
         let cost = length + OVERHEAD;
         (sent == 0 || sent + cost <= window) && self.outgoing_bytes + cost <= OUTGOING_BYTES
-    }
-
-    fn in_flight(&self, port: &UdpPort) -> usize {
-        self.outgoing.iter().filter(|datagram| datagram.port == port.0).map(|datagram| cost(&datagram.data)).sum()
     }
 
     /// The datagrams of `port` that have not left.
@@ -238,6 +241,9 @@ impl Udp {
             return Err(SendError::Full);
         }
         self.outgoing_bytes += cost(&data);
+        if let Some(port) = self.port(port) {
+            port.sent += cost(&data);
+        }
         self.outgoing.push_back(Outgoing { port: port.0, from, to, hop, data, end: now + LIFE });
         Ok(())
     }
@@ -273,6 +279,10 @@ impl Udp {
             if gone {
                 let datagram = self.outgoing.remove(at).expect("it was there");
                 self.outgoing_bytes -= cost(&datagram.data);
+                // It may be closed since.
+                if let Some(port) = self.ports.get_mut(&datagram.port) {
+                    port.sent -= cost(&datagram.data);
+                }
             } else {
                 at += 1;
             }
