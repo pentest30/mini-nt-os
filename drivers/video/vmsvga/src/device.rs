@@ -539,7 +539,7 @@ impl<P: Ports + Send> SvgaFile<P> {
     }
 }
 
-impl<P: Ports + Send> DeviceControl for SvgaFile<P> {
+impl<P: Ports + Send + 'static> DeviceControl for SvgaFile<P> {
     fn control(&self, control: &Control, request: &Arc<Request>) -> Result<Io, NtStatus> {
         match control.code {
             IOCTL_SVGA_GET_PARAMETER => self.get_parameter(control),

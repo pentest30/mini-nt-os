@@ -289,6 +289,9 @@ impl EndpointFile {
             // Those that wait go first.
             let queued = endpoint.waiting.iter().any(|waiting| matches!(waiting.work, Work::Send(_)));
             let end = if queued { None } else { send.give(stack, bound, endpoint.send_window, now) };
+            if end.is_none() {
+                endpoint.rearm(AFD_EVENT_SEND);
+            }
             let immediate = info.immediate(endpoint.non_blocking);
             end_or_wait(endpoint, end, immediate, request, Work::Send(send))
         })
@@ -304,6 +307,7 @@ impl EndpointFile {
             let bound = endpoint.bound.as_ref().ok_or(STATUS_INVALID_PARAMETER)?;
             let queued = endpoint.waiting.iter().any(|waiting| matches!(waiting.work, Work::Receive(_)));
             let end = if queued { None } else { receive.take(stack, bound) };
+            endpoint.rearm(AFD_EVENT_RECEIVE);
             let immediate = info.immediate(endpoint.non_blocking);
             end_or_wait(endpoint, end, immediate, request, Work::Receive(receive))
         })

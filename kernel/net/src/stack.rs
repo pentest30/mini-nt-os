@@ -353,6 +353,14 @@ impl Stack {
         self.udp.has_room(port, length, window)
     }
 
+    /// Whether a datagram, which may be empty, waits in `port`.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn is_readable_udp(&self, port: &UdpPort) -> bool {
+        self.udp.is_readable(port)
+    }
+
     /// Whether a datagram of `length` bytes from `from`, 0.0.0.0 if any address
     /// will do, can go to `to`: the ends of the datagram, and its next hop.
     fn check_udp(

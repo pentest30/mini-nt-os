@@ -153,7 +153,7 @@ impl Bench {
 fn ask(file: &Opened, code: u32, input: &[u8], output: usize, user: &dyn UserMemory) -> (Result<Io, NtStatus>, Ended) {
     let (request, ended) = request_of(8);
     let output = vec![0; output];
-    (file.control(&Control { code, input, output: &output, user }, &request), ended)
+    (file.control(&Control { code, input, input_address: 0, output: &output, user }, &request), ended)
 }
 
 /// A request that ends at once.
@@ -707,7 +707,8 @@ fn a_wait_is_cancelled_with_its_thread_or_its_file() {
     let fence = execute(&file, 0, &NOP).unwrap();
     let input = SvgaWait { fence, timeout_us: 1000, flags: 0 }.to_bytes();
     let output = [0; 16];
-    let control = Control { code: IOCTL_SVGA_WAIT_FENCE, input: &input, output: &output, user: &NoUserMemory };
+    let control =
+        Control { code: IOCTL_SVGA_WAIT_FENCE, input: &input, input_address: 0, output: &output, user: &NoUserMemory };
     let (request, ended) = request_of(12);
     assert_eq!(file.control(&control, &request), Ok(Io::Pending));
     let (_, kept) = wait(&file, fence, 1000);

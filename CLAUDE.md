@@ -955,7 +955,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `Request::wait_cancelled`, un client LPC désinscrit) ; une attente en mode noyau doit être bornée par le noyau ; une
   boucle modale de win32k passe par `queue::check_end`. Un APC noyau normal, donc la suspension, tombe encore au milieu
   d'un service : `ke::apc::CriticalRegion` là où d'autres threads attendent la suite (`io::request::Deferred`).
-  Scénario `thread-kill` (`tests/native/killthr1.c` : 34 sortes de fins, les pools et les pages libres avant et après,
+  Scénario `thread-kill` (`tests/native/killthr1.c` : 35 sortes de fins, les pools et les pages libres avant et après,
   moins ce qu'un processus vivant garde, ses événements, par SystemHandleInformation, et ses threads GUI, par leur TEB).
   Une référence prise sous un verrou par `Weak::upgrade` peut être la dernière : la lâcher une fois le verrou rendu, si
   sa destruction le prend (`ps::ethread::client_exists`).
@@ -1000,7 +1000,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `bind`, `connect`, `sendto`, `recvfrom`, les appels qui attendent, non bloquants ou asynchrones ; `\Device\Tcp`
   (`afd::Tcp`, `abi::tdi`) donne la liste que `wshtcpip` lit à chaque `bind` ; les datagrammes attendent dans une file de
   Mino, et un voisin muet n'arrête que les siens ; scénario `udp` (`tests/native/udp1.c`, quatre processeurs, le serveur
-  TFTP de QEMU), où la feature `net-qemu-address` donne l'adresse. Pas encore : TCP, `select`, DHCP. Le PC du
+  TFTP de QEMU), où la feature `net-qemu-address` donne l'adresse. `select`, WSAEventSelect et WSAEnumNetworkEvents
+  (`afd::select` : ce qu'un socket permet, calculé après chaque changement sous le verrou ; un contrôle trouve les fichiers
+  et les événements que nomment les handles de son appelant, `io::device_file::UserMemory`) ; scénario `select`
+  (`tests/native/select1.c`). Pas encore : TCP, WSAAsyncSelect, DHCP. Le PC du
   mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
