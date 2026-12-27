@@ -162,6 +162,8 @@ fn a_select_sees_what_the_programs_change() {
     });
     assert!(full.is_ok());
     assert_eq!(socket.select(ENDLESS, &[(4, WRITE)]), None);
+    set(&*socket.file, AFD_INFO_SEND_WINDOW_SIZE, 200).unwrap();
+    assert_eq!(socket.selected(), [], "room for a small one only");
     set(&*socket.file, AFD_INFO_SEND_WINDOW_SIZE, 100_000).unwrap();
     assert_eq!(socket.selected(), [success(&[(4, WRITE)])], "at once: its thread was not needed");
 

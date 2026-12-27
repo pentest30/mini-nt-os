@@ -12,7 +12,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 2 | La crate `kernel/net` et `smoltcp`, la boucle locale, un `ping` | fait |
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
-| 4 | AFD : ouvrir un socket (fait), UDP (fait), TCP en client puis en serveur, `select`, les événements | en cours |
+| 4 | AFD : ouvrir un socket (fait), UDP (fait), `select` et les événements (faits), TCP en client puis en serveur | en cours |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
 | 7 | Le navigateur, au choix du mainteneur | |
@@ -320,5 +320,52 @@ machine éteinte n'arrête qu'elle-même. Un datagramme dont le voisin se tait e
 - La place des envois (1 Mio) est commune à tous les programmes : quelques sockets à grand tampon qui parlent à un voisin
   muet font attendre ceux des autres, boucle locale comprise, jusqu'à 3 s.
 - Pas encore : ReadFile et WriteFile sur un socket, IP_TTL et les autres options que `wshtcpip` donne à `\Device\Tcp`,
-  les groupes de diffusion, `select` et les événements.
+  les groupes de diffusion.
 - La carte n'a d'adresse que dans les scénarios (`net-qemu-address`) : DHCP viendra à l'étape 5.
+
+## Étape 4, troisième pas — `select` et les événements (2026-12-27)
+
+Un programme attend plusieurs sockets à la fois : `select`, et WSAEventSelect avec WSAEnumNetworkEvents (scénario
+`select`, AMD et Intel, quatre processeurs). Les sockets sont ceux d'UDP ; TCP n'y ajoutera que ses propres événements.
+
+**Un contrôle qui nomme d'autres fichiers.** AFD_SELECT donne les handles de ses sockets, AFD_EVENT_SELECT celui d'un
+événement. Un contrôle d'Io connaît donc maintenant les handles de son appelant (`UserMemory::device_file`, `event`), et
+AFD y reconnaît les fichiers qui sont les siens. Il les cherche avant de prendre son verrou : si le programme ferme un
+handle au même moment, la référence d'AFD est la dernière, et la lâcher ferme le socket, qui prend ce verrou.
+
+**Un niveau, pas un compte de ce qui s'est passé** (`afd::select`). Ce qu'on peut faire d'un socket est calculé après
+chaque changement, sous le verrou, pour ceux que quelqu'un surveille : un datagramme attend, ou il y a la place d'en
+envoyer un. Rien n'est donc à tenir à jour ailleurs, et rien ne peut être oublié.
+- Un `select` finit dès qu'un de ses sockets a quelque chose, ou à son heure. Le thread du réseau tient cette heure : une
+  attente qui en a une le réveille, car il dort peut-être sans fin.
+- Un socket fermé pendant l'attente la finit : WSAENOTSOCK chez le programme, comme `msafd` le traduit.
+- WSAEventSelect suit XP : un événement se note une fois, et de nouveau après l'appel qui y répond, une réception pour
+  FD_READ, un envoi resté sans place pour FD_WRITE. ReactOS rend à WSAEnumNetworkEvents tout l'état du socket, ce que le
+  programme n'a pas demandé compris ; Mino, ce qu'il a demandé.
+
+**Ce que `msafd` attend, et qui ne se voit pas dans la signature** : la réponse d'AFD_ENUM_NETWORK_EVENTS va dans le tampon
+d'entrée, l'appel n'en donnant pas d'autre (`Control::input_address`). Ses codes d'erreur sont rangés par les numéros de Winsock
+(FD_READ_BIT…), pas par ceux d'AFD.
+
+**Ce qui est borné** : 1 024 sockets par `select` (`msafd` en donne 64 au plus à un programme ordinaire), 16 384 pour tous
+ceux qui attendent.
+
+**La vérification.**
+- Le scénario `select` : ce qui est là, à lire et à écrire ; 30, 250 et 1 000 ms sur un réseau où rien ne se passe ; trois
+  sockets, un datagramme puis une fermeture par un autre thread ; FD_WRITE, puis FD_READ une fois par réception ; quatre
+  threads qui servent chacun huit sockets, 6 400 datagrammes tous trouvés, en 3,5 s environ sous TCG ; la réponse de TFTP
+  par la carte.
+- Le scénario `thread-kill` tue aussi des threads dans un `select`.
+- Sur l'hôte : chaque socket d'un `select`, son heure, ce qui la finit, les handles et les longueurs faux, les limites ;
+  ce qu'un événement note, rend et rappelle.
+- Quarante-huit altérations du code : 47 vues d'abord, la dernière après un test de plus (la place d'un petit datagramme
+  n'est pas celle du plus long).
+
+**Écarts et limites.**
+- Pas encore : WSAAsyncSelect, les messages de Winsock à une fenêtre. Son fichier de contrôle demande un port de
+  complétion (FileCompletionInformation), qu'Io ne sait pas associer à un fichier. L'appel réussit, sans rien envoyer à la
+  fenêtre : `msafd` ne regarde pas l'erreur. Le journal nomme la classe refusée.
+- Une place pour le plus long datagramme (1 472 octets) fait dire qu'on peut écrire.
+- Un socket fermé en réception par `shutdown` n'est jamais prêt à lire, comme dans ReactOS.
+- Les 16 384 sockets surveillés sont communs à tous les programmes : un seul peut les prendre. Le `select` d'un autre
+  échoue alors au lieu d'attendre, et `msafd`, qui ne regarde pas l'erreur, dit prêts tous ses sockets.

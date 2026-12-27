@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **Un programme attend plusieurs sockets** (`claude/m9-afd-select`, M9, `kernel/afd`, `kernel/net`, `io`, `abi`,
+  `ntoskrnl` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-troisième-pas--select-et-les-événements-2026-12-27)).
+  - **Fait** : `select`, WSAEventSelect et WSAEnumNetworkEvents, sur les sockets UDP. Un contrôle d'Io trouve les fichiers
+    et les événements que désignent les handles de son appelant : `accept` en aura besoin aussi.
+  - **Vérifié** le 2026-12-27 (AMD, Intel) : `select` et `udp` à quatre processeurs, `winsock`, `net-ping`, `thread-kill`.
+  - **Pas fait** : WSAAsyncSelect, qui demande d'associer un port de complétion à un fichier de pilote. L'appel
+    réussit et la fenêtre ne reçoit rien.
+  - **Pas vérifié** : dans VirtualBox.
+  - **Ensuite** : TCP, en client puis en serveur.
+
 - **Un programme envoie et reçoit en UDP** (`claude/m9-afd-udp`, M9, `kernel/net`, `kernel/afd`, `io`, `abi`,
   `ntoskrnl`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-deuxième-pas--udp-2026-12-26)).
@@ -9,8 +20,6 @@
     (AMD, Intel), ce dernier aussi à quatre processeurs.
   - **À retenir** : `bind` rend 0 dans le bloc d'état, sinon `msafd` ferme un handle au hasard.
   - **Pas vérifié** : dans VirtualBox.
-  - **Ensuite** : `select` et les événements (AFD_SELECT nomme d'autres sockets par leur handle, ce qu'un contrôle ne sait
-    pas encore trouver), puis TCP en client.
 
 - **Un programme ouvre des sockets** (`claude/m9-afd-ouverture`, M9, `kernel/afd`, `io`, `abi`, `ntoskrnl` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-premier-pas--ouvrir-un-socket-2026-12-26)).

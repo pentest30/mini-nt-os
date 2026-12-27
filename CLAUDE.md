@@ -1000,7 +1000,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `bind`, `connect`, `sendto`, `recvfrom`, les appels qui attendent, non bloquants ou asynchrones ; `\Device\Tcp`
   (`afd::Tcp`, `abi::tdi`) donne la liste que `wshtcpip` lit à chaque `bind` ; les datagrammes attendent dans une file de
   Mino, et un voisin muet n'arrête que les siens ; scénario `udp` (`tests/native/udp1.c`, quatre processeurs, le serveur
-  TFTP de QEMU), où la feature `net-qemu-address` donne l'adresse. Pas encore : TCP, `select`, DHCP. Le PC du
+  TFTP de QEMU), où la feature `net-qemu-address` donne l'adresse. `select`, WSAEventSelect et WSAEnumNetworkEvents
+  (`afd::select` : ce qu'un socket permet, calculé après chaque changement sous le verrou ; un contrôle trouve les fichiers
+  et les événements que nomment les handles de son appelant, `io::device_file::UserMemory`) ; scénario `select`
+  (`tests/native/select1.c`). Pas encore : TCP, WSAAsyncSelect, DHCP. Le PC du
   mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
