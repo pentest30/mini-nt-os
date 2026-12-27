@@ -425,7 +425,8 @@ le dernier accusé de réception :
 - Une connexion dont les deux fins sont dites attend encore les segments en retard. Quand les 256 places étaient prises, Mino
   jetait son socket aussitôt, avant qu'il ait accusé réception de la dernière fin. Maintenant, celle qui attend depuis le
   plus longtemps lui laisse sa place (`Tcp::rest`).
-- Un accusé peut manquer quand même : un câble le perd, ou sa connexion doit laisser sa place avant qu'il parte. L'autre
+- Un accusé peut manquer quand même : un câble le perd, et l'essai plus bas montre qu'il en manque aussi sur la boucle
+  locale, pour une raison qui n'est pas établie. L'autre
   machine ne répond alors pas à l'appel, elle redit sa fin. L'appelant doit la refuser (RFC 9293, 3.10.7.3), ce qui la
   libère. `smoltcp` ne refuse qu'un simple accusé et se tait devant une fin ou des données : les deux s'attendaient. Mino
   lui présente ce segment comme un simple accusé (`Tcp::hear_caller`), et l'appel aboutit à sa copie suivante.
@@ -457,12 +458,12 @@ aucun).
 - TCP_NODELAY sur un socket accepté reste sans effet : `wshtcpip` le garde pour un `bind` qui ne vient pas. Celui du socket
   qui écoute passe aux connexions qu'il accepte.
 - `shutdown(SD_BOTH)` finit la connexion après les envois ; ReactOS la coupe.
-- Fermer un socket qui a des octets non lus coupe la connexion, mais `closesocket` de `msafd` en dit d'abord la fin
-  (AfdDisconnect), comme un `shutdown`. L'autre bout peut donc lire 0 juste avant l'erreur 10054 : 20 fois sur 400 à
-  quatre processeurs, et l'erreur suit toujours. Le scénario `tcp` l'accepte, après un échec en CI.
+- `closesocket` alors qu'il reste des octets non lus : le `msafd` de ReactOS demande la fin des envois avant de fermer le
+  handle. À plusieurs processeurs, l'autre bout peut donc lire cette fin (0) avant la coupure (10054), qui suit toujours ;
+  XP coupe directement.
 - SO_RCVBUF et SO_SNDBUF sont gardés, sans effet sur la pile.
 - Le port qu'AFD choisit pour un appel peut être celui d'une connexion qui finit : l'appel est refusé (WSAEADDRINUSE). Vu
-  une fois sur 5 760 appels, avec 512 ports au lieu de 16 384.
+  une fois sur 5 760 appels, avec 512 ports au lieu de 16 384. C'est un défaut de Mino, à corriger (passation).
 - Les 256 connexions et les 16 Mio sont communs à tous les programmes : un seul peut les prendre.
 - Un appel venu de l'extérieur par la carte n'a pas d'essai dans Mino : `tcp` n'appelle que vers l'extérieur. Les tests de
   `kernel/net` et de `kernel/afd` le font, entre deux machines reliées par un câble simulé.
