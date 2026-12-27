@@ -955,7 +955,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `Request::wait_cancelled`, un client LPC désinscrit) ; une attente en mode noyau doit être bornée par le noyau ; une
   boucle modale de win32k passe par `queue::check_end`. Un APC noyau normal, donc la suspension, tombe encore au milieu
   d'un service : `ke::apc::CriticalRegion` là où d'autres threads attendent la suite (`io::request::Deferred`).
-  Scénario `thread-kill` (`tests/native/killthr1.c` : 35 sortes de fins, les pools et les pages libres avant et après,
+  Scénario `thread-kill` (`tests/native/killthr1.c` : 38 sortes de fins, les pools et les pages libres avant et après,
   moins ce qu'un processus vivant garde, ses événements, par SystemHandleInformation, et ses threads GUI, par leur TEB).
   Une référence prise sous un verrou par `Weak::upgrade` peut être la dernière : la lâcher une fois le verrou rendu, si
   sa destruction le prend (`ps::ethread::client_exists`).
@@ -995,7 +995,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `mkhive::parse_section`) : WSAStartup, `gethostname` et `getservbyname` répondent. AFD (`kernel/afd`, `abi::afd`,
   `\Device\Afd`) ouvre un socket par l'attribut étendu de NtCreateFile, que `sys::file` copie et vérifie et que reçoit le
   fichier d'un pilote (`io::device_file::DeviceControl::set_extended_attributes`), et garde ses tampons, son mode et le
-  contexte de `msafd` ; scénario `winsock` (`tests/native/sock1.c`), un plancher au `bind` de TCP. UDP marche
+  contexte de `msafd` ; scénario `winsock` (`tests/native/sock1.c`), un plancher à IP brut et aux noms. UDP marche
   (`afd::datagram`, `net::udp`) : `afd::Sockets` tient la pile, même sans carte, et tous les sockets sous un verrou ;
   `bind`, `connect`, `sendto`, `recvfrom`, les appels qui attendent, non bloquants ou asynchrones ; `\Device\Tcp`
   (`afd::Tcp`, `abi::tdi`) donne la liste que `wshtcpip` lit à chaque `bind` ; les datagrammes attendent dans une file de
@@ -1003,7 +1003,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   TFTP de QEMU), où la feature `net-qemu-address` donne l'adresse. `select`, WSAEventSelect et WSAEnumNetworkEvents
   (`afd::select` : ce qu'un socket permet, calculé après chaque changement sous le verrou ; un contrôle trouve les fichiers
   et les événements que nomment les handles de son appelant, `io::device_file::UserMemory`) ; scénario `select`
-  (`tests/native/select1.c`). Pas encore : TCP, WSAAsyncSelect, DHCP. Le PC du
+  (`tests/native/select1.c`). TCP marche, en client et en serveur : `net::tcp` (un socket de `smoltcp` fait pour chaque
+  appel qui arrive, la connexion d'un socket fermé menée à sa fin, les délais d'XP) et `afd::stream` (`connect`, `accept`
+  en deux demandes, un envoi à moitié parti qui coupe la connexion, FD_CONNECT, FD_ACCEPT, FD_CLOSE, TCP_NODELAY par
+  `\Device\Tcp`) ; `afd::address` donne les ports, `afd::transfer` lit les tampons, pour UDP et TCP ; scénario `tcp`
+  (`tests/native/tcp1.c`). Pas encore : WSAAsyncSelect, ConnectEx, DHCP. Le PC du
   mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
@@ -1103,7 +1107,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   carte réseau (scénario `net-ping`).
 - `frame = TEXTE` (avec `net`) : la capture doit avoir une trame qui se lit ainsi (`arp who-has 10.0.2.2 tell
   10.0.2.15`, `icmp 10.0.2.15 > 10.0.2.2 echo request seq 0`, `udp 10.0.2.15:7100 > 10.0.2.2:69 16 bytes`,
-  `xtask/src/pcap.rs`), une ligne par trame, dans l'ordre.
+  `tcp 10.0.2.15:7100 > 10.0.2.2:80 syn`, `xtask/src/pcap.rs`), une ligne par trame, dans l'ordre.
+- `echo = 10.0.2.100:7` (avec `net`) : l'invité trouve à cette adresse un serveur de `xtask` qui renvoie ce qu'il reçoit
+  (`xtask/src/echo.rs`), une connexion par démarrage de QEMU ; le reste du réseau reste coupé (scénario `tcp`).
 - `vga = vmware` : la carte SVGA II de QEMU (`-vga vmware`, en 2D seulement) à la place du VGA standard ; l'affichage
   va alors à `gopfb` (scénario `vmsvga-2d`).
 - `audio = hda` : la carte son HD Audio de QEMU (`intel-hda`, l'ICH6, et le codec `hda-output`), dont QEMU écrit

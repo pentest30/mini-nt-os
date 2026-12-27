@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **Un programme parle en TCP, en client et en serveur** (`claude/m9-tcp`, M9, `kernel/net`, `kernel/afd`, `abi`, `xtask` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-quatrième-pas--tcp-2026-12-27)).
+  - **Fait** : `connect`, `listen`, `accept` et WSAAccept, `send`, `recv`, `shutdown`, `closesocket`, TCP_NODELAY, `select` et
+    WSAEventSelect sur ces sockets. `xtask` a un serveur d'écho pour l'invité (`echo`).
+  - **Vérifié** le 2026-12-27 (AMD, Intel) : `tcp`, `select` et `udp` à quatre processeurs, `winsock`, `net-ping`,
+    `thread-kill` (aussi à quatre processeurs), qui tue des threads dans un `accept`, une réception et un envoi.
+  - **Pas vérifié** : dans VirtualBox ; un appel venu de l'extérieur par la carte.
+  - **Ensuite** : WSAAsyncSelect et ConnectEx, puis l'étape 5 (`iphlpapi`, les services DHCP et DNS).
+  - **À surveiller** : le disque de démarrage de `logon` fait 66,4 Mo sur les 67,1 que prend le chargeur. L'étape 5 y ajoute
+    des DLL : relever cette limite d'abord.
+
 - **Un programme attend plusieurs sockets** (`claude/m9-afd-select`, M9, `kernel/afd`, `kernel/net`, `io`, `abi`,
   `ntoskrnl` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-troisième-pas--select-et-les-événements-2026-12-27)).
@@ -8,8 +19,9 @@
   - **Vérifié** le 2026-12-27 (AMD, Intel) : `select` et `udp` à quatre processeurs, `winsock`, `net-ping`, `thread-kill`.
   - **Pas fait** : WSAAsyncSelect, qui demande d'associer un port de complétion à un fichier de pilote. D'après les
     sources de `msafd` (pas essayé), l'appel réussit et la fenêtre ne reçoit rien.
+  - **Corrigé à la relecture** : l'événement était signalé une fois le verrou rendu, parfois après que
+    WSAEnumNetworkEvents avait pris sa note.
   - **Pas vérifié** : dans VirtualBox.
-  - **Ensuite** : TCP, en client puis en serveur.
 
 - **Un programme envoie et reçoit en UDP** (`claude/m9-afd-udp`, M9, `kernel/net`, `kernel/afd`, `io`, `abi`,
   `ntoskrnl`, `xtask` ;
@@ -25,7 +37,7 @@
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-premier-pas--ouvrir-un-socket-2026-12-26)).
   - **Fait** : NtCreateFile donne les attributs étendus d'une ouverture au fichier d'un pilote ; `\Device\Afd` ouvre un
     socket TCP, UDP ou ICMP, et garde ses tampons, son mode et le contexte de `msafd`.
-  - **Le plancher** (scénario `winsock`) : le `bind` d'un socket TCP rend 10045, comme celui d'un socket ICMP.
+  - **Le plancher** (scénario `winsock`) : le `bind` d'un socket ICMP rend 10045.
 
 - **Un programme Winsock va jusqu'à `socket`** (`claude/m9-sonde-winsock`, M9, `xtask`, `tools/mkhive`, sans changement du
   noyau ; [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-3--jusquoù-va-un-programme-winsock-2026-12-26)).
@@ -67,7 +79,6 @@
   - **`heapless` ne doit pas descendre sous la 0.9.4** : neuf avis de sécurité (RUSTSEC-2026-0574 à 0582).
   - **Vérifié** le 2026-12-26 : `net-ping` sur AMD et Intel, 300 réponses sur 300 de la passerelle de QEMU, vues dans la
     capture ; les tests de `kernel/net` sur l'hôte, dont 50 000 trames abîmées.
-  - **Pas vérifié** : tout échange TCP.
 
 - **Le M9 commence par le réseau : la carte échange ses premières trames** (`claude/m9-carte-reseau`, M9, `drivers/net` et
   `xtask` ; [`compat/m9-reseau.md`](compat/m9-reseau.md)).

@@ -3,7 +3,7 @@
 //! which stays cut off everything else.
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::thread;
 
@@ -33,6 +33,10 @@ fn echo(mut stream: TcpStream) {
                 return;
             }
         }
+        // On Windows, a program that `xtask` starts meanwhile inherits the socket:
+        // without this, the end would wait for that program's, and be a reset if
+        // it is killed.
+        let _ = back.shutdown(Shutdown::Write);
     });
     let mut data = vec![0; 0x1_0000];
     while let Ok(length @ 1..) = stream.read(&mut data) {
@@ -62,11 +66,11 @@ mod tests {
     fn what_goes_there_comes_back() {
         let address = start().unwrap();
         // More than the buffers of the host: nothing is read before the end.
-        let data: Vec<u8> = (0..4_000_000u32).map(|at| (at * 7 >> 3) as u8).collect();
+        let data: Vec<u8> = (0..4_000_000u32).map(|at| ((at * 7) >> 3) as u8).collect();
         let mut clients = [TcpStream::connect(address).unwrap(), TcpStream::connect(address).unwrap()];
         for client in &mut clients {
             client.write_all(&data).unwrap();
-            client.shutdown(std::net::Shutdown::Write).unwrap();
+            client.shutdown(Shutdown::Write).unwrap();
         }
         for client in &mut clients {
             let mut back = Vec::new();

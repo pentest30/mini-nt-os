@@ -12,7 +12,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 2 | La crate `kernel/net` et `smoltcp`, la boucle locale, un `ping` | fait |
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
-| 4 | AFD : ouvrir un socket (fait), UDP (fait), `select` et les événements (faits), TCP en client puis en serveur | en cours |
+| 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur | fait, sauf WSAAsyncSelect |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
 | 7 | Le navigateur, au choix du mainteneur | |
@@ -339,6 +339,8 @@ envoyer un. Rien n'est donc à tenir à jour ailleurs, et rien ne peut être oub
 - Un `select` finit dès qu'un de ses sockets a quelque chose, ou à son heure. Le thread du réseau tient cette heure : une
   attente qui en a une le réveille, car il dort peut-être sans fin.
 - Un socket fermé pendant l'attente la finit : WSAENOTSOCK chez le programme, comme `msafd` le traduit.
+- L'événement est signalé et remis à zéro sous le verrou, avec sa note : signalé plus tard, il réveillerait le programme
+  pour une note qu'un autre thread a déjà prise (trouvé à la relecture de la PR 352).
 - WSAEventSelect suit XP : un événement se note une fois, et de nouveau après l'appel qui y répond, une réception pour
   FD_READ, un envoi resté sans place pour FD_WRITE. ReactOS rend à WSAEnumNetworkEvents tout l'état du socket, ce que le
   programme n'a pas demandé compris ; Mino, ce qu'il a demandé.
@@ -371,3 +373,65 @@ ceux qui attendent.
 - Un socket fermé en réception par `shutdown` n'est jamais prêt à lire, comme dans ReactOS.
 - Les 16 384 sockets surveillés sont communs à tous les programmes : un seul peut les prendre. Le `select` d'un autre
   échoue alors au lieu d'attendre, et `msafd`, qui ne regarde pas l'erreur, dit prêts tous ses sockets.
+
+## Étape 4, quatrième pas — TCP (2026-12-27)
+
+Un programme appelle, écoute, accepte, échange et ferme, avec un autre programme de la machine ou par la carte (scénario
+`tcp`, AMD et Intel, quatre processeurs).
+
+**Dans la pile** (`net::tcp`).
+- *Écouter.* Un socket de `smoltcp` à l'écoute devient la connexion du premier SYN venu : il n'a pas de file. Mino n'en garde
+  aucun d'avance. Il lit chaque trame avant `smoltcp`, et fait un socket pour celle qui demande une connexion à un port
+  écouté. Une copie tardive d'un SYN ne prend donc pas les segments d'une connexion vivante.
+- *Fermer.* Un socket fermé laisse sa connexion à la pile, qui envoie le reste, puis la fin. S'il restait des octets que le
+  programme n'a pas lus, ou s'il en vient après, la connexion est coupée, comme sur XP : l'autre machine sait qu'ils sont
+  perdus.
+- *Le temps.* 21 s pour répondre à un appel, comme XP ; 130 s sans rien recevoir alors que des données attendent leur
+  accusé ; 60 s pour la fin. La limite de `smoltcp` compte aussi sur une connexion au repos : elle n'est posée que tant que
+  des données attendent.
+
+**Dans AFD** (`afd::stream`).
+- `connect` attend toujours, même vers la machine elle-même : `msafd` en fait WSAEWOULDBLOCK sur un socket non bloquant.
+- `accept` fait deux demandes. La première montre une connexion et son numéro, la seconde la donne à un nouveau socket :
+  entre les deux, la fonction de condition de WSAAccept peut la refuser ou la remettre à plus tard. Une connexion montrée ne
+  l'est pas à un autre thread.
+- Le nouveau socket est ce qu'est celui qui écoute : non bloquant ou non, avec le même WSAEventSelect et TCP_NODELAY.
+- Un envoi qui attend garde ses données dans le noyau. S'il finit avant son heure alors que la pile en a une partie, la
+  connexion est coupée : l'autre machine prendrait la suite pour le reste.
+- Les ports de TCP et d'UDP sont à part. Un port peut être écouté de nouveau tant que vivent les connexions qu'il a acceptées.
+
+**Ce que `msafd` attend, et qui ne se voit qu'à l'usage** :
+- `connect` doit rendre 0 dans le bloc d'état, comme `bind` : il prend ce nombre pour un handle à fermer ;
+- `wshtcpip` donne TCP_NODELAY à `\Device\Tcp` pour le dernier transport de la liste des entités : elle a donc une entité par
+  socket qui a une adresse, dans l'ordre des `bind` ;
+- un socket est dit prêt à écrire dès que la connexion est faite *ou* qu'il a de la place. AFD ne dit donc la première
+  qu'avec la seconde : sinon, un programme qui attend de la place n'attendrait plus.
+
+**Ce qui est borné** : 256 connexions en tout, avec 64 Kio reçus et 16 Kio envoyés chacune ; 200 en attente par port ;
+16 Mio d'envois qui attendent, pour tous les programmes (WSAENOBUFS au-delà).
+
+**La vérification.**
+- Le scénario `tcp` : un refus, puis une connexion ; 4 Mio dans chaque sens à la fois ; les fins, propres ou coupées ; un
+  `closesocket` qui rend la main à l'autre thread ; des appels asynchrones ; WSAAccept et sa condition ; `select` et les
+  événements ; six clients et trois serveurs qui font 360 connexions ; un refus et 1 Mio aller et retour par la carte. Il n'a
+  pas la limite de 10 s de la sonde, qu'il approche déjà sur le PC du mainteneur.
+- `xtask` donne à l'invité un serveur d'écho (`echo = 10.0.2.100:7`), derrière le réseau de QEMU qui reste coupé du reste.
+- Le scénario `thread-kill` tue aussi des threads dans un `accept`, une réception et un envoi :
+  0 octet perdu, à un et à quatre processeurs.
+- Sur l'hôte : deux piles sur un câble qui perd, double et abîme des trames ; des machines qui se taisent ou mentent ; les
+  sockets d'AFD entre eux, avec chaque statut et chaque limite.
+- 84 altérations du code : 78 sont vues par les tests, dont 21 après des tests de plus. Les 6 autres ne changent rien de
+  visible : des gardes redondantes, un peu de mémoire ou un réveil de plus.
+
+**Écarts et limites.**
+- Pas encore : ConnectEx, SO_KEEPALIVE, les données urgentes (elles arrivent avec les autres). AcceptEx et DisconnectEx ne
+  sont que des ébauches dans `msafd`.
+- Limites de ReactOS, en espace utilisateur : un second `connect` rend 0 au lieu de WSAEISCONN, une connexion remise à plus
+  tard rend WSAECONNREFUSED au lieu de WSATRY_AGAIN, `getsockopt` ne sait pas lire TCP_NODELAY.
+- TCP_NODELAY sur un socket accepté reste sans effet : `wshtcpip` le garde pour un `bind` qui ne vient pas. Celui du socket
+  qui écoute passe aux connexions qu'il accepte.
+- `shutdown(SD_BOTH)` finit la connexion après les envois ; ReactOS la coupe.
+- SO_RCVBUF et SO_SNDBUF sont gardés, sans effet sur la pile.
+- Les 256 connexions et les 16 Mio sont communs à tous les programmes : un seul peut les prendre.
+- Un appel venu de l'extérieur par la carte n'a pas d'essai dans Mino : `tcp` n'appelle que vers l'extérieur. Les tests de
+  `kernel/net` et de `kernel/afd` le font, entre deux machines reliées par un câble simulé.

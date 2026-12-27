@@ -795,7 +795,7 @@ fn an_option_of_tcp_reaches_its_socket() {
     assert!(no_delay(&accepted), "as the one that listens");
     // How much of two small sends is there before the first is acknowledged.
     let there = |from: &Caller, to: &Caller| {
-        (from.write(b"a").unwrap(), from.write(b"b").unwrap());
+        assert_eq!((from.write(b"a"), from.write(b"b")), (Ok(1), Ok(1)));
         settle(&sockets);
         let there = get(&*to.file, AFD_INFO_RECEIVE_CONTENT_SIZE).unwrap() as u32;
         flow(&sockets);
