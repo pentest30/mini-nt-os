@@ -1,5 +1,15 @@
 # Notes de passation
 
+- **Mino télécharge 100 Mio et leur SHA-256 est juste** (`claude/m9-telechargement`, M9, `xtask` et `tests`, sans changement du
+  noyau ; [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-6--100-mio-par-http-et-leur-sha-256-2026-12-27)).
+  - **Fait** : un serveur HTTP dans `xtask` (clé `http`), un disque système plus grand qu'un disque RAM (clé `disk-free`) ; le
+    fichier pris par un socket, puis par `dwnl` (`urlmon`, `wininet`), relu de `C:`.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `http`.
+  - **Pas vérifié** : dans VirtualBox.
+  - **Ensuite** : l'étape 7, le navigateur, au choix du mainteneur. Il ouvre plusieurs connexions à la fois, ce que le
+    réseau coupé de QEMU ne porte pas vers un serveur de `xtask` : il faudra un autre chemin. Le critère du M9 ne se coche
+    qu'après lui.
+
 - **Une machine se trouve par son nom** (`claude/m9-dns`, M9, `tools/mkhive`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-5-troisième-pas--trouver-une-machine-par-son-nom-2026-12-27)).
   - **Fait** : le service DNS de ReactOS (Dnscache) démarre avec le système ; `gethostbyname`, `getaddrinfo`,

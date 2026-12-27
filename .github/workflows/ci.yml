@@ -290,6 +290,11 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: 100 MiB by HTTP, their SHA-256 read back from the disk (M9, AMD + Intel)
+            args: --scenario http
+            userland: true
+            native: true
+            fsck: true
           - name: the kernel's sound filter, a waveOut output and a mixer for winmm (M8, sound)
             args: --scenario sound-devices
             userland: true

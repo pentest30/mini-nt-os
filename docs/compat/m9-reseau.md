@@ -14,7 +14,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
 | 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur, WSAAsyncSelect, ConnectEx | fait |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | fait |
-| 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
+| 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | fait |
 | 7 | Le navigateur, au choix du mainteneur | |
 
 virtio-net vient après : la 82540EM est la carte que QEMU et VirtualBox ont en commun.
@@ -39,9 +39,6 @@ Relevé le 2026-12-26 dans les sources de ReactOS 0.4.16 (`51bfc703`), lues comm
   se résout.
 - **Les catalogues de Winsock** ne sont pas dans la ruche épinglée : ils viennent de `nettcpip.inf`, que `syssetup`
   installe, et `xtask` depuis l'étape 3.
-
-Ce qui manque encore à Mino pour cela : un contrôle de périphérique (`io::device_file::Control`) ne sait pas trouver le
-fichier d'un autre handle, ce que demandent AFD_SELECT et AFD_ACCEPT.
 
 ## Étape 1 — La carte et sa première trame (2026-12-26)
 
@@ -635,3 +632,38 @@ Aucune question ne traverse donc la carte en CI.
 **Vers Internet**, essayé à la main le 2026-12-27 sur le réseau ouvert de QEMU (AMD, quatre processeurs, un démarrage) :
 `example.com` est trouvé par le serveur de noms du bail, un nom qui n'existe pas rend 11001, et un `GET` de la page
 d'`example.com` rend « HTTP/1.1 200 OK » et 888 octets.
+
+## Étape 6 — 100 Mio par HTTP et leur SHA-256 (2026-12-27)
+
+Un programme télécharge 100 Mio, les écrit sur `C:`, les relit et trouve le SHA-256 attendu (scénario `http`, AMD et
+Intel, quatre processeurs). Le noyau n'y a rien gagné de neuf.
+
+**Le serveur** (`xtask/src/http.rs`). `GET /N` donne N octets que chacun peut recalculer : le mot de rang *i* vaut *i* fois
+une constante impaire, donc un mot faux dit d'où il vient. Rien n'est téléchargé d'Internet pour le scénario. Le SHA-256
+de 100 Mio est dans `scenario.txt` ; un test de `xtask` le recalcule.
+
+**Ce que le scénario montre** (`tests/native/http1.c`, le shell d'Administrator).
+- Par un socket : 1 Mio puis 100 Mio sur la même connexion, écrits par morceaux de 64 Kio. Le programme relit chaque
+  fichier, compare chaque mot et calcule son SHA-256 (son propre code, d'après FIPS 180-4).
+- Par `dwnl`, le téléchargeur de ReactOS : `urlmon` et `wininet`, ce que prendra un navigateur qui se sert d'eux.
+  `wininet` écrit le fichier dans le cache de l'utilisateur, puis `urlmon` le copie à sa place : il faut deux fois sa
+  taille. D'où la clé `disk-free`, qui donne à `C:` plus de place qu'un disque RAM n'en peut avoir.
+
+**La vitesse** (QEMU sous TCG, un démarrage chacun ; le PC servait aussi à autre chose).
+
+| 100 Mio | AMD | Intel |
+|---|---|---|
+| Par un socket, écriture comprise | 10,4 s (9,6 Mio/s) | 12,6 s (7,9 Mio/s) |
+| dont l'écriture sur `C:` | 4,1 s | 5,0 s |
+| Relus, comparés, SHA-256 | 5,8 s | 5,6 s |
+| Par `dwnl`, copie comprise | 31,2 s | 28,3 s |
+
+Le téléchargement ne s'arrête jamais : dans la capture du premier essai (AMD), trois silences du serveur dépassent 20 ms, le
+plus long fait 49 ms, et aucun segment n'est renvoyé. `dwnl` est plus lent parce que `wininet` lit par 8 Kio.
+
+**Écarts et limites.**
+- Sur un réseau coupé, QEMU appelle le serveur de `xtask` une seule fois et y met bout à bout toutes les connexions de
+  l'invité. Le serveur ne voit donc pas la fin d'une connexion, et le programme n'en a qu'une à la fois. Un navigateur en
+  ouvre plusieurs : l'étape 7 demandera un autre chemin.
+- La capture ne garde que les 128 premiers octets de chaque trame, soit 23 Mo au lieu de plus de 200.
+- Pas vérifié : dans VirtualBox ; un serveur lointain, avec des trames perdues.

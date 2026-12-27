@@ -1019,8 +1019,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   à ce qui était ouvert (`net::Stack::remove_address`) ; scénario `iphlpapi` (`tests/native/ipcfg1.c`). Le service
   DHCP de ReactOS (`tools/mkhive/mino.inf` : `dhcpcsvc.dll` sous `svchost -k netsvcs`) donne son adresse à la carte ;
   scénario `dhcp` (`tests/native/dhcp1.c`, `ipconfig`). Son service DNS (Dnscache : `dnsrslvr.dll` sous
-  `svchost -k NetworkService`) répond à `gethostbyname` ; scénario `dns` (`tests/native/dns1.c`). Le PC du mainteneur
-  n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
+  `svchost -k NetworkService`) répond à `gethostbyname` ; scénario `dns` (`tests/native/dns1.c`). 100 Mio téléchargés d'un
+  serveur HTTP de `xtask` (`xtask/src/http.rs`), par un socket puis par `dwnl` (`urlmon`, `wininet`), relus de `C:`, ont le
+  SHA-256 attendu ; scénario `http` (`tests/native/http1.c`). Le PC du mainteneur n'a que du Wi-Fi : ce réseau est celui
+  des machines virtuelles.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
@@ -1122,6 +1124,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   `tcp 10.0.2.15:7100 > 10.0.2.2:80 syn`, `xtask/src/pcap.rs`), une ligne par trame, dans l'ordre.
 - `echo = 10.0.2.100:7` (avec `net`) : l'invité trouve à cette adresse un serveur de `xtask` qui renvoie ce qu'il reçoit
   (`xtask/src/echo.rs`), une connexion par démarrage de QEMU ; le reste du réseau reste coupé (scénario `tcp`).
+- `http = 10.0.2.100:80` (avec `net`) : un serveur HTTP de `xtask` répond là, une connexion à la fois ; son `/N` a N octets
+  que chacun peut recalculer (`xtask/src/http.rs`). La capture ne garde alors que les 128 premiers octets de chaque trame
+  (scénario `http`).
 - `vga = vmware` : la carte SVGA II de QEMU (`-vga vmware`, en 2D seulement) à la place du VGA standard ; l'affichage
   va alors à `gopfb` (scénario `vmsvga-2d`).
 - `audio = hda` : la carte son HD Audio de QEMU (`intel-hda`, l'ICH6, et le codec `hda-output`), dont QEMU écrit
@@ -1140,6 +1145,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   (`xtask::wav::voices`, scénario `sound-mix`).
 - `ramdisk-free = MiB` : la place libre du disque RAM (4 Mio sinon) ; le chargeur en prend un de 128 Mio au plus, et
   `xtask` refuse d'en construire un plus grand (scénario `large-ramdisk`).
+- `disk-free = MIB` (avec `disk = system`) : `C:` est une image à part, avec les fichiers du disque RAM et au moins cette
+  place libre, plus que n'en peut avoir un disque RAM (scénario `http`).
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
   charge le chargeur au-dessus de 4 Gio.
 - `session = PROGRAMME.EXE` : le vrai `winlogon` installe le système (`minoinit`, premier démarrage), ouvre la
