@@ -549,6 +549,97 @@ fn the_same_ends_serve_again() {
     }
 }
 
+/// A machine whose end was not acknowledged still has the connection when a call
+/// comes from the same ends: it does not answer it, but says its end again, which the
+/// caller refuses.
+#[test]
+fn the_same_ends_serve_again_though_the_last_word_was_lost() {
+    // The other machine says its end alone, after an answer, or as Mino says its own.
+    for (answer, at_once) in [(0, false), (6, false), (0, true)] {
+        let mut machines = Machines::new();
+        let listener = machines.other.listen_tcp(None, 80, 5);
+        let (here, there) = machines.connected(&listener, 2000);
+        machines.mino.finish_tcp(&here);
+        if at_once {
+            settle(&mut machines.mino, machines.now);
+        } else {
+            machines.exchange();
+        }
+        assert_eq!(machines.other.send_tcp(&there, &b"answer"[..answer]), answer);
+        machines.other.close_tcp(there, machines.now);
+        settle(&mut machines.other, machines.now);
+        // What Mino acknowledges is lost.
+        machines.pass_alone(20 * MILLISECOND);
+        assert_eq!(read(&mut machines.mino, &here).len(), answer);
+        assert!(machines.mino.has_ended_tcp(&here));
+        machines.mino.close_tcp(here, machines.now);
+        assert_eq!(machines.other.connections(), 1);
+
+        let here = machines.call(2000);
+        machines.pass(5 * SECOND);
+        assert_eq!(machines.mino.state_tcp(&here), TcpState::Connected, "{answer} bytes, {at_once}");
+        let there = machines.other.accept_tcp(&listener).unwrap();
+        assert_eq!(machines.other.send_tcp(&there, b"again"), 5);
+        machines.exchange();
+        assert_eq!(read(&mut machines.mino, &here), b"again");
+    }
+}
+
+/// A segment for a call without an answer loses its end and its data's push, and only
+/// if it is whole: a damaged one is not repaired.
+#[test]
+fn what_comes_to_a_call_is_refused_or_ignored() {
+    let (mut mino, cable) = mino();
+    cable.give(arp(ArpOperation::Reply, OTHER_IP, MINO_IP));
+    let call = mino.connect_tcp(end(MINO_IP, 80), end(OTHER_IP, 9), 0).unwrap();
+    settle(&mut mino, 0);
+    assert_eq!(answers(&cable), [(true, false, false)]);
+    for control in [TcpControl::None, TcpControl::Psh, TcpControl::Fin] {
+        let old = segment(end(OTHER_IP, 9), control, 100, Some(7));
+        let mut damaged = old.clone();
+        // The last byte of its window.
+        damaged[14 + 20 + 15] ^= 1;
+        cable.give(damaged);
+        settle(&mut mino, 0);
+        assert_eq!(answers(&cable), [], "{control:?}");
+        cable.give(segment(end(OTHER_IP, 10), control, 100, None));
+        settle(&mut mino, 0);
+        answers(&cable);
+        cable.give(old);
+        settle(&mut mino, 0);
+        assert_eq!(answers(&cable), [(false, false, true)], "{control:?}");
+    }
+    assert_eq!(mino.state_tcp(&call), TcpState::Connecting);
+}
+
+/// The end of a connection is acknowledged even when there is no room to wait for
+/// late segments: one that has waited longer goes instead.
+#[test]
+fn the_last_word_leaves_without_room_for_the_dead() {
+    let mut machines = Machines::new();
+    let listener = machines.other.listen_tcp(None, 80, 200);
+    let close = |machines: &mut Machines, (here, there): (TcpConnection, TcpConnection)| {
+        machines.mino.close_tcp(here, machines.now);
+        machines.exchange();
+        machines.other.close_tcp(there, machines.now);
+        machines.exchange();
+    };
+    let ends: Vec<_> = (0..10).map(|turn| machines.connected(&listener, 1000 + turn)).collect();
+    for port in 2000..2300 {
+        let ends = machines.connected(&listener, port);
+        close(&mut machines, ends);
+    }
+    assert_eq!((machines.mino.connections(), machines.other.connections()), (256, 10));
+    for (left, (here, there)) in (0..10).rev().zip(ends) {
+        machines.mino.finish_tcp(&here);
+        machines.exchange();
+        machines.other.close_tcp(there, machines.now);
+        machines.exchange();
+        assert!(machines.mino.has_ended_tcp(&here));
+        assert_eq!((machines.mino.connections(), machines.other.connections()), (256, left));
+    }
+}
+
 #[test]
 fn connections_have_a_limit_that_the_dead_ones_do_not_count_in() {
     let mut machines = Machines::new();
