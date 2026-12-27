@@ -410,6 +410,15 @@ Un programme appelle, écoute, accepte, échange et ferme, avec un autre program
 **Ce qui est borné** : 256 connexions en tout, avec 64 Kio reçus et 16 Kio envoyés chacune ; 200 en attente par port ;
 16 Mio d'envois qui attendent, pour tous les programmes (WSAENOBUFS au-delà).
 
+**Une machine absente n'arrête qu'elle-même** (corrigé le 2026-12-27). `smoltcp` ne pose qu'une question ARP par seconde,
+celle du premier de ses sockets qui attend un voisin. Un appel à une machine éteinte prenait donc chaque tour : pendant ses
+21 s, aucun appel vers une autre machine encore inconnue ne partait, et une connexion ouverte s'arrêtait dès que l'adresse
+de son voisin, ou de la passerelle, était oubliée (60 s). Des datagrammes vers une machine absente avaient le même effet.
+Mino demande maintenant lui-même les voisins de ses connexions (`Wire::ask`) : chacun une fois par seconde au plus tant
+qu'il se tait, puis de nouveau au bout de 50 s, avant l'oubli. `smoltcp` les apprend par les réponses ; sa propre question ne
+sort pas si Mino vient de la poser. Trouvé par la sonde de ConnectEx, où un appel attend une machine absente pendant que
+d'autres se font.
+
 **La vérification.**
 - Le scénario `tcp` : un refus, puis une connexion ; 4 Mio dans chaque sens à la fois ; les fins, propres ou coupées ; un
   `closesocket` qui rend la main à l'autre thread ; des appels asynchrones ; WSAAccept et sa condition ; `select` et les

@@ -250,6 +250,11 @@ impl Tcp {
         self.connections.len()
     }
 
+    /// The machines that the connections go to, as many times as they do.
+    pub(crate) fn remotes(&self) -> impl Iterator<Item = Ipv4Addr> + '_ {
+        self.connections.values().filter(|connection| connection.socket.is_some()).map(|to| *to.remote.ip())
+    }
+
     fn identifier(&mut self) -> u64 {
         self.last += 1;
         self.last
