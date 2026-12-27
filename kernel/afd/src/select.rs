@@ -138,7 +138,6 @@ impl Selection {
         self.armed &= !new;
         self.recorded.events |= new;
         if new & CALLED != 0 {
-            self.armed &= !CALLED;
             self.recorded.connect = level.connect;
         }
         if new & CLOSED != 0 {

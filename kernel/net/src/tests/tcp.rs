@@ -459,15 +459,50 @@ fn a_closed_connection_does_not_wait_for_ever() {
     assert_eq!((machines.mino.connections(), machines.other.state_tcp(&there)), (0, TcpState::Reset));
 
     // It never reads.
-    let (mut machines, here, _there) = Machines::pair();
+    let (mut machines, _there, _) = closed_with_much_to_send();
+    machines.pass(5 * MINUTE);
+    assert_eq!(machines.mino.connections(), 0);
+}
+
+/// Mino closed a connection whose other machine has no room for what waits: the
+/// two, the other end, and how much was sent.
+fn closed_with_much_to_send() -> (Machines, TcpConnection, usize) {
+    let (mut machines, here, there) = Machines::pair();
     let mut sent = 0;
     while machines.mino.has_room_tcp(&here) || sent < 65_536 {
         sent += machines.mino.send_tcp(&here, &bytes(4096));
         machines.pass(100 * MILLISECOND);
     }
     machines.mino.close_tcp(here, machines.now);
-    machines.pass(5 * MINUTE);
-    assert_eq!(machines.mino.connections(), 0);
+    (machines, there, sent)
+}
+
+#[test]
+fn a_slow_reader_has_its_minute_again_each_time_it_reads() {
+    let (mut machines, there, sent) = closed_with_much_to_send();
+    let mut received = 0;
+    for _ in 0..4 {
+        machines.pass(50 * SECOND);
+        received += machines.other.receive_tcp(&there, &mut [0; 4096]);
+    }
+    assert_eq!(received, 4 * 4096);
+    machines.pass(SECOND);
+    while machines.other.received_tcp(&there) > 0 {
+        received += read(&mut machines.other, &there).len();
+        machines.pass(SECOND);
+    }
+    assert_eq!((received, machines.other.has_ended_tcp(&there)), (sent, true));
+}
+
+#[test]
+fn the_last_one_to_end_is_not_cut() {
+    let (mut machines, here, there) = Machines::pair();
+    machines.other.finish_tcp(&there);
+    machines.pass(20 * MILLISECOND);
+    assert!(machines.mino.has_ended_tcp(&here));
+    machines.mino.finish_tcp(&here);
+    machines.pass(20 * MILLISECOND);
+    assert_eq!((machines.mino.state_tcp(&here), machines.mino.has_ended_tcp(&here)), (TcpState::Connected, true));
 }
 
 #[test]
@@ -653,6 +688,7 @@ fn a_frame_that_only_looks_like_a_call_opens_nothing() {
         for bit in 0..8 {
             let mut frame = call.clone();
             frame[at] ^= 1 << bit;
+            assert_eq!(crate::tcp::asked(&frame), None, "no socket is made for it");
             cable.give(frame);
         }
         settle(&mut mino, 0);

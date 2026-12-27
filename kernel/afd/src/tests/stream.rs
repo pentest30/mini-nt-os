@@ -288,6 +288,7 @@ fn a_call_that_no_machine_answers_has_its_time() {
     assert_eq!(client.name(), Ok(end(Ipv4Addr::new(10, 0, 2, 15), 2000)), "the other thread's still waits");
     client.file.cancel(8);
     assert_eq!((client.over(), client.name()), (vec![(STATUS_CANCELLED, 0)], Ok(end(ANY, 2000))));
+    assert_eq!(client.level(), 0, "the failure was that of the first call");
     assert_eq!(client.call(nobody), Ok(None), "it can call again");
 }
 
@@ -342,7 +343,7 @@ fn a_long_send_waits_for_the_other_end_to_read() {
     flow(&sockets);
     assert_eq!(client.over(), []);
     assert_eq!(client.write(b"nor this"), Err(STATUS_CANT_WAIT));
-    assert!(get(&*client.file, AFD_INFO_SENDS_IN_PROGRESS).unwrap() as u32 >= 2);
+    assert_eq!(get(&*client.file, AFD_INFO_SENDS_IN_PROGRESS).unwrap() as u32, 4, "and what the stack has");
     let mut read = Vec::new();
     while let Ok(part) = server.read(50_000) {
         read.extend(part);
@@ -364,7 +365,7 @@ fn a_send_that_does_not_wait_takes_what_it_can() {
     assert_eq!(sent, 16 * 1024);
     while sent < data.len() {
         flow(&sockets);
-        match client.write(&data[sent..]) {
+        match client.write(&data[sent..data.len().min(sent + 9999)]) {
             Ok(more) => sent += more,
             Err(status) => {
                 assert_eq!((status, client.level()), (STATUS_CANT_WAIT, 0), "no room: nothing says that it can send");
@@ -662,6 +663,9 @@ fn a_send_has_real_buffers_and_not_too_many() {
     let (client, _server) = pair(&sockets);
     assert_eq!(client.write_as(4, b"x", 0).unwrap().unwrap().information, 1, "given back");
 
+    // Of a receive, 64 KiB count, and not the buffers past them.
+    client.program.put(ARRAY, &words(&[0x1_0000, DATA, 5, 1]));
+    assert_eq!(client.ask_as(8, IOCTL_AFD_RECV, &words(&[ARRAY, 2, 0, 0]), &[]), Ok(None));
     client.program.put(ARRAY, &words(&[5, 1]));
     for code in [IOCTL_AFD_RECV, IOCTL_AFD_SEND] {
         assert_eq!(client.ask(code, &words(&[ARRAY, 1, 0, 0]), &[]), Err(STATUS_ACCESS_VIOLATION));
@@ -723,6 +727,13 @@ fn the_events_of_a_connection_come_once_with_what_they_say() {
     client.write(b"x").unwrap();
     flow(&sockets);
     assert!(calls.signalled.load(Ordering::Relaxed));
+    assert_eq!(other.came(EVENTS), Ok(AFD_EVENT_RECEIVE));
+    other.read(1).unwrap();
+    // Again after a receive that left some.
+    client.write(b"yz").unwrap();
+    flow(&sockets);
+    assert_eq!((other.came(EVENTS), other.came(EVENTS)), (Ok(AFD_EVENT_RECEIVE), Ok(0)));
+    other.read(1).unwrap();
     assert_eq!(other.came(EVENTS), Ok(AFD_EVENT_RECEIVE));
     other.read(1).unwrap();
 

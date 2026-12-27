@@ -21,7 +21,7 @@
 # guest, which DHCP will give it (step 5). The `frame` lines are read in the
 # capture: one question to know the gateway's Ethernet address, then the
 # datagrams that waited for it.
-features = test-smss, interactive, net-qemu-address
+features = test-smss, net-qemu-address
 requires = userland, native
 initial-command = UDP1.EXE
 net      = e1000
