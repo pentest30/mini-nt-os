@@ -5,21 +5,6 @@ use super::*;
 
 const WINDOW: usize = 8192;
 
-/// The addresses that `cable` was asked for, in order.
-fn asked(cable: &Cable) -> Vec<Ipv4Addr> {
-    let requests = cable.sent().into_iter().filter_map(|frame| {
-        let frame = EthernetFrame::new_checked(&frame[..]).unwrap();
-        let ArpRepr::EthernetIpv4 { operation, target_protocol_addr, .. } =
-            ArpRepr::parse(&ArpPacket::new_checked(frame.payload()).ok()?).ok()?
-        else {
-            return None;
-        };
-        (frame.ethertype() == EthernetProtocol::Arp && operation == ArpOperation::Request)
-            .then_some(target_protocol_addr)
-    });
-    requests.collect()
-}
-
 #[test]
 fn two_machines_send_each_other_datagrams() {
     let (mut mino, mut other) = two();

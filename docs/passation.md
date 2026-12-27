@@ -24,6 +24,8 @@
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-4-quatrième-pas--tcp-2026-12-27)).
   - **Fait** : `connect`, `listen`, `accept` et WSAAccept, `send`, `recv`, `shutdown`, `closesocket`, TCP_NODELAY, `select` et
     WSAEventSelect sur ces sockets. `xtask` a un serveur d'écho pour l'invité (`echo`).
+  - **Corrigé depuis** (`claude/m9-neighbours`, `kernel/net`) : tant qu'un programme appelait une machine absente, aucun
+    appel vers une autre machine encore inconnue ne partait. Mino pose lui-même les questions ARP de ses connexions.
   - **Vérifié** le 2026-12-27 (AMD, Intel) : `tcp`, `select` et `udp` à quatre processeurs, `winsock`, `net-ping`,
     `thread-kill` (aussi à quatre processeurs), qui tue des threads dans un `accept`, une réception et un envoi.
   - **Pas vérifié** : dans VirtualBox ; un appel venu de l'extérieur par la carte.
