@@ -383,7 +383,8 @@ fn check_ramdisk(size: u64) -> Result<()> {
 
 /// Lays out a fresh ESP in `run_dir/esp`: the loader as the removable-media
 /// boot file, the kernel, and the FAT ramdisk from mkfat, with `extra_files`
-/// (`HOST_PATH:FAT_NAME`) added to it and `free_mib` MiB free at least.
+/// (`HOST_PATH:FAT_NAME`) added to it and `free_mib` MiB free at least; its
+/// SYSTEM hive starts the services whose files it has.
 pub fn assemble_esp(
     ws: &Workspace,
     run_dir: &Path,
@@ -404,9 +405,10 @@ pub fn assemble_esp(
 
     let ramdisk = esp.join("fat.img");
     let name = ramdisk.to_str().ok_or_else(|| format!("non UTF-8 path: {}", ramdisk.display()))?;
+    let files = crate::userland::start_present_services(extra_files, &run_dir.join("ramdisk-system"))?;
     let free_mib = free_mib.to_string();
     let mut mkfat = vec!["run", "--quiet", "-p", "mkfat", "--", name, "--free-mib", &free_mib];
-    mkfat.extend(extra_files.iter().map(String::as_str));
+    mkfat.extend(files.iter().map(String::as_str));
     cargo(ws, &mkfat)?;
     check_ramdisk(fs::metadata(&ramdisk).map_err(io_error(&ramdisk))?.len())?;
     Ok(esp)

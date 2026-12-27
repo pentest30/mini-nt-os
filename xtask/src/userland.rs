@@ -351,6 +351,29 @@ pub fn layer_hives(ws: &Workspace, files: &mut [(PathBuf, String)]) -> Result<()
     Ok(())
 }
 
+/// `files` (`HOST:FAT_PATH`, every file of one disk) with a SYSTEM hive that
+/// starts automatically only the services whose files that disk has
+/// ([`mkhive::services`]): written to `out`, it takes the place of the
+/// disk's. A disk with the whole tree of ReactOS keeps its hive, and so does
+/// one without a SYSTEM hive.
+pub fn start_present_services(files: &[String], out: &Path) -> Result<Vec<String>> {
+    let mut files = files.to_vec();
+    let suffix = format!(":{SYSTEM32}/CONFIG/SYSTEM");
+    let Some(index) = files.iter().position(|file| file.ends_with(&suffix)) else { return Ok(files) };
+    let host = files[index].strip_suffix(&suffix).expect("the matching suffix");
+    let hive = fs::read(host).map_err(|e| format!("{host}: {e}"))?;
+    let on_disk: std::collections::BTreeSet<String> =
+        files.iter().filter_map(|file| file.rsplit_once(':')).map(|(_, fat)| fat.to_ascii_uppercase()).collect();
+    let present = |file: &str| on_disk.contains(&format!("{WINDOWS_DIR}/{}", file.replace('\\', "/")));
+    let layer = mkhive::services::without_their_file(&mkhive::tree(mkhive::Hive::System, &hive)?, present);
+    if !layer.add.is_empty() {
+        let hive = mkhive::layered(mkhive::Hive::System, &hive, &layer, "\\SystemRoot\\System32\\Config\\SYSTEM")?;
+        fs::write(out, hive).map_err(|e| format!("{}: {e}", out.display()))?;
+        files[index] = format!("{}{suffix}", out.display());
+    }
+    Ok(files)
+}
+
 /// The fonts directory on the boot disk (`\SystemRoot\Fonts`).
 const FONTS_DIR: &str = "WINDOWS/FONTS";
 
@@ -554,7 +577,7 @@ pub(crate) fn download(url: &str, to: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod closure_tests {
-    use super::import_closure;
+    use super::*;
 
     fn imports(file: &str) -> Option<Vec<String>> {
         let list: &[&str] = match file {
@@ -594,6 +617,47 @@ mod closure_tests {
         let (added, missing) = import_closure(&["wdmaud.drv".to_string()], imports);
         assert_eq!(added, ["ksuser.dll"]);
         assert!(missing.is_empty());
+    }
+
+    /// Each disk gets the services it has the files of: the same hive goes
+    /// to a small disk and to one with the whole tree of ReactOS.
+    #[test]
+    fn a_disk_starts_only_the_services_it_has_the_files_of() {
+        let dir = std::env::temp_dir().join(format!("mino-services-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut layer = String::from("[AddReg]\n");
+        for (name, dll) in [("Themes", "shsvcs.dll"), ("DHCP", "dhcpcsvc.dll")] {
+            let key = format!("HKLM,\"SYSTEM\\CurrentControlSet\\Services\\{name}");
+            layer += &format!("{key}\",\"Type\",0x00010001,0x20\n{key}\",\"Start\",0x00010001,2\n");
+            layer += &format!("{key}\",\"ImagePath\",0x00020000,\"%SystemRoot%\\system32\\svchost.exe -k netsvcs\"\n");
+            layer += &format!("{key}\\Parameters\",\"ServiceDll\",0x00020000,\"%SystemRoot%\\system32\\{dll}\"\n");
+        }
+        let mut hives = std::collections::BTreeMap::from([(mkhive::Hive::System, mkhive::KeyNode::new("SYSTEM"))]);
+        mkhive::apply(&mkhive::parse(&layer).unwrap(), &mut hives).unwrap();
+        let hive = dir.join("SYSTEM");
+        fs::write(&hive, mkhive::build(&hives[&mkhive::Hive::System], "SYSTEM")).unwrap();
+
+        let on_disk = |file: &str| format!("C:\\src\\{file}:WINDOWS/SYSTEM32/{file}");
+        let mut files = vec![on_disk("SVCHOST.EXE"), format!("{}:WINDOWS/SYSTEM32/CONFIG/SYSTEM", hive.display())];
+        files.push(on_disk("DHCPCSVC.DLL"));
+        let out = dir.join("small");
+        let small = start_present_services(&files, &out).unwrap();
+        assert_eq!(small[1], format!("{}:WINDOWS/SYSTEM32/CONFIG/SYSTEM", out.display()));
+        assert_eq!((&small[0], &small[2]), (&files[0], &files[2]), "the other files stay");
+        let start = |tree: &mkhive::KeyNode, name: &str| {
+            mkhive::value(tree, &format!("ControlSet001\\Services\\{name}"), "Start").unwrap().data[0]
+        };
+        let tree = mkhive::tree(mkhive::Hive::System, &fs::read(&out).unwrap()).unwrap();
+        assert_eq!((start(&tree, "Themes"), start(&tree, "DHCP")), (3, 2));
+
+        // The whole tree has the file (its names keep their case).
+        files.push("C:\\src\\shsvcs.dll:WINDOWS/system32/shsvcs.dll".into());
+        let whole = dir.join("whole");
+        assert_eq!(start_present_services(&files, &whole).unwrap(), files);
+        assert!(!whole.exists());
+        // A disk without the userland has no hive.
+        assert_eq!(start_present_services(&files[..1], &whole).unwrap(), files[..1]);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
