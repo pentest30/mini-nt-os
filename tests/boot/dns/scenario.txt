@@ -11,6 +11,7 @@
 #   (WSAHOST_NOT_FOUND, 11001);
 # - the echo server of xtask, called by its name;
 # - `ipconfig /flushdns`: the name is asked for again.
+# The program itself fails when a name costs a question too many, or none.
 # QEMU gives no name server on a network that is cut off (`restrict=on`), neither in
 # its leases nor at 10.0.2.3: no question crosses the card here.
 features = test-smss, interactive
@@ -28,13 +29,13 @@ expect = [minoinit] done; rebooting
 expect = [dns] started
 expect = [dns] localhost: 7f000001
 expect = [dns] MINO: 0a00020f
-expect = [dns] mino.test: 0a000264, error 0, 1 questions
-expect = [dns] mino.test: 0a000264, error 0, 1 questions
-expect = [dns] www.mino.test: 0a000264, error 0,
-expect = [dns] nobody.test: 00000000, error 11001,
+expect = [dns] mino.test: 0a000264, error 0, from the name server
+expect = [dns] mino.test: 0a000264, error 0, from the cache
+expect = [dns] www.mino.test: 0a000264, error 0, from the name server
+expect = [dns] nobody.test: 00000000, error 11001, from the name server
 expect = [dns] www.mino.test answers
 expect = [dns] ipconfig /flushdns: 0
-expect = [dns] mino.test: 0a000264, error 0,
+expect = [dns] mino.test asked for again
 expect = [dns] PASS
 
 forbid = [dns] FAIL

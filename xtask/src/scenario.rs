@@ -494,6 +494,10 @@ impl Scenario {
                     if any.iter().any(String::is_empty) {
                         return Err(format!("{}: `{value}` has an empty marker (`|` separates them)", at()));
                     }
+                    // Each marker is looked for in the whole log: one line of it satisfies both.
+                    if sc.expect.contains(&any) {
+                        return Err(format!("{}: `{value}` is expected twice, which asks for one line only", at()));
+                    }
                     sc.expect.push(any);
                 }
                 "expect-last" => sc.expect_last.push(Sequence::parse(value).map_err(|e| format!("{}: {e}", at()))?),
@@ -851,6 +855,8 @@ requires = userland
         for empty in ["expect = |a", "expect = a | ", "expect ="] {
             assert!(Scenario::parse("x", empty).is_err(), "`{empty}` would be in every log");
         }
+        assert!(Scenario::parse("x", "expect = a\nexpect = b\nexpect = a").is_err(), "one `a` would do for both");
+        assert!(Scenario::parse("x", "expect = a\nexpect = a | b").is_ok());
         assert!(sc.requires_userland);
         assert!(!Scenario::parse("x", "expect = a").unwrap().requires_userland);
         let both = Scenario::parse("x", "expect = a\nrequires = userland, native").unwrap();

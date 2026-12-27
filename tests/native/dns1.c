@@ -116,11 +116,17 @@ static u_long wait_for(const char *name)
     }
 }
 
-static void look(const char *name)
+/* Looks for `name`, which must have the address `wanted` (0: nobody has the name),
+   and must cost the name server a question, or none if the service still knows it. */
+static void look(const char *name, u_long wanted, int known)
 {
+    LONG before = questions, asked;
     u_long address = find(name);
     int error = address ? 0 : WSAGetLastError();
-    DbgPrint(TAG "%s: %08lx, error %d, %ld questions\n", name, address, error, questions);
+    asked = questions - before;
+    DbgPrint(TAG "%s: %08lx, error %d, %s\n", name, address, error, asked ? "from the name server" : "from the cache");
+    if (address != wanted || error != (wanted ? 0 : WSAHOST_NOT_FOUND)) FAIL("%s: not what the server says", name);
+    if (known ? asked != 0 : asked < 1) FAIL("%s: %ld questions", name, asked);
 }
 
 /* The card's own name server, instead of the one of its lease. */
@@ -155,6 +161,7 @@ DWORD WINAPI GuiStartup(void)
     STARTUPINFOW startup = {0};
     PROCESS_INFORMATION process;
     char own[64], back[8];
+    u_long known_address = __builtin_bswap32(*(const u_long *)ADDRESS);
     int have = 0, error;
     DWORD code;
     SOCKET stream;
@@ -173,10 +180,10 @@ DWORD WINAPI GuiStartup(void)
     NEED(bind(server, (struct sockaddr *)&here, sizeof(here)) == 0, "bind the name server");
     NEED(CreateThread(0, 0, serve, 0, 0, 0) != 0, "CreateThread");
     set_name_server();
-    look("mino.test");
-    look("mino.test");
-    look("www.mino.test");
-    look("nobody.test");
+    look("mino.test", known_address, 0);
+    look("mino.test", known_address, 1);
+    look("www.mino.test", known_address, 0);
+    look("nobody.test", 0, 0);
 
     wanted.ai_family = AF_INET;
     wanted.ai_socktype = SOCK_STREAM;
@@ -198,7 +205,8 @@ DWORD WINAPI GuiStartup(void)
     if (WaitForSingleObject(process.hProcess, 60000)) FAIL("ipconfig does not end");
     GetExitCodeProcess(process.hProcess, &code);
     DbgPrint(TAG "ipconfig /flushdns: %lu\n", code);
-    look("mino.test");
+    look("mino.test", known_address, 0);
+    DbgPrint(TAG "mino.test asked for again\n");
     DbgPrint(TAG "PASS\n");
     ExitProcess(0);
 }
