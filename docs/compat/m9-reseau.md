@@ -576,6 +576,12 @@ Au démarrage, le service DHCP de ReactOS demande l'adresse de la carte ; `ipcon
 **Un défaut de Mino trouvé en route.** La ligne « Description » d'`ipconfig` était vide : ouvrir une clé du registre par
 un chemin qui finit par `\` échouait. C'est corrigé dans `cm`, à part.
 
+**Le `svchost` du service pouvait mourir.** Vu une fois, à quatre processeurs, sur AMD : le processus s'est arrêté sur
+une faute juste après l'offre, et la carte est restée sans adresse. Huit autres services du même groupe s'arrêtaient
+aussitôt, faute de leurs DLL, et une course de `services.exe` emportait le processus. Les petits disques de Mino ne
+les démarrent plus d'office ([`m8-son.md`](m8-son.md#servicesexe-peut-arrêter-deux-fois-un-svchost-2026-12-25)). DHCP y
+est seul dans son groupe.
+
 **Pas vérifié en CI.**
 - Une passerelle et un serveur de noms donnés par le bail : sur un réseau coupé (`restrict=on`), QEMU n'en met pas dans
   ses offres.

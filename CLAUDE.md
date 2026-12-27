@@ -558,7 +558,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   ruche du LiveCD (`Setup\SetupType`, `setup -mini`) et lance l'installation de ReactOS au lieu du logon : la
   couche Mino des ruches (ADR-012) est à trancher.
   M5, étape 9, la couche Mino des ruches et le logon (étape 27, ADR-023 proposée) : `tools/mkhive` applique
-  `tools/mkhive/mino.inf` aux ruches épinglées à la construction du disque (`regf::builder::KeyNode::read`) ; le
+  `tools/mkhive/mino.inf` aux ruches épinglées à la construction du disque (`regf::builder::KeyNode::read`), et un
+  service dont le disque n'a pas le fichier n'y démarre plus d'office (`mkhive::services`) ; le
   premier démarrage est en mode installation (`samsrv` crée les comptes, `winlogon` lance `minoinit.exe` :
   profils, `NTUSER.DAT` de `Default User`, `SetupType` = 0, redémarrage), le second va au logon. Les ports de
   complétion d'E/S (`io_manager::completion`, `sys::completion`), DEFAULT en `\REGISTRY\USER\.DEFAULT`,

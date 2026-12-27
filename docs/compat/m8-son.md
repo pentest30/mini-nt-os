@@ -244,13 +244,27 @@ compte de l'image, lu dans `services.exe`.
 - personne n'envoie l'arrêt (deux threads qui lisent chacun 2, d'après le code) : `services.exe` ferme le tube et le
   répartiteur finit sur « Pipe read failed (Error: 109) ». C'est fréquent : un run sur trois environ sur le PC.
 
-**Ce qui change.** Le scénario interdit ce qu'il garde : un service qui ne démarre pas, soit les codes 80
-(SERVICE_CONTROL_START_SHARE) et 81 (START_OWN), quels que soient le service et l'erreur. Un test de `xtask` lit son
-`scenario.txt` et vérifie les deux côtés.
+**Ce qui a changé d'abord (2026-12-25).** Le scénario n'interdisait plus que les ordres de démarrage qui échouent (codes
+80 et 81), et la course restait.
 
-**Pas corrigé dans `services.exe`.** Le noyau n'y peut rien, mais l'ADR-032 demande de signaler d'abord le défaut à
-ReactOS, et rien ne l'exige aujourd'hui : il faut que le premier service d'un `svchost` s'arrête pendant le démarrage
-automatique, ce qui arrive ici parce que ses DLL manquent.
+**La course devient gênante (2026-12-27).** Le client DHCP (M9) est un service de `netsvcs`, donc du même `svchost`. À
+quatre processeurs, sur AMD, le processus est mort à l'adresse 0x20 juste après l'offre du serveur DHCP : la carte n'a
+pas eu d'adresse.
+
+**La cause retirée : un service sans son fichier ne démarre plus d'office.** La ruche SYSTEM épinglée est celle d'un
+ReactOS entier. Elle démarre onze services dont un petit disque de Mino n'a pas les fichiers : les huit de `netsvcs`,
+et EventLog, Spooler et WlanSvc, dont le programme manque.
+- `xtask` lit la ruche de chaque disque qu'il fabrique et met ces services au démarrage à la demande
+  (`userland::start_present_services`, `mkhive::services::without_their_file`). Un programme qui en démarre un reçoit
+  l'erreur, comme avant.
+- Un disque qui porte tout ReactOS (`app`, `game`, `ghost-recon`) garde sa ruche. Ces services y démarrent et y
+  restent : dans le journal d'un run d'`app-notepadpp`, aucun ordre de `services.exe` n'échoue.
+- `session-services` interdit de nouveau tout ordre qui échoue (« TransactNamedPipe( »), et un démarrage raté
+  (« Starting ' »).
+
+**Pas corrigé dans `services.exe`, et pas signalé à ReactOS.** La course y est toujours : il suffit que le premier
+service d'un `svchost` s'arrête pendant le démarrage automatique, pour une autre raison qu'un fichier absent. Aucun
+journal relu ne le montre. Une correction du binaire demanderait de signaler d'abord le défaut (ADR-032).
 
 ## Le filtre du noyau et ses interfaces (le deuxième pas)
 
