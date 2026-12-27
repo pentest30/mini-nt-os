@@ -8,22 +8,26 @@
 //! confie chaque requête qu'il reçoit (sans port, `lsass` ne répond à
 //! aucun appel, ADR-023).
 //!
+//! Un fichier s'associe à un port une fois ([`CompletionContext`],
+//! FileCompletionInformation) : la fin de chacune de ses E/S asynchrones y met
+//! alors un paquet, avec la clé du fichier et l'ApcContext de l'E/S. C'est ce
+//! que font CreateIoCompletionPort, BindIoCompletionCallback, et `msafd` pour
+//! WSAAsyncSelect.
+//!
 //! Comme la file d'un port LPC : les paquets sous un verrou, et un sémaphore
 //! de Ke qui les compte ; qui retire attend le sémaphore, puis prend le
 //! premier paquet. Les paquets sortent dans l'ordre où ils sont entrés.
 //!
 //! Pas encore : le nombre de threads concurrents (KeRemoveQueue ne laisse
 //! courir que `NumberOfConcurrentThreads` threads du port à la fois ; ici,
-//! tous) ; l'association d'un fichier (FileCompletionInformation : la fin
-//! d'une E/S du fichier met son paquet dans le port) ; l'attente d'un port
-//! par NtWaitForSingleObject.
+//! tous) ; l'attente d'un port par NtWaitForSingleObject.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use core::ptr;
 
-use abi::ntstatus::{NtStatus, STATUS_INSUFFICIENT_RESOURCES, STATUS_WAIT_0};
+use abi::ntstatus::{NtStatus, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_PARAMETER, STATUS_WAIT_0};
 use hal::sync::KSpinLock;
 use ke::dispatcher::{
     ke_initialize_semaphore, ke_release_semaphore, ke_wait_for_single_object, KSemaphore, ProcessorMode,
@@ -93,12 +97,16 @@ impl IoCompletion {
 
     /// KeInsertQueue (NtSetIoCompletion) : met `packet` en file et réveille
     /// un thread qui attend. `STATUS_INSUFFICIENT_RESOURCES` si le compte
-    /// des paquets est au plus haut.
+    /// des paquets est au plus haut, ou sans mémoire pour lui.
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn insert(&self, packet: Packet) -> Result<(), NtStatus> {
-        self.packets.lock().push_back(packet);
+        {
+            let mut packets = self.packets.lock();
+            packets.try_reserve(1).map_err(|_| STATUS_INSUFFICIENT_RESOURCES)?;
+            packets.push_back(packet);
+        }
         // SAFETY: initialisé par `create`, vivant autant que `self`.
         unsafe { ke_release_semaphore::<KePlatform>(self.semaphore, 0, 1) }.map(drop).map_err(|_| {
             self.packets.lock().pop_back();
@@ -155,10 +163,56 @@ impl Drop for IoCompletion {
     }
 }
 
+/// Le port auquel un fichier s'est associé, et la clé de ses paquets
+/// (FILE_OBJECT.CompletionContext) : donné une fois, pour la vie du fichier,
+/// qui garde le port.
+pub struct CompletionContext(KSpinLock<Option<(Arc<Object<IoCompletion>>, u32)>>);
+
+impl CompletionContext {
+    pub(crate) fn new() -> Self {
+        Self(KSpinLock::new(None))
+    }
+
+    /// Associe le fichier à `port`, avec la clé `key` ;
+    /// `STATUS_INVALID_PARAMETER` s'il a déjà un port.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn associate(&self, port: Arc<Object<IoCompletion>>, key: u32) -> Result<(), NtStatus> {
+        let mut association = self.0.lock();
+        if association.is_some() {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        *association = Some((port, key));
+        Ok(())
+    }
+
+    /// Le fichier a un port.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn is_associated(&self) -> bool {
+        self.0.lock().is_some()
+    }
+
+    /// La fin d'une E/S du fichier dont l'ApcContext est `context` : son
+    /// paquet dans le port, s'il y en a un. Un paquet pour lequel la mémoire
+    /// manque est perdu (NT, qui y met l'IRP elle-même, n'en a pas besoin).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn queue(&self, context: u32, status: NtStatus, information: u32) {
+        let association = self.0.lock().clone();
+        if let Some((port, key)) = association {
+            let _ = port.insert(Packet { key, context, status, information });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use abi::ntstatus::{STATUS_PENDING, STATUS_SUCCESS};
+    use abi::ntstatus::{STATUS_CANCELLED, STATUS_PENDING, STATUS_SUCCESS};
 
     fn packet(key: u32) -> Packet {
         Packet { key, context: key + 1, status: STATUS_SUCCESS, information: key * 2 }
@@ -185,5 +239,35 @@ mod tests {
         port.insert(packet(3)).unwrap();
         assert_eq!(port.remove(ProcessorMode::Kernel, Some(0)), Ok(Some(packet(3))), "then one");
         assert_eq!(port.remove(ProcessorMode::Kernel, Some(0)), Ok(None), "taken once");
+    }
+
+    #[test]
+    fn the_ends_of_a_file_go_to_the_one_port_it_was_given() {
+        let (port, other) = (IoCompletion::create(0), IoCompletion::create(0));
+        let file = CompletionContext::new();
+        assert!(!file.is_associated());
+        file.queue(5, STATUS_SUCCESS, 1);
+        assert_eq!(port.depth(), 0, "without a port, a packet goes nowhere");
+
+        file.associate(port.clone(), 0).unwrap();
+        assert!(file.is_associated(), "a key of 0 is one");
+        assert_eq!(file.associate(other.clone(), 9), Err(STATUS_INVALID_PARAMETER));
+        assert_eq!(file.associate(port.clone(), 9), Err(STATUS_INVALID_PARAMETER), "not even its own again");
+        file.queue(6, STATUS_CANCELLED, 2);
+        assert_eq!(other.depth(), 0);
+        let end = Packet { key: 0, context: 6, status: STATUS_CANCELLED, information: 2 };
+        assert_eq!(port.remove(ProcessorMode::Kernel, Some(0)), Ok(Some(end)));
+    }
+
+    #[test]
+    fn a_file_keeps_its_port_and_leaves_it_with_its_packets() {
+        let port = IoCompletion::create(0);
+        let file = CompletionContext::new();
+        file.associate(port.clone(), 3).unwrap();
+        assert_eq!(Arc::strong_count(&port), 2);
+        file.queue(4, STATUS_SUCCESS, 0);
+        assert_eq!(Arc::strong_count(&port), 2, "a packet does not hold the port");
+        drop(file);
+        assert_eq!((Arc::strong_count(&port), port.depth()), (1, 1));
     }
 }
