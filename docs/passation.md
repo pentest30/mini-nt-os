@@ -20,15 +20,6 @@
   - **Dépend** des PR [354](https://github.com/pentest30/mini-nt-os/pull/354) à
     [361](https://github.com/pentest30/mini-nt-os/pull/361), dont sa branche part.
 
-- **Un disque ne démarre plus d'office les services dont il n'a pas les fichiers** (`claude/services-absents`, `xtask` et
-  `tools/mkhive`, sans changement du noyau ;
-  [`compat/m8-son.md`](compat/m8-son.md#servicesexe-peut-arrêter-deux-fois-un-svchost-2026-12-25)).
-  - **Pourquoi** : ces services s'arrêtaient aussitôt, et une course de `services.exe` pouvait emporter le `svchost` qu'ils
-    partagent avec le client DHCP (vu une fois, à quatre processeurs).
-  - **Fait** : onze services passent au démarrage à la demande sur les petits disques ; un disque qui porte tout ReactOS
-    garde sa ruche. `session-services` interdit de nouveau tout ordre de `services.exe` qui échoue.
-  - **Pas fait** : la course de `services.exe` elle-même, qui n'est pas signalée à ReactOS.
-
 - **`iphlpapi` répond, et une carte sans adresse peut en demander une** (`claude/m9-iphlpapi`, M9, `kernel/net`,
   `kernel/afd`, `abi`, `ntoskrnl` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-5-premier-pas--iphlpapi-et-une-carte-sans-adresse-2026-12-27)).
@@ -72,6 +63,8 @@
     `thread-kill` (aussi à quatre processeurs), qui tue des threads dans un `accept`, une réception et un envoi.
   - **Corrigé depuis** (`claude/m9-tcp-dernier-accuse`, `kernel/net`) : un appel pouvait rester 21 s sans réponse sur des
     extrémités qui venaient de servir (vu une fois en CI).
+  - **À corriger** : le port qu'AFD choisit pour un appel (`State::choose`) peut être celui d'une connexion qui finit, et
+    l'appel est refusé (10048). Il doit aussi éviter les ports des connexions que la pile tient encore.
   - **Pas vérifié** : dans VirtualBox ; un appel venu de l'extérieur par la carte.
   - **Le disque de démarrage** : celui de `logon` fait 66,4 Mo, et l'étape 5 y ajoute des DLL. Le chargeur en prend 128 Mio
     depuis le 2026-12-27 (`abi::RAMDISK_MAX_BYTES`), au lieu de 64 ; au-delà, `xtask` le dit en construisant le disque
@@ -86,6 +79,15 @@
   - **Corrigé à la relecture** : l'événement était signalé une fois le verrou rendu, parfois après que
     WSAEnumNetworkEvents avait pris sa note.
   - **Pas vérifié** : dans VirtualBox.
+
+- **Un disque ne démarre plus d'office les services dont il n'a pas les fichiers** (`claude/services-absents`, `xtask` et
+  `tools/mkhive`, sans changement du noyau ;
+  [`compat/m8-son.md`](compat/m8-son.md#servicesexe-peut-arrêter-deux-fois-un-svchost-2026-12-25)).
+  - **Pourquoi** : ces services s'arrêtaient aussitôt, et une course de `services.exe` pouvait emporter le `svchost` qu'ils
+    partagent avec le client DHCP (vu une fois, à quatre processeurs).
+  - **Fait** : onze services passent au démarrage à la demande sur les petits disques ; un disque qui porte tout ReactOS
+    garde sa ruche. `session-services` interdit de nouveau tout ordre de `services.exe` qui échoue.
+  - **Pas fait** : la course de `services.exe` elle-même, qui n'est pas signalée à ReactOS.
 
 - **Un programme envoie et reçoit en UDP** (`claude/m9-afd-udp`, M9, `kernel/net`, `kernel/afd`, `io`, `abi`,
   `ntoskrnl`, `xtask` ;
