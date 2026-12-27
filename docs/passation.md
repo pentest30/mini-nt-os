@@ -1,5 +1,11 @@
 # Notes de passation
 
+- **Firefox dessine son texte** (`claude/m9-gdi-firefox`, M9, `win32k`, `ntoskrnl`, `libs/glyph`, `abi` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-52--ce-que-firefox-demande-à-gdi-ntgdimodifyworldtransform-ntgdioffsetrgn-ntgdigetglyphoutline)).
+  - **Fait** : la transformation du monde identité acceptée, OffsetRgn d'une région complexe, les mesures d'un glyphe.
+  - **Vérifié** le 2026-12-27 (AMD, Intel) : `text`, et Firefox 3.6.28 sur une page (sa branche à part).
+  - **Pas fait** : une transformation qui met à l'échelle ou qui tourne ; l'image et le contour d'un glyphe.
+
 - **Mino télécharge 100 Mio et leur SHA-256 est juste** (`claude/m9-telechargement`, M9, `xtask` et `tests`, sans changement du
   noyau ; [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-6--100-mio-par-http-et-leur-sha-256-2026-12-27)).
   - **Fait** : un serveur HTTP dans `xtask` (clé `http`), un disque système plus grand qu'un disque RAM (clé `disk-free`) ; le

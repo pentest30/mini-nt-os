@@ -29,6 +29,16 @@ pub enum Error {
     NoUnitsPerEm,
 }
 
+/// The whole pixels that hold a glyph ([`Font::pixel_box`]): from the pen on
+/// the baseline, y upwards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PixelBox {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
 /// A parsed font, borrowing its file.
 pub struct Font<'a> {
     face: Face<'a>,
@@ -443,6 +453,21 @@ impl<'a> Font<'a> {
         }
     }
 
+    /// The whole pixels that hold the outline of `glyph` at an em of `em`
+    /// pixels (16.16), from the pen on the baseline, y upwards; `None` for a
+    /// glyph without an outline (a space).
+    pub fn pixel_box(&self, glyph: u16, em: i64) -> Option<PixelBox> {
+        let bounds = self.face.glyph_bounding_box(GlyphId(glyph))?;
+        let down = |units: i16| (self.scale(i64::from(units), em) >> 16) as i32;
+        let up = |units: i16| ((self.scale(i64::from(units), em) + ONE - 1) >> 16) as i32;
+        Some(PixelBox {
+            left: down(bounds.x_min),
+            top: up(bounds.y_max),
+            right: up(bounds.x_max),
+            bottom: down(bounds.y_min),
+        })
+    }
+
     /// The A, B and C widths of `glyph` at an em of `em` pixels (16.16)
     /// (GetCharABCWidths, as ReactOS takes them from FreeType's metrics): A
     /// from the pen to the glyph's left edge, rounded down; B its width, to
@@ -450,9 +475,7 @@ impl<'a> Font<'a> {
     /// it. A glyph without an outline (a space) is all advance.
     pub fn abc(&self, glyph: u16, em: i64) -> (i32, i32, i32) {
         let advance = ((self.advance(glyph, em) + ONE / 2) >> 16) as i32;
-        let Some(bounds) = self.face.glyph_bounding_box(GlyphId(glyph)) else { return (0, 0, advance) };
-        let left = (self.scale(i64::from(bounds.x_min), em) >> 16) as i32;
-        let right = ((self.scale(i64::from(bounds.x_max), em) + ONE - 1) >> 16) as i32;
+        let Some(PixelBox { left, right, .. }) = self.pixel_box(glyph, em) else { return (0, 0, advance) };
         (left, right - left, advance - right)
     }
 
@@ -471,12 +494,7 @@ impl<'a> Font<'a> {
     /// without an outline (a space), or one whose bitmap would pass
     /// [`MAX_GLYPH_PIXELS`] (a client's LOGFONT can ask any height).
     pub fn render(&self, glyph: u16, em: i64) -> Option<Bitmap> {
-        let bounds = self.face.glyph_bounding_box(GlyphId(glyph))?;
-        let scale = |units: i16| self.scale(i64::from(units), em);
-        let left = (scale(bounds.x_min) >> 16) as i32;
-        let right = ((scale(bounds.x_max) + ONE - 1) >> 16) as i32;
-        let top = ((scale(bounds.y_max) + ONE - 1) >> 16) as i32;
-        let bottom = (scale(bounds.y_min) >> 16) as i32;
+        let PixelBox { left, top, right, bottom } = self.pixel_box(glyph, em)?;
         let (width, height) = (
             usize::try_from(i64::from(right) - i64::from(left)).ok()?.max(1),
             usize::try_from(i64::from(top) - i64::from(bottom)).ok()?.max(1),

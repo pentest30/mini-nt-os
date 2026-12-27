@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 137 | 296 |
-| win32k | 237 | 737 |
+| win32k | 240 | 737 |
 
 ## ntoskrnl
 
@@ -496,7 +496,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x10b1` | `NtGdiGetFontResourceInfoInternalW` | 7 |  |
 | `0x10b2` | `NtGdiGetGlyphIndicesW` | 5 | ✅ |
 | `0x10b3` | `NtGdiGetGlyphIndicesWInternal` | 6 |  |
-| `0x10b4` | `NtGdiGetGlyphOutline` | 8 |  |
+| `0x10b4` | `NtGdiGetGlyphOutline` | 8 | ✅ |
 | `0x10b5` | `NtGdiGetKerningPairs` | 3 |  |
 | `0x10b6` | `NtGdiGetLinkedUFIs` | 3 |  |
 | `0x10b7` | `NtGdiGetMiterLimit` | 2 |  |
@@ -543,11 +543,11 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x10e0` | `NtGdiMakeFontDir` | 5 |  |
 | `0x10e1` | `NtGdiMakeInfoDC` | 2 |  |
 | `0x10e2` | `NtGdiMaskBlt` | 13 |  |
-| `0x10e3` | `NtGdiModifyWorldTransform` | 3 |  |
+| `0x10e3` | `NtGdiModifyWorldTransform` | 3 | ✅ |
 | `0x10e4` | `NtGdiMonoBitmap` | 1 |  |
 | `0x10e5` | `NtGdiMoveTo` | 4 | ✅ |
 | `0x10e6` | `NtGdiOffsetClipRgn` | 3 |  |
-| `0x10e7` | `NtGdiOffsetRgn` | 3 |  |
+| `0x10e7` | `NtGdiOffsetRgn` | 3 | ✅ |
 | `0x10e8` | `NtGdiOpenDCW` | 7 | ✅ |
 | `0x10e9` | `NtGdiPatBlt` | 6 | ✅ |
 | `0x10ea` | `NtGdiPolyPatBlt` | 5 |  |
