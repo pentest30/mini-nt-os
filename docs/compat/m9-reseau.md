@@ -689,7 +689,7 @@ mainteneur, ni dans le dépôt ni dans la CI, qui ne lance donc pas ce scénario
 | L'installation silencieuse (`-ms`) | le code de l'installeur |
 | La page s'ouvre | le titre de la fenêtre |
 | Elle est dessinée, et la barre de menus aussi : un jambage de « Mino », ce qu'un script colore, trois images venues de trois autres serveurs | des pixels de l'écran |
-| Tab et Entrée suivent le lien, Entrée enregistre | la fenêtre « Opening MINO.BIN », puis son bouton OK noir : il est gris deux secondes, où Entrée ne fait rien |
+| Tab et Entrée suivent le lien, Entrée enregistre | la fenêtre « Opening MINO.BIN », puis son bouton OK noir : Firefox le tient gris un quart de seconde, où Entrée ne fait rien |
 | Le fichier est entier | sa taille, puis son SHA-256, que la sonde calcule en le relisant de `C:` |
 | Firefox se ferme | son code de fin, 0 |
 
@@ -704,11 +704,9 @@ autres préférences ne retirent que ce qu'il demanderait à Internet, ou à son
 
 | Quatre processeurs, sous TCG | AMD | Intel |
 |---|---|---|
-| La page dessinée, après le lancement | 12 s | 61 s |
-| Les 100 Mio, du dialogue au dernier octet | 15 s | 44 s |
-| Le run entier, les deux démarrages compris | 149 s | 264 s |
-
-Le PC compilait autre chose pendant le run sur Intel : ces deux colonnes ne se comparent pas.
+| La page dessinée, après le lancement | 12 s | 12 s |
+| Les 100 Mio, du dialogue au dernier octet | 16 s | 14 s |
+| Le run entier, les deux démarrages compris | 132 s | 128 s |
 
 **Limites.**
 - HTTPS n'est pas vérifié. Firefox 3.6 s'arrête à TLS 1.0, que la plupart des sites d'aujourd'hui refusent.

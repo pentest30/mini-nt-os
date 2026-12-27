@@ -239,9 +239,9 @@ const OPENOFFICE_ROUTE_STEPS: &[&str] = &[
 
 /// Firefox's route, on the network of the scenario: a page of `xtask`'s HTTP
 /// servers (`crate::http`), whose title and colours the probe waits for, then its
-/// link, whose file it saves. OK stays grey for the first two seconds of that dialog
-/// and Enter does nothing then: the probe waits for the K of a black "OK". The keys
-/// are in `tests/boot/app-firefox/scenario.txt`.
+/// link, whose file it saves. Firefox keeps OK grey for the first quarter of a second
+/// of that dialog, where Enter does nothing: the probe waits for the K of a black
+/// "OK". The keys are in `tests/boot/app-firefox/scenario.txt`.
 const FIREFOX_ROUTE_STEPS: &[&str] = &[
     "start http://10.0.2.100/",
     "window Mino route => page titled",
