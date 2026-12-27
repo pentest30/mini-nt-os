@@ -157,6 +157,10 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         "wshtcpip.dll",
         "mswsock.dll",
         "rasadhlp.dll",
+        // The DHCP client, a service of `svchost -k netsvcs` (the Mino layer),
+        // loaded by name, and what shows and renews its leases.
+        "dhcpcsvc.dll",
+        "ipconfig.exe",
         "drivers/etc/hosts",
         "drivers/etc/networks",
         "drivers/etc/protocol",

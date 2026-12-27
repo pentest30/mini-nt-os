@@ -13,7 +13,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 2 bis | Le thread du réseau et les interruptions de la carte | fait |
 | 3 | Un programme appelle WSAStartup et `socket` : ce que `ws2_32` et `msafd` demandent, dans l'ordre | fait |
 | 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur, WSAAsyncSelect, ConnectEx | fait |
-| 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | `iphlpapi` : fait |
+| 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | `iphlpapi`, DHCP : faits |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | |
 | 7 | Le navigateur, au choix du mainteneur | |
 
@@ -576,3 +576,36 @@ que font `ipconfig` et le service DHCP (scénario `iphlpapi`, AMD et Intel, quat
 - `\Device\Ip` n'existe pas : SendARP échoue. Le client DHCP s'en sert pour savoir si une adresse 169.254.x.y est prise, et
   la croit alors libre.
 - `netstat` ne liste pas encore les connexions.
+
+## Étape 5, deuxième pas — L'adresse vient de DHCP (2026-12-27)
+
+Au démarrage, le service DHCP de ReactOS demande l'adresse de la carte ; `ipconfig` la montre, la renouvelle et la rend
+(scénario `dhcp`, AMD et Intel, quatre processeurs). Le noyau n'y a rien gagné de neuf : `iphlpapi`, les sockets UDP et
+`services.exe` suffisaient.
+
+**Le service.** La ruche épinglée ne l'a pas : dans ReactOS, l'installation du réseau l'inscrit (`nettcpip.inf`,
+`[dhcp_Service_Inst]`). La couche Mino (`tools/mkhive/mino.inf`) l'inscrit de même : `dhcpcsvc.dll` dans
+`svchost -k netsvcs`, démarré avec le système. `xtask` met la DLL et `ipconfig.exe` sur le disque.
+
+**Ce que le scénario montre** (`tests/native/dhcp1.c`, le shell d'Administrator).
+- Le premier bail : DHCPDISCOVER, l'offre, DHCPREQUEST, l'accusé. Les trames sont lues dans la capture.
+- Le service regarde la carte toutes les 3 s. Tant que son bail est bon, il ne demande rien : 8 s plus tard, la date du
+  bail est la même. Cette date change bien à chaque bail nouveau, ce que vérifie la suite.
+- `ipconfig /renew`, un appel RPC au service (`\pipe\dhcpcsvc`) : l'adresse est rendue puis redonnée, et une connexion TCP
+  ouverte avant continue.
+- `ipconfig /release` : la carte n'a plus d'adresse, et un envoi échoue (WSAENETUNREACH). `/renew` en redonne une.
+
+**Un défaut de Mino trouvé en route.** La ligne « Description » d'`ipconfig` était vide : ouvrir une clé du registre par
+un chemin qui finit par `\` échouait. C'est corrigé dans `cm`, à part.
+
+**Le `svchost` du service pouvait mourir.** Vu une fois, à quatre processeurs, sur AMD : le processus s'est arrêté sur
+une faute juste après l'offre, et la carte est restée sans adresse. Huit autres services du même groupe s'arrêtaient
+aussitôt, faute de leurs DLL, et une course de `services.exe` emportait le processus. Les petits disques de Mino ne
+les démarrent plus d'office ([`m8-son.md`](m8-son.md#servicesexe-peut-arrêter-deux-fois-un-svchost-2026-12-25)). DHCP y
+est seul dans son groupe.
+
+**Pas vérifié en CI.**
+- Une passerelle et un serveur de noms donnés par le bail : sur un réseau coupé (`restrict=on`), QEMU n'en met pas dans
+  ses offres. Essayé à la main le 2026-12-27 sur son réseau ouvert (AMD, un démarrage) : `ipconfig /all` montre les deux,
+  et une connexion vers Internet passe par la passerelle.
+- Le renouvellement que le service fait seul, à la moitié du bail (12 h ici), et un bail qui expire.

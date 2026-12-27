@@ -18,10 +18,11 @@
 //! Les sockets des programmes ([`afd::Sockets`]) tiennent la pile sous leur
 //! verrou ; `\Device\Afd` et `\Device\Tcp` y mènent ([`register`]).
 //!
-//! Pas encore : une adresse pour la carte, que donnera DHCP (étape 5). Deux
-//! features lui donnent celle du réseau de QEMU : `net-qemu-address` au
-//! démarrage, pour les programmes d'un scénario ; `test-net` dans `self_test`,
-//! qui demande ensuite des échos à la carte elle-même et à la passerelle.
+//! L'adresse de la carte vient du service DHCP de ReactOS (`dhcpcsvc.dll`, dans
+//! `svchost`), par `iphlpapi`. Sans ce service, deux features lui donnent celle
+//! du réseau de QEMU : `net-qemu-address` au démarrage, pour les programmes d'un
+//! scénario ; `test-net` dans `self_test`, qui demande ensuite des échos à la
+//! carte elle-même et à la passerelle.
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
