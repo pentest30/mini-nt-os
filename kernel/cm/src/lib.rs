@@ -871,6 +871,9 @@ fn flush_under(key: &VirtualKey) -> Result<(), NtStatus> {
 }
 
 /// La procédure *parse* des clés : la clé que désigne la suite du nom.
+/// Plusieurs `\\` de suite comptent pour un, et ceux de la fin pour rien
+/// (CmpGetNextName) : `ipconfig` ouvre la classe des cartes réseau par un
+/// chemin qui finit par `\\`.
 fn parse_key(object: &ObjectRef, remaining: &str) -> Result<Parsed, NtStatus> {
     let key = downcast::<Key>(object).ok_or(STATUS_OBJECT_TYPE_MISMATCH)?;
     if remaining.is_empty() {
@@ -878,11 +881,8 @@ fn parse_key(object: &ObjectRef, remaining: &str) -> Result<Parsed, NtStatus> {
     }
     let rest = remaining.strip_prefix('\\').ok_or(STATUS_OBJECT_NAME_INVALID)?;
     let mut current = Key { node: key.node.clone(), name: key.name.clone(), path: key.path.clone() };
-    let mut parts = rest.split('\\');
+    let mut parts = rest.split('\\').filter(|part| !part.is_empty());
     while let Some(part) = parts.next() {
-        if part.is_empty() {
-            return Err(STATUS_OBJECT_NAME_INVALID);
-        }
         match current.step(part)? {
             Some(Step::Key(node, name)) => {
                 let path = current.child_path(&name);
@@ -1118,8 +1118,25 @@ mod tests {
         assert_eq!((directories.data_type, directories.data), (7, sz("\\Windows")));
         assert!(session.value(&units("Missing")).unwrap().is_none());
         assert_eq!(open(&ns, "\\REGISTRY\\MACHINE\\SYSTEM\\Missing").err(), Some(STATUS_OBJECT_NAME_NOT_FOUND));
-        assert_eq!(open(&ns, "\\REGISTRY\\MACHINE\\SYSTEM\\\\Select").err(), Some(STATUS_OBJECT_NAME_INVALID));
         assert_eq!(open(&ns, "\\REGISTRY\\MACHINE\\SOFTWARE").err(), Some(STATUS_OBJECT_NAME_NOT_FOUND), "not mounted");
+    }
+
+    #[test]
+    fn separators_count_once_and_not_at_the_end() {
+        let (ns, registry) = registry();
+        let opened = |name: &str| open(&ns, name).map(|key| String::from(key.full_name()));
+        let select = "\\REGISTRY\\MACHINE\\SYSTEM\\Select";
+        for name in ["SYSTEM\\Select\\", "SYSTEM\\Select\\\\", "SYSTEM\\\\Select"] {
+            assert_eq!(opened(&format!("\\REGISTRY\\MACHINE\\{name}")).as_deref(), Ok(select), "{name}");
+        }
+        assert_eq!(opened("\\REGISTRY\\").as_deref(), Ok("\\REGISTRY"));
+        // Through a link of the hive, and from an open key.
+        let through = "\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\";
+        assert_eq!(opened(through).as_deref(), Ok("\\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001"));
+        let root: ObjectRef = registry.clone();
+        let Ok(Lookup::Found(system)) = ns.lookup("MACHINE\\SYSTEM\\", Some(&root), false) else { panic!("SYSTEM\\") };
+        assert_eq!(downcast::<Key>(&system).unwrap().full_name(), "\\REGISTRY\\MACHINE\\SYSTEM");
+        assert_eq!(opened("\\REGISTRY\\MACHINE\\SYSTEM\\Missing\\").err(), Some(STATUS_OBJECT_NAME_NOT_FOUND));
     }
 
     #[test]
