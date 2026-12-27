@@ -29,6 +29,11 @@
 # - GetTransform (NtGdiGetTransform), the matrices of a DC with a viewport and
 #   a window origin, and GetOutlineTextMetricsW, which gdi32 computes with one
 #   of them (M8: gdiplus makes no font without it).
+# - what cairo asks before each text of Firefox (M9), without which it drew none:
+#   SetWorldTransform (NtGdiModifyWorldTransform), whose identity is taken, and a
+#   scale refused so far, leaving the identity; GetGlyphOutlineW's metrics
+#   (NtGdiGetGlyphOutline), its bitmap an error so far; OffsetRgn of a region
+#   that is not a rectangle (NtGdiOffsetRgn), which cuts where Firefox paints.
 # It ends with status 0x600D, 5 s after `[text] done`: its windows go with
 # its process, and the screen is captured meanwhile.
 # Update with each step (docs/compat/m6-fenetres.md).
@@ -67,6 +72,13 @@ expect = [text] GetTextMetricsW: height 13, ascent 11, descent 2, internal 2, ex
 expect = [text] CreateFontW: a font (type 6)
 expect = [text] GetTextExtentPoint32W(Mino): 23 x 13, bold 27 x 13
 expect = [text] GetTextExtentExPointW(Mino, 12): 1, fit 2, dx 8 11 17 23, 23 x 13
+expect = [text] SetWorldTransform: 0 before GM_ADVANCED (1), identity 1, twice 0, NULL 0, reset 1
+expect = [text] GetWorldTransform: 1, 3f800000 00000000 00000000 3f800000, 00000000 00000000
+expect = [text] GetGlyphOutlineW(x): 1, box 6 x 7, origin 0 7, cell 5 0
+expect = [text] GetGlyphOutlineW(g): 1, box 6 x 10, origin 0 7, cell 6 0
+expect = [text] GetGlyphOutlineW( ): 1, box 0 x 0, origin 0 0, cell 3 0
+expect = [text] GetGlyphOutlineW(x) as a bitmap: -1
+expect = [text] OffsetRgn: 3, too far 0, box -8 -28 32 2, its corner 1
 expect = [text] done
 forbid = *** STOP:
 forbid = batched GDI call 2: not yet

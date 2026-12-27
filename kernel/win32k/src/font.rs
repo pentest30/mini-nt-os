@@ -21,11 +21,11 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use abi::gdi::{
-    ANSI_CHARSET, ARABIC_CHARSET, BALTIC_CHARSET, CHINESEBIG5_CHARSET, DEFAULT_CHARSET, EASTEUROPE_CHARSET,
-    GB2312_CHARSET, GREEK_CHARSET, HANGEUL_CHARSET, HEBREW_CHARSET, JOHAB_CHARSET, RUSSIAN_CHARSET, SHIFTJIS_CHARSET,
-    SYMBOL_CHARSET, THAI_CHARSET, TURKISH_CHARSET, VIETNAMESE_CHARSET,
+    GlyphMetrics32, PointL32, ANSI_CHARSET, ARABIC_CHARSET, BALTIC_CHARSET, CHINESEBIG5_CHARSET, DEFAULT_CHARSET,
+    EASTEUROPE_CHARSET, GB2312_CHARSET, GREEK_CHARSET, HANGEUL_CHARSET, HEBREW_CHARSET, JOHAB_CHARSET, RUSSIAN_CHARSET,
+    SHIFTJIS_CHARSET, SYMBOL_CHARSET, THAI_CHARSET, TURKISH_CHARSET, VIETNAMESE_CHARSET,
 };
-use glyph::{Bitmap, Font, Metrics, Names, ONE};
+use glyph::{Bitmap, Font, Metrics, Names, PixelBox, ONE};
 use hal::sync::KSpinLock;
 
 /// Une police installée : son rang dans la table, dans l'ordre des
@@ -576,6 +576,32 @@ pub fn abc_widths(face: Face, height: i32, codes: &[u32], indices: bool) -> Opti
     Some(codes.iter().map(|&code| font.abc(glyph(code), em)).collect())
 }
 
+/// GetGlyphOutline(GGO_METRICS) (ftGdiGetGlyphOutline, sans transformation) :
+/// la boîte de pixels entiers du glyphe `glyph` de `face` à la hauteur de
+/// LOGFONT `height`, son coin en haut à gauche depuis la plume, et son avance ;
+/// une boîte vide pour un glyphe sans contour (une espace). `None` si la police
+/// n'est pas installée.
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn glyph_metrics(face: Face, height: i32, glyph: u16) -> Option<GlyphMetrics32> {
+    let data = file(face)?;
+    let font = Font::parse(&data).ok()?;
+    let em = em_of(&font, height);
+    let (a, b, c) = font.abc(glyph, em);
+    let cell_inc_x = (a + b + c) as i16;
+    Some(match font.pixel_box(glyph, em) {
+        Some(PixelBox { left, top, right, bottom }) => GlyphMetrics32 {
+            black_box_x: (right - left) as u32,
+            black_box_y: (top - bottom) as u32,
+            glyph_origin: PointL32 { x: left, y: top },
+            cell_inc_x,
+            cell_inc_y: 0,
+        },
+        None => GlyphMetrics32 { cell_inc_x, ..GlyphMetrics32::default() },
+    })
+}
+
 /// GetFontData (ftGdiGetFontData) : le fichier de `face` et la place, dans
 /// lui, de sa table `tag` (MS_MAKE_TAG : son premier caractère dans l'octet
 /// bas), ou du fichier entier pour 0 ; `None` sans la police ou sans la
@@ -777,6 +803,28 @@ pub(crate) mod tests {
         assert!(by_char.iter().enumerate().all(|(at, abc)| at == 2 || abc.1 > 0), "letters have ink: {by_char:?}");
         let glyphs: Vec<u32> = glyph_indices(tahoma, &text, None).unwrap().into_iter().map(u32::from).collect();
         assert_eq!(abc_widths(tahoma, -11, &glyphs, true).unwrap(), by_char, "by glyph index");
+    }
+
+    #[test]
+    fn glyph_metrics_are_those_of_the_glyph_drawn() {
+        if !install_reactos_fonts() {
+            return;
+        }
+        let tahoma = find("Tahoma", 400, false).unwrap();
+        for height in [-11, -32, 13] {
+            for glyph in glyph_indices(tahoma, &units("xgM\u{e9}."), None).unwrap() {
+                let metrics = glyph_metrics(tahoma, height, glyph).unwrap();
+                let drawn = &glyph_run(tahoma, height, &[glyph], Quality::Antialiased).unwrap().glyphs[0].bitmap;
+                assert_eq!((metrics.black_box_x as usize, metrics.black_box_y as usize), (drawn.width, drawn.height));
+                assert_eq!(metrics.glyph_origin, PointL32 { x: drawn.left, y: drawn.top });
+                let (a, b, c) = abc_widths(tahoma, height, &[u32::from(glyph)], true).unwrap()[0];
+                assert_eq!((i32::from(metrics.cell_inc_x), metrics.cell_inc_y), (a + b + c, 0));
+            }
+        }
+        let space = glyph_indices(tahoma, &units(" "), None).unwrap()[0];
+        let metrics = glyph_metrics(tahoma, -11, space).unwrap();
+        assert!(metrics.cell_inc_x > 0);
+        assert_eq!(GlyphMetrics32 { cell_inc_x: 0, ..metrics }, GlyphMetrics32::default(), "a space has no box");
     }
 
     #[test]
