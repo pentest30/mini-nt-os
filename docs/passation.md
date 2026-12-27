@@ -16,7 +16,7 @@
   - **Pas vérifié** : un bail qui donne une passerelle et un serveur de noms (QEMU n'en met pas sur un réseau coupé), le
     renouvellement à la moitié du bail, VirtualBox.
   - **Dépend** des PR [354](https://github.com/pentest30/mini-nt-os/pull/354) à
-    [359](https://github.com/pentest30/mini-nt-os/pull/359), dont sa branche part.
+    [361](https://github.com/pentest30/mini-nt-os/pull/361), dont sa branche part.
 
 - **Un disque ne démarre plus d'office les services dont il n'a pas les fichiers** (`claude/services-absents`, `xtask` et
   `tools/mkhive`, sans changement du noyau ;
@@ -68,6 +68,8 @@
     appel vers une autre machine encore inconnue ne partait. Mino pose lui-même les questions ARP de ses connexions.
   - **Vérifié** le 2026-12-27 (AMD, Intel) : `tcp`, `select` et `udp` à quatre processeurs, `winsock`, `net-ping`,
     `thread-kill` (aussi à quatre processeurs), qui tue des threads dans un `accept`, une réception et un envoi.
+  - **Corrigé depuis** (`claude/m9-tcp-dernier-accuse`, `kernel/net`) : un appel pouvait rester 21 s sans réponse sur des
+    extrémités qui venaient de servir (vu une fois en CI).
   - **Pas vérifié** : dans VirtualBox ; un appel venu de l'extérieur par la carte.
   - **Le disque de démarrage** : celui de `logon` fait 66,4 Mo, et l'étape 5 y ajoute des DLL. Le chargeur en prend 128 Mio
     depuis le 2026-12-27 (`abi::RAMDISK_MAX_BYTES`), au lieu de 64 ; au-delà, `xtask` le dit en construisant le disque

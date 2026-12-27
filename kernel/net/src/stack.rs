@@ -308,6 +308,7 @@ impl Stack {
         let mut received = 0;
         while received < FRAMES_PER_POLL {
             let Some(frame) = self.wire.look() else { break };
+            self.tcp.hear_caller(&self.sockets, frame);
             if let Some((local, remote)) = asked(frame).filter(|(local, _)| self.wire.owns(*local.ip())) {
                 self.tcp.open_door(&mut self.sockets, local, remote);
             }

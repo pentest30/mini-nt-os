@@ -15,6 +15,12 @@
 //! on XP: the other machine learns that they are lost. An orphan that gets no
 //! answer has [`PATIENCE`].
 //!
+//! **Calling again.** The machine that Mino calls may still have a connection
+//! between the same ends, whose last acknowledgement it never got. It does not
+//! answer the call, it says its end again. Only a refusal makes it forget that
+//! connection, and `smoltcp` refuses nothing but a plain acknowledgement: what
+//! comes there is made one ([`Tcp::hear_caller`]).
+//!
 //! **Time.** `smoltcp` resends without end. Its own limit (`set_timeout`) counts
 //! from the last segment received, even on a connection where nothing waits: it
 //! is set only while data waits for its acknowledgement. The rest, the
@@ -169,6 +175,31 @@ pub(crate) fn asked(frame: &[u8]) -> Option<(SocketAddrV4, SocketAddrV4)> {
     // `smoltcp` checks them too: a door for a damaged frame would be for nothing.
     let whole = opens && packet.verify_checksum() && segment.verify_checksum(&from.into(), &to.into());
     whole.then(|| (SocketAddrV4::new(to, segment.dst_port()), SocketAddrV4::new(from, segment.src_port())))
+}
+
+/// Makes the segment of `frame` a plain acknowledgement, if it acknowledges
+/// something, pushes data or says an end, is whole, and goes between ends that
+/// `chosen` takes: Mino's, the other's.
+fn make_plain(frame: &mut [u8], chosen: impl Fn((SocketAddrV4, SocketAddrV4)) -> bool) -> Option<()> {
+    let mut ethernet = EthernetFrame::new_checked(frame).ok()?;
+    if ethernet.ethertype() != EthernetProtocol::Ipv4 {
+        return None;
+    }
+    let mut packet = Ipv4Packet::new_checked(ethernet.payload_mut()).ok()?;
+    if packet.next_header() != IpProtocol::Tcp || packet.more_frags() || packet.frag_offset() != 0 {
+        return None;
+    }
+    let (from, to) = (packet.src_addr(), packet.dst_addr());
+    let mut segment = TcpPacket::new_checked(packet.payload_mut()).ok()?;
+    let says_more = segment.ack() && (segment.fin() || segment.psh()) && !segment.syn() && !segment.rst();
+    let ends = (SocketAddrV4::new(to, segment.dst_port()), SocketAddrV4::new(from, segment.src_port()));
+    // A damaged one stays so.
+    if says_more && chosen(ends) && segment.verify_checksum(&from.into(), &to.into()) {
+        segment.set_fin(false);
+        segment.set_psh(false);
+        segment.fill_checksum(&from.into(), &to.into());
+    }
+    Some(())
 }
 
 /// A buffer of `length` bytes, or `None` without memory for it.
@@ -368,6 +399,17 @@ impl Tcp {
         of(Some(*local.ip())).or_else(|| of(None)).map(|(&id, listener)| (id, listener.backlog))
     }
 
+    /// Before `smoltcp` reads `frame`: to a call without an answer, only what a
+    /// segment acknowledges matters (RFC 9293, 3.10.7.3). If it is not the call,
+    /// a refusal is due, even to an end or to data.
+    pub(crate) fn hear_caller(&self, sockets: &Sockets, frame: &mut [u8]) {
+        make_plain(frame, |ends| {
+            self.connections.values().any(|connection| {
+                (connection.local, connection.remote) == ends && Self::state_of(connection, sockets) == State::SynSent
+            })
+        });
+    }
+
     /// Before a frame that asks for a connection between `local` and `remote`:
     /// makes a socket for it, if a program listens there and has room. Without
     /// one, `smoltcp` refuses the connection.
@@ -512,7 +554,8 @@ impl Tcp {
     }
 
     /// Both ends of the connection `id` are sent: what no one read stays with it,
-    /// and its socket waits for late segments as an orphan.
+    /// and its socket, which has yet to acknowledge the other's, waits for late
+    /// segments as an orphan.
     fn rest(&mut self, sockets: &mut Sockets, id: u64, now: u64) {
         let Some(connection) = self.connections.get_mut(&id) else { return };
         let Some(handle) = connection.socket else { return };
@@ -524,10 +567,11 @@ impl Tcp {
         connection.socket = None;
         connection.until = None;
         let ends = (connection.local, connection.remote);
-        if self.connections.len() < CONNECTIONS {
+        if self.make_room(sockets) {
             let orphan = self.identifier();
             self.connections.insert(orphan, Connection::new(handle, ends, Owner::Nobody, now + PATIENCE));
         } else {
+            // The other machine will say its end again, and be refused.
             sockets.remove(handle);
         }
     }
