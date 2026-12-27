@@ -371,7 +371,8 @@ fn drive(options: &str, file: &Path, protocol: &str) -> String {
 
 /// Lays out a fresh ESP in `run_dir/esp`: the loader as the removable-media
 /// boot file, the kernel, and the FAT ramdisk from mkfat, with `extra_files`
-/// (`HOST_PATH:FAT_NAME`) added to it.
+/// (`HOST_PATH:FAT_NAME`) added to it; its SYSTEM hive starts the services
+/// whose files it has.
 pub fn assemble_esp(ws: &Workspace, run_dir: &Path, artifacts: &Artifacts, extra_files: &[String]) -> Result<PathBuf> {
     if run_dir.exists() {
         fs::remove_dir_all(run_dir).map_err(io_error(run_dir))?;
@@ -386,8 +387,9 @@ pub fn assemble_esp(ws: &Workspace, run_dir: &Path, artifacts: &Artifacts, extra
 
     let ramdisk = esp.join("fat.img");
     let ramdisk = ramdisk.to_str().ok_or_else(|| format!("non UTF-8 path: {}", ramdisk.display()))?;
+    let files = crate::userland::start_present_services(extra_files, &run_dir.join("ramdisk-system"))?;
     let mut mkfat = vec!["run", "--quiet", "-p", "mkfat", "--", ramdisk];
-    mkfat.extend(extra_files.iter().map(String::as_str));
+    mkfat.extend(files.iter().map(String::as_str));
     cargo(ws, &mkfat)?;
     Ok(esp)
 }

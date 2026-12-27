@@ -22,15 +22,20 @@
 //! Un `.inf` de composant de ReactOS (`nettcpip.inf`) range ses valeurs dans
 //! une section à lui, que [`parse_section`] lit de la même façon.
 //!
+//! Une couche peut aussi se calculer de la ruche et du disque qui la porte :
+//! [`services`], les services dont le fichier n'y est pas.
+//!
 //! Où va une ligne ([`apply`]) : `HKLM\SYSTEM`, `SOFTWARE`, `SAM`,
 //! `SECURITY` dans la ruche de ce nom ; `HKCU` et `HKU\.DEFAULT` dans la
 //! ruche `DEFAULT` ; `HKCR` dans `SOFTWARE\Classes`. Dans SYSTEM,
 //! `CurrentControlSet` est le jeu que nomme `Select\Current`, comme le fait
 //! le `mkhive` de ReactOS (il n'y a pas encore de lien).
 
+pub mod services;
+
 use std::collections::BTreeMap;
 
-pub use regf::builder::{KeyNode, ValueNode};
+pub use regf::builder::{build, KeyNode, ValueNode};
 
 /// La couche Mino des ruches (ADR-023).
 pub const MINO_LAYER: &str = include_str!("../mino.inf");
@@ -475,25 +480,41 @@ fn remove_key(root: &mut KeyNode, path: &str) {
 /// # Errors
 /// Une ruche illisible, ou celles d'[`apply`].
 pub fn layered(hive: Hive, file: &[u8], layer: &Layer, file_name: &str) -> Result<Vec<u8>, String> {
-    let parsed = regf::Hive::parse(file).map_err(|e| format!("{hive:?} hive: {e:?}"))?;
-    let root = parsed.root().map_err(|e| format!("{hive:?} hive: {e:?}"))?;
-    let tree = KeyNode::read(&root).map_err(|e| format!("{hive:?} hive: {e:?}"))?;
-    let mut hives = BTreeMap::from([(hive, tree)]);
+    let mut hives = BTreeMap::from([(hive, tree(hive, file)?)]);
     let only_this = Layer {
         delete: layer.delete.iter().filter(|e| e.hive == hive).cloned().collect(),
         add: layer.add.iter().filter(|e| e.hive == hive).cloned().collect(),
     };
     apply(&only_this, &mut hives)?;
-    Ok(regf::builder::build(&hives[&hive], file_name))
+    Ok(build(&hives[&hive], file_name))
+}
+
+/// L'arbre de la ruche `hive`, lu de son fichier.
+///
+/// # Errors
+/// Une ruche illisible.
+pub fn tree(hive: Hive, file: &[u8]) -> Result<KeyNode, String> {
+    let parsed = regf::Hive::parse(file).map_err(|e| format!("{hive:?} hive: {e:?}"))?;
+    let root = parsed.root().map_err(|e| format!("{hive:?} hive: {e:?}"))?;
+    KeyNode::read(&root).map_err(|e| format!("{hive:?} hive: {e:?}"))
+}
+
+/// La clé à `path` sous `root`, si elle existe (sans casse).
+pub fn find<'a>(root: &'a KeyNode, path: &str) -> Option<&'a KeyNode> {
+    let mut parts = path.split('\\').filter(|p| !p.is_empty());
+    parts.try_fold(root, |key, part| key.subkeys.iter().find(|sub| sub.name.eq_ignore_ascii_case(part)))
 }
 
 /// Une valeur d'un arbre, pour les tests et les outils.
 pub fn value<'a>(root: &'a KeyNode, path: &str, name: &str) -> Option<&'a ValueNode> {
-    let mut key = root;
-    for part in path.split('\\').filter(|p| !p.is_empty()) {
-        key = key.subkeys.iter().find(|sub| sub.name.eq_ignore_ascii_case(part))?;
-    }
-    key.values.iter().find(|value| value.name.eq_ignore_ascii_case(name))
+    find(root, path)?.values.iter().find(|value| value.name.eq_ignore_ascii_case(name))
+}
+
+/// La chaîne d'une valeur `REG_SZ` ou `REG_EXPAND_SZ`, sans ses `%NOM%`
+/// développés.
+pub fn string_value(root: &KeyNode, path: &str, name: &str) -> Option<String> {
+    let value = value(root, path, name).filter(|value| matches!(value.data_type, REG_SZ | REG_EXPAND_SZ))?;
+    Some(strings_of(&value.data).into_iter().next().unwrap_or_default())
 }
 
 #[cfg(test)]
