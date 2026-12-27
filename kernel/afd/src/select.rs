@@ -12,9 +12,11 @@
 //!   time. A socket that closes ends it, cancelled: `msafd`, which does not know
 //!   the socket any more, says WSAENOTSOCK.
 //! - A `WSAEventSelect` leaves an event with one socket. As on XP, what comes is
-//!   recorded once, and the event set; `WSAEnumNetworkEvents` takes the record.
-//!   It is recorded again only after the program did what it calls for: a
-//!   receive for FD_READ, a send without room for FD_WRITE.
+//!   recorded once, and the event set; `WSAEnumNetworkEvents` resets the event and
+//!   takes the record. Each does its two halves under the lock: an event set
+//!   later would wake the program for a record already taken. It is recorded
+//!   again only after the program did what it calls for: a receive for FD_READ, a
+//!   send without room for FD_WRITE.
 
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -28,6 +30,7 @@ use abi::ntstatus::{
 };
 use io_manager::device_file::{Control, UserEvent};
 use io_manager::request::{Completed, Deferred, Io, Request, UserWrite};
+use ke::dispatcher::IO_NETWORK_INCREMENT;
 
 use crate::endpoint::{done, Endpoint, EndpointFile};
 use crate::sockets::State;
@@ -114,18 +117,13 @@ impl Selection {
 
 impl State {
     /// Looks at the sockets that someone watches: ends the `select`s that can, and
-    /// adds to `signals` the events to set. When the next one ends by itself.
-    pub(crate) fn watch(
-        &mut self,
-        clock: fn() -> u64,
-        deferred: &mut Deferred,
-        signals: &mut Vec<Arc<dyn UserEvent>>,
-    ) -> Option<u64> {
+    /// sets the events. When the next `select` ends by itself.
+    pub(crate) fn watch(&mut self, clock: fn() -> u64, deferred: &mut Deferred) -> Option<u64> {
         for endpoint in self.endpoints.values_mut().filter(|endpoint| endpoint.selection.is_some()) {
             let level = endpoint.ready(&self.stack);
             if let Some(selection) = &mut endpoint.selection {
                 if selection.record(level) {
-                    signals.push(selection.event.clone());
+                    selection.event.set(IO_NETWORK_INCREMENT);
                 }
             }
         }
@@ -273,11 +271,11 @@ impl EndpointFile {
     /// was.
     pub(crate) fn network_events(&self, control: &Control) -> Result<Completed, NtStatus> {
         let event = NetworkEvents::event_to_reset(control.input).ok_or(STATUS_INVALID_PARAMETER)?;
-        if event != 0 {
-            // First: what comes from now on sets it again.
-            control.user.event(event)?.reset();
-        }
+        let to_reset = if event == 0 { None } else { Some(control.user.event(event)?) };
         let events = self.with(|endpoint, _| {
+            if let Some(event) = &to_reset {
+                event.reset();
+            }
             Ok(endpoint.selection.as_mut().map_or(0, |selection| core::mem::take(&mut selection.recorded)))
         })?;
         let answer = NetworkEvents { event, events, status: [0; 10] };

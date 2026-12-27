@@ -75,8 +75,9 @@ impl Udp {
     }
 
     /// A new event of the program, whose handle is the first.
-    fn event(&self) -> Arc<Event> {
-        let event = Arc::new(Event::default());
+    fn event(&self, sockets: &Arc<Sockets>) -> Arc<Event> {
+        let event =
+            Arc::new(Event { sockets: sockets.clone(), signalled: AtomicBool::new(false), sets: AtomicU32::new(0) });
         self.program.events.borrow_mut().push(event.clone());
         event
     }
@@ -186,7 +187,7 @@ fn a_send_that_waits_leaves_no_room() {
     let sockets = Sockets::new(stack, 1, || NOW.get(), || {});
     let socket = Udp::bound(&sockets, 1000);
     socket.knows(&[&socket]);
-    let event = socket.event();
+    let event = socket.event(&sockets);
     socket.event_select(EVENTS, WRITE).unwrap();
     assert_eq!((event.state(), socket.came(EVENTS)), ((true, 1), Ok(WRITE)));
 
@@ -282,7 +283,7 @@ fn a_select_that_makes_no_sense_is_refused() {
 fn an_event_says_once_what_came_until_the_program_answers_it() {
     let sockets = sockets();
     let (one, two) = (Udp::bound(&sockets, 1000), Udp::bound(&sockets, 2000));
-    let event = one.event();
+    let event = one.event(&sockets);
     let send = || {
         two.send_to(end(LOOP, 1000), b"datagram", 0).unwrap();
         settle(&sockets);
@@ -312,7 +313,7 @@ fn an_event_says_once_what_came_until_the_program_answers_it() {
 fn another_selection_forgets_the_last() {
     let sockets = sockets();
     let (one, two) = (Udp::bound(&sockets, 1000), Udp::bound(&sockets, 2000));
-    let (first, second) = (one.event(), one.event());
+    let (first, second) = (one.event(&sockets), one.event(&sockets));
     one.event_select(EVENTS, READ | WRITE).unwrap();
     assert_eq!(first.state(), (true, 1), "room to send, now");
     two.send_to(end(LOOP, 1000), b"datagram", 0).unwrap();

@@ -22,20 +22,24 @@ const ANY: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
 const BASE: u32 = 0x1_0000;
 const BYTES: usize = 0x2_0000;
 
-/// An event of a program: what it is, and how often it was set.
-#[derive(Default)]
+/// An event of a program: what it is, and how often it was set. AFD touches it
+/// under the lock of its sockets only, with the record that goes with it: another
+/// thread's WSAEnumNetworkEvents would come between the two.
 struct Event {
+    sockets: Arc<Sockets>,
     signalled: AtomicBool,
     sets: AtomicU32,
 }
 
 impl UserEvent for Event {
     fn set(&self, increment: u8) {
+        assert!(self.sockets.is_locked(), "set without the lock");
         assert_eq!(increment, ke::dispatcher::IO_NETWORK_INCREMENT);
         self.signalled.store(true, Ordering::Relaxed);
         self.sets.fetch_add(1, Ordering::Relaxed);
     }
     fn reset(&self) {
+        assert!(self.sockets.is_locked(), "reset without the lock");
         self.signalled.store(false, Ordering::Relaxed);
     }
 }
