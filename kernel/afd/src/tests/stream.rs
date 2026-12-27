@@ -739,6 +739,16 @@ fn the_events_of_a_connection_come_once_with_what_they_say() {
     let (client, server) = pair(&sockets);
     event(&server);
     assert_eq!(server.came(EVENTS), Ok(AFD_EVENT_SEND));
+    // FD_WRITE again only after a send that found no room, once there is some.
+    while server.write(&[0; 9999]).is_ok() {
+        flow(&sockets);
+        assert_eq!(server.came(EVENTS), Ok(0));
+    }
+    assert_eq!(server.came(EVENTS), Ok(0));
+    while client.read(0x1_0000).is_ok() {
+        flow(&sockets);
+    }
+    assert_eq!((server.came(EVENTS), server.came(EVENTS)), (Ok(AFD_EVENT_SEND), Ok(0)));
     client.shut(AFD_DISCONNECT_ABORT).unwrap();
     flow(&sockets);
     assert_eq!(server.came_how(EVENTS), Ok((AFD_EVENT_CLOSE, how(STATUS_SUCCESS, STATUS_FILE_CLOSED))));
@@ -770,7 +780,25 @@ fn an_option_of_tcp_reaches_its_socket() {
     let client = Caller::tcp_at(&sockets, 2001);
     client.call(end(LOOP, 2000)).unwrap();
     flow(&sockets);
-    assert!(no_delay(&socket.accept(&sockets)), "as the one that listens");
+    let accepted = socket.accept(&sockets);
+    assert!(no_delay(&accepted), "as the one that listens");
+    // How much of two small sends is there before the first is acknowledged.
+    let there = |from: &Caller, to: &Caller| {
+        (from.write(b"a").unwrap(), from.write(b"b").unwrap());
+        settle(&sockets);
+        let there = get(&*to.file, AFD_INFO_RECEIVE_CONTENT_SIZE).unwrap() as u32;
+        flow(&sockets);
+        assert_eq!(to.read(9), Ok(b"ab".to_vec()));
+        there
+    };
+    assert_eq!((there(&accepted, &client), there(&client, &accepted)), (2, 1));
+    // Asked for before the call.
+    let hasty = Caller::tcp_at(&sockets, 2002);
+    set(CO_TL_ENTITY, 5, TCP_SOCKET_NODELAY, &[1]).unwrap();
+    assert!(no_delay(&hasty));
+    hasty.call(end(LOOP, 2000)).unwrap();
+    flow(&sockets);
+    assert_eq!(there(&hasty, &socket.accept(&sockets)), 2);
     set(CO_TL_ENTITY, 2, TCP_SOCKET_NODELAY, &[0]).unwrap();
     assert!(!no_delay(&socket));
     // Not a TCP socket, not one that is there, not a value, not an option.
