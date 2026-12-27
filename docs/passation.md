@@ -6,7 +6,7 @@
     `ipconfig /flushdns`. L'étape 5 est finie.
   - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs) : `dns`. À la main, sur le réseau ouvert de QEMU : la page
     d'`example.com`, trouvé par son nom.
-  - **Dépend** de la PR du service DHCP, dont sa branche part.
+  - **Dépend** de la PR [362](https://github.com/pentest30/mini-nt-os/pull/362) (DHCP), dont sa branche part.
   - **Ensuite** : l'étape 6, 100 Mio d'un serveur HTTP de `xtask` et leur SHA-256.
 
 - **La carte reçoit son adresse par DHCP** (`claude/m9-dhcp`, M9, `tools/mkhive`, `xtask` ;
