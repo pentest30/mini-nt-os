@@ -32,7 +32,7 @@
 //! fin de son thread la finissent annulée.
 //!
 //! Pas encore : l'IP brut, que refuse `STATUS_NOT_IMPLEMENTED` (WSAEOPNOTSUPP),
-//! journalisé une fois ; ConnectEx (IOCTL_AFD_SUPER_CONNECT).
+//! journalisé une fois.
 
 #![no_std]
 #![deny(unsafe_code)]

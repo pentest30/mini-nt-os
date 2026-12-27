@@ -33,6 +33,19 @@ impl Caller {
         self.ask_as(4, IOCTL_AFD_CONNECT, &[&[0; 12][..], &TransportAddress::of(to)].concat(), &[])
     }
 
+    /// ConnectEx: a call, and what leaves first.
+    fn call_with(&self, thread: u32, to: SocketAddrV4, data: &[u8]) -> Result<Option<Completed>, NtStatus> {
+        let completed =
+            self.ask_as(thread, IOCTL_AFD_SUPER_CONNECT, &[&[0; 4][..], &TransportAddress::of(to)].concat(), data);
+        assert_eq!(completed, completed.clone().map(|_| None), "it waits, or is refused");
+        completed
+    }
+
+    /// SO_UPDATE_CONNECT_CONTEXT: what the first bytes of the context say.
+    fn state(&self) -> Vec<u8> {
+        self.ask(IOCTL_AFD_GET_CONTEXT, &[], &[0; SHARED_INFO_BYTES]).unwrap().data
+    }
+
     /// The first half of `accept`: the number of a connection, and who called.
     fn show(&self) -> Result<Option<(u32, SocketAddrV4)>, NtStatus> {
         Ok(self.ask_as(4, IOCTL_AFD_WAIT_FOR_LISTEN, &[], &[0; 26])?.as_ref().map(shown))
@@ -290,6 +303,140 @@ fn a_call_that_no_machine_answers_has_its_time() {
     assert_eq!((client.over(), client.name()), (vec![(STATUS_CANCELLED, 0)], Ok(end(ANY, 2000))));
     assert_eq!(client.level(), 0, "the failure was that of the first call");
     assert_eq!(client.call(nobody), Ok(None), "it can call again");
+}
+
+#[test]
+fn a_call_carries_what_leaves_first() {
+    let sockets = timed_sockets();
+    let server = Caller::listening(&sockets, 80);
+    let client = Caller::tcp(&sockets);
+    let to = end(LOOP, 80);
+    assert_eq!(client.call_with(4, to, b"x"), Err(STATUS_INVALID_PARAMETER), "it has no address");
+    let client = client.at(2000);
+    // More than the two buffers of the stack.
+    let data = bytes(120 * 1024);
+    assert_eq!(client.call_with(4, to, &data), Ok(None));
+    flow(&sockets);
+    assert_eq!((client.over(), client.peer()), (vec![], Ok(to)), "connected, and not over");
+    // Once more would send it twice; `connect` finds it done.
+    assert_eq!(client.call_with(4, to, b"x"), Err(STATUS_INVALID_PARAMETER));
+    assert_eq!(client.call(to), Ok(Some(Completed::status(STATUS_SUCCESS, 0))));
+    // What is sent next leaves next, and the end last.
+    assert_eq!((client.level(), client.write(b"x")), (0, Err(STATUS_CANT_WAIT)));
+    assert_eq!(client.write_as(4, b", then this", 0), Ok(None));
+    client.shut(AFD_DISCONNECT_SEND).unwrap();
+    let other = server.accept(&sockets);
+    let mut read = Vec::new();
+    loop {
+        match other.read(50_000) {
+            Ok(part) if part.is_empty() => break,
+            Ok(part) => read.extend(part),
+            Err(status) => assert_eq!(status, STATUS_CANT_WAIT),
+        }
+        flow(&sockets);
+    }
+    assert_eq!(client.over(), [(STATUS_SUCCESS, 120 * 1024), (STATUS_SUCCESS, 11)]);
+    assert!(read == [&data[..], b", then this"].concat(), "{} bytes", read.len());
+
+    // With nothing to send, it is a `connect` that wants an address.
+    let client = Caller::tcp_at(&sockets, 2001);
+    client.call_with(4, to, b"").unwrap();
+    flow(&sockets);
+    assert_eq!((client.over(), client.level()), (vec![OK], AFD_EVENT_SEND | AFD_EVENT_CONNECT));
+}
+
+#[test]
+fn a_call_with_data_fails_as_an_operation_does() {
+    let sockets = deserted();
+    let client = Caller::tcp_at(&sockets, 2000);
+    let nobody = end(Ipv4Addr::new(10, 0, 2, 99), 80);
+    client.call_with(4, end(LOOP, 80), b"lost").unwrap();
+    flow(&sockets);
+    assert_eq!(client.over(), [(STATUS_REMOTE_NOT_LISTENING, 0)]);
+    assert_eq!(client.level(), AFD_EVENT_CONNECT_FAIL);
+
+    // The socket calls again. One that calls already does not take the data.
+    client.call(nobody).unwrap();
+    assert_eq!(client.call_with(4, nobody, b"x"), Err(STATUS_INVALID_PARAMETER));
+    client.file.cancel(4);
+    assert_eq!(client.over(), [(STATUS_CANCELLED, 0)]);
+    client.call_with(4, nobody, b"lost").unwrap();
+    assert_eq!(client.call(nobody), Ok(None), "`connect` waits with it");
+    for flags in [0, AFD_IMMEDIATE, AFD_OVERLAPPED] {
+        assert_eq!(client.write_as(4, b"x", flags), Err(STATUS_INVALID_CONNECTION), "a send does not");
+    }
+    // STATUS_TIMEOUT would be a success for whoever reads the end of an I/O.
+    NOW.set(NOW.get() + 22 * SECOND);
+    flow(&sockets);
+    assert_eq!(client.over(), [(STATUS_IO_TIMEOUT, 0), (STATUS_TIMEOUT, 0)]);
+
+    // Cancelled, it is given up with the last that waits for it.
+    client.call_with(4, nobody, b"lost").unwrap();
+    client.ask_as(8, IOCTL_AFD_CONNECT, &[&[0; 12][..], &TransportAddress::of(nobody)].concat(), &[]).unwrap();
+    client.file.cancel(8);
+    assert_eq!(client.call(end(LOOP, 80)), Err(STATUS_INVALID_PARAMETER), "it still calls");
+    client.file.cancel(4);
+    assert_eq!(client.over(), [(STATUS_CANCELLED, 0); 2]);
+    assert_eq!(client.name(), Ok(end(ANY, 2000)));
+}
+
+#[test]
+fn a_call_whose_data_stops_half_way_cuts() {
+    let sockets = timed_sockets();
+    let server = Caller::listening(&sockets, 80);
+    let client = Caller::tcp_at(&sockets, 2000);
+    client.call_with(4, end(LOOP, 80), &bytes(120 * 1024)).unwrap();
+    flow(&sockets);
+    let other = server.accept(&sockets);
+    client.file.cancel(4);
+    assert_eq!((client.over(), client.level()), (vec![(STATUS_CANCELLED, 0)], AFD_EVENT_ABORT));
+    flow(&sockets);
+    while other.read(0x1_0000).is_ok_and(|part| !part.is_empty()) {}
+    assert_eq!(other.read(1), Err(STATUS_FILE_CLOSED));
+
+    // The other machine cuts, and the data waits: it failed.
+    let client = Caller::tcp_at(&sockets, 2001);
+    client.call_with(4, end(LOOP, 80), &bytes(120 * 1024)).unwrap();
+    flow(&sockets);
+    server.accept(&sockets).shut(AFD_DISCONNECT_ABORT).unwrap();
+    flow(&sockets);
+    assert_eq!(client.over(), [(STATUS_FILE_CLOSED, 0)]);
+    // This one does.
+    let client = Caller::tcp_at(&sockets, 2002);
+    client.call_with(4, end(LOOP, 80), &bytes(120 * 1024)).unwrap();
+    flow(&sockets);
+    client.shut(AFD_DISCONNECT_ABORT).unwrap();
+    flow(&sockets);
+    assert_eq!(client.over(), [(STATUS_LOCAL_DISCONNECT, 0)]);
+}
+
+#[test]
+fn a_program_hears_that_its_call_with_data_connected() {
+    let sockets = timed_sockets();
+    let _server = Caller::listening(&sockets, 80);
+    let client = Caller::tcp(&sockets);
+    // What `msafd` left, longer than the part it asks for.
+    let context: Vec<u8> = (0..200).map(|at| at as u8 | 1).collect();
+    let mut told = context[..SHARED_INFO_BYTES].to_vec();
+    let mut told = |state: u8| {
+        told[..4].copy_from_slice(&[state, 0, 0, 0]);
+        told.clone()
+    };
+    assert_eq!(client.ask(IOCTL_AFD_GET_CONTEXT, &[], &[0; SHARED_INFO_BYTES]), Err(STATUS_INVALID_PARAMETER));
+    client.ask(IOCTL_AFD_SET_CONTEXT, &context, &[]).unwrap();
+    assert_eq!(client.state(), told(0));
+    let client = client.at(2000);
+    assert_eq!(client.state(), told(1));
+    client.call_with(4, end(LOOP, 80), b"").unwrap();
+    flow(&sockets);
+    assert_eq!(client.state(), told(3));
+    assert_eq!(client.ask(IOCTL_AFD_GET_CONTEXT, &[], &[0; 256]).unwrap().data, context, "all of it, as it was given");
+    // It has no handle to say.
+    let handles = client.ask(IOCTL_AFD_GET_TDI_HANDLES, &words(&[3]), &[0xEE; 8]).unwrap();
+    assert_eq!((handles.status, handles.data), (STATUS_SUCCESS, vec![0; 8]));
+    // A context too short for that is not one of `msafd`.
+    client.ask(IOCTL_AFD_SET_CONTEXT, b"short", &[]).unwrap();
+    assert_eq!(client.state(), b"short");
 }
 
 /// Moves two machines, and the frames between them.

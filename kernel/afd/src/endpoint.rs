@@ -63,6 +63,8 @@ pub(crate) enum Work {
     Send(datagram::Send),
     /// Of a TCP socket.
     Connect,
+    /// ConnectEx: what leaves first, once connected.
+    ConnectAndSend(stream::Send),
     Accept,
     Read(stream::Receive),
     Write(stream::Send),
@@ -76,12 +78,17 @@ pub(crate) struct Waiting {
 
 impl Waiting {
     pub(crate) fn is_send(&self) -> bool {
-        matches!(self.work, Work::Send(_) | Work::Write(_))
+        matches!(self.work, Work::Send(_) | Work::Write(_) | Work::ConnectAndSend(_))
     }
 
     /// Whether the stack has a part of what it sends, and not the rest.
     pub(crate) fn is_cut(&self) -> bool {
-        matches!(&self.work, Work::Write(send) if send.is_cut())
+        matches!(&self.work, Work::Write(send) | Work::ConnectAndSend(send) if send.is_cut())
+    }
+
+    /// Whether it asked for the connection.
+    pub(crate) fn is_call(&self) -> bool {
+        matches!(self.work, Work::Connect | Work::ConnectAndSend(_))
     }
 }
 
@@ -148,7 +155,7 @@ pub(crate) fn answer(control: &Control, data: &[u8]) -> Result<Completed, NtStat
 }
 
 /// `bytes`, copied for the file to keep them.
-fn kept(bytes: &[u8]) -> Result<Vec<u8>, NtStatus> {
+pub(crate) fn kept(bytes: &[u8]) -> Result<Vec<u8>, NtStatus> {
     let mut copy = Vec::new();
     copy.try_reserve_exact(bytes.len()).map_err(|_| STATUS_INSUFFICIENT_RESOURCES)?;
     copy.extend_from_slice(bytes);
@@ -270,9 +277,25 @@ impl Endpoint {
         Ok(done())
     }
 
-    /// AfdGetContext: as much of the context as the buffer holds.
+    /// SOCKET_STATE.
+    fn state(&self) -> u32 {
+        match (&self.stream, &self.bound) {
+            (Some(stream), _) if stream.is_connected() => SOCKET_CONNECTED,
+            (None, None) => SOCKET_OPEN,
+            _ => SOCKET_BOUND,
+        }
+    }
+
+    /// AfdGetContext: as much of the context as the buffer holds. In a buffer of
+    /// the size of a SOCK_SHARED_INFO, that of the context, with the state that the
+    /// socket has now.
     fn context(&self, control: &Control) -> Result<Completed, NtStatus> {
         let context = self.context.as_ref().ok_or(STATUS_INVALID_PARAMETER)?;
+        if let (SHARED_INFO_BYTES, Some(info)) = (control.output.len(), context.get(..SHARED_INFO_BYTES)) {
+            let mut info = info.to_vec();
+            info[..4].copy_from_slice(&self.state().to_le_bytes());
+            return answer(control, &info);
+        }
         let bytes = kept(&context[..context.len().min(control.output.len())])?;
         Ok(Completed::new(STATUS_SUCCESS, bytes.len() as u32, bytes))
     }
@@ -319,6 +342,9 @@ impl EndpointFile {
         match control.code {
             IOCTL_AFD_BIND => self.bind(control).map(Io::Done),
             IOCTL_AFD_CONNECT => self.call(control, request),
+            IOCTL_AFD_SUPER_CONNECT => self.call_and_send(control, request),
+            // The handles that `connect` and `bind` say are 0 too: there are none.
+            IOCTL_AFD_GET_TDI_HANDLES => answer(control, &[0; 8]).map(Io::Done),
             IOCTL_AFD_START_LISTEN => self.listen(control).map(Io::Done),
             IOCTL_AFD_WAIT_FOR_LISTEN => self.wait_for_connection(control, request),
             IOCTL_AFD_ACCEPT => self.accept(control).map(Io::Done),
