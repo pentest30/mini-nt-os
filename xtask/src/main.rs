@@ -33,6 +33,7 @@ mod game;
 mod ghost_recon;
 mod ghost_recon_gog;
 mod host_cores;
+mod http;
 mod icd;
 mod inflate;
 mod install;
@@ -659,6 +660,8 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     ghost_recon_disk(ws, &run_dir, image, &extra_files, &ghost_recon_files)?;
                 } else if sc.requires_icd {
                     icd_disk(ws, &run_dir, image, &extra_files, &icd_files)?;
+                } else if let Some(free_mib) = sc.disk_free_mib {
+                    mkfat_disk(ws, &run_dir.join("system-disk.lst"), image, &extra_files, free_mib)?;
                 } else {
                     std::fs::copy(esp.join("fat.img"), image).map_err(|e| format!("{}: {e}", image.display()))?;
                 }

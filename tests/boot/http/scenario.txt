@@ -1,0 +1,32 @@
+# M9, 100 MiB by HTTP (docs/compat/m9-reseau.md, step 6): HTTP1.EXE
+# (tests/native/http1.c, MinGW, linked to ReactOS's ws2_32) as the shell of
+# Administrator, on a card that the DHCP service gives its address.
+# - by a socket: 1 MiB, then 100 MiB, from the HTTP server of xtask (`http`) to a
+#   file of C:, read back from the disk: every word is the one the server gave, and
+#   the SHA-256 is the one that xtask works out (a unit test of xtask/src/http.rs);
+# - by dwnl, ReactOS's downloader: urlmon and wininet write the file in the user's
+#   cache, then copy it: hence the free room of the disk.
+# The rates are in the log; nothing depends on them.
+features = test-smss, interactive
+requires = userland, native
+session  = HTTP1.EXE
+disk     = system
+disk-free = 320
+boots    = 2
+net      = e1000
+http     = 10.0.2.100:80
+cpus     = default, intel
+smp      = 4
+timeout  = 1200
+
+expect = [minoinit] done; rebooting
+expect = [http] started
+expect = [http] address: 0a00020f
+expect = [http] socket: 104857600 bytes, SHA-256 6dec5ee8f3ddd98bb790852f8d8b83a8a9f5b6d6dc43660d6ab1b0c0238ed4e3
+expect = [http] dwnl: 104857600 bytes, SHA-256 6dec5ee8f3ddd98bb790852f8d8b83a8a9f5b6d6dc43660d6ab1b0c0238ed4e3
+expect = [http] PASS
+
+frame = arp who-has 10.0.2.100 tell 10.0.2.15
+
+forbid = [http] FAIL
+forbid = *** STOP:
