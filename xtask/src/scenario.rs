@@ -111,7 +111,9 @@
 //!   mouse, as a recent PC (`no-ps2`). `keys` then reach a USB keyboard only.
 //! - `usb = CONTROLLER DEVICE…`: the guest has a controller of USB ports, QEMU's
 //!   `qemu-xhci` or `nec-usb-xhci`, with these devices plugged in (`usb-kbd`,
-//!   `usb-mouse`, `usb-tablet`); one line per controller (M9, `usb-controllers`).
+//!   `usb-mouse`, `usb-tablet`, `usb-hub`, `usb-storage`; `:full` after a keyboard,
+//!   a mouse or a tablet for one of full speed);
+//!   one line per controller (M9, `usb-controllers`).
 //! - `vga = vmware`: the guest has the VMware SVGA II card of QEMU (`-vga
 //!   vmware`, 2D only) instead of the standard VGA (`vmsvga-2d`).
 //! - `power-cut = BOOT => MARKER => …` (BOOT before the last): that boot ends
@@ -137,7 +139,10 @@
 //!   keys that type its characters on a US keyboard. The `keys` lines fire
 //!   in their order. `nmi` sends an NMI instead: each processor then says
 //!   what it was doing (`[nmi]` lines, `hal::nmi`), and the kernel reports
-//!   its threads (`[threads]` lines, `ke::report`).
+//!   its threads (`[threads]` lines, `ke::report`). `plug:usbC-N=DEVICE`
+//!   plugs DEVICE into the controller C (from 0) under this name, and
+//!   `unplug:usbC-N` pulls out the one that has it, those of `usb` included (N
+//!   from 1). `hold:MS:KEY` keeps a key down while the next ones go on.
 //! - `initial-command = PROGRAM.EXE`: this Win32 test program of
 //!   `tests/native/` (or of the rostests) takes the place of `winlogon.exe` on the ramdisk, so
 //!   that `smss` starts it as its initial command (with `requires =
@@ -367,7 +372,12 @@ fn key_names(text: &str) -> std::result::Result<Vec<String>, String> {
             rest = after.trim_start();
         } else {
             let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            keys.push(rest[..end].to_string());
+            let word = &rest[..end];
+            let command = crate::screen::usb_command(word).or_else(|| crate::screen::hold_command(word));
+            if ["plug:", "unplug:", "hold:"].iter().any(|kind| word.starts_with(kind)) && command.is_none() {
+                return Err(format!("`{word}` makes no sense"));
+            }
+            keys.push(word.to_string());
             rest = rest[end..].trim_start();
         }
     }

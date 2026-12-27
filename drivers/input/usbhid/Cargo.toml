@@ -1,0 +1,10 @@
+[package]
+name    = "usbhid"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "usbhid"
+
+[dependencies]
+abi = { path = "../../../abi" }

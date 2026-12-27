@@ -21,6 +21,7 @@ members = [
     "kernel/afd",
     "drivers/audio/hda",
     "drivers/input/i8042",
+    "drivers/input/usbhid",
     "drivers/input/vboxmouse",
     "drivers/net/e1000",
     "drivers/usb/xhci",

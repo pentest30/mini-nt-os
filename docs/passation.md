@@ -1,5 +1,15 @@
 # Notes de passation
 
+- **Un clavier et une souris USB marchent dans Mino** (`claude/m9-usb-clavier-souris`, M9, `drivers/usb/xhci`,
+  `drivers/input/usbhid`, `ntoskrnl` ; [`compat/m9-usb.md`](compat/m9-usb.md#étape-3--ce-quon-branche-et-débranche-2026-12-27)).
+  - **Fait** : reconnaître un périphérique, le brancher et le débrancher à tout moment ; un clavier, une souris avec sa
+    molette, une tablette. Clés `plug:`, `unplug:` et `hold:` de `keys`, dans les scénarios.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, sans PS/2) : `usb-keyboard`, `usb-mouse`, `usb-plug`.
+  - **Pas vérifié** : dans VirtualBox, sur un vrai PC.
+  - **Dépend** de la PR [369](https://github.com/pentest30/mini-nt-os/pull/369) (le contrôleur), dont sa branche part.
+  - **Ensuite** : les concentrateurs, puis un essai sur le PC du mainteneur, dont la souris USB est le seul pointeur
+    possible. Le journal nomme chaque périphérique branché.
+
 - **Mino met en route les contrôleurs USB** (`claude/m9-usb-controleur`, M9, `drivers/usb/xhci`, `hal`, `mm`, `ntoskrnl` ;
   [`compat/m9-usb.md`](compat/m9-usb.md)).
   - **Fait** : le pilote xHCI jusqu'à une commande qui interrompt ; les registres d'une carte projetés au-dessus de 4 Gio

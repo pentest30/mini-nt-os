@@ -226,14 +226,13 @@ pub enum Vga {
 pub struct Usb {
     /// QEMU's model: one of [`Usb::CONTROLLERS`].
     pub controller: String,
-    /// QEMU's models, in the order of the ports: some of [`Usb::DEVICES`].
-    pub devices: Vec<String>,
+    /// What is plugged in, in the order of the ports.
+    pub devices: Vec<UsbDevice>,
 }
 
 impl Usb {
     /// An xHCI that interrupts by MSI-X, and NEC's, by MSI.
     const CONTROLLERS: [&str; 2] = ["qemu-xhci", "nec-usb-xhci"];
-    const DEVICES: [&str; 3] = ["usb-kbd", "usb-mouse", "usb-tablet"];
 
     /// `CONTROLLER DEVICE…`.
     pub fn parse(value: &str) -> Result<Self> {
@@ -242,13 +241,53 @@ impl Usb {
         if !Self::CONTROLLERS.contains(&controller) {
             return Err(format!("usb: `{controller}` is not one of {:?}", Self::CONTROLLERS));
         }
-        let devices: Vec<String> = words.map(String::from).collect();
-        if let Some(unknown) = devices.iter().find(|device| !Self::DEVICES.contains(&device.as_str())) {
-            return Err(format!("usb: `{unknown}` is not one of {:?}", Self::DEVICES));
-        }
+        let devices = words.map(UsbDevice::parse).collect::<Result<_>>()?;
         Ok(Self { controller: controller.to_string(), devices })
     }
 }
+
+/// A USB device: one of QEMU's models ([`UsbDevice::MODELS`]), `:full` after it
+/// for one of full speed (12 Mbit/s) instead of high speed. QEMU has none of low
+/// speed, which many real mice and keyboards are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsbDevice {
+    model: String,
+    full_speed: bool,
+}
+
+impl UsbDevice {
+    const MODELS: [&str; 5] = ["usb-kbd", "usb-mouse", "usb-tablet", "usb-storage", "usb-hub"];
+
+    pub fn parse(word: &str) -> Result<Self> {
+        let (model, full_speed) = match word.strip_suffix(":full") {
+            Some(model) => (model, true),
+            None => (word, false),
+        };
+        if !Self::MODELS.contains(&model) {
+            return Err(format!("usb: `{model}` is not one of {:?}", Self::MODELS));
+        }
+        Ok(Self { model: model.to_string(), full_speed })
+    }
+
+    /// QEMU's description of the device, plugged into the controller of the place
+    /// `id` ([`usb_place`]), whose name it takes. A stick holds nothing
+    /// ([`EMPTY_STICK`]).
+    pub fn describe(&self, id: &str) -> String {
+        let controller = id.split('-').next().unwrap_or(id);
+        let speed = if self.full_speed { ",usb_version=1" } else { "" };
+        let drive = if self.model == "usb-storage" { ",drive=stick" } else { "" };
+        format!("{},id={id},bus={controller}.0{speed}{drive}", self.model)
+    }
+}
+
+/// The name of what is plugged into the controller `controller` (from 0) at the
+/// place `place` (from 1): `usb0-1`.
+fn usb_place(controller: usize, place: usize) -> String {
+    format!("usb{controller}-{place}")
+}
+
+/// A stick of 1 MiB that reads as zeroes, without a file.
+const EMPTY_STICK: &str = "driver=null-co,node-name=stick,size=1048576,read-zeroes=on";
 
 /// A virtual machine booting the ESP.
 pub struct Machine {
@@ -394,10 +433,13 @@ impl Machine {
         if !self.ps2 {
             cmd.args(["-machine", "pc,i8042=off"]);
         }
+        if !self.usb.is_empty() {
+            cmd.args(["-blockdev", EMPTY_STICK]);
+        }
         for (index, usb) in self.usb.iter().enumerate() {
             cmd.arg("-device").arg(format!("{},id=usb{index}", usb.controller));
-            for device in &usb.devices {
-                cmd.arg("-device").arg(format!("{device},bus=usb{index}.0"));
+            for (place, device) in (1..).zip(&usb.devices) {
+                cmd.arg("-device").arg(device.describe(&usb_place(index, place)));
             }
         }
         if self.vga == Vga::Vmware {
@@ -874,13 +916,19 @@ mod tests {
 
     #[test]
     fn each_usb_controller_has_its_own_devices() {
-        let usb = ["qemu-xhci usb-kbd usb-mouse", "nec-usb-xhci"].map(|line| Usb::parse(line).expect("a controller"));
+        let usb =
+            ["qemu-xhci usb-kbd usb-mouse:full", "nec-usb-xhci"].map(|line| Usb::parse(line).expect("a controller"));
         let arguments = arguments_for(None, |machine| machine.usb = usb.to_vec());
         let devices: Vec<&String> =
             arguments.windows(2).filter(|pair| pair[0] == "-device").map(|pair| &pair[1]).collect();
         assert_eq!(
             devices,
-            ["qemu-xhci,id=usb0", "usb-kbd,bus=usb0.0", "usb-mouse,bus=usb0.0", "nec-usb-xhci,id=usb1"]
+            [
+                "qemu-xhci,id=usb0",
+                "usb-kbd,id=usb0-1,bus=usb0.0",
+                "usb-mouse,id=usb0-2,bus=usb0.0,usb_version=1",
+                "nec-usb-xhci,id=usb1"
+            ]
         );
         assert!(Usb::parse("").is_err() && Usb::parse("usb-kbd").is_err() && Usb::parse("qemu-xhci e1000").is_err());
     }

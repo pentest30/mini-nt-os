@@ -16,13 +16,16 @@ const CYCLE: u32 = 1 << 0;
 const TOGGLE: u32 = 1 << 1;
 
 /// The types of blocks (xHCI table 6-91).
+pub(crate) const NORMAL: u32 = 1;
 pub(crate) const LINK: u32 = 6;
 pub(crate) const NO_OP_COMMAND: u32 = 23;
+pub(crate) const TRANSFER_EVENT: u32 = 32;
 pub(crate) const COMMAND_COMPLETION: u32 = 33;
 pub(crate) const PORT_STATUS_CHANGE: u32 = 34;
 
 /// The completion codes (xHCI table 6-90).
 pub(crate) const SUCCESS: u8 = 1;
+pub(crate) const SHORT_PACKET: u8 = 13;
 
 /// A block: a parameter of 64 bits, a status word, a control word.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,6 +34,25 @@ pub(crate) struct Trb(pub [u32; 4]);
 impl Trb {
     pub fn new(kind: u32) -> Self {
         Self([0, 0, 0, kind << 10])
+    }
+
+    /// The block, about the memory at `physical`.
+    pub fn with_address(mut self, physical: u64) -> Self {
+        self.0[0] = physical as u32;
+        self.0[1] = (physical >> 32) as u32;
+        self
+    }
+
+    /// The command, about the device of `slot`.
+    pub fn with_slot(mut self, slot: u8) -> Self {
+        self.0[3] |= u32::from(slot) << 24;
+        self
+    }
+
+    /// The command, about an endpoint.
+    pub fn with_endpoint(mut self, endpoint: u8) -> Self {
+        self.0[3] |= u32::from(endpoint) << 16;
+        self
     }
 
     pub fn kind(self) -> u32 {
@@ -47,14 +69,29 @@ impl Trb {
         u64::from(self.0[0]) | u64::from(self.0[1]) << 32
     }
 
+    /// Of the end of a command or of a transfer: the device.
+    pub fn slot(self) -> u8 {
+        (self.0[3] >> 24) as u8
+    }
+
+    /// Of the end of a transfer: the endpoint.
+    pub fn endpoint(self) -> u8 {
+        (self.0[3] >> 16 & 0x1F) as u8
+    }
+
+    /// Of the end of a transfer: how many of its bytes did not come.
+    pub fn missing(self) -> u32 {
+        self.0[2] & 0xFF_FFFF
+    }
+
     /// Of a port status change: the port.
     pub fn port(self) -> u8 {
         (self.0[0] >> 24) as u8
     }
 }
 
-/// A ring that the driver fills: the commands. Its last block is a link back to
-/// the first.
+/// A ring that the driver fills: the commands, or the transfers of an endpoint.
+/// Its last block is a link back to the first.
 ///
 /// Nothing checks that it is not full: its user has fewer blocks waiting than
 /// it holds.
@@ -74,9 +111,10 @@ impl Ring {
         Self { memory, next: 0, cycle: CYCLE }
     }
 
-    /// Where the controller begins, and the cycle bit it expects there.
-    pub fn start(&self) -> u64 {
-        self.memory.physical | u64::from(CYCLE)
+    /// The next block, where the controller begins or resumes, and the cycle bit
+    /// it expects there.
+    pub fn position(&self) -> u64 {
+        (self.memory.physical + (self.next * TRB_BYTES) as u64) | u64::from(self.cycle)
     }
 
     /// Gives `trb` to the controller; returns the block's address, which the
@@ -95,6 +133,14 @@ impl Ring {
             self.cycle ^= CYCLE;
         }
         self.memory.physical + offset as u64
+    }
+
+    /// The block at the physical address `about`, as it was pushed; `None` if it is
+    /// not one of the ring.
+    pub fn block(&self, about: u64) -> Option<Trb> {
+        let offset = usize::try_from(about.checked_sub(self.memory.physical)?).ok()?;
+        let inside = offset.is_multiple_of(TRB_BYTES) && offset < self.memory.bytes - TRB_BYTES;
+        inside.then(|| Trb([0, 4, 8, 12].map(|word| self.memory.read32(offset + word))))
     }
 
     /// Writes the control word of the block at `offset`: it is the controller's

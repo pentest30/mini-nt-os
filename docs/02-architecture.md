@@ -429,11 +429,11 @@ mini-nt-os/
 ├── drivers/
 │   ├── storage/{ata,virtio-blk,ahci,partmgr}
 │   ├── fs/{fat,iso9660,ntfs}
-│   ├── input/{i8042,kbdclass,mouclass}
+│   ├── input/{i8042,usbhid,kbdclass,mouclass}   # usbhid : les rapports des claviers et souris USB
 │   ├── video/{gopfb,bochs-dispi,vmsvga}   # vmsvga : la carte SVGA II des machines virtuelles (ADR-033)
 │   ├── audio/hda        # HD Audio (ICH6, ICH9) et son filtre de rendu (ADR-030)
 │   ├── net/e1000        # la carte réseau Intel 82540EM de QEMU et de VirtualBox
-│   ├── usb/xhci         # le contrôleur des ports USB
+│   ├── usb/xhci         # le contrôleur des ports USB, et ce qui y est branché
 │   └── misc/{serial,acpi,pci,rtc}
 ├── libs/
 │   ├── pe/              # parseur PE32/PE32+ no_std (hôte + noyau)

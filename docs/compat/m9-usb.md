@@ -10,12 +10,13 @@ Inspiron 15 3530), le clavier est en PS/2, mais aucun pointeur ne marche sans l'
 |---|---|---|
 | 1 | Démarrer sur un PC sans contrôleur PS/2 | fait |
 | 2 | Le contrôleur xHCI en route, son interruption par message, ce qui est branché sur ses ports | fait |
-| 3 | Reconnaître un périphérique : son adresse, ses descripteurs ; le brancher et le débrancher à tout moment | |
-| 4 | Un clavier et une souris USB jusqu'à win32k | |
+| 3 | Reconnaître un périphérique : son adresse, ses descripteurs ; le brancher et le débrancher à tout moment | fait |
+| 4 | Un clavier et une souris USB jusqu'à win32k | fait |
+| 5 | Les concentrateurs (*hubs*) : les stations d'accueil, les écrans et beaucoup de façades de PC en ont un | |
 
-**Les sources.** Le pilote est écrit d'après deux spécifications publiques : *eXtensible Host Controller Interface for
-Universal Serial Bus*, révision 1.2 (Intel), et *Universal Serial Bus Specification*, révision 2.0. Aucune dépendance de
-plus.
+**Les sources.** Les pilotes sont écrits d'après des spécifications publiques : *eXtensible Host Controller Interface for
+Universal Serial Bus*, révision 1.2 (Intel), *Universal Serial Bus Specification*, révision 2.0, *Device Class Definition
+for Human Interface Devices (HID)*, révision 1.11, et *HID Usage Tables*, version 1.12. Aucune dépendance de plus.
 
 **Ce qui ne se voit qu'à la main.** QEMU ne montre ni un firmware qui tient le contrôleur, ni des contextes de 64 octets,
 ni des pages réservées au contrôleur : les tests hôte les simulent. Un vrai PC n'a pas encore été essayé.
@@ -62,5 +63,66 @@ par MSI-X, l'autre par MSI ; chacun interrompt et voit ce qui est branché sur l
 un contrôleur simulé : 600 commandes, qui font plusieurs fois le tour des deux anneaux, un firmware qui ne lâche pas, une
 remise à zéro qui ne finit pas, la mémoire qui manque à chaque bloc.
 
-**Pas encore** : un port n'est que journalisé ; une commande qui expire arrête le pilote au lieu d'être annulée ; le numéro
+**Pas encore** : une commande qui expire arrête le pilote au lieu d'être annulée ; le numéro
 d'un APIC au-dessus de 255 (le contrôleur est alors scruté).
+
+## Étape 3 — Ce qu'on branche et débranche (2026-12-27)
+
+Le contrôleur connaît un périphérique par un emplacement (*slot*) : deux contextes en mémoire et un anneau par point de
+terminaison. `Controller::next_change` agit sur les ports l'un après l'autre :
+
+1. la connexion doit rester stable 100 ms ;
+2. le port est remis à zéro, ce qui dit la vitesse du périphérique ;
+3. le périphérique reçoit un emplacement et une adresse ;
+4. il donne ses descripteurs. À pleine vitesse, la taille de ses paquets n'est connue qu'après les huit premiers octets.
+
+Un périphérique qui échoue est remis à zéro trois fois, puis laissé. Débranché, il rend son emplacement et sa mémoire, qui
+resservent. Rien de ce qu'il dit n'est cru sur parole : une longueur nulle ou qui dépasse finit la lecture.
+
+Le journal nomme chacun, ce qui aidera sur un vrai PC :
+
+```
+[usb] 00:03.0: port 5: 0627:0001, high speed: keyboard
+[usb] 00:03.0: port 6: 0409:55aa, full speed: no driver for it
+[usb] 00:03.0: port 1: it speaks USB 3: left alone
+[usb] 00:03.0: port 5: unplugged
+```
+
+## Étape 4 — Le clavier et la souris (2026-12-27)
+
+`drivers/input/usbhid` ne touche à aucun matériel : il traduit des rapports en touches et en mouvements, ceux que donne
+déjà le pilote PS/2. win32k n'a donc rien de nouveau à connaître.
+
+- **Le clavier** passe par son protocole de démarrage : un rapport de huit octets, les touches enfoncées. La différence avec
+  le précédent donne ce qui est enfoncé et relâché, traduit en scan codes.
+- **La répétition.** Un clavier USB ne répète pas une touche tenue, un clavier PS/2 si. Le thread du contrôleur le fait :
+  après une demi-seconde, puis 30 fois par seconde.
+- **La souris** décrit elle-même son rapport : où sont ses boutons, ses axes et sa molette. La lire donne la molette, que le
+  protocole de démarrage n'a pas, et les tablettes, qui donnent des positions. Une souris dont la description n'a pas de sens
+  sert par son protocole de démarrage.
+- **Débranché**, un clavier relâche ses touches et une souris ses boutons : personne d'autre ne le dirait.
+
+`ntoskrnl::usb::hid` règle le périphérique et l'écoute ; ses rapports vont au thread d'entrée brute par une file
+(`ntoskrnl::input::submit`), où deux mouvements de suite n'en font qu'un. Une erreur de transfert relance l'écoute ; après
+cinq de suite, elle s'arrête.
+
+**Vérifié** (AMD et Intel, sans PS/2) :
+
+| Scénario | Ce qu'il montre |
+|---|---|
+| `usb-keyboard` | le programme du scénario `keyboard` reçoit les mêmes messages par l'USB |
+| `usb-mouse` | celui de `mouse` aussi, avec une souris à pleine vitesse : déplacement, clics, double-clic, molette, curseur |
+| `usb-plug` | un clavier débranché touche enfoncée, une souris débranchée bouton enfoncé, une tablette, un concentrateur, puis un autre clavier sur un port qui a déjà servi |
+
+Les tests hôte vont où QEMU ne va pas : cent branchements de suite sans mémoire de plus, un périphérique muet, un qui
+refuse, un descripteur de rapport abîmé à chaque octet, un récepteur sans fil dont la souris n'est pas le premier rapport,
+un périphérique à basse vitesse (1,5 Mbit/s), comme beaucoup de vraies souris : QEMU n'en a pas.
+
+**Pas vérifié** : dans VirtualBox, sur un vrai PC, avec un vrai clavier.
+
+**Pas encore** :
+
+- ce qui est branché derrière un concentrateur n'est pas vu ;
+- un clavier sans protocole de démarrage, les voyants (Verr. maj.), les touches multimédias, les boutons 4 et 5 ;
+- la vitesse de répétition choisie dans le panneau Clavier (SPI_SETKEYBOARDSPEED), comme pour le PS/2 ;
+- la mise en veille d'un port.

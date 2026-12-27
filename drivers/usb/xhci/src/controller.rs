@@ -5,19 +5,27 @@
 //! One command runs at a time: the driver pushes it, rings the doorbell and
 //! waits for its event, serving the others that come meanwhile.
 
+use alloc::vec::Vec;
+
 use hal::dma::Dma;
 
 use crate::capabilities::{Capabilities, INTERRUPTER, PORTS, PORT_BYTES};
 use crate::registers::Registers;
-use crate::ring::{Events, Ring, Trb, COMMAND_COMPLETION, NO_OP_COMMAND, PORT_STATUS_CHANGE, SUCCESS};
+use crate::ring::{Events, Ring, Trb, COMMAND_COMPLETION, NO_OP_COMMAND, PORT_STATUS_CHANGE, SUCCESS, TRANSFER_EVENT};
 use crate::{Failure, System};
 
+mod devices;
+mod endpoints;
+#[cfg(test)]
+mod fake;
 mod interrupts;
 mod port;
 #[cfg(test)]
 mod tests;
 
+pub use devices::{Change, Device};
 pub use interrupts::Interrupts;
+pub(crate) use port::Ports;
 pub use port::{Port, Speed};
 
 /// The operational registers (xHCI 5.4).
@@ -90,6 +98,16 @@ pub struct Controller<R: Registers, S: System> {
     /// The command being executed: its block's address; then its event.
     executing: Option<u64>,
     executed: Option<Trb>,
+    /// The request a device is asked.
+    request: Option<devices::Request>,
+    /// The ports where a device came or went.
+    changed: Ports,
+    /// The devices, by slot; none in slot 0.
+    slots: Vec<Option<devices::Slot>>,
+    /// The addresses of the slots' contexts, for the controller.
+    contexts: Dma,
+    /// The memory of devices that went.
+    spare: Vec<Dma>,
 }
 
 impl<R: Registers, S: System> Controller<R, S> {
@@ -118,9 +136,10 @@ impl<R: Registers, S: System> Controller<R, S> {
             write64(&page, CONTEXTS, pages);
         }
         let commands = Ring::new(page.slice(COMMANDS, COMMANDS_BYTES));
-        on.write(CONFIG, on.read(CONFIG) & !0xFF | u32::from(capabilities.slots.min(SLOTS)));
+        let slots = capabilities.slots.min(SLOTS);
+        on.write(CONFIG, on.read(CONFIG) & !0xFF | u32::from(slots));
         registers.write64(capabilities.operational + DCBAAP, page.physical + CONTEXTS as u64);
-        registers.write64(capabilities.operational + CRCR, commands.start());
+        registers.write64(capabilities.operational + CRCR, commands.position());
 
         write64(&page, EVENT_SEGMENTS, events.physical());
         page.write32(EVENT_SEGMENTS + 8, events.blocks());
@@ -132,13 +151,32 @@ impl<R: Registers, S: System> Controller<R, S> {
         registers.write(interrupter + IMAN, PENDING | ENABLED);
         on.write(USBCMD, RUN | INTERRUPTS);
 
-        let mut controller =
-            Self { registers, system, capabilities, commands, events, executing: None, executed: None };
+        let mut controller = Self {
+            registers,
+            system,
+            capabilities,
+            commands,
+            events,
+            executing: None,
+            executed: None,
+            request: None,
+            changed: Ports::default(),
+            slots: (0..=slots).map(|_| None).collect(),
+            contexts: page.slice(CONTEXTS, (usize::from(slots) + 1) * 8),
+            spare: Vec::new(),
+        };
         if !controller.wait_until(HALT_MS, |c| c.operational(USBSTS) & HALTED == 0) {
             return Err("it does not start");
         }
         if controller.capabilities.port_power {
             controller.power_the_ports();
+        }
+        // What was there before the controller ran may not say that it came.
+        for port in 1..=controller.capabilities.ports {
+            if controller.port(port).connected() {
+                controller.changed.insert(port);
+            }
+            controller.acknowledge(port);
         }
         Ok(controller)
     }
@@ -211,11 +249,17 @@ impl<R: Registers, S: System> Controller<R, S> {
         }
     }
 
-    /// Serves the events for `milliseconds`, or until the controller stops.
+    /// Serves the events until a device comes, goes or stops giving its reports,
+    /// `milliseconds` at most.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL. Waits.
-    pub fn pause(&mut self, milliseconds: u64) {
+    pub fn watch(&mut self, milliseconds: u64) {
+        self.wait_until(milliseconds, |c| !c.works() || c.changed.first().is_some() || c.has_stopped_endpoints());
+    }
+
+    /// Serves the events for `milliseconds`, or until the controller stops.
+    fn pause(&mut self, milliseconds: u64) {
         self.wait_until(milliseconds, |c| !c.works());
     }
 
@@ -226,16 +270,26 @@ impl<R: Registers, S: System> Controller<R, S> {
                 self.executed = Some(event);
             }
             PORT_STATUS_CHANGE => self.acknowledge(event.port()),
+            TRANSFER_EVENT if event.endpoint() == devices::CONTROL => {
+                if let Some(request) = &mut self.request {
+                    request.handle(event);
+                }
+            }
+            TRANSFER_EVENT => self.receive(event),
             // The end of a command given up, an event of a kind not asked for.
             _ => {}
         }
     }
 
-    /// Clears what changed on `port`: it says nothing new until then.
+    /// Notes a device that came to `port` or went, and clears what changed there:
+    /// the port says nothing new until then.
     fn acknowledge(&mut self, port: u8) {
         if (1..=self.capabilities.ports).contains(&port) {
             let register = self.port_register(port);
             let state = Port(self.registers.read(register));
+            if state.connection_changed() {
+                self.changed.insert(port);
+            }
             self.registers.write(register, state.acknowledged());
         }
     }
@@ -244,8 +298,8 @@ impl<R: Registers, S: System> Controller<R, S> {
     fn command(&mut self, command: Trb) -> Result<Trb, Failure> {
         self.executed = None;
         self.executing = Some(self.commands.push(command));
-        // Doorbell 0 is the commands'.
-        self.registers.write(self.capabilities.doorbells, 0);
+        // The doorbell 0 is the commands'.
+        self.ring_doorbell(0, 0);
         self.wait_until(COMMAND_MS, |c| c.executed.is_some());
         self.executing = None;
         self.executed.take().ok_or("it does not execute a command")
@@ -265,6 +319,11 @@ impl<R: Registers, S: System> Controller<R, S> {
             }
             self.system.wait(end - now);
         }
+    }
+
+    /// Says that the ring of `endpoint` of the device of `slot` has something new.
+    fn ring_doorbell(&self, slot: u8, endpoint: u8) {
+        self.registers.write(self.capabilities.doorbells + 4 * usize::from(slot), u32::from(endpoint));
     }
 
     fn power_the_ports(&mut self) {

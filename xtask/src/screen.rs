@@ -15,6 +15,7 @@ use std::os::unix::net::UnixStream;
 #[cfg(unix)]
 use std::path::PathBuf;
 
+use crate::qemu::UsbDevice;
 use crate::Result;
 
 /// A pixel a scenario expects on the screen.
@@ -295,14 +296,33 @@ pub fn pause_ms(token: &str) -> Option<u64> {
     token.strip_prefix("pause:")?.parse().ok()
 }
 
-/// From `info mice`: the index of the PS/2 mouse, and whether it is the
-/// current one (`*`), which `mouse_move` and `mouse_button` drive.
-pub fn ps2_mouse(info: &str) -> Option<(u32, bool)> {
-    info.lines().find(|line| line.contains("PS/2")).and_then(|line| {
-        let current = line.trim_start().starts_with('*');
-        let index = line.split_once('#')?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
-        Some((index, current))
-    })
+/// The monitor command of a USB token of `keys =`: `plug:usbC-N=DEVICE` plugs
+/// DEVICE (as in `usb =`) into the controller C under this name, `unplug:usbC-N`
+/// pulls out what has it; `None` for another token.
+pub fn usb_command(token: &str) -> Option<String> {
+    if let Some(name) = token.strip_prefix("unplug:") {
+        return Some(format!("device_del {name}"));
+    }
+    let (name, device) = token.strip_prefix("plug:")?.split_once('=')?;
+    Some(format!("device_add {}", UsbDevice::parse(device).ok()?.describe(name)))
+}
+
+/// `hold:MS:KEY`: the key stays down that long, while the next tokens go on (a
+/// key among them waits: QEMU types one after the other).
+pub fn hold_command(token: &str) -> Option<String> {
+    let (ms, key) = token.strip_prefix("hold:")?.split_once(':')?;
+    Some(format!("sendkey {key} {}", ms.parse::<u32>().ok()?))
+}
+
+/// From `info mice`: the index of the mouse that `mouse_move` and `mouse_button`
+/// are to drive, and whether they do already (`*`): the PS/2 one, or without it
+/// one that moves (a tablet has only places).
+pub fn mouse_to_drive(info: &str) -> Option<(u32, bool)> {
+    let find = |of: fn(&str) -> bool| info.lines().find(|line| line.contains('#') && of(line));
+    let line = find(|line| line.contains("PS/2")).or_else(|| find(|line| !line.contains("(absolute)")))?;
+    let current = line.trim_start().starts_with('*');
+    let index = line.split_once('#')?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+    Some((index, current))
 }
 
 /// A monitor connection, which counts the prompts it has read.
@@ -353,9 +373,10 @@ impl Session {
 /// Types `keys` on the QEMU whose monitor listens on `monitor`, one after
 /// the other (`sendkey`), each answered by the monitor and released
 /// ([`key_duration`]) before the next. A mouse token ([`mouse_command`])
-/// drives QEMU's PS/2 mouse instead: the first one selects it (`info mice`,
-/// `mouse_set`) and sends an empty move (QEMU loses the first mouse event of
-/// a monitor connection). A pause ([`pause_ms`]) waits. `nmi` sends an NMI
+/// drives QEMU's mouse instead ([`mouse_to_drive`]): the first one selects it
+/// (`info mice`, `mouse_set`) and sends an empty move (QEMU loses the first
+/// mouse event of a monitor connection). [`usb_command`] plugs and unplugs. A
+/// pause ([`pause_ms`]) waits. `nmi` sends an NMI
 /// ([`NMI`]).
 pub fn send_keys(monitor: &Monitor, keys: &[String]) -> Result<()> {
     let mut session = Session::open(monitor)?;
@@ -369,16 +390,23 @@ pub fn send_keys(monitor: &Monitor, keys: &[String]) -> Result<()> {
             session.command("nmi")?;
             continue;
         }
+        if let Some(command) = usb_command(key).or_else(|| hold_command(key)) {
+            let answer = session.command(&command)?;
+            if answer.contains("Error") || answer.contains("unknown command") {
+                return Err(format!("`{command}`: {}", answer.trim()));
+            }
+            continue;
+        }
         match mouse_command(key) {
             Some(command) => {
                 if !mouse_ready {
                     let info = session.command("info mice")?;
-                    match ps2_mouse(&info) {
+                    match mouse_to_drive(&info) {
                         Some((index, false)) => {
                             session.command(&format!("mouse_set {index}"))?;
                         }
                         Some((_, true)) => {}
-                        None => return Err(format!("QEMU has no PS/2 mouse: {}", info.trim())),
+                        None => return Err(format!("QEMU has no mouse: {}", info.trim())),
                     }
                     session.command("mouse_move 0 0")?;
                     std::thread::sleep(Duration::from_millis(MOUSE_SETTLE_MS));
@@ -523,12 +551,32 @@ ESP=00210000",
     }
 
     #[test]
-    fn the_ps2_mouse_is_found_in_info_mice() {
+    fn usb_tokens_become_monitor_commands() {
+        assert_eq!(
+            usb_command("plug:usb0-3=usb-mouse:full").as_deref(),
+            Some("device_add usb-mouse,id=usb0-3,bus=usb0.0,usb_version=1")
+        );
+        assert_eq!(
+            usb_command("plug:usb1-1=usb-storage").as_deref(),
+            Some("device_add usb-storage,id=usb1-1,bus=usb1.0,drive=stick")
+        );
+        assert_eq!(usb_command("unplug:usb0-3").as_deref(), Some("device_del usb0-3"));
+        assert_eq!(usb_command("plug:usb0-3=e1000"), None);
+        assert_eq!(usb_command("p"), None, "a key");
+        assert_eq!(hold_command("hold:1500:shift-a").as_deref(), Some("sendkey shift-a 1500"));
+        assert_eq!(hold_command("h"), None, "a key");
+    }
+
+    #[test]
+    fn the_mouse_to_drive_is_found_in_info_mice() {
         let info = "  Mouse #0: QEMU HID Tablet (absolute)\r\n* Mouse #2: QEMU PS/2 Mouse\r\n";
-        assert_eq!(ps2_mouse(info), Some((2, true)));
+        assert_eq!(mouse_to_drive(info), Some((2, true)));
         let not_current = "* Mouse #3: QEMU HID Tablet (absolute)\r\n  Mouse #2: QEMU PS/2 Mouse\r\n";
-        assert_eq!(ps2_mouse(not_current), Some((2, false)));
-        assert_eq!(ps2_mouse("No mouse devices connected\r\n"), None);
+        assert_eq!(mouse_to_drive(not_current), Some((2, false)));
+        assert_eq!(mouse_to_drive("No mouse devices connected\r\n"), None);
+        // A PC without PS/2.
+        let usb = "* Mouse #4: QEMU HID Tablet (absolute)\r\n  Mouse #5: QEMU HID Mouse\r\n";
+        assert_eq!(mouse_to_drive(usb), Some((5, false)));
     }
 
     #[test]

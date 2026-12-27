@@ -22,9 +22,9 @@ expect = [boot] usb: xHCI at 00:04.0, 16 KiB of registers at 0x
 expect = , MSI interrupts
 expect = [usb] 00:03.0: xHCI 1.0 runs, 8 ports, 64 slots, its interrupts come
 expect = [usb] 00:04.0: xHCI 1.0 runs, 8 ports, 64 slots, its interrupts come
-expect = [usb] 00:03.0: port 5: a device
-expect = [usb] 00:03.0: port 6: a device
-expect = [usb] 00:04.0: port 5: a device
+expect = [usb] 00:03.0: port 5: 0627:0001, high speed: keyboard
+expect = [usb] 00:03.0: port 6: 0627:0001, high speed: mouse
+expect = [usb] 00:04.0: port 5: 0627:0001, high speed: tablet
 expect = kernel: phase 1 done
 
 forbid = no interrupt from the controller

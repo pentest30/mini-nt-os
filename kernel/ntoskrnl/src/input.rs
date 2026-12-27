@@ -1,6 +1,7 @@
 //! Le thread d'entrée brute (RIT, 02 §7.2 ; RawInputThreadMain d'`input.c`
 //! de ReactOS, comme spécification) : il lit le clavier et la souris
-//! (`i8042`) et remet chaque touche et chaque mouvement à win32k
+//! (`i8042`, et ceux de l'USB, [`submit`]) et remet chaque touche et chaque
+//! mouvement à win32k
 //! (`win32k::input::process_keyboard_input`,
 //! `win32k::mouse::process_mouse_input`).
 //!
@@ -31,9 +32,11 @@ use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
+use hal::sync::KSpinLock;
 use ke::dispatcher::{ke_initialize_event, ke_set_event, ke_wait_for_single_object, KEvent, ObjectType, ProcessorMode};
 use ke::dpc::{ke_insert_queue_dpc, KDpc};
 use ke::sched::KePlatform;
+use usbhid::queue::{Input, Queue};
 
 /// Ce que le DPC signale : une touche est dans l'anneau.
 static EVENT: AtomicPtr<KEvent> = AtomicPtr::new(ptr::null_mut());
@@ -42,6 +45,32 @@ static DPC: KDpc = KDpc::new(signal, ptr::null_mut());
 /// Quand la dernière touche a été remise à win32k (`hal::timer::interrupt_time`,
 /// en 100 ns) ; 0 avant la première.
 static LAST_KEY: AtomicU64 = AtomicU64::new(0);
+
+/// Ce que les claviers et les souris USB ont donné, dans l'ordre.
+static USB: KSpinLock<Queue> = KSpinLock::new(Queue::new());
+
+/// Donne au thread une touche ou un mouvement d'un périphérique USB. Avant que
+/// win32k ait l'écran, personne ne les attend : ils sont perdus.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn submit(input: Input) {
+    if !win32k::display::acquired() {
+        return;
+    }
+    if !USB.lock().push(input) {
+        static LOST: AtomicBool = AtomicBool::new(false);
+        if !LOST.swap(true, Ordering::Relaxed) {
+            log::warn!("[input] USB: the raw input thread is too late, keys are lost");
+        }
+    }
+    signal(ptr::null(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+}
+
+/// Ce qui attend dans [`USB`], une entrée à la fois.
+fn next_usb_input() -> Option<Input> {
+    USB.lock().pop()
+}
 
 /// Quand la dernière touche a été remise à win32k, en unités de 100 ns de
 /// `hal::timer::interrupt_time` ; `None` avant la première. La sonde de
@@ -177,6 +206,14 @@ fn raw_input_thread(_context: *mut c_void) {
             }
             let _user = win32k::user_lock::enter();
             win32k::mouse::process_mouse_input(&data);
+            LAST_KEY.store(hal::timer::interrupt_time().max(1), Ordering::Relaxed);
+        }
+        while let Some(input) = next_usb_input() {
+            let _user = win32k::user_lock::enter();
+            match input {
+                Input::Key(data) => win32k::input::process_keyboard_input(&data),
+                Input::Mouse(data) => win32k::mouse::process_mouse_input(&data),
+            }
             LAST_KEY.store(hal::timer::interrupt_time().max(1), Ordering::Relaxed);
         }
     }

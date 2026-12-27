@@ -15,10 +15,13 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+extern crate alloc;
+
 use hal::dma::Dma;
 
 pub mod capabilities;
 pub mod controller;
+pub mod descriptors;
 pub mod registers;
 mod ring;
 
@@ -43,6 +46,14 @@ pub trait System {
     /// # IRQL
     /// PASSIVE_LEVEL. Waits.
     fn wait(&mut self, milliseconds: u64);
+
+    /// The endpoint `endpoint` of the device of `slot` gave `report`, by an
+    /// interrupt ([`controller::Controller::listen`]). Comes while the controller
+    /// serves its events, whatever it waits for.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn report(&mut self, slot: u8, endpoint: u8, report: &[u8]);
 }
 
 /// Why a controller, or a device on it, is left alone.

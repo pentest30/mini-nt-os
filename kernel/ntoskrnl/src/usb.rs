@@ -9,9 +9,16 @@
 //! par message, ou la première n'arrive pas), il regarde le contrôleur toutes
 //! les 10 ms.
 //!
-//! Pas encore : les périphériques branchés.
+//! Le thread voit aussi ce qu'on branche et débranche. Un clavier ou une souris
+//! est mis en service ([`hid`]) ; le reste est nommé dans le journal, puis
+//! laissé.
+//!
+//! Pas encore : les concentrateurs (ce qui y est branché n'est pas vu), les
+//! ports d'USB 3 (une souris n'y est jamais : elle passe par leurs fils
+//! d'USB 2), le stockage, la mise en veille.
 
 use alloc::boxed::Box;
+use alloc::format;
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -25,13 +32,15 @@ use ke::dispatcher::{ke_wait_for_single_object, ProcessorMode, IO_NO_INCREMENT};
 use ke::dpc::{ke_insert_queue_dpc, KDpc};
 use ke::sched::{KePlatform, LOW_REALTIME_PRIORITY};
 use xhci::capabilities::Capabilities;
-use xhci::controller::{Controller, Interrupts};
+use xhci::controller::{Change, Controller, Interrupts};
 use xhci::registers::Mmio;
 use xhci::{Failure, System};
 
+mod hid;
+
 /// La classe PCI d'un contrôleur xHCI : bus série, USB, xHCI.
 const CLASS: (u8, u8, u8) = (0x0C, 0x03, 0x30);
-/// Juste sous le thread d'entrée brute, à qui il donnera les touches.
+/// Juste sous le thread d'entrée brute, à qui il donne les touches.
 const PRIORITY: u8 = LOW_REALTIME_PRIORITY + 2;
 /// Une milliseconde, en 100 ns.
 const MILLISECOND: u64 = 10_000;
@@ -42,9 +51,6 @@ const POLL_MS: u64 = 10;
 const IDLE_MS: u64 = 60_000;
 /// Combien de temps la première interruption peut mettre à venir.
 const FIRST_INTERRUPT_MS: u32 = 100;
-/// Le temps qu'un port met à voir ce qui y est branché, une fois sous tension
-/// (USB 2.0, 7.1.7.3 : 100 ms de connexion stable).
-const CONNECT_MS: u64 = 100;
 
 /// Un contrôleur, ce que son interruption et son thread se partagent.
 struct Bus {
@@ -159,7 +165,8 @@ fn serve(bus: *mut c_void) {
 
 /// Met le contrôleur en route et le sert, jusqu'à ce qu'il s'arrête.
 fn run(bus: &'static Bus) -> Result<(), Failure> {
-    let mut controller = Controller::bring_up(bus.registers, bus.capabilities.clone(), Kernel(bus))?;
+    let kernel = Kernel { bus, inputs: hid::Inputs::default() };
+    let mut controller = Controller::bring_up(bus.registers, bus.capabilities.clone(), kernel)?;
     controller.no_op()?;
     bus.expect_an_interrupt();
     let version = bus.capabilities.version;
@@ -171,17 +178,42 @@ fn run(bus: &'static Bus) -> Result<(), Failure> {
         bus.capabilities.slots,
         if bus.polled.load(Ordering::Relaxed) { "looked at every 10 ms" } else { "its interrupts come" }
     );
-    controller.pause(CONNECT_MS);
-    for port in 1..=bus.capabilities.ports {
-        let state = controller.port(port);
-        if state.connected() {
-            log::info!("[usb] {bus}: port {port}: a device, {}", state.speed().map_or("speed unknown", |s| s.name()));
-        }
-    }
     while controller.works() {
-        controller.pause(IDLE_MS);
+        while let Some((port, change)) = controller.next_change() {
+            match change {
+                Change::Plugged(slot) => plugged(bus, &mut controller, port, slot),
+                Change::Unplugged(slot) => {
+                    controller.system().inputs.forget_device(slot);
+                    log::info!("[usb] {bus}: port {port}: unplugged");
+                }
+                Change::Refused(reason) => log::warn!("[usb] {bus}: port {port}: {reason}: left alone"),
+            }
+        }
+        if let Some((slot, endpoint)) = controller.mend() {
+            controller.system().inputs.forget_endpoint(slot, endpoint);
+            log::warn!("[usb] {bus}: slot {slot}: endpoint {endpoint} gives only errors: left alone");
+        }
+        controller.watch(IDLE_MS);
     }
+    controller.system().inputs.forget_all();
     Err("it stopped")
+}
+
+/// Un périphérique est branché dans `port` : il est mis en service si Mino sait
+/// s'en servir, sinon il rend sa place dans le contrôleur.
+fn plugged(bus: &Bus, controller: &mut Controller<Mmio, Kernel>, port: u8, slot: u8) {
+    let Some((id, speed)) = controller.device(slot).map(|device| (device.descriptor, device.speed)) else { return };
+    let started = hid::start(controller, slot);
+    let what = match &started {
+        Ok(names) if names.is_empty() => "no driver for it".into(),
+        Ok(names) => names.join(", "),
+        Err(reason) => format!("{reason}: left alone"),
+    };
+    log::info!("[usb] {bus}: port {port}: {:04x}:{:04x}, {}: {what}", id.vendor, id.product, speed.name());
+    if !started.is_ok_and(|names| !names.is_empty()) {
+        controller.system().inputs.forget_device(slot);
+        controller.release(slot);
+    }
 }
 
 impl Bus {
@@ -212,8 +244,11 @@ impl Bus {
     }
 }
 
-/// Ce que le noyau donne au pilote.
-struct Kernel(&'static Bus);
+/// Ce que le noyau donne au pilote, et ce qu'il fait des rapports.
+struct Kernel {
+    bus: &'static Bus,
+    inputs: hid::Inputs,
+}
 
 impl System for Kernel {
     fn memory(&mut self, order: usize) -> Option<Dma> {
@@ -226,7 +261,16 @@ impl System for Kernel {
     }
 
     fn wait(&mut self, milliseconds: u64) {
-        let polled = self.0.polled.load(Ordering::Relaxed);
-        self.0.wait(if polled { milliseconds.min(POLL_MS) } else { milliseconds });
+        let polled = self.bus.polled.load(Ordering::Relaxed);
+        let mut most = if polled { milliseconds.min(POLL_MS) } else { milliseconds };
+        if let Some(due) = self.inputs.next_repeat() {
+            most = most.min(due.saturating_sub(self.now()));
+        }
+        self.bus.wait(most);
+        self.inputs.repeat(self.now());
+    }
+
+    fn report(&mut self, slot: u8, endpoint: u8, report: &[u8]) {
+        self.inputs.report(slot, endpoint, report, self.now());
     }
 }

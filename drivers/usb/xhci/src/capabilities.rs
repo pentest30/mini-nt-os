@@ -2,6 +2,7 @@
 //! its list of extended capabilities (xHCI 7). Read-only, and not trusted: the
 //! places they give must be in the BAR.
 
+use crate::controller::Ports;
 use crate::registers::Registers;
 use crate::Failure;
 
@@ -53,8 +54,8 @@ pub struct Capabilities {
     pub(crate) doorbells: usize,
     /// Where USBLEGSUP is, if the firmware may hold the controller.
     pub(crate) legacy: Option<usize>,
-    /// The ports of USB 2, one bit each, port 0 unused.
-    usb2: [u32; 8],
+    /// The ports of USB 2.
+    usb2: Ports,
 }
 
 impl Capabilities {
@@ -88,7 +89,7 @@ impl Capabilities {
             runtime: (registers.read(RTSOFF) & !0x1F) as usize,
             doorbells: (registers.read(DBOFF) & !0x3) as usize,
             legacy: None,
-            usb2: [0; 8],
+            usb2: Ports::default(),
         };
         if slots == 0 || ports == 0 {
             return Err("it has no port or no slot");
@@ -140,7 +141,7 @@ impl Capabilities {
 
     fn add_usb2(&mut self, port: u32) {
         if (1..=u32::from(self.ports)).contains(&port) {
-            self.usb2[port as usize / 32] |= 1 << (port % 32);
+            self.usb2.insert(port as u8);
         }
     }
 
@@ -149,7 +150,7 @@ impl Capabilities {
     /// # IRQL
     /// Any.
     pub fn is_usb2(&self, port: u8) -> bool {
-        self.usb2[usize::from(port) / 32] & 1 << (port % 32) != 0
+        self.usb2.contains(port)
     }
 }
 
