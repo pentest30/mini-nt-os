@@ -12,7 +12,7 @@
 
 - **`C:` peut être sur un disque SATA** (`claude/m9-ahci`, M9, `drivers/storage/ahci`, `io`, `hal`, `ntoskrnl`, `xtask` ;
   [`compat/m9-disques.md`](compat/m9-disques.md)).
-  - **Fait** : la règle d'écriture d'un disque de vrai PC (ADR-036, **à accepter par le mainteneur**) : seule la partition GPT
+  - **Fait** : la règle d'écriture d'un disque de vrai PC (ADR-036, acceptée par le mainteneur le 2026-12-28) : seule la partition GPT
     nommée pour Mino s'écrit ; le pilote AHCI. Clés `disk-bus = ahci` et `disk = foreign` d'un scénario.
   - **Vérifié** le 2026-12-28 (AMD, Intel, WHPX) : `ahci-system`, `foreign-disk-ahci` ; à la main dans VirtualBox.
   - **Pas vérifié** : sur un vrai PC.

@@ -50,7 +50,7 @@ renumérote la sienne.
 | 033 | 3D accélérée : la carte SVGA II de la machine virtuelle, jointe par l'ICD par un fichier de périphérique, ses commandes vérifiées par le noyau | Acceptée |
 | 034 | La fin d'un thread est livrée à son retour en mode utilisateur : un service en cours rend toujours la main | Proposée (scénario `thread-kill`) |
 | 035 | Réseau : la pile TCP/IP est `smoltcp`, dans le noyau, derrière une crate de Mino | Acceptée |
-| 036 | Disques AHCI et NVMe : Mino n'écrit que dans la partition GPT qui porte son nom, tout le reste est en lecture seule | **Proposée** (scénarios `ahci-system`, `foreign-disk-ahci`, `nvme-system` et `foreign-disk-nvme`) |
+| 036 | Disques AHCI et NVMe : Mino n'écrit que dans la partition GPT qui porte son nom, tout le reste est en lecture seule | Acceptée |
 
 ---
 
@@ -1549,8 +1549,8 @@ n'était pas fait à la décision.
 
 ## ADR-036 — Disques AHCI et NVMe : Mino n'écrit que dans la partition GPT qui porte son nom
 
-**Statut.** Proposée le 2026-12-28. Les scénarios `ahci-system`, `foreign-disk-ahci`, `nvme-system` et `foreign-disk-nvme` la
-vérifient sous QEMU ; le mainteneur l'accepte ou la change.
+**Statut.** Acceptée par le mainteneur le 2026-12-28 (« Je l'accepte »), le jour de sa proposition. Les scénarios `ahci-system`,
+`foreign-disk-ahci`, `nvme-system` et `foreign-disk-nvme` la vérifient sous QEMU ; elle n'est pas encore essayée sur un vrai PC.
 
 **Contexte.** Jusqu'au M8, Mino ne voyait que des disques ATA, ceux de machines virtuelles faites pour lui. Il y prend pour
 `C:` le premier volume FAT32 qu'il trouve, et y écrit. Le M9 demande AHCI et NVMe : ce sont les disques d'un vrai PC, donc

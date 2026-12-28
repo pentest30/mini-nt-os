@@ -1035,7 +1035,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   tablette ; `ntoskrnl::usb::hid`, `ntoskrnl::input::submit`), les touches tenues répétées par Mino, relâchées si le
   clavier part ; scénarios `usb-keyboard`, `usb-mouse`, `usb-plug` (`tests/native/usb1.c`). Pas encore : les
   concentrateurs, les ports d'USB 3, le stockage.
-  Les disques d'un vrai PC ([`docs/compat/m9-disques.md`](docs/compat/m9-disques.md), ADR-036 proposée) : un disque AHCI ou
+  Les disques d'un vrai PC ([`docs/compat/m9-disques.md`](docs/compat/m9-disques.md), ADR-036 acceptée) : un disque AHCI ou
   NVMe est en lecture seule, sauf la partition GPT nommée « MINO » ou « Mino System » qui porte FAT32 (`io::hard_disk`, seul
   à joindre les pilotes ; ne jamais ouvrir un autre chemin d'écriture). `drivers/storage/ahci` et `drivers/storage/nvme` :
   une commande à la fois, sans interruption, d'une liste fermée ; `ntoskrnl::storage` donne leurs disques à Io (`hal::disk::Drive`) avant les volumes de
