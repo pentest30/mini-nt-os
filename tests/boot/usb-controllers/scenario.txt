@@ -1,0 +1,32 @@
+# M9, the controllers of the USB ports (docs/compat/m9-usb.md, step 2), xHCI, on
+# a PC without PS/2.
+#
+# OVMF puts their registers far above 4 GiB (32 GiB or 768 GiB, by the CPU
+# model), beyond the direct map: Mm maps them (mm::io_space). Each controller has
+# its own message interrupt (hal::msi), one by MSI-X, the other by MSI, and its
+# own thread (ntoskrnl::usb). The driver (drivers/usb/xhci) resets it, gives it
+# its rings, and has it execute a command that does nothing: its event must come
+# with an interrupt, not by the clock.
+#
+# Each controller then sees what is plugged in its own ports.
+ps2     = off
+usb     = qemu-xhci usb-kbd usb-mouse
+usb     = nec-usb-xhci usb-tablet
+smp     = 4
+cpus    = default, intel
+timeout = 120
+
+expect = [boot] usb: xHCI at 00:03.0, 16 KiB of registers at 0x
+expect = , MSI-X interrupts
+expect = [boot] usb: xHCI at 00:04.0, 16 KiB of registers at 0x
+expect = , MSI interrupts
+expect = [usb] 00:03.0: xHCI 1.0 runs, 8 ports, 64 slots, its interrupts come
+expect = [usb] 00:04.0: xHCI 1.0 runs, 8 ports, 64 slots, its interrupts come
+expect = [usb] 00:03.0: port 5: 0627:0001, high speed: keyboard
+expect = [usb] 00:03.0: port 6: 0627:0001, high speed: mouse
+expect = [usb] 00:04.0: port 5: 0627:0001, high speed: tablet
+expect = kernel: phase 1 done
+
+forbid = no interrupt from the controller
+forbid = left alone
+forbid = *** STOP:

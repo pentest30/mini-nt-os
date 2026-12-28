@@ -1,5 +1,33 @@
 # Notes de passation
 
+- **Un clavier et une souris USB marchent dans Mino** (`claude/m9-usb-clavier-souris`, M9, `drivers/usb/xhci`,
+  `drivers/input/usbhid`, `ntoskrnl` ; [`compat/m9-usb.md`](compat/m9-usb.md#étape-3--ce-quon-branche-et-débranche-2026-12-27)).
+  - **Fait** : reconnaître un périphérique, le brancher et le débrancher à tout moment ; un clavier, une souris avec sa
+    molette, une tablette. Clés `plug:`, `unplug:` et `hold:` de `keys`, dans les scénarios.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, sans PS/2) : `usb-keyboard`, `usb-mouse`, `usb-plug` ; à la main dans VirtualBox.
+  - **Pas vérifié** : sur un vrai PC.
+  - **Dépend** de la PR [369](https://github.com/pentest30/mini-nt-os/pull/369) (le contrôleur), dont sa branche part.
+  - **Ensuite** : les concentrateurs, puis un essai sur le PC du mainteneur, dont la souris USB est le seul pointeur
+    possible. Le journal nomme chaque périphérique branché.
+
+- **Mino met en route les contrôleurs USB** (`claude/m9-usb-controleur`, M9, `drivers/usb/xhci`, `hal`, `mm`, `ntoskrnl` ;
+  [`compat/m9-usb.md`](compat/m9-usb.md)).
+  - **Fait** : le pilote xHCI jusqu'à une commande qui interrompt ; les registres d'une carte projetés au-dessus de 4 Gio
+    (`mm::io_space`) ; les interruptions par message, MSI et MSI-X (`hal::msi`). Clé `usb` d'un scénario.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs, deux contrôleurs) : `usb-controllers`.
+  - **Pas vérifié** : dans VirtualBox, sur un vrai PC.
+  - **Dépend** de la PR [368](https://github.com/pentest30/mini-nt-os/pull/368) (un PC sans PS/2), dont sa branche part.
+  - **Ensuite** : reconnaître un périphérique et suivre ce qu'on branche et débranche, puis le clavier et la souris.
+
+- **Un PC sans contrôleur PS/2 est reconnu** (`claude/m9-sans-ps2`, M9, `hal`, `xtask`), le premier pas de l'USB : beaucoup de
+  PC récents n'ont plus que lui pour le clavier et la souris.
+  - **Fait** : `hal::ps2::detect` (personne ne répond au port : il se lit `FF`) ; IRQ1 et IRQ12 restent alors fermées, et
+    les commandes du 8042 n'attendent plus en vain. Clé `ps2 = off` d'un scénario.
+  - **Vérifié** le 2026-12-27 (AMD, Intel) : `no-ps2`, `keyboard`, `mouse`, `smoke`.
+  - **Ensuite** : le contrôleur xHCI. Vu dans QEMU : ses registres sont à 32 Gio, hors de la projection directe (4 Gio), et il
+    partage la ligne d'interruption des autres cartes. Il lui faut donc une projection de Mm et une interruption par
+    message (MSI).
+
 - **Mino télécharge 100 Mio et leur SHA-256 est juste** (`claude/m9-telechargement`, M9, `xtask` et `tests`, sans changement du
   noyau ; [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-6--100-mio-par-http-et-leur-sha-256-2026-12-27)).
   - **Fait** : un serveur HTTP dans `xtask` (clé `http`), un disque système plus grand qu'un disque RAM (clé `disk-free`) ; le

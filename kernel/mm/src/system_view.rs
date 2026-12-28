@@ -101,6 +101,20 @@ impl Ranges {
 /// Les pages libres de la région des vues système.
 static RANGES: KSpinLock<Ranges> = KSpinLock::new(Ranges { free: Vec::new(), top: 0 });
 
+/// Les adresses de `pages` pages de la région, suivies d'une page jamais
+/// projetée ; `None` si elle est pleine.
+pub(crate) fn reserve(pages: u64) -> Option<u64> {
+    // One more, never mapped: an overrun faults instead of reaching the next view.
+    let first = RANGES.lock().take(pages.checked_add(1)?, REGION_PAGES)?;
+    Some(REGION_BASE + first * PAGE)
+}
+
+/// Rend les adresses de `pages` pages en `base`, prises par [`reserve`], que
+/// plus rien ne projette.
+pub(crate) fn release(base: u64, pages: u64) {
+    RANGES.lock().give_back((base - REGION_BASE) / PAGE, pages + 1);
+}
+
 /// Une section projetée dans le noyau : `size` octets en `base`, défaits
 /// quand elle disparaît.
 pub struct SystemView {
@@ -150,9 +164,7 @@ pub fn map(section: &Arc<Section>, offset: u64, size: u64) -> Result<SystemView,
         return Err(STATUS_INVALID_PARAMETER);
     }
     let pages = size.div_ceil(PAGE);
-    // One more, never mapped: an overrun faults instead of reaching the next view.
-    let first = RANGES.lock().take(pages + 1, REGION_PAGES).ok_or(STATUS_NO_MEMORY)?;
-    let base = REGION_BASE + first * PAGE;
+    let base = reserve(pages).ok_or(STATUS_NO_MEMORY)?;
     // SAFETY: HHDM_OFFSET is the bootloader's offset, recorded by mm::init,
     // and the active CR3 holds the kernel half, shared by every space.
     let mut tables = unsafe { MmPageTables::new(crate::HHDM_OFFSET.load(Ordering::Acquire)) };
@@ -169,7 +181,7 @@ pub fn map(section: &Arc<Section>, offset: u64, size: u64) -> Result<SystemView,
                     unsafe { tables.unmap_page_batched(VirtAddr::new(base + mapped * PAGE), &mut batch, false) };
                 }
                 batch.flush();
-                RANGES.lock().give_back(first, pages + 1);
+                release(base, pages);
                 return Err(status);
             }
         };
@@ -200,8 +212,7 @@ impl Drop for SystemView {
         // The addresses go back to the region, and the section may go with
         // the view, once no TLB holds them.
         batch.flush();
-        let first = (self.base - REGION_BASE) / PAGE;
-        RANGES.lock().give_back(first, self.size / PAGE + 1);
+        release(self.base, self.size / PAGE);
     }
 }
 

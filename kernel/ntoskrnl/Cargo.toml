@@ -118,12 +118,14 @@ gopfb            = { path = "../../drivers/video/gopfb" }
 bochs-dispi      = { path = "../../drivers/video/bochs-dispi" }
 vmsvga           = { path = "../../drivers/video/vmsvga" }
 i8042            = { path = "../../drivers/input/i8042" }
+usbhid           = { path = "../../drivers/input/usbhid" }
 vboxmouse        = { path = "../../drivers/input/vboxmouse" }
 regf             = { path = "../../libs/regf", features = ["builder"] }
 ps               = { path = "../ps" }
 io-manager       = { path = "../io" }
 hda              = { path = "../../drivers/audio/hda" }
 e1000            = { path = "../../drivers/net/e1000" }
+xhci             = { path = "../../drivers/usb/xhci" }
 net              = { path = "../net" }
 afd              = { path = "../afd" }
 x86_64           = { workspace = true }

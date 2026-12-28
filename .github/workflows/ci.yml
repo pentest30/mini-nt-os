@@ -95,6 +95,18 @@ jobs:
             args: --scenario smoke --cpu intel
           - name: the VMware SVGA II card in 2D, QEMU's -vga vmware (M8)
             args: --scenario vmsvga-2d
+          - name: a PC without a PS/2 controller (M9, AMD + Intel)
+            args: --scenario no-ps2
+          - name: two USB controllers, by MSI-X and by MSI, smp = 4 (M9, AMD + Intel)
+            args: --scenario usb-controllers
+          - name: a USB keyboard and a USB mouse, without PS/2 (M9, AMD + Intel)
+            args: --scenario usb-keyboard --scenario usb-mouse
+            userland: true
+            native: true
+          - name: USB devices plugged in and pulled out, a key and a button down (M9, AMD + Intel)
+            args: --scenario usb-plug
+            userland: true
+            native: true
           - name: the network card and the TCP/IP stack, pings to QEMU's gateway (M9, AMD + Intel)
             args: --scenario net-ping
           - name: Winsock's catalog and names, a floor until raw IP and DNS (M9, AMD + Intel)

@@ -357,10 +357,12 @@ dependencies = [
  "ps",
  "regf",
  "se",
+ "usbhid",
  "vboxmouse",
  "vmsvga",
  "win32k",
  "x86_64",
+ "xhci",
 ]
 
 [[package]]
@@ -640,6 +642,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
 
 [[package]]
+name = "usbhid"
+version = "0.1.0"
+dependencies = [
+ "abi",
+]
+
+[[package]]
 name = "vboxmouse"
 version = "0.1.0"
 dependencies = [
@@ -724,6 +733,13 @@ dependencies = [
  "const_fn",
  "rustversion",
  "volatile",
+]
+
+[[package]]
+name = "xhci"
+version = "0.1.0"
+dependencies = [
+ "hal",
 ]
 
 [[package]]
