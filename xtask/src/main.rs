@@ -391,6 +391,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
             network: qemu::Network::Open,
             vga: qemu::Vga::default(),
             ps2: true,
+            disk_bus: qemu::DiskBus::default(),
             usb: Vec::new(),
         };
         return run_machine(&machine, &options, headless, gdb);
@@ -420,6 +421,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
         network: qemu::Network::Open,
         vga: qemu::Vga::default(),
         ps2: true,
+        disk_bus: qemu::DiskBus::default(),
         usb: Vec::new(),
     };
     run_machine(&machine, &options, headless, gdb)
@@ -627,7 +629,8 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
             let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &extra_files, sc.ramdisk_free_mib)?;
             // A system disk starts as the ramdisk (or an installed image). A
             // setup target is a distinct blank secondary ATA disk.
-            let attached_disk = (sc.system_disk || sc.target_disk || sc.ntfs_disk).then(|| run_dir.join("c.img"));
+            let attached_disk =
+                (sc.system_disk || sc.target_disk || sc.ntfs_disk || sc.foreign_disk).then(|| run_dir.join("c.img"));
             if let Some(image) = &attached_disk {
                 if sc.ntfs_disk {
                     ntfs_disk::create(&run_dir, image)?;
@@ -641,7 +644,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     file.set_len(128 * 1024 * 1024).map_err(|e| format!("{}: {e}", image.display()))?;
                 } else if sc.installed_disk {
                     install::create(&esp, &esp.join("fat.img"), image)?;
-                } else if sc.gpt_disk {
+                } else if sc.gpt_disk || sc.foreign_disk {
                     partition::create(&esp.join("fat.img"), image)?;
                 } else if let (Some(app), Some(installer)) = (app, &installer) {
                     // The installer and the probe's command file.
@@ -697,6 +700,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     network: sc.network(&run_dir),
                     vga: sc.vga,
                     ps2: sc.ps2,
+                    disk_bus: sc.disk_bus,
                     usb: sc.usb.clone(),
                 })
             } else {
@@ -721,10 +725,13 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 network: sc.network(&run_dir),
                 vga: sc.vga,
                 ps2: sc.ps2,
+                disk_bus: sc.disk_bus,
                 usb: sc.usb.clone(),
             };
-            let ntfs_hash =
-                if sc.ntfs_disk { Some(ntfs_disk::digest(attached_disk.as_ref().expect("NTFS disk"))?) } else { None };
+            // A disk that Mino may only read, and what it holds.
+            let untouched = attached_disk.as_ref().filter(|_| sc.ntfs_disk || sc.foreign_disk);
+            let untouched =
+                untouched.map(|image| ntfs_disk::digest(image).map(|digest| (image, digest))).transpose()?;
             let mut outcome = qemu::boot_and_watch(
                 &machine,
                 installed_target.as_ref(),
@@ -733,12 +740,12 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 timeout.unwrap_or(sc.timeout),
                 &run_dir,
             )?;
-            if let Some(before) = ntfs_hash {
-                if ntfs_disk::digest(attached_disk.as_ref().expect("NTFS disk"))? != before {
+            if let Some((image, before)) = untouched {
+                if ntfs_disk::digest(image)? != before {
                     outcome.passed = false;
-                    outcome.reason = "NTFS disk changed during a read-only boot".into();
+                    outcome.reason = "a disk that is not Mino's changed".into();
                 } else {
-                    println!("xtask: {label}: NTFS disk SHA-256 unchanged");
+                    println!("xtask: {label}: the SHA-256 of {} is unchanged", image.display());
                 }
             }
             if let (true, true, Some(image)) = (outcome.passed, sc.system_disk, &attached_disk) {

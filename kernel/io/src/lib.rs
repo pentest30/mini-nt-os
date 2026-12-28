@@ -7,6 +7,8 @@
 //!   vérifie une fois le fichier trouvé.
 //!
 //! - [`disk`] : un disque ATA (`hal::ata`), comme périphérique de blocs.
+//! - [`hard_disk`] : un disque AHCI ou NVMe, et la règle qui protège les
+//!   fichiers de son propriétaire (ADR-036).
 //! - [`npfs`] : le système de fichiers des tubes nommés
 //!   (`\Device\NamedPipe`, [`mount_named_pipes`]).
 //! - [`request`] : les demandes d'E/S en attente et leur fin (ce que
@@ -17,9 +19,10 @@
 //!
 //! Au démarrage, [`mount_boot_volumes`] monte le disque RAM
 //! (`\Device\Ramdisk0`) et le disque système ATA, s'il y en a un
-//! (`\Device\HarddiskVolume1`, le maître du canal secondaire) : `\??\C:` et
-//! `\SystemRoot` mènent au disque ATA, ou sans lui au disque RAM. Chacun
-//! s'inscrit dans [`lazy_writer::MOUNTED`].
+//! (`\Device\HarddiskVolume1`, le maître du canal secondaire), sinon la
+//! partition de Mino d'un disque AHCI ou NVMe : `\??\C:` et `\SystemRoot`
+//! mènent à ce disque, ou sans lui au disque RAM. Chacun s'inscrit dans
+//! [`lazy_writer::MOUNTED`].
 //!
 //! Pas encore : IRP et piles de périphériques, pilotes de disque, E/S
 //! asynchrones des volumes (seuls les tubes et les fichiers d'un pilote en
@@ -49,6 +52,7 @@ pub mod fat;
 mod fat_volume;
 pub mod file;
 pub mod file_lock;
+pub mod hard_disk;
 pub mod install;
 pub mod irp;
 pub mod lazy_writer;
@@ -79,23 +83,25 @@ pub use volume::{Listed, Node, Space, Volume, VolumeLabel};
 
 /// Le disque RAM de démarrage, comme volume.
 pub const RAMDISK_VOLUME: &str = "\\Device\\Ramdisk0";
-/// Le volume du disque système ATA.
+/// Le volume du disque système.
 pub const DISK_VOLUME: &str = "\\Device\\HarddiskVolume1";
 /// Le disque système ATA : le maître du canal secondaire (sous QEMU, le
 /// canal primaire tient l'ESP). Un GPT installé peut aussi être sur le primaire.
 pub const SYSTEM_DISK: hal::ata::AtaDrive = hal::ata::AtaDrive::new(hal::ata::SECONDARY, false);
 
 /// Ce que [`mount_boot_volumes`] a monté.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct BootVolumes {
     /// La taille du disque RAM, s'il y en a un.
     pub ramdisk: Option<u64>,
-    /// Les secteurs du disque système ATA, s'il y en a un, ou pourquoi son
-    /// volume a été refusé.
+    /// Les secteurs du disque système, s'il y en a un, ou pourquoi son volume a
+    /// été refusé.
     pub disk: Option<Result<u64, abi::ntstatus::NtStatus>>,
+    /// Ce disque, s'il n'est pas ATA (AHCI, NVMe).
+    pub drive: Option<&'static dyn hal::disk::Drive>,
     /// The system volume was found on the primary boot disk.
     pub disk_primary: bool,
-    /// The attached ATA volume is read-only NTFS data, exposed as D:.
+    /// The volume of the disk is read-only NTFS data, exposed as D:.
     pub ntfs_data: bool,
     /// Le volume que désignent `\??\C:` et `\SystemRoot`.
     pub system: Option<&'static str>,
@@ -108,9 +114,13 @@ pub struct BootVolumes {
 /// seule et ne remplace pas le système FAT. Une table GPT valide expose sa
 /// première partition Basic Data ; sans GPT, FAT32 et NTFS bruts sont reconnus.
 ///
+/// Sans disque ATA, le volume vient de `drives`, les disques AHCI et NVMe, dans
+/// leur ordre : la première partition de Mino, sinon le premier volume NTFS, en
+/// lecture seule ([`hard_disk::find`]).
+///
 /// # IRQL
 /// PASSIVE_LEVEL, une fois, après [`init`] et `ob::init`.
-pub fn mount_boot_volumes() -> Result<BootVolumes, abi::ntstatus::NtStatus> {
+pub fn mount_boot_volumes(drives: &[&'static dyn hal::disk::Drive]) -> Result<BootVolumes, abi::ntstatus::NtStatus> {
     let namespace = ob::namespace();
     let permanent = abi::object::OBJ_PERMANENT;
     let mut volumes = BootVolumes::default();
@@ -132,32 +142,16 @@ pub fn mount_boot_volumes() -> Result<BootVolumes, abi::ntstatus::NtStatus> {
     }) {
         volumes.disk_primary = primary;
         let sectors = disk.sectors();
-        match partition::system_volume(disk, sectors)
-            .map_err(|error| match error {
-                FatError::Io => abi::ntstatus::STATUS_IO_DEVICE_ERROR,
-                FatError::Corrupt => abi::ntstatus::STATUS_DISK_CORRUPT_ERROR,
-                _ => abi::ntstatus::STATUS_UNRECOGNIZED_VOLUME,
-            })
-            .and_then(|disk| {
-                let capacity = disk.sectors();
-                Volume::mount_partition(alloc::boxed::Box::new(disk), capacity)
-            }) {
-            Ok(volume) => {
-                volumes.ntfs_data = volume.is_read_only();
-                let device = Device::with_volume(volume);
-                lazy_writer::MOUNTED.register(device.volume().expect("a volume"));
-                let device: ob::ObjectRef = device;
-                namespace.insert(&device, DISK_VOLUME, None, permanent)?;
-                volumes.disk = Some(Ok(sectors));
-                if volumes.ntfs_data {
-                    let link: ob::ObjectRef = ob::SymbolicLink::create(DISK_VOLUME);
-                    namespace.insert(&link, "\\GLOBAL??\\D:", None, permanent)?;
-                } else {
-                    volumes.system = Some(DISK_VOLUME);
-                }
-            }
-            Err(status) => volumes.disk = Some(Err(status)),
-        }
+        let volume = partition::system_volume(disk, sectors).map_err(refused).and_then(|disk| {
+            let capacity = disk.sectors();
+            Volume::mount_partition(alloc::boxed::Box::new(disk), capacity)
+        });
+        volumes.mount_disk(volume, sectors)?;
+    } else if let Some((drive, found)) = choose(drives) {
+        volumes.drive = Some(drive);
+        let capacity = found.partition.sectors();
+        let volume = Volume::mount_partition(alloc::boxed::Box::new(found.partition), capacity);
+        volumes.mount_disk(volume, drive.sectors())?;
     }
     if let Some(system) = volumes.system {
         let windows = alloc::format!("{system}\\WINDOWS");
@@ -167,9 +161,70 @@ pub fn mount_boot_volumes() -> Result<BootVolumes, abi::ntstatus::NtStatus> {
         }
     }
     install::record_system_disk(
-        volumes.disk.as_ref().and_then(|disk| disk.as_ref().ok()).map(|_| volumes.disk_primary),
+        volumes
+            .disk
+            .as_ref()
+            .and_then(|disk| disk.as_ref().ok())
+            .filter(|_| volumes.drive.is_none())
+            .map(|_| volumes.disk_primary),
     );
     Ok(volumes)
+}
+
+impl BootVolumes {
+    /// `volume`, celui d'un disque de `sectors` secteurs, devient
+    /// [`DISK_VOLUME`] : le système, ou D: s'il est en NTFS.
+    fn mount_disk(
+        &mut self,
+        volume: Result<Volume, abi::ntstatus::NtStatus>,
+        sectors: u64,
+    ) -> Result<(), abi::ntstatus::NtStatus> {
+        let volume = match volume {
+            Ok(volume) => volume,
+            Err(status) => {
+                self.disk = Some(Err(status));
+                return Ok(());
+            }
+        };
+        let namespace = ob::namespace();
+        let permanent = abi::object::OBJ_PERMANENT;
+        self.ntfs_data = volume.is_read_only();
+        let device = Device::with_volume(volume);
+        lazy_writer::MOUNTED.register(device.volume().expect("a volume"));
+        let device: ob::ObjectRef = device;
+        namespace.insert(&device, DISK_VOLUME, None, permanent)?;
+        self.disk = Some(Ok(sectors));
+        if self.ntfs_data {
+            let link: ob::ObjectRef = ob::SymbolicLink::create(DISK_VOLUME);
+            namespace.insert(&link, "\\GLOBAL??\\D:", None, permanent)?;
+        } else {
+            self.system = Some(DISK_VOLUME);
+        }
+        Ok(())
+    }
+}
+
+fn refused(error: FatError) -> abi::ntstatus::NtStatus {
+    match error {
+        FatError::Io => abi::ntstatus::STATUS_IO_DEVICE_ERROR,
+        FatError::Corrupt => abi::ntstatus::STATUS_DISK_CORRUPT_ERROR,
+        _ => abi::ntstatus::STATUS_UNRECOGNIZED_VOLUME,
+    }
+}
+
+/// Le volume que `drives` donnent au démarrage : celui de Mino d'abord, sur
+/// quelque disque qu'il soit.
+fn choose(drives: &[&'static dyn hal::disk::Drive]) -> Option<(&'static dyn hal::disk::Drive, hard_disk::Found)> {
+    let mut data = None;
+    for &drive in drives {
+        match hard_disk::find(drive) {
+            Ok(Some(found)) if found.mino => return Some((drive, found)),
+            Ok(Some(found)) if data.is_none() => data = Some((drive, found)),
+            Ok(_) => {}
+            Err(error) => log::warn!("[boot] Io: {drive}: left alone: {error:?}"),
+        }
+    }
+    data
 }
 
 /// Crée le périphérique des tubes nommés, `\Device\NamedPipe` (NPFS),

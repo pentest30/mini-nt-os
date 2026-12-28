@@ -24,6 +24,7 @@ mod shared_data;
 mod smp;
 mod sound;
 mod srm;
+mod storage;
 mod svga;
 mod sys;
 mod syscall;
@@ -336,7 +337,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     ps::init();
     io_manager::init(boot_info.ramdisk_phys_base, boot_info.ramdisk_size, boot_info.hhdm_offset);
     disk::start();
-    mount_boot_volumes();
+    mount_boot_volumes(&storage::start());
     fat_smoke_probe();
 
     // Wire preemptive round-robin: each clock tick ends the quantum, and the
@@ -10249,14 +10250,15 @@ fn loader_demo(hhdm_offset: u64) -> (u32, u32) {
 
 #[allow(dead_code)]
 /// The boot volumes (`io_manager::mount_boot_volumes`): the boot RAM disk,
-/// and the ATA system disk if there is one, which `\??\C:` and `\SystemRoot`
-/// then lead to; and the named pipe file system (`\Device\NamedPipe`).
-fn mount_boot_volumes() {
+/// and the system disk if there is one, ATA or among `drives`, which `\??\C:`
+/// and `\SystemRoot` then lead to; and the named pipe file system
+/// (`\Device\NamedPipe`).
+fn mount_boot_volumes(drives: &[&'static dyn hal::disk::Drive]) {
     match io_manager::mount_named_pipes() {
         Ok(()) => log::info!("[boot] Io: {} (NPFS)", io_manager::npfs::DEVICE_NAME),
         Err(status) => log::error!("[boot] Io: {} refused: {status}", io_manager::npfs::DEVICE_NAME),
     }
-    let volumes = match io_manager::mount_boot_volumes() {
+    let volumes = match io_manager::mount_boot_volumes(drives) {
         Ok(volumes) => volumes,
         Err(status) => return log::error!("[boot] Io: the boot volume refused: {status}"),
     };
@@ -10267,15 +10269,23 @@ fn mount_boot_volumes() {
         Some(Ok(sectors)) if volumes.ntfs_data => {
             log::info!("[boot] Io: NTFS data volume {} (read-only, {sectors} sectors), D:", io_manager::DISK_VOLUME)
         }
-        Some(Ok(sectors)) => log::info!(
-            "[boot] Io: system disk {} (ATA, {}, FAT32, {sectors} sectors)",
-            io_manager::DISK_VOLUME,
-            if volumes.disk_primary { "primary master" } else { "secondary master" }
-        ),
-        Some(Err(status)) => log::warn!("[boot] Io: the ATA system disk holds no supported volume: {status}"),
+        Some(Ok(sectors)) => match volumes.drive {
+            Some(drive) => {
+                log::info!("[boot] Io: system disk {} ({drive}, FAT32, {sectors} sectors)", io_manager::DISK_VOLUME)
+            }
+            None => log::info!(
+                "[boot] Io: system disk {} (ATA, {}, FAT32, {sectors} sectors)",
+                io_manager::DISK_VOLUME,
+                if volumes.disk_primary { "primary master" } else { "secondary master" }
+            ),
+        },
+        Some(Err(status)) => match volumes.drive {
+            Some(drive) => log::warn!("[boot] Io: the volume of {drive} refused: {status}"),
+            None => log::warn!("[boot] Io: the ATA system disk holds no supported volume: {status}"),
+        },
         None => {}
     }
-    if volumes.disk.is_some() {
+    if volumes.disk.is_some() && volumes.drive.is_none() {
         let drive = if volumes.disk_primary {
             hal::ata::AtaDrive::new(hal::ata::PRIMARY, false)
         } else {
