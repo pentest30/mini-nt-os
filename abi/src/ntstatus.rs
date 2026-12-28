@@ -185,8 +185,8 @@ pub const STATUS_NOT_A_DIRECTORY: NtStatus = NtStatus(0xC000_0103);
 pub const STATUS_UNRECOGNIZED_VOLUME: NtStatus = NtStatus(0xC000_014F);
 pub const STATUS_IO_DEVICE_ERROR: NtStatus = NtStatus(0xC000_0185);
 pub const STATUS_REVISION_MISMATCH: NtStatus = NtStatus(0xC000_0059);
-pub const STATUS_NO_SUCH_DEVICE: NtStatus = NtStatus(0xC000_00E0);
-pub const STATUS_DEVICE_NOT_READY: NtStatus = NtStatus(0xC000_00C0);
+pub const STATUS_NO_SUCH_DEVICE: NtStatus = NtStatus(0xC000_000E);
+pub const STATUS_DEVICE_NOT_READY: NtStatus = NtStatus(0xC000_00A3);
 pub const STATUS_INVALID_PAGE_PROTECTION: NtStatus = NtStatus(0xC000_0045);
 pub const STATUS_MUTANT_NOT_OWNED: NtStatus = NtStatus(0xC000_0046);
 pub const STATUS_SEMAPHORE_LIMIT_EXCEEDED: NtStatus = NtStatus(0xC000_0047);
@@ -299,6 +299,14 @@ mod tests {
     fn displays_in_hex() {
         assert_eq!(std::format!("{STATUS_CONFLICTING_ADDRESSES}"), "0xc0000018");
         assert_eq!(std::format!("{STATUS_SUCCESS}"), "0x00000000");
+    }
+
+    /// Two that had the value of another status (`STATUS_DEVICE_DOES_NOT_EXIST`
+    /// for the second), which `RtlNtStatusToDosError` turned into another error.
+    #[test]
+    fn the_device_statuses_have_their_values() {
+        assert_eq!(STATUS_NO_SUCH_DEVICE, NtStatus(0xC000_000E));
+        assert_eq!(STATUS_DEVICE_NOT_READY, NtStatus(0xC000_00A3));
     }
 
     #[test]
