@@ -15,7 +15,7 @@ l'époque et un téléchargement de 100 Mio vérifié par son SHA-256. La pile T
 | 4 | AFD : ouvrir un socket, UDP, `select` et les événements, TCP en client et en serveur, WSAAsyncSelect, ConnectEx | fait |
 | 5 | `iphlpapi`, et les services DHCP et DNS de ReactOS | fait |
 | 6 | 100 Mio d'un serveur HTTP de `xtask`, et leur SHA-256 | fait |
-| 7 | Le navigateur, au choix du mainteneur | |
+| 7 | Le navigateur, au choix du mainteneur : Firefox 3.6.28 | fait |
 
 virtio-net vient après : la 82540EM est la carte que QEMU et VirtualBox ont en commun.
 
@@ -668,6 +668,50 @@ plus long fait 49 ms, et aucun segment n'est renvoyé. `dwnl` est plus lent parc
 **Écarts et limites.**
 - Sur un réseau coupé, QEMU appelle le serveur de `xtask` une seule fois et y met bout à bout toutes les connexions de
   l'invité. Le serveur ne voit donc pas la fin d'une connexion, et le programme n'en a qu'une à la fois. Un navigateur en
-  ouvre plusieurs : l'étape 7 demandera un autre chemin.
+  ouvre plusieurs : l'étape 7 met plusieurs serveurs.
 - La capture ne garde que les 128 premiers octets de chaque trame, soit 23 Mo au lieu de plus de 200.
 - Pas vérifié : dans VirtualBox ; un serveur lointain, avec des trames perdues.
+
+## Étape 7 — Firefox 3.6.28 (2026-12-27)
+
+Firefox affiche une page de quatre serveurs dans Mino, suit son lien et enregistre 100 Mio dont le SHA-256 est juste
+(scénario `app-firefox`, AMD et Intel, quatre processeurs) : **le second critère du M9 est coché**.
+
+**Le choix.** Le mainteneur a pris Firefox 3.6.28 (2012), la fin d'une série de 2010 répandue sur XP. Il a son propre
+moteur et ne dépend pas de celui de ReactOS (`mshtml`). L'installeur vient de `archive.mozilla.org`, et son SHA-1 est
+celui que Mozilla publie. `cargo xtask fetch-apps --app firefox` le prend, comme ceux du M7. Il reste sur le PC du
+mainteneur, ni dans le dépôt ni dans la CI, qui ne lance donc pas ce scénario.
+
+**Ce que le scénario montre** (`tests/native/appbench.c`, le shell d'Administrator).
+
+| Pas | Ce qui le vérifie |
+|---|---|
+| L'installation silencieuse (`-ms`) | le code de l'installeur |
+| La page s'ouvre | le titre de la fenêtre |
+| Elle est dessinée, et la barre de menus aussi : un jambage de « Mino », ce qu'un script colore, trois images venues de trois autres serveurs | des pixels de l'écran |
+| Tab et Entrée suivent le lien, Entrée enregistre | la fenêtre « Opening MINO.BIN », puis son bouton OK noir : Firefox le tient gris un quart de seconde, où Entrée ne fait rien |
+| Le fichier est entier | sa taille, puis son SHA-256, que la sonde calcule en le relisant de `C:` |
+| Firefox se ferme | son code de fin, 0 |
+
+**Ce qui manquait au noyau.** Rien dans le réseau. La page s'est affichée au premier essai, mais sans aucun texte et avec
+des bandes noires : deux services de GDI, et les mesures d'un glyphe ([étape 52 de
+`m6-fenetres.md`](m6-fenetres.md#étape-52--ce-que-firefox-demande-à-gdi-ntgdimodifyworldtransform-ntgdioffsetrgn-ntgdigetglyphoutline)).
+
+**Plusieurs connexions à la fois.** QEMU n'appelle un serveur de `xtask` qu'une fois par adresse. La clé `http` se répète
+donc, un port par serveur, et la page vient de quatre serveurs : quatre connexions en même temps. Firefox en ouvrirait
+jusqu'à 15 avec chacun ; ses préférences (`FIREFOX_ROUTE_PREFERENCES`, dans `xtask/src/apps.rs`) l'en tiennent à une. Les
+autres préférences ne retirent que ce qu'il demanderait à Internet, ou à son premier démarrage.
+
+| Quatre processeurs, sous TCG | AMD | Intel |
+|---|---|---|
+| La page dessinée, après le lancement | 12 s | 12 s |
+| Les 100 Mio, du dialogue au dernier octet | 16 s | 14 s |
+| Le run entier, les deux démarrages compris | 132 s | 128 s |
+
+**Limites.**
+- HTTPS n'est pas vérifié. Firefox 3.6 s'arrête à TLS 1.0, que la plupart des sites d'aujourd'hui refusent.
+- Une page qui tourne ou agrandit son texte (`-moz-transform`) le perd.
+- Sans ces préférences, le premier démarrage pose les questions de Firefox (le navigateur par défaut, les onglets à
+  garder) ; le banc le termine.
+- Des services sans handler, dont rien ne souffre à l'écran : NtUserFindWindowEx, NtUserGetGUIThreadInfo,
+  NtUserSetClassLong, NtUserUnregisterClass, NtUserFlashWindowEx.

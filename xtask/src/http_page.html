@@ -1,0 +1,20 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN">
+<html><head><title>Mino route</title>
+<style type="text/css">
+body { margin: 0; background: #ffffff; font-family: Tahoma, sans-serif; }
+#band { height: 60px; background: #204080; color: #ffffff; font-size: 32px; }
+#drawn { width: 200px; height: 40px; background: #c0c0c0; }
+img { width: 100px; height: 100px; border: 0; }
+</style></head>
+<body><div id="band">Mino</div>
+<p>This page comes from four servers.</p>
+<div id="drawn"></div>
+<p><img src="http://10.0.2.101:8081/color/c03020" alt="red"><img src="http://10.0.2.102:8082/color/20a040"
+alt="green"><img src="http://10.0.2.103:8083/color/e0c020" alt="yellow"></p>
+<p><a href="/104857600/MINO.BIN">100 MiB</a></p>
+<script type="text/javascript">
+document.getElementById('drawn').style.background = '#' + [0x80, 0x20, 0xa0].map(function (part) {
+  return part.toString(16);
+}).join('');
+</script>
+</body></html>

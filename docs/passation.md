@@ -10,6 +10,16 @@
   - **Ensuite** : l'essai du mainteneur sur son PC, dont le seul disque est un NVMe
     ([ce que Mino devrait en faire](compat/m9-disques.md#ce-qui-se-passera-sur-le-pc-du-mainteneur)).
 
+- **Firefox 3.6.28 affiche une page et enregistre 100 Mio au SHA-256 juste** (`claude/m9-firefox`, M9, `xtask` et `tests` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-7--firefox-3628-2026-12-27)). **Le second critère du M9 est coché.**
+  - **Fait** : Firefox dans le banc des applications (`cargo xtask fetch-apps --app firefox`) ; plusieurs serveurs `http` par
+    scénario ; le banc attend un fichier entier (`size`) ou un pixel (`pixel`), et calcule un SHA-256.
+  - **Vérifié** le 2026-12-27 (AMD, Intel, quatre processeurs, sur le PC du mainteneur) : `app-firefox`.
+  - **Pas vérifié** : HTTPS, un site d'Internet, le réseau dans VirtualBox. La CI ne lance pas ce scénario : l'installeur
+    reste sur le PC du mainteneur.
+  - **Dépend** de la branche `claude/m9-gdi-firefox` (l'entrée suivante).
+  - **Ensuite** : le reste du M9, le matériel réel : AHCI, NVMe, USB (xHCI, clavier, souris), l'extinction par ACPI.
+
 - **`C:` peut être sur un disque SATA** (`claude/m9-ahci`, M9, `drivers/storage/ahci`, `io`, `hal`, `ntoskrnl`, `xtask` ;
   [`compat/m9-disques.md`](compat/m9-disques.md)).
   - **Fait** : la règle d'écriture d'un disque de vrai PC (ADR-036, acceptée par le mainteneur le 2026-12-28) : seule la partition GPT

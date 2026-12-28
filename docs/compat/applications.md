@@ -93,6 +93,11 @@ AbiWord, PeaZip, Dev-C++) et le SHA-256 d'Apache (OpenOffice). Pas encore compar
 `download.gimp.org`, ne répondait plus au moment de la vérification), Notepad++ et SumatraPDF (aucune empreinte
 publiée lue).
 
+**Hors de la liste** : Firefox 3.6.28, le navigateur du M9 ([le réseau](m9-reseau.md#étape-7--firefox-3628-2026-12-27)), a
+sa place dans le banc : `Firefox Setup 3.6.28.exe`, de `archive.mozilla.org`, 8 624 296 octets, SHA-256
+`f052c3ad26adba7d2855c048b8f675a1dd2b03c5b8d7de5f0c7518fc2ee2872f`. Son SHA-1 est celui que Mozilla publie. Son code est sous triple
+licence MPL, GPL et LGPL.
+
 ### Écarts et points ouverts
 
 - **Notepad++** : la 5.9 (2011) n'est plus servie par une source officielle joignable (le site ne garde que les
@@ -131,7 +136,7 @@ Dev-C++, ses fichiers sont copiés et son programme démarre.
 
 ```bash
 cargo xtask fetch-apps
-cargo xtask image --apps --output mino-apps.img                    # les dix
+cargo xtask image --apps --output mino-apps.img                    # les dix, et Firefox
 cargo xtask image --app keepass --app notepadpp --output mino.img   # ou quelques-unes
 ```
 
@@ -152,6 +157,7 @@ erreur. `install::create` copie le volume système par flux : il ne passe plus p
 | GIMP | 21 Mo | 320 Mio |
 | Apache OpenOffice | 143 Mo | 1 024 Mio |
 | **Les dix** | **199 Mo** | **2 048 Mio** |
+| Firefox 3.6.28, le navigateur du M9 | 9 Mo | 384 Mio |
 
 Avec les dix (mesuré le 2026-11-19) : `C:` a 1 075 fichiers et fait 2 541 Mio (l'arbre de ReactOS, les
 installeurs, 2 048 Mio libres), l'ESP 59 Mio (dont le disque RAM, 53 Mio), l'image 2 602 Mio ; tout tient,
@@ -731,7 +737,8 @@ de QEMU. Le banc a pour cela des parcours par étapes (`steps` d'`apps::Route`, 
 `run_window_route` d'`appbench.c`) : `start` lance la commande du parcours, `close` ferme le programme par WM_CLOSE et
 imprime son code ; `window TEXTE => ÉTIQUETTE` attend une fenêtre visible du programme dont le titre contient le
 texte, `no-window TEXTE => ÉTIQUETTE` qu'il n'y en ait plus, `clipboard => ÉTIQUETTE` que le presse-papiers change,
-puis en imprime le texte. Chaque attente imprime « route step: ÉTIQUETTE », et les `keys` du scénario s'y
+puis en imprime le texte ; `size OCTETS CHEMIN => ÉTIQUETTE` attend qu'un fichier ait tous ses octets, `pixel X Y RRGGBB =>
+ÉTIQUETTE` qu'un pixel de l'écran ait cette couleur. Chaque attente imprime « route step: ÉTIQUETTE », et les `keys` du scénario s'y
 accrochent. Le banc imprime ensuite le fichier que fait le parcours (`route-output=`), ligne à ligne si c'est un
 texte court.
 

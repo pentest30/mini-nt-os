@@ -1,0 +1,49 @@
+# M9, network, step 7: Firefox 3.6.28 (2012, the last of the 3.6 series), the
+# browser of the milestone's second criterion, from `cargo xtask fetch-apps`.
+# The bench (tests/native/appbench.c, xtask/src/apps.rs) installs it, starts it
+# with its default profile, then takes its route on a network cut from the host
+# and the world, where four HTTP servers of `xtask` answer (xtask/src/http.rs):
+# - Firefox opens the page of the first one, whose title its window takes;
+# - the page is drawn: its text (a stem of "Mino" on the band), what its script
+#   colours, and three pictures, each from another server, over four connections
+#   at once; Firefox's menu bar too. The probe looks at the screen itself;
+# - Tab and Enter follow the page's link, Enter again saves the file in C:\APPS;
+# - the 100 MiB that Firefox saved have the SHA-256 of what the server sent.
+# Each server has one connection for the whole run, which is what QEMU carries to
+# `xtask`: Firefox is told to use one with each (FIREFOX_ROUTE_PREFERENCES).
+# See docs/compat/m9-reseau.md, step 7.
+features = test-smss, interactive
+requires = userland, native
+app = firefox
+session = APPBENCH.EXE
+boots = 2
+smp = 4
+net = e1000
+http = 10.0.2.100:80
+http = 10.0.2.101:8081
+http = 10.0.2.102:8082
+http = 10.0.2.103:8083
+cpus = default, intel
+timeout = 900
+
+keys = [appbench] route step: yellow picture => tab ret
+keys = [appbench] route step: OK ready => ret
+
+expect = [appbench] installer ended: exit code 0
+expect = [appbench] route step: page titled
+expect = [appbench] route step: text drawn
+expect = [appbench] route step: menu bar drawn
+expect = [appbench] route step: script drawn
+expect = [appbench] route step: red picture
+expect = [appbench] route step: green picture
+expect = [appbench] route step: yellow picture
+expect = [appbench] route step: file asked
+expect = [appbench] route step: OK ready
+expect = [appbench] route step: downloaded
+expect = [appbench] route program closed: exit code 0
+expect = [appbench] route: SHA-256 6dec5ee8f3ddd98bb790852f8d8b83a8a9f5b6d6dc43660d6ab1b0c0238ed4e3
+expect = [appbench] Firefox 3.6.28: report done
+
+forbid = *** STOP:
+forbid = [appbench] route program ended by itself
+forbid = [appbench] route still running after

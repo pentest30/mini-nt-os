@@ -230,7 +230,8 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
 
 **Critères de sortie**
 - [ ] Démarrage sur au moins deux machines physiques UEFI de référence (listées dans `docs/compat/materiel.md`).
-- [ ] Navigation HTTP avec un navigateur de l'époque, et téléchargement d'un fichier de 100 Mio avec vérification de son SHA-256.
+- [x] Navigation HTTP avec un navigateur de l'époque, et téléchargement d'un fichier de 100 Mio avec vérification de son SHA-256.
+  Firefox 3.6.28, le 2026-12-27, dans QEMU ([`compat/m9-reseau.md`](compat/m9-reseau.md#étape-7--firefox-3628-2026-12-27)).
 
 **Spike S4, optionnel : pilotes d'un autre système sous une couche d'émulation** (idée tracée, rien n'est décidé)
 

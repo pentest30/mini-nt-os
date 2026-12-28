@@ -1024,8 +1024,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   scénario `dhcp` (`tests/native/dhcp1.c`, `ipconfig`). Son service DNS (Dnscache : `dnsrslvr.dll` sous
   `svchost -k NetworkService`) répond à `gethostbyname` ; scénario `dns` (`tests/native/dns1.c`). 100 Mio téléchargés d'un
   serveur HTTP de `xtask` (`xtask/src/http.rs`), par un socket puis par `dwnl` (`urlmon`, `wininet`), relus de `C:`, ont le
-  SHA-256 attendu ; scénario `http` (`tests/native/http1.c`). Le PC du mainteneur n'a que du Wi-Fi : ce réseau est celui
-  des machines virtuelles.
+  SHA-256 attendu ; scénario `http` (`tests/native/http1.c`). Firefox 3.6.28, le navigateur choisi par le mainteneur, s'ajoute
+  au banc des applications (`app-firefox`, sur le PC du mainteneur) : il affiche une page, son script et trois images de
+  quatre serveurs, suit un lien et enregistre 100 Mio, dont le SHA-256 est juste : **le second critère du M9 est coché**. Le
+  PC du mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   L'USB commence ([`docs/compat/m9-usb.md`](docs/compat/m9-usb.md)) : un PC sans contrôleur PS/2 démarre
   (`hal::ps2::detect`, scénario `no-ps2`), et chaque contrôleur xHCI est mis en route par son thread (`drivers/usb/xhci`,
   `ntoskrnl::usb`), ses registres projetés où qu'ils soient (`mm::io_space`), son interruption par message (`hal::msi`,
@@ -1147,8 +1149,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - `echo = 10.0.2.100:7` (avec `net`) : l'invité trouve à cette adresse un serveur de `xtask` qui renvoie ce qu'il reçoit
   (`xtask/src/echo.rs`), une connexion par démarrage de QEMU ; le reste du réseau reste coupé (scénario `tcp`).
 - `http = 10.0.2.100:80` (avec `net`) : un serveur HTTP de `xtask` répond là, une connexion à la fois ; son `/N` a N octets
-  que chacun peut recalculer (`xtask/src/http.rs`). La capture ne garde alors que les 128 premiers octets de chaque trame
-  (scénario `http`).
+  que chacun peut recalculer (`xtask/src/http.rs`), son `/` une page pour un navigateur. Une ligne par serveur, chacun à son
+  port (QEMU ne les distingue que par lui) : autant de connexions en même temps. La capture ne garde alors que les 128
+  premiers octets de chaque trame (scénarios `http`, `app-firefox`).
 - `ps2 = off` : l'invité n'a pas de contrôleur 8042, donc ni clavier ni souris PS/2, comme un PC récent (scénario
   `no-ps2`) ; les `keys` n'atteignent alors qu'un clavier USB.
 - `usb = CONTRÔLEUR PÉRIPHÉRIQUE…` : un contrôleur de ports USB de QEMU (`qemu-xhci`, qui interrompt par MSI-X, ou

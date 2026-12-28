@@ -11,6 +11,7 @@
    `session`), it runs in that user's session, on the user's desktop, under
    the user's token, with lsass and the user's profile. */
 #include "app_probe.h"
+#include "sha256.h"
 #include <tlhelp32.h>
 
 #define TAG "[appbench] "
@@ -492,6 +493,29 @@ static void terminate_program(HANDLE process, DWORD root)
     TerminateProcess(process, 0xDEAD);
 }
 
+/* A program that starts itself again and ends (Firefox, once it has registered
+   its components) goes on in its child: `process` becomes that child, if one is
+   alive. The ended process keeps its ID while the bench has its handle. */
+static BOOL goes_on(PROCESS_INFORMATION *process)
+{
+    take_family(process->dwProcessId);
+    for (unsigned int i = 1; i < family_count; ++i) {
+        HANDLE child = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_INFORMATION | PROCESS_TERMINATE, FALSE, family[i]);
+        if (!child) continue;
+        if (WaitForSingleObject(child, 0) == WAIT_TIMEOUT) {
+            DbgPrint(TAG "the program ended, and goes on as PID %lu\n", family[i]);
+            if (process->hThread) CloseHandle(process->hThread);
+            CloseHandle(process->hProcess);
+            process->hThread = 0;
+            process->hProcess = child;
+            process->dwProcessId = family[i];
+            return TRUE;
+        }
+        CloseHandle(child);
+    }
+    return FALSE;
+}
+
 /* A visible top-level window of the program with a title. */
 struct find_any { DWORD pid; HWND window; };
 static BOOL CALLBACK find_titled(HWND window, LPARAM argument)
@@ -559,7 +583,8 @@ static void run_program(void)
     struct find_any find = {process.dwProcessId, 0};
     DWORD started = GetTickCount();
     while (!find.window && GetTickCount() - started < PROGRAM_WINDOW_SECONDS * 1000) {
-        if (WaitForSingleObject(process.hProcess, 500) == WAIT_OBJECT_0) break;
+        if (WaitForSingleObject(process.hProcess, 500) == WAIT_OBJECT_0 && !goes_on(&process)) break;
+        find.pid = process.dwProcessId;
         take_family(process.dwProcessId);
         EnumWindows(find_titled, (LPARAM)&find);
     }
@@ -636,7 +661,7 @@ static void print_tagged(const char *p, const char *what)
 }
 
 /* What the file the route makes is (route-output=): its size, whether it
-   is a PNG, its first bytes; a short text, its lines. */
+   is a PNG, its first bytes, its SHA-256; a short text, its lines. */
 static char output_bytes[4097];
 static void describe_output(void)
 {
@@ -655,6 +680,14 @@ static void describe_output(void)
         return;
     }
     DWORD read = 0, size = GetFileSize(made, 0);
+    static unsigned char piece[0x10000];
+    struct sha256 hash;
+    char hashed[65];
+    DWORD got = 0;
+    sha256_start(&hash);
+    while (ReadFile(made, piece, sizeof(piece), &got, 0) && got) sha256_add(&hash, piece, got);
+    sha256_end(&hash, hashed);
+    SetFilePointer(made, 0, 0, FILE_BEGIN);
     ReadFile(made, output_bytes, sizeof(output_bytes) - 1, &read, 0);
     CloseHandle(made);
     output_bytes[read] = 0;
@@ -672,6 +705,7 @@ static void describe_output(void)
     }
     DbgPrint(TAG "route: %s, %lu bytes, a PNG %d, begins %02x %02x %02x %02x %02x %02x\n", shown, size, is_png,
              signature[0], signature[1], signature[2], signature[3], signature[4], signature[5]);
+    DbgPrint(TAG "route: SHA-256 %s\n", sha256_works() ? hashed : "not worked out: the probe is wrong");
     if (is_text) print_tagged(output_bytes + text, "route file");
 }
 
@@ -881,11 +915,25 @@ static void print_clipboard(void)
      one the last wait found (a second dialog with the first one's title);
    - `file PATH => LABEL`: waits for the file PATH to exist; the program
      may have ended meanwhile (it gave the work to another process);
+   - `size BYTES PATH => LABEL`: waits until the file PATH has that size (a
+     download over);
+   - `pixel X Y RRGGBB => LABEL`: waits until that pixel of the screen has
+     that colour;
    - `show SECONDS => LABEL`: waits that long, then prints the windows,
      the controls of the program's windows and the clipboard: to find a
      route's windows, not for a floor (a time is not an event).
    Each wait prints "route step: LABEL"; all of them have route-seconds.
    Then what the file it makes is (route-output=). */
+static DWORD take_number(const WCHAR **text, DWORD base)
+{
+    DWORD number = 0;
+    for (; **text && **text != L' '; ++*text) {
+        DWORD digit = **text <= L'9' ? **text - L'0' : (**text | 32) - L'a' + 10;
+        number = number * base + digit;
+    }
+    if (**text) ++*text;
+    return number;
+}
 static void run_window_route(void)
 {
     char line[300], label[160];
@@ -971,9 +1019,14 @@ static void run_window_route(void)
         BOOL fresh = prefix_w(step, L"new-window ");
         BOOL file = prefix_w(step, L"file ");
         BOOL child = prefix_w(step, L"child ");
+        BOOL size = prefix_w(step, L"size ");
+        BOOL pixel = prefix_w(step, L"pixel ");
         const WCHAR *part = step;
         while (*part && *part != L' ') ++part;
         if (*part) ++part;
+        DWORD bytes = size ? take_number(&part, 10) : 0;
+        DWORD x = pixel ? take_number(&part, 10) : 0, y = pixel ? take_number(&part, 10) : 0;
+        DWORD color = pixel ? take_number(&part, 16) : 0;
         DWORD sequence = GetClipboardSequenceNumber();
         BOOL said_ended = FALSE;
         for (;;) {
@@ -982,6 +1035,14 @@ static void run_window_route(void)
                 done = GetClipboardSequenceNumber() != sequence;
             } else if (file) {
                 done = GetFileAttributesW(part) != INVALID_FILE_ATTRIBUTES;
+            } else if (size) {
+                WIN32_FILE_ATTRIBUTE_DATA found_file;
+                done = GetFileAttributesExW(part, GetFileExInfoStandard, &found_file) && found_file.nFileSizeLow == bytes;
+            } else if (pixel) {
+                HDC screen = GetDC(0);
+                DWORD seen = GetPixel(screen, x, y);
+                ReleaseDC(0, screen);
+                done = seen == RGB(color >> 16 & 255, color >> 8 & 255, color & 255);
             } else {
                 struct find_part find = {process.dwProcessId, part, 0, fresh ? found : 0};
                 take_family(process.dwProcessId);
@@ -992,7 +1053,7 @@ static void run_window_route(void)
             if (done) break;
             DWORD code = 0;
             /* One wait: its program may end between two (a race). */
-            BOOL ended = WaitForSingleObject(process.hProcess, 250) == WAIT_OBJECT_0;
+            BOOL ended = WaitForSingleObject(process.hProcess, 250) == WAIT_OBJECT_0 && !goes_on(&process);
             if (ended && file) {
                 /* A program may end before its file appears (PeaZip's
                    extraction, by a child): said once, the wait goes on. */
