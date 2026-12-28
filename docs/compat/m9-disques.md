@@ -50,7 +50,8 @@ noyau).
   journal dit pourquoi.
 - **Une erreur** : le port repart, et la commande échoue. Si c'est le lien qui a failli, elle est redonnée une fois.
 - **Un disque muet** : 10 s pour une lecture ou une écriture, 30 s pour vider le cache. Son port est alors arrêté pour de bon,
-  et chaque demande suivante échoue aussitôt.
+  et chaque demande suivante échoue aussitôt. S'il ne s'arrête pas, il peut encore finir la commande qu'il a : sa mémoire ne
+  change donc plus, sans quoi les données d'une écriture refusée iraient dans les secteurs de cette commande.
 
 **Vérifié.**
 - Les tests d'hôte du pilote, contre un contrôleur en mémoire qui contrôle aussi l'ordre des accès (sections 10.3 et 10.4) ; ceux

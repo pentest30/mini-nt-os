@@ -34,6 +34,9 @@ pub enum Fault {
     PassesHalf,
     Silent,
     Unplugged,
+    /// No answer, and the port does not stop: it still has the command, a write, and
+    /// does it when the test says so ([`Fake::finish`]).
+    Late,
 }
 
 pub struct State {
@@ -42,6 +45,8 @@ pub struct State {
     /// The commands that it got: the code, the LBA, the sectors.
     pub commands: Mutex<Vec<(u8, u64, u16)>>,
     pub faults: Mutex<Vec<Fault>>,
+    /// The write that the port still has ([`Fault::Late`]): its LBA, and its data.
+    late: Mutex<Option<(u64, Dma)>>,
     pub resets: AtomicU64,
     /// CMD: bits that the port does not clear when told to stop.
     pub stuck: Mutex<u32>,
@@ -81,6 +86,7 @@ impl Fake {
             sectors: Mutex::new((0..sectors * 512).map(|at| (at / 512) as u8).collect()),
             commands: Mutex::default(),
             faults: Mutex::default(),
+            late: Mutex::default(),
             resets: AtomicU64::new(0),
             stuck: Mutex::new(0),
             clock: AtomicU64::new(0),
@@ -109,6 +115,12 @@ impl Fake {
 
     pub fn commands(&self) -> Vec<(u8, u64, u16)> {
         std::mem::take(&mut *self.0.commands.lock().unwrap())
+    }
+
+    /// Does the write that the port still has, with what its memory holds now.
+    pub fn finish(&self) {
+        let (lba, data) = self.0.late.lock().unwrap().take().expect("a command that it still has");
+        data.copy_out(0, &mut self.0.sectors.lock().unwrap()[lba as usize * 512..][..data.bytes]);
     }
 
     /// The memory at a physical address, which is the host's here.
@@ -156,6 +168,11 @@ impl Fake {
             }
             Some(Fault::LinkFails) => return self.set_port(IS, LINK_FAILED),
             Some(Fault::Silent) => return self.set_port(TFD, READY | BUSY),
+            Some(Fault::Late) => {
+                *self.0.stuck.lock().unwrap() = RUNNING;
+                *self.0.late.lock().unwrap() = buffer.map(|data| (lba, data));
+                return self.set_port(TFD, READY | BUSY);
+            }
             Some(Fault::Unplugged) => return self.set_port(SSTS, 0),
             Some(Fault::PassesHalf) => {
                 list.write32(4, bytes as u32 / 2);
