@@ -21,6 +21,13 @@ pub struct Function {
     pub function: u8,
 }
 
+/// Comme on l'écrit : `00:1f.2`.
+impl core::fmt::Display for Function {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{:02x}:{:02x}.{}", self.bus, self.device, self.function)
+    }
+}
+
 /// Le fabricant d'un emplacement vide : tous les bits à 1.
 const NO_VENDOR: u16 = 0xFFFF;
 /// Le registre de l'en-tête qui porte le type d'en-tête (octet 0x0E), dont

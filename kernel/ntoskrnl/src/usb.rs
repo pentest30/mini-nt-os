@@ -86,16 +86,7 @@ fn wake(_dpc: *const KDpc, _context: *mut c_void, bus: *mut c_void, _arg2: *mut 
 
 impl core::fmt::Display for Bus {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "{}", Place(self.function))
-    }
-}
-
-/// Une fonction PCI, comme on l'écrit.
-struct Place(Function);
-
-impl core::fmt::Display for Place {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "{:02x}:{:02x}.{}", self.0.bus, self.0.device, self.0.function)
+        self.function.fmt(f)
     }
 }
 
@@ -107,7 +98,7 @@ pub fn start() {
     let (class, subclass, interface) = CLASS;
     pci::each_of_class(class, subclass, interface, |function| {
         if let Err(reason) = connect(function) {
-            log::warn!("[boot] usb: xHCI at {}: {reason}", Place(function));
+            log::warn!("[boot] usb: xHCI at {function}: {reason}");
         }
     });
 }

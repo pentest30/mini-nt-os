@@ -221,6 +221,41 @@ pub enum Vga {
     Vmware,
 }
 
+/// What the hard disks of a scenario are plugged into (`disk-bus =`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DiskBus {
+    /// The IDE controller of QEMU's PC: ATA disks.
+    #[default]
+    Ide,
+    /// QEMU's `ich9-ahci`: SATA disks.
+    Ahci,
+}
+
+impl DiskBus {
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "ahci" => Ok(Self::Ahci),
+            _ => Err(format!("disk-bus: unknown bus `{value}`")),
+        }
+    }
+
+    /// The controller, which the PC does not have by itself.
+    fn controller(self) -> Option<&'static str> {
+        match self {
+            Self::Ide => None,
+            Self::Ahci => Some("ich9-ahci,id=ahci"),
+        }
+    }
+
+    /// QEMU's description of the hard disk `drive`, the `place`th (from 0).
+    fn disk(self, drive: &str, place: usize) -> String {
+        match self {
+            Self::Ide => format!("ide-hd,drive={drive},bus=ide.{place}"),
+            Self::Ahci => format!("ide-hd,drive={drive},bus=ahci.{place}"),
+        }
+    }
+}
+
 /// A controller of USB ports and what is plugged in it (`usb =` of a scenario).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Usb {
@@ -299,11 +334,13 @@ pub struct Machine {
     pub processors: u32,
     /// Host directory exposed as a FAT disk on the secondary IDE channel.
     pub data_dir: Option<PathBuf>,
-    /// The image of the system disk `C:`, master of the secondary IDE
-    /// channel.
+    /// The image of the system disk `C:`: the second place of `disk_bus`, on
+    /// IDE the master of the secondary channel.
     pub system_disk: Option<PathBuf>,
     /// Real boot disk; replaces the virtual FAT ESP.
     pub boot_disk: Option<PathBuf>,
+    /// What these two disks are plugged into.
+    pub disk_bus: DiskBus,
     /// A sound card, QEMU's Intel HDA (ICH6) and a codec; none without it.
     pub sound: Option<SoundCard>,
     pub network: Network,
@@ -368,8 +405,13 @@ impl Machine {
         // ESP. (The vvfat stays FAT16: a FAT32 volume this small is invalid
         // and the firmware refuses it; the installer's boot-file copy skips
         // it and the image boot carries its own FAT32 ESP.)
+        let disks = self.boot_disk.iter().chain(&self.system_disk);
+        if let Some(controller) = self.disk_bus.controller().filter(|_| disks.count() != 0) {
+            cmd.args(["-device", controller]);
+        }
         if let Some(image) = &self.boot_disk {
-            cmd.arg("-drive").arg(drive("format=raw", image, ""));
+            cmd.arg("-drive").arg(drive("if=none,id=boot,format=raw", image, ""));
+            cmd.arg("-device").arg(self.disk_bus.disk("boot", 0));
         } else {
             cmd.arg("-drive").arg(drive("format=raw", &self.esp, "fat:rw:"));
         }
@@ -384,7 +426,7 @@ impl Machine {
             }
             (None, Some(image)) => {
                 cmd.arg("-drive").arg(drive("if=none,id=system,format=raw", image, ""));
-                cmd.args(["-device", "ide-hd,drive=system,bus=ide.1"]);
+                cmd.arg("-device").arg(self.disk_bus.disk("system", 1));
             }
             (None, None) => {}
         }
@@ -840,8 +882,8 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 #[cfg(test)]
 mod tests {
     use super::{
-        accelerator, check_ramdisk, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, Firmware, Machine, Network,
-        Options, Usb, Vga,
+        accelerator, check_ramdisk, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, DiskBus, Firmware, Machine,
+        Network, Options, Usb, Vga,
     };
     use std::path::PathBuf;
 
@@ -890,6 +932,7 @@ mod tests {
             network: Network::None,
             vga: Vga::Standard,
             ps2: true,
+            disk_bus: DiskBus::Ide,
             usb: Vec::new(),
         };
         change(&mut machine);
@@ -912,6 +955,25 @@ mod tests {
         assert_eq!(parse_smp("1"), Ok(1));
         assert_eq!(parse_smp("32"), Ok(32));
         assert!(parse_smp("0").is_err() && parse_smp("33").is_err() && parse_smp("").is_err());
+    }
+
+    #[test]
+    fn the_disks_go_to_the_controller_of_their_bus() {
+        let devices = |bus: DiskBus| {
+            let arguments = arguments_for(None, |machine| {
+                machine.disk_bus = bus;
+                machine.boot_disk = Some(PathBuf::from("boot.img"));
+                machine.system_disk = Some(PathBuf::from("c.img"));
+            });
+            assert!(arguments.iter().any(|arg| arg == "if=none,id=boot,format=raw,file=boot.img"));
+            let devices = arguments.windows(2).filter(|pair| pair[0] == "-device").map(|pair| pair[1].clone());
+            devices.collect::<Vec<_>>()
+        };
+        assert_eq!(devices(DiskBus::Ide), ["ide-hd,drive=boot,bus=ide.0", "ide-hd,drive=system,bus=ide.1"]);
+        let ahci = ["ich9-ahci,id=ahci", "ide-hd,drive=boot,bus=ahci.0", "ide-hd,drive=system,bus=ahci.1"];
+        assert_eq!(devices(DiskBus::Ahci), ahci);
+        let none = arguments_for(None, |machine| machine.disk_bus = DiskBus::Ahci);
+        assert!(!none.iter().any(|arg| arg.contains("ahci")), "no disk, no controller: {none:?}");
     }
 
     #[test]

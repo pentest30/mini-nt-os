@@ -107,6 +107,10 @@ jobs:
             args: --scenario usb-plug
             userland: true
             native: true
+          - name: C on a SATA disk behind AHCI, and the disk of someone left as it is (M9, AMD + Intel)
+            args: --scenario ahci-system --scenario foreign-disk-ahci
+            userland: true
+            fsck: true
           - name: the network card and the TCP/IP stack, pings to QEMU's gateway (M9, AMD + Intel)
             args: --scenario net-ping
           - name: Winsock's catalog and names, a floor until raw IP and DNS (M9, AMD + Intel)

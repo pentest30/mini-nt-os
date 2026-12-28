@@ -1,5 +1,14 @@
 # Notes de passation
 
+- **`C:` peut être sur un disque SATA** (`claude/m9-ahci`, M9, `drivers/storage/ahci`, `io`, `hal`, `ntoskrnl`, `xtask` ;
+  [`compat/m9-disques.md`](compat/m9-disques.md)).
+  - **Fait** : la règle d'écriture d'un disque de vrai PC (ADR-036, **à accepter par le mainteneur**) : seule la partition GPT
+    nommée pour Mino s'écrit ; le pilote AHCI. Clés `disk-bus = ahci` et `disk = foreign` d'un scénario.
+  - **Vérifié** le 2026-12-28 (AMD, Intel, WHPX) : `ahci-system`, `foreign-disk-ahci` ; à la main dans VirtualBox.
+  - **Pas vérifié** : sur un vrai PC.
+  - **Dépend** de la PR [370](https://github.com/pentest30/mini-nt-os/pull/370) (l'USB), dont sa branche part.
+  - **Ensuite** : NVMe, le disque du PC du mainteneur.
+
 - **Un clavier et une souris USB marchent dans Mino** (`claude/m9-usb-clavier-souris`, M9, `drivers/usb/xhci`,
   `drivers/input/usbhid`, `ntoskrnl` ; [`compat/m9-usb.md`](compat/m9-usb.md#étape-3--ce-quon-branche-et-débranche-2026-12-27)).
   - **Fait** : reconnaître un périphérique, le brancher et le débrancher à tout moment ; un clavier, une souris avec sa

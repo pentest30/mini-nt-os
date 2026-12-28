@@ -1,0 +1,28 @@
+# M9: C: on a SATA disk behind an AHCI controller (drivers/storage/ahci), the
+# only disk of the machine, as in a PC: the firmware starts the loader from its
+# ESP, and Mino takes the GPT partition named for it (`Mino System`), which
+# ADR-036 lets it write.
+#
+# Two boots on the same disk: the first writes C:\PERSIST and resets the machine
+# after a flush; the second reads it back and appends to it. Then xtask runs
+# fsck.vfat -n on the partition (a warning without dosfstools).
+features = test-persistence
+disk     = installed
+disk-bus = ahci
+boots    = 2
+cpus     = default, intel
+timeout  = 180
+
+expect = [boot] storage: AHCI at 00:
+expect = port 0: QEMU HARDDISK
+expect = [boot] Io: system disk \Device\HarddiskVolume1 (AHCI 00:
+expect = [boot] Io: \GLOBAL??\C: -> \Device\HarddiskVolume1
+expect = [m4] persistence: first boot: C:\PERSIST\DATA.TXT written
+expect = [m4] persistence: second boot: C:\PERSIST\DATA.TXT read back
+expect = kernel: phase 1 done
+
+# A fatal error ends the run at once.
+forbid = *** STOP:
+forbid = [m4] persistence: failed
+forbid = left alone
+forbid = io: AHCI
