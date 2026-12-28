@@ -127,6 +127,9 @@ Process32NextW@8
 SetEndOfFile@4
 lstrcpynA@12
 lstrlenA@4
+lstrlenW@4
+lstrcmpW@8
+FileTimeToSystemTime@8
 DeviceIoControl@32
 MulDiv@12
 OpenEventW@12

@@ -1,0 +1,10 @@
+[package]
+name = "iso9660"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[features]
+# Fait des disques d'essai (`builder`).
+builder = []

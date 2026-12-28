@@ -1,5 +1,6 @@
-//! Mounted filesystem dispatch: writable FAT32 and read-only NTFS data volumes.
-//! NTFS performs allocation and I/O at PASSIVE_LEVEL, without a volume spinlock.
+//! Mounted filesystem dispatch: writable FAT32, read-only NTFS data volumes and
+//! the discs of a CD drive ([`crate::optical`]). NTFS and a disc perform allocation
+//! and I/O at PASSIVE_LEVEL, without a volume spinlock.
 //!
 //! A volume also keeps what the FCB of an open file keeps of its opens
 //! ([`Volume::begin_open`], [`Volume::cleanup`]): how many file objects on it
@@ -28,18 +29,21 @@
 //! ([`Volume::rename`]); another file object would still name the old one.
 pub use crate::fat_volume::{Listed, Node, SharedBlockDevice, Space, VolumeLabel};
 use crate::file_lock::{FileLocks, LockOwner};
-use crate::{fat_volume::FatMount, ntfs_volume::NtfsMount};
+use crate::{fat_volume::FatMount, iso_volume::IsoMount, ntfs_volume::NtfsMount};
 use abi::{
     file::{FileBasicInformation, FileFsDeviceInformation},
     ntstatus::*,
 };
 use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
+use core::sync::atomic::{AtomicUsize, Ordering};
 use hal::sync::KSpinLock;
 use ke::KGuardedMutex;
 
-/// A mounted FAT32 or read-only NTFS filesystem.
+/// A mounted FAT32, read-only NTFS or CD filesystem.
 pub struct Volume {
     backend: Backend,
+    /// See [`Volume::cache_id`].
+    id: usize,
     /// Puts in order the opens and the last cleanups (see the module).
     fcb: KGuardedMutex<()>,
     /// What the FCB of each open file keeps, by its identity on the volume.
@@ -62,8 +66,10 @@ struct Opened {
 
 impl Volume {
     fn new(backend: Backend) -> Self {
+        static VOLUMES: AtomicUsize = AtomicUsize::new(0);
         Self {
             backend,
+            id: VOLUMES.fetch_add(1, Ordering::Relaxed),
             fcb: KGuardedMutex::new(()),
             opened: KSpinLock::new(BTreeMap::new()),
             locks: KSpinLock::new(BTreeMap::new()),
@@ -110,14 +116,17 @@ impl Volume {
         crate::section_cache::invalidate(self.cache_id(), node.identity());
     }
 
-    /// What designates this volume in `crate::section_cache`: its address.
+    /// What designates this volume in `crate::section_cache`: a number that no
+    /// other volume has had. The address of a disc's volume, gone with the disc,
+    /// could come back as that of the next one.
     pub(crate) fn cache_id(&self) -> usize {
-        core::ptr::from_ref(self) as usize
+        self.id
     }
 }
 enum Backend {
     Fat(Box<FatMount>),
     Ntfs(NtfsMount),
+    Iso(IsoMount),
 }
 
 impl Volume {
@@ -143,38 +152,80 @@ impl Volume {
             Self::mount(device)
         }
     }
+    /// The volume of a disc, which its drive has recognized.
+    pub(crate) fn mount_disc(disc: IsoMount) -> Self {
+        Self::new(Backend::Iso(disc))
+    }
     /// Replace the FAT clock for deterministic tests.
     pub fn with_clock(self, clock: fn() -> u64) -> Self {
         let backend = match self.backend {
             Backend::Fat(v) => Backend::Fat(Box::new((*v).with_clock(clock))),
             other => other,
         };
-        Self { backend, fcb: self.fcb, opened: self.opened, locks: self.locks, objects: self.objects }
+        Self { backend, id: self.id, fcb: self.fcb, opened: self.opened, locks: self.locks, objects: self.objects }
     }
     /// Whether all mutations are refused by this filesystem driver.
     pub fn is_read_only(&self) -> bool {
-        matches!(self.backend, Backend::Ntfs(_))
+        !matches!(self.backend, Backend::Fat(_))
+    }
+    /// Whether it is that of a disc in a CD drive.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn is_disc(&self) -> bool {
+        matches!(self.backend, Backend::Iso(_))
+    }
+    /// What a read-only volume answers to a change: `STATUS_ACCESS_DENIED` for a
+    /// disc, as Windows 11 does (measured, `docs/compat/m9-cd.md`), and
+    /// `STATUS_MEDIA_WRITE_PROTECTED` for NTFS.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn refusal(&self) -> NtStatus {
+        if self.is_disc() {
+            STATUS_ACCESS_DENIED
+        } else {
+            STATUS_MEDIA_WRITE_PROTECTED
+        }
     }
     /// Filesystem name reported by FileFsAttributeInformation.
     pub fn filesystem_name(&self) -> &'static str {
-        if self.is_read_only() {
-            "NTFS"
-        } else {
-            "FAT32"
+        match &self.backend {
+            Backend::Fat(_) => "FAT32",
+            Backend::Ntfs(_) => "NTFS",
+            Backend::Iso(_) => "CDFS",
         }
     }
     /// Filesystem capability bits: preserved names, Unicode, and read-only volume.
     pub fn filesystem_attributes(&self) -> u32 {
-        abi::file::FILE_CASE_PRESERVED_NAMES
-            | abi::file::FILE_UNICODE_ON_DISK
-            | if self.is_read_only() { abi::file::FILE_READ_ONLY_VOLUME } else { 0 }
-        // FILE_READ_ONLY_VOLUME
+        use abi::file::{
+            FILE_CASE_PRESERVED_NAMES, FILE_CASE_SENSITIVE_SEARCH, FILE_READ_ONLY_VOLUME, FILE_UNICODE_ON_DISK,
+        };
+        match &self.backend {
+            Backend::Fat(_) => FILE_CASE_PRESERVED_NAMES | FILE_UNICODE_ON_DISK,
+            Backend::Ntfs(_) => FILE_CASE_PRESERVED_NAMES | FILE_UNICODE_ON_DISK | FILE_READ_ONLY_VOLUME,
+            Backend::Iso(v) => {
+                let unicode = if v.is_joliet() { FILE_UNICODE_ON_DISK } else { 0 };
+                FILE_CASE_SENSITIVE_SEARCH | FILE_READ_ONLY_VOLUME | unicode
+            }
+        }
+    }
+    /// The longest name of a file, in UTF-16 units (MaximumComponentNameLength).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn longest_name(&self) -> u32 {
+        match &self.backend {
+            Backend::Fat(_) | Backend::Ntfs(_) => 255,
+            Backend::Iso(v) => v.longest_name(),
+        }
     }
     /// The validated root directory.
     pub fn root(&self) -> Node {
         match &self.backend {
             Backend::Fat(v) => v.root(),
             Backend::Ntfs(v) => v.root(),
+            Backend::Iso(v) => v.root(),
         }
     }
     /// Cluster size in bytes.
@@ -182,15 +233,23 @@ impl Volume {
         match &self.backend {
             Backend::Fat(v) => v.cluster_bytes(),
             Backend::Ntfs(v) => v.cluster_bytes(),
+            Backend::Iso(_) => iso9660::SECTOR as u32,
         }
     }
-    /// Mounted disk characteristics, including FILE_READ_ONLY_DEVICE for NTFS.
+    /// Mounted disk characteristics, including FILE_READ_ONLY_DEVICE for NTFS; a
+    /// disc has those that Windows gives.
     pub fn device_information(&self) -> FileFsDeviceInformation {
         match &self.backend {
             Backend::Fat(v) => v.device_information(),
             Backend::Ntfs(_) => FileFsDeviceInformation {
                 device_type: abi::file::FILE_DEVICE_DISK,
                 characteristics: abi::file::FILE_DEVICE_IS_MOUNTED | abi::file::FILE_READ_ONLY_DEVICE,
+            },
+            Backend::Iso(_) => FileFsDeviceInformation {
+                device_type: abi::file::FILE_DEVICE_CD_ROM,
+                characteristics: abi::file::FILE_REMOVABLE_MEDIA
+                    | abi::file::FILE_DEVICE_IS_MOUNTED
+                    | abi::file::FILE_DEVICE_SECURE_OPEN,
             },
         }
     }
@@ -201,6 +260,7 @@ impl Volume {
         match &self.backend {
             Backend::Fat(v) => v.label(),
             Backend::Ntfs(v) => v.label(),
+            Backend::Iso(v) => Ok(v.label()),
         }
     }
     /// Total and free allocation units.
@@ -210,6 +270,7 @@ impl Volume {
         match &self.backend {
             Backend::Fat(v) => v.space(),
             Backend::Ntfs(v) => v.space(),
+            Backend::Iso(v) => Ok(v.space()),
         }
     }
     /// Resolve a backslash-separated path relative to a directory.
@@ -219,6 +280,7 @@ impl Volume {
         match &self.backend {
             Backend::Fat(v) => v.lookup(from, path),
             Backend::Ntfs(v) => v.lookup(from, path),
+            Backend::Iso(v) => v.lookup(from, path),
         }
     }
     /// UTF-8 convenience listing (excluding dot entries). For arbitrary UTF-16
@@ -226,14 +288,17 @@ impl Volume {
     /// # IRQL
     /// PASSIVE_LEVEL; may allocate and read the device.
     pub fn list(&self, node: &Node) -> Result<Vec<String>, NtStatus> {
-        match &self.backend {
-            Backend::Fat(v) => v.list(node),
-            Backend::Ntfs(v) => v
-                .entries(node)?
-                .into_iter()
-                .map(|e| String::from_utf16(&e.name).map_err(|_| STATUS_OBJECT_NAME_INVALID))
-                .collect(),
-        }
+        let entries = match &self.backend {
+            Backend::Fat(v) => return v.list(node),
+            Backend::Ntfs(v) => v.entries(node)?,
+            Backend::Iso(v) => v.entries(node)?,
+        };
+        let is_dots = |name: &[u16]| name.len() <= 2 && name.iter().all(|&unit| unit == u16::from(b'.'));
+        entries
+            .into_iter()
+            .filter(|e| !is_dots(&e.name))
+            .map(|e| String::from_utf16(&e.name).map_err(|_| STATUS_OBJECT_NAME_INVALID))
+            .collect()
     }
     /// Entries for NtQueryDirectoryFile.
     /// # IRQL
@@ -242,6 +307,7 @@ impl Volume {
         match &self.backend {
             Backend::Fat(v) => v.entries(node),
             Backend::Ntfs(v) => v.entries(node),
+            Backend::Iso(v) => v.entries(node),
         }
     }
     /// Revalidate a node's identity and metadata.
@@ -251,6 +317,7 @@ impl Volume {
         match &self.backend {
             Backend::Fat(v) => v.current(node),
             Backend::Ntfs(v) => v.current(node),
+            Backend::Iso(v) => v.current(node),
         }
     }
     /// Read file bytes, returning zero at EOF.
@@ -260,16 +327,17 @@ impl Volume {
         match &self.backend {
             Backend::Fat(v) => v.read(node, offset, out),
             Backend::Ntfs(v) => v.read(node, offset, out),
+            Backend::Iso(v) => v.read(node, offset, out),
         }
     }
-    /// Write FAT file bytes; NTFS always returns STATUS_MEDIA_WRITE_PROTECTED.
+    /// Write FAT file bytes; a read-only volume returns [`Volume::refusal`].
     /// # IRQL
     /// PASSIVE_LEVEL.
     pub fn write(&self, node: &Node, offset: u64, data: &[u8]) -> Result<Node, NtStatus> {
         self.changed(node);
         let written = match &self.backend {
             Backend::Fat(v) => v.write(node, offset, data),
-            Backend::Ntfs(_) => Err(STATUS_MEDIA_WRITE_PROTECTED),
+            Backend::Ntfs(_) | Backend::Iso(_) => Err(self.refusal()),
         };
         self.changed(node);
         written
@@ -281,7 +349,7 @@ impl Volume {
         self.changed(node);
         let resized = match &self.backend {
             Backend::Fat(v) => v.set_size(node, size),
-            Backend::Ntfs(_) => Err(STATUS_MEDIA_WRITE_PROTECTED),
+            Backend::Ntfs(_) | Backend::Iso(_) => Err(self.refusal()),
         };
         self.changed(node);
         resized
@@ -292,7 +360,7 @@ impl Volume {
     pub fn set_basic(&self, node: &Node, basic: &FileBasicInformation) -> Result<Node, NtStatus> {
         match &self.backend {
             Backend::Fat(v) => v.set_basic(node, basic),
-            Backend::Ntfs(_) => Err(STATUS_MEDIA_WRITE_PROTECTED),
+            Backend::Ntfs(_) | Backend::Iso(_) => Err(self.refusal()),
         }
     }
     /// Flush writable volumes. NTFS has no dirty data and performs no device operation.
@@ -301,7 +369,7 @@ impl Volume {
     pub fn flush(&self) -> Result<(), NtStatus> {
         match &self.backend {
             Backend::Fat(v) => v.flush(),
-            Backend::Ntfs(_) => Ok(()),
+            Backend::Ntfs(_) | Backend::Iso(_) => Ok(()),
         }
     }
     /// The lazy writer's pass (`crate::lazy_writer`): flushes what a flush
@@ -312,7 +380,7 @@ impl Volume {
     pub fn write_behind(&self) -> Result<bool, NtStatus> {
         match &self.backend {
             Backend::Fat(v) => v.write_behind(),
-            Backend::Ntfs(_) => Ok(false),
+            Backend::Ntfs(_) | Backend::Iso(_) => Ok(false),
         }
     }
     /// What was written has not all reached the medium (see
@@ -322,7 +390,7 @@ impl Volume {
     pub fn is_dirty(&self) -> bool {
         match &self.backend {
             Backend::Fat(v) => v.is_dirty(),
-            Backend::Ntfs(_) => false,
+            Backend::Ntfs(_) | Backend::Iso(_) => false,
         }
     }
     /// Create a FAT entry; NTFS is write protected.
@@ -331,7 +399,7 @@ impl Volume {
     pub fn create(&self, directory: &Node, name: &str, as_directory: bool, attributes: u32) -> Result<Node, NtStatus> {
         match &self.backend {
             Backend::Fat(v) => v.create(directory, name, as_directory, attributes),
-            Backend::Ntfs(_) => Err(STATUS_MEDIA_WRITE_PROTECTED),
+            Backend::Ntfs(_) | Backend::Iso(_) => Err(self.refusal()),
         }
     }
 }
@@ -365,13 +433,13 @@ impl Volume {
     }
 
     /// The entry of `node` still names it (FAT: neither deleted nor taken
-    /// by another name; NTFS, read-only: always).
+    /// by another name; read-only volumes: always).
     /// # IRQL
     /// PASSIVE_LEVEL; may read the device.
     pub fn still_exists(&self, node: &Node) -> Result<bool, NtStatus> {
         match &self.backend {
             Backend::Fat(v) => v.still_names(node),
-            Backend::Ntfs(_) => Ok(true),
+            Backend::Ntfs(_) | Backend::Iso(_) => Ok(true),
         }
     }
 
@@ -388,7 +456,7 @@ impl Volume {
     /// VfatSetDispositionInformation: `STATUS_ACCESS_DENIED` for the root,
     /// `STATUS_CANNOT_DELETE` for a read-only file,
     /// `STATUS_DIRECTORY_NOT_EMPTY` for a directory that holds something,
-    /// `STATUS_MEDIA_WRITE_PROTECTED` on NTFS; a deletion already pending
+    /// [`Volume::refusal`] on a read-only volume; a deletion already pending
     /// is not checked again.
     ///
     /// # IRQL
@@ -400,7 +468,7 @@ impl Volume {
         let _fcb = self.fcb.lock();
         if delete && !self.delete_pending(node) {
             if self.is_read_only() {
-                return Err(STATUS_MEDIA_WRITE_PROTECTED);
+                return Err(self.refusal());
             }
             let current = self.current(node)?;
             if current.attributes & abi::file::FILE_ATTRIBUTE_READONLY != 0 {
@@ -452,13 +520,13 @@ impl Volume {
         if !delete {
             return match &self.backend {
                 Backend::Fat(v) => v.write_entry_of(node),
-                Backend::Ntfs(_) => Ok(()),
+                Backend::Ntfs(_) | Backend::Iso(_) => Ok(()),
             };
         }
         self.changed(node);
         match &self.backend {
             Backend::Fat(v) => v.delete(node),
-            Backend::Ntfs(_) => Err(STATUS_MEDIA_WRITE_PROTECTED),
+            Backend::Ntfs(_) | Backend::Iso(_) => Err(self.refusal()),
         }
     }
 
@@ -468,7 +536,7 @@ impl Volume {
     pub fn is_empty_directory(&self, node: &Node) -> Result<bool, NtStatus> {
         match &self.backend {
             Backend::Fat(v) => v.is_empty_directory(node),
-            Backend::Ntfs(_) => Ok(false),
+            Backend::Ntfs(_) | Backend::Iso(_) => Ok(false),
         }
     }
 
@@ -493,8 +561,8 @@ impl Volume {
     /// then deletes, as before): a directory (its `..`, the paths of what is
     /// open below it), a file that other file objects designate (they would
     /// still name the old entry), a file held by an image section.
-    /// `STATUS_INVALID_PARAMETER` for the root, `STATUS_MEDIA_WRITE_PROTECTED`
-    /// on NTFS.
+    /// `STATUS_INVALID_PARAMETER` for the root, [`Volume::refusal`] on a
+    /// read-only volume.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL; may write the device.
@@ -506,7 +574,7 @@ impl Volume {
         replace: bool,
         renamed: impl FnOnce(Node),
     ) -> Result<(), NtStatus> {
-        let Backend::Fat(fat) = &self.backend else { return Err(STATUS_MEDIA_WRITE_PROTECTED) };
+        let Backend::Fat(fat) = &self.backend else { return Err(self.refusal()) };
         let image_held = |identity| crate::section_cache::image_held(self.cache_id(), identity);
         let _fcb = self.fcb.lock();
         let node = current();

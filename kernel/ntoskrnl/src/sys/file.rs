@@ -416,9 +416,6 @@ pub(super) fn nt_query_volume_information_file(arguments: &[u32]) -> NtStatus {
     query_volume_information_file(arguments).unwrap_or_else(|status| status)
 }
 
-/// La longueur la plus grande d'un composant d'un chemin sur FAT (VFAT).
-const MAXIMUM_COMPONENT_LENGTH: u32 = 255;
-
 fn query_volume_information_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
     let [handle, iosb, buffer, length, class] = arguments[..5] else { unreachable!("5 arguments") };
     if class == 0 || class >= FILE_FS_MAXIMUM_INFORMATION {
@@ -456,7 +453,7 @@ fn query_volume_information_file(arguments: &[u32]) -> Result<NtStatus, NtStatus
             let name: Vec<u16> = filesystem.encode_utf16().collect();
             let fixed = FileFsAttributeInformation {
                 file_system_attributes: attributes,
-                maximum_component_name_length: MAXIMUM_COMPONENT_LENGTH,
+                maximum_component_name_length: file.longest_name(),
                 ..Default::default()
             };
             let encoded = fixed.encode(&name, &mut out);

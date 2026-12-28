@@ -1,0 +1,44 @@
+# M9 (docs/compat/m9-cd.md): the CD drive, an ATAPI one beside no other disk of
+# its channel. CD1.EXE (tests/native/cd1.c) takes the place of winlogon.exe and
+# reads the first disc of xtask/src/cd.rs, whose names are Joliet's; the disc is
+# then changed under an open file and a running program, taken out and put back.
+#
+# What the drive and its files answer is what Windows answers of a CD: CDFS,
+# names of 110 characters, flags 00080005, attributes 1 (read-only) and 10,
+# ERROR_ACCESS_DENIED (5) to whatever writes. ERROR_WRONG_DISK is 34,
+# ERROR_NOT_READY 21, STATUS_IN_PAGE_ERROR c0000006.
+features = test-smss
+requires = userland, native
+initial-command = CD1.EXE
+cpus     = default, intel
+smp      = 2
+timeout  = 120
+cd       = 1
+
+keys = [cd1] change the disc => cd:2
+keys = [cd1] take the disc out => cd:eject
+keys = [cd1] put it back => cd:2
+
+expect = [boot] Io: CD drive \Device\CdRom0 (ATAPI, secondary slave), D:
+expect = [cd1] step 1: D: listed, type 5
+expect = [cd1] step 1: MINO_ONE, CDFS, names of 110, flags 00080005, serial set, 0 free, 1 x 2048 bytes
+expect = [cd1] step 2: <A program of the disc.exe>
+expect = [cd1] step 2: <README.TXT> 23 bytes, attributes 1, 2004-08-04 12:00
+expect = [cd1] step 2: <Un dossier au nom long> 0 bytes, attributes 10, 2004-08-04 12:00
+expect = [cd1] step 2: <.> 0 bytes, attributes 10
+expect = [cd1] step 2: <..> 0 bytes, attributes 10
+expect = [cd1] step 2: <Lisez-moi d'abord.txt> 7 bytes, attributes 1
+expect = [cd1] step 2: <Vide> 0 bytes, attributes 10
+expect = [cd1] step 3: 300000 bytes read by pieces
+expect = [cd1] step 3: the mapped file is right
+expect = [cd1] step 3: copied to C:, attributes 21
+expect = [cd1] step 4: create 5, write 5, delete 5, move 5, folder 5; missing 2
+expect = [cd1] step 5: running D:\A program of the disc.exe
+expect = [cd1] step 6: the other disc reads, the old file gives error 34
+expect = [cd1] step 6: the program of the old disc ended with c0000006
+expect = [cd1] step 7: empty, type 5, the open file gives error 21
+expect = [cd1] step 7: the open file reads again
+expect = [cd1] done
+
+forbid = *** STOP:
+forbid = [cd1] FAIL

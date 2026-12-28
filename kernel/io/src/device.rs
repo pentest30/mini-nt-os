@@ -9,7 +9,8 @@
 //! NPFS pour sa racine ou pour un tube, que le service qui ouvre (ou qui
 //! crée une instance) lie ensuite ; celui d'un pilote
 //! ([`crate::device_file`]) lui demande le fichier de la suite du nom (la
-//! chaîne de référence d'une interface). Le nom du périphérique seul
+//! chaîne de référence d'une interface) ; celui d'un lecteur de CD
+//! ([`crate::optical`]) ouvre le fichier du disque qui s'y trouve. Le nom du périphérique seul
 //! désigne le périphérique lui-même.
 //!
 //! Pas encore : les objets pilote, les piles de périphériques et les IRP.
@@ -22,6 +23,7 @@ use ob::{create_object, downcast, Object, ObjectRef, ObjectType, Parsed};
 use crate::device_file::{DeviceFile, Driver};
 use crate::file::{File, FILE_ALL_ACCESS_MASK, FILE_GENERIC_MAPPING};
 use crate::npfs::Npfs;
+use crate::optical::CdRom;
 use crate::volume::Volume;
 
 /// Le type `Device`.
@@ -36,6 +38,7 @@ pub struct Device {
 /// Ce que porte un périphérique.
 enum DeviceKind {
     Volume(Arc<Volume>),
+    CdRom(Arc<CdRom>),
     NamedPipe(Arc<Npfs>),
     Driver(Arc<dyn Driver>),
 }
@@ -47,6 +50,14 @@ impl Device {
     /// <= DISPATCH_LEVEL.
     pub fn with_volume(volume: Volume) -> Arc<Object<Device>> {
         create_object(&DEVICE_TYPE, Device { kind: DeviceKind::Volume(Arc::new(volume)) })
+    }
+
+    /// Le périphérique du lecteur de CD `cdrom`.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn with_cdrom(cdrom: Arc<CdRom>) -> Arc<Object<Device>> {
+        create_object(&DEVICE_TYPE, Device { kind: DeviceKind::CdRom(cdrom) })
     }
 
     /// Le périphérique des tubes nommés de `npfs`.
@@ -67,18 +78,19 @@ impl Device {
 
     /// Le fichier du périphérique lui-même, qu'ouvre son nom sans suite
     /// (IRP_MJ_CREATE avec un nom vide) ; `STATUS_OBJECT_TYPE_MISMATCH` pour
-    /// celui d'un volume ou des tubes : pas encore.
+    /// celui d'un volume, d'un lecteur de CD ou des tubes : pas encore.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL.
     pub fn open_itself(&self) -> Result<Arc<Object<DeviceFile>>, NtStatus> {
         match &self.kind {
             DeviceKind::Driver(driver) => Ok(DeviceFile::create(driver.create("")?)),
-            DeviceKind::Volume(_) | DeviceKind::NamedPipe(_) => Err(STATUS_OBJECT_TYPE_MISMATCH),
+            DeviceKind::Volume(_) | DeviceKind::CdRom(_) | DeviceKind::NamedPipe(_) => Err(STATUS_OBJECT_TYPE_MISMATCH),
         }
     }
 
-    /// Le volume qu'il porte, s'il en porte un.
+    /// Le volume qu'il porte, s'il en porte un ; un lecteur de CD n'a que celui de
+    /// son disque ([`CdRom::volume`]).
     pub fn volume(&self) -> Option<&Arc<Volume>> {
         match &self.kind {
             DeviceKind::Volume(volume) => Some(volume),
@@ -111,6 +123,9 @@ pub fn dos_drive_type(object: &ObjectRef) -> u8 {
     };
     use abi::process::dosdevice_drive;
     let Some(device) = downcast::<Device>(object) else { return dosdevice_drive::CALCULATE };
+    if let DeviceKind::CdRom(_) = device.kind {
+        return dosdevice_drive::CDROM; // with a disc or without
+    }
     // The named pipe file system and a driver are no drive.
     let Some(volume) = device.volume() else { return dosdevice_drive::UNKNOWN };
     let information = volume.device_information();
@@ -140,6 +155,7 @@ fn parse_device(object: &ObjectRef, remaining: &str) -> Result<Parsed, NtStatus>
     }
     match &device.kind {
         DeviceKind::Volume(volume) => Ok(Parsed::Object(File::open(volume, remaining)?)),
+        DeviceKind::CdRom(cdrom) => Ok(Parsed::Object(File::open(&cdrom.volume()?, remaining)?)),
         DeviceKind::NamedPipe(npfs) => npfs.parse(remaining),
         DeviceKind::Driver(driver) => Ok(Parsed::Object(DeviceFile::create(driver.create(remaining)?))),
     }

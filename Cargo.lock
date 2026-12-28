@@ -232,11 +232,16 @@ dependencies = [
  "fatfs",
  "gpt",
  "hal",
+ "iso9660",
  "ke",
  "log",
  "ntfs",
  "ob",
 ]
+
+[[package]]
+name = "iso9660"
+version = "0.1.0"
 
 [[package]]
 name = "ke"
@@ -765,6 +770,7 @@ dependencies = [
  "abi",
  "fatfs",
  "gpt",
+ "iso9660",
  "mkhive",
  "pe",
 ]

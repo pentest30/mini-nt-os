@@ -307,6 +307,21 @@ pub fn usb_command(token: &str) -> Option<String> {
     Some(format!("device_add {}", UsbDevice::parse(device).ok()?.describe(name)))
 }
 
+/// The monitor command of a CD token of `keys =`: `cd:N` puts the disc N of the
+/// run (`crate::cd`) in the drive, in the place of the one that is there,
+/// `cd:eject` takes it out; `None` for another token.
+pub fn cd_command(token: &str, run_dir: &Path) -> Option<String> {
+    match token.strip_prefix("cd:")? {
+        "eject" => Some("eject cd".into()),
+        number @ ("1" | "2") => {
+            // Quoted, with forward slashes: see `capture`.
+            let disc = crate::cd::path(run_dir, number.parse().ok()?);
+            Some(format!("change cd \"{}\" raw", disc.display().to_string().replace('\\', "/")))
+        }
+        _ => None,
+    }
+}
+
 /// `hold:MS:KEY`: the key stays down that long, while the next tokens go on (a
 /// key among them waits: QEMU types one after the other).
 pub fn hold_command(token: &str) -> Option<String> {
@@ -375,10 +390,11 @@ impl Session {
 /// ([`key_duration`]) before the next. A mouse token ([`mouse_command`])
 /// drives QEMU's mouse instead ([`mouse_to_drive`]): the first one selects it
 /// (`info mice`, `mouse_set`) and sends an empty move (QEMU loses the first
-/// mouse event of a monitor connection). [`usb_command`] plugs and unplugs. A
+/// mouse event of a monitor connection). [`usb_command`] plugs and unplugs,
+/// [`cd_command`] changes the disc of the run in `run_dir`. A
 /// pause ([`pause_ms`]) waits. `nmi` sends an NMI
 /// ([`NMI`]).
-pub fn send_keys(monitor: &Monitor, keys: &[String]) -> Result<()> {
+pub fn send_keys(monitor: &Monitor, keys: &[String], run_dir: &Path) -> Result<()> {
     let mut session = Session::open(monitor)?;
     let mut mouse_ready = false;
     for key in keys {
@@ -390,7 +406,7 @@ pub fn send_keys(monitor: &Monitor, keys: &[String]) -> Result<()> {
             session.command("nmi")?;
             continue;
         }
-        if let Some(command) = usb_command(key).or_else(|| hold_command(key)) {
+        if let Some(command) = usb_command(key).or_else(|| cd_command(key, run_dir)).or_else(|| hold_command(key)) {
             let answer = session.command(&command)?;
             if answer.contains("Error") || answer.contains("unknown command") {
                 return Err(format!("`{command}`: {}", answer.trim()));
@@ -563,6 +579,10 @@ ESP=00210000",
         assert_eq!(usb_command("unplug:usb0-3").as_deref(), Some("device_del usb0-3"));
         assert_eq!(usb_command("plug:usb0-3=e1000"), None);
         assert_eq!(usb_command("p"), None, "a key");
+        let cd = |token| cd_command(token, Path::new("run dir"));
+        assert_eq!(cd("cd:2").as_deref(), Some("change cd \"run dir/cd2.iso\" raw"));
+        assert_eq!(cd("cd:eject").as_deref(), Some("eject cd"));
+        assert_eq!((cd("cd:3"), cd("c")), (None, None));
         assert_eq!(hold_command("hold:1500:shift-a").as_deref(), Some("sendkey shift-a 1500"));
         assert_eq!(hold_command("h"), None, "a key");
     }

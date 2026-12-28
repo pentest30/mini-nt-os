@@ -52,6 +52,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["bitmap1.c"], "BITMAP1.EXE", Toolchain::MinGwWin32),
     (&["keys1.c"], "KEYS1.EXE", Toolchain::MinGwWin32),
     (&["usb1.c"], "USB1.EXE", Toolchain::MinGwWin32),
+    (&["cd1.c"], "CD1.EXE", Toolchain::MinGwWin32),
     (&["typeahd1.c"], "TYPEAHD1.EXE", Toolchain::MinGwWin32),
     (&["boot1.c", "theme.c"], "BOOT1.EXE", Toolchain::MinGwWin32),
     (&["mouse1.c"], "MOUSE1.EXE", Toolchain::MinGwWin32),

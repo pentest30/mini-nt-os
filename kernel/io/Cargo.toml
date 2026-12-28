@@ -15,3 +15,7 @@ log  = { workspace = true }
 gpt = { path = "../../libs/gpt" }
 fatfs = { path = "../../libs/fatfs" }
 ntfs = { path = "../../libs/ntfs" }
+iso9660 = { path = "../../libs/iso9660" }
+
+[dev-dependencies]
+iso9660 = { path = "../../libs/iso9660", features = ["builder"] }

@@ -32,6 +32,7 @@ members = [
     "drivers/video/vmsvga",
     "libs/fatfs",
     "libs/ntfs",
+    "libs/iso9660",
     "libs/gpt",
     "libs/pe",
     "libs/regf",

@@ -16,6 +16,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::vec;
 use std::vec::Vec;
 
+use super::packet_tests::PacketModel;
 use super::*;
 
 /// The port reads of the drive's status during which it stays busy after a
@@ -162,6 +163,12 @@ pub struct Model {
     bus_table: u32,
     /// The next descriptor.
     bus_next: u32,
+    /// A CD drive, the slave of the channel; none: nothing answers for it, the
+    /// disk does not mind which drive is selected.
+    pub packet: Option<PacketModel>,
+    /// What every port of the channel reads when nothing is there: a machine
+    /// without an IDE controller.
+    pub empty: Option<u8>,
 }
 
 std::thread_local! {
@@ -219,6 +226,8 @@ impl Model {
             bus_status: DRIVES_CAPABLE,
             bus_table: 0,
             bus_next: 0,
+            packet: None,
+            empty: None,
         }
     }
 
@@ -275,6 +284,11 @@ impl Model {
         test(AtaDrive::new(SECONDARY, false));
         *SECONDARY.state().lock() = State::new();
         CHANNEL.with(|channel| channel.borrow_mut().take().expect("the model"))
+    }
+
+    /// The CD drive, when it is the one selected.
+    fn selected(&mut self) -> Option<&mut PacketModel> {
+        self.packet.as_mut().filter(|_| self.device & 0x10 != 0)
     }
 
     fn access(&mut self) {
@@ -515,6 +529,9 @@ impl Model {
             self.count = 1;
             self.device = 0;
             self.lba = [1, 0, 0];
+            if let Some(packet) = &mut self.packet {
+                packet.reset();
+            }
         }
         self.control = value;
     }
@@ -552,6 +569,10 @@ pub fn with<R>(f: impl FnOnce(&mut Model) -> R) -> R {
 
 pub unsafe fn inb(port: u16) -> u8 {
     access(|model| match port {
+        _ if model.empty.is_some() => model.empty.expect("an empty channel"),
+        0x171..=0x175 | 0x177 | 0x376 if model.selected().is_some() => {
+            model.selected().expect("the CD drive").inb(port)
+        }
         0x171 => model.error,
         0x172 => model.count,
         0x173..=0x175 => model.lba[usize::from(port - 0x173)],
@@ -574,6 +595,12 @@ pub unsafe fn outb(port: u16, value: u8) {
             model.told = model.time;
         }
         match port {
+            0x177 if model.empty.is_some() => model.commands.push((value, 0, 0)),
+            0x376 if model.empty.is_some() => model.resets += usize::from(value & CONTROL_SRST != 0),
+            _ if model.empty.is_some() => {}
+            0x171..=0x175 | 0x177 if model.selected().is_some() => {
+                model.selected().expect("the CD drive").outb(port, value);
+            }
             0x171..=0x177 if busy => {}
             0x172 => model.count = value,
             0x173..=0x175 => model.lba[usize::from(port - 0x173)] = value,
@@ -602,6 +629,12 @@ pub unsafe fn outl(port: u16, value: u32) {
 pub unsafe fn insw(port: u16, block: &mut [u8]) {
     assert_eq!(port, 0x170);
     access(|model| {
+        if let Some(value) = model.empty {
+            return block.fill(value);
+        }
+        if let Some(packet) = model.selected() {
+            return packet.insw(block);
+        }
         assert_eq!(model.status, 0x58, "the data register read without DRQ");
         let Work::In { data, at, block: most } = &mut model.work else { panic!("no data offered") };
         assert_eq!(block.len(), (data.len() - *at).min(*most), "the drive gives whole blocks");
@@ -614,6 +647,9 @@ pub unsafe fn insw(port: u16, block: &mut [u8]) {
 pub unsafe fn outsw(port: u16, block: &[u8]) {
     assert_eq!(port, 0x170);
     access(|model| {
+        if let Some(packet) = model.selected() {
+            return packet.outsw(block);
+        }
         assert_eq!(model.status, 0x58, "the data register written without DRQ");
         model.take(block);
     });

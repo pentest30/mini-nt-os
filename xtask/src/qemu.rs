@@ -384,6 +384,9 @@ pub struct Machine {
     /// An 8042 with its PS/2 keyboard and mouse, as QEMU's PC has.
     pub ps2: bool,
     pub usb: Vec<Usb>,
+    /// A CD drive and the image of the disc in it: the slave of the secondary
+    /// IDE channel, beside a system disk; `cd` for the monitor.
+    pub cd: Option<PathBuf>,
 }
 
 /// The network card of the guest: QEMU's Intel 82540EM (`-device e1000`) on
@@ -465,6 +468,10 @@ impl Machine {
                 cmd.arg("-device").arg(self.disk_bus.disk("system", 1));
             }
             (None, None) => {}
+        }
+        if let Some(disc) = &self.cd {
+            cmd.arg("-drive").arg(drive("if=none,id=cd,media=cdrom,readonly=on,format=raw", disc, ""));
+            cmd.args(["-device", "ide-cd,drive=cd,bus=ide.1,unit=1"]);
         }
         match &self.sound {
             Some(SoundCard::Output(wav)) => {
@@ -752,7 +759,7 @@ fn boot_once(
         let exited = child.try_wait().map_err(|e| format!("QEMU: {e}"))?;
         let this_boot = read_lossy(serial_log);
         while let Some(keys) = scenario.keys.get(typed).filter(|keys| this_boot.contains(&keys.after)) {
-            if let Err(why) = crate::screen::send_keys(&monitor, &keys.keys) {
+            if let Err(why) = crate::screen::send_keys(&monitor, &keys.keys, run_dir) {
                 eprintln!("xtask: keys after `{}`: {why}", keys.after);
             }
             typed += 1;
@@ -971,6 +978,7 @@ mod tests {
             ps2: true,
             disk_bus: DiskBus::Ide,
             usb: Vec::new(),
+            cd: None,
         };
         change(&mut machine);
         let command = machine.command(&options).expect("a command");

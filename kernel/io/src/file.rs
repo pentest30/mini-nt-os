@@ -59,9 +59,9 @@ use abi::file::{
 use abi::ntstatus::{
     NtStatus, STATUS_ACCESS_DENIED, STATUS_BUFFER_OVERFLOW, STATUS_CANNOT_DELETE, STATUS_DELETE_PENDING,
     STATUS_DISK_FULL, STATUS_FILE_CORRUPT_ERROR, STATUS_FILE_IS_A_DIRECTORY, STATUS_INSUFFICIENT_RESOURCES,
-    STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_PARAMETER, STATUS_MEDIA_WRITE_PROTECTED, STATUS_NOT_A_DIRECTORY,
-    STATUS_NOT_SAME_DEVICE, STATUS_NO_MORE_FILES, STATUS_NO_SUCH_FILE, STATUS_OBJECT_NAME_COLLISION,
-    STATUS_OBJECT_NAME_INVALID, STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OBJECT_TYPE_MISMATCH, STATUS_SUCCESS,
+    STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_PARAMETER, STATUS_NOT_A_DIRECTORY, STATUS_NOT_SAME_DEVICE,
+    STATUS_NO_MORE_FILES, STATUS_NO_SUCH_FILE, STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_INVALID,
+    STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OBJECT_TYPE_MISMATCH, STATUS_SUCCESS,
 };
 use hal::sync::KSpinLock;
 use ob::{create_object, downcast, AccessMask, GenericMapping, Object, ObjectRef, ObjectType, Parsed};
@@ -156,7 +156,7 @@ impl File {
         }
         let explicit = FILE_TYPE.granted_access(desired.without(AccessMask::MAXIMUM_ALLOWED));
         if explicit.intersects(MUTATION_ACCESS) {
-            return Err(abi::ntstatus::STATUS_MEDIA_WRITE_PROTECTED);
+            return Err(self.volume.refusal());
         }
         Ok(FILE_TYPE.granted_access(desired).without(MUTATION_ACCESS))
     }
@@ -165,6 +165,12 @@ impl File {
     /// <= DISPATCH_LEVEL; no allocation or device I/O.
     pub fn filesystem_information(&self) -> (&'static str, u32) {
         (self.volume.filesystem_name(), self.volume.filesystem_attributes())
+    }
+    /// See [`Volume::longest_name`].
+    /// # IRQL
+    /// <= DISPATCH_LEVEL; no allocation or device I/O.
+    pub fn longest_name(&self) -> u32 {
+        self.volume.longest_name()
     }
     /// Ouvre `path` sur `volume` : `\` pour la racine, `\a\b` en dessous.
     /// Erreurs : celles de [`Volume::lookup`] ; `STATUS_OBJECT_NAME_INVALID`
@@ -764,8 +770,8 @@ impl File {
     /// clusters à ce moment-là.
     ///
     /// Erreurs : `STATUS_INVALID_PARAMETER` pour un répertoire,
-    /// `STATUS_MEDIA_WRITE_PROTECTED` sur un volume en lecture seule ; celles
-    /// de `Volume::set_size`.
+    /// [`Volume::refusal`] sur un volume en lecture seule ; celles de
+    /// `Volume::set_size`.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
@@ -774,7 +780,7 @@ impl File {
             return Err(STATUS_INVALID_PARAMETER);
         }
         if self.volume.is_read_only() {
-            return Err(STATUS_MEDIA_WRITE_PROTECTED);
+            return Err(self.volume.refusal());
         }
         let node = self.node()?;
         if allocation < node.size {
@@ -884,7 +890,8 @@ pub fn check_disposition(disposition: u32, options: u32) -> Result<(), NtStatus>
 /// celles de [`check_disposition`] ; `STATUS_OBJECT_NAME_COLLISION` pour
 /// `FILE_CREATE` ; `STATUS_NOT_A_DIRECTORY` et `STATUS_FILE_IS_A_DIRECTORY`
 /// (écraser un répertoire aussi) ; `STATUS_ACCESS_DENIED` pour écrire dans un
-/// fichier en lecture seule.
+/// fichier en lecture seule, et pour toute autre disposition que `FILE_OPEN` sur
+/// un CD, comme Windows 11.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL for filesystem I/O; may allocate and perform device reads.
@@ -892,6 +899,9 @@ pub fn check_open(file: &File, disposition: u32, options: u32, granted: AccessMa
     check_disposition(disposition, options)?;
     if file.volume.delete_pending(&file.opened()) {
         return Err(STATUS_DELETE_PENDING);
+    }
+    if file.volume.is_disc() && disposition != FILE_OPEN {
+        return Err(file.volume.refusal());
     }
     if disposition == FILE_CREATE {
         return Err(STATUS_OBJECT_NAME_COLLISION);
@@ -906,7 +916,7 @@ pub fn check_open(file: &File, disposition: u32, options: u32, granted: AccessMa
     let writes = granted.intersects(AccessMask(FILE_WRITE_DATA | FILE_APPEND_DATA)) || overwrite;
     let mutation = overwrite || granted.intersects(MUTATION_ACCESS);
     if file.volume.is_read_only() && mutation {
-        return Err(abi::ntstatus::STATUS_MEDIA_WRITE_PROTECTED);
+        return Err(file.volume.refusal());
     }
     if writes && file.node()?.attributes & FILE_ATTRIBUTE_READONLY != 0 {
         return Err(STATUS_ACCESS_DENIED);
