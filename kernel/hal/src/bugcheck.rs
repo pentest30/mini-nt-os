@@ -314,8 +314,9 @@ pub(crate) fn interrupted_rbp() -> u64 {
     unsafe { core::ptr::read_volatile(rbp as *const u64) }
 }
 
-/// Écrit sur l'écran STOP.
-struct Out;
+/// Écrit sur l'écran STOP, ou sur celui d'une machine qu'on peut éteindre
+/// ([`crate::power::turn_off_by_hand`]) : port série et écran, sans verrou.
+pub(crate) struct Out;
 
 impl Write for Out {
     fn write_str(&mut self, s: &str) -> fmt::Result {

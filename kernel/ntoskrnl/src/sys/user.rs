@@ -371,6 +371,7 @@ fn requester(thread: &EThread) -> Requester {
         system,
         station,
         shutdown_privilege: subject.is_privilege_enabled(Luid(u64::from(SE_SHUTDOWN_PRIVILEGE))),
+        powers_off: hal::acpi::soft_off().is_some(),
     }
 }
 

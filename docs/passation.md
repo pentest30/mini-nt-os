@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **« Shut Down » éteint la machine** (`claude/m9-extinction`, M9, `win32k`, `hal`, `ntoskrnl` ;
+  [`compat/m6-logon.md`](compat/m6-logon.md#larrêt-du-menu-démarrer-éteint-le-pc-m9-le-2026-12-28)).
+  - **Fait** : EWX_SHUTDOWN éteint une machine qui sait s'éteindre, comme XP depuis son SP1 ; les événements
+    ACPI qui la rallumeraient aussitôt sont désarmés ; une machine qui reste allumée le dit à l'écran, et pourquoi.
+  - **Vérifié** le 2026-12-28 (AMD, Intel) : `session-power-off`, `session-shutdown` ; à la main, Démarrer, « Shut Down », OK, dans QEMU (q35) et dans
+    VirtualBox, l'image branchée comme une clé USB. L'analyseur
+    de `hal::acpi` lit les vraies tables du PC du mainteneur (port 0x1804, type 7).
+  - **Pas vérifié** : l'extinction d'un vrai PC. `\_PTS` n'est pas appelée (pas d'interpréteur AML).
+  - **Ensuite** : redémarrer un PC sans contrôleur 8042 (`hal::power::reset` ne connaît que lui ; la FADT donne un registre pour
+    cela, RESET_REG), puis ISO 9660, virtio-net, les concentrateurs USB.
+
 - **Firefox 3.6.28 affiche une page et enregistre 100 Mio au SHA-256 juste** (`claude/m9-firefox`, M9, `xtask` et `tests` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-7--firefox-3628-2026-12-27)). **Le second critère du M9 est coché.**
   - **Fait** : Firefox dans le banc des applications (`cargo xtask fetch-apps --app firefox`) ; plusieurs serveurs `http` par

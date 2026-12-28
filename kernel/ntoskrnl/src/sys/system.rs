@@ -51,9 +51,9 @@ const SHUTDOWN_POWER_OFF: u32 = 2;
 /// minoinit and the installer enable it first). Then everything waiting is
 /// written back (`crate::lazy_writer::flush_everything`: the hives, then the
 /// volumes), and the machine resets (ShutdownReboot), or stops: ShutdownNoReboot
-/// halts the processor (« It is now safe to turn off your computer »);
-/// ShutdownPowerOff powers the machine off when `hal` can, and halts
-/// otherwise. Before the flush, the hives that a session changed without
+/// leaves it on, its screen saying that it can be turned off
+/// (`hal::power::turn_off_by_hand`); ShutdownPowerOff powers the machine off
+/// when `hal` can, and does the same otherwise. Before the flush, the hives that a session changed without
 /// NtFlushKey, and the FAT of `C:`, were lost at the reset.
 pub(super) fn nt_shutdown_system(arguments: &[u32]) -> NtStatus {
     let action = arguments[0];
@@ -77,10 +77,7 @@ pub(super) fn nt_shutdown_system(arguments: &[u32]) -> NtStatus {
     match action {
         SHUTDOWN_REBOOT => hal::power::reset(),
         SHUTDOWN_POWER_OFF => hal::power::power_off(),
-        _ => {
-            log::info!("[power] It is now safe to turn off your computer");
-            hal::power::halt()
-        }
+        _ => hal::power::turn_off_by_hand(format_args!("Mino has stopped, as it was asked to.")),
     }
 }
 

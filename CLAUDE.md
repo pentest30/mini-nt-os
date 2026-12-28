@@ -1043,6 +1043,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   interruption, d'une liste fermée ; `ntoskrnl::storage` donne ses disques à Io (`hal::disk::Drive`) avant les volumes de
   démarrage. Les registres d'une carte se lisent par `hal::mmio`. Scénarios `ahci-system`, `foreign-disk-ahci`. Pas encore :
   NVMe, un vrai PC.
+  « Shut Down » éteint la machine : EWX_SHUTDOWN gagne EWX_POWEROFF si `hal::acpi` a trouvé `\_S5_` (`win32k::shutdown::decide`,
+  la règle d'XP depuis son SP1) ; `hal::power` désarme les GPE, entre en S5, et l'écran d'une machine qui reste allumée dit
+  pourquoi ; scénario `session-power-off` (`tests/native/shutdn2.c`).
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal

@@ -427,7 +427,7 @@ jobs:
             native: true
             fsck: true
           - name: a logon, the account's privileges, a session that shuts down (M6, M7)
-            args: --scenario logon --scenario session-privileges --scenario session-shutdown
+            args: --scenario logon --scenario session-privileges --scenario session-shutdown --scenario session-power-off
             userland: true
             native: true
             fsck: true
