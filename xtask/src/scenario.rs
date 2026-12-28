@@ -71,8 +71,8 @@
 //!   mkntfs/ntfscp. Its SHA-256 must remain unchanged after the boot.
 //! - `disk = foreign`: a GPT disk with a FAT32 Basic Data partition that is not
 //!   named for Mino, as someone's. Its SHA-256 must remain unchanged (ADR-036).
-//! - `disk-bus = ahci` (with a `disk`): that disk is plugged into an AHCI
-//!   controller (SATA), instead of the IDE one.
+//! - `disk-bus = ahci` or `nvme` (with a `disk`): that disk is plugged into an
+//!   AHCI controller (SATA), or is an NVMe disk, instead of the IDE one.
 //! - `disk = system`: the image of the ramdisk is also the system disk `C:`,
 //!   a file attached as the master of the secondary IDE channel, which the
 //!   boots share; after the last one, `fsck.vfat -n` must find it clean

@@ -18,6 +18,7 @@ expect = port 0: QEMU HARDDISK
 expect = [boot] Io: system disk \Device\HarddiskVolume1 (AHCI 00:
 expect = [boot] Io: \GLOBAL??\C: -> \Device\HarddiskVolume1
 expect = [m4] persistence: first boot: C:\PERSIST\DATA.TXT written
+expect = [power] AHCI 00:
 expect = [m4] persistence: second boot: C:\PERSIST\DATA.TXT read back
 expect = kernel: phase 1 done
 

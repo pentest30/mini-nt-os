@@ -50,7 +50,7 @@ const SHUTDOWN_POWER_OFF: u32 = 2;
 /// SeShutdownPrivilege enabled, `STATUS_PRIVILEGE_NOT_HELD` (winlogon,
 /// minoinit and the installer enable it first). Then everything waiting is
 /// written back (`crate::lazy_writer::flush_everything`: the hives, then the
-/// volumes), and the machine resets (ShutdownReboot), or stops: ShutdownNoReboot
+/// volumes), the disks stop (`crate::storage::shut_down`), and the machine resets (ShutdownReboot), or stops: ShutdownNoReboot
 /// halts the processor (« It is now safe to turn off your computer »);
 /// ShutdownPowerOff powers the machine off when `hal` can, and halts
 /// otherwise. Before the flush, the hives that a session changed without
@@ -74,6 +74,7 @@ pub(super) fn nt_shutdown_system(arguments: &[u32]) -> NtStatus {
         // ReactOS shuts down past a failed flush too.
         Err(status) => log::error!("[power] not everything written back: {status}"),
     }
+    crate::storage::shut_down();
     match action {
         SHUTDOWN_REBOOT => hal::power::reset(),
         SHUTDOWN_POWER_OFF => hal::power::power_off(),

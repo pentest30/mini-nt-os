@@ -1,5 +1,15 @@
 # Notes de passation
 
+- **`C:` peut être sur un disque NVMe** (`claude/m9-nvme`, M9, `drivers/storage/nvme`, `hal`, `ntoskrnl`, `xtask` ;
+  [`compat/m9-disques.md`](compat/m9-disques.md#étape-2--nvme-2026-12-28)), le disque de la plupart des PC récents.
+  - **Fait** : le pilote ; l'arrêt normal des disques par NtShutdownSystem. Clé `disk-bus = nvme` d'un scénario.
+  - **Vérifié** le 2026-12-28 (AMD, Intel, WHPX) : `nvme-system`, `foreign-disk-nvme` ; à la main dans VirtualBox.
+  - **En CI seulement** (`mkntfs`), son résultat est à lire : `ntfs-nvme`, un volume NTFS sur un disque NVMe, lu en `D:`.
+  - **Pas vérifié** : sur un vrai PC.
+  - **Dépend** de la PR [371](https://github.com/pentest30/mini-nt-os/pull/371) (AHCI et l'ADR-036), dont sa branche part.
+  - **Ensuite** : l'essai du mainteneur sur son PC, dont le seul disque est un NVMe
+    ([ce que Mino devrait en faire](compat/m9-disques.md#ce-qui-se-passera-sur-le-pc-du-mainteneur)).
+
 - **`C:` peut être sur un disque SATA** (`claude/m9-ahci`, M9, `drivers/storage/ahci`, `io`, `hal`, `ntoskrnl`, `xtask` ;
   [`compat/m9-disques.md`](compat/m9-disques.md)).
   - **Fait** : la règle d'écriture d'un disque de vrai PC (ADR-036, acceptée par le mainteneur le 2026-12-28) : seule la partition GPT

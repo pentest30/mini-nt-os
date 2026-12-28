@@ -1,0 +1,29 @@
+# M9: C: on an NVMe disk (drivers/storage/nvme), the only disk of the machine, as
+# in most recent PCs: the firmware starts the loader from its
+# ESP, and Mino takes the GPT partition named for it (`Mino System`), which
+# ADR-036 lets it write.
+#
+# Two boots on the same disk: the first writes C:\PERSIST and resets the machine
+# after a flush; the second reads it back and appends to it. Then xtask runs
+# fsck.vfat -n on the partition (a warning without dosfstools).
+features = test-persistence
+disk     = installed
+disk-bus = nvme
+boots    = 2
+cpus     = default, intel
+timeout  = 180
+
+expect = namespace 1: QEMU NVMe Ctrl
+expect = [boot] Io: system disk \Device\HarddiskVolume1 (NVMe 00:
+expect = [boot] Io: \GLOBAL??\C: -> \Device\HarddiskVolume1
+expect = [m4] persistence: first boot: C:\PERSIST\DATA.TXT written
+expect = [power] NVMe 00:
+expect = [m4] persistence: second boot: C:\PERSIST\DATA.TXT read back
+expect = kernel: phase 1 done
+
+# A fatal error ends the run at once.
+forbid = *** STOP:
+forbid = [m4] persistence: failed
+forbid = left alone
+forbid = io: NVMe
+forbid = it does not shut down
