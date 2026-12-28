@@ -50,6 +50,7 @@ renumérote la sienne.
 | 033 | 3D accélérée : la carte SVGA II de la machine virtuelle, jointe par l'ICD par un fichier de périphérique, ses commandes vérifiées par le noyau | Acceptée |
 | 034 | La fin d'un thread est livrée à son retour en mode utilisateur : un service en cours rend toujours la main | Proposée (scénario `thread-kill`) |
 | 035 | Réseau : la pile TCP/IP est `smoltcp`, dans le noyau, derrière une crate de Mino | Acceptée |
+| 036 | Disques AHCI et NVMe : Mino n'écrit que dans la partition GPT qui porte son nom, tout le reste est en lecture seule | **Proposée** (scénarios `ahci-system` et `foreign-disk-ahci`) |
 
 ---
 
@@ -1543,3 +1544,54 @@ liste des dépendances du noyau est fermée (ADR-016). Relevé le 2026-12-26 :
 **À valider.** Mino répond à un `ping` et fait un échange TCP avec un serveur de l'hôte, puis télécharge 100 Mio dont
 le SHA-256 est vérifié (le critère du M9). Avant de lier `smoltcp`, ses avis de sécurité (RustSec) sont relus : ce
 n'était pas fait à la décision.
+
+---
+
+## ADR-036 — Disques AHCI et NVMe : Mino n'écrit que dans la partition GPT qui porte son nom
+
+**Statut.** Proposée le 2026-12-28. Les scénarios `ahci-system` et `foreign-disk-ahci` la vérifient sous QEMU ; le mainteneur
+l'accepte ou la change.
+
+**Contexte.** Jusqu'au M8, Mino ne voyait que des disques ATA, ceux de machines virtuelles faites pour lui. Il y prend pour
+`C:` le premier volume FAT32 qu'il trouve, et y écrit. Le M9 demande AHCI et NVMe : ce sont les disques d'un vrai PC, donc
+ceux de son propriétaire. Mino s'y essaie depuis une clé USB, sur une machine dont le seul disque porte un autre système et
+des fichiers personnels. Une écriture au mauvais endroit y serait irréparable, et un défaut de Mino (une FAT mal lue, un
+LBA faux) suffirait à la faire.
+
+Une partition FAT32 ne dit pas à qui elle est : une partition de données, celle d'une clé, une partition de restauration
+en sont. Le GPT donne à chaque partition un nom ; celles de Mino s'appellent « MINO » (`io::install`) ou « Mino System »
+(`cargo xtask image`).
+
+**Décision.**
+- Un disque AHCI ou NVMe est en lecture seule, sauf une plage de secteurs : une partition GPT de type Basic Data, nommée
+  « MINO » ou « Mino System », dont le premier secteur est celui d'un volume FAT32.
+- Rien d'autre ne s'y écrit jamais : ni les tables de partitions, ni une autre partition, ni un disque sans GPT, ni un
+  disque dont la première table est abîmée.
+- **Un seul endroit applique la règle** : `io::hard_disk::HardDisk`, par où passe tout accès à ces disques. Il est fermé à sa
+  création ; `io::hard_disk::find` ouvre la plage. Les pilotes ne sont joints que par lui.
+- Une partition NTFS se lit (`D:`, en lecture seule) ; une partition FAT32 qui n'est pas de Mino n'est pas montée.
+- L'installateur ne propose pas ces disques. Ce sera une autre décision, avec sa propre confirmation à l'écran.
+- Les commandes que chaque pilote sait donner sont une liste fermée : identifier, lire, écrire, vider le cache (et, pour un
+  contrôleur NVMe, créer ses files). Ni formatage, ni effacement, ni TRIM, ni réglage du disque.
+- Les disques ATA gardent leur règle : ceux des machines virtuelles d'aujourd'hui.
+
+**Conséquences.**
+- ✅ Mino s'essaie sur un vrai PC depuis une clé sans mettre ses fichiers en jeu, tant que la règle tient en un seul
+  endroit, court et testé.
+- ✅ Un Mino installé sur un disque AHCI ou NVMe a son `C:` comme sur un disque ATA.
+- ❌ Un volume FAT32 ordinaire d'un tel disque n'est pas visible dans Mino.
+- ❌ On n'installe pas encore Mino sur un tel disque depuis Mino : il faut y écrire son image.
+- ⚠️ Une partition étrangère nommée « MINO » en FAT32 serait prise pour la sienne. Le nom est un choix de Mino, pas une preuve.
+- ⚠️ La règle ne protège pas d'un DMA qui se trompe d'adresse sur le disque : le LBA est contrôlé dans `HardDisk`, puis
+  contre la taille du disque dans le pilote ; ensuite, c'est le contrôleur.
+
+**Alternatives écartées.**
+- *Tout disque en lecture seule* : plus simple, mais rien ne survivrait à un redémarrage sur un vrai PC.
+- *Demander à l'utilisateur au démarrage* : il n'y a pas d'interface avant `C:`, et une réponse par habitude ne protège pas.
+- *Un type de partition propre à Mino* : une meilleure preuve que le nom, mais les disques déjà installés ne l'ont pas, et
+  les autres systèmes ne monteraient plus la partition.
+- *La règle dans chaque pilote* : elle serait écrite deux fois, et un pilote ne connaît pas les partitions.
+
+**À valider.** `ahci-system` : Mino démarre d'un tel disque, y écrit, et `fsck.vfat` trouve le volume sain.
+`foreign-disk-ahci` : le SHA-256 d'un disque étranger, qui porte un volume FAT32 avec un `\WINDOWS`, est le même avant et après.
+Les mêmes scénarios pour NVMe, avec son pilote. Un essai sur un vrai PC est au mainteneur.
