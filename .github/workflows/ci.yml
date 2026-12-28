@@ -111,6 +111,10 @@ jobs:
             args: --scenario ahci-system --scenario foreign-disk-ahci
             userland: true
             fsck: true
+          - name: C on an NVMe disk, and the disk of someone left as it is (M9, AMD + Intel)
+            args: --scenario nvme-system --scenario foreign-disk-nvme
+            userland: true
+            fsck: true
           - name: the network card and the TCP/IP stack, pings to QEMU's gateway (M9, AMD + Intel)
             args: --scenario net-ping
           - name: Winsock's catalog and names, a floor until raw IP and DNS (M9, AMD + Intel)
@@ -257,8 +261,8 @@ jobs:
             args: --scenario notepad-save --scenario calculator --scenario minesweeper --scenario desktop-launch --scenario desktop-notepad --scenario desktop-click
             userland: true
             native: true
-          - name: NTFS read-only data volume, native file syscalls (M9)
-            args: --scenario ntfs-readonly
+          - name: NTFS read-only data volume, native file syscalls, on ATA and on NVMe (M9)
+            args: --scenario ntfs-readonly --scenario ntfs-nvme
             userland: true
             native: true
             ntfs: true

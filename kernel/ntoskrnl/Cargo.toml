@@ -126,6 +126,7 @@ io-manager       = { path = "../io" }
 hda              = { path = "../../drivers/audio/hda" }
 e1000            = { path = "../../drivers/net/e1000" }
 ahci             = { path = "../../drivers/storage/ahci" }
+nvme             = { path = "../../drivers/storage/nvme" }
 xhci             = { path = "../../drivers/usb/xhci" }
 net              = { path = "../net" }
 afd              = { path = "../afd" }

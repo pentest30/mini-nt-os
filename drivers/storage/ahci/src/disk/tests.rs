@@ -133,6 +133,22 @@ fn a_disk_that_stops_answering_is_left_alone() {
     }
 }
 
+/// A port that does not stop may still do the command that it has, at any time: the
+/// sectors of that command get its data, not those of a later write.
+#[test]
+fn a_late_command_never_takes_the_data_of_another() {
+    let (disk, fake) = disk();
+    fake.fail(&[Fault::Late]);
+    assert_eq!(disk.write(5, &[9; 512]).unwrap_err().what, "it stopped answering");
+    assert_eq!(fake.port(CMD) & RUNNING, RUNNING, "it did not stop");
+    assert_eq!(disk.write(700, &[0xEE; 1024]).unwrap_err().what, "it stopped answering");
+    fake.finish();
+    let sectors = fake.0.sectors.lock().unwrap();
+    let holds = |lba: usize, byte: u8| sectors[lba * 512..][..512].iter().all(|&at| at == byte);
+    assert!(holds(5, 9), "the data of the refused write went to the sector 5");
+    assert!(holds(700, 700u32 as u8), "the refused write");
+}
+
 #[test]
 fn a_port_that_does_not_stop_is_reset() {
     let fake = Fake::new(SECTORS);

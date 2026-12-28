@@ -74,6 +74,7 @@ pub(super) fn nt_shutdown_system(arguments: &[u32]) -> NtStatus {
         // ReactOS shuts down past a failed flush too.
         Err(status) => log::error!("[power] not everything written back: {status}"),
     }
+    crate::storage::shut_down();
     match action {
         SHUTDOWN_REBOOT => hal::power::reset(),
         SHUTDOWN_POWER_OFF => hal::power::power_off(),

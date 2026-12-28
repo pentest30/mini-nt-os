@@ -1,0 +1,10 @@
+[package]
+name    = "nvme"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "nvme"
+
+[dependencies]
+hal = { path = "../../../kernel/hal" }

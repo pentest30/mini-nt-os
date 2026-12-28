@@ -427,7 +427,8 @@ mini-nt-os/
 │   ├── afd/             # \Device\Afd : les sockets des programmes (ADR-035)
 │   └── win32k/          # user/  gdi/  font/  display/
 ├── drivers/
-│   ├── storage/ahci     # les disques SATA d'un PC (ADR-036) ; les disques ATA sont dans `hal::ata`, les partitions dans `io`
+│   ├── storage/nvme     # les disques NVMe d'un PC (ADR-036)
+│   ├── storage/ahci     # ses disques SATA (ADR-036) ; les disques ATA sont dans `hal::ata`, les partitions dans `io`
 │   ├── fs/{fat,iso9660,ntfs}
 │   ├── input/{i8042,usbhid,kbdclass,mouclass}   # usbhid : les rapports des claviers et souris USB
 │   ├── video/{gopfb,bochs-dispi,vmsvga}   # vmsvga : la carte SVGA II des machines virtuelles (ADR-033)

@@ -65,6 +65,20 @@ pub fn enable(f: Function, message: Message, map: impl FnOnce(u64, usize) -> Opt
     Some(form)
 }
 
+/// Fait taire `f`, que son pilote regarde sans interruption : sa ligne, et les
+/// messages que le firmware lui aurait donnés.
+///
+/// # IRQL
+/// Voir [`super`].
+pub fn silence(f: Function) {
+    write32(f, COMMAND, read32(f, COMMAND) & 0xFFFF | COMMAND_NO_INTERRUPT);
+    for (id, enabled) in [(MSI, MSI_ENABLE), (MSI_X, MSI_X_ENABLE)] {
+        if let Some(offset) = capability(f, id) {
+            write32(f, offset, read32(f, offset) & !enabled);
+        }
+    }
+}
+
 /// Les écritures qui donnent `message` à la capacité MSI en `offset`, dont le
 /// premier mot est `control`, dans l'ordre : l'ouverture à la fin. `read` lit
 /// l'espace de configuration.
