@@ -1044,6 +1044,13 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   démarrage, et les arrête avec le système (`storage::shut_down`). Les registres d'une carte se lisent par `hal::mmio`.
   Scénarios `ahci-system`, `foreign-disk-ahci`, `nvme-system`, `foreign-disk-nvme`, `ntfs-nvme`. Pas encore : un vrai
   PC.
+  Les CD et DVD de données ([`docs/compat/m9-cd.md`](docs/compat/m9-cd.md)) : `libs/iso9660` (ISO 9660 et Joliet ; son
+  `builder` fait des disques d'essai), un lecteur IDE par la commande PACKET (`hal::ata::PacketDrive`), derrière
+  `hal::optical::OpticalDrive`, dont la liste de commandes, fermée, n'écrit rien. `io::optical` : `\Device\CdRom0`, une
+  lettre même sans disque, le lecteur interrogé à chaque ouverture ; un volume (`io::iso_volume`) ne lit que son disque
+  (`DiscReader`) : un autre à sa place, et ses fichiers rendent `STATUS_WRONG_VOLUME`. Les réponses sont celles de
+  Windows 11, mesurées ; ne pas lire le `cdfs` de ReactOS, qui est de Microsoft. Scénario `cd-rom`
+  (`tests/native/cd1.c`). Pas encore : un lecteur SATA, `\\.\D:`, les noms courts d'un disque Joliet.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
@@ -1176,6 +1183,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   (`xtask::wav::voices`, scénario `sound-mix`).
 - `ramdisk-free = MiB` : la place libre du disque RAM (4 Mio sinon) ; le chargeur en prend un de 128 Mio au plus, et
   `xtask` refuse d'en construire un plus grand (scénario `large-ramdisk`).
+- `cd = 1` : un lecteur de CD, l'esclave du canal IDE secondaire, avec le premier des deux disques que fait `xtask`
+  (`xtask/src/cd.rs`) ; dans `keys`, `cd:2` met l'autre à sa place, `cd:eject` le sort (scénario `cd-rom`).
 - `disk-bus = ahci` (avec `disk = installed`, `foreign` ou `ntfs-data`) : ce disque est derrière un contrôleur AHCI de QEMU
   (`ich9-ahci`, SATA) au lieu du contrôleur IDE (scénario `ahci-system`) ; `disk-bus = nvme` : c'est un disque NVMe (scénario
   `nvme-system`).

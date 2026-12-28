@@ -226,7 +226,7 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
 - Stockage AHCI et NVMe, USB xHCI avec claviers et souris HID, ACPI pour l'arrêt.
 - Réseau : e1000 et virtio-net, pile TCP/IP en Rust (`smoltcp`, ADR-035), AFD. `ws2_32` et `msafd` de ReactOS. Les
   étapes sont dans [`compat/m9-reseau.md`](compat/m9-reseau.md).
-- NTFS en lecture seule, ISO9660.
+- NTFS en lecture seule, ISO9660 ([`compat/m9-cd.md`](compat/m9-cd.md)).
 
 **Critères de sortie**
 - [ ] Démarrage sur au moins deux machines physiques UEFI de référence (listées dans `docs/compat/materiel.md`).

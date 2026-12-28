@@ -1,5 +1,15 @@
 # Notes de passation
 
+- **Mino lit les CD et les DVD de données** (`claude/m9-cd`, M9, `libs/iso9660`, `hal`, `io`, `ntoskrnl`, `xtask` ;
+  [`compat/m9-cd.md`](compat/m9-cd.md)).
+  - **Fait** : le format ISO 9660 avec ses noms longs ; un lecteur IDE, sa lettre même sans disque, un disque qu'on change
+    pendant que des fichiers sont ouverts. Clé `cd` d'un scénario, `cd:1`, `cd:2` et `cd:eject` dans `keys`.
+  - **Aussi** : `STATUS_DEVICE_NOT_READY` et `STATUS_NO_SUCH_DEVICE` avaient la valeur d'un autre statut.
+  - **Vérifié** le 2026-12-28 (AMD, Intel) : `cd-rom` ; un disque fait par d'autres, lu pareil par Windows et par Mino ;
+    à la main dans VirtualBox, à un et à quatre processeurs.
+  - **Pas vérifié** : un vrai lecteur, dont le moteur peut mettre des secondes à répondre.
+  - **Ensuite** : un lecteur SATA, derrière un contrôleur AHCI.
+
 - **`C:` peut être sur un disque NVMe** (`claude/m9-nvme-main`, M9, `drivers/storage/nvme`, `hal`, `ntoskrnl`, `xtask` ;
   [`compat/m9-disques.md`](compat/m9-disques.md#étape-2--nvme-2026-12-28)), le disque de la plupart des PC récents.
   - **Fait** : le pilote ; l'arrêt normal des disques par NtShutdownSystem. Clé `disk-bus = nvme` d'un scénario.
