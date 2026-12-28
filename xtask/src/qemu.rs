@@ -260,6 +260,37 @@ impl DiskBus {
     }
 }
 
+/// The motherboard of the guest (`machine =` of a scenario).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Board {
+    /// QEMU's default `pc`: an i440FX and a PIIX3, of 1996. Its ACPI tables
+    /// have no reset register.
+    #[default]
+    Pc,
+    /// `q35`: an ICH9, of 2007, nearer to a PC of today. Its ACPI tables have a
+    /// reset register, and its disk controller is an AHCI, not an IDE.
+    Q35,
+}
+
+impl Board {
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "q35" => Ok(Self::Q35),
+            _ => Err(format!("machine: unknown machine `{value}`")),
+        }
+    }
+
+    /// The value of QEMU's `-machine`; none when the default does.
+    fn argument(self, ps2: bool) -> Option<String> {
+        let name = match self {
+            Self::Pc if ps2 => return None,
+            Self::Pc => "pc",
+            Self::Q35 => "q35",
+        };
+        Some(format!("{name}{}", if ps2 { "" } else { ",i8042=off" }))
+    }
+}
+
 /// A controller of USB ports and what is plugged in it (`usb =` of a scenario).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Usb {
@@ -349,6 +380,7 @@ pub struct Machine {
     pub sound: Option<SoundCard>,
     pub network: Network,
     pub vga: Vga,
+    pub board: Board,
     /// An 8042 with its PS/2 keyboard and mouse, as QEMU's PC has.
     pub ps2: bool,
     pub usb: Vec<Usb>,
@@ -476,8 +508,8 @@ impl Machine {
                 cmd.arg("-object").arg(format!("filter-dump,id=capture,netdev=net,file={capture}{most}"));
             }
         }
-        if !self.ps2 {
-            cmd.args(["-machine", "pc,i8042=off"]);
+        if let Some(machine) = self.board.argument(self.ps2) {
+            cmd.args(["-machine", &machine]);
         }
         if !self.usb.is_empty() {
             cmd.args(["-blockdev", EMPTY_STICK]);
@@ -886,8 +918,8 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 #[cfg(test)]
 mod tests {
     use super::{
-        accelerator, check_ramdisk, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, DiskBus, Firmware, Machine,
-        Network, Options, Usb, Vga,
+        accelerator, check_ramdisk, outside_end, parse_smp, whpx_failures, Board, CoreClass, Cpu, DiskBus, Firmware,
+        Machine, Network, Options, Usb, Vga,
     };
     use std::path::PathBuf;
 
@@ -935,6 +967,7 @@ mod tests {
             sound: None,
             network: Network::None,
             vga: Vga::Standard,
+            board: Board::Pc,
             ps2: true,
             disk_bus: DiskBus::Ide,
             usb: Vec::new(),
@@ -1005,6 +1038,15 @@ mod tests {
         assert!(!arguments(None).iter().any(|argument| argument == "-machine"));
         let without = arguments_for(None, |machine| machine.ps2 = false);
         assert!(without.windows(2).any(|pair| pair == ["-machine", "pc,i8042=off"]), "{without:?}");
+    }
+
+    #[test]
+    fn a_q35_goes_to_qemu_with_its_8042_or_without() {
+        for (ps2, machine) in [(true, "q35"), (false, "q35,i8042=off")] {
+            let arguments = arguments_for(None, |guest| (guest.board, guest.ps2) = (Board::Q35, ps2));
+            assert!(arguments.windows(2).any(|pair| pair == ["-machine", machine]), "{arguments:?}");
+        }
+        assert!(Board::parse("pc98").is_err());
     }
 
     #[test]

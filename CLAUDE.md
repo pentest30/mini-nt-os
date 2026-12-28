@@ -1046,7 +1046,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   PC.
   « Shut Down » éteint la machine : EWX_SHUTDOWN gagne EWX_POWEROFF si `hal::acpi` a trouvé `\_S5_` (`win32k::shutdown::decide`,
   la règle d'XP depuis son SP1) ; `hal::power` désarme les GPE, entre en S5, et l'écran d'une machine qui reste allumée dit
-  pourquoi ; scénario `session-power-off` (`tests/native/shutdn2.c`).
+  pourquoi ; scénario `session-power-off` (`tests/native/shutdn2.c`). `hal::power::reset` redémarre par le registre de la FADT
+  (`acpi::reset_register`), sinon par le 8042 s'il existe, sinon par le port 0xCF9, et le journal nomme la voie prise ; scénarios
+  `restart-acpi`, `restart-no-ps2`.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
@@ -1155,6 +1157,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   que chacun peut recalculer (`xtask/src/http.rs`), son `/` une page pour un navigateur. Une ligne par serveur, chacun à son
   port (QEMU ne les distingue que par lui) : autant de connexions en même temps. La capture ne garde alors que les 128
   premiers octets de chaque trame (scénarios `http`, `app-firefox`).
+- `machine = q35` : la carte mère `q35` de QEMU (ICH9), plus proche d'un PC d'aujourd'hui que `pc`, celle par défaut : ses
+  tables ACPI ont un registre de redémarrage, et elle n'a pas d'IDE (un disque y demande `disk-bus`, scénario `restart-acpi`).
 - `ps2 = off` : l'invité n'a pas de contrôleur 8042, donc ni clavier ni souris PS/2, comme un PC récent (scénario
   `no-ps2`) ; les `keys` n'atteignent alors qu'un clavier USB.
 - `usb = CONTRÔLEUR PÉRIPHÉRIQUE…` : un contrôleur de ports USB de QEMU (`qemu-xhci`, qui interrompt par MSI-X, ou

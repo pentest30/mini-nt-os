@@ -1,0 +1,28 @@
+# M9: a PC nearer to those of today, an ICH9 motherboard (`machine = q35`) without
+# an 8042, its disk behind AHCI, restarts by the reset register that its FADT
+# gives (hal::acpi, hal::power::reset).
+#
+# The first boot writes C:\PERSIST and restarts the machine; the second, which
+# comes only if the machine really restarts, reads it back. The next way to
+# restart would be tried only if the register did nothing: its line is forbidden.
+features = test-persistence
+machine  = q35
+disk     = installed
+disk-bus = ahci
+ps2      = off
+boots    = 2
+cpus     = default, intel
+timeout  = 120
+
+expect = HAL PS/2: no 8042 controller
+expect = [m4] persistence: first boot: C:\PERSIST\DATA.TXT written
+expect = [power] restart: the ACPI reset register, port 0xcf9
+expect = [m4] persistence: second boot: C:\PERSIST\DATA.TXT read back
+expect = kernel: phase 1 done
+
+forbid = *** STOP:
+forbid = [m4] persistence: failed
+forbid = left alone
+forbid = io: AHCI
+forbid = [power] restart: the 8042
+forbid = [power] restart: port 0xcf9
