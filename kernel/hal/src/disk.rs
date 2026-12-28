@@ -7,6 +7,7 @@
 
 use core::fmt;
 
+use crate::ata::{Deadline, FROZEN_CLOCK_READS};
 use crate::dma::Dma;
 
 /// The bytes of a sector: the only size that Mino reads.
@@ -78,23 +79,26 @@ pub trait Host: Copy + Send + Sync {
     /// 4 GiB, given for good. `None` without memory.
     fn memory(&self, order: usize) -> Option<Dma>;
 
-    /// A clock, in milliseconds.
+    /// A clock, in milliseconds. It may stand still: without the time-stamp
+    /// counter's rate, it is the interrupt time, and Io reads its boot volumes with
+    /// the interrupts masked.
     fn now(&self) -> u64;
 }
 
 /// Looks at `done` until it says yes, `milliseconds` at most; whether it did. It is
 /// looked at once more after the time: a virtual processor may have been stopped
-/// that long since the last look.
+/// that long since the last look. The wait also ends after [`FROZEN_CLOCK_READS`]
+/// looks at a clock that stands still ([`Host::now`]).
 ///
 /// # IRQL
 /// Any level that `done` allows. Waits.
 pub fn wait_for(host: &impl Host, milliseconds: u64, mut done: impl FnMut() -> bool) -> bool {
-    let start = host.now();
+    let mut deadline = Deadline::new(host.now(), milliseconds, FROZEN_CLOCK_READS);
     loop {
         if done() {
             return true;
         }
-        if host.now().saturating_sub(start) >= milliseconds {
+        if deadline.passed(host.now()) {
             return done();
         }
         core::hint::spin_loop();
@@ -135,6 +139,31 @@ mod tests {
         fn now(&self) -> u64 {
             CLOCK.fetch_add(400, Ordering::Relaxed)
         }
+    }
+
+    /// The interrupt time without the counter's rate, while the interrupts are
+    /// masked: the boot volumes are read so.
+    #[derive(Clone, Copy)]
+    struct Frozen;
+
+    impl Host for Frozen {
+        fn memory(&self, _order: usize) -> Option<Dma> {
+            None
+        }
+
+        fn now(&self) -> u64 {
+            7
+        }
+    }
+
+    #[test]
+    fn a_wait_ends_though_the_clock_stands_still() {
+        assert!(!wait_for(&Frozen, 2, || false));
+        let mut looks = 0;
+        assert!(wait_for(&Frozen, 2, || {
+            looks += 1;
+            looks == 1000
+        }));
     }
 
     #[test]

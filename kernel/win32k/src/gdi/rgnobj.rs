@@ -16,7 +16,7 @@
 //! Une région de polygones vient de `super::shape` (CreatePolyPolygonRgn).
 //!
 //! Pas encore : les autres formes (ellipses, ExtCreateRegion),
-//! OffsetRgn, EqualRgn, PtInRegion, RectInRegion, les régions d'un
+//! EqualRgn, PtInRegion, RectInRegion, les régions d'un
 //! processus rendues à sa fin.
 
 use alloc::sync::Arc;
@@ -25,8 +25,8 @@ use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::gdi::{
-    objt, RgnAttr32, RgnDataHeader32, ATTR_RGN_DIRTY, ATTR_RGN_VALID, LO_REGION_TYPE, NULLREGION, RDH_RECTANGLES,
-    SIMPLEREGION,
+    objt, RgnAttr32, RgnDataHeader32, ATTR_RGN_DIRTY, ATTR_RGN_VALID, ERROR, LO_REGION_TYPE, NULLREGION,
+    RDH_RECTANGLES, SIMPLEREGION,
 };
 use abi::ntstatus::NtStatus;
 use abi::user::Rect32;
@@ -177,6 +177,30 @@ pub fn create(region: Region) -> Result<u32, NtStatus> {
     created
 }
 
+/// MIN_COORD et MAX_COORD : les bornes des coordonnées d'une région.
+const MIN_COORD: i32 = i32::MIN / 16;
+const MAX_COORD: i32 = i32::MAX / 16;
+
+/// REGION_bOffsetRgn, puis REGION_Complexity : `region` se déplace de `dx`,
+/// `dy` ; rend sa complexité, ou ERROR, sans rien changer, si elle sortait des
+/// coordonnées ([`MIN_COORD`], [`MAX_COORD`]). Une région vide le reste.
+pub fn offset(region: &mut Region, dx: i32, dy: i32) -> i32 {
+    let bounds = region.bounds();
+    let fits = |low: i32, high: i32, by: i32| {
+        let coordinates = MIN_COORD..=MAX_COORD;
+        coordinates.contains(&by)
+            && coordinates.contains(&low.saturating_add(by))
+            && coordinates.contains(&high.saturating_add(by))
+    };
+    if !region.is_empty() && (dx, dy) != (0, 0) {
+        if !fits(bounds.left, bounds.right, dx) || !fits(bounds.top, bounds.bottom, dy) {
+            return ERROR;
+        }
+        region.offset(dx, dy);
+    }
+    region.complexity()
+}
+
 /// REGION_LockRgn : la région de `hrgn`, si elle est au processus courant.
 ///
 /// # IRQL
@@ -208,6 +232,26 @@ mod tests {
         assert!(synced(old.clone(), &attr(ATTR_RGN_DIRTY, NULLREGION, RECT)).is_empty());
         assert_eq!(synced(old.clone(), &attr(ATTR_RGN_VALID, NULLREGION, RECT)), old, "not changed");
         assert_eq!(synced(old.clone(), &attr(ATTR_RGN_DIRTY, COMPLEXREGION, RECT)), old, "corrupted: ignored");
+    }
+
+    #[test]
+    fn a_region_moves_within_the_coordinates() {
+        let mut region = Region::from_rect(Rect::new(0, 0, 10, 10));
+        region.subtract_rect(Rect::new(5, 5, 10, 10));
+        let still = region.clone();
+        assert_eq!(offset(&mut region, -8, -28), COMPLEXREGION);
+        assert_eq!(region, still.offset_by(-8, -28));
+        assert_eq!(region.bounds(), Rect::new(-8, -28, 2, -18));
+        // To the last coordinates, not beyond, nor by more than they span.
+        assert_eq!(offset(&mut region, MAX_COORD - 2, MIN_COORD + 28), COMPLEXREGION);
+        assert_eq!(region.bounds(), Rect::new(MAX_COORD - 10, MIN_COORD, MAX_COORD, MIN_COORD + 10));
+        let edge = region.clone();
+        for (dx, dy) in [(1, 0), (0, -1), (MIN_COORD - 1, 0), (i32::MIN, i32::MAX), (0, i32::MIN)] {
+            assert_eq!(offset(&mut region, dx, dy), ERROR, "{dx}, {dy}");
+            assert_eq!(region, edge, "unchanged");
+        }
+        // An empty region has nowhere to be.
+        assert_eq!(offset(&mut Region::default(), i32::MAX, i32::MIN), NULLREGION);
     }
 
     #[test]

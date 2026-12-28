@@ -500,6 +500,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`queue::QueueState::key_target` : celle qui a alors le clavier, sinon la fenêtre active en touche système) ; ce
   qu'on tape pendant qu'un programme est occupé suit le clavier. Un écart voulu avec ReactOS ; scénario `type-ahead`
   (`tests/native/typeahd1.c`).
+  M6, étape 52 : ce que Firefox demande à GDI : la transformation du monde identité (`gdi::dc::modify_world_transform` :
+  `cairo` la pose avant chaque texte ; une échelle ou une rotation est encore refusée), OffsetRgn d'une région complexe
+  (`gdi::rgnobj::offset`), les mesures d'un glyphe (`font::glyph_metrics`) ; scénario `text`.
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité

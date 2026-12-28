@@ -75,3 +75,9 @@ DescribePixelFormat@16
 ChoosePixelFormat@8
 SetPixelFormat@12
 SwapBuffers@4
+SetGraphicsMode@8
+SetWorldTransform@8
+ModifyWorldTransform@12
+GetWorldTransform@8
+GetGlyphOutlineW@28
+OffsetRgn@12

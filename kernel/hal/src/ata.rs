@@ -567,11 +567,12 @@ const FLUSH_TIMEOUT_MS: u64 = 30_000;
 /// Les lectures de l'état sans que le compteur de performance avance après
 /// lesquelles une attente cesse : sans le TSC, le compteur est le temps
 /// d'interruption, figé si les interruptions sont masquées.
-const FROZEN_CLOCK_READS: u32 = 10_000_000;
+pub(crate) const FROZEN_CLOCK_READS: u32 = 10_000_000;
 
 /// La fin d'une attente : `limit` tops d'une horloge depuis son début, ou
-/// `frozen_reads` lectures de suite où elle n'avance pas.
-struct Deadline {
+/// `frozen_reads` lectures de suite où elle n'avance pas. Aussi celle des
+/// pilotes de `drivers/storage` ([`crate::disk::wait_for`]).
+pub(crate) struct Deadline {
     start: u64,
     limit: u64,
     last: u64,
@@ -580,12 +581,12 @@ struct Deadline {
 }
 
 impl Deadline {
-    fn new(start: u64, limit: u64, frozen_reads: u32) -> Self {
+    pub(crate) fn new(start: u64, limit: u64, frozen_reads: u32) -> Self {
         Self { start, limit, last: start, frozen: 0, frozen_reads }
     }
 
     /// L'attente doit finir : l'horloge dit `now`.
-    fn passed(&mut self, now: u64) -> bool {
+    pub(crate) fn passed(&mut self, now: u64) -> bool {
         self.frozen = if now == self.last { self.frozen + 1 } else { 0 };
         self.last = now;
         now.wrapping_sub(self.start) >= self.limit || self.frozen >= self.frozen_reads
