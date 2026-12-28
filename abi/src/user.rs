@@ -622,6 +622,9 @@ pub const HSHELL_WINDOWCREATED: u32 = 1;
 pub const HSHELL_WINDOWDESTROYED: u32 = 2;
 pub const HSHELL_WINDOWACTIVATED: u32 = 4;
 pub const HSHELL_REDRAW: u32 = 6;
+/// HSHELL_TASKMAN: the shell is asked for its task list (Ctrl+Esc, the
+/// Windows key alone); `lParam` is 0.
+pub const HSHELL_TASKMAN: u32 = 7;
 pub const HSHELL_LANGUAGE: u32 = 8;
 pub const HSHELL_APPCOMMAND: u32 = 12;
 /// HSHELL_RUDEAPPACTIVATED: a full-screen window activated

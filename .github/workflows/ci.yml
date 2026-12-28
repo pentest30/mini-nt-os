@@ -432,8 +432,8 @@ jobs:
             userland: true
             native: true
             fsck: true
-          - name: explorer's folders and Start menu, OLE's clipboard, Program Files (M6, M7)
-            args: --scenario folder-view --scenario start-programs --scenario ole-clipboard --scenario program-files
+          - name: explorer's folders and Start menu, by the keyboard too, OLE's clipboard, Program Files (M6, M7, M9)
+            args: --scenario folder-view --scenario start-programs --scenario start-menu-keys --scenario ole-clipboard --scenario program-files
             userland: true
             native: true
             fsck: true

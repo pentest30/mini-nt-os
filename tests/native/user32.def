@@ -240,6 +240,8 @@ RegisterShellHookWindow@4
 DeregisterShellHookWindow@4
 SetTaskmanWindow@4
 GetTaskmanWindow@0
+GetShellWindow@0
+SetShellWindow@4
 SwitchToThisWindow@8
 ShowWindowAsync@8
 wsprintfA

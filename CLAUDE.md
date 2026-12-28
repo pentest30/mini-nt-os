@@ -437,7 +437,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `rebar` (`tests/native/rebar1.c`), `caption` (`tests/native/caption1.c`), `folder-view` (Win+R, `C:\WINDOWS`).
   Les raccourcis clavier (`win32k::hotkey` : NtUserRegisterHotKey, NtUserUnregisterHotKey, WM_HOTKEY au clavier,
   Ctrl+Échap de la fenêtre du shell) : `winlogon` reçoit Ctrl+Alt+Suppr (la SAS : « Security », « Unlock
-  Computer »), Win+R d'`explorer` ouvre « Run » ; scénario `hotkey` (`tests/native/hotkey1.c`).
+  Computer »), Win+R d'`explorer` ouvre « Run » ; scénario `hotkey` (`tests/native/hotkey1.c`). Ctrl+Échap et la
+  touche Windows seule (`hotkey::WINDOWS_KEY`) ouvrent le menu Démarrer par HSHELL_TASKMAN ; scénario
+  `start-menu-keys` (`tests/native/startmn1.c`).
   M6, étape 37 : le menu de la fenêtre (`win32k::sysmenu` : le menu système dans `WND.SystemMenu`, le gabarit
   SYSMENU de `user32` par le rappel LoadMenu, ses glyphes de Marlett, ses items selon l'état de la fenêtre ;
   NtUserGetSystemMenu, NtUserSetSystemMenu ; HTSYSMENU ; le clic sur l'icône, Alt+Espace, le double-clic qui

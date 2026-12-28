@@ -27,6 +27,20 @@
  * 10. ShowWindowAsync of another thread's window, what a taskbar's button
  *    does to minimize the active window: minimized, then restored
  *    (WM_ASYNC_SHOWWINDOW, handled by win32k in the window's thread).
+ * Then the keys of the Start menu (hotkey.c: co_UserProcessHotKeys), which
+ * neither Ctrl+Esc nor the Windows key opened: explorer's taskbar opens it
+ * on HSHELL_TASKMAN, which win32k never sent. With a shell window
+ * (SetShellWindow) and another window in front, the scenario types, each
+ * time followed by Space:
+ * 11. Ctrl+Esc: HSHELL_TASKMAN, SC_TASKLIST to the shell window, no Esc key
+ *    in front;
+ * 12. the Windows key alone: the same, and its release still a key in front;
+ *    it is a hot key of the system, which RegisterHotKey refuses;
+ * 13. Win+R, a hot key of the window in front: only that;
+ * 14. the Windows key and Esc eaten by a low-level keyboard hook, as a
+ *    full-screen game does: nothing for either;
+ * 15. the shell window destroyed: nothing but the key;
+ * 16. another shell window (explorer started again): the Windows key as in 12.
  * Each result goes to the debug port (DbgPrint), where the scenario looks
  * for it.
  *
@@ -47,6 +61,7 @@ typedef long LPARAM;
 typedef long LRESULT;
 typedef unsigned short WCHAR;
 typedef LRESULT(__stdcall *WNDPROC)(HWND, UINT, WPARAM, LPARAM);
+typedef LRESULT(__stdcall *HOOKPROC)(int, WPARAM, LPARAM);
 
 typedef struct {
     LONG left, top, right, bottom;
@@ -78,10 +93,16 @@ typedef struct {
     int iWidth, iHorzGap, iVertGap, iArrange;
 } MINIMIZEDMETRICS;
 
+typedef struct {
+    DWORD vkCode, scanCode, flags, time;
+    UINT dwExtraInfo;
+} KBDLLHOOKSTRUCT;
+
 #define HSHELL_WINDOWCREATED 1
 #define HSHELL_WINDOWDESTROYED 2
 #define HSHELL_WINDOWACTIVATED 4
 #define HSHELL_REDRAW 6
+#define HSHELL_TASKMAN 7
 #define SPI_GETMINIMIZEDMETRICS 0x002B
 #define SPI_SETMINIMIZEDMETRICS 0x002C
 #define SM_ARRANGE 56
@@ -92,6 +113,18 @@ typedef struct {
 #define SW_RESTORE 9
 #define WM_DESTROY 0x0002
 #define WM_CLOSE 0x0010
+#define WM_KEYDOWN 0x0100
+#define WM_KEYUP 0x0101
+#define WM_SYSCOMMAND 0x0112
+#define WM_HOTKEY 0x0312
+#define SC_TASKLIST 0xF130
+#define VK_ESCAPE 0x1B
+#define VK_SPACE 0x20
+#define VK_LWIN 0x5B
+#define MOD_WIN 0x0008
+#define WH_KEYBOARD_LL 13
+#define HC_ACTION 0
+#define KLF_ACTIVATE 0x00000001
 #define WS_OVERLAPPEDWINDOW 0x00CF0000
 #define WS_POPUP 0x80000000
 #define WS_EX_TOOLWINDOW 0x00000080
@@ -113,6 +146,7 @@ __declspec(dllimport) BOOL __stdcall SetEvent(HANDLE event);
 __declspec(dllimport) void __stdcall Sleep(DWORD milliseconds);
 __declspec(dllimport) DWORD __stdcall WaitForSingleObject(HANDLE handle, DWORD milliseconds);
 
+__declspec(dllimport) LRESULT __stdcall CallNextHookEx(HANDLE hook, int code, WPARAM w, LPARAM l);
 __declspec(dllimport) HDESK __stdcall CreateDesktopW(const WCHAR *name, const WCHAR *device, void *mode, DWORD flags,
                                                     DWORD access, void *attributes);
 __declspec(dllimport) HWINSTA __stdcall CreateWindowStationW(const WCHAR *name, DWORD flags, DWORD access,
@@ -129,22 +163,30 @@ __declspec(dllimport) int __stdcall GetSystemMetrics(int index);
 __declspec(dllimport) HWND __stdcall GetTaskmanWindow(void);
 __declspec(dllimport) BOOL __stdcall GetWindowRect(HWND window, RECT *rect);
 __declspec(dllimport) BOOL __stdcall IsIconic(HWND window);
+__declspec(dllimport) HANDLE __stdcall LoadKeyboardLayoutW(const WCHAR *klid, UINT flags);
 __declspec(dllimport) BOOL __stdcall PeekMessageW(MSG *message, HWND window, UINT min, UINT max, UINT remove);
 __declspec(dllimport) void __stdcall SwitchToThisWindow(HWND window, BOOL alt_tab);
 __declspec(dllimport) BOOL __stdcall PostMessageW(HWND window, UINT message, WPARAM w, LPARAM l);
 __declspec(dllimport) void __stdcall PostQuitMessage(int code);
 __declspec(dllimport) unsigned short __stdcall RegisterClassW(const WNDCLASSW *class_info);
+__declspec(dllimport) BOOL __stdcall RegisterHotKey(HWND window, int id, UINT modifiers, UINT vk);
 __declspec(dllimport) BOOL __stdcall RegisterLogonProcess(DWORD process, BOOL logon);
 __declspec(dllimport) BOOL __stdcall RegisterShellHookWindow(HWND window);
 __declspec(dllimport) UINT __stdcall RegisterWindowMessageW(const WCHAR *name);
+__declspec(dllimport) HWND __stdcall GetForegroundWindow(void);
+__declspec(dllimport) HWND __stdcall GetFocus(void);
+__declspec(dllimport) BOOL __stdcall SetForegroundWindow(HWND window);
 __declspec(dllimport) BOOL __stdcall SetProcessWindowStation(HWINSTA station);
+__declspec(dllimport) BOOL __stdcall SetShellWindow(HWND window);
 __declspec(dllimport) BOOL __stdcall SetTaskmanWindow(HWND window);
 __declspec(dllimport) BOOL __stdcall SetThreadDesktop(HDESK desktop);
+__declspec(dllimport) HANDLE __stdcall SetWindowsHookExW(int id, HOOKPROC procedure, HANDLE module, DWORD thread);
 __declspec(dllimport) BOOL __stdcall SetWindowTextW(HWND window, const WCHAR *text);
 __declspec(dllimport) BOOL __stdcall ShowWindow(HWND window, int command);
 __declspec(dllimport) BOOL __stdcall ShowWindowAsync(HWND window, int command);
 __declspec(dllimport) BOOL __stdcall SwitchDesktop(HDESK desktop);
 __declspec(dllimport) BOOL __stdcall SystemParametersInfoW(UINT action, UINT param, void *pv, UINT win_ini);
+__declspec(dllimport) BOOL __stdcall UnhookWindowsHookEx(HANDLE hook);
 
 static HDESK desktop;
 static HANDLE instance, listener_ready;
@@ -178,6 +220,49 @@ static LRESULT __stdcall listener_proc(HWND window, UINT message, WPARAM w, LPAR
 static LRESULT __stdcall plain_proc(HWND window, UINT message, WPARAM w, LPARAM l)
 {
     return DefWindowProcW(window, message, w, l);
+}
+
+/* What the keys of a step gave this thread: WM_SYSCOMMAND SC_TASKLIST to the
+   shell window; WM_HOTKEY, Esc pressed and the Windows key released to the
+   window in front; Space, the last key of each step. */
+static int task_lists, hotkeys, escapes, windows_keys;
+static BOOL space;
+
+static LRESULT __stdcall shell_proc(HWND window, UINT message, WPARAM w, LPARAM l)
+{
+    if (message == WM_SYSCOMMAND && (w & 0xFFF0) == SC_TASKLIST) {
+        task_lists++;
+        return 0;
+    }
+    return DefWindowProcW(window, message, w, l);
+}
+
+static LRESULT __stdcall front_proc(HWND window, UINT message, WPARAM w, LPARAM l)
+{
+    switch (message) {
+    case WM_HOTKEY:
+        hotkeys++;
+        return 0;
+    case WM_KEYDOWN:
+        escapes += w == VK_ESCAPE;
+        space |= w == VK_SPACE;
+        return 0;
+    case WM_KEYUP:
+        windows_keys += w == VK_LWIN;
+        return 0;
+    }
+    return DefWindowProcW(window, message, w, l);
+}
+
+/* Like a full-screen game: the Windows key and Esc go no further. */
+static LRESULT __stdcall no_menu_keys(int code, WPARAM w, LPARAM l)
+{
+    if (code == HC_ACTION) {
+        DWORD key = ((const KBDLLHOOKSTRUCT *)l)->vkCode;
+        if (key == VK_LWIN || key == VK_ESCAPE)
+            return 1;
+    }
+    return CallNextHookEx(0, code, w, l);
 }
 
 static DWORD __stdcall listener_thread(void *parameter)
@@ -231,6 +316,36 @@ static int seen(LONG from, LONG code, HWND window)
     return found;
 }
 
+/* This thread takes what waits in its queue, events included. */
+static void drain(void)
+{
+    MSG message;
+    while (PeekMessageW(&message, 0, 0, 0, PM_REMOVE))
+        DispatchMessageW(&message);
+}
+
+/* The scenario types the keys of `step`, then Space; what they gave. */
+static void type_keys(int step, const char *what)
+{
+    LONG from = event_count;
+    MSG message;
+
+    task_lists = hotkeys = escapes = windows_keys = 0;
+    space = 0;
+    DbgPrint("[shellhook] type %d\n", step);
+    while (!space && GetMessageW(&message, 0, 0, 0) > 0)
+        DispatchMessageW(&message);
+    settle();
+    DbgPrint("[shellhook] step %d: %s: HSHELL_TASKMAN %d, SC_TASKLIST %d; in front: WM_HOTKEY %d, Esc %d, the Windows "
+             "key released %d\n",
+             step, what, seen(from, HSHELL_TASKMAN, 0), task_lists, hotkeys, escapes, windows_keys);
+}
+
+static HWND create_shell(void)
+{
+    return CreateWindowExW(0, L"ShellHookShell", L"Shell", WS_POPUP, 0, 0, 640, 480, 0, 0, instance, 0);
+}
+
 static HWND create(DWORD ex_style, DWORD style, HWND owner, const WCHAR *title)
 {
     return CreateWindowExW(ex_style, L"ShellHookPlain", title, style, 100, 100, 300, 200, owner, 0, instance, 0);
@@ -238,13 +353,15 @@ static HWND create(DWORD ex_style, DWORD style, HWND owner, const WCHAR *title)
 
 DWORD __stdcall GuiStartup(void)
 {
-    WNDCLASSW listener_class = {0}, plain_class = {0};
+    WNDCLASSW listener_class = {0}, plain_class = {0}, shell_class = {0}, front_class = {0};
     MINIMIZEDMETRICS metrics = {0}, read_back = {0};
     HANDLE thread;
-    HWND app, tool, owned, late;
+    HANDLE hook;
+    HWND app, tool, owned, late, shell, front;
     RECT rect = {0, 0, 0, 0};
     LONG from;
-    BOOL got, set, again;
+    BOOL got, set, again, claimed, hotkey;
+    DWORD error;
     int arrange_before;
 
     if (!take_a_desktop()) {
@@ -259,7 +376,15 @@ DWORD __stdcall GuiStartup(void)
     plain_class.proc = plain_proc;
     plain_class.instance = instance;
     plain_class.name = L"ShellHookPlain";
-    if (!shell_message || !RegisterClassW(&listener_class) || !RegisterClassW(&plain_class)) {
+    shell_class.proc = shell_proc;
+    shell_class.instance = instance;
+    shell_class.name = L"ShellHookShell";
+    front_class.proc = front_proc;
+    front_class.instance = instance;
+    front_class.name = L"ShellHookFront";
+    if (!shell_message || !RegisterClassW(&listener_class) || !RegisterClassW(&plain_class) ||
+        !RegisterClassW(&shell_class) || !RegisterClassW(&front_class) ||
+        !LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE)) {
         DbgPrint("[shellhook] setup failed (error %lu)\n", GetLastError());
         ExitProcess(1);
     }
@@ -367,6 +492,54 @@ DWORD __stdcall GuiStartup(void)
     metrics.iArrange &= ~ARW_HIDE;
     SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof metrics, &metrics, 0);
     DestroyWindow(late);
+
+    /* 11. Ctrl+Esc, a shell window and a window in front. Step 10 put the
+       other thread's window in front: this thread first takes the
+       deactivation that waits for it. win32k would otherwise apply it after
+       the window below is in front, which would lose the keyboard (a defect
+       of its own: docs/compat/m6-fenetres.md, step 43). */
+    drain();
+    again = RegisterShellHookWindow(listener);
+    shell = create_shell();
+    claimed = shell && SetShellWindow(shell);
+    front = CreateWindowExW(0, L"ShellHookFront", L"Front", WS_OVERLAPPEDWINDOW, 100, 100, 300, 200, 0, 0, instance, 0);
+    ShowWindow(front, SW_SHOW);
+    SetForegroundWindow(front);
+    settle();
+    drain();
+    DbgPrint("[shellhook] a shell window %d, the listener registered %d, the keyboard to the window in front %d\n",
+             claimed, again, GetForegroundWindow() == front && GetFocus() == front);
+    type_keys(11, "Ctrl+Esc");
+
+    /* 12. The Windows key alone. */
+    hotkey = RegisterHotKey(front, 1, MOD_WIN, 0);
+    error = GetLastError();
+    DbgPrint("[shellhook] RegisterHotKey of the Windows key alone %d, error %lu\n", hotkey, error);
+    type_keys(12, "the Windows key");
+
+    /* 13. Win+R. */
+    hotkey = RegisterHotKey(front, 2, MOD_WIN, 'R');
+    DbgPrint("[shellhook] RegisterHotKey of Win+R %d\n", hotkey);
+    type_keys(13, "Win+R");
+
+    /* 14. Both, eaten by a hook. */
+    hook = SetWindowsHookExW(WH_KEYBOARD_LL, no_menu_keys, instance, 0);
+    DbgPrint("[shellhook] a low-level hook %d\n", hook != 0);
+    type_keys(14, "both keys eaten");
+    UnhookWindowsHookEx(hook);
+
+    /* 15. No shell. */
+    DestroyWindow(shell);
+    SetForegroundWindow(front);
+    type_keys(15, "the Windows key without a shell");
+
+    /* 16. Another shell. */
+    shell = create_shell();
+    claimed = shell && SetShellWindow(shell);
+    DbgPrint("[shellhook] another shell window %d\n", claimed);
+    type_keys(16, "the Windows key");
+    DestroyWindow(front);
+    DestroyWindow(shell);
 
     PostMessageW(listener, WM_CLOSE, 0, 0);
     WaitForSingleObject(thread, INFINITE);
