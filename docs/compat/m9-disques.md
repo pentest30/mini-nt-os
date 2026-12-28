@@ -79,8 +79,9 @@ RAID (la classe PCI 01:04, le réglage « RAID » ou « RST » de certains BIOS)
 - **Le disque** est le premier espace de noms (*namespace*) qui a des secteurs, parmi les seize premiers numéros : un PC en a un.
 - **Une demande** plus longue que ce que le contrôleur prend en une commande (MDTS) en donne plusieurs.
 - **Une commande refusée** est redonnée une fois si le contrôleur dit qu'elle peut passer (le bit DNR à 0).
-- **Un contrôleur muet, en panne ou débranché** est arrêté pour de bon : il n'écrit plus en mémoire, et chaque demande suivante
-  échoue aussitôt. Les délais sont ceux d'AHCI ; ceux du démarrage sont donnés par le contrôleur (CAP.TO).
+- **Un contrôleur muet, en panne ou débranché** est arrêté pour de bon, et chaque demande suivante échoue aussitôt. S'il ne
+  s'arrête pas, il peut encore finir la commande qu'il a : sa mémoire ne change donc plus, sans quoi les données d'une écriture
+  refusée iraient dans les secteurs de cette commande. Les délais sont ceux d'AHCI ; ceux du démarrage sont donnés par le contrôleur (CAP.TO).
 - **À l'arrêt du système**, une fois tout écrit, chaque contrôleur NVMe reçoit un arrêt normal (CC.SHN) et le temps qu'il demande
   pour finir (RTD3E, de 5 à 30 s) : `storage::shut_down`, appelé par NtShutdownSystem. Sans lui, un disque compte une coupure
   de courant. Ses files ne sont pas détruites avant, ce que la spécification conseille (7.6.2) : aucune commande n'y attend.

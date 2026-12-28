@@ -179,11 +179,23 @@ impl<R: Registers, H: Host> Engine<R, H> {
         })
     }
 
+    /// Whether the disk still takes commands. Of one that is lost, the controller
+    /// may not have stopped: the memory that it reads must no longer change.
+    fn check(&self) -> Result<(), Failure> {
+        self.lost.map_or(Ok(()), Err)
+    }
+
+    /// Puts `data` in the buffer, for a write. Not for a disk that is lost: its
+    /// controller could write them where the command that it still has goes.
+    fn fill(&mut self, data: &[u8]) -> Result<(), Failure> {
+        self.check()?;
+        self.buffer.copy_in(0, data);
+        Ok(())
+    }
+
     /// A command that the controller says may pass is given once more.
     fn run(&mut self, command: &Command, milliseconds: u64) -> Result<(), Failure> {
-        if let Some(why) = self.lost {
-            return Err(why);
-        }
+        self.check()?;
         let mut result = self.controller.run(&mut self.sectors, command, milliseconds);
         if let Err(Trouble::Refused(_, true)) = result {
             result = self.controller.run(&mut self.sectors, command, milliseconds);
@@ -225,7 +237,7 @@ impl<R: Registers + Send + Sync, H: Host> Drive for Disk<R, H> {
         }
         let mut engine = self.engine.lock();
         for (lba, at, bytes) in self.parts(lba, data.len()) {
-            engine.buffer.copy_in(0, &data[at..at + bytes]);
+            engine.fill(&data[at..at + bytes])?;
             let command = self.transfer(&engine, WRITE, lba, bytes);
             engine.run(&command, TRANSFER_MS)?;
         }
@@ -239,9 +251,7 @@ impl<R: Registers + Send + Sync, H: Host> Drive for Disk<R, H> {
 
     fn shut_down(&self) -> Result<(), Failure> {
         let mut engine = self.engine.lock();
-        if let Some(why) = engine.lost {
-            return Err(why);
-        }
+        engine.check()?;
         engine.lost = Some("it was shut down".into());
         engine.controller.shut_down(self.shutdown_ms)
     }

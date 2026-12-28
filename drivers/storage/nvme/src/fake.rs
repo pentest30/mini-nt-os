@@ -38,6 +38,9 @@ pub enum Fault {
     WrongNumber,
     /// The controller is pulled out.
     Gone,
+    /// No answer, and the controller does not stop: it still has the command, and
+    /// does it when the test says so ([`Fake::finish`]).
+    Late,
 }
 
 /// A queue, as the controller knows it.
@@ -63,6 +66,8 @@ pub struct State {
     pub commands: Mutex<Vec<(u8, u64, u32)>>,
     pub admin: Mutex<Vec<u8>>,
     pub faults: Mutex<Vec<Fault>>,
+    /// The command that the controller still has ([`Fault::Late`]).
+    late: Mutex<Option<Vec<u32>>>,
     /// The power of two of the most pages of a command.
     pub limit: Mutex<u8>,
     gone: AtomicBool,
@@ -111,6 +116,7 @@ impl Fake {
             commands: Mutex::default(),
             admin: Mutex::default(),
             faults: Mutex::default(),
+            late: Mutex::default(),
             limit: Mutex::new(0),
             gone: AtomicBool::new(false),
             clock: AtomicU64::new(0),
@@ -131,6 +137,12 @@ impl Fake {
 
     pub fn commands(&self) -> Vec<(u8, u64, u32)> {
         std::mem::take(&mut *self.0.commands.lock().unwrap())
+    }
+
+    /// Does the command that the controller still has, with what its memory holds now.
+    pub fn finish(&self) {
+        let words = self.0.late.lock().unwrap().take().expect("a command that it still has");
+        self.transfer(&words);
     }
 
     pub fn clock(&self) -> u64 {
@@ -158,6 +170,9 @@ impl Fake {
             self.set(CSTS, READY);
         } else if old & !value & ENABLE != 0 {
             assert_ne!(self.get(CSTS) & READY, 0, "3.1.5: stopped before it started");
+            if self.0.late.lock().unwrap().is_some() {
+                return;
+            }
             *self.0.queues.lock().unwrap() = [None; 2];
             self.set(CSTS, 0);
         }
@@ -196,6 +211,11 @@ impl Fake {
         match fault {
             Some(Fault::Silent) => {
                 self.0.queues.lock().unwrap()[index / 2] = Some(pair);
+                return;
+            }
+            Some(Fault::Late) => {
+                self.0.queues.lock().unwrap()[index / 2] = Some(pair);
+                *self.0.late.lock().unwrap() = Some(words);
                 return;
             }
             Some(Fault::Fails) => return self.set(CSTS, READY | FAILED),
