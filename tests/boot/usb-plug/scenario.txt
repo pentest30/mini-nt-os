@@ -1,0 +1,50 @@
+# M9 (docs/compat/m9-usb.md): what is plugged in and pulled out while Mino runs.
+# The PC has no PS/2 and nothing on its USB ports. USB1.EXE (tests/native/usb1.c)
+# takes the place of winlogon.exe; its window says what the keyboard and the
+# mouse do.
+#
+# A keyboard comes, types, and goes while a key is down: the key repeats (the
+# driver does it, a USB keyboard does not), then comes up, though the keyboard is
+# no longer there to say so. A mouse goes with its button down: it comes up. A
+# tablet and a hub come; then another keyboard, on a port already used, whose
+# Escape ends the program.
+features = test-smss
+requires = userland, native
+initial-command = USB1.EXE
+cpus     = default, intel
+smp      = 2
+timeout  = 120
+ps2      = off
+usb      = qemu-xhci
+
+keys = [usb1] waiting => plug:usb0-1=usb-kbd:full
+keys = : 0627:0001, full speed: keyboard => a
+keys = [usb1] up 41, once => hold:6000:b
+keys = [usb1] 42 repeats => unplug:usb0-1
+keys = [usb1] up 42, => plug:usb0-2=usb-mouse
+keys = : 0627:0001, high speed: mouse => press:1
+keys = [usb1] left button down => unplug:usb0-2
+keys = [usb1] left button up => plug:usb0-3=usb-tablet plug:usb0-4=usb-hub
+keys = full speed: no driver for it => plug:usb0-1=usb-kbd
+keys = : 0627:0001, high speed: keyboard => esc
+
+expect = [usb1] waiting
+expect = : 0627:0001, full speed: keyboard
+expect = [usb1] down 41
+expect = [usb1] char 61
+expect = [usb1] up 41, once
+expect = [usb1] down 42
+expect = [usb1] 42 repeats
+expect = [usb1] up 42, repeated
+expect = : unplugged
+expect = : 0627:0001, high speed: mouse
+expect = [usb1] left button down
+expect = [usb1] left button up
+expect = : 0627:0001, high speed: tablet
+expect = : 0409:55aa, full speed: no driver for it
+expect = : 0627:0001, high speed: keyboard
+expect = [usb1] down 1b
+expect = [usb1] done
+expect = ): exit status 0x0000600d
+forbid = *** STOP:
+forbid = left alone

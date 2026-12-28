@@ -14,7 +14,7 @@
 //! WI7e Ch.3 "Trap Dispatching" §I/O Interrupt Handling
 //! ReactOS drivers/keyboard/i8042prt/
 
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use x86_64::instructions::port::Port;
 
 const PS2_DATA: u16 = 0x60;
@@ -39,6 +39,37 @@ static DROPPED: AtomicUsize = AtomicUsize::new(0);
 /// Any level.
 pub fn dropped() -> usize {
     DROPPED.load(Ordering::Relaxed)
+}
+
+/// Whether the machine has an 8042 ([`detect`]).
+static PRESENT: AtomicBool = AtomicBool::new(false);
+
+/// Whether the machine has an 8042, the controller of a PS/2 keyboard and
+/// mouse. A recent PC may have none: its keyboard is on USB.
+///
+/// # IRQL
+/// Any level.
+pub fn controller_present() -> bool {
+    PRESENT.load(Ordering::Relaxed)
+}
+
+/// Whether the status `byte` comes from an 8042. A port that no device answers
+/// reads as all ones; an 8042 never does at rest: that would be a parity error
+/// and a timeout at once.
+const fn answers(status: u8) -> bool {
+    status != 0xFF
+}
+
+/// Looks for the 8042, whose commands wait for its status: without one, each
+/// would wait its bound for nothing, and `FF` would pass for a key.
+///
+/// # IRQL
+/// At boot, interrupts disabled.
+pub(crate) fn detect() -> bool {
+    // SAFETY: reading the 8042's status port changes nothing, at CPL 0.
+    let present = answers(unsafe { Port::<u8>::new(PS2_STATUS).read() });
+    PRESENT.store(present, Ordering::Relaxed);
+    present
 }
 
 /// What the IRQ1 ISR calls once a byte is in the ring (0: nothing).
@@ -230,7 +261,7 @@ fn wait_input_clear() {
 ///
 /// # Safety
 /// Must be called with interrupts disabled (the IRQ1 handler would race the
-/// controller setup), at CPL 0.
+/// controller setup), at CPL 0, on a machine that has an 8042 ([`detect`]).
 pub unsafe fn controller_enable_keyboard() {
     // SAFETY: interrupts disabled (the caller's contract); every access is
     // a port read/write of the i8042 controller, always safe at CPL 0.
@@ -480,5 +511,17 @@ fn scancode_to_ascii(sc: u8) -> Option<u8> {
         None
     } else {
         Some(c)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_port_that_nobody_answers_is_no_controller() {
+        assert!(!answers(0xFF));
+        // QEMU's 8042 at rest, VirtualBox's, one with a mouse byte waiting.
+        assert!([0x1C, 0x14, 0x3D].into_iter().all(answers));
     }
 }

@@ -221,6 +221,74 @@ pub enum Vga {
     Vmware,
 }
 
+/// A controller of USB ports and what is plugged in it (`usb =` of a scenario).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Usb {
+    /// QEMU's model: one of [`Usb::CONTROLLERS`].
+    pub controller: String,
+    /// What is plugged in, in the order of the ports.
+    pub devices: Vec<UsbDevice>,
+}
+
+impl Usb {
+    /// An xHCI that interrupts by MSI-X, and NEC's, by MSI.
+    const CONTROLLERS: [&str; 2] = ["qemu-xhci", "nec-usb-xhci"];
+
+    /// `CONTROLLER DEVICE…`.
+    pub fn parse(value: &str) -> Result<Self> {
+        let mut words = value.split_whitespace();
+        let controller = words.next().unwrap_or_default();
+        if !Self::CONTROLLERS.contains(&controller) {
+            return Err(format!("usb: `{controller}` is not one of {:?}", Self::CONTROLLERS));
+        }
+        let devices = words.map(UsbDevice::parse).collect::<Result<_>>()?;
+        Ok(Self { controller: controller.to_string(), devices })
+    }
+}
+
+/// A USB device: one of QEMU's models ([`UsbDevice::MODELS`]), `:full` after it
+/// for one of full speed (12 Mbit/s) instead of high speed. QEMU has none of low
+/// speed, which many real mice and keyboards are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsbDevice {
+    model: String,
+    full_speed: bool,
+}
+
+impl UsbDevice {
+    const MODELS: [&str; 5] = ["usb-kbd", "usb-mouse", "usb-tablet", "usb-storage", "usb-hub"];
+
+    pub fn parse(word: &str) -> Result<Self> {
+        let (model, full_speed) = match word.strip_suffix(":full") {
+            Some(model) => (model, true),
+            None => (word, false),
+        };
+        if !Self::MODELS.contains(&model) {
+            return Err(format!("usb: `{model}` is not one of {:?}", Self::MODELS));
+        }
+        Ok(Self { model: model.to_string(), full_speed })
+    }
+
+    /// QEMU's description of the device, plugged into the controller of the place
+    /// `id` ([`usb_place`]), whose name it takes. A stick holds nothing
+    /// ([`EMPTY_STICK`]).
+    pub fn describe(&self, id: &str) -> String {
+        let controller = id.split('-').next().unwrap_or(id);
+        let speed = if self.full_speed { ",usb_version=1" } else { "" };
+        let drive = if self.model == "usb-storage" { ",drive=stick" } else { "" };
+        format!("{},id={id},bus={controller}.0{speed}{drive}", self.model)
+    }
+}
+
+/// The name of what is plugged into the controller `controller` (from 0) at the
+/// place `place` (from 1): `usb0-1`.
+fn usb_place(controller: usize, place: usize) -> String {
+    format!("usb{controller}-{place}")
+}
+
+/// A stick of 1 MiB that reads as zeroes, without a file.
+const EMPTY_STICK: &str = "driver=null-co,node-name=stick,size=1048576,read-zeroes=on";
+
 /// A virtual machine booting the ESP.
 pub struct Machine {
     pub firmware: Firmware,
@@ -240,6 +308,9 @@ pub struct Machine {
     pub sound: Option<SoundCard>,
     pub network: Network,
     pub vga: Vga,
+    /// An 8042 with its PS/2 keyboard and mouse, as QEMU's PC has.
+    pub ps2: bool,
+    pub usb: Vec<Usb>,
 }
 
 /// The network card of the guest: QEMU's Intel 82540EM (`-device e1000`) on
@@ -357,6 +428,18 @@ impl Machine {
                 // A download fills the capture: the headers of its frames do.
                 let most = if !http.is_empty() { format!(",maxlen={HEADERS}") } else { String::new() };
                 cmd.arg("-object").arg(format!("filter-dump,id=capture,netdev=net,file={capture}{most}"));
+            }
+        }
+        if !self.ps2 {
+            cmd.args(["-machine", "pc,i8042=off"]);
+        }
+        if !self.usb.is_empty() {
+            cmd.args(["-blockdev", EMPTY_STICK]);
+        }
+        for (index, usb) in self.usb.iter().enumerate() {
+            cmd.arg("-device").arg(format!("{},id=usb{index}", usb.controller));
+            for (place, device) in (1..).zip(&usb.devices) {
+                cmd.arg("-device").arg(device.describe(&usb_place(index, place)));
             }
         }
         if self.vga == Vga::Vmware {
@@ -758,7 +841,7 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 mod tests {
     use super::{
         accelerator, check_ramdisk, outside_end, parse_smp, whpx_failures, CoreClass, Cpu, Firmware, Machine, Network,
-        Options, Vga,
+        Options, Usb, Vga,
     };
     use std::path::PathBuf;
 
@@ -775,6 +858,15 @@ mod tests {
 
     /// The same, with this network card.
     fn arguments_of(accel: Option<&str>, processors: u32, vga: Vga, network: Network) -> Vec<String> {
+        arguments_for(accel, |machine| {
+            machine.processors = processors;
+            machine.vga = vga;
+            machine.network = network;
+        })
+    }
+
+    /// The same, for a plain machine that `change` completes.
+    fn arguments_for(accel: Option<&str>, change: impl FnOnce(&mut Machine)) -> Vec<String> {
         // Any existing file stands for QEMU: the command is not run.
         let qemu = std::env::current_exe().expect("the test's executable");
         let options = Options {
@@ -785,19 +877,22 @@ mod tests {
             accel: accel.map(String::from),
             host_cores: None,
         };
-        let machine = Machine {
+        let mut machine = Machine {
             firmware: Firmware::Bios(PathBuf::from("ovmf.fd")),
             esp: PathBuf::from("esp"),
             cpu: Cpu::Default,
             memory_mb: 256,
-            processors,
+            processors: 1,
             data_dir: None,
             system_disk: None,
             boot_disk: None,
             sound: None,
-            network,
-            vga,
+            network: Network::None,
+            vga: Vga::Standard,
+            ps2: true,
+            usb: Vec::new(),
         };
+        change(&mut machine);
         let command = machine.command(&options).expect("a command");
         command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()
     }
@@ -817,6 +912,32 @@ mod tests {
         assert_eq!(parse_smp("1"), Ok(1));
         assert_eq!(parse_smp("32"), Ok(32));
         assert!(parse_smp("0").is_err() && parse_smp("33").is_err() && parse_smp("").is_err());
+    }
+
+    #[test]
+    fn each_usb_controller_has_its_own_devices() {
+        let usb =
+            ["qemu-xhci usb-kbd usb-mouse:full", "nec-usb-xhci"].map(|line| Usb::parse(line).expect("a controller"));
+        let arguments = arguments_for(None, |machine| machine.usb = usb.to_vec());
+        let devices: Vec<&String> =
+            arguments.windows(2).filter(|pair| pair[0] == "-device").map(|pair| &pair[1]).collect();
+        assert_eq!(
+            devices,
+            [
+                "qemu-xhci,id=usb0",
+                "usb-kbd,id=usb0-1,bus=usb0.0",
+                "usb-mouse,id=usb0-2,bus=usb0.0,usb_version=1",
+                "nec-usb-xhci,id=usb1"
+            ]
+        );
+        assert!(Usb::parse("").is_err() && Usb::parse("usb-kbd").is_err() && Usb::parse("qemu-xhci e1000").is_err());
+    }
+
+    #[test]
+    fn a_machine_has_its_8042_unless_told_otherwise() {
+        assert!(!arguments(None).iter().any(|argument| argument == "-machine"));
+        let without = arguments_for(None, |machine| machine.ps2 = false);
+        assert!(without.windows(2).any(|pair| pair == ["-machine", "pc,i8042=off"]), "{without:?}");
     }
 
     #[test]

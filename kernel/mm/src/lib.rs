@@ -21,6 +21,7 @@ extern crate alloc;
 pub mod address_space;
 pub mod buddy;
 pub mod fault;
+pub mod io_space;
 pub mod kstack;
 pub mod paging;
 pub mod pfn;

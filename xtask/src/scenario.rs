@@ -108,6 +108,13 @@
 //!   `xtask`, whose `/N` has N bytes (`crate::http`), for one connection at a
 //!   time; several lines, several servers, each with its port. The capture then has the first 128
 //!   bytes of each frame.
+//! - `ps2 = off`: the guest has no 8042, so neither a PS/2 keyboard nor a PS/2
+//!   mouse, as a recent PC (`no-ps2`). `keys` then reach a USB keyboard only.
+//! - `usb = CONTROLLER DEVICE…`: the guest has a controller of USB ports, QEMU's
+//!   `qemu-xhci` or `nec-usb-xhci`, with these devices plugged in (`usb-kbd`,
+//!   `usb-mouse`, `usb-tablet`, `usb-hub`, `usb-storage`; `:full` after a keyboard,
+//!   a mouse or a tablet for one of full speed);
+//!   one line per controller (M9, `usb-controllers`).
 //! - `vga = vmware`: the guest has the VMware SVGA II card of QEMU (`-vga
 //!   vmware`, 2D only) instead of the standard VGA (`vmsvga-2d`).
 //! - `power-cut = BOOT => MARKER => …` (BOOT before the last): that boot ends
@@ -133,7 +140,10 @@
 //!   keys that type its characters on a US keyboard. The `keys` lines fire
 //!   in their order. `nmi` sends an NMI instead: each processor then says
 //!   what it was doing (`[nmi]` lines, `hal::nmi`), and the kernel reports
-//!   its threads (`[threads]` lines, `ke::report`).
+//!   its threads (`[threads]` lines, `ke::report`). `plug:usbC-N=DEVICE`
+//!   plugs DEVICE into the controller C (from 0) under this name, and
+//!   `unplug:usbC-N` pulls out the one that has it, those of `usb` included (N
+//!   from 1). `hold:MS:KEY` keeps a key down while the next ones go on.
 //! - `initial-command = PROGRAM.EXE`: this Win32 test program of
 //!   `tests/native/` (or of the rostests) takes the place of `winlogon.exe` on the ramdisk, so
 //!   that `smss` starts it as its initial command (with `requires =
@@ -245,6 +255,11 @@ pub struct Scenario {
     /// The guest's graphics card: `vga = vmware` (QEMU's `-vga vmware`, the
     /// VMware SVGA II), or the standard VGA without it.
     pub vga: Vga,
+    /// The guest has an 8042, with its PS/2 keyboard and mouse (all but `ps2 =
+    /// off`).
+    pub ps2: bool,
+    /// The guest's controllers of USB ports, one per `usb` line.
+    pub usb: Vec<crate::qemu::Usb>,
     /// The tones the guest must play, in order (`sound = HZ MS`), checked in
     /// `sound.wav` once QEMU has ended (`crate::wav`).
     pub sound: Vec<crate::wav::Tone>,
@@ -358,7 +373,12 @@ fn key_names(text: &str) -> std::result::Result<Vec<String>, String> {
             rest = after.trim_start();
         } else {
             let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            keys.push(rest[..end].to_string());
+            let word = &rest[..end];
+            let command = crate::screen::usb_command(word).or_else(|| crate::screen::hold_command(word));
+            if ["plug:", "unplug:", "hold:"].iter().any(|kind| word.starts_with(kind)) && command.is_none() {
+                return Err(format!("`{word}` makes no sense"));
+            }
+            keys.push(word.to_string());
             rest = rest[end..].trim_start();
         }
     }
@@ -467,6 +487,8 @@ impl Scenario {
             http: Vec::new(),
             frames: Vec::new(),
             vga: Vga::Standard,
+            ps2: true,
+            usb: Vec::new(),
             sound: Vec::new(),
             sound_gap_ms: None,
             voices: Vec::new(),
@@ -618,6 +640,11 @@ impl Scenario {
                 "frame" => sc.frames.push(value.to_string()),
                 "echo" => sc.echo = Some(crate::echo::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "http" => sc.http.push(crate::echo::parse(value).map_err(|e| format!("{}: {e}", at()))?),
+                "ps2" => match value {
+                    "off" => sc.ps2 = false,
+                    _ => return Err(format!("{}: unknown ps2 `{value}`", at())),
+                },
+                "usb" => sc.usb.push(crate::qemu::Usb::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "vga" => match value {
                     "vmware" => sc.vga = Vga::Vmware,
                     _ => return Err(format!("{}: unknown vga `{value}`", at())),
@@ -1151,6 +1178,14 @@ requires = userland
         let duplex = Scenario::parse("x", "expect = a\naudio = hda-duplex").unwrap();
         assert_eq!(duplex.audio, Some(Audio::HdaDuplex));
         assert!(Scenario::parse("x", &format!("{voices}audio = hda-duplex")).is_err(), "no sound.wav to check");
+    }
+
+    #[test]
+    fn a_guest_has_a_ps2_keyboard_unless_told_otherwise() {
+        let ps2 = |line: &str| Scenario::parse("x", &format!("expect = a\n{line}")).map(|sc| sc.ps2);
+        assert_eq!(ps2(""), Ok(true));
+        assert_eq!(ps2("ps2 = off"), Ok(false));
+        assert!(ps2("ps2 = on").is_err());
     }
 
     #[test]
