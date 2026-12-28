@@ -325,6 +325,29 @@ pub(super) fn nt_gdi_get_transform(arguments: &[u32]) -> NtStatus {
     NtStatus(u32::from(copy_to_user(u64::from(xform), &bytes).is_ok()))
 }
 
+/// NtGdiModifyWorldTransform(hdc, pxform, dwMode) : BOOL, la transformation du
+/// monde du DC change comme `dwMode` le dit de la matrice `pxform`
+/// (`win32k::gdi::dc::modify_world_transform` : l'identité seule, pour
+/// l'instant). FALSE pour un DC qui n'est pas au processus
+/// (`ERROR_INVALID_HANDLE`), une matrice illisible, ou absente (sauf avec
+/// MWT_IDENTITY), et un mode inconnu.
+pub(super) fn nt_gdi_modify_world_transform(arguments: &[u32]) -> NtStatus {
+    let [hdc, xform, mode] = arguments[..3] else { unreachable!("3 arguments") };
+    if win32k::gdi::dc::lock(hdc).is_none() {
+        return fail(ERROR_INVALID_HANDLE, 0);
+    }
+    let mut matrix = None;
+    if xform != 0 {
+        let mut bytes = [0u8; 24];
+        if copy_from_user(&mut bytes, u64::from(xform)).is_err() {
+            return NtStatus(0);
+        }
+        let value = |at: usize| f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+        matrix = Some(core::array::from_fn(|i| value(4 * i)));
+    }
+    NtStatus(u32::from(win32k::gdi::dc::modify_world_transform(mode, matrix.as_ref())))
+}
+
 /// NtGdiRectVisible(hdc, prc) : BOOL, une partie du rectangle en `prc`
 /// tombe là où le DC peint (`win32k::gdi::dc::rect_visible`) ; FALSE pour un
 /// DC qui n'est pas au processus (`ERROR_INVALID_HANDLE`) ou un rectangle
@@ -688,6 +711,50 @@ pub(super) fn nt_gdi_get_char_abc_widths_w(arguments: &[u32]) -> NtStatus {
     NtStatus(u32::from(ke::usermem::copy_to_user(u64::from(buffer), &bytes).is_ok()))
 }
 
+/// NtGdiGetGlyphOutline(hdc, wch, iFormat, pgm, cjBuf, UnsafeBuf, pmat2,
+/// bIgnoreRotation) : DWORD (ftGdiGetGlyphOutline) ; 1, et en `pgm` les
+/// mesures du glyphe de `wch` (de l'index `wch` avec GGO_GLYPH_INDEX) dans la
+/// police du DC (GGO_METRICS : `win32k::font::glyph_metrics` ; GGO_UNHINTED n'y
+/// change rien, les glyphes sont sans *hinting*, ADR-013). GDI_ERROR pour un DC
+/// qui n'est pas au processus (`ERROR_INVALID_HANDLE`), une mémoire inaccessible
+/// (`ERROR_INVALID_PARAMETER`), et ce qui n'est pas encore fait (journalisé une
+/// fois) : l'image ou le contour d'un glyphe, une matrice `pmat2` autre que
+/// l'identité.
+pub(super) fn nt_gdi_get_glyph_outline(arguments: &[u32]) -> NtStatus {
+    use abi::gdi::glyph_outline::{GLYPH_INDEX, IDENTITY_MAT2, METRICS, UNHINTED};
+    let [hdc, code, format, out, _size, _buffer, matrix, _ignore_rotation] = arguments[..8] else {
+        unreachable!("8 arguments")
+    };
+    let (face, height) = match dc_face(hdc, GDI_ERROR) {
+        Ok(found) => found,
+        Err(status) => return status,
+    };
+    let mut mat2 = IDENTITY_MAT2;
+    if matrix != 0 && copy_from_user(&mut mat2, u64::from(matrix)).is_err() {
+        return fail(ERROR_INVALID_PARAMETER, GDI_ERROR);
+    }
+    if format & !(GLYPH_INDEX | UNHINTED) != METRICS || mat2 != IDENTITY_MAT2 {
+        static REPORTED: AtomicBool = AtomicBool::new(false);
+        if !REPORTED.swap(true, Ordering::Relaxed) {
+            log::warn!("sys: GetGlyphOutline of format {format:#x}, matrix {mat2:02x?}: not yet");
+        }
+        return NtStatus(GDI_ERROR);
+    }
+    let code = code as u16;
+    let glyph = if format & GLYPH_INDEX != 0 {
+        Some(code)
+    } else {
+        win32k::font::glyph_indices(face, &[code], None).map(|glyphs| glyphs[0])
+    };
+    let Some(metrics) = glyph.and_then(|glyph| win32k::font::glyph_metrics(face, height, glyph)) else {
+        return NtStatus(GDI_ERROR);
+    };
+    match copy_to_user(u64::from(out), metrics.as_bytes()) {
+        Ok(()) => NtStatus(1),
+        Err(_) => fail(ERROR_INVALID_PARAMETER, GDI_ERROR),
+    }
+}
+
 /// NtGdiGetTextExtentExW(hdc, lpwsz, cwc, dxMax, pcCh, pdxOut, psize,
 /// flOpts) : BOOL ; écrit en `psize` l'étendue des `cwc` caractères dans la
 /// police du DC, en `pdxOut` (s'il est donné) l'étendue cumulée de chacun, en
@@ -869,6 +936,16 @@ pub(super) fn nt_gdi_get_rgn_box(arguments: &[u32]) -> NtStatus {
         Ok(()) => NtStatus(region.complexity() as u32),
         Err(_) => NtStatus(ERROR as u32),
     }
+}
+
+/// NtGdiOffsetRgn(hrgn, cx, cy) : la complexité de la région déplacée
+/// (`rgnobj::offset`) ; ERROR pour une région qui n'est pas au processus ou qui
+/// sortirait des coordonnées. `gdi32` déplace lui-même un rectangle : une
+/// région complexe vient ici.
+pub(super) fn nt_gdi_offset_rgn(arguments: &[u32]) -> NtStatus {
+    let [hrgn, dx, dy] = arguments[..3] else { unreachable!("3 arguments") };
+    let Some(object) = rgnobj::lock(hrgn) else { return NtStatus(ERROR as u32) };
+    NtStatus(object.update(|region| rgnobj::offset(region, dx as i32, dy as i32)) as u32)
 }
 
 /// NtGdiGetRegionData(hrgn, cjBuffer, lpRgnData) : la taille du RGNDATA de

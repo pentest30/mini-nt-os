@@ -577,6 +577,42 @@ pub mod transform_space {
     pub const DEVICE_TO_WORLD: u32 = 0x402;
 }
 
+/// What NtGdiModifyWorldTransform does with its matrix (`wingdi.h`).
+pub mod world_transform {
+    /// MWT_IDENTITY: the world is the page again, whatever the matrix.
+    pub const IDENTITY: u32 = 1;
+    /// MWT_LEFTMULTIPLY, MWT_RIGHTMULTIPLY: combined with the current one.
+    pub const LEFT_MULTIPLY: u32 = 2;
+    pub const RIGHT_MULTIPLY: u32 = 3;
+    /// MWT_SET: SetWorldTransform.
+    pub const SET: u32 = 4;
+}
+
+/// The formats of GetGlyphOutline (`wingdi.h`).
+pub mod glyph_outline {
+    /// GGO_METRICS: its GLYPHMETRICS alone.
+    pub const METRICS: u32 = 0;
+    /// GGO_GLYPH_INDEX: the character is the index of a glyph.
+    pub const GLYPH_INDEX: u32 = 0x0080;
+    /// GGO_UNHINTED: without hinting.
+    pub const UNHINTED: u32 = 0x0100;
+    /// The identity as a MAT2, four FIXED (a fraction, then an integer).
+    pub const IDENTITY_MAT2: [u8; 16] = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0];
+}
+
+/// GLYPHMETRICS: the smallest box of whole pixels that holds a glyph, where its
+/// top left corner is from the pen on the baseline (y upwards), and how far the
+/// pen goes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GlyphMetrics32 {
+    pub black_box_x: u32,
+    pub black_box_y: u32,
+    pub glyph_origin: PointL32,
+    pub cell_inc_x: i16,
+    pub cell_inc_y: i16,
+}
+
 /// POLYFUNCTYPE: what NtGdiPolyPolyDraw draws (`ntgdityp.h`).
 pub mod poly_func {
     /// Polygon, PolyPolygon: filled with the brush, outlined with the pen.
@@ -778,6 +814,9 @@ const _: () = {
     assert!(size_of::<GdiBsObject32>() == 8);
     // gdi32!GetRgnBox: `mov eax, [attr + 4]`, the rectangle from 8.
     assert!(size_of::<RgnAttr32>() == 0x18);
+    assert!(size_of::<GlyphMetrics32>() == 0x14);
+    assert!(offset_of!(GlyphMetrics32, glyph_origin) == 0x08);
+    assert!(offset_of!(GlyphMetrics32, cell_inc_x) == 0x10);
     assert!(size_of::<RgnDataHeader32>() == 0x20);
     assert!(offset_of!(RgnDataHeader32, count) == 8);
     assert!(offset_of!(RgnDataHeader32, bounds) == 0x10);
@@ -908,6 +947,7 @@ macro_rules! as_bytes {
 }
 
 as_bytes!(
+    GlyphMetrics32,
     GdiTableEntry32,
     GdiSharedTail32,
     DcAttr32,

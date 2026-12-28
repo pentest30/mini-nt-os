@@ -1344,7 +1344,7 @@ pub fn logical_offset(state: &DcState) -> (i32, i32) {
 /// NtGdiGetTransform : la matrice (`XFORM` : eM11, eM12, eM21, eM22, eDx,
 /// eDy) de la transformation `spaces` (`abi::gdi::transform_space`) d'un DC
 /// dont la translation est `offset` ([`logical_offset`]) ; `None` pour une
-/// autre. Le monde est la page : pas encore de NtGdiModifyWorldTransform, ni
+/// autre. Le monde est la page ([`modify_world_transform`]) ; pas encore
 /// d'étendues.
 pub fn transform(spaces: u32, offset: (i32, i32)) -> Option<[f32; 6]> {
     use abi::gdi::transform_space;
@@ -1355,6 +1355,31 @@ pub fn transform(spaces: u32, offset: (i32, i32)) -> Option<[f32; 6]> {
         _ => return None,
     };
     Some([1.0, 0.0, 0.0, 1.0, dx as f32, dy as f32])
+}
+
+/// GreModifyWorldTransform : vrai si la transformation du monde d'un DC,
+/// l'identité, peut devenir ce que `mode` (`abi::gdi::world_transform`) fait de
+/// la matrice `xform` (sans matrice, MWT_IDENTITY seul). Pas encore d'échelle,
+/// de rotation ni de translation : ce qui n'est pas l'identité est refusé
+/// (journalisé une fois), plutôt que de dessiner ailleurs que demandé. `cairo`
+/// (Firefox) pose l'identité avant chaque texte, et ne dessine rien sans elle.
+///
+/// # IRQL
+/// Tout niveau.
+pub fn modify_world_transform(mode: u32, xform: Option<&[f32; 6]>) -> bool {
+    use abi::gdi::world_transform::{IDENTITY, LEFT_MULTIPLY, RIGHT_MULTIPLY, SET};
+    match (mode, xform) {
+        (IDENTITY, _) => true,
+        (LEFT_MULTIPLY | RIGHT_MULTIPLY | SET, Some(xform)) => {
+            let identity = *xform == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+            static REPORTED: AtomicBool = AtomicBool::new(false);
+            if !identity && !REPORTED.swap(true, Ordering::Relaxed) {
+                log::warn!("win32k: world transforms are the identity alone so far: {xform:?} refused");
+            }
+            identity
+        }
+        _ => false,
+    }
 }
 
 /// NtGdiRectVisible : une partie de `rect` (coordonnées logiques,
@@ -1445,6 +1470,23 @@ mod tests {
         assert!(!uses_source(rop::WHITENESS));
         assert!(uses_source(0x00CC_0020), "SRCCOPY");
         assert!(uses_source(0x0088_0C6A), "SRCAND");
+    }
+
+    #[test]
+    fn a_world_transform_other_than_the_identity_is_refused() {
+        use abi::gdi::world_transform::{IDENTITY, LEFT_MULTIPLY, RIGHT_MULTIPLY, SET};
+        let identity = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let scaled = [2.0, 0.0, 0.0, 2.0, 0.0, 0.0];
+        for mode in [LEFT_MULTIPLY, RIGHT_MULTIPLY, SET] {
+            assert!(modify_world_transform(mode, Some(&identity)), "{mode}");
+            assert!(!modify_world_transform(mode, None), "{mode}: no matrix");
+            for refused in [scaled, [1.0, 0.0, 0.0, 1.0, 5.0, 0.0], [0.0, 1.0, -1.0, 0.0, 0.0, 0.0], [f32::NAN; 6]] {
+                assert!(!modify_world_transform(mode, Some(&refused)), "{mode}, {refused:?}");
+            }
+        }
+        // MWT_IDENTITY does not look at the matrix.
+        assert!(modify_world_transform(IDENTITY, None) && modify_world_transform(IDENTITY, Some(&scaled)));
+        assert!(!modify_world_transform(0, Some(&identity)) && !modify_world_transform(5, Some(&identity)));
     }
 
     #[test]
