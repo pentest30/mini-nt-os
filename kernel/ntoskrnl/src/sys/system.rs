@@ -50,10 +50,11 @@ const SHUTDOWN_POWER_OFF: u32 = 2;
 /// SeShutdownPrivilege enabled, `STATUS_PRIVILEGE_NOT_HELD` (winlogon,
 /// minoinit and the installer enable it first). Then everything waiting is
 /// written back (`crate::lazy_writer::flush_everything`: the hives, then the
-/// volumes), and the machine resets (ShutdownReboot), or stops: ShutdownNoReboot
-/// leaves it on, its screen saying that it can be turned off
-/// (`hal::power::turn_off_by_hand`); ShutdownPowerOff powers the machine off
-/// when `hal` can, and does the same otherwise. Before the flush, the hives that a session changed without
+/// volumes), the disks stop (`crate::storage::shut_down`), and the machine
+/// resets (ShutdownReboot), or stops: ShutdownNoReboot leaves it on, its
+/// screen saying that it can be turned off (`hal::power::turn_off_by_hand`);
+/// ShutdownPowerOff powers the machine off when `hal` can, and does the same
+/// otherwise. Before the flush, the hives that a session changed without
 /// NtFlushKey, and the FAT of `C:`, were lost at the reset.
 pub(super) fn nt_shutdown_system(arguments: &[u32]) -> NtStatus {
     let action = arguments[0];

@@ -1037,15 +1037,6 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   tablette ; `ntoskrnl::usb::hid`, `ntoskrnl::input::submit`), les touches tenues répétées par Mino, relâchées si le
   clavier part ; scénarios `usb-keyboard`, `usb-mouse`, `usb-plug` (`tests/native/usb1.c`). Pas encore : les
   concentrateurs, les ports d'USB 3, le stockage.
-  Les disques d'un vrai PC ([`docs/compat/m9-disques.md`](docs/compat/m9-disques.md), ADR-036 acceptée) : un disque AHCI est
-  en lecture seule, sauf la partition GPT nommée « MINO » ou « Mino System » qui porte FAT32 (`io::hard_disk`, seul à joindre
-  les pilotes ; ne jamais ouvrir un autre chemin d'écriture). `drivers/storage/ahci` : une commande à la fois, sans
-  interruption, d'une liste fermée ; `ntoskrnl::storage` donne ses disques à Io (`hal::disk::Drive`) avant les volumes de
-  démarrage. Les registres d'une carte se lisent par `hal::mmio`. Scénarios `ahci-system`, `foreign-disk-ahci`. Pas encore :
-  NVMe, un vrai PC.
-  « Shut Down » éteint la machine : EWX_SHUTDOWN gagne EWX_POWEROFF si `hal::acpi` a trouvé `\_S5_` (`win32k::shutdown::decide`,
-  la règle d'XP depuis son SP1) ; `hal::power` désarme les GPE, entre en S5, et l'écran d'une machine qui reste allumée dit
-  pourquoi ; scénario `session-power-off` (`tests/native/shutdn2.c`).
   Les disques d'un vrai PC ([`docs/compat/m9-disques.md`](docs/compat/m9-disques.md), ADR-036 acceptée) : un disque AHCI ou
   NVMe est en lecture seule, sauf la partition GPT nommée « MINO » ou « Mino System » qui porte FAT32 (`io::hard_disk`, seul
   à joindre les pilotes ; ne jamais ouvrir un autre chemin d'écriture). `drivers/storage/ahci` et `drivers/storage/nvme` :
@@ -1053,6 +1044,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   démarrage, et les arrête avec le système (`storage::shut_down`). Les registres d'une carte se lisent par `hal::mmio`.
   Scénarios `ahci-system`, `foreign-disk-ahci`, `nvme-system`, `foreign-disk-nvme`, `ntfs-nvme`. Pas encore : un vrai
   PC.
+  « Shut Down » éteint la machine : EWX_SHUTDOWN gagne EWX_POWEROFF si `hal::acpi` a trouvé `\_S5_` (`win32k::shutdown::decide`,
+  la règle d'XP depuis son SP1) ; `hal::power` désarme les GPE, entre en S5, et l'écran d'une machine qui reste allumée dit
+  pourquoi ; scénario `session-power-off` (`tests/native/shutdn2.c`).
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
