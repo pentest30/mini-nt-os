@@ -66,10 +66,14 @@ mod channel_tests;
 mod dma_tests;
 #[cfg(test)]
 mod model;
+mod packet;
+#[cfg(test)]
+mod packet_tests;
 mod port;
 
 use bus_master::DmaFault;
 pub use bus_master::{BusMaster, Controller, DmaBlock, MAX_SECTORS};
+pub use packet::PacketDrive;
 
 /// Un canal IDE : ses registres de commande, puis son registre de contrôle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

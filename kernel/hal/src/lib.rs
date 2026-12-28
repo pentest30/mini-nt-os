@@ -30,6 +30,7 @@ pub mod mmio;
 pub mod msi;
 pub mod msr;
 pub mod nmi;
+pub mod optical;
 pub mod pci;
 pub mod pcr;
 pub mod pic;
