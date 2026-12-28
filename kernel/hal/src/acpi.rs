@@ -11,6 +11,10 @@
 //! VirtualBox ; sinon la machine s'arrête sans s'éteindre. Toutes les tables
 //! lues sont vérifiées (signature, longueur, somme de contrôle).
 //!
+//! La FADT dit aussi où écrire pour redémarrer la machine entière (RESET_REG
+//! et RESET_VALUE, spécification ACPI 3.0, 4.7.3.6), que `\_S5_` existe ou non :
+//! [`reset_register`], pour [`crate::power::reset`].
+//!
 //! La MADT (signature `APIC`) donne les processeurs (ADR-029) : l'identifiant
 //! de l'APIC local de chacun, que [`processors`] rend pour `hal::smp`
 //! (spécification ACPI, 5.2.12).
@@ -52,6 +56,14 @@ pub struct SoftOff {
     pub events_to_disarm: [EventEnables; 2],
 }
 
+/// Le registre qui redémarre la machine entière (RESET_REG) : un octet, à un
+/// port, et ce qu'il faut y écrire (RESET_VALUE).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResetRegister {
+    pub port: u16,
+    pub value: u8,
+}
+
 /// De la mémoire physique, lue par adresse.
 pub trait Physical {
     /// Les `length` octets à l'adresse physique `address`, s'ils sont lisibles.
@@ -76,14 +88,17 @@ impl Physical for Hhdm {
 
 /// Ce que [`init`] a trouvé.
 static SOFT_OFF: Once<Option<SoftOff>> = Once::new();
+static RESET: Once<Option<ResetRegister>> = Once::new();
 
 /// Lit les tables de la RSDP `rsdp` (une adresse physique, 0 sans elle) et
-/// garde ce qu'il faut pour éteindre la machine ; rend ce qu'il a trouvé.
+/// garde ce qu'il faut pour éteindre la machine ([`soft_off`]) et pour la
+/// redémarrer ([`reset_register`]).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, une fois, au démarrage, le HHDM en place.
-pub fn init(rsdp: u64) -> Option<SoftOff> {
-    *SOFT_OFF.call_once(|| find_soft_off(&Hhdm, rsdp))
+pub fn init(rsdp: u64) {
+    SOFT_OFF.call_once(|| find_soft_off(&Hhdm, rsdp));
+    RESET.call_once(|| find_reset_register(&Hhdm, rsdp));
 }
 
 /// Ce que [`init`] a trouvé ; `None` avant lui, ou sans `\_S5_`.
@@ -92,6 +107,15 @@ pub fn init(rsdp: u64) -> Option<SoftOff> {
 /// Tout niveau.
 pub fn soft_off() -> Option<SoftOff> {
     SOFT_OFF.get().copied().flatten()
+}
+
+/// Le registre de redémarrage qu'a trouvé [`init`] ; `None` avant lui, ou si la
+/// machine n'en donne pas qu'on sache écrire ([`find_reset_register`]).
+///
+/// # IRQL
+/// Tout niveau.
+pub fn reset_register() -> Option<ResetRegister> {
+    RESET.get().copied().flatten()
 }
 
 /// Les APIC locaux actifs des processeurs de la machine, d'après la MADT des
@@ -103,6 +127,12 @@ pub fn soft_off() -> Option<SoftOff> {
 pub fn processors(rsdp: u64) -> Option<LocalApics> {
     local_apics(&Hhdm, rsdp)
 }
+
+/// RESET_REG_SUP, un drapeau de la FADT : la machine redémarre par RESET_REG.
+const RESET_REG_SUPPORTED: u32 = 1 << 10;
+
+/// L'espace des ports, le premier octet d'une adresse générique (5.2.3.1).
+const SYSTEM_IO: u8 = 1;
 
 /// REMOTE_POWER_ON_CAPABLE, un drapeau de la FADT : la machine reste éteinte
 /// même si des événements généraux sont armés. Sans lui, un faux réveil peut la
@@ -242,6 +272,22 @@ pub fn find_soft_off(memory: &impl Physical, rsdp: u64) -> Option<SoftOff> {
         acpi_enable: *fadt.get(52)?,
         events_to_disarm: [enables(80, 92), enables(84, 93)],
     })
+}
+
+/// Le registre de redémarrage de la FADT des tables de la RSDP à `rsdp`.
+/// `None` sans FADT, si elle n'en a pas (ACPI 1.0) ou ne dit pas qu'il marche ;
+/// ou s'il n'est pas un port : la spécification permet aussi la mémoire et la
+/// configuration PCI, que Mino n'écrit pas ici.
+pub fn find_reset_register(memory: &impl Physical, rsdp: u64) -> Option<ResetRegister> {
+    let fadt = find_table(memory, rsdp, b"FACP")?;
+    let flags = u32::from_le_bytes(fadt.get(112..116)?.try_into().ok()?);
+    let (register, value) = (fadt.get(116..128)?, *fadt.get(128)?);
+    // Its space, its width and offset in bits, its access size, its address.
+    let (&[space, width, offset, _], address) = register.split_first_chunk()?;
+    let address = u64::from_le_bytes(address.try_into().ok()?);
+    let port = u16::try_from(address).ok().filter(|&port| port != 0)?;
+    let usable = flags & RESET_REG_SUPPORTED != 0 && (space, width, offset) == (SYSTEM_IO, 8, 0);
+    usable.then_some(ResetRegister { port, value })
 }
 
 /// La somme des octets de `bytes` est nulle.
@@ -506,6 +552,47 @@ mod tests {
         assert_eq!(local_apics(&with_table(madt(&refs)), 0xE0000).unwrap().ids(), &[0]);
         // No MADT: no processors to start.
         assert_eq!(local_apics(&with_table(sdt(b"HPET", &[0; 8])), 0xE0000), None);
+    }
+
+    /// [`machine`], without `\_S5_`, whose FADT has these flags and, from
+    /// RESET_REG, these bytes.
+    fn with_reset(flags: u32, register: &[u8]) -> Tables {
+        let mut tables = machine(2, b"no sleep state", true);
+        let fadt = &mut tables.0[3].1;
+        fadt[112..116].copy_from_slice(&flags.to_le_bytes());
+        fadt[116..116 + register.len()].copy_from_slice(register);
+        fix_checksum(fadt, 9);
+        tables
+    }
+
+    #[test]
+    fn the_reset_register_is_found_when_it_is_a_port_that_works() {
+        let find = |flags, register: &[u8]| find_reset_register(&with_reset(flags, register), 0xE0000);
+        // The maintainer's PC: SMI_CMD, whose firmware restarts the machine. It
+        // counts without `\_S5_`.
+        let port = [1, 8, 0, 1, 0xB2, 0, 0, 0, 0, 0, 0, 0, 0x73];
+        assert_eq!(find(RESET_REG_SUPPORTED, &port), Some(ResetRegister { port: 0xB2, value: 0x73 }));
+        assert_eq!(find(!RESET_REG_SUPPORTED, &port), None, "the FADT does not say that it works");
+        for (at, value, why) in [
+            (0, 0, "in memory"),
+            (0, 2, "in a PCI function"),
+            (1, 16, "of 16 bits"),
+            (2, 1, "from the second bit"),
+            (6, 1, "past the last port"),
+            (4, 0, "port 0"),
+        ] {
+            let mut other = port;
+            other[at] = value;
+            assert_eq!(find(RESET_REG_SUPPORTED, &other), None, "{why}");
+        }
+        // The FADT of ACPI 1.0 stops at its flags.
+        let mut old = with_reset(RESET_REG_SUPPORTED, &port);
+        let fadt = &mut old.0[3].1;
+        fadt.truncate(116);
+        fadt[4..8].copy_from_slice(&116u32.to_le_bytes());
+        fix_checksum(fadt, 9);
+        assert_eq!(find_reset_register(&old, 0xE0000), None);
+        assert_eq!(find_reset_register(&old, 0), None, "no RSDP");
     }
 
     #[test]

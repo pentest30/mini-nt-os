@@ -1,0 +1,23 @@
+# M9: a PC without an 8042 (`ps2 = off`) restarts. Its FADT, of ACPI 1.0, has no
+# reset register either: what is left is the reset control register of the
+# chipset, port 0xCF9 (hal::power::reset).
+#
+# The first boot writes C:\PERSIST and restarts the machine; the second, which
+# comes only if the machine really restarts, reads it back.
+features = test-persistence
+disk     = system
+ps2      = off
+boots    = 2
+cpus     = default
+timeout  = 120
+
+expect = HAL PS/2: no 8042 controller
+expect = [m4] persistence: first boot: C:\PERSIST\DATA.TXT written
+expect = [power] restart: port 0xcf9
+expect = [m4] persistence: second boot: C:\PERSIST\DATA.TXT read back
+expect = kernel: phase 1 done
+
+forbid = *** STOP:
+forbid = [m4] persistence: failed
+forbid = [power] restart: the ACPI
+forbid = [power] restart: the 8042

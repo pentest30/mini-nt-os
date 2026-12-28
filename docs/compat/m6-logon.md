@@ -416,7 +416,39 @@ qu'ExitWindowsEx lui revienne.
 laquelle un firmware se prépare à l'extinction, n'est pas appelée. La spécification demande au matériel de ne pas compter sur elle
 seule (15.3).
 
-Vu en chemin, sans effet sur l'arrêt : NtQueryInformationProcess(ProcessImageFileName, 0x1b), que `winsrv`
+### Un PC sans contrôleur PS/2 redémarre (M9, le 2026-12-28)
+
+Mino ne savait redémarrer que par le contrôleur du clavier, le 8042. Un PC récent peut ne pas en avoir : `hal::power::reset` y
+écrivait dans le vide, et la machine restait figée, sans un mot. La FADT du PC du mainteneur dit qu'il n'en a pas.
+
+`hal::power::reset` essaie maintenant, une seconde environ chacune, dans cet ordre :
+
+1. **Le registre de la FADT** (RESET_REG et RESET_VALUE, ACPI 3.0, 4.7.3.6), si elle dit qu'il marche (RESET_REG_SUP) et s'il
+   est un port d'un octet. Il redémarre toute la machine, alors que le 8042 n'agit que sur le processeur. La spécification permet
+   aussi un registre en mémoire ou dans la configuration PCI : Mino ne l'écrit pas, et passe à la suite.
+2. **Le 8042**, si la machine en a un (`hal::ps2::controller_present`).
+3. **Le registre RC du chipset**, port 0xCF9 (Intel, [fiche 290562 du PIIX4](https://www.intel.com/Assets/PDF/datasheet/290562.pdf),
+   4.2.7.4), que gardent ses successeurs.
+
+Le port série nomme chaque voie essayée (« [power] restart: … »). Si la machine tourne encore, l'écran dit de l'éteindre à la
+main. **Écarté** : ResetSystem, le service de l'UEFI, dont Mino ne garde pas les régions projetées ; et la triple faute, qui arrête
+VirtualBox sur une erreur et ne laisserait rien dire à l'écran.
+
+| Machine | Sa voie | Vérifiée par |
+|---|---|---|
+| QEMU `pc` (FADT d'ACPI 1.0, sans registre) | le 8042 | `persistence` |
+| QEMU `pc` sans 8042 | le port 0xCF9 | `restart-no-ps2` |
+| QEMU `q35` sans 8042, disque SATA | la FADT : port 0xCF9, valeur 0xF | `restart-acpi` |
+| VirtualBox 7.2, avec son 8042 | la FADT : port 0x4050, valeur 0x10 | à la main : Démarrer, « Shut Down », « Restart » |
+| le PC du mainteneur | la FADT : port 0xB2, valeur 0x73 | **pas essayé** |
+
+Les deux scénarios écrivent un fichier, redémarrent, et le relisent. Sur le noyau d'avant, le premier démarrage n'y finit
+jamais. Le registre du PC du mainteneur est le port de commande du firmware (SMI_CMD) : c'est le firmware qui redémarre la
+machine, ce qu'aucune machine virtuelle ne reproduit.
+
+### Vu en chemin
+
+Sans effet sur l'arrêt : NtQueryInformationProcess(ProcessImageFileName, 0x1b), que `winsrv`
 demande pour journaliser le nom d'un processus terminé ; NtUserUnregisterClass (la classe SAS de `winlogon`) ; les
 routines `0xFFFF0001` de NtUserCallNoParam et `0xFFFE000E` de NtUserCallOneParam ; NotifyGenericProcessForShutdown de
 `consrv`, que ReactOS n'implémente pas (« UNIMPLEMENTED »). `winlogon` charge en vain `beepmidi.dll`, `msacm32.drv`,

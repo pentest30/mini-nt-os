@@ -21,12 +21,15 @@ expect = [boot] Io: ATA secondary master: DMA
 expect = [boot] Io: \GLOBAL??\C: -> \Device\HarddiskVolume1
 expect = [m4] install: prepare refused the protected disk 2
 expect = [m4] persistence: first boot: C:\PERSIST\DATA.TXT written
+# QEMU's default PC has no reset register in its ACPI tables, and has an 8042.
+expect = [power] restart: the 8042 keyboard controller
 expect = [m4] persistence: second boot: C:\PERSIST\DATA.TXT read back
 expect = kernel: phase 1 done
 
 # A fatal error ends the run at once.
 forbid = *** STOP:
 forbid = [m4] persistence: failed
+forbid = [power] restart: port 0xcf9
 # A DMA transfer that fails goes on by PIO, and the test would pass.
 forbid = by PIO
 forbid = [boot] Io: the ATA system disk holds no

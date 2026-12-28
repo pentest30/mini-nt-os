@@ -112,6 +112,9 @@
 //!   `xtask`, whose `/N` has N bytes (`crate::http`), for one connection at a
 //!   time; several lines, several servers, each with its port. The capture then has the first 128
 //!   bytes of each frame.
+//! - `machine = q35`: QEMU's `q35`, an ICH9 motherboard, nearer to a PC of
+//!   today than its default `pc`: its ACPI tables have a reset register, and it
+//!   has no IDE controller, so a disk needs `disk-bus` (`restart-acpi`).
 //! - `ps2 = off`: the guest has no 8042, so neither a PS/2 keyboard nor a PS/2
 //!   mouse, as a recent PC (`no-ps2`). `keys` then reach a USB keyboard only.
 //! - `usb = CONTROLLER DEVICE…`: the guest has a controller of USB ports, QEMU's
@@ -169,7 +172,7 @@ use std::net::SocketAddrV4;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::qemu::{Cpu, DiskBus, Network, Vga};
+use crate::qemu::{Board, Cpu, DiskBus, Network, Vga};
 use crate::Result;
 
 /// The sound card of a scenario (`audio`).
@@ -263,6 +266,8 @@ pub struct Scenario {
     /// The guest's graphics card: `vga = vmware` (QEMU's `-vga vmware`, the
     /// VMware SVGA II), or the standard VGA without it.
     pub vga: Vga,
+    /// The guest's motherboard (`machine`).
+    pub board: Board,
     /// The guest has an 8042, with its PS/2 keyboard and mouse (all but `ps2 =
     /// off`).
     pub ps2: bool,
@@ -497,6 +502,7 @@ impl Scenario {
             http: Vec::new(),
             frames: Vec::new(),
             vga: Vga::Standard,
+            board: Board::Pc,
             ps2: true,
             usb: Vec::new(),
             sound: Vec::new(),
@@ -652,6 +658,7 @@ impl Scenario {
                 "frame" => sc.frames.push(value.to_string()),
                 "echo" => sc.echo = Some(crate::echo::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "http" => sc.http.push(crate::echo::parse(value).map_err(|e| format!("{}: {e}", at()))?),
+                "machine" => sc.board = Board::parse(value).map_err(|e| format!("{}: {e}", at()))?,
                 "ps2" => match value {
                     "off" => sc.ps2 = false,
                     _ => return Err(format!("{}: unknown ps2 `{value}`", at())),
@@ -802,6 +809,11 @@ impl Scenario {
         if sc.disk_bus != DiskBus::Ide && (!bus_disk || sc.target_disk) {
             return Err(format!(
                 "{name}/{SCENARIO_FILE}: `disk-bus` goes with `disk = installed`, `foreign` or `ntfs-data`"
+            ));
+        }
+        if sc.board == Board::Q35 && sc.disk_bus == DiskBus::Ide && (bus_disk || sc.system_disk || sc.target_disk) {
+            return Err(format!(
+                "{name}/{SCENARIO_FILE}: `machine = q35` has no IDE controller: its disk needs `disk-bus`"
             ));
         }
         if sc.system_disk && sc.target_disk && !sc.installed_disk {
@@ -1213,6 +1225,18 @@ requires = userland
         assert_eq!(ps2(""), Ok(true));
         assert_eq!(ps2("ps2 = off"), Ok(false));
         assert!(ps2("ps2 = on").is_err());
+    }
+
+    #[test]
+    fn a_q35_has_no_ide_disk() {
+        let board = |lines: &str| Scenario::parse("x", &format!("expect = a\n{lines}")).map(|sc| sc.board);
+        assert_eq!(board(""), Ok(Board::Pc));
+        assert_eq!(board("machine = q35"), Ok(Board::Q35));
+        assert_eq!(board("machine = q35\ndisk = installed\ndisk-bus = ahci"), Ok(Board::Q35));
+        for disk in ["installed", "system", "foreign"] {
+            assert!(board(&format!("machine = q35\ndisk = {disk}")).is_err(), "{disk} on IDE");
+        }
+        assert!(board("machine = pc98").is_err());
     }
 
     #[test]
