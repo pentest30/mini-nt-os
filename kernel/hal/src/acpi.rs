@@ -23,6 +23,15 @@ use core::sync::atomic::Ordering;
 use crate::pcr::MAX_PROCESSORS;
 use crate::sync::Once;
 
+/// Les registres d'un bloc d'événements généraux (GPE) qui permettent à ces
+/// événements d'interrompre la machine, ou de la réveiller : `count` octets
+/// depuis `port` ; aucun sans bloc.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EventEnables {
+    pub port: u16,
+    pub count: u16,
+}
+
 /// Ce qu'il faut pour éteindre la machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SoftOff {
@@ -37,6 +46,10 @@ pub struct SoftOff {
     /// 0 sans lui (la machine y est déjà).
     pub smi_command: u16,
     pub acpi_enable: u8,
+    /// Les événements de GPE0_BLK et GPE1_BLK à désarmer avant S5 ; aucun si la
+    /// machine dit s'éteindre pour de bon avec eux
+    /// (REMOTE_POWER_ON_CAPABLE).
+    pub events_to_disarm: [EventEnables; 2],
 }
 
 /// De la mémoire physique, lue par adresse.
@@ -90,6 +103,11 @@ pub fn soft_off() -> Option<SoftOff> {
 pub fn processors(rsdp: u64) -> Option<LocalApics> {
     local_apics(&Hhdm, rsdp)
 }
+
+/// REMOTE_POWER_ON_CAPABLE, un drapeau de la FADT : la machine reste éteinte
+/// même si des événements généraux sont armés. Sans lui, un faux réveil peut la
+/// rallumer aussitôt (ACPI 3.0, 5.2.9).
+const REMOTE_POWER_ON_CAPABLE: u32 = 1 << 17;
 
 /// La taille de l'en-tête d'une table (System Description Table Header).
 const HEADER: usize = 36;
@@ -205,6 +223,16 @@ pub fn find_soft_off(memory: &impl Physical, rsdp: u64) -> Option<SoftOff> {
     let dsdt = x_dsdt.filter(|&address| address != 0).or(word(40).map(u64::from))?;
     let dsdt = table(memory, dsdt, b"DSDT")?;
     let (sleep_type_a, sleep_type_b) = s5(&dsdt[HEADER..])?;
+    let stays_off_armed = word(112).is_some_and(|flags| flags & REMOTE_POWER_ON_CAPABLE != 0);
+    // The enable registers are the second half of a block.
+    let enables = |port: usize, length: usize| {
+        let count = u16::from(fadt.get(length).map_or(0, |&length| length / 2));
+        let port = word(port).and_then(|port| u16::try_from(port).ok()).filter(|&port| port != 0 && !stays_off_armed);
+        match port.and_then(|port| port.checked_add(count)) {
+            Some(port) if port.checked_add(count).is_some() => EventEnables { port, count },
+            _ => EventEnables::default(),
+        }
+    };
     Some(SoftOff {
         pm1a_control,
         pm1b_control,
@@ -212,6 +240,7 @@ pub fn find_soft_off(memory: &impl Physical, rsdp: u64) -> Option<SoftOff> {
         sleep_type_b: u16::from(sleep_type_b),
         smi_command: u16::try_from(word(48)?).unwrap_or(0),
         acpi_enable: *fadt.get(52)?,
+        events_to_disarm: [enables(80, 92), enables(84, 93)],
     })
 }
 
@@ -353,6 +382,9 @@ mod tests {
         field(&mut fadt_body, 48, &0xB2u32.to_le_bytes());
         field(&mut fadt_body, 52, &[0xF1]);
         field(&mut fadt_body, 64, &0x604u32.to_le_bytes());
+        field(&mut fadt_body, 80, &0xAFE0u32.to_le_bytes());
+        field(&mut fadt_body, 84, &0xFFFEu32.to_le_bytes());
+        field(&mut fadt_body, 92, &[4, 8]);
         if x_dsdt {
             field(&mut fadt_body, 140, &dsdt.to_le_bytes());
         }
@@ -384,9 +416,17 @@ mod tests {
             sleep_type_b: 0,
             smi_command: 0xB2,
             acpi_enable: 0xF1,
+            // The second block, whose end is past the last port, is left alone.
+            events_to_disarm: [EventEnables { port: 0xAFE2, count: 2 }, EventEnables::default()],
         };
         assert_eq!(find_soft_off(&machine(0, QEMU_S5, false), 0xE0000), Some(expected), "ACPI 1.0: the RSDT");
         assert_eq!(find_soft_off(&machine(2, QEMU_S5, true), 0xE0000), Some(expected), "ACPI 2.0: the XSDT, X_DSDT");
+        // A machine that stays off with its events armed keeps them.
+        let mut capable = machine(2, QEMU_S5, true);
+        capable.0[3].1[112..116].copy_from_slice(&REMOTE_POWER_ON_CAPABLE.to_le_bytes());
+        fix_checksum(&mut capable.0[3].1, 9);
+        let armed = find_soft_off(&capable, 0xE0000).unwrap();
+        assert_eq!(armed, SoftOff { events_to_disarm: Default::default(), ..expected });
         // VirtualBox: `Name (_S5, Package (0x02) {0x05, 0x05})`, BytePrefix.
         let vbox = [NAME_OP, b'_', b'S', b'5', b'_', PACKAGE_OP, 0x07, 0x02, BYTE_PREFIX, 0x05, BYTE_PREFIX, 0x05];
         let found = find_soft_off(&machine(2, &vbox, false), 0xE0000).unwrap();

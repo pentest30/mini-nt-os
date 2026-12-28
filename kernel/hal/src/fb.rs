@@ -554,6 +554,20 @@ pub fn show_console() {
     }
 }
 
+/// Clears the screen for a message of [`write_str_fatal`] that starts in its
+/// corner, whoever owns the screen; nothing if the console lock is held.
+///
+/// # IRQL
+/// Any level.
+pub fn clear_fatal() {
+    crate::splash::hide();
+    CONSOLE.try_with(|console| {
+        if let Some(c) = console {
+            c.clear();
+        }
+    });
+}
+
 /// Write a string to the framebuffer console for a fatal error screen.
 ///
 /// Ignores exclusive mode, and skips the output instead of waiting when the

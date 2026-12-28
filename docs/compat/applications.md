@@ -199,9 +199,9 @@ CmpLazyFlush de ReactOS, comme spécification) : il réécrit les ruches qui n'o
 les volumes dont quelque chose attend : les secteurs modifiés de la FAT, le cache du disque
 (`io_manager::lazy_writer`). Le vidage d'un volume se fait sous son verrou, entre deux opérations : la FAT écrite
 est celle d'un volume cohérent. NtShutdownSystem demande SeShutdownPrivilege, comme ReactOS, puis réécrit tout avant
-le redémarrage, l'arrêt (ShutdownNoReboot : le processeur s'arrête, « It is now safe to turn off your computer » sur
-le port série) ou l'extinction (ShutdownPowerOff : l'état S5 de l'ACPI, `hal::acpi` ; essayé sous QEMU, qui
-s'arrête ; pas encore sous VirtualBox ; sans `\_S5_`, le processeur s'arrête). Couper le courant perd au plus les dernières secondes ;
+le redémarrage, l'arrêt (ShutdownNoReboot : les processeurs s'arrêtent, « It is now safe to turn off your computer » à
+l'écran) ou l'extinction (ShutdownPowerOff : l'état S5 de l'ACPI, `hal::power` ; sans `\_S5_`, comme l'arrêt ;
+voir [`m6-logon.md`](m6-logon.md#larrêt-du-menu-démarrer-éteint-le-pc-m9-le-2026-12-28)). Couper le courant perd au plus les dernières secondes ;
 quelques secondes sans écriture, et le disque est cohérent. La FAT n'a pas de journal, ni les ruches de `.LOG` : une
 coupure pendant une écriture peut encore laisser une chaîne ou une ruche à moitié écrite.
 

@@ -1,0 +1,30 @@
+# M9: « Shut Down » turns the PC off (tests/native/shutdn2.c as the shell of
+# Administrator). The Start menu's shell32 asks ExitWindowsEx for EWX_SHUTDOWN
+# alone, which winlogon would turn into NtShutdownSystem(ShutdownNoReboot):
+# the machine stopped, still on. Since the SP1 of XP, EWX_SHUTDOWN turns the
+# power off on a machine that can: win32k adds EWX_POWEROFF
+# (win32k::shutdown::decide) when hal has found \_S5_ in the ACPI tables.
+# The first boot is the setup. The second must end with QEMU, which exits
+# when the machine powers off: a halt never ends it. The third finds the file
+# that the second one left, then asks for ShutdownNoReboot itself: the
+# machine stays on, and the screen, black, says so.
+# See docs/compat/m6-logon.md.
+features = test-smss, interactive
+requires = userland, native
+session = SHUTDN2.EXE
+disk = system
+boots = 3
+cpus = default, intel
+timeout = 600
+
+expect = [poweroff] the first session
+expect = [poweroff] asks for EWX_SHUTDOWN alone
+expect = [power] NtShutdownSystem: power off requested
+expect-last = [poweroff] the session after the power off => [power] NtShutdownSystem: shutdown requested => [power] the hives and the volumes written back => It is now safe to turn off your computer
+screen = 8 8 000000
+screen = 18 18 FFFFFF
+screen = 1270 790 000000
+screen-wait = 20
+forbid = [poweroff] FAIL
+forbid = [minoinit] stopped:
+forbid = *** STOP:
