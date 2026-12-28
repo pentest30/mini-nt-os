@@ -431,8 +431,8 @@ Mino ne savait redémarrer que par le contrôleur du clavier, le 8042. Un PC ré
    4.2.7.4), que gardent ses successeurs.
 
 Le port série nomme chaque voie essayée (« [power] restart: … »). Si la machine tourne encore, l'écran dit de l'éteindre à la
-main. **Écarté** : ResetSystem, le service de l'UEFI, dont Mino ne garde pas les régions projetées ; et la triple faute, qui arrête
-VirtualBox sur une erreur et ne laisserait rien dire à l'écran.
+main. **Pas essayé** : ResetSystem, le service de l'UEFI, dont Mino n'appelle aucun service après le chargeur ; et la triple faute,
+après laquelle rien ne pourrait plus parler à l'écran.
 
 | Machine | Sa voie | Vérifiée par |
 |---|---|---|
