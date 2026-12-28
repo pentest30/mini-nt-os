@@ -80,6 +80,8 @@ volume se monte à ce moment-là.
   et numéro de série.
 - **Dans VirtualBox**, à la main, le même programme, à un et à quatre processeurs (à deux, son micrologiciel plante avant
   Mino : [`vbox.md`](vbox.md)).
+- **Un PC sans contrôleur IDE** a les mêmes ports, que rien ne tient : la recherche d'un lecteur y finit en une milliseconde au
+  plus (q35 de QEMU, sans accélérateur) et n'y réinitialise rien (test hôte). Sur un canal qui n'a qu'un disque dur non plus.
 - **L'explorateur** ouvre `D:\` : les noms longs, les tailles et les dates y sont, le nom du disque dans le titre.
 
 ## Ce qui n'est pas fait
