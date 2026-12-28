@@ -82,11 +82,23 @@ impl<R: Registers, H: Host> Disk<R, H> {
 }
 
 impl<R: Registers, H: Host> Engine<R, H> {
+    /// Whether the disk still takes commands. Of one that is lost, the port may not
+    /// have stopped: the memory that it reads must no longer change.
+    fn check(&self) -> Result<(), Failure> {
+        self.lost.map_or(Ok(()), Err)
+    }
+
+    /// Puts `data` in the buffer, for a write. Not for a disk that is lost: its port
+    /// could write them where the command that it still has goes.
+    fn fill(&mut self, data: &[u8]) -> Result<(), Failure> {
+        self.check()?;
+        self.buffer.copy_in(0, data);
+        Ok(())
+    }
+
     /// A command whose link failed is given once more.
     fn run(&mut self, command: Command) -> Result<(), Failure> {
-        if let Some(why) = self.lost {
-            return Err(why);
-        }
+        self.check()?;
         let mut result = self.port.run(&command, &self.memory, &self.buffer);
         if let Err(Trouble::Link(_)) = result {
             result = self.port.run(&command, &self.memory, &self.buffer);
@@ -124,7 +136,7 @@ impl<R: Registers + Send + Sync, H: Host> Drive for Disk<R, H> {
             return Err("a request outside the disk".into());
         }
         let mut engine = self.engine.lock();
-        engine.buffer.copy_in(0, data);
+        engine.fill(data)?;
         engine.run(Self::transfer(WRITE_DMA_EXT, lba, data.len()))
     }
 
