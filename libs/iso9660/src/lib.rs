@@ -20,7 +20,7 @@
 //! séparateur de chemin n'est pas rendu (qui recopie un répertoire écrirait
 //! sinon hors de sa destination).
 //!
-//! Pas encore : Rock Ridge (qu'XP ignore), UDF, la dernière session d'un
+//! Pas encore : Rock Ridge, UDF, la dernière session d'un
 //! disque écrit en plusieurs fois, les fichiers entrelacés
 //! ([`Error::Unsupported`] à la lecture), les attributs étendus (sautés).
 

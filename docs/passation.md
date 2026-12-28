@@ -10,6 +10,24 @@
   - **Pas vérifié** : un vrai lecteur, dont le moteur peut mettre des secondes à répondre.
   - **Ensuite** : un lecteur SATA, derrière un contrôleur AHCI.
 
+- **Un PC sans contrôleur PS/2 redémarre** (`claude/m9-redemarrage`, M9, `hal`, `ntoskrnl`, `xtask` ;
+  [`compat/m6-logon.md`](compat/m6-logon.md#un-pc-sans-contrôleur-ps2-redémarre-m9-le-2026-12-28)). Il restait figé.
+  - **Fait** : `hal::power::reset` passe par le registre de redémarrage de la FADT, sinon par le 8042 s'il existe, sinon par le port
+    0xCF9 du chipset ; une machine qui tourne encore le dit à l'écran. Clé `machine = q35` d'un scénario.
+  - **Vérifié** le 2026-12-28 : `restart-acpi` (AMD, Intel), `restart-no-ps2`, `persistence` (le 8042) ; à la main,
+    « Restart » du menu Démarrer dans VirtualBox, puis « Shut Down » au démarrage suivant.
+  - **Pas vérifié** : un vrai PC. Celui du mainteneur redémarre par son firmware (port 0xB2).
+  - **Dépend** de la branche `claude/m9-extinction` (l'entrée suivante).
+  - **Ensuite** : ISO 9660, virtio-net, les concentrateurs USB ; et le premier critère du M9, deux vrais PC.
+
+- **« Shut Down » éteint la machine** (`claude/m9-extinction`, M9, `win32k`, `hal`, `ntoskrnl` ;
+  [`compat/m6-logon.md`](compat/m6-logon.md#larrêt-du-menu-démarrer-éteint-le-pc-m9-le-2026-12-28)).
+  - **Fait** : EWX_SHUTDOWN éteint une machine qui sait s'éteindre, comme XP depuis son SP1 ; les événements
+    ACPI qui la rallumeraient aussitôt sont désarmés ; une machine qui reste allumée le dit à l'écran, et pourquoi.
+  - **Vérifié** le 2026-12-28 (AMD, Intel) : `session-power-off`, `session-shutdown` ; à la main, Démarrer,
+    « Shut Down », OK, dans QEMU (q35) et dans VirtualBox, l'image branchée comme une clé USB. L'analyseur de `hal::acpi` lit les vraies tables du PC du mainteneur (port 0x1804, type 7).
+  - **Pas vérifié** : l'extinction d'un vrai PC. `\_PTS` n'est pas appelée (pas d'interpréteur AML).
+
 - **`C:` peut être sur un disque NVMe** (`claude/m9-nvme-main`, M9, `drivers/storage/nvme`, `hal`, `ntoskrnl`, `xtask` ;
   [`compat/m9-disques.md`](compat/m9-disques.md#étape-2--nvme-2026-12-28)), le disque de la plupart des PC récents.
   - **Fait** : le pilote ; l'arrêt normal des disques par NtShutdownSystem. Clé `disk-bus = nvme` d'un scénario.
@@ -19,8 +37,6 @@
     par démarrage, aucune écriture, son SHA-256 inchangé après trois démarrages et un arrêt. Sa partition NTFS n'était qu'une
     marque, que Mino refuse.
   - **Pas vérifié** : sur un vrai PC.
-  - **Vu** : « Shut Down » du menu Démarrer n'éteint pas la machine. Le `shell32` de ReactOS demande EWX_SHUTDOWN sans
-    EWX_POWEROFF, d'où NtShutdownSystem(ShutdownNoReboot) ; l'extinction par ACPI existe (`hal::power::power_off`).
   - **Ensuite** : l'essai du mainteneur sur son PC, dont le seul disque est un NVMe
     ([ce que Mino devrait en faire](compat/m9-disques.md#ce-qui-se-passera-sur-le-pc-du-mainteneur)).
 

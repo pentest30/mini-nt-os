@@ -166,6 +166,9 @@ pub struct Model {
     /// A CD drive, the slave of the channel; none: nothing answers for it, the
     /// disk does not mind which drive is selected.
     pub packet: Option<PacketModel>,
+    /// What every port of the channel reads when nothing is there: a machine
+    /// without an IDE controller.
+    pub empty: Option<u8>,
 }
 
 std::thread_local! {
@@ -224,6 +227,7 @@ impl Model {
             bus_table: 0,
             bus_next: 0,
             packet: None,
+            empty: None,
         }
     }
 
@@ -565,6 +569,7 @@ pub fn with<R>(f: impl FnOnce(&mut Model) -> R) -> R {
 
 pub unsafe fn inb(port: u16) -> u8 {
     access(|model| match port {
+        _ if model.empty.is_some() => model.empty.expect("an empty channel"),
         0x171..=0x175 | 0x177 | 0x376 if model.selected().is_some() => {
             model.selected().expect("the CD drive").inb(port)
         }
@@ -590,6 +595,9 @@ pub unsafe fn outb(port: u16, value: u8) {
             model.told = model.time;
         }
         match port {
+            0x177 if model.empty.is_some() => model.commands.push((value, 0, 0)),
+            0x376 if model.empty.is_some() => model.resets += usize::from(value & CONTROL_SRST != 0),
+            _ if model.empty.is_some() => {}
             0x171..=0x175 | 0x177 if model.selected().is_some() => {
                 model.selected().expect("the CD drive").outb(port, value);
             }
@@ -621,6 +629,9 @@ pub unsafe fn outl(port: u16, value: u32) {
 pub unsafe fn insw(port: u16, block: &mut [u8]) {
     assert_eq!(port, 0x170);
     access(|model| {
+        if let Some(value) = model.empty {
+            return block.fill(value);
+        }
         if let Some(packet) = model.selected() {
             return packet.insw(block);
         }

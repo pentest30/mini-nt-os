@@ -14,7 +14,10 @@ additions invité de VirtualBox ne se voient pas.
 **Les sources.** Des documents publics : [ECMA-119, 4e édition](https://ecma-international.org/wp-content/uploads/ECMA-119_4th_edition_june_2019.pdf)
 (le format, et Joliet dans son annexe C), [ATA/ATAPI-6](https://pdos.csail.mit.edu/6.828/2018/readings/hardware/ATA-d1410r3a.pdf)
 (la commande PACKET), [MMC-6](https://www.13thmonkey.org/documentation/SCSI/mmc6r02g.pdf) (les commandes d'un lecteur) et
-[SCSI-2, chapitre 8](https://www.staff.uni-mainz.de/tacke/scsi/SCSI2-08.html) (TEST UNIT READY, REQUEST SENSE). Le pilote `cdfs`
+[SCSI-2, chapitre 8](https://www.staff.uni-mainz.de/tacke/scsi/SCSI2-08.html) (TEST UNIT READY, REQUEST SENSE). Le numéro de
+série et les 221 caractères d'un disque sans Joliet suivent ce que constate Wine 1.6
+([`dlls/kernel32/volume.c`](https://raw.githubusercontent.com/wine-mirror/wine/wine-1.6/dlls/kernel32/volume.c)) ; son code n'est
+pas repris. Le pilote `cdfs`
 de l'arbre de ReactOS vient de Microsoft : il n'a pas été lu (06 §1).
 
 ## Ce que voit un programme
@@ -31,7 +34,7 @@ le 2026-12-28 par les fonctions documentées de `ntdll` et de `kernel32` :
 | Question | Réponse de Windows 11 | Mino |
 |---|---|---|
 | Système de fichiers | `CDFS`, noms de 110 caractères (Joliet) | pareil ; 221 sans Joliet, comme Wine |
-| Drapeaux | `01080005` | `00080005` : sans l'ouverture par numéro, qu'XP n'a pas |
+| Drapeaux | `01080005` | `00080005` : sans l'ouverture d'un fichier par son numéro, que Mino n'a pas |
 | Numéro de série | quatre sommes d'octets du descripteur, `873B-7106` | le même |
 | Attributs | lecture seule pour un fichier, répertoire seul pour un répertoire | pareil |
 | Dates | créé = écrit ; pas de dernier accès | pareil |

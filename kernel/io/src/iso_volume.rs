@@ -7,7 +7,7 @@
 //! drapeaux, des fichiers en lecture seule, une seule date (créé, écrit), pas de
 //! dernier accès, `.` et `..` dans un sous-répertoire et non dans la racine.
 //!
-//! Pas encore : les noms courts (8.3) d'un disque Joliet, qu'XP invente.
+//! Pas encore : les noms courts (8.3) d'un disque Joliet, que Windows 11 invente.
 
 use abi::file::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY};
 use abi::ntstatus::{

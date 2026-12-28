@@ -305,3 +305,21 @@ fn a_drive_that_hangs_is_reset_alone_and_a_dead_one_with_its_channel() {
         },
     );
 }
+
+/// Un PC sans contrôleur IDE a les mêmes ports, que rien ne tient ; un canal
+/// peut aussi n'avoir qu'un disque dur, qui travaille.
+#[test]
+fn looking_for_a_drive_that_is_not_there_is_quick_and_resets_nothing() {
+    for empty in [Some(0xFF), Some(0x7F), Some(0), None] {
+        let mut model = Model::new();
+        model.empty = empty;
+        let model = model.run(|_| {
+            for slave in [false, true] {
+                assert_eq!(PacketDrive::probe(AtaDrive::new(SECONDARY, slave)), None, "{empty:x?}");
+            }
+        });
+        assert_eq!(model.resets, 0, "{empty:x?}");
+        assert!(model.commands.iter().all(|&(command, ..)| command == 0xA1), "{:x?}", model.commands);
+        assert!(model.accesses < 100, "{empty:x?}: {} accesses", model.accesses);
+    }
+}

@@ -169,12 +169,18 @@ impl Volume {
         !matches!(self.backend, Backend::Fat(_))
     }
     /// Whether it is that of a disc in a CD drive.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
     pub fn is_disc(&self) -> bool {
         matches!(self.backend, Backend::Iso(_))
     }
     /// What a read-only volume answers to a change: `STATUS_ACCESS_DENIED` for a
     /// disc, as Windows 11 does (measured, `docs/compat/m9-cd.md`), and
     /// `STATUS_MEDIA_WRITE_PROTECTED` for NTFS.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
     pub fn refusal(&self) -> NtStatus {
         if self.is_disc() {
             STATUS_ACCESS_DENIED
@@ -205,6 +211,9 @@ impl Volume {
         }
     }
     /// The longest name of a file, in UTF-16 units (MaximumComponentNameLength).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
     pub fn longest_name(&self) -> u32 {
         match &self.backend {
             Backend::Fat(_) | Backend::Ntfs(_) => 255,

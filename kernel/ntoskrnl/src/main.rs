@@ -387,14 +387,21 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     // The controllers of the USB ports (M9), and the thread of each.
     usb::start();
     hal::idt::set_user_fault_hook(Some(user_fault));
-    // What NtShutdownSystem(ShutdownPowerOff) needs to power the machine off.
-    match hal::acpi::init(boot_info.rsdp_phys) {
+    // What NtShutdownSystem needs to power the machine off, and to restart it.
+    hal::acpi::init(boot_info.rsdp_phys);
+    match hal::acpi::soft_off() {
         Some(off) => log::info!(
             "[boot] ACPI: power off through PM1a_CNT {:#x}, SLP_TYPa {} of \\_S5_",
             off.pm1a_control,
             off.sleep_type_a
         ),
         None => log::info!("[boot] ACPI: no \\_S5_ found: power off halts the processor"),
+    }
+    match hal::acpi::reset_register() {
+        Some(hal::acpi::ResetRegister { port, value }) => {
+            log::info!("[boot] ACPI: restart through the port {port:#x}, value {value:#x}")
+        }
+        None => log::info!("[boot] ACPI: no reset register: restart through the 8042 or the chipset"),
     }
 
     x86_64::instructions::interrupts::enable();

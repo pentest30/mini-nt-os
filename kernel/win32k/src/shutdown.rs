@@ -14,6 +14,12 @@
 //! par son propre ExitWindowsEx (`EWX_CALLER_WINLOGON`), puis
 //! NtShutdownSystem. Quand c'est lui, USER garde ses drapeaux, que la fin
 //! lui renvoie (LN_LOGOFF, ou LN_LOGOFF_CANCELED et le statut).
+//!
+//! `EWX_SHUTDOWN` seul éteint la machine si elle sait s'éteindre, comme
+//! `EWX_POWEROFF` : c'est la règle d'XP depuis son SP1 (documentation
+//! publique d'ExitWindowsEx). Un écart avec le win32k de ReactOS, qui rend
+//! les drapeaux tels quels : le menu Démarrer de son `shell32` ne demande que
+//! `EWX_SHUTDOWN`, et `winlogon` laissait la machine arrêtée mais allumée.
 
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -23,8 +29,8 @@ use abi::ntstatus::{
     STATUS_PRIVILEGE_NOT_HELD, STATUS_SUCCESS,
 };
 use abi::user::{
-    Msg32, EWX_CALLER_SYSTEM, EWX_CALLER_WINLOGON, EWX_NONOTIFY, EWX_SHUTDOWN, EWX_SHUTDOWN_CANCELED, LN_LOGOFF,
-    LN_LOGOFF_CANCELED, WM_LOGONNOTIFY,
+    Msg32, EWX_CALLER_SYSTEM, EWX_CALLER_WINLOGON, EWX_NONOTIFY, EWX_POWEROFF, EWX_REBOOT, EWX_SHUTDOWN,
+    EWX_SHUTDOWN_CANCELED, LN_LOGOFF, LN_LOGOFF_CANCELED, WM_LOGONNOTIFY,
 };
 use ob::{AccessMask, HandleAttributes, Object, ObjectRef};
 use ps::eprocess::EProcess;
@@ -46,6 +52,8 @@ pub struct Requester {
     /// Le sujet courant (`csrss`, qui emprunte son identité) a
     /// SeShutdownPrivilege actif.
     pub shutdown_privilege: bool,
+    /// La machine sait s'éteindre ([`hal::acpi::soft_off`]).
+    pub powers_off: bool,
 }
 
 /// La station de qui demande la fin d'une session.
@@ -65,9 +73,13 @@ pub struct StationRights {
 /// station d'entrée et de sortie pour une fin de session
 /// (`STATUS_INVALID_DEVICE_REQUEST`) ; c'est alors à `winlogon` de faire la
 /// fin : `STATUS_PENDING`. Le processus de logon reçoit
-/// `EWX_CALLER_WINLOGON` et `STATUS_SUCCESS`.
+/// `EWX_CALLER_WINLOGON` et `STATUS_SUCCESS`. Un arrêt qui n'est pas un
+/// redémarrage gagne `EWX_POWEROFF` sur une machine qui sait s'éteindre.
 pub fn decide(flags: u32, requester: &Requester) -> (NtStatus, u32) {
     let mut flags = if requester.system { flags | EWX_CALLER_SYSTEM } else { flags & !EWX_CALLER_SYSTEM };
+    if requester.powers_off && flags & (EWX_SHUTDOWN | EWX_REBOOT) == EWX_SHUTDOWN {
+        flags |= EWX_POWEROFF;
+    }
     if !requester.gui {
         return (STATUS_INVALID_HANDLE, flags);
     }
@@ -188,7 +200,7 @@ pub fn restore_desktop() -> Result<(), NtStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use abi::user::{EWX_FORCE, EWX_LOGOFF, EWX_POWEROFF};
+    use abi::user::{EWX_FORCE, EWX_LOGOFF};
 
     fn user() -> Requester {
         Requester {
@@ -197,7 +209,22 @@ mod tests {
             system: false,
             station: Some(StationRights { exit_windows: true, no_io: false }),
             shutdown_privilege: true,
+            powers_off: false,
         }
+    }
+
+    #[test]
+    fn a_shutdown_powers_the_machine_off() {
+        let able = Requester { powers_off: true, ..user() };
+        let power_off = EWX_SHUTDOWN | EWX_POWEROFF;
+        assert_eq!(decide(EWX_SHUTDOWN, &able), (STATUS_PENDING, power_off), "the Start menu's Shut Down");
+        assert_eq!(decide(power_off, &able), (STATUS_PENDING, power_off));
+        let restart = EWX_SHUTDOWN | EWX_REBOOT;
+        assert_eq!(decide(restart, &able), (STATUS_PENDING, restart), "winlogon looks at EWX_POWEROFF first");
+        assert_eq!(decide(EWX_LOGOFF, &able), (STATUS_PENDING, EWX_LOGOFF));
+        assert_eq!(decide(EWX_SHUTDOWN, &user()), (STATUS_PENDING, EWX_SHUTDOWN), "a machine that cannot");
+        let winlogon = Requester { logon: true, ..able };
+        assert_eq!(decide(EWX_SHUTDOWN, &winlogon), (STATUS_SUCCESS, power_off | EWX_CALLER_WINLOGON));
     }
 
     #[test]
