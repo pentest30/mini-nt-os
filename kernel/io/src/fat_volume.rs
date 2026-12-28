@@ -138,14 +138,18 @@ pub struct Node {
     pub(crate) short_name: [u8; 11],
     /// Sequenced NTFS identity, absent on FAT nodes.
     pub(crate) reference: Option<ntfs::FileReference>,
+    /// La place de son enregistrement sur un CD ; aucune ailleurs.
+    pub(crate) record: Option<u64>,
 }
 
 impl Node {
     /// Ce qui le désigne sur son volume, tant qu'il existe : la place de son
     /// entrée (FAT : son cluster et son rang), ou sa référence (NTFS : son
-    /// enregistrement et sa séquence) ; aucune pour la racine.
+    /// enregistrement et sa séquence), ou la place de son enregistrement (CD) ;
+    /// aucune pour la racine d'un volume FAT.
     pub fn identity(&self) -> Option<u64> {
         match (self.entry, self.reference) {
+            _ if self.record.is_some() => self.record,
             (Some(at), _) => Some((u64::from(at.cluster) << 32) | u64::from(at.index)),
             (None, Some(reference)) => {
                 Some((u64::from(reference.sequence) << 48) | (reference.record & 0xFFFF_FFFF_FFFF))
@@ -158,11 +162,12 @@ impl Node {
     /// GetFileInformationByHandle) : sur FAT, comme vfatfs, son premier
     /// cluster fois la taille `cluster_bytes` d'un cluster (0 pour un
     /// fichier vide, qui n'en a pas) ; sur NTFS, comme le pilote de ReactOS,
-    /// son enregistrement de la MFT.
+    /// son enregistrement de la MFT ; sur un CD, la place du sien.
     pub fn index_number(&self, cluster_bytes: u32) -> u64 {
-        match self.reference {
-            Some(reference) => reference.record,
-            None => u64::from(self.first_cluster) * u64::from(cluster_bytes),
+        match (self.reference, self.record) {
+            (Some(reference), _) => reference.record,
+            (None, Some(record)) => record,
+            (None, None) => u64::from(self.first_cluster) * u64::from(cluster_bytes),
         }
     }
 
@@ -182,6 +187,7 @@ impl Node {
             entry: at,
             short_name: entry.name,
             reference: None,
+            record: None,
         }
     }
 }
@@ -210,7 +216,7 @@ pub struct Listed {
 }
 
 /// Les caractères qu'aucun nom de fichier ne peut tenir.
-fn is_invalid_character(c: char) -> bool {
+pub(crate) fn is_invalid_character(c: char) -> bool {
     (c as u32) < 0x20 || matches!(c, '"' | '*' | '/' | ':' | '<' | '>' | '?' | '\\' | '|')
 }
 

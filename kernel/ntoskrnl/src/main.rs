@@ -10301,6 +10301,28 @@ fn mount_boot_volumes(drives: &[&'static dyn hal::disk::Drive]) {
         Some(system) => log::info!("[boot] Io: \\GLOBAL??\\C: -> {system}, \\SystemRoot -> {system}\\WINDOWS"),
         None => log::info!("[boot] Io: no boot RAM disk nor system disk, no system volume"),
     }
+    name_cd_drives();
+}
+
+/// The CD drives of the legacy IDE channels, with a disc or without
+/// (`io_manager::optical`), after the volumes that take `C:` and `D:`.
+fn name_cd_drives() {
+    use hal::ata::{AtaDrive, PacketDrive, PRIMARY, SECONDARY};
+    let places = [(PRIMARY, false), (PRIMARY, true), (SECONDARY, false), (SECONDARY, true)];
+    let found: alloc::vec::Vec<PacketDrive> =
+        places.into_iter().filter_map(|(channel, slave)| PacketDrive::probe(AtaDrive::new(channel, slave))).collect();
+    let drives = found.iter().map(|&drive| alloc::boxed::Box::new(drive) as _);
+    match io_manager::optical::name_drives(drives) {
+        Ok(named) => {
+            for (drive, name) in found.iter().zip(named) {
+                match name.letter {
+                    Some(letter) => log::info!("[boot] Io: CD drive {} ({drive}), {letter}:", name.device),
+                    None => log::warn!("[boot] Io: CD drive {} ({drive}), no letter left", name.device),
+                }
+            }
+        }
+        Err(status) => log::error!("[boot] Io: the CD drives refused: {status}"),
+    }
 }
 
 fn fat_smoke_probe() {

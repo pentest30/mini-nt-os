@@ -232,6 +232,7 @@ dependencies = [
  "fatfs",
  "gpt",
  "hal",
+ "iso9660",
  "ke",
  "log",
  "ntfs",
@@ -769,6 +770,7 @@ dependencies = [
  "abi",
  "fatfs",
  "gpt",
+ "iso9660",
  "mkhive",
  "pe",
 ]

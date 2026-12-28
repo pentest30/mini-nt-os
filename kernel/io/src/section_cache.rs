@@ -39,8 +39,8 @@ use core::any::Any;
 
 use hal::sync::KSpinLock;
 
-/// Ce qui désigne le contenu d'un fichier : son volume (l'adresse de son
-/// `Volume`), son identité sur le volume, sa taille et son premier cluster.
+/// Ce qui désigne le contenu d'un fichier : son volume (`Volume::cache_id`),
+/// son identité sur le volume, sa taille et son premier cluster.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Key {
     pub volume: usize,
