@@ -111,6 +111,10 @@ jobs:
             args: --scenario ahci-system --scenario foreign-disk-ahci
             userland: true
             fsck: true
+          - name: C on an NVMe disk, and the disk of someone left as it is (M9, AMD + Intel)
+            args: --scenario nvme-system --scenario foreign-disk-nvme
+            userland: true
+            fsck: true
           - name: the network card and the TCP/IP stack, pings to QEMU's gateway (M9, AMD + Intel)
             args: --scenario net-ping
           - name: Winsock's catalog and names, a floor until raw IP and DNS (M9, AMD + Intel)

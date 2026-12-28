@@ -60,6 +60,13 @@ pub trait Drive: Send + Sync + fmt::Display {
 
     /// Makes what was written reach the medium.
     fn flush(&self) -> Result<(), Failure>;
+
+    /// The power goes, or the machine resets, and all is flushed: the last call,
+    /// after which the disk may take no other. A disk that has nothing to be told
+    /// does nothing.
+    fn shut_down(&self) -> Result<(), Failure> {
+        Ok(())
+    }
 }
 
 /// What a driver asks of the kernel.

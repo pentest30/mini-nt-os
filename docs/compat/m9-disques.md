@@ -8,11 +8,11 @@ Sans eux, Mino ne voit aucun disque sur un PC récent : `C:` est un disque RAM, 
 | Étape | Contenu | État |
 |---|---|---|
 | 1 | La règle d'écriture (ADR-036), et les disques SATA derrière un contrôleur AHCI | fait |
-| 2 | Les disques NVMe | |
+| 2 | Les disques NVMe | fait |
 | 3 | Un essai sur un vrai PC | |
 
 **Les sources.** Des spécifications publiques : *Serial ATA Advanced Host Controller Interface (AHCI)*, révision 1.3.1 (Intel),
-et *ATA/ATAPI Command Set* (T13). Aucune dépendance de plus.
+*ATA/ATAPI Command Set* (T13), et *NVM Express Base Specification*, révision 1.4c. Aucune dépendance de plus.
 
 ## Où Mino écrit (ADR-036)
 
@@ -34,7 +34,8 @@ L'installateur ne propose pas ces disques.
 - **Sans interruption.** Io lit ses volumes avant que le noyau permette les interruptions, et un volume FAT tient un verrou
   tournant pendant ses lectures. Le pilote donne une commande et regarde le contrôleur jusqu'à sa fin, comme `hal::ata`.
 - **Une commande à la fois**, de 128 Kio au plus, par un tampon à lui sous 4 Gio : l'appelant donne une adresse quelconque.
-- **Une liste fermée de commandes** : IDENTIFY DEVICE, READ DMA EXT, WRITE DMA EXT, FLUSH CACHE.
+- **Une liste fermée de commandes.** En SATA : IDENTIFY DEVICE, READ DMA EXT, WRITE DMA EXT, FLUSH CACHE. En NVMe : Read, Write,
+  Flush, et pour le contrôleur Identify, Set Features (le nombre de files, rien d'autre), la création de ses deux files.
 - **Chaque registre se lit par un seul `mov`** (`hal::mmio`, commun avec xHCI) : l'émulateur d'instructions de QEMU sous WHPX ne
   connaît pas les formes que le compilateur invente.
 
@@ -66,3 +67,41 @@ tourner, ni un lien qui faillit : seuls les tests d'hôte les simulent.
 
 **Ce qui manque** : un disque branché après le démarrage, un lecteur de CD, un multiplicateur de ports, un contrôleur en mode
 RAID (la classe PCI 01:04, le réglage « RAID » ou « RST » de certains BIOS), les secteurs logiques de 4 Kio.
+
+## Étape 2 — NVMe (2026-12-28)
+
+`drivers/storage/nvme`, `ntoskrnl::storage`. La règle d'écriture et le reste d'Io n'ont pas changé : ce pilote offre le même
+`hal::disk::Drive`.
+
+- **Le contrôleur** est arrêté, quoi que le firmware en ait fait, puis repart avec les files de Mino : une pour ses propres
+  commandes, une pour les secteurs. Son interruption est coupée, sa ligne et ses messages aussi
+  (`hal::pci::message::silence`, commun avec AHCI).
+- **Le disque** est le premier espace de noms (*namespace*) qui a des secteurs, parmi les seize premiers numéros : un PC en a un.
+- **Une demande** plus longue que ce que le contrôleur prend en une commande (MDTS) en donne plusieurs.
+- **Une commande refusée** est redonnée une fois si le contrôleur dit qu'elle peut passer (le bit DNR à 0).
+- **Un contrôleur muet, en panne ou débranché** est arrêté pour de bon : il n'écrit plus en mémoire, et chaque demande suivante
+  échoue aussitôt. Les délais sont ceux d'AHCI ; ceux du démarrage sont donnés par le contrôleur (CAP.TO).
+- **À l'arrêt du système**, une fois tout écrit, chaque contrôleur NVMe reçoit un arrêt normal (CC.SHN) et 5 s pour finir
+  (`storage::shut_down`, appelé par NtShutdownSystem). Sans lui, un disque compte une coupure de courant. Ses files ne sont pas
+  détruites avant, ce que la spécification conseille (7.6.2) : aucune commande n'y attend.
+
+**Vérifié.**
+- Les tests d'hôte du pilote, contre un contrôleur en mémoire qui lit les commandes par leurs adresses, refuse toute commande
+  hors de la liste, et contrôle l'ordre du démarrage et de l'arrêt.
+- `nvme-system` et `foreign-disk-nvme`, les mêmes que pour SATA, sur AMD, sur Intel, et avec l'accélérateur WHPX.
+- À la main dans VirtualBox 7.2, dont le contrôleur NVMe est un autre modèle (`ORCL-VBOX-NVME-VER12`) : une machine dont le seul
+  disque est un NVMe démarre, écrit sur `C:`, redémarre et relit ses fichiers et sa ruche SYSTEM.
+
+**Pas vérifié** : un vrai disque.
+
+**Ce qui manque** : plusieurs espaces de noms, les secteurs logiques de 4 Kio, les métadonnées, un contrôleur caché derrière le
+RAID du chipset (Intel VMD, le réglage « RAID » ou « RST » de certains BIOS).
+
+## Ce qui se passera sur le PC du mainteneur
+
+Son seul disque est un NVMe de 1 To (GPT ; ESP, puis des partitions NTFS). Mino, démarré d'une clé, devrait :
+
+1. nommer le disque au journal (« storage: NVMe … namespace 1: … ») ;
+2. montrer sa première partition NTFS comme `D:`, en lecture seule, ou rien si le disque est chiffré (BitLocker) ;
+3. garder `C:` sur le disque RAM, faute de partition à son nom ;
+4. n'y écrire aucun secteur.

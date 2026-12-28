@@ -229,20 +229,23 @@ pub enum DiskBus {
     Ide,
     /// QEMU's `ich9-ahci`: SATA disks.
     Ahci,
+    /// QEMU's `nvme`: each disk has a controller of its own.
+    Nvme,
 }
 
 impl DiskBus {
     pub fn parse(value: &str) -> Result<Self> {
         match value {
             "ahci" => Ok(Self::Ahci),
+            "nvme" => Ok(Self::Nvme),
             _ => Err(format!("disk-bus: unknown bus `{value}`")),
         }
     }
 
-    /// The controller, which the PC does not have by itself.
+    /// The controller of all the disks, when the PC does not have it by itself.
     fn controller(self) -> Option<&'static str> {
         match self {
-            Self::Ide => None,
+            Self::Ide | Self::Nvme => None,
             Self::Ahci => Some("ich9-ahci,id=ahci"),
         }
     }
@@ -252,6 +255,7 @@ impl DiskBus {
         match self {
             Self::Ide => format!("ide-hd,drive={drive},bus=ide.{place}"),
             Self::Ahci => format!("ide-hd,drive={drive},bus=ahci.{place}"),
+            Self::Nvme => format!("nvme,drive={drive},serial=mino{place}"),
         }
     }
 }
@@ -972,6 +976,7 @@ mod tests {
         assert_eq!(devices(DiskBus::Ide), ["ide-hd,drive=boot,bus=ide.0", "ide-hd,drive=system,bus=ide.1"]);
         let ahci = ["ich9-ahci,id=ahci", "ide-hd,drive=boot,bus=ahci.0", "ide-hd,drive=system,bus=ahci.1"];
         assert_eq!(devices(DiskBus::Ahci), ahci);
+        assert_eq!(devices(DiskBus::Nvme), ["nvme,drive=boot,serial=mino0", "nvme,drive=system,serial=mino1"]);
         let none = arguments_for(None, |machine| machine.disk_bus = DiskBus::Ahci);
         assert!(!none.iter().any(|arg| arg.contains("ahci")), "no disk, no controller: {none:?}");
     }

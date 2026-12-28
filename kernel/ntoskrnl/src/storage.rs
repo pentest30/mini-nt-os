@@ -1,7 +1,7 @@
 //! Les disques d'une machine réelle (M9, `docs/compat/m9-disques.md`) : chaque
-//! contrôleur AHCI (`drivers/storage/ahci`) reçoit la projection de ses
-//! registres et sa mémoire, et ses disques vont à Io, qui dit seul où Mino peut
-//! écrire (`io_manager::hard_disk`, ADR-036).
+//! contrôleur AHCI (`drivers/storage/ahci`) ou NVMe (`drivers/storage/nvme`)
+//! reçoit la projection de ses registres et sa mémoire, et ses disques vont à Io,
+//! qui dit seul où Mino peut écrire (`io_manager::hard_disk`, ADR-036).
 //!
 //! Les disques sont lus sans interruption : Io lit ses volumes avant qu'elles
 //! soient permises, et un volume FAT tient un verrou pendant ses lectures.
@@ -15,6 +15,7 @@ use hal::disk::{Drive, Failure, Host};
 use hal::dma::Dma;
 use hal::mmio::Mmio;
 use hal::pci::{self, Function};
+use hal::sync::Once;
 
 use crate::dma;
 
@@ -22,6 +23,12 @@ use crate::dma;
 /// ses registres.
 const AHCI: (u8, u8, u8) = (0x01, 0x06, 0x01);
 const AHCI_BAR: u8 = 5;
+/// Celle d'un contrôleur NVMe : stockage, mémoire non volatile, NVMe.
+const NVME: (u8, u8, u8) = (0x01, 0x08, 0x02);
+const NVME_BAR: u8 = 0;
+
+/// Les disques trouvés au démarrage.
+static DRIVES: Once<Vec<&'static dyn Drive>> = Once::new();
 
 /// Une milliseconde, en 100 ns.
 const MILLISECOND: u64 = 10_000;
@@ -45,15 +52,36 @@ impl Host for Kernel {
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, au démarrage, une fois, avant les autres processeurs.
-pub fn start() -> Vec<&'static dyn Drive> {
-    let mut drives = Vec::new();
-    let (class, subclass, interface) = AHCI;
-    pci::each_of_class(class, subclass, interface, |function| {
-        if let Err(reason) = start_ahci(function, &mut drives) {
-            log::warn!("[boot] storage: AHCI at {function}: {reason}: left alone");
+pub fn start() -> &'static [&'static dyn Drive] {
+    DRIVES.call_once(|| {
+        let mut drives = Vec::new();
+        let (class, subclass, interface) = AHCI;
+        pci::each_of_class(class, subclass, interface, |function| {
+            if let Err(reason) = start_ahci(function, &mut drives) {
+                log::warn!("[boot] storage: AHCI at {function}: {reason}: left alone");
+            }
+        });
+        let (class, subclass, interface) = NVME;
+        pci::each_of_class(class, subclass, interface, |function| match start_nvme(function) {
+            Ok(disk) => drives.push(disk),
+            Err(reason) => log::warn!("[boot] storage: NVMe at {function}: {reason}: left alone"),
+        });
+        drives
+    })
+}
+
+/// La machine va s'éteindre ou redémarrer, tout est écrit : chaque disque finit
+/// son travail, et n'en prend plus.
+///
+/// # IRQL
+/// PASSIVE_LEVEL. Attend, quelques secondes au plus par disque.
+pub fn shut_down() {
+    for drive in DRIVES.get().into_iter().flatten() {
+        match drive.shut_down() {
+            Ok(()) => log::info!("[power] {drive} stopped"),
+            Err(reason) => log::warn!("[power] {drive}: {reason}"),
         }
-    });
-    drives
+    }
 }
 
 fn start_ahci(function: Function, drives: &mut Vec<&'static dyn Drive>) -> Result<(), Failure> {
@@ -72,6 +100,13 @@ fn start_ahci(function: Function, drives: &mut Vec<&'static dyn Drive>) -> Resul
     Ok(())
 }
 
+fn start_nvme(function: Function) -> Result<&'static dyn Drive, Failure> {
+    let (registers, bytes) = registers(function, NVME_BAR)?;
+    let disk = nvme::Disk::bring_up(registers, bytes, function, Kernel)?;
+    log::info!("[boot] storage: {disk}: {}, {} sectors", disk.model(), disk.sectors());
+    Ok(Box::leak(Box::new(disk)))
+}
+
 /// Les registres de `function`, dans sa barre `bar`, et leur taille ; la fonction
 /// peut ensuite lire et écrire la mémoire.
 fn registers(function: Function, bar: u8) -> Result<(Mmio, usize), Failure> {
@@ -80,6 +115,7 @@ fn registers(function: Function, bar: u8) -> Result<(Mmio, usize), Failure> {
     // SAFETY: the BAR of the controller, which only its driver touches.
     let base = unsafe { mm::io_space::map(physical, bytes) }.map_err(|_| "its registers cannot be mapped")?;
     pci::enable_bus_master(function);
+    pci::message::silence(function);
     // SAFETY: just mapped, uncached, for good; this driver alone has them.
     Ok((unsafe { Mmio::new(base as usize, bytes as usize) }, bytes as usize))
 }

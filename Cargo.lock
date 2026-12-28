@@ -360,6 +360,7 @@ dependencies = [
  "lpc",
  "mm",
  "net",
+ "nvme",
  "ob",
  "pe",
  "ps",
@@ -371,6 +372,13 @@ dependencies = [
  "win32k",
  "x86_64",
  "xhci",
+]
+
+[[package]]
+name = "nvme"
+version = "0.1.0"
+dependencies = [
+ "hal",
 ]
 
 [[package]]
