@@ -81,9 +81,9 @@ RAID (la classe PCI 01:04, le réglage « RAID » ou « RST » de certains BIOS)
 - **Une commande refusée** est redonnée une fois si le contrôleur dit qu'elle peut passer (le bit DNR à 0).
 - **Un contrôleur muet, en panne ou débranché** est arrêté pour de bon : il n'écrit plus en mémoire, et chaque demande suivante
   échoue aussitôt. Les délais sont ceux d'AHCI ; ceux du démarrage sont donnés par le contrôleur (CAP.TO).
-- **À l'arrêt du système**, une fois tout écrit, chaque contrôleur NVMe reçoit un arrêt normal (CC.SHN) et 5 s pour finir
-  (`storage::shut_down`, appelé par NtShutdownSystem). Sans lui, un disque compte une coupure de courant. Ses files ne sont pas
-  détruites avant, ce que la spécification conseille (7.6.2) : aucune commande n'y attend.
+- **À l'arrêt du système**, une fois tout écrit, chaque contrôleur NVMe reçoit un arrêt normal (CC.SHN) et le temps qu'il demande
+  pour finir (RTD3E, de 5 à 30 s) : `storage::shut_down`, appelé par NtShutdownSystem. Sans lui, un disque compte une coupure
+  de courant. Ses files ne sont pas détruites avant, ce que la spécification conseille (7.6.2) : aucune commande n'y attend.
 
 **Vérifié.**
 - Les tests d'hôte du pilote, contre un contrôleur en mémoire qui lit les commandes par leurs adresses, refuse toute commande
@@ -92,7 +92,10 @@ RAID (la classe PCI 01:04, le réglage « RAID » ou « RST » de certains BIOS)
 - À la main dans VirtualBox 7.2, dont le contrôleur NVMe est un autre modèle (`ORCL-VBOX-NVME-VER12`) : une machine dont le seul
   disque est un NVMe démarre, écrit sur `C:`, redémarre et relit ses fichiers et sa ruche SYSTEM.
 
-**Pas vérifié** : un vrai disque.
+**En CI seulement** (il demande `mkntfs`) : `ntfs-nvme`, un disque NVMe qui porte un volume NTFS, comme celui d'un PC : `D:` en
+lecture seule, et son SHA-256 ne change pas. Comme celui de `ntfs-readonly`, son volume est petit.
+
+**Pas vérifié** : un vrai disque, ni un volume NTFS de plusieurs centaines de Gio.
 
 **Ce qui manque** : plusieurs espaces de noms, les secteurs logiques de 4 Kio, les métadonnées, un contrôleur caché derrière le
 RAID du chipset (Intel VMD, le réglage « RAID » ou « RST » de certains BIOS).

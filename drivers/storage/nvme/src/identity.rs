@@ -4,6 +4,10 @@ use alloc::string::String;
 
 use hal::disk::{Failure, SECTOR_BYTES};
 
+/// How long a shutdown may take, in milliseconds: what the controller says (RTD3E),
+/// between these bounds.
+const SHUTDOWN_MS: (u64, u64) = (5_000, 30_000);
+
 /// The bytes of an answer to Identify.
 pub const BYTES: usize = 4096;
 
@@ -15,6 +19,7 @@ pub struct Identity {
     pub most_bytes: Option<usize>,
     /// The highest number of a namespace.
     pub namespaces: u32,
+    pub shutdown_ms: u64,
 }
 
 fn word32(data: &[u8], at: usize) -> u32 {
@@ -31,7 +36,9 @@ impl Identity {
             0 => None,
             power => 1usize.checked_shl(12 + u32::from(power)),
         };
-        Self { model: model.trim().into(), most_bytes, namespaces: word32(data, 516) }
+        // In microseconds; 0: not said.
+        let shutdown_ms = u64::from(word32(data, 88) / 1000).clamp(SHUTDOWN_MS.0, SHUTDOWN_MS.1);
+        Self { model: model.trim().into(), most_bytes, namespaces: word32(data, 516), shutdown_ms }
     }
 }
 
@@ -65,8 +72,14 @@ mod tests {
     #[test]
     fn a_controller_says_its_name_and_its_limits() {
         let read = Identity::read(&controller(5));
-        let expected = Identity { model: "MINO TEST DISK".into(), most_bytes: Some(128 * 1024), namespaces: 2 };
+        let model = "MINO TEST DISK".into();
+        let expected = Identity { model, most_bytes: Some(128 * 1024), namespaces: 2, shutdown_ms: 5_000 };
         assert_eq!(read, expected);
+        for (microseconds, milliseconds) in [(1_000_000u32, 5_000), (8_000_000, 8_000), (u32::MAX, 30_000)] {
+            let mut data = controller(0);
+            data[88..92].copy_from_slice(&microseconds.to_le_bytes());
+            assert_eq!(Identity::read(&data).shutdown_ms, milliseconds);
+        }
         assert_eq!(Identity::read(&controller(0)).most_bytes, None);
         assert_eq!(Identity::read(&controller(255)).most_bytes, None, "a limit that says nothing");
     }

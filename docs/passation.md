@@ -4,6 +4,7 @@
   [`compat/m9-disques.md`](compat/m9-disques.md#étape-2--nvme-2026-12-28)), le disque de la plupart des PC récents.
   - **Fait** : le pilote ; l'arrêt normal des disques par NtShutdownSystem. Clé `disk-bus = nvme` d'un scénario.
   - **Vérifié** le 2026-12-28 (AMD, Intel, WHPX) : `nvme-system`, `foreign-disk-nvme` ; à la main dans VirtualBox.
+  - **En CI seulement** (`mkntfs`), son résultat est à lire : `ntfs-nvme`, un volume NTFS sur un disque NVMe, lu en `D:`.
   - **Pas vérifié** : sur un vrai PC.
   - **Dépend** de la PR [371](https://github.com/pentest30/mini-nt-os/pull/371) (AHCI et l'ADR-036), dont sa branche part.
   - **Ensuite** : l'essai du mainteneur sur son PC, dont le seul disque est un NVMe

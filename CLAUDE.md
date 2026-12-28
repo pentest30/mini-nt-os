@@ -1040,7 +1040,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   à joindre les pilotes ; ne jamais ouvrir un autre chemin d'écriture). `drivers/storage/ahci` et `drivers/storage/nvme` :
   une commande à la fois, sans interruption, d'une liste fermée ; `ntoskrnl::storage` donne leurs disques à Io (`hal::disk::Drive`) avant les volumes de
   démarrage, et les arrête avec le système (`storage::shut_down`). Les registres d'une carte se lisent par `hal::mmio`.
-  Scénarios `ahci-system`, `foreign-disk-ahci`, `nvme-system`, `foreign-disk-nvme`. Pas encore : un vrai PC.
+  Scénarios `ahci-system`, `foreign-disk-ahci`, `nvme-system`, `foreign-disk-nvme`, `ntfs-nvme`. Pas encore : un vrai
+  PC.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal

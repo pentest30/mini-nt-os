@@ -52,6 +52,8 @@ pub struct Disk<R, H> {
     model: String,
     /// The most bytes of a command.
     most_bytes: usize,
+    /// How long the shutdown may take.
+    shutdown_ms: u64,
     /// Orders the commands, and the use of the memory.
     engine: KSpinLock<Engine<R, H>>,
 }
@@ -100,6 +102,7 @@ impl<R: Registers, H: Host> Disk<R, H> {
                 namespace,
                 sectors,
                 most_bytes: identity.most_bytes.unwrap_or(buffer.bytes).min(buffer.bytes),
+                shutdown_ms: identity.shutdown_ms,
                 model: identity.model,
                 engine: KSpinLock::new(engine),
             }),
@@ -240,7 +243,7 @@ impl<R: Registers + Send + Sync, H: Host> Drive for Disk<R, H> {
             return Err(why);
         }
         engine.lost = Some("it was shut down".into());
-        engine.controller.shut_down()
+        engine.controller.shut_down(self.shutdown_ms)
     }
 }
 

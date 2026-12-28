@@ -30,8 +30,6 @@ pub const SHUT_DOWN: u32 = 0b10 << 2;
 /// The entries of a queue: one command at a time does not need more.
 pub const ENTRIES: u16 = 8;
 
-/// How long a shutdown may take: the most that Mino gives it.
-const SHUTDOWN_MS: u64 = 5_000;
 /// How long a controller that no longer answers has to stop: the caller waits.
 const LOST_MS: u64 = 1_000;
 
@@ -144,10 +142,11 @@ impl<R: Registers, H: Host> Controller<R, H> {
         Err(Trouble::Lost(Failure { what, status }))
     }
 
-    /// Lets the controller finish its work before the power goes (NVMe 7.6.2).
-    pub fn shut_down(&self) -> Result<(), Failure> {
+    /// Lets the controller finish its work before the power goes (NVMe 7.6.2),
+    /// `milliseconds` at most.
+    pub fn shut_down(&self, milliseconds: u64) -> Result<(), Failure> {
         self.registers.write(CC, self.registers.read(CC) & !(0b11 << 14) | SHUTDOWN);
-        if wait_for(&self.host, SHUTDOWN_MS, || self.status() & SHUTDOWN_STATE == SHUT_DOWN) {
+        if wait_for(&self.host, milliseconds, || self.status() & SHUTDOWN_STATE == SHUT_DOWN) {
             return Ok(());
         }
         Err(Failure { what: "it does not shut down", status: self.status() })

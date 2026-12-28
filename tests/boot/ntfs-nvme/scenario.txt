@@ -1,0 +1,25 @@
+# M9: the disk of a real PC as Mino should find it: NVMe, a GPT, an NTFS volume.
+# Mino shows it as D:, read-only, through drivers/storage/nvme and the write rule
+# of ADR-036, and keeps C: on its RAM disk. The checks of `ntfs-readonly`; the
+# SHA-256 of the whole disk must remain unchanged.
+features = test-smss
+requires = userland, native
+initial-command = NTFS1.EXE
+disk = ntfs-data
+disk-bus = nvme
+cpus = default, intel
+timeout = 180
+expect = namespace 1: QEMU NVMe Ctrl
+expect = [boot] Io: NTFS data volume
+expect = [boot] Io: \GLOBAL??\C: -> \Device\Ramdisk0
+expect = [ntfs] resident and Unicode reads OK
+expect = [ntfs] nonresident reads and EOF OK
+expect = [ntfs] volume and directory information OK
+expect = [ntfs] write opens, create and overwrite refused
+expect = [ntfs] generic and maximum read access OK
+expect = [ntfs] raw UTF-16 directory names OK
+expect = [ntfs] concurrent readers: 256 reads, 2 MiB verified
+expect = [ntfs] PASS
+forbid = [ntfs] FAIL
+forbid = *** STOP:
+forbid = io: NVMe

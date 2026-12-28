@@ -261,8 +261,8 @@ jobs:
             args: --scenario notepad-save --scenario calculator --scenario minesweeper --scenario desktop-launch --scenario desktop-notepad --scenario desktop-click
             userland: true
             native: true
-          - name: NTFS read-only data volume, native file syscalls (M9)
-            args: --scenario ntfs-readonly
+          - name: NTFS read-only data volume, native file syscalls, on ATA and on NVMe (M9)
+            args: --scenario ntfs-readonly --scenario ntfs-nvme
             userland: true
             native: true
             ntfs: true
