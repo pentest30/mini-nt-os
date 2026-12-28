@@ -337,7 +337,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     ps::init();
     io_manager::init(boot_info.ramdisk_phys_base, boot_info.ramdisk_size, boot_info.hhdm_offset);
     disk::start();
-    mount_boot_volumes(&storage::start());
+    mount_boot_volumes(storage::start());
     fat_smoke_probe();
 
     // Wire preemptive round-robin: each clock tick ends the quantum, and the
@@ -3603,6 +3603,7 @@ fn persistence_test() {
             "[m4] persistence: first boot: C:\\PERSIST\\DATA.TXT written, {} bytes, and {MORE} more files; resetting",
             content.len()
         );
+        storage::shut_down();
         hal::power::reset();
     };
     let read = |name: &str| open(name).ok_or(abi::ntstatus::STATUS_OBJECT_NAME_NOT_FOUND).and_then(|f| f.read_all());

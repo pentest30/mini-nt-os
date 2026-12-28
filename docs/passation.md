@@ -1,5 +1,19 @@
 # Notes de passation
 
+- **`C:` peut être sur un disque NVMe** (`claude/m9-nvme-main`, M9, `drivers/storage/nvme`, `hal`, `ntoskrnl`, `xtask` ;
+  [`compat/m9-disques.md`](compat/m9-disques.md#étape-2--nvme-2026-12-28)), le disque de la plupart des PC récents.
+  - **Fait** : le pilote ; l'arrêt normal des disques par NtShutdownSystem. Clé `disk-bus = nvme` d'un scénario.
+  - **Vérifié** le 2026-12-28 (AMD, Intel, WHPX) : `nvme-system`, `foreign-disk-nvme` ; à la main dans VirtualBox.
+  - **En CI seulement** (`mkntfs`), son résultat est à lire : `ntfs-nvme`, un volume NTFS sur un disque NVMe, lu en `D:`.
+  - **Vérifié** aussi, d'une clé USB dans QEMU (WHPX), à côté d'un disque de 1 To découpé comme celui d'un PC : 73 lectures
+    par démarrage, aucune écriture, son SHA-256 inchangé après trois démarrages et un arrêt. Sa partition NTFS n'était qu'une
+    marque, que Mino refuse.
+  - **Pas vérifié** : sur un vrai PC.
+  - **Vu** : « Shut Down » du menu Démarrer n'éteint pas la machine. Le `shell32` de ReactOS demande EWX_SHUTDOWN sans
+    EWX_POWEROFF, d'où NtShutdownSystem(ShutdownNoReboot) ; l'extinction par ACPI existe (`hal::power::power_off`).
+  - **Ensuite** : l'essai du mainteneur sur son PC, dont le seul disque est un NVMe
+    ([ce que Mino devrait en faire](compat/m9-disques.md#ce-qui-se-passera-sur-le-pc-du-mainteneur)).
+
 - **Firefox 3.6.28 affiche une page et enregistre 100 Mio au SHA-256 juste** (`claude/m9-firefox`, M9, `xtask` et `tests` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#étape-7--firefox-3628-2026-12-27)). **Le second critère du M9 est coché.**
   - **Fait** : Firefox dans le banc des applications (`cargo xtask fetch-apps --app firefox`) ; plusieurs serveurs `http` par
@@ -9,6 +23,7 @@
     reste sur le PC du mainteneur.
   - **Dépend** de la branche `claude/m9-gdi-firefox` (l'entrée suivante).
   - **Ensuite** : le reste du M9, le matériel réel : AHCI, NVMe, USB (xHCI, clavier, souris), l'extinction par ACPI.
+
 - **`C:` peut être sur un disque SATA** (`claude/m9-ahci`, M9, `drivers/storage/ahci`, `io`, `hal`, `ntoskrnl`, `xtask` ;
   [`compat/m9-disques.md`](compat/m9-disques.md)).
   - **Fait** : la règle d'écriture d'un disque de vrai PC (ADR-036, acceptée par le mainteneur le 2026-12-28) : seule la partition GPT

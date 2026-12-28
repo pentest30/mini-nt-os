@@ -1037,12 +1037,13 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   tablette ; `ntoskrnl::usb::hid`, `ntoskrnl::input::submit`), les touches tenues répétées par Mino, relâchées si le
   clavier part ; scénarios `usb-keyboard`, `usb-mouse`, `usb-plug` (`tests/native/usb1.c`). Pas encore : les
   concentrateurs, les ports d'USB 3, le stockage.
-  Les disques d'un vrai PC ([`docs/compat/m9-disques.md`](docs/compat/m9-disques.md), ADR-036 acceptée) : un disque AHCI est
-  en lecture seule, sauf la partition GPT nommée « MINO » ou « Mino System » qui porte FAT32 (`io::hard_disk`, seul à joindre
-  les pilotes ; ne jamais ouvrir un autre chemin d'écriture). `drivers/storage/ahci` : une commande à la fois, sans
-  interruption, d'une liste fermée ; `ntoskrnl::storage` donne ses disques à Io (`hal::disk::Drive`) avant les volumes de
-  démarrage. Les registres d'une carte se lisent par `hal::mmio`. Scénarios `ahci-system`, `foreign-disk-ahci`. Pas encore :
-  NVMe, un vrai PC.
+  Les disques d'un vrai PC ([`docs/compat/m9-disques.md`](docs/compat/m9-disques.md), ADR-036 acceptée) : un disque AHCI ou
+  NVMe est en lecture seule, sauf la partition GPT nommée « MINO » ou « Mino System » qui porte FAT32 (`io::hard_disk`, seul
+  à joindre les pilotes ; ne jamais ouvrir un autre chemin d'écriture). `drivers/storage/ahci` et `drivers/storage/nvme` :
+  une commande à la fois, sans interruption, d'une liste fermée ; `ntoskrnl::storage` donne leurs disques à Io (`hal::disk::Drive`) avant les volumes de
+  démarrage, et les arrête avec le système (`storage::shut_down`). Les registres d'une carte se lisent par `hal::mmio`.
+  Scénarios `ahci-system`, `foreign-disk-ahci`, `nvme-system`, `foreign-disk-nvme`, `ntfs-nvme`. Pas encore : un vrai
+  PC.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
@@ -1176,9 +1177,10 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - `ramdisk-free = MiB` : la place libre du disque RAM (4 Mio sinon) ; le chargeur en prend un de 128 Mio au plus, et
   `xtask` refuse d'en construire un plus grand (scénario `large-ramdisk`).
 - `disk-bus = ahci` (avec `disk = installed`, `foreign` ou `ntfs-data`) : ce disque est derrière un contrôleur AHCI de QEMU
-  (`ich9-ahci`, SATA) au lieu du contrôleur IDE (scénario `ahci-system`).
+  (`ich9-ahci`, SATA) au lieu du contrôleur IDE (scénario `ahci-system`) ; `disk-bus = nvme` : c'est un disque NVMe (scénario
+  `nvme-system`).
 - `disk = foreign` : un disque GPT dont la partition FAT32 n'est pas nommée pour Mino, comme celle de quelqu'un ; son
-  SHA-256 doit rester le même (ADR-036, scénario `foreign-disk-ahci`).
+  SHA-256 doit rester le même (ADR-036, scénarios `foreign-disk-ahci` et `foreign-disk-nvme`).
 - `disk-free = MIB` (avec `disk = system`) : `C:` est une image à part, avec les fichiers du disque RAM et au moins cette
   place libre, plus que n'en peut avoir un disque RAM (scénario `http`).
 - `memory = MiB` : la mémoire de QEMU (256 Mio sinon) ; `high-memory` en donne 8 Gio, comme un PC dont le firmware
