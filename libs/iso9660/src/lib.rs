@@ -29,6 +29,8 @@
 
 extern crate alloc;
 
+#[cfg(any(test, feature = "builder"))]
+pub mod builder;
 mod date;
 mod directory;
 mod name;
