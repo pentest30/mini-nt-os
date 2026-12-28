@@ -31,6 +31,20 @@ pub const REPORTED_ERRORS: u32 = 16;
 /// Les erreurs de disque vues depuis le démarrage (saturé).
 static ERRORS: AtomicU32 = AtomicU32::new(0);
 
+/// Met `line`, l'erreur d'un disque, au journal, tant que le démarrage n'en a
+/// pas vu [`REPORTED_ERRORS`].
+///
+/// # IRQL
+/// Tout niveau.
+pub(crate) fn report(line: fmt::Arguments<'_>) {
+    let seen = ERRORS.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(n.saturating_add(1)));
+    match seen.unwrap_or(u32::MAX) {
+        seen if seen < REPORTED_ERRORS => log::warn!("io: {line}"),
+        REPORTED_ERRORS => log::warn!("io: {REPORTED_ERRORS} disk errors reported, the following ones are not"),
+        _ => {}
+    }
+}
+
 /// Ce qu'[`AtaDisk`] demande à son disque : [`AtaDrive`], ou dans les tests
 /// un disque qui échoue.
 pub trait Drive: fmt::Display {
@@ -142,20 +156,14 @@ impl<D: Drive> AtaDisk<D> {
     /// mise au journal tant que le démarrage n'en a pas vu
     /// [`REPORTED_ERRORS`] ; elle devient [`FatError::Io`].
     fn failed(&self, command: Command, range: Option<(u64, usize)>, error: AtaError) -> FatError {
-        let seen = ERRORS.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(n.saturating_add(1)));
-        let seen = seen.unwrap_or(u32::MAX);
         let error = Reported { error, disk_sectors: self.sectors };
-        if seen < REPORTED_ERRORS {
-            let drive = &self.drive;
-            match range {
-                Some((lba, count)) => {
-                    let plural = if count == 1 { "" } else { "s" };
-                    log::warn!("io: ATA {drive}: {command} at LBA {lba}, {count} sector{plural}: {error}");
-                }
-                None => log::warn!("io: ATA {drive}: {command}: {error}"),
+        let drive = &self.drive;
+        match range {
+            Some((lba, count)) => {
+                let plural = if count == 1 { "" } else { "s" };
+                report(format_args!("ATA {drive}: {command} at LBA {lba}, {count} sector{plural}: {error}"));
             }
-        } else if seen == REPORTED_ERRORS {
-            log::warn!("io: {REPORTED_ERRORS} disk errors reported, the following ones are not");
+            None => report(format_args!("ATA {drive}: {command}: {error}")),
         }
         FatError::Io
     }

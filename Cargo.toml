@@ -24,6 +24,7 @@ members = [
     "drivers/input/usbhid",
     "drivers/input/vboxmouse",
     "drivers/net/e1000",
+    "drivers/storage/ahci",
     "drivers/usb/xhci",
     "drivers/video/gopfb",
     "drivers/video/bochs-dispi",

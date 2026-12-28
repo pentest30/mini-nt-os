@@ -68,7 +68,7 @@ impl<D: BlockDevice> BlockDevice for PartitionDevice<D> {
     }
 }
 
-struct Reader<'a, D>(&'a D);
+pub(crate) struct Reader<'a, D>(pub(crate) &'a D);
 impl<D: BlockDevice> gpt::ReadSectors for Reader<'_, D> {
     type Error = FatError;
     fn read_sector(&self, lba: u64, out: &mut [u8; 512]) -> Result<(), FatError> {

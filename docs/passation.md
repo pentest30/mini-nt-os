@@ -9,12 +9,20 @@
     reste sur le PC du mainteneur.
   - **Dépend** de la branche `claude/m9-gdi-firefox` (l'entrée suivante).
   - **Ensuite** : le reste du M9, le matériel réel : AHCI, NVMe, USB (xHCI, clavier, souris), l'extinction par ACPI.
+- **`C:` peut être sur un disque SATA** (`claude/m9-ahci`, M9, `drivers/storage/ahci`, `io`, `hal`, `ntoskrnl`, `xtask` ;
+  [`compat/m9-disques.md`](compat/m9-disques.md)).
+  - **Fait** : la règle d'écriture d'un disque de vrai PC (ADR-036, acceptée par le mainteneur le 2026-12-28) : seule la partition GPT
+    nommée pour Mino s'écrit ; le pilote AHCI. Clés `disk-bus = ahci` et `disk = foreign` d'un scénario.
+  - **Vérifié** le 2026-12-28 (AMD, Intel, WHPX) : `ahci-system`, `foreign-disk-ahci` ; à la main dans VirtualBox.
+  - **Pas vérifié** : sur un vrai PC.
+  - **Ensuite** : NVMe, le disque du PC du mainteneur.
 
 - **Firefox dessine son texte** (`claude/m9-gdi-firefox`, M9, `win32k`, `ntoskrnl`, `libs/glyph`, `abi` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-52--ce-que-firefox-demande-à-gdi-ntgdimodifyworldtransform-ntgdioffsetrgn-ntgdigetglyphoutline)).
   - **Fait** : la transformation du monde identité acceptée, OffsetRgn d'une région complexe, les mesures d'un glyphe.
   - **Vérifié** le 2026-12-27 (AMD, Intel) : `text`, et Firefox 3.6.28 sur une page (sa branche à part).
   - **Pas fait** : une transformation qui met à l'échelle ou qui tourne ; l'image et le contour d'un glyphe.
+
 - **Un clavier et une souris USB marchent dans Mino** (`claude/m9-usb-clavier-souris`, M9, `drivers/usb/xhci`,
   `drivers/input/usbhid`, `ntoskrnl` ; [`compat/m9-usb.md`](compat/m9-usb.md#étape-3--ce-quon-branche-et-débranche-2026-12-27)).
   - **Fait** : reconnaître un périphérique, le brancher et le débrancher à tout moment ; un clavier, une souris avec sa

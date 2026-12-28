@@ -1,0 +1,24 @@
+# M9: the disk of someone (ADR-036): a SATA disk with a GPT and a FAT32
+# partition that is not named for Mino, though it holds a whole \WINDOWS. Mino
+# reads its partition table, takes nothing, and starts from its RAM disk. A
+# system started from a stick on a real PC must leave its disk alone: xtask
+# compares the SHA-256 of the whole disk before and after the run.
+#
+# smss runs on it, and writes to C:, the RAM disk: the lazy writer passes on
+# every volume that is mounted.
+features = test-smss, trace-lazy-writer
+requires = userland
+disk     = foreign
+disk-bus = ahci
+cpus     = default, intel
+timeout  = 180
+
+expect = [boot] storage: AHCI at 00:
+expect = port 1: QEMU HARDDISK
+expect = [boot] Io: \GLOBAL??\C: -> \Device\Ramdisk0
+expect = [m4] SMSS.EXE under the system DLL: exit status
+expect = kernel: phase 1 done
+
+forbid = *** STOP:
+forbid = HarddiskVolume1
+forbid = io: AHCI
