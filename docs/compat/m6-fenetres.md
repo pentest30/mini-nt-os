@@ -457,7 +457,7 @@ que passer outre `CS_OWNDC` et `CS_CLASSDC`) et Wine (ReactOS rend NULL) ; seul 
 mettre à jour n'est pas vide : `user32` ne fait que le comparer à NULL.
 
 Ce qui manque : NtGdiSetRectRgn (`gdi32` change lui-même une région qui a ses attributs), les autres formes de région
-(ellipses, polygones, ExtCreateRegion), OffsetRgn, EqualRgn, PtInRegion, RectInRegion, GetClipRgn,
+(ellipses, polygones, ExtCreateRegion), OffsetRgn (fait à l'étape 52), EqualRgn, PtInRegion, RectInRegion, GetClipRgn,
 ExcludeClipRect, IntersectClipRect, OffsetClipRgn, SetMetaRgn, `DCX_INTERSECTUPDATE` (journalisé une fois), les DC
 d'une fenêtre ou d'une classe (`CS_OWNDC`, `CS_CLASSDC` : un DC du cache, journalisé une fois), les régions et les DC
 d'un processus rendus à sa fin, le cache de handles du PEB. Sans test : NtGdiDeleteObjectApp d'un autre objet qu'un DC
@@ -2487,3 +2487,26 @@ le programme déplace le clavier et reprend ses messages : vers un autre champ ;
 détruit ; vers un champ alors qu'aucune fenêtre n'avait le clavier ; vers aucune fenêtre. Sur le noyau d'avant, les
 quatre échouent : « fox » reste dans le premier champ ; les touches du champ détruit sont perdues ; sans fenêtre qui a le
 clavier, le mot n'est que des touches système ; à la fin, « cow » va au champ qui n'a plus le clavier.
+
+## Étape 52 : ce que Firefox demande à GDI (NtGdiModifyWorldTransform, NtGdiOffsetRgn, NtGdiGetGlyphOutline)
+
+Vu au M9, le 2026-12-27, en ouvrant une page dans Firefox 3.6.28 : les couleurs et les images étaient justes, mais il
+n'y avait aucun texte, ni dans la page ni dans les menus. Des bandes restaient noires : la barre de menus, le bord gauche,
+la barre d'état. Les deux causes ont été séparées par trois runs : sans aucun de ces services, rien ne va ; avec le premier
+seul, le texte est là, mais la barre de menus n'est pas venue pendant la minute où le run l'a attendue ; avec les deux
+premiers, elle vient dans la même seconde que le texte, et la fenêtre est entière.
+
+| Service | Qui l'appelle | Sans lui |
+|---|---|---|
+| NtGdiModifyWorldTransform (SetWorldTransform ; `gdi::dc::modify_world_transform`) | `cairo`, avant chaque texte : il pose l'identité | `cairo` abandonne le texte |
+| NtGdiOffsetRgn (`gdi::rgnobj::offset`) | Firefox, qui ramène à sa fenêtre la région visible de GetRandomRgn ; `gdi32` déplace lui-même un rectangle, et laisse au noyau une région complexe | il peint à travers une région décalée de 8 et 28 pixels, la place de sa zone cliente |
+| NtGdiGetGlyphOutline (GGO_METRICS ; `font::glyph_metrics`) | Firefox, pour la hauteur d'un « x » (`ex` et `vertical-align: middle` d'une page) | l'appel rendait 0, qui n'est pas GDI_ERROR : le programme lisait des mesures jamais écrites |
+
+**Ce qui n'est pas fait, et refusé.** Une transformation du monde autre que l'identité (échelle, rotation,
+translation) rend FALSE, plutôt que de dessiner ailleurs que demandé : un texte tourné par une page (`-moz-transform`)
+manquera. L'image et le contour d'un glyphe (GGO_BITMAP, GGO_GRAY*, GGO_NATIVE) et une matrice `MAT2` autre que
+l'identité rendent GDI_ERROR. Chacun est journalisé une fois.
+
+Le scénario `text` (`tests/native/text1.c`, AMD et Intel) : l'identité prise, une échelle refusée sans rien changer,
+GetWorldTransform ; les mesures de « x », de « g » et d'une espace, que les tests hôte comparent à l'image du glyphe
+dessiné ; une région trouée déplacée, puis trop loin.

@@ -11,7 +11,10 @@
  * the rectangle a text needs, a line cut to its rectangle) and the clip
  * region (IntersectClipRect, GetClipBox, SelectClipRgn), the transforms of a DC
  * and the outline metrics that gdi32 computes with one of them (GetTransform,
- * GetOutlineTextMetricsW). Each result goes to the
+ * GetOutlineTextMetricsW). Then what cairo (Firefox) asks before each text and
+ * each paint: SetWorldTransform, whose identity is taken and whose scale is
+ * refused so far, GetGlyphOutlineW's metrics, and OffsetRgn of a region that is
+ * not a rectangle, which gdi32 leaves to the kernel. Each result goes to the
  * debug port (DbgPrint), where the scenario looks for it, and the drawing to
  * the screen, where it checks pixels; the program ends with EXIT_STATUS.
  *
@@ -133,6 +136,14 @@ typedef struct {
 } OUTLINETEXTMETRICW;
 
 typedef struct {
+    UINT gmBlackBoxX;
+    UINT gmBlackBoxY;
+    POINT gmptGlyphOrigin;
+    short gmCellIncX;
+    short gmCellIncY;
+} GLYPHMETRICS;
+
+typedef struct {
     LONG lfHeight;
     LONG lfWidth;
     LONG lfEscapement;
@@ -174,6 +185,15 @@ typedef struct {
 #define DT_CALCRECT 0x0400
 #define DT_NOPREFIX 0x0800
 #define RGB(r, g, b) ((COLORREF)((r) | ((g) << 8) | ((b) << 16)))
+#define GM_COMPATIBLE 1
+#define GM_ADVANCED 2
+#define MWT_IDENTITY 1
+#define MWT_SET 4
+#define GGO_METRICS 0
+#define GGO_BITMAP 1
+#define GGO_GLYPH_INDEX 0x0080
+#define RGN_AND 1
+#define RGN_DIFF 4
 #define EXIT_STATUS 0x600D
 
 __declspec(dllimport) unsigned long __cdecl DbgPrint(const char *format, ...);
@@ -224,6 +244,16 @@ __declspec(dllimport) BOOL __stdcall GetTextMetricsW(HDC dc, TEXTMETRICW *metric
 __declspec(dllimport) UINT __stdcall GetOutlineTextMetricsW(HDC dc, UINT size, OUTLINETEXTMETRICW *metrics);
 /* An XFORM, whose six floats the program only prints: their bits. */
 __declspec(dllimport) BOOL __stdcall GetTransform(HDC dc, DWORD spaces, DWORD *xform);
+__declspec(dllimport) int __stdcall SetGraphicsMode(HDC dc, int mode);
+__declspec(dllimport) BOOL __stdcall SetWorldTransform(HDC dc, const DWORD *xform);
+__declspec(dllimport) BOOL __stdcall ModifyWorldTransform(HDC dc, const DWORD *xform, DWORD mode);
+__declspec(dllimport) BOOL __stdcall GetWorldTransform(HDC dc, DWORD *xform);
+__declspec(dllimport) DWORD __stdcall GetGlyphOutlineW(HDC dc, UINT code, UINT format, GLYPHMETRICS *metrics,
+                                                       DWORD size, void *buffer, const DWORD *mat2);
+__declspec(dllimport) HANDLE __stdcall CreateRectRgn(int left, int top, int right, int bottom);
+__declspec(dllimport) int __stdcall CombineRgn(HANDLE target, HANDLE first, HANDLE second, int mode);
+__declspec(dllimport) int __stdcall OffsetRgn(HANDLE region, int x, int y);
+__declspec(dllimport) int __stdcall GetRgnBox(HANDLE region, RECT *box);
 __declspec(dllimport) BOOL __stdcall SetViewportOrgEx(HDC dc, int x, int y, void *old);
 __declspec(dllimport) BOOL __stdcall SetWindowOrgEx(HDC dc, int x, int y, void *old);
 __declspec(dllimport) int __stdcall IntersectClipRect(HDC dc, int left, int top, int right, int bottom);
@@ -358,6 +388,75 @@ static void transforms(HDC dc)
     SetWindowOrgEx(dc, 0, 0, 0);
 }
 
+/* The bits of the XFORM floats 1, 0, 2. */
+static const DWORD IDENTITY[6] = {0x3f800000, 0, 0, 0x3f800000, 0, 0};
+static const DWORD TWICE[6] = {0x40000000, 0, 0, 0x40000000, 0, 0};
+
+/* The world transform of a DC: only one in GM_ADVANCED (gdi32), the identity
+   taken, a scale refused, which changes nothing. */
+static void world_transform(HDC dc)
+{
+    DWORD xform[6];
+    BOOL early = SetWorldTransform(dc, IDENTITY);
+    int mode = SetGraphicsMode(dc, GM_ADVANCED);
+    BOOL identity = SetWorldTransform(dc, IDENTITY);
+    BOOL twice = SetWorldTransform(dc, TWICE);
+    BOOL nothing = ModifyWorldTransform(dc, 0, MWT_SET);
+    BOOL reset = ModifyWorldTransform(dc, 0, MWT_IDENTITY);
+    BOOL got;
+
+    memset(xform, 0xFF, sizeof xform);
+    got = GetWorldTransform(dc, xform);
+    DbgPrint("[text] SetWorldTransform: %d before GM_ADVANCED (%d), identity %d, twice %d, NULL %d, reset %d\n", early,
+             mode, identity, twice, nothing, reset);
+    DbgPrint("[text] GetWorldTransform: %d, %08lx %08lx %08lx %08lx, %08lx %08lx\n", got, xform[0], xform[1], xform[2],
+             xform[3], xform[4], xform[5]);
+    SetGraphicsMode(dc, GM_COMPATIBLE);
+}
+
+/* The metrics of an x, of a g (which goes below the baseline) and of a space, in
+   the font chosen in the DC; its bitmap, not yet drawn, is an error. */
+static void glyph_outlines(HDC dc)
+{
+    static const DWORD MAT2[4] = {0x00010000, 0, 0, 0x00010000};
+    static const char CODES[] = "xg ";
+    GLYPHMETRICS metrics;
+    DWORD got;
+    int i;
+
+    for (i = 0; CODES[i]; i++) {
+        memset(&metrics, 0x55, sizeof metrics);
+        got = GetGlyphOutlineW(dc, CODES[i], GGO_METRICS, &metrics, 0, 0, MAT2);
+        DbgPrint("[text] GetGlyphOutlineW(%c): %ld, box %u x %u, origin %ld %ld, cell %d %d\n", CODES[i], got,
+                 metrics.gmBlackBoxX, metrics.gmBlackBoxY, metrics.gmptGlyphOrigin.x, metrics.gmptGlyphOrigin.y,
+                 metrics.gmCellIncX, metrics.gmCellIncY);
+    }
+    got = GetGlyphOutlineW(dc, 'x', GGO_BITMAP, &metrics, 0, 0, MAT2);
+    DbgPrint("[text] GetGlyphOutlineW(x) as a bitmap: %ld\n", got);
+}
+
+/* A region of 40 x 30 without its corner of 10 x 10, moved by -8, -28; then too
+   far, which leaves it where it was. */
+static void offset_region(void)
+{
+    HANDLE region = CreateRectRgn(0, 0, 40, 30);
+    HANDLE corner = CreateRectRgn(0, 0, 10, 10);
+    RECT box = {0, 0, 0, 0};
+    int kind, far_away, hole;
+
+    CombineRgn(region, region, corner, RGN_DIFF);
+    kind = OffsetRgn(region, -8, -28);
+    far_away = OffsetRgn(region, 0x07FFFFFF, 0);
+    GetRgnBox(region, &box);
+    /* The corner, moved as well (a rectangle: by gdi32 alone): not in it. */
+    OffsetRgn(corner, -8, -28);
+    hole = CombineRgn(corner, corner, region, RGN_AND);
+    DbgPrint("[text] OffsetRgn: %d, too far %d, box %ld %ld %ld %ld, its corner %d\n", kind, far_away, box.left,
+             box.top, box.right, box.bottom, hole);
+    DeleteObject(corner);
+    DeleteObject(region);
+}
+
 /* What the window paints: "Mino" in navy on its white background
    (transparent), "Opaque" on yellow cut to its rectangle, "Bold" in Tahoma
    Bold. */
@@ -473,6 +572,9 @@ static void check_metrics(HWND window)
     outline_metrics(dc);
     transforms(dc);
     SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+    world_transform(dc);
+    glyph_outlines(dc);
+    offset_region();
     {
         int fit = -1, dx[4] = {0, 0, 0, 0};
         BOOL got = GetTextExtentExPointW(dc, L"Mino", 4, 12, &fit, dx, &size);
