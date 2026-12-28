@@ -1,0 +1,10 @@
+[package]
+name    = "xhci"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "xhci"
+
+[dependencies]
+hal = { path = "../../../kernel/hal" }

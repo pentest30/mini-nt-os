@@ -2,14 +2,16 @@
 //! registre de 32 bits au port 0xCF8, sa valeur au port 0xCFC. Assez pour
 //! trouver une fonction par son fabricant et son modèle, lire ses barres
 //! d'adresse (BAR), d'entrées-sorties ou de mémoire, et lui permettre
-//! l'accès à la mémoire (son registre de commande) ; et la ligne du 8259 où
-//! le firmware a mené son interruption (`hal::pic`). Pas encore : la taille
-//! d'une barre, PCIe (ECAM), les interruptions par message (MSI).
+//! l'accès à la mémoire (son registre de commande) ; la ligne du 8259 où
+//! le firmware a mené son interruption (`hal::pic`), et ses interruptions par
+//! message ([`message`], `hal::msi`). Pas encore : PCIe (ECAM).
 //!
 //! # IRQL
 //! Les deux ports forment une paire : un seul appelant à la fois. Le noyau
 //! ne s'en sert qu'au démarrage, à PASSIVE_LEVEL, avant les autres
 //! processeurs.
+
+pub mod message;
 
 /// Une fonction PCI : bus, périphérique (0 à 31), fonction (0 à 7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +102,42 @@ pub fn write32(f: Function, offset: u8, value: u32) {
     }
 }
 
+/// État (la moitié haute du registre de commande) : la fonction a une liste de
+/// capacités.
+const STATUS_CAPABILITIES: u32 = 1 << 20;
+/// Où commence la liste des capacités (octet 0x34).
+const CAPABILITIES: u8 = 0x34;
+
+/// Où est la capacité `id` de `f` dans son espace de configuration.
+///
+/// # IRQL
+/// Voir le module.
+pub fn capability(f: Function, id: u8) -> Option<u8> {
+    capability_in(|offset| read32(f, offset), id)
+}
+
+/// [`capability`], sur l'espace de configuration d'une fonction lu par `read`.
+/// Une liste qui boucle finit : chaque capacité prend 4 octets au moins après
+/// l'en-tête de 64.
+fn capability_in(read: impl Fn(u8) -> u32, id: u8) -> Option<u8> {
+    let status = read(COMMAND);
+    if status == u32::MAX || status & STATUS_CAPABILITIES == 0 {
+        return None;
+    }
+    let mut offset = read(CAPABILITIES) as u8 & !0x3;
+    for _ in 0..48 {
+        if offset < 0x40 {
+            return None;
+        }
+        let [found, next, ..] = read(offset).to_le_bytes();
+        if found == id {
+            return Some(offset);
+        }
+        offset = next & !0x3;
+    }
+    None
+}
+
 /// Le registre de commande d'une fonction qui lui permet de répondre à ses
 /// barres (`bars` : [`COMMAND_MEMORY`] ou [`COMMAND_IO`]) et de faire du DMA,
 /// son état laissé tel quel : ses bits s'effacent en y écrivant 1, et la
@@ -166,7 +204,7 @@ fn find_in(read: impl Fn(Function, u8) -> u32, vendor: u16, device: u16) -> Opti
 
 /// La première fonction présente que `wanted` accepte, d'après elle et son
 /// identité (le modèle et le fabricant).
-fn scan(read: impl Fn(Function, u8) -> u32, wanted: impl Fn(Function, u32) -> bool) -> Option<Function> {
+fn scan(read: impl Fn(Function, u8) -> u32, mut wanted: impl FnMut(Function, u32) -> bool) -> Option<Function> {
     for bus in 0..=255u8 {
         for slot in 0..32u8 {
             let first = Function { bus, device: slot, function: 0 };
@@ -203,6 +241,21 @@ fn find_class_in(read: impl Fn(Function, u8) -> u32, class: u8, subclass: u8) ->
     Some((found, (read(found, CLASS) >> 8) as u8))
 }
 
+/// Appelle `each` pour chaque fonction de classe `class`, de sous-classe
+/// `subclass` et d'interface de programmation `interface`.
+///
+/// # IRQL
+/// Voir le module.
+pub fn each_of_class(class: u8, subclass: u8, interface: u8, mut each: impl FnMut(Function)) {
+    let wanted = u32::from(class) << 16 | u32::from(subclass) << 8 | u32::from(interface);
+    let _ = scan(read32, |f, _| {
+        if read32(f, CLASS) >> 8 == wanted {
+            each(f);
+        }
+        false
+    });
+}
+
 /// Le port de base de la barre `index` (0 à 5) de `f`, si c'est une barre
 /// d'entrées-sorties.
 ///
@@ -230,6 +283,42 @@ pub fn memory_bar(f: Function, index: u8) -> Option<u64> {
     }
     let low = read32(f, BAR0 + 4 * index);
     memory_base_of(low, || if index < 5 { read32(f, BAR0 + 4 * (index + 1)) } else { 0 })
+}
+
+/// La taille en octets de la barre de mémoire `index` (0 à 5) de `f`, qu'elle dit
+/// quand on y écrit des 1 ; `None` si ce n'est pas une barre de mémoire. La
+/// fonction ne répond plus à ses barres pendant la mesure.
+///
+/// # IRQL
+/// Voir le module.
+pub fn memory_bar_bytes(f: Function, index: u8) -> Option<u64> {
+    memory_bar(f, index)?;
+    let register = BAR0 + 4 * index;
+    let command = read32(f, COMMAND) & 0xFFFF;
+    write32(f, COMMAND, command & !(COMMAND_MEMORY | COMMAND_IO));
+    let measure = |register: u8| {
+        let address = read32(f, register);
+        write32(f, register, u32::MAX);
+        let mask = read32(f, register);
+        write32(f, register, address);
+        mask
+    };
+    let low = measure(register);
+    let high = ((low >> 1) & 0b11 == 0b10 && index < 5).then(|| measure(register + 4));
+    write32(f, COMMAND, command);
+    memory_bytes_of(low, high)
+}
+
+/// La taille d'une barre de mémoire dont les mots se relisent `low` et `high`
+/// après y avoir écrit des 1 : les bits d'adresse qu'elle ne décode pas y
+/// restent à 0. `high` : le second mot d'une barre de 64 bits.
+fn memory_bytes_of(low: u32, high: Option<u32>) -> Option<u64> {
+    let low = low & !0xF;
+    let bytes = match high {
+        Some(high) => (u64::from(high) << 32 | u64::from(low)).wrapping_neg(),
+        None => u64::from(low.wrapping_neg()),
+    };
+    (bytes != 0).then_some(bytes)
 }
 
 /// La base d'une barre de mémoire dont le premier mot est `low` ; `high`
@@ -311,6 +400,36 @@ mod tests {
         assert_eq!(interrupt_line_of(0x0000_01FF), None, "the firmware routed it nowhere");
         assert_eq!(interrupt_line_of(0x0000_0100), None, "IRQ0 is the timer's: no line");
         assert_eq!(interrupt_line_of(u32::MAX), None, "no function there");
+    }
+
+    #[test]
+    fn a_capability_is_found_and_a_list_that_loops_ends() {
+        // QEMU's xHCI: MSI-X in 0x90, then PCI Express in 0xA0, the last.
+        let space = |offset: u8| match offset {
+            COMMAND => 0x0010_0006,
+            CAPABILITIES => 0x90,
+            0x90 => 0x800F_A011,
+            0xA0 => 0x0002_0010,
+            _ => 0,
+        };
+        assert_eq!(capability_in(space, 0x11), Some(0x90));
+        assert_eq!(capability_in(space, 0x10), Some(0xA0));
+        assert_eq!(capability_in(space, 0x05), None);
+        assert_eq!(capability_in(|_| u32::MAX, 0x05), None, "no function there");
+        let without_list = |offset: u8| if offset == COMMAND { 0x0000_0006 } else { space(offset) };
+        assert_eq!(capability_in(without_list, 0x11), None);
+        let looping = |offset: u8| if offset == 0xA0 { 0x0002_9010 } else { space(offset) };
+        assert_eq!(capability_in(looping, 0x05), None);
+    }
+
+    #[test]
+    fn a_bar_says_its_size() {
+        // QEMU's xHCI, 16 KiB in 64 bits; an 82540EM, 128 KiB in 32 bits.
+        assert_eq!(memory_bytes_of(0xFFFF_C004, Some(0xFFFF_FFFF)), Some(0x4000));
+        assert_eq!(memory_bytes_of(0xFFFE_0000, None), Some(0x2_0000));
+        // 8 GiB: the low word decodes nothing.
+        assert_eq!(memory_bytes_of(0x0000_000C, Some(0xFFFF_FFFE)), Some(1 << 33));
+        assert_eq!(memory_bytes_of(0, None), None, "a BAR that decodes nothing");
     }
 
     #[test]

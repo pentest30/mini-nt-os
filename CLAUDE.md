@@ -1026,6 +1026,15 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   serveur HTTP de `xtask` (`xtask/src/http.rs`), par un socket puis par `dwnl` (`urlmon`, `wininet`), relus de `C:`, ont le
   SHA-256 attendu ; scénario `http` (`tests/native/http1.c`). Le PC du mainteneur n'a que du Wi-Fi : ce réseau est celui
   des machines virtuelles.
+  L'USB commence ([`docs/compat/m9-usb.md`](docs/compat/m9-usb.md)) : un PC sans contrôleur PS/2 démarre
+  (`hal::ps2::detect`, scénario `no-ps2`), et chaque contrôleur xHCI est mis en route par son thread (`drivers/usb/xhci`,
+  `ntoskrnl::usb`), ses registres projetés où qu'ils soient (`mm::io_space`), son interruption par message (`hal::msi`,
+  `hal::pci::message`) ; scénario `usb-controllers`. Il reconnaît ce qu'on branche et débranche
+  (`xhci::controller::Controller::next_change`), et un clavier ou une souris USB va jusqu'à win32k
+  (`drivers/input/usbhid` : le protocole de démarrage d'un clavier, le descripteur de rapport d'une souris ou d'une
+  tablette ; `ntoskrnl::usb::hid`, `ntoskrnl::input::submit`), les touches tenues répétées par Mino, relâchées si le
+  clavier part ; scénarios `usb-keyboard`, `usb-mouse`, `usb-plug` (`tests/native/usb1.c`). Pas encore : les
+  concentrateurs, les ports d'USB 3, le stockage.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
@@ -1112,6 +1121,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   (`hal::nmi`, lignes `[nmi]` : IRQL, code interrompu, thread, verrou dispatcher, horloge, pile symbolisée), puis le
   noyau imprime le relevé de ses threads (`ke::report`, lignes `[threads]` : état, attente, service en cours, pile noyau
   symbolisée ; scénario `thread-report`), qui attend un timer : une horloge arrêtée le fait taire, pas les lignes `[nmi]`.
+  `plug:usb0-3=usb-mouse` branche un périphérique sous ce nom dans le premier contrôleur, `unplug:usb0-3` le débranche
+  (ceux de `usb` s'appellent `usb0-1`, `usb0-2`…) ; `hold:4000:b` tient une touche pendant que la suite se déroule
+  (scénario `usb-plug`).
 - Un run qui expire relève les registres de chaque processeur dans `hang.txt` (cinq échantillons, les instructions et la
   pile) puis envoie un NMI : les relevés des processeurs et des threads sont à la fin du journal série. C'est l'outil
   pour un système figé.
@@ -1130,6 +1142,12 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - `http = 10.0.2.100:80` (avec `net`) : un serveur HTTP de `xtask` répond là, une connexion à la fois ; son `/N` a N octets
   que chacun peut recalculer (`xtask/src/http.rs`). La capture ne garde alors que les 128 premiers octets de chaque trame
   (scénario `http`).
+- `ps2 = off` : l'invité n'a pas de contrôleur 8042, donc ni clavier ni souris PS/2, comme un PC récent (scénario
+  `no-ps2`) ; les `keys` n'atteignent alors qu'un clavier USB.
+- `usb = CONTRÔLEUR PÉRIPHÉRIQUE…` : un contrôleur de ports USB de QEMU (`qemu-xhci`, qui interrompt par MSI-X, ou
+  `nec-usb-xhci`, par MSI) et ce qui y est branché (`usb-kbd`, `usb-mouse`, `usb-tablet`, `usb-hub`, `usb-storage` ;
+  `usb-mouse:full` pour une souris à pleine vitesse, 12 Mbit/s), une ligne par contrôleur (scénario
+  `usb-controllers`).
 - `vga = vmware` : la carte SVGA II de QEMU (`-vga vmware`, en 2D seulement) à la place du VGA standard ; l'affichage
   va alors à `gopfb` (scénario `vmsvga-2d`).
 - `audio = hda` : la carte son HD Audio de QEMU (`intel-hda`, l'ICH6, et le codec `hda-output`), dont QEMU écrit

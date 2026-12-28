@@ -1,8 +1,8 @@
 //! The two 8259 interrupt controllers of a PC: the sixteen legacy lines (IRQ0 to
 //! IRQ15), which reach the boot processor as ExtINT through its APIC's LINT0
-//! (`timer`). Mino opens IRQ1 (keyboard), IRQ2 (the slave's cascade) and IRQ12
-//! (mouse) at boot, then the line of a PCI card when its driver asks for it
-//! ([`connect`]).
+//! (`timer`). Mino opens IRQ2 (the slave's cascade) at boot, with IRQ1 (keyboard)
+//! and IRQ12 (mouse) if the machine has an 8042, then the line of a PCI card when
+//! its driver asks for it ([`connect`]).
 //!
 //! # A PCI line
 //! It is level-triggered: the card holds it until its cause goes, and several
@@ -115,11 +115,12 @@ const fn place(line: u8) -> (usize, u8) {
 }
 
 /// Puts the sixteen lines at [`VECTOR_BASE`], clear of the CPU's exceptions, and
-/// opens the keyboard's, the mouse's and the cascade.
+/// opens the cascade; also the keyboard's and the mouse's if the machine has an
+/// 8042 (`ps2`): without one, nothing says what holds those lines.
 ///
 /// # IRQL
 /// At boot, interrupts disabled, on the boot processor.
-pub(crate) fn init() {
+pub(crate) fn init(ps2: bool) {
     // ICW1: begin, ICW4 follows. ICW2: the vectors. ICW3: the slave on IRQ2.
     // ICW4: 8086 mode.
     let words = [[0x11, 0x11], [VECTOR_BASE, VECTOR_BASE + 8], [1 << 2, 2], [0x01, 0x01]];
@@ -129,8 +130,9 @@ pub(crate) fn init() {
         write(ports[1], slave);
     }
     // OCW1: the lines masked.
-    write(DATA[0], !(1 << 1 | 1 << 2));
-    write(DATA[1], !(1 << (12 - 8)));
+    let ps2 = u8::from(ps2);
+    write(DATA[0], !(ps2 << 1 | 1 << 2));
+    write(DATA[1], !(ps2 << (12 - 8)));
 }
 
 /// Opens `line` for the PCI card of `service`, level-triggered.

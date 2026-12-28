@@ -123,6 +123,12 @@ pub unsafe fn init() {
         idt[super::pic::VECTOR_BASE + 9].set_handler_fn(irq_line::<9>);
         idt[super::pic::VECTOR_BASE + 10].set_handler_fn(irq_line::<10>);
         idt[super::pic::VECTOR_BASE + 11].set_handler_fn(irq_line::<11>);
+        // The cards that interrupt by a message (`msi::connect`).
+        const _: () = assert!(super::msi::VECTORS == 4);
+        idt[super::msi::VECTOR_BASE].set_handler_fn(irq_message::<0>);
+        idt[super::msi::VECTOR_BASE + 1].set_handler_fn(irq_message::<1>);
+        idt[super::msi::VECTOR_BASE + 2].set_handler_fn(irq_message::<2>);
+        idt[super::msi::VECTOR_BASE + 3].set_handler_fn(irq_message::<3>);
         // Spurious interrupts: the APIC's (SVR), which a raise of the TPR can
         // produce for an interrupt it has just masked, and the master 8259's
         // IRQ7. Neither takes an EOI; the slave's IRQ15 takes the master's.
@@ -158,6 +164,15 @@ pub unsafe fn init() {
                 idt[super::pic::VECTOR_BASE + 9].set_handler_addr(stub(Entry::Line9, handler(irq_line::<9>)));
                 idt[super::pic::VECTOR_BASE + 10].set_handler_addr(stub(Entry::Line10, handler(irq_line::<10>)));
                 idt[super::pic::VECTOR_BASE + 11].set_handler_addr(stub(Entry::Line11, handler(irq_line::<11>)));
+                let messages = [
+                    (Entry::Message0, handler(irq_message::<0>)),
+                    (Entry::Message1, handler(irq_message::<1>)),
+                    (Entry::Message2, handler(irq_message::<2>)),
+                    (Entry::Message3, handler(irq_message::<3>)),
+                ];
+                for (vector, (entry, handler)) in (super::msi::VECTOR_BASE..).zip(messages) {
+                    idt[vector].set_handler_addr(stub(entry, handler));
+                }
                 idt.device_not_available
                     .set_handler_addr(stub(Entry::DeviceNotAvailable, handler(exception_device_not_available)));
                 idt.segment_not_present
@@ -189,7 +204,7 @@ pub unsafe fn init() {
     // `idt` has 'static lifetime via `Once`, as `load` requires.
     idt.load();
 
-    log::trace!("HAL IDT: loaded (exceptions, clock 0xD0, 8259 0x30, user gates 0x2A-0x2E)");
+    log::trace!("HAL IDT: loaded (exceptions, clock 0xD0, 8259 0x30, messages 0x40, user gates 0x2A-0x2E)");
 }
 
 /// Loads the IDT that [`init`] built on the processor that runs this: every
@@ -802,6 +817,16 @@ extern "x86-interrupt" fn irq_mouse(_frame: InterruptStackFrame) {
 extern "x86-interrupt" fn irq_line<const LINE: u8>(_frame: InterruptStackFrame) {
     let interrupted = super::irql::enter_interrupt(super::irql::Irql::Device);
     super::pic::interrupt(LINE);
+    super::irql::exit_interrupt(interrupted);
+}
+
+// ── The messages of the PCI cards ─────────────────────────────────────────
+
+extern "x86-interrupt" fn irq_message<const INDEX: usize>(_frame: InterruptStackFrame) {
+    let interrupted = super::irql::enter_interrupt(super::irql::Irql::Device);
+    super::msi::interrupt(INDEX);
+    // SAFETY: a message comes through the APIC.
+    unsafe { apic_eoi() };
     super::irql::exit_interrupt(interrupted);
 }
 
