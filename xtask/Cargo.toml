@@ -13,6 +13,7 @@ abi = { path = "../abi" }
 pe = { path = "../libs/pe" }
 gpt = { path = "../libs/gpt" }
 fatfs = { path = "../libs/fatfs" }
+iso9660 = { path = "../libs/iso9660", features = ["builder"] }
 # The Mino layer of the hives (ADR-023).
 mkhive = { path = "../tools/mkhive" }
 

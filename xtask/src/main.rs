@@ -25,6 +25,7 @@
 //! class of the host's cores, for measurements that repeat (Windows).
 
 mod apps;
+mod cd;
 mod ci;
 mod docs;
 mod echo;
@@ -393,6 +394,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
             ps2: true,
             disk_bus: qemu::DiskBus::default(),
             usb: Vec::new(),
+            cd: None,
         };
         return run_machine(&machine, &options, headless, gdb);
     }
@@ -423,6 +425,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
         ps2: true,
         disk_bus: qemu::DiskBus::default(),
         usb: Vec::new(),
+        cd: None,
     };
     run_machine(&machine, &options, headless, gdb)
 }
@@ -680,6 +683,10 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
             if let Some(image) = &boot_image {
                 install::create(&esp, &esp.join("fat.img"), image)?;
             }
+            let disc = sc.cd.then(|| cd::path(&run_dir, 1));
+            if disc.is_some() {
+                cd::create(&run_dir, &extra_files)?;
+            }
             // The ramdisk image: the source the installer copies, which the
             // check of a setup target compares the copy with.
             let ramdisk_image = esp.join("fat.img");
@@ -702,6 +709,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     ps2: sc.ps2,
                     disk_bus: sc.disk_bus,
                     usb: sc.usb.clone(),
+                    cd: disc.clone(),
                 })
             } else {
                 None
@@ -727,6 +735,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 ps2: sc.ps2,
                 disk_bus: sc.disk_bus,
                 usb: sc.usb.clone(),
+                cd: disc,
             };
             // A disk that Mino may only read, and what it holds.
             let untouched = attached_disk.as_ref().filter(|_| sc.ntfs_disk || sc.foreign_disk);

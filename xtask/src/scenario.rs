@@ -71,6 +71,8 @@
 //!   mkntfs/ntfscp. Its SHA-256 must remain unchanged after the boot.
 //! - `disk = foreign`: a GPT disk with a FAT32 Basic Data partition that is not
 //!   named for Mino, as someone's. Its SHA-256 must remain unchanged (ADR-036).
+//! - `cd = 1`: a CD drive, the slave of the secondary IDE channel, with the first
+//!   of two discs that xtask makes (`xtask/src/cd.rs`); `keys` changes it.
 //! - `disk-bus = ahci` or `nvme` (with a `disk`): that disk is plugged into an
 //!   AHCI controller (SATA), or is an NVMe disk, instead of the IDE one.
 //! - `disk = system`: the image of the ramdisk is also the system disk `C:`,
@@ -147,7 +149,9 @@
 //!   its threads (`[threads]` lines, `ke::report`). `plug:usbC-N=DEVICE`
 //!   plugs DEVICE into the controller C (from 0) under this name, and
 //!   `unplug:usbC-N` pulls out the one that has it, those of `usb` included (N
-//!   from 1). `hold:MS:KEY` keeps a key down while the next ones go on.
+//!   from 1). `cd:1` and `cd:2` put a disc in the drive of `cd`, in the place of
+//!   the one that is there; `cd:eject` takes it out. `hold:MS:KEY` keeps a key
+//!   down while the next ones go on.
 //! - `initial-command = PROGRAM.EXE`: this Win32 test program of
 //!   `tests/native/` (or of the rostests) takes the place of `winlogon.exe` on the ramdisk, so
 //!   that `smss` starts it as its initial command (with `requires =
@@ -266,6 +270,8 @@ pub struct Scenario {
     /// The guest has an 8042, with its PS/2 keyboard and mouse (all but `ps2 =
     /// off`).
     pub ps2: bool,
+    /// A CD drive, with the first disc of [`crate::cd`].
+    pub cd: bool,
     /// The guest's controllers of USB ports, one per `usb` line.
     pub usb: Vec<crate::qemu::Usb>,
     /// The tones the guest must play, in order (`sound = HZ MS`), checked in
@@ -382,8 +388,10 @@ fn key_names(text: &str) -> std::result::Result<Vec<String>, String> {
         } else {
             let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
             let word = &rest[..end];
-            let command = crate::screen::usb_command(word).or_else(|| crate::screen::hold_command(word));
-            if ["plug:", "unplug:", "hold:"].iter().any(|kind| word.starts_with(kind)) && command.is_none() {
+            let command = crate::screen::usb_command(word)
+                .or_else(|| crate::screen::cd_command(word, std::path::Path::new("")))
+                .or_else(|| crate::screen::hold_command(word));
+            if ["plug:", "unplug:", "cd:", "hold:"].iter().any(|kind| word.starts_with(kind)) && command.is_none() {
                 return Err(format!("`{word}` makes no sense"));
             }
             keys.push(word.to_string());
@@ -498,6 +506,7 @@ impl Scenario {
             frames: Vec::new(),
             vga: Vga::Standard,
             ps2: true,
+            cd: false,
             usb: Vec::new(),
             sound: Vec::new(),
             sound_gap_ms: None,
@@ -655,6 +664,10 @@ impl Scenario {
                 "ps2" => match value {
                     "off" => sc.ps2 = false,
                     _ => return Err(format!("{}: unknown ps2 `{value}`", at())),
+                },
+                "cd" => match value {
+                    "1" => sc.cd = true,
+                    _ => return Err(format!("{}: unknown cd `{value}`", at())),
                 },
                 "usb" => sc.usb.push(crate::qemu::Usb::parse(value).map_err(|e| format!("{}: {e}", at()))?),
                 "vga" => match value {

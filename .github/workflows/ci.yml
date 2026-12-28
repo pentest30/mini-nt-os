@@ -115,6 +115,10 @@ jobs:
             args: --scenario nvme-system --scenario foreign-disk-nvme
             userland: true
             fsck: true
+          - name: the CD drive, its disc changed under a program that runs from it (M9, AMD + Intel)
+            args: --scenario cd-rom
+            userland: true
+            native: true
           - name: the network card and the TCP/IP stack, pings to QEMU's gateway (M9, AMD + Intel)
             args: --scenario net-ping
           - name: Winsock's catalog and names, a floor until raw IP and DNS (M9, AMD + Intel)
