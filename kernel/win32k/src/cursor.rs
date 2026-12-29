@@ -46,10 +46,13 @@
 //! (LR_COPYFROMRESOURCE), ou pour en faire un autre ; les listes d'images de
 //! `comctl32` (ImageList_ReplaceIcon), pour le cache d'icônes de `shell32`.
 //!
+//! Une classe de fenêtres montre ses icônes et son curseur à `user32` par
+//! des pointeurs de son `CLS` ([`ClassCursor`]) : GetClassLong(GCLP_HICON),
+//! d'où la barre des tâches tire l'icône d'un bouton.
+//!
 //! Pas encore : les curseurs animés (CURSORF_ACON : refusés), ShowCursor,
 //! ClipCursor, CreateIconIndirect, le remplacement
 //! d'un curseur du système déjà posé (FALSE, comme ReactOS),
-//! GetClassLong(GCLP_HCURSOR) (le `CLS` n'a pas de pointeur vers l'objet),
 //! le pinceau de DrawIconEx qui efface le fond (`hbrFlickerFreeDraw` :
 //! journalisé, sans effet), ICON_SMALL2, `hIconSmWindows` et `hIconWindows`
 //! du `SERVERINFO` (gardés par win32k seul).
@@ -238,6 +241,59 @@ pub struct CurIcon {
     /// quand un autre le remplace, comme ReactOS).
     current: AtomicBool,
     data: KSpinLock<Option<Data>>,
+    /// La place de sa tête dans le tas de la section partagée, écrite la
+    /// première fois qu'une classe le désigne ([`ClassCursor`]).
+    head: KSpinLock<Option<u32>>,
+}
+
+/// La tête d'un objet de USER (HEAD : son handle, puis un compte de verrous),
+/// le seul morceau d'un curseur que `user32` lit.
+const HEAD_BYTES: u32 = 8;
+
+impl Drop for CurIcon {
+    fn drop(&mut self) {
+        if let Some(at) = self.head.lock().take() {
+            crate::shared::free(at, HEAD_BYTES);
+        }
+    }
+}
+
+/// Le curseur ou une icône d'une classe de fenêtres (`spcur`, `spicn`,
+/// `spicnSm`) : la classe garde l'objet (UserReferenceObject), dont la tête
+/// reste lisible par `user32` même une fois l'icône détruite, comme chez
+/// ReactOS.
+pub struct ClassCursor {
+    _cursor: Arc<CurIcon>,
+    /// L'adresse du serveur de sa tête (SharedPtrToUser).
+    pub head: u32,
+}
+
+impl ClassCursor {
+    /// Le curseur `handle` pour une classe ; `None` s'il n'existe pas, ou
+    /// sans place dans le tas partagé.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn new(handle: u32) -> Option<Self> {
+        let cursor = get(handle)?;
+        let at = {
+            let mut head = cursor.head.lock();
+            match *head {
+                Some(at) => at,
+                None => {
+                    let section = crate::shared::section()?;
+                    let at = crate::shared::alloc(HEAD_BYTES)?;
+                    if section.write_kernel(u64::from(at), &handle.to_le_bytes()).is_err() {
+                        crate::shared::free(at, HEAD_BYTES);
+                        return None;
+                    }
+                    *head = Some(at);
+                    at
+                }
+            }
+        };
+        Some(Self { _cursor: cursor, head: crate::shared::server_address(at) })
+    }
 }
 
 impl CurIcon {
@@ -403,6 +459,7 @@ pub fn create_empty(animated: bool) -> Result<u32, NtStatus> {
         pid: AtomicU32::new(current_pid()),
         current: AtomicBool::new(false),
         data: KSpinLock::new(None),
+        head: KSpinLock::new(None),
     });
     // Comme pour un menu, l'entrée désigne l'objet du serveur, que `user32`
     // ne lit pas.
@@ -1032,7 +1089,12 @@ mod tests {
 
     /// Un curseur aux données `data`, hors de la table.
     fn cursor_with(data: Option<Data>) -> CurIcon {
-        CurIcon { pid: AtomicU32::new(8), current: AtomicBool::new(false), data: KSpinLock::new(data) }
+        CurIcon {
+            pid: AtomicU32::new(8),
+            current: AtomicBool::new(false),
+            data: KSpinLock::new(data),
+            head: KSpinLock::new(None),
+        }
     }
 
     fn icon_data(icon: bool, hotspot: (i32, i32), bpp: u32, bitmaps: [u32; 3]) -> Data {

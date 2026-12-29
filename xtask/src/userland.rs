@@ -203,6 +203,8 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         "control.exe",
         "rundll32.exe",
         "desk.cpl",
+        // The folder « Network Connections », which minoinit registers.
+        "netshell.dll",
     ]
     .into_iter()
     .map(String::from)

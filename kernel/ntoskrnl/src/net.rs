@@ -38,6 +38,7 @@ use hal::pic::Service;
 use hal::sync::Once;
 use hal::timer::precise_time;
 use io_manager::device_file::Driver;
+use io_manager::pci_device::PciDevice;
 use io_manager::request::IoEvent;
 use ke::dispatcher::{ke_delay_execution_thread, ke_wait_for_single_object, ProcessorMode, IO_NO_INCREMENT};
 use ke::dpc::{ke_insert_queue_dpc, KDpc};
@@ -76,6 +77,8 @@ mod qemu {
 struct Network {
     sockets: Arc<Sockets>,
     interrupts: Option<Interrupts<Mmio>>,
+    /// La carte, telle que le registre la nomme.
+    device: Option<PciDevice>,
     /// Réveille le thread : une interruption, ou une demande à la pile.
     wake: IoEvent,
     /// Aucune interruption ne vient de la carte : l'horloge la fait regarder.
@@ -168,11 +171,11 @@ impl Link for CardLink {
 /// PASSIVE_LEVEL, au démarrage, une fois, avant les autres processeurs.
 pub fn start() {
     let card = find_card();
-    let (interrupts, line) = match &card {
-        Some((card, line)) => (Some(card.interrupts()), Some(*line)),
-        None => (None, None),
+    let (interrupts, line, device) = match &card {
+        Some((card, line, device)) => (Some(card.interrupts()), Some(*line), Some(*device)),
+        None => (None, None, None),
     };
-    let link = card.map(|(card, _)| Box::new(CardLink(card)) as Box<dyn Link>);
+    let link = card.map(|(card, ..)| Box::new(CardLink(card)) as Box<dyn Link>);
     #[cfg_attr(not(feature = "net-qemu-address"), expect(unused_mut, reason = "the feature gives it an address"))]
     let mut stack = Stack::new(link, seed(), precise_time());
     #[cfg(feature = "net-qemu-address")]
@@ -183,6 +186,7 @@ pub fn start() {
     let network = NETWORK.call_once(|| Network {
         sockets: Sockets::new(stack, seed(), precise_time, wake),
         interrupts,
+        device,
         wake: IoEvent::new(false),
         polled: AtomicBool::new(false),
         taken: AtomicU32::new(0),
@@ -194,8 +198,9 @@ pub fn start() {
     crate::spawn_kernel_thread(PRIORITY, serve, ptr::null_mut());
 }
 
-/// La carte réseau de la machine, en route, et sa ligne d'interruption.
-fn find_card() -> Option<(Card<Mmio>, Option<u8>)> {
+/// La carte réseau de la machine, en route, sa ligne d'interruption, et ce que
+/// le PCI dit d'elle.
+fn find_card() -> Option<(Card<Mmio>, Option<u8>, PciDevice)> {
     let adapter = e1000::Adapter::probe()?;
     let f = adapter.function;
     let card = match bring_up(&adapter) {
@@ -213,7 +218,7 @@ fn find_card() -> Option<(Card<Mmio>, Option<u8>)> {
         f.function,
         Shown(card.address())
     );
-    Some((card, adapter.line()))
+    Some((card, adapter.line(), PciDevice::read(f)))
 }
 
 /// Inscrit `\Device\Afd` et `\Device\Tcp`, carte ou pas, et la carte dans le
@@ -234,8 +239,8 @@ pub fn register() {
             log::error!("[boot] net: {name} not registered: {status}");
         }
     }
-    if network.interrupts.is_some() {
-        if let Err(status) = crate::pnp::register_network_adapter(ADAPTER, e1000::MODEL, CONNECTION) {
+    if let Some(device) = &network.device {
+        if let Err(status) = crate::pnp::register_network_adapter(device, ADAPTER, e1000::MODEL, CONNECTION) {
             log::warn!("[boot] net: the card is not in the registry: {status}");
         }
     }

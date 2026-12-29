@@ -168,6 +168,7 @@ fn destroy(window: &Arc<Window>, current: &Arc<ThreadInfo>, mode: Mode) {
 /// qu'elle découvre se repeint.
 fn hide_silently(window: &Arc<Window>) {
     let visible = window::is_visible(window);
+    crate::layered::leave(window);
     let state = window::change(window, |state| state.style &= !WS_VISIBLE);
     if visible {
         crate::paint::expose(window, &Region::from_rect(state.window));
@@ -257,6 +258,7 @@ fn finish(window: &Arc<Window>, thread: Option<&Arc<ThreadInfo>>) {
     crate::shell::forget(hwnd);
     crate::hotkey::forget_window(hwnd);
     crate::clipboard::forget_window(hwnd);
+    crate::layered::forget(hwnd);
     let state = window::change(window, |state| {
         state.style &= !WS_VISIBLE;
         state.update = Region::default();

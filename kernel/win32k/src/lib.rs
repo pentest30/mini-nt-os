@@ -56,6 +56,7 @@ pub mod hotkey;
 pub mod input;
 pub mod kbdtables;
 pub mod keyboard;
+pub mod layered;
 pub mod logon;
 pub mod menu;
 pub mod menubar;

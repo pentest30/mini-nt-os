@@ -21,8 +21,12 @@
 //! ce bureau, ses octets de plus à la suite ; il vit autant que la classe et
 //! le tas.
 //!
-//! Écarts : pas d'objets curseur ni icône (les handles sont gardés, `spicn`
-//! et `spcur` restent nuls), ni de pinceaux (un pinceau du système vaut sa
+//! Son curseur et ses icônes (`spcur`, `spicn`, `spicnSm`) désignent la tête
+//! de l'objet dans la section partagée (`crate::cursor::ClassCursor`), que
+//! GetClassLong lit : la barre des tâches y prend l'icône d'une fenêtre qui
+//! n'en a pas à elle.
+//!
+//! Écarts : pas de pinceaux (un pinceau du système vaut sa
 //! couleur plus un) ; le nom de menu reste dans le client (les pointeurs de
 //! `CLSMENUNAME`), le noyau en garde une copie pour charger le menu d'une
 //! fenêtre (`lpszMenuName`) ; le compte des fenêtres d'une classe
@@ -47,6 +51,7 @@ use hal::sync::KSpinLock;
 
 use crate::atom::{self, AtomName};
 use crate::callproc::Seen;
+use crate::cursor::ClassCursor;
 use crate::desktop::DesktopHeap;
 
 /// CS_* que les classes du système emploient.
@@ -138,6 +143,10 @@ pub struct Class {
     pub menu: MenuName,
     /// Trouvée quelle que soit l'instance (`CS_GLOBALCLASS`).
     pub global: bool,
+    /// Son curseur, sa grande et sa petite icône, s'ils existent.
+    cursor: Option<ClassCursor>,
+    icon: Option<ClassCursor>,
+    icon_sm: Option<ClassCursor>,
     /// Son `CLS` dans le tas de chaque bureau où elle a eu une fenêtre.
     images: KSpinLock<Vec<(Weak<DesktopHeap>, u32)>>,
 }
@@ -160,6 +169,7 @@ impl Class {
         if self.menu.is_string {
             bits |= CLS_MENU_NAME_IS_STRING;
         }
+        let head = |cursor: &Option<ClassCursor>| cursor.as_ref().map_or(0, |cursor| cursor.head);
         Cls32 {
             atom_class_name: self.atom,
             atom_nv_class_name: self.nv_atom,
@@ -174,6 +184,9 @@ impl Class {
             cb_cls_extra: self.info.cls_extra,
             cb_wnd_extra: self.info.wnd_extra,
             module: self.info.instance,
+            spicn: head(&self.icon),
+            spcur: head(&self.cursor),
+            spicn_sm: head(&self.icon_sm),
             background: self.info.background,
             menu_name: self.menu.unicode,
             bits,
@@ -481,6 +494,9 @@ fn create(
         info,
         menu,
         global: info.style & CS_GLOBALCLASS != 0,
+        cursor: ClassCursor::new(info.cursor),
+        icon: ClassCursor::new(info.icon),
+        icon_sm: ClassCursor::new(info.icon_sm),
         images: KSpinLock::new(Vec::new()),
     };
     if class.flags & CSF_SERVERSIDEPROC == 0 {

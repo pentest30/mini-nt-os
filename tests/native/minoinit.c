@@ -777,14 +777,15 @@ static void make_the_profiles(WCHAR *profile, DWORD size)
  * (wintrust, softpub, mscat32, msisip), which the pinned SOFTWARE hive does
  * not have; oleaut32's OleLoadPicture decodes every picture, BMP included,
  * through WIC (windowscodecs: CLSID_WICImagingFactory, the decoders), as
- * msi.dll loads the bitmaps of its dialogs. A DLL that does not load or fails is reported; it does
+ * msi.dll loads the bitmaps of its dialogs; netshell is the folder « Network
+ * Connections », whose window closed as it opened without it. A DLL that does not load or fails is reported; it does
  * not stop the setup (as syssetup). */
 static void register_the_dlls(void)
 {
     static const WCHAR *const dlls[] = {
         L"ole32.dll",
-        L"actxprxy.dll", L"browseui.dll", L"cryptnet.dll", L"mscat32.dll", L"msisip.dll", L"oleaut32.dll", L"rpcrt4.dll", L"rsabase.dll",
-        L"rsaenh.dll", L"shdocvw.dll", L"shell32.dll", L"softpub.dll", L"urlmon.dll", L"windowscodecs.dll",
+        L"actxprxy.dll", L"browseui.dll", L"cryptnet.dll", L"mscat32.dll", L"msisip.dll", L"netshell.dll", L"oleaut32.dll", L"rpcrt4.dll",
+        L"rsabase.dll", L"rsaenh.dll", L"shdocvw.dll", L"shell32.dll", L"softpub.dll", L"urlmon.dll", L"windowscodecs.dll",
         L"wininet.dll", L"wintrust.dll",
     };
     HMODULE ole32 = LoadLibraryW(L"ole32.dll");

@@ -312,6 +312,11 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: the network card in the window "Network Connections" (M9, AMD + Intel)
+            args: --scenario network-connections
+            userland: true
+            native: true
+            fsck: true
           - name: the DNS service finds machines by their names (M9, AMD + Intel)
             args: --scenario dns
             userland: true
@@ -382,8 +387,8 @@ jobs:
             args: --scenario text --scenario cursor --scenario icons --scenario caret --scenario paint-desktop --scenario enum-monitors
             userland: true
             native: true
-          - name: scroll bars, scrolled windows, list views, the rebar (M6)
-            args: --scenario scroll --scenario scrollex --scenario scroll-control --scenario listview --scenario rebar
+          - name: scroll bars, scrolled and layered windows, list views, the rebar (M6)
+            args: --scenario scroll --scenario scrollex --scenario scroll-control --scenario layered-window --scenario listview --scenario rebar
             userland: true
             native: true
           - name: a first window, dialogs, ANSI controls, the desktop's controls (M6, M7)

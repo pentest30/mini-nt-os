@@ -183,6 +183,7 @@ ToUnicodeEx@28
 TrackPopupMenu@28
 TrackPopupMenuEx@24
 TranslateMessage@4
+UpdateLayeredWindow@36
 UpdateWindow@4
 ValidateRect@8
 ValidateRgn@8

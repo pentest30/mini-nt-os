@@ -49,6 +49,7 @@ expect = [minmax] W active 1
 # is not a tool window (co_WinPosActivateOtherWindow would take T, under W).
 # The icon at the next free place, F having the first.
 expect = [minmax] SW_MINIMIZE received 10: 0046 0024 0083 0085 0047 0003 0005 0086 0006 0008
+expect = [minmax] SW_MINIMIZE: SWP_STATECHANGED 1, SWP_FRAMECHANGED 1
 expect = [minmax] SW_MINIMIZE: was 1, WM_SIZE 1 0, active B 1, focus B 1
 expect = [minmax] minimized: iconic 1, zoomed 0, 167 774 333 799
 expect = [minmax] minimized: GetWindowPlacement 1: show 2, flags 0, min 167 774, max -1 -1, normal 100 100 500 400
@@ -59,11 +60,13 @@ expect = [minmax] SW_RESTORE refused: was 1, WM_QUERYOPEN 1, iconic 1
 # keyboard (WM_SETFOCUS: activated while minimized, nobody had it), WM_ACTIVATE
 # (already active: the refused SW_RESTORE activated it, as ReactOS).
 expect = [minmax] SW_RESTORE received 11: 0013 0046 0024 0083 0085 0014 0047 0003 0005 0007 0006
+expect = [minmax] SW_RESTORE: SWP_STATECHANGED 1, SWP_FRAMECHANGED 1
 expect = [minmax] SW_RESTORE: was 1, WM_QUERYOPEN 2, WM_SIZE 0 392 272, active W 1, focus W 1
 expect = [minmax] restored: iconic 0, zoomed 0, 100 100 500 400
 # SW_SHOWMAXIMIZED: WM_GETMINMAXINFO first, no WM_SHOWWINDOW, SIZE_MAXIMIZED;
 # covering its monitor, no maximized place in its placement.
 expect = [minmax] SW_SHOWMAXIMIZED received 9: 0024 0046 0024 0083 0085 0014 0047 0003 0005
+expect = [minmax] SW_SHOWMAXIMIZED: SWP_STATECHANGED 1, SWP_FRAMECHANGED 1
 expect = [minmax] SW_SHOWMAXIMIZED: was 1, WM_SIZE 2 1280 780, client 1280 780
 expect = [minmax] maximized: iconic 0, zoomed 1, -4 -4 1284 804
 expect = [minmax] maximized: GetWindowPlacement 1: show 3, flags 2, min 167 774, max -1 -1, normal 100 100 500 400
@@ -72,6 +75,7 @@ expect = [minmax] SW_SHOWMAXIMIZED again: was 1
 # WPF_RESTORETOMAXIMIZED, and restored maximized.
 expect = [minmax] minimized from maximized: GetWindowPlacement 1: show 2, flags 2, min 1 774, max -1 -1, normal 100 100 500 400
 expect = [minmax] restored to maximized: iconic 0, zoomed 1, -4 -4 1284 804
+expect = [minmax] restored from maximized: SWP_STATECHANGED 1, SWP_FRAMECHANGED 1
 expect = [minmax] restored from maximized: WM_SIZE 0
 expect = [minmax] restored again: iconic 0, zoomed 0, 100 100 500 400
 # A maximum of its own: WM_GETMINMAXINFO puts it at 600, 50 (500 x 300).

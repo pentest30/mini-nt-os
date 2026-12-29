@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 137 | 296 |
-| win32k | 240 | 737 |
+| win32k | 241 | 737 |
 
 ## ntoskrnl
 
@@ -891,7 +891,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x123c` | `NtUserUnregisterHotKey` | 2 | ✅ |
 | `0x123d` | `NtUserUpdateInputContext` | 3 |  |
 | `0x123e` | `NtUserUpdateInstance` | 3 |  |
-| `0x123f` | `NtUserUpdateLayeredWindow` | 10 |  |
+| `0x123f` | `NtUserUpdateLayeredWindow` | 10 | ✅ |
 | `0x1240` | `NtUserGetLayeredWindowAttributes` | 4 |  |
 | `0x1241` | `NtUserSetLayeredWindowAttributes` | 4 |  |
 | `0x1242` | `NtUserUpdatePerUserSystemParameters` | 2 |  |

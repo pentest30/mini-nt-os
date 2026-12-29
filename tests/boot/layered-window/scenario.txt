@@ -1,0 +1,41 @@
+# A window drawn by UpdateLayeredWindow, as the panels of Firefox 52 are
+# (win32k::layered; tests/native/layered1.c, MinGW, linked to ReactOS's
+# kernel32, user32 and gdi32): LAYERED1.EXE takes the place of winlogon.exe
+# and switches to WinSta0\Default. W is red; P, over it, shows an image with
+# an alpha: a pixel where it is opaque (green), one at half alpha (blue over
+# W's red), one where it has nothing. Each pixel is read on the screen before
+# any window can paint again (COLORREF: blue, green, red).
+features = test-smss
+requires = userland, native
+initial-command = LAYERED1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [layered] on WinSta0\Default
+expect = [layered] UpdateLayeredWindow, hidden: 1
+expect = [layered] hidden: 0000ff 0000ff 0000ff
+expect = [layered] shown: 00ff00 80007f 0000ff
+expect = [layered] the same image twice more: 1 1
+expect = [layered] the same image: 00ff00 80007f 0000ff
+expect = [layered] a hole: 0000ff 80007f 0000ff
+expect = [layered] the old place: 0000ff 0000ff 0000ff
+expect = [layered] moved: 00ff00 80007f 0000ff
+expect = [layered] painted by GetDC: 00ff00 80007f 0000ff
+expect = [layered] covered: 000000 80007f 000000
+expect = [layered] uncovered: 00ff00 80007f 0000ff
+expect = [layered] WindowFromPoint: P where it is opaque, W where it is empty
+expect = [layered] hidden again: 0000ff 0000ff 0000ff
+expect = [layered] a window without WS_EX_LAYERED: 0, error 87
+expect = [layered] an empty size: 0, error 87
+expect = [layered] a source larger than its bitmap: 0, error 87
+expect = [layered] shown again: 00ff00 80007f 0000ff
+expect = [layered] done
+
+forbid = *** STOP:
+forbid = NtUserUpdateLayeredWindow (0x123f) is not implemented
+
+# P at 300, 160: opaque, half, empty, white.
+screen = 325 175 00FF00
+screen = 375 175 7F0080
+screen = 325 205 FF0000
+screen = 375 205 FFFFFF

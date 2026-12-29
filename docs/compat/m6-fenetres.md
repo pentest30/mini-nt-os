@@ -2507,15 +2507,129 @@ premiers, elle vient dans la même seconde que le texte, et la fenêtre est enti
 
 | Service | Qui l'appelle | Sans lui |
 |---|---|---|
-| NtGdiModifyWorldTransform (SetWorldTransform ; `gdi::dc::modify_world_transform`) | `cairo`, avant chaque texte : il pose l'identité | `cairo` abandonne le texte |
+| NtGdiModifyWorldTransform (SetWorldTransform ; `gdi::dc::modified_world`) | `cairo`, avant chaque texte : il pose l'identité | `cairo` abandonne le texte |
 | NtGdiOffsetRgn (`gdi::rgnobj::offset`) | Firefox, qui ramène à sa fenêtre la région visible de GetRandomRgn ; `gdi32` déplace lui-même un rectangle, et laisse au noyau une région complexe | il peint à travers une région décalée de 8 et 28 pixels, la place de sa zone cliente |
 | NtGdiGetGlyphOutline (GGO_METRICS ; `font::glyph_metrics`) | Firefox, pour la hauteur d'un « x » (`ex` et `vertical-align: middle` d'une page) | l'appel rendait 0, qui n'est pas GDI_ERROR : le programme lisait des mesures jamais écrites |
 
-**Ce qui n'est pas fait, et refusé.** Une transformation du monde autre que l'identité (échelle, rotation,
-translation) rend FALSE, plutôt que de dessiner ailleurs que demandé : un texte tourné par une page (`-moz-transform`)
-manquera. L'image et le contour d'un glyphe (GGO_BITMAP, GGO_GRAY*, GGO_NATIVE) et une matrice `MAT2` autre que
+**Ce qui n'est pas fait, et refusé.** Une transformation du monde autre que l'identité (échelle, rotation ; une
+translation est prise depuis l'[étape 53](#étape-53--le-texte-de-firefox-52-setworldtransform-qui-déplace-getcharwidthi)) rend FALSE,
+plutôt que de dessiner ailleurs que demandé : un texte tourné par une page (`-moz-transform`) manquera. L'image et le contour d'un glyphe (GGO_BITMAP, GGO_GRAY*, GGO_NATIVE) et une matrice `MAT2` autre que
 l'identité rendent GDI_ERROR. Chacun est journalisé une fois.
 
 Le scénario `text` (`tests/native/text1.c`, AMD et Intel) : l'identité prise, une échelle refusée sans rien changer,
 GetWorldTransform ; les mesures de « x », de « g » et d'une espace, que les tests hôte comparent à l'image du glyphe
 dessiné ; une région trouée déplacée, puis trop loin.
+
+## Étape 53 : le texte de Firefox 52 (SetWorldTransform qui déplace, GetCharWidthI)
+
+Vu au M9, le 2026-12-29, en essayant Firefox 52.9 ESR (le dernier pour XP) à la main dans VirtualBox : une page
+`https` s'ouvrait, ses images et sa mise en page justes, mais presque aucune lettre ne se voyait, ni dans la page ni dans
+ses menus. Deux causes, trouvées l'une après l'autre.
+
+**Chaque lettre était coupée.** Firefox 52 dessine son texte par `Skia` (`HDCOffscreen::draw` de `SkFontHost_win.cpp`, lu comme le comportement de
+l'appelant), une lettre à la fois. Il la dessine au point (0, 0), sur la ligne de base, dans un petit bitmap à sa taille, et c'est une
+translation du monde (SetWorldTransform) qui l'y met à sa place. Mino la refusait, et `Skia` ne regarde pas ce que rend
+SetWorldTransform : la ligne de base restait en haut du bitmap, qui coupait la lettre au-dessus.
+
+- **Fait** (`win32k::gdi::dc`) : un DC garde la translation de son monde (`DcState::world`, deux nombres à virgule, comme
+  `mxWorldToPage`). MWT_SET la pose, MWT_LEFTMULTIPLY et MWT_RIGHTMULTIPLY s'y ajoutent, MWT_IDENTITY l'efface
+  (`modified_world`). Elle passe avant celle de la page, au pixel le plus proche, dans tout ce qui se dessine
+  (`logical_origin`), dans LPtoDP et DPtoLP (`logical_offset`) et dans GetTransform (`transform`). SaveDC et RestoreDC la
+  gardent, et un DC repris du cache n'en a pas.
+- **Refusé** : une échelle, une rotation, ou une translation au-delà des 28 bits d'une coordonnée de GDI ; le monde reste
+  alors ce qu'il était.
+- **Pas fait** : une fraction de pixel ne décale pas l'image d'une lettre, elle s'arrondit.
+
+**Puis elles tombaient l'une sur l'autre.** Firefox demande la largeur de chaque lettre par l'index de son glyphe
+(GetCharWidthI : NtGdiGetCharWidthW avec GCW_INDICES), que Mino refusait. Sans elle, il n'avance pas d'une lettre à la
+suivante. Elle est servie (`win32k::font::glyph_advances`), par une chaîne d'index ou par une suite d'index, avec la même
+avance arrondie que celle du caractère.
+
+**Encore refusé, sans dommage vu.** `Skia` demande aussi les mesures d'un glyphe agrandi à la taille de l'em
+(GetGlyphOutline avec une matrice `MAT2`), pour une avance plus fine qu'un pixel ; il se passe de la réponse. Firefox a
+aussi posé une fois une échelle de 0,588 : ce qu'il dessinait alors n'a pas été cherché.
+
+Le scénario `text` (`tests/native/text1.c`, AMD et Intel) refait les appels de `Skia` pour un « x », et cherche ses pixels dans
+le bitmap ; puis il suit un point par LPtoDP et DPtoLP : une échelle refusée, une seconde translation, l'origine d'une
+fenêtre, SaveDC et RestoreDC, l'identité. Il demande enfin les largeurs des glyphes de « Mino » par leurs index.
+
+## Étape 54 : les panneaux transparents (UpdateLayeredWindow)
+
+Vu au M9, le 2026-12-29 : dans Firefox 52.9, le menu « Fichier » et celui du clic droit s'ouvraient, mais rien ne
+paraissait sous le bouton ☰. Ce panneau est une fenêtre en couches : `WS_EX_LAYERED`, et une image de 32 bits avec
+l'alpha de chaque pixel, que le programme donne à UpdateLayeredWindow au lieu de peindre. NtUserUpdateLayeredWindow
+n'avait pas de handler.
+
+Mino dessine chaque fenêtre droit à l'écran, sans les composer. Une image mélangée à l'écran ne peut donc pas l'être une
+seconde fois : ses pixels à moitié transparents s'épaissiraient à chaque appel, et un trou dans une nouvelle image
+montrerait l'ancienne.
+
+- **Fait** (`win32k::layered`) : chaque fenêtre qui a reçu une image la garde, avec ce que l'écran montrait à sa place
+  (son fond). Elle paraît (`enter` : le fond est pris, l'image s'y mélange), se redessine sur le fond gardé (`refresh`),
+  ou s'en va (`leave` : le fond revient). SetWindowPos entoure chaque changement de place, de taille, d'ordre Z ou de
+  visibilité de `leave` et d'`enter`.
+- Une image donnée à une fenêtre cachée attend ShowWindow. Une fenêtre qui se découvre retrouve la sienne sans WM_PAINT.
+- Rien d'autre ne peint une telle fenêtre : ses DC ne peignent rien, ni son cadre, ni son caret. Elle reçoit toujours
+  WM_PAINT, d'où Firefox appelle UpdateLayeredWindow.
+- La souris va à la fenêtre du dessous là où l'image n'a rien (alpha nul, ou la couleur de `ULW_COLORKEY`).
+- Une fenêtre qui perd `WS_EX_LAYERED` (SetWindowLong) se peint de nouveau comme une autre. `WS_EX_LAYERED` sans image
+  ne change rien.
+
+**Écarts avec ReactOS**, qui dessine une fois l'image dans le DC de la fenêtre. Une taille absente (`psize` nul) garde
+celle de la fenêtre, comme le dit la documentation de l'API. `ULW_COLORKEY` est appliqué.
+
+**Limites, faute de composition.**
+- Une fenêtre ne peint pas sous une autre : ce qui change sous un panneau tant qu'il est là ne se voit pas par ses pixels
+  transparents.
+- Là où une autre fenêtre le couvrait déjà quand il a paru, son fond est ce que l'écran montre en se découvrant.
+- SetLayeredWindowAttributes (l'alpha de toute une fenêtre qui se peint elle-même) n'est pas fait : la fenêtre reste
+  opaque, et le programme le sait (FALSE).
+
+Le scénario `layered-window` (`tests/native/layered1.c`, AMD et Intel) refait les appels de Firefox sur une fenêtre
+rouge, et lit à l'écran un pixel opaque, un à moitié transparent et un vide après chaque pas : la même image donnée trois
+fois, un trou, un déplacement, une fenêtre qui passe devant, la fenêtre cachée.
+
+## Étape 55 : WM_NCPAINT d'une partie du cadre
+
+Vu le même jour : quand Firefox 52.9 perdait le premier plan, la barre de titre de Mino se dessinait par-dessus ses
+onglets. Firefox dessine lui-même son titre : il passe WM_NCPAINT à DefWindowProc avec une région (`wParam`) qui n'en a que
+les bords. Mino peignait le cadre entier (« WM_NCPAINT for a part of the frame: not yet »).
+
+`paint::nc_paint` coupe maintenant le cadre à cette région, donnée en coordonnées de l'écran. Un handle qui n'est pas une
+région du processus vaut la fenêtre entière, comme avant.
+
+Le scénario `caption` (sixième pas) efface le titre d'une fenêtre, demande WM_NCPAINT pour une région au-dessous (le titre
+reste effacé), puis pour la fenêtre entière.
+
+## Étape 56 : l'icône d'une classe, que lit la barre des tâches
+
+Signalé par le mainteneur le même jour : les boutons de la barre des tâches n'avaient pas l'icône de leur programme.
+`explorer` la demande à la fenêtre (WM_GETICON), puis à sa classe : GetClassLong(GCLP_HICON). Firefox n'a que la seconde.
+`user32` la lit lui-même : `spicn`, dans le `CLS`, désigne l'objet, dont le premier mot est le handle. Mino laissait ce
+pointeur nul, et la barre montrait l'icône générale.
+
+Un curseur ou une icône qu'une classe désigne a maintenant sa tête (HEAD : son handle) dans le tas de la section partagée,
+et `spicn`, `spicnSm` et `spcur` y mènent (`cursor::ClassCursor`). Il n'y en a qu'une par objet, quel que soit le nombre de
+classes. La classe garde l'objet, comme chez ReactOS (UserReferenceObject) : une icône que le programme détruit reste
+lisible par GetClassLong.
+
+Pas encore : SetClassLong, qui change l'icône d'une classe.
+
+Le scénario `icons` relit par GetClassLong les deux icônes et le curseur d'une classe, rien d'une classe qui n'en a pas, et
+la petite icône une fois détruite.
+
+## Étape 57 : SWP_FRAMECHANGED quand une fenêtre change d'état
+
+Réduit puis rétabli par la barre des tâches, Firefox 52 n'ouvrait plus ni menu ni panneau. Il ne relit l'état de sa
+fenêtre que sur un WM_WINDOWPOSCHANGED qui porte `SWP_FRAMECHANGED`. Mino ne le mettait pas. Réduit, Firefox l'apprenait
+par un SetWindowPos à lui, qui a ce drapeau ; rétabli, il n'en faisait pas, et se croyait encore réduit. Le journal des
+SetWindowPos d'un noyau d'essai le montre : après le retour, un clic sur le bouton des menus ne demande plus rien à
+win32k.
+
+Une fenêtre réduite, agrandie ou rétablie reçoit maintenant WM_WINDOWPOSCHANGING et WM_WINDOWPOSCHANGED avec
+`SWP_STATECHANGED` et `SWP_FRAMECHANGED` (`winpos::STATE_CHANGED`). C'est ce que les essais de Wine (`user32/tests/msg.c`)
+ont relevé sous le vrai système, à chaque fois. ReactOS ne met pas le second, ni le premier pour une fenêtre réduite qu'on
+rétablit à sa taille normale : un écart voulu.
+
+Le scénario `minmax` lit les deux drapeaux dans le WM_WINDOWPOSCHANGED de SW_MINIMIZE, SW_RESTORE (depuis réduite, puis
+depuis agrandie) et SW_SHOWMAXIMIZED.
