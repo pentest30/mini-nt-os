@@ -11,7 +11,9 @@
  * - ShowWindow of W: SW_MINIMIZE (the icon at the next free place, beside
  *   F's, WM_SIZE SIZE_MINIMIZED, B activated rather than the tool window T
  *   under W: ActivateOtherWindowMin), F destroyed, SW_RESTORE (WM_QUERYOPEN, its
- *   rectangle back, active again), SW_SHOWMAXIMIZED (WM_GETMINMAXINFO's place:
+ *   rectangle back, active again), each with SWP_STATECHANGED and
+ *   SWP_FRAMECHANGED in its WM_WINDOWPOSCHANGED (what Wine's tests recorded;
+ *   Firefox 52 reads its state again only then), SW_SHOWMAXIMIZED (WM_GETMINMAXINFO's place:
  *   its thick frame off the screen, SIZE_MAXIMIZED), minimized from
  *   maximized then restored maximized (WPF_RESTORETOMAXIMIZED), restored; a
  *   WM_QUERYOPEN that answers FALSE keeps it minimized;
@@ -90,6 +92,16 @@ typedef struct {
 } MSG;
 
 typedef struct {
+    HWND hwnd;
+    HWND hwndInsertAfter;
+    int x;
+    int y;
+    int cx;
+    int cy;
+    UINT flags;
+} WINDOWPOS;
+
+typedef struct {
     UINT length;
     UINT flags;
     UINT showCmd;
@@ -119,6 +131,7 @@ typedef struct {
 #define WM_ACTIVATE 0x0006
 #define WM_QUERYOPEN 0x0013
 #define WM_GETMINMAXINFO 0x0024
+#define WM_WINDOWPOSCHANGED 0x0047
 #define WM_TIMER 0x0113
 #define WM_NCLBUTTONDOWN 0x00A1
 #define WM_NCLBUTTONDBLCLK 0x00A3
@@ -132,6 +145,8 @@ typedef struct {
 #define GW_HWNDPREV 3
 #define SWP_NOSIZE 0x0001
 #define SWP_NOMOVE 0x0002
+#define SWP_FRAMECHANGED 0x0020
+#define SWP_STATECHANGED 0x8000
 #define HWND_TOP ((HWND)0)
 #define WPF_SETMINPOSITION 0x0001
 #define HTCAPTION 2
@@ -187,6 +202,7 @@ static HWND w, b;
 static UINT received[32];
 static unsigned int received_count;
 static int size_type = -1;
+static UINT pos_flags;
 static LPARAM size_value;
 static int query_open, refuse_open;
 /* A maximum size and place of its own for WM_GETMINMAXINFO (0: none). */
@@ -235,6 +251,14 @@ static void print_messages(const char *what)
     *at = 0;
     DbgPrint("[minmax] %s received %u: %s\n", what, received_count, text);
     received_count = 0;
+}
+
+/* What the last WM_WINDOWPOSCHANGED of W said of its state and its frame. */
+static void print_state_change(const char *what)
+{
+    DbgPrint("[minmax] %s: SWP_STATECHANGED %d, SWP_FRAMECHANGED %d\n", what, (pos_flags & SWP_STATECHANGED) != 0,
+             (pos_flags & SWP_FRAMECHANGED) != 0);
+    pos_flags = 0;
 }
 
 /* The state of `window`: iconic, zoomed, its rectangle. */
@@ -323,6 +347,10 @@ static LRESULT __stdcall procedure(HWND window, UINT message, WPARAM wp, LPARAM 
             size_type = wp;
             size_value = lp;
         }
+        break;
+    case WM_WINDOWPOSCHANGED:
+        if (window == w)
+            pos_flags = ((WINDOWPOS *)lp)->flags;
         break;
     case WM_QUERYOPEN:
         if (window == w) {
@@ -421,6 +449,7 @@ DWORD __stdcall GuiStartup(void)
     size_type = -1;
     was = ShowWindow(w, SW_MINIMIZE);
     print_messages("SW_MINIMIZE");
+    print_state_change("SW_MINIMIZE");
     DbgPrint("[minmax] SW_MINIMIZE: was %d, WM_SIZE %d %ld, active B %d, focus B %d\n", was, size_type, size_value,
              GetActiveWindow() == b, GetFocus() == b);
     print_state("minimized", w);
@@ -441,6 +470,7 @@ DWORD __stdcall GuiStartup(void)
     size_type = -1;
     was = ShowWindow(w, SW_RESTORE);
     print_messages("SW_RESTORE");
+    print_state_change("SW_RESTORE");
     DbgPrint("[minmax] SW_RESTORE: was %d, WM_QUERYOPEN %d, WM_SIZE %d %ld %ld, active W %d, focus W %d\n", was,
              query_open, size_type, size_value & 0xFFFF, size_value >> 16, GetActiveWindow() == w, GetFocus() == w);
     print_state("restored", w);
@@ -450,6 +480,7 @@ DWORD __stdcall GuiStartup(void)
     size_type = -1;
     was = ShowWindow(w, SW_SHOWMAXIMIZED);
     print_messages("SW_SHOWMAXIMIZED");
+    print_state_change("SW_SHOWMAXIMIZED");
     GetClientRect(w, &client);
     DbgPrint("[minmax] SW_SHOWMAXIMIZED: was %d, WM_SIZE %d %ld %ld, client %ld %ld\n", was, size_type,
              size_value & 0xFFFF, size_value >> 16, client.right, client.bottom);
@@ -465,6 +496,7 @@ DWORD __stdcall GuiStartup(void)
     print_state("restored to maximized", w);
     size_type = -1;
     ShowWindow(w, SW_RESTORE);
+    print_state_change("restored from maximized");
     DbgPrint("[minmax] restored from maximized: WM_SIZE %d\n", size_type);
     print_state("restored again", w);
 

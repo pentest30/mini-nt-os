@@ -787,12 +787,20 @@ fn give_up_activation(window: &Arc<Window>) {
     }
 }
 
+/// Une fenêtre réduite, agrandie ou rétablie, dans WM_WINDOWPOSCHANGING et
+/// WM_WINDOWPOSCHANGED : son état change (`SWP_STATECHANGED`), et son cadre
+/// avec lui. Les essais de Wine (`user32/tests/msg.c`, relevés sous le vrai
+/// système) ont les deux drapeaux à chaque fois ; ReactOS ne met pas
+/// `SWP_FRAMECHANGED`. Firefox 52 ne relit son état que sur lui : sans lui, il
+/// se croyait encore réduit une fois rétabli, et n'ouvrait plus ses menus.
+const STATE_CHANGED: u32 = SWP_STATECHANGED | SWP_FRAMECHANGED;
+
 /// co_WinPosMinMaximize : `window` réduite, agrandie ou rétablie selon `cmd`
 /// (`SW_MINIMIZE`, `SW_SHOWMINIMIZED`, `SW_SHOWMINNOACTIVE`, `SW_MAXIMIZE`,
 /// `SW_SHOWNORMAL`, `SW_SHOWNOACTIVATE`, `SW_RESTORE`, `SW_SHOWDEFAULT`) :
 /// son style change (`WS_MINIMIZE`, `WS_MAXIMIZE`) et sa place gardée aussi
 /// ([`InternalPos`]) ; rend les drapeaux de SetWindowPos à ajouter
-/// (`SWP_STATECHANGED` si son état change ; `SWP_NOSIZE | SWP_NOMOVE`
+/// ([`STATE_CHANGED`] si son état change ; `SWP_NOSIZE | SWP_NOMOVE`
 /// pour rien) et le rectangle où la placer, dans la zone cliente de son
 /// parent.
 ///
@@ -812,7 +820,8 @@ fn give_up_activation(window: &Arc<Window>) {
 /// coin opposé : rétablie agrandie depuis réduite, une fenêtre y gagnait sa
 /// place en taille) ; le rectangle normal est celui que garde
 /// `InternalPos`, dans la zone cliente du parent (ReactOS prend celui de
-/// GetWindowPlacement, décalé dans la zone de travail).
+/// GetWindowPlacement, décalé dans la zone de travail) ; `SWP_FRAMECHANGED`
+/// à chaque changement d'état ([`STATE_CHANGED`]).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir. Rappelle le mode
@@ -855,7 +864,7 @@ pub fn min_maximize(window: &Arc<Window>, cmd: u32) -> (u32, Rect) {
             paint::redraw_window(window, None, None, RDW_VALIDATE | RDW_NOERASE | RDW_NOINTERNALPAINT);
             let (x, y) = find_icon_pos(window);
             if state.style & WS_MINIMIZE == 0 {
-                swp |= SWP_STATECHANGED;
+                swp |= STATE_CHANGED;
             }
             let m = crate::metrics::get;
             swp |= SWP_NOCOPYBITS;
@@ -868,7 +877,7 @@ pub fn min_maximize(window: &Arc<Window>, cmd: u32) -> (u32, Rect) {
             let rect = max_rect(window);
             window::change(window, |state| state.style = (state.style | WS_MAXIMIZE) & !WS_MINIMIZE);
             if state.style & WS_MAXIMIZE == 0 {
-                swp |= SWP_STATECHANGED;
+                swp |= STATE_CHANGED;
             }
             (swp, rect)
         }
@@ -886,15 +895,15 @@ pub fn min_maximize(window: &Arc<Window>, cmd: u32) -> (u32, Rect) {
                 if old.internal_pos.flags & WPF_RESTORETOMAXIMIZED != 0 && cmd != SW_SHOWNOACTIVATE {
                     let rect = max_rect(window);
                     window::change(window, |state| state.style |= WS_MAXIMIZE);
-                    return (swp | SWP_STATECHANGED, rect);
+                    return (swp | STATE_CHANGED, rect);
                 }
-                return (swp, old.internal_pos.normal);
+                return (swp | STATE_CHANGED, old.internal_pos.normal);
             }
             if old.style & WS_MAXIMIZE == 0 {
                 return (swp, Rect::default());
             }
             window::change(window, |state| state.internal_pos.flags &= !WPF_RESTORETOMAXIMIZED);
-            (swp | SWP_STATECHANGED, old.internal_pos.normal)
+            (swp | STATE_CHANGED, old.internal_pos.normal)
         }
         _ => (swp, Rect::default()),
     }
