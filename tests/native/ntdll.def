@@ -62,3 +62,7 @@ NtCreateKeyedEvent@16
 NtWaitForKeyedEvent@16
 NtCreateIoCompletion@16
 NtRemoveIoCompletion@20
+NtDelayExecution@8
+NtQuerySystemTime@4
+NtWaitForMultipleObjects@20
+NtReplyWaitReceivePortEx@20

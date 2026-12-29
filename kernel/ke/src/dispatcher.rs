@@ -90,7 +90,10 @@ pub unsafe trait Platform {
     /// s'exécute (il n'attend rien).
     unsafe fn yield_execution(old_irql: Irql);
 
-    /// Format NT : négatif = relatif (unités de 100 ns), positif = absolu.
+    /// Format NT : négatif = relatif (unités de 100 ns), positif = absolu, mais
+    /// dans le temps d'interruption, depuis le démarrage, et non une heure
+    /// système : le délai d'un programme est converti là où le service le lit
+    /// (`ke::timer::interrupt_due_time`).
     /// Retourne `false` si l'échéance est déjà passée (timer non inséré).
     /// Inséré, le timer a `header.inserted` à 1 ; `cancel_timer` et son
     /// expiration le remettent à 0 (`ke::timer::TimerTable` le fait).
