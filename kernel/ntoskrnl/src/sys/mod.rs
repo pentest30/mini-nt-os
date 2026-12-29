@@ -379,6 +379,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtUserSBGetParms, Handler::Status(scroll::nt_user_sb_get_parms)),
     (services::NtUserScrollDC, Handler::Status(scroll::nt_user_scroll_dc)),
     (services::NtUserScrollWindowEx, Handler::Status(scroll::nt_user_scroll_window_ex)),
+    (services::NtUserUpdateLayeredWindow, Handler::Status(window::nt_user_update_layered_window)),
     (services::NtUserSetScrollBarInfo, Handler::Status(scroll::nt_user_set_scroll_bar_info)),
     (services::NtUserSetScrollInfo, Handler::Status(scroll::nt_user_set_scroll_info)),
     (services::NtUserShowScrollBar, Handler::Status(scroll::nt_user_show_scroll_bar)),

@@ -377,6 +377,13 @@ pub fn set_window_pos(window: &Arc<Window>, insert_after: u32, x: i32, y: i32, c
     // What was seen of it before (VisBefore): its siblings above clip it.
     let clip_siblings = state.style & WS_CLIPSIBLINGS != 0;
     let seen_before = visible_before.then(|| paint::visible_region(window, false, false, clip_siblings));
+    // The image of UpdateLayeredWindow gives back what it covered before it
+    // goes elsewhere, under a sibling or away.
+    let moves = new_window != state.window
+        || pos.flags & SWP_NOZORDER == 0
+        || pos.flags & (SWP_HIDEWINDOW | SWP_SHOWWINDOW) != 0;
+    let image_before = if moves { crate::layered::leave(window) } else { None };
+    let seen_before = seen_before.or(image_before);
     // The shell's window keeps its place, at the bottom (UserGetShellWindow).
     if pos.flags & SWP_NOZORDER == 0 && !crate::shell::is_shell_window(window.handle) {
         window::link(window, pos.insert_after);
@@ -408,6 +415,8 @@ pub fn set_window_pos(window: &Arc<Window>, insert_after: u32, x: i32, y: i32, c
     });
     // The DCs taken see the windows where they are now (DceResetActiveDCEs).
     crate::dce::reset_active_dcs(window);
+    // Before anything paints: what is on the screen now is its backdrop.
+    crate::layered::enter(window);
     let redraw = pos.flags & SWP_NOREDRAW == 0 && pos.flags & SWP_AGG_STATUSFLAGS != SWP_AGG_NOPOSCHANGE;
     if redraw || (pos.flags & SWP_NOZORDER != 0 && pos.flags & SWP_NOOWNERZORDER != 0) {
         let visible_after = window::is_visible(window) && !new_window.is_empty();
@@ -424,6 +433,11 @@ pub fn set_window_pos(window: &Arc<Window>, insert_after: u32, x: i32, y: i32, c
             }
             paint::expose(window, &exposed);
         }
+    } else if let Some(mut exposed) = seen_before {
+        // SWP_NOREDRAW, as UpdateLayeredWindow moves it: its image is drawn
+        // already, but what it covered may have changed meanwhile.
+        exposed.subtract(&paint::visible_region(window, false, false, clip_siblings));
+        paint::expose(window, &exposed);
     }
 
     if pos.flags & (SWP_NOACTIVATE | SWP_HIDEWINDOW) == 0 {

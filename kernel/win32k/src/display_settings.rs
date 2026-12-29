@@ -278,6 +278,7 @@ fn broadcast(mode: &Mode) {
         crate::paint::redraw_window(window, None, None, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
         crate::paint::update_window(window, 0);
     }
+    crate::layered::screen_changed();
 }
 
 #[cfg(test)]

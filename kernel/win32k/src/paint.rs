@@ -628,6 +628,7 @@ fn same_thread(window: &Window) -> bool {
 pub fn end_paint(window: &Window, hdc: u32) {
     crate::dce::release_dc(hdc);
     window::change(window, |state| state.state2 &= !(WNDS2_WMPAINTSENT | WNDS2_STARTPAINT));
+    crate::layered::refresh(window);
     crate::caret::show_in(window);
 }
 
@@ -956,12 +957,13 @@ pub fn draw_caption_buttons(window: &Window) {
 /// (WS_CLIPSIBLINGS) si son style le dit : le cadre, ou l'intérieur d'une
 /// barre de défilement (IntRefeshScrollInterior). Rien tant que
 /// LockWindowUpdate la verrouille, elle ou un parent
-/// ([`crate::dce::is_locked`]).
+/// ([`crate::dce::is_locked`]), ni pour une fenêtre qu'UpdateLayeredWindow
+/// dessine ([`crate::layered::covers`]).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL.
 pub fn draw_frame_ops(window: &Window, state: &WindowState, ops: &[crate::gdi::draw::Op]) {
-    if crate::dce::is_locked(window) {
+    if crate::dce::is_locked(window) || crate::layered::covers(window) {
         return;
     }
     let clip = visible_region(window, false, state.style & WS_CLIPCHILDREN != 0, state.style & WS_CLIPSIBLINGS != 0);
@@ -988,6 +990,8 @@ pub fn expose(window: &Window, exposed: &Region) {
             && exposed.rects().iter().any(|r| !r.intersect(&state.window).is_empty())
         {
             invalidate(&current);
+            // An image needs no WM_PAINT to come back.
+            crate::layered::refresh(&current);
         }
         child = window::get(state.next);
     }

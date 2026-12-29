@@ -205,7 +205,8 @@ fn screen() -> Rect {
 fn visible(window: Option<&Window>, flags: u32, clip: Option<&Region>) -> (Region, (i32, i32)) {
     let Some(window) = window else { return (cut(Region::from_rect(screen()), flags, clip), (0, 0)) };
     let client = flags & DCX_WINDOW == 0;
-    let region = if flags & DCX_LOCKWINDOWUPDATE == 0 && is_locked(window) {
+    // A window drawn by UpdateLayeredWindow shows its image, not its DCs.
+    let region = if (flags & DCX_LOCKWINDOWUPDATE == 0 && is_locked(window)) || crate::layered::covers(window) {
         Region::default()
     } else {
         cut(visible_of(window, flags), flags, clip)
@@ -313,8 +314,8 @@ pub fn lock_window_update(window: Option<&Arc<Window>>) -> bool {
 }
 
 /// Les DC pris pour `window` ou l'une de ses filles refont leur région
-/// visible (son verrou a changé).
-fn refresh_dcs_within(window: &Window) {
+/// visible (son verrou a changé, ou ce qui la peint, `crate::layered`).
+pub(crate) fn refresh_dcs_within(window: &Window) {
     let taken: Vec<(Arc<Dc>, u32, u32, Option<Region>)> = CACHE
         .lock()
         .iter()
@@ -407,7 +408,7 @@ fn take_cache_entry(
 }
 
 /// `window` est `ancestor` ou l'une de ses filles (IntIsChildWindow).
-fn is_within(window: &Window, ancestor: u32) -> bool {
+pub(crate) fn is_within(window: &Window, ancestor: u32) -> bool {
     let mut current = Some(window.handle);
     while let Some(hwnd) = current.filter(|&hwnd| hwnd != 0) {
         if hwnd == ancestor {

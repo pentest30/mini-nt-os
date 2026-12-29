@@ -2552,3 +2552,39 @@ aussi posé une fois une échelle de 0,588 : ce qu'il dessinait alors n'a pas é
 Le scénario `text` (`tests/native/text1.c`, AMD et Intel) refait les appels de `Skia` pour un « x », et cherche ses pixels dans
 le bitmap ; puis il suit un point par LPtoDP et DPtoLP : une échelle refusée, une seconde translation, l'origine d'une
 fenêtre, SaveDC et RestoreDC, l'identité. Il demande enfin les largeurs des glyphes de « Mino » par leurs index.
+
+## Étape 54 : les panneaux transparents (UpdateLayeredWindow)
+
+Vu au M9, le 2026-12-29 : dans Firefox 52.9, le menu « Fichier » et celui du clic droit s'ouvraient, mais rien ne
+paraissait sous le bouton ☰. Ce panneau est une fenêtre en couches : `WS_EX_LAYERED`, et une image de 32 bits avec
+l'alpha de chaque pixel, que le programme donne à UpdateLayeredWindow au lieu de peindre. NtUserUpdateLayeredWindow
+n'avait pas de handler.
+
+Mino dessine chaque fenêtre droit à l'écran, sans les composer. Une image mélangée à l'écran ne peut donc pas l'être une
+seconde fois : ses pixels à moitié transparents s'épaissiraient à chaque appel, et un trou dans une nouvelle image
+montrerait l'ancienne.
+
+- **Fait** (`win32k::layered`) : chaque fenêtre qui a reçu une image la garde, avec ce que l'écran montrait à sa place
+  (son fond). Elle paraît (`enter` : le fond est pris, l'image s'y mélange), se redessine sur le fond gardé (`refresh`),
+  ou s'en va (`leave` : le fond revient). SetWindowPos entoure chaque changement de place, de taille, d'ordre Z ou de
+  visibilité de `leave` et d'`enter`.
+- Une image donnée à une fenêtre cachée attend ShowWindow. Une fenêtre qui se découvre retrouve la sienne sans WM_PAINT.
+- Rien d'autre ne peint une telle fenêtre : ses DC ne peignent rien, ni son cadre, ni son caret. Elle reçoit toujours
+  WM_PAINT, d'où Firefox appelle UpdateLayeredWindow.
+- La souris va à la fenêtre du dessous là où l'image n'a rien (alpha nul, ou la couleur de `ULW_COLORKEY`).
+- Une fenêtre qui perd `WS_EX_LAYERED` (SetWindowLong) se peint de nouveau comme une autre. `WS_EX_LAYERED` sans image
+  ne change rien.
+
+**Écarts avec ReactOS**, qui dessine une fois l'image dans le DC de la fenêtre. Une taille absente (`psize` nul) garde
+celle de la fenêtre, comme le dit la documentation de l'API. `ULW_COLORKEY` est appliqué.
+
+**Limites, faute de composition.**
+- Une fenêtre ne peint pas sous une autre : ce qui change sous un panneau tant qu'il est là ne se voit pas par ses pixels
+  transparents.
+- Là où une autre fenêtre le couvrait déjà quand il a paru, son fond est ce que l'écran montre en se découvrant.
+- SetLayeredWindowAttributes (l'alpha de toute une fenêtre qui se peint elle-même) n'est pas fait : la fenêtre reste
+  opaque, et le programme le sait (FALSE).
+
+Le scénario `layered-window` (`tests/native/layered1.c`, AMD et Intel) refait les appels de Firefox sur une fenêtre
+rouge, et lit à l'écran un pixel opaque, un à moitié transparent et un vide après chaque pas : la même image donnée trois
+fois, un trou, un déplacement, une fenêtre qui passe devant, la fenêtre cachée.

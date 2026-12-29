@@ -145,7 +145,7 @@ fn current() -> Option<Arc<ThreadInfo>> {
 /// ni ses sœurs si son style le dit) ; son coin à l'écran.
 fn place(caret: &Caret) -> Option<(Vec<Rect>, (i32, i32))> {
     let window = window::get(caret.hwnd)?;
-    if !crate::paint::is_drawable(&window) {
+    if !crate::paint::is_drawable(&window) || crate::layered::covers(&window) {
         return None;
     }
     let state = window.state();
