@@ -30,6 +30,7 @@ use abi::ks::{GUID_DEVCLASS_MEDIA, KSCATEGORY_AUDIO, KSCATEGORY_CAPTURE, KSCATEG
 use abi::ntstatus::NtStatus;
 use hda::controller::{Dma, Mmio, REGISTER_BYTES};
 use hda::device::{COMMAND_BYTES, RING_BYTES};
+use io_manager::pci_device::PciDevice;
 use ke::dispatcher::{
     ke_delay_execution_thread, ke_wait_for_multiple_objects, ke_wait_for_single_object, ProcessorMode, WaitType,
 };
@@ -89,13 +90,19 @@ fn register(
     let driver = Arc::new(hda::HdaDriver::new(controller, playback, capture));
     let device: ob::ObjectRef = io_manager::Device::with_driver(driver);
     ob::namespace().insert(&device, hda::DEVICE_NAME, None, abi::object::OBJ_PERMANENT)?;
-    let instance_id = controller.instance_id();
-    let hardware_ids = controller.hardware_ids();
+    let card = PciDevice {
+        function: controller.function,
+        vendor: controller.vendor,
+        device: controller.device,
+        subsystem: controller.subsystem,
+        revision: controller.revision,
+    };
+    let instance_id = card.instance_id();
     pnp::register_instance(&pnp::Instance {
-        id: &instance_id,
+        device: &card,
         class: "MEDIA",
         class_guid: GUID_DEVCLASS_MEDIA,
-        hardware_ids: &hardware_ids,
+        driver: None,
         description: hda::FRIENDLY_NAME,
         manufacturer: "Mino",
     })?;

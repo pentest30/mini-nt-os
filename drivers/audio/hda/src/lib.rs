@@ -35,8 +35,6 @@ pub mod device;
 pub mod stream;
 
 use alloc::boxed::Box;
-use alloc::format;
-use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -103,24 +101,6 @@ impl Controller {
                 model,
             })
         })
-    }
-
-    /// Ses identifiants matériels, du plus précis au moins précis
-    /// (`HardwareID` de son instance, comme les écrit le pilote du bus PCI).
-    pub fn hardware_ids(&self) -> Vec<String> {
-        let device = format!("PCI\\VEN_{:04X}&DEV_{:04X}", self.vendor, self.device);
-        vec![
-            format!("{device}&SUBSYS_{:08X}&REV_{:02X}", self.subsystem, self.revision),
-            format!("{device}&SUBSYS_{:08X}", self.subsystem),
-            device,
-        ]
-    }
-
-    /// Le chemin de son instance sous `Enum` : son premier identifiant
-    /// matériel, puis son bus et sa place (`<bus>&<périphérique, fonction>`).
-    pub fn instance_id(&self) -> String {
-        let place = u32::from(self.function.device) << 3 | u32::from(self.function.function);
-        format!("{}\\{}&{:02X}", self.hardware_ids()[0], self.function.bus, place)
     }
 }
 
@@ -536,13 +516,6 @@ mod tests {
                 assert_eq!(accepted(capture_ranges()), recorded, "{what}");
             }
         }
-    }
-
-    #[test]
-    fn its_instance_is_named_from_its_ids_and_place() {
-        let controller = controller();
-        assert_eq!(controller.hardware_ids()[2], "PCI\\VEN_8086&DEV_2668");
-        assert_eq!(controller.instance_id(), "PCI\\VEN_8086&DEV_2668&SUBSYS_11001AF4&REV_01\\0&20");
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //!   fichiers de son propriétaire (ADR-036).
 //! - [`npfs`] : le système de fichiers des tubes nommés
 //!   (`\Device\NamedPipe`, [`mount_named_pipes`]).
+//! - [`pci_device`] : les noms PnP d'une carte PCI, pour le registre.
 //! - [`request`] : les demandes d'E/S en attente et leur fin (ce que
 //!   garde un IRP en attente).
 //! - [`completion`] : les ports de complétion (le type `IoCompletion`).
@@ -62,6 +63,7 @@ pub mod npfs;
 mod ntfs_volume;
 pub mod optical;
 pub mod partition;
+pub mod pci_device;
 pub mod request;
 pub mod section_cache;
 pub mod sector_cache;
