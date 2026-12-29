@@ -2588,3 +2588,15 @@ celle de la fenêtre, comme le dit la documentation de l'API. `ULW_COLORKEY` est
 Le scénario `layered-window` (`tests/native/layered1.c`, AMD et Intel) refait les appels de Firefox sur une fenêtre
 rouge, et lit à l'écran un pixel opaque, un à moitié transparent et un vide après chaque pas : la même image donnée trois
 fois, un trou, un déplacement, une fenêtre qui passe devant, la fenêtre cachée.
+
+## Étape 55 : WM_NCPAINT d'une partie du cadre
+
+Vu le même jour : quand Firefox 52.9 perdait le premier plan, la barre de titre de Mino se dessinait par-dessus ses
+onglets. Firefox dessine lui-même son titre : il passe WM_NCPAINT à DefWindowProc avec une région (`wParam`) qui n'en a que
+les bords. Mino peignait le cadre entier (« WM_NCPAINT for a part of the frame: not yet »).
+
+`paint::nc_paint` coupe maintenant le cadre à cette région, donnée en coordonnées de l'écran. Un handle qui n'est pas une
+région du processus vaut la fenêtre entière, comme avant.
+
+Le scénario `caption` (sixième pas) efface le titre d'une fenêtre, demande WM_NCPAINT pour une région au-dessous (le titre
+reste effacé), puis pour la fenêtre entière.

@@ -808,8 +808,10 @@ pub fn set_frame_active(window: &Window, active: bool, repaint: bool) -> bool {
 }
 
 /// DefWindowProc de WM_NCPAINT (NC_DoNCPaint) : le cadre de `window`, dans
-/// sa région visible (`hrgn` : `HRGN_WINDOW`, la fenêtre entière ; une autre
-/// région, pas encore, compte pour elle). Rien pour une fenêtre invisible ou
+/// sa région visible, coupée à la région `hrgn` (à l'écran ; `HRGN_WINDOW` :
+/// la fenêtre entière, comme un handle qui n'est pas une région du
+/// processus). Un programme qui dessine lui-même son titre (Firefox 52)
+/// n'en laisse peindre que les bords. Rien pour une fenêtre invisible ou
 /// sans cadre.
 ///
 /// # IRQL
@@ -819,15 +821,13 @@ pub fn nc_paint(window: &Window, hrgn: u32) {
     if !window::is_visible(window) || state.window == state.client {
         return;
     }
-    if hrgn != HRGN_WINDOW {
-        static REPORTED: AtomicBool = AtomicBool::new(false);
-        report_missing("WM_NCPAINT for a part of the frame (region handles)", &REPORTED);
-    }
-    paint_frame(window, state.state & WNDS_ACTIVEFRAME != 0);
+    let part = if hrgn == HRGN_WINDOW { None } else { crate::gdi::rgnobj::lock(hrgn).map(|region| region.get()) };
+    paint_frame(window, state.state & WNDS_ACTIVEFRAME != 0, part.as_ref());
 }
 
-/// Le cadre de `window`, actif ou non, peint là où elle se voit.
-fn paint_frame(window: &Window, active: bool) {
+/// Le cadre de `window`, actif ou non, peint là où elle se voit, et dans
+/// `part` (à l'écran) seulement s'il y en a une.
+fn paint_frame(window: &Window, active: bool, part: Option<&Region>) {
     let state = window.state();
     let size = (state.window.right - state.window.left, state.window.bottom - state.window.top);
     let text = window::text(window).unwrap_or_default();
@@ -855,7 +855,7 @@ fn paint_frame(window: &Window, active: bool) {
         static REPORTED: AtomicBool = AtomicBool::new(false);
         report_missing("scroll bars without their SBINFO (the desktop heap is full)", &REPORTED);
     }
-    draw_frame_ops(window, &state, &ops);
+    draw_frame_part(window, &state, &ops, part);
 }
 
 /// NtUserDrawCaption (NtUserDrawCaptionTemp sans police, icône ni texte
@@ -878,7 +878,7 @@ pub fn draw_caption(window: Option<&Window>, hdc: u32, rect: Rect, flags: u32) -
     if let Some(window) = window.filter(|_| flags & DC_DRAWCAPTIONMD != 0 && rect.is_empty()) {
         let state = window.state();
         if (flags & DC_NOVISIBLE != 0 || window::is_visible(window)) && state.window != state.client {
-            paint_frame(window, flags & DC_ACTIVE != 0);
+            paint_frame(window, flags & DC_ACTIVE != 0, None);
         }
         return Ok(true);
     }
@@ -963,10 +963,19 @@ pub fn draw_caption_buttons(window: &Window) {
 /// # IRQL
 /// PASSIVE_LEVEL.
 pub fn draw_frame_ops(window: &Window, state: &WindowState, ops: &[crate::gdi::draw::Op]) {
+    draw_frame_part(window, state, ops, None);
+}
+
+/// [`draw_frame_ops`], dans `part` (à l'écran) seulement s'il y en a une.
+fn draw_frame_part(window: &Window, state: &WindowState, ops: &[crate::gdi::draw::Op], part: Option<&Region>) {
     if crate::dce::is_locked(window) || crate::layered::covers(window) {
         return;
     }
-    let clip = visible_region(window, false, state.style & WS_CLIPCHILDREN != 0, state.style & WS_CLIPSIBLINGS != 0);
+    let mut clip =
+        visible_region(window, false, state.style & WS_CLIPCHILDREN != 0, state.style & WS_CLIPSIBLINGS != 0);
+    if let Some(part) = part {
+        clip = clip.intersect(part);
+    }
     let origin = (state.window.left, state.window.top);
     crate::display::draw(|screen| crate::gdi::draw::paint(screen, ops, origin, &clip));
 }
