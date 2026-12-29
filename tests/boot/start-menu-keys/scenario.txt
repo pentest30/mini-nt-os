@@ -1,0 +1,66 @@
+# M9, the Start menu by the keyboard, on explorer's desktop (the disk of
+# `logon`: two boots, the setup by minoinit, then the logon of
+# Administrator): a PC whose mouse has no driver has only the keyboard.
+# Win+R starts STARTMN1.EXE (tests/native/startmn1.c), which watches the menu
+# and says what to type.
+#
+# Ctrl+Esc and the Windows key alone did nothing, though a click on Start
+# worked. Explorer's task list turns the code HSHELL_TASKMAN of the shell
+# hooks into TWM_OPENSTARTMENU for its taskbar (taskswnd.cpp); win32k only
+# posted WM_SYSCOMMAND SC_TASKLIST to the shell window, whose DefWindowProc
+# starts a taskman.exe that ReactOS does not have; and it had no hot key for
+# the Windows key alone (IDHK_WINKEY of ReactOS's hotkey.c, at the release).
+#
+# Each key opens the menu with a program's window in front, then with the
+# desktop in front; Esc closes it (the menu's keys come through the taskbar,
+# which shell32 puts in front) and the window in front before is there again;
+# the Windows key closes it too. Win+R does not open it. At the end the
+# Windows key opens it once more: its face where the desktop was blue and its
+# right edge, as in `logon`.
+features = test-smss, interactive
+requires = userland, native
+shell = explorer
+disk = system
+boots = 2
+cpus = default
+timeout = 600
+
+expect = of explorer.exe
+expect = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop'
+keys = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop' => pause:8000 meta_l-r pause:6000 "C:\STARTMN1.EXE" ret
+keys = [start] type 1 open => ctrl-esc
+keys = [start] type 1 close => esc
+keys = [start] type 2 open => meta_l
+keys = [start] type 2 close => esc
+keys = [start] type 3 open => ctrl-esc
+keys = [start] type 3 close => esc
+keys = [start] type 4 open => meta_l
+keys = [start] type 4 close => esc
+keys = [start] type 5 open => meta_l
+keys = [start] type 5 close => meta_l
+keys = [start] type 6 open => meta_l
+
+expect = [start] ready: after Win+R, the menu open 0
+expect = [start] round 1: Ctrl+Esc, its window in front 1
+expect = [start] round 1: the menu open 1, the taskbar in front 1
+expect = [start] round 1: closed by Esc 1, its window in front again 1
+expect = [start] round 2: the Windows key, its window in front 1
+expect = [start] round 2: the menu open 1, the taskbar in front 1
+expect = [start] round 2: closed by Esc 1, its window in front again 1
+expect = [start] round 3: Ctrl+Esc, its window in front 1
+expect = [start] round 3: the menu open 1, the taskbar in front 1
+expect = [start] round 3: closed by Esc 1, its window in front again 1
+expect = [start] round 4: the Windows key, its window in front 1
+expect = [start] round 4: the menu open 1, the taskbar in front 1
+expect = [start] round 4: closed by Esc 1, its window in front again 1
+expect = [start] round 5: the Windows key, its window in front 1
+expect = [start] round 5: the menu open 1, the taskbar in front 1
+expect = [start] round 5: closed by the Windows key 1, its window in front again 1
+expect = [start] done: the menu open 1
+screen = 100 560 D4D0C8
+screen = 174 600 404040
+screen-wait = 60
+
+forbid = *** STOP:
+forbid = of explorer.exe (NtStatus
+forbid = [apps] FAIL

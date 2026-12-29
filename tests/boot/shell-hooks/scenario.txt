@@ -21,11 +21,31 @@
 # 10. ShowWindowAsync of another thread's window (what the button does to
 #    minimize the active window): minimized, then restored
 #    (WM_ASYNC_SHOWWINDOW, handled by win32k in the window's thread).
+# Then the keys of the Start menu, which neither Ctrl+Esc nor the Windows key
+# opened: explorer's taskbar opens it on HSHELL_TASKMAN, which win32k never
+# sent (hotkey.c co_UserProcessHotKeys). With a shell window and another
+# window in front:
+# 11. Ctrl+Esc: HSHELL_TASKMAN, SC_TASKLIST to the shell window, no Esc in
+#    front;
+# 12. the Windows key alone: the same, its release still a key in front; a
+#    program cannot register it;
+# 13. Win+R, a hot key: only WM_HOTKEY (and the release of the Windows key);
+# 14. the Windows key, then Ctrl+Esc, eaten by a WH_KEYBOARD_LL hook: nothing;
+# 15. no shell window any more: only the key;
+# 16. another shell window: as 12.
+# The scenario start-menu-keys types both on explorer's desktop.
 features = test-smss
 requires = userland, native
 initial-command = SHELLHK1.EXE
 cpus     = default, intel
 timeout  = 120
+
+keys = [shellhook] type 11 => ctrl-esc spc
+keys = [shellhook] type 12 => meta_l spc
+keys = [shellhook] type 13 => meta_l-r spc
+keys = [shellhook] type 14 => meta_l ctrl-esc spc
+keys = [shellhook] type 15 => meta_l spc
+keys = [shellhook] type 16 => meta_l spc
 
 expect = [shellhook] ready
 expect = [shellhook] step 1: RegisterShellHookWindow 1, SetTaskmanWindow 1, GetTaskmanWindow the listener 1
@@ -38,6 +58,17 @@ expect = [shellhook] step 7: DeregisterShellHookWindow 1, then 0 events
 expect = [shellhook] step 8: GET 1, arrange 0 (SM_ARRANGE 0); SET 1, read back 8 (SM_ARRANGE 8); minimized at (-32000, -32000)
 expect = [shellhook] step 9: SwitchToThisWindow: minimized 0, at (100, 100)
 expect = [shellhook] step 10: ShowWindowAsync of another thread's window: SW_MINIMIZE 1, minimized 1; SW_RESTORE 1, minimized 0
+expect = [shellhook] a shell window 1, the listener registered 1, the keyboard to the window in front 1
+expect = [shellhook] step 11: Ctrl+Esc: HSHELL_TASKMAN 1, SC_TASKLIST 1; in front: WM_HOTKEY 0, Esc 0, the Windows key released 0
+expect = [shellhook] RegisterHotKey of the Windows key alone 0, error 1409
+expect = [shellhook] step 12: the Windows key: HSHELL_TASKMAN 1, SC_TASKLIST 1; in front: WM_HOTKEY 0, Esc 0, the Windows key released 1
+expect = [shellhook] RegisterHotKey of Win+R 1
+expect = [shellhook] step 13: Win+R: HSHELL_TASKMAN 0, SC_TASKLIST 0; in front: WM_HOTKEY 1, Esc 0, the Windows key released 1
+expect = [shellhook] a low-level hook 1
+expect = [shellhook] step 14: both keys eaten: HSHELL_TASKMAN 0, SC_TASKLIST 0; in front: WM_HOTKEY 0, Esc 0, the Windows key released 0
+expect = [shellhook] step 15: the Windows key without a shell: HSHELL_TASKMAN 0, SC_TASKLIST 0; in front: WM_HOTKEY 0, Esc 0, the Windows key released 1
+expect = [shellhook] another shell window 1
+expect = [shellhook] step 16: the Windows key: HSHELL_TASKMAN 1, SC_TASKLIST 1; in front: WM_HOTKEY 0, Esc 0, the Windows key released 1
 expect = [shellhook] done
 
 forbid = *** STOP:

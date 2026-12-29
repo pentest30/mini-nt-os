@@ -157,8 +157,8 @@ sa vue de dossier sur le Bureau de l'utilisateur et de All Users) et déclare sa
 bureau (`hShellWindow`, `spwndShell`, `spwndBkGnd`, `ppiShellProcess`, que `user32` lit pour GetShellWindow), et
 la fenêtre du shell passe au bas de l'ordre Z (`WNDS2_BOTTOMMOST`), que SetWindowPos ne lui fait plus quitter
 (UserGetShellWindow dans co_WinPosSetWindowPos). Détruite, elle quitte la station et le `DESKTOPINFO`. Ctrl+Échap
-devient son raccourci (WM_SYSCOMMAND SC_TASKLIST, voir plus bas « Ctrl+Alt+Suppr ») ; le menu Démarrer attend
-encore la notification HSHELL_TASKMAN des fenêtres de crochet du shell.
+devient son raccourci (WM_SYSCOMMAND SC_TASKLIST, voir plus bas « Ctrl+Alt+Suppr » et « Le menu Démarrer au
+clavier »).
 
 **Ce qu'une fenêtre découvre en changeant seulement de rang.** Le bureau d'`explorer`, d'abord au-dessus de tout,
 avait recouvert la barre des tâches ; passé au fond, il ne la découvrait pas : SetWindowPos tenait pour découvert
@@ -297,8 +297,8 @@ les threads). Dans la session d'`explorer`, Ctrl+Alt+Suppr ouvre la boîte « Se
 Winlogon) ; « Lock Computer » donne « Computer Locked… Press Ctrl-Alt-Del to unlock », et Ctrl+Alt+Suppr y ouvre
 « Unlock Computer » (le nom d'utilisateur rempli). Les raccourcis de la barre des tâches (Win+R, Win+E, Win+D…)
 marchent : Win+R ouvre « Run ». La fenêtre du shell reçoit Ctrl+Échap (NtUserSetShellWindowEx :
-UserRegisterHotKey(SC_TASKLIST), WM_SYSCOMMAND SC_TASKLIST) ; pour ouvrir le menu Démarrer, la barre des tâches
-attend HSHELL_TASKMAN de ses crochets du shell (RegisterShellHookWindow, pas encore). Vus en chemin, pas faits :
+UserRegisterHotKey(SC_TASKLIST), WM_SYSCOMMAND SC_TASKLIST) ; le menu Démarrer, lui, ne s'ouvrait pas (voir plus bas
+« Le menu Démarrer au clavier »). Vus en chemin, pas faits :
 EnableWindow (NtUserCallTwoParam 0x60, TWOPARAM_ROUTINE_ENABLEWINDOW), NtUserAlterWindowStyle,
 Tab dans la boîte « Security » (le focus ne change pas : DefWindowProc de WM_KEYDOWN, journalisé), le texte
 « Logon Information » vide.
@@ -314,6 +314,33 @@ co_IntSetParent de ReactOS (`win32k::winpos::set_parent`) : cachée, déliée, l
 remontrée ; NULL vaut le bureau, `HWND_MESSAGE` sa fenêtre des messages. Pas encore : UserAttachThreadInput entre les
 threads d'une fille et de son parent. Scénario `start-programs` (Démarrer → Programs : l'icône de dossier et le
 texte d'« Administrative Tools » et de « Startup » lus à l'écran ; il échoue sans le handler).
+
+**Le menu Démarrer au clavier : Ctrl+Échap et la touche Windows** (M9, le 2026-12-28). Un PC dont ni le pavé tactile ni
+la souris n'ont de pilote n'a que le clavier. Win+R et Win+E marchaient, mais aucune des deux touches n'ouvrait le menu,
+qu'un clic sur Démarrer ouvrait. Les deux manques étaient dans Mino, pas dans ReactOS :
+
+| Touche | Ce qui manquait | Ce que fait Mino (`win32k::hotkey` ; `hotkey.c` de ReactOS, comme spécification) |
+|---|---|---|
+| Ctrl+Échap | HSHELL_TASKMAN, le code des crochets du shell que la liste des tâches d'`explorer` attend pour dire à sa barre d'ouvrir le menu. Mino ne postait que WM_SYSCOMMAND SC_TASKLIST au bureau d'`explorer`, dont DefWindowProc lance un `taskman.exe` que ReactOS n'a pas | les deux messages |
+| La touche Windows seule | le raccourci du système lui-même (IDHK_WINKEY) : MOD_WIN sans autre touche, au relâchement | la même chose que Ctrl+Échap, à la fenêtre du shell du moment (`WINDOWS_KEY`) ; un programme ne peut ni le poser ni le retirer, et il survit à un `explorer` relancé |
+
+Win+R, Win+E et les autres n'ouvrent pas le menu : une touche enfoncée entre-temps annule la touche Windows seule. Son
+relâchement reste une touche ordinaire pour la fenêtre au premier plan. `explorer` ouvre le menu s'il est fermé, le ferme
+s'il est ouvert.
+
+**Écarts voulus avec ReactOS** : un crochet WH_KEYBOARD_LL qui avale Échap ou la touche Windows empêche le menu de
+s'ouvrir. C'est ainsi qu'un jeu en plein écran les neutralise ; chez ReactOS, un raccourci voit toute touche, comme encore
+dans Mino pour les autres raccourcis. Et sans shell, la touche Windows ne fait rien.
+
+**Gardé comme ReactOS** : Ctrl+Échap tenues se répètent, et chaque répétition ouvre ou ferme le menu (lu dans le code, pas
+essayé).
+
+Scénario `start-menu-keys` (`tests/native/startmn1.c`), sur le bureau d'`explorer` : Win+R lance un programme qui guette
+la fenêtre du menu ; chaque touche l'ouvre et Échap le ferme, d'abord avec la fenêtre du programme au premier plan,
+puis avec le bureau ; la fenêtre d'avant revient au premier plan. Sur le noyau d'avant, aucune des deux touches ne
+l'ouvre. Scénario `shell-hooks`, étapes 11 à 16, sans `explorer` : ce que reçoivent la fenêtre du shell, la fenêtre
+inscrite et celle du premier plan. À la main, sous QEMU : les flèches choisissent un item, → ouvre un sous-menu, Entrée
+sur « Run... » ouvre sa boîte.
 
 ## Les droits des comptes (M7, le 2026-11-23)
 
@@ -607,8 +634,7 @@ handles vers le tour 25, puis la fin de `userinit`. Un hôte lent aurait pu manq
 Le premier critère du M6 est atteint ; restent le changement de résolution (troisième critère : `bochs-dispi`,
 ChangeDisplaySettings, le panneau Affichage). Pour le shell : ce que la fenêtre de dossier demande encore
 (SetActiveWindow, EnableWindow, SetParent, EnumDisplayMonitors, les chemins de GDI, ReadDirectoryChangesW ; étape 36
-de [`m6-fenetres.md`](m6-fenetres.md)) ; les fenêtres de crochet du shell (RegisterShellHookWindow : les boutons de la barre des tâches,
-HSHELL_TASKMAN pour Ctrl+Échap) ; EnableWindow, Tab dans les boîtes de `msgina` ; la zone de travail (SPI_SETWORKAREA), FindWindowEx, SetParent, TrackMouseEvent ; le papier peint
+de [`m6-fenetres.md`](m6-fenetres.md)) ; EnableWindow, Tab dans les boîtes de `msgina` ; la zone de travail (SPI_SETWORKAREA), FindWindowEx, SetParent, TrackMouseEvent ; le papier peint
 (SPI_SETDESKWALLPAPER), la station des services, les notifications, `NtNotifyChangeKey` (le presse-papiers est
 fait : étape 45 de [`m6-fenetres.md`](m6-fenetres.md)).
 

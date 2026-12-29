@@ -50,7 +50,8 @@
 //! ([`low_level_key`], co_CallLowLevelKeyboardHook ;
 //! `crate::hook::call_low_level`), une fois l'état du clavier changé : s'ils
 //! l'avalent, elle ne va à aucune fenêtre ; elle reste dans l'état du
-//! clavier, et les raccourcis la voient encore (ProcessKeyEvent).
+//! clavier, et les raccourcis la voient encore (ProcessKeyEvent), sauf ceux
+//! du menu Démarrer (Ctrl+Échap, la touche Windows seule).
 //!
 //! Pas encore : les crochets WH_KEYBOARD, Alt + pavé
 //! numérique, Alt + Tab, le changement de disposition par Alt + Maj, les
@@ -600,7 +601,7 @@ fn send_key(input: &KeyInput, foreground: Option<&ThreadInfo>) {
     };
     let swallowed = crate::hook::call_low_level(wh::KEYBOARD_LL, hook_message, record.as_bytes()) != 0;
     // A hotkey (Ctrl+Alt+Del for winlogon) takes the key: no key message.
-    if crate::hotkey::process(simplify_vk(input.vk), !input.up, modifiers, message.time) || swallowed {
+    if crate::hotkey::process(simplify_vk(input.vk), !input.up, modifiers, message.time, swallowed) || swallowed {
         return;
     }
     if let Some(thread) = foreground {

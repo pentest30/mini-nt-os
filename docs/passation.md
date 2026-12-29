@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **Le menu Démarrer s'ouvre au clavier** (`claude/menu-demarrer-clavier`, M9, `win32k`, `abi` ;
+  [`compat/m6-logon.md`](compat/m6-logon.md), « Le menu Démarrer au clavier »). Ni Ctrl+Échap ni la touche Windows ne
+  l'ouvraient : un PC sans souris reconnue semblait en panne.
+  - **Fait** : les deux touches envoient HSHELL_TASKMAN, que la barre des tâches attend ; la touche Windows seule est un
+    raccourci du système. Un crochet clavier qui les avale, celui d'un jeu en plein écran, les neutralise.
+  - **Vérifié** le 2026-12-28 : `start-menu-keys` (nouveau, échoue sur le noyau d'avant), `shell-hooks` (AMD, Intel),
+    `hotkey`, `ll-hooks` ; à la main sous QEMU, les flèches, un sous-menu et Entrée dans le menu.
+  - **Pas vérifié** : un vrai PC ; Ctrl+Échap tenues, dont chaque répétition ouvre ou ferme le menu.
+  - **Ensuite** : `input::activate` garde une désactivation dépassée, et une fenêtre perd le clavier
+    ([`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 43, « Défaut connu »).
+
 - **Mino lit les CD et les DVD de données** (`claude/m9-cd`, M9, `libs/iso9660`, `hal`, `io`, `ntoskrnl`, `xtask` ;
   [`compat/m9-cd.md`](compat/m9-cd.md)).
   - **Fait** : le format ISO 9660 avec ses noms longs ; un lecteur IDE, sa lettre même sans disque, un disque qu'on change

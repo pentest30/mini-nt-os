@@ -7,9 +7,10 @@
 //! l'ordre Z (`WNDS2_BOTTOMMOST`) et SetWindowPos ne l'en fait plus bouger
 //! ([`is_shell_window`]) : les autres fenêtres, la barre des tâches
 //! comprise, restent au-dessus. Détruite, elle quitte la station et le
-//! `DESKTOPINFO` ([`forget`]). Elle reçoit Ctrl+Échap en WM_SYSCOMMAND
-//! SC_TASKLIST (`crate::hotkey`, `HotKey::task_list`), qui ouvre le menu
-//! Démarrer ; ses raccourcis partent avec elle.
+//! `DESKTOPINFO` ([`forget`]). Elle reçoit Ctrl+Échap et la touche Windows
+//! seule en WM_SYSCOMMAND SC_TASKLIST (`crate::hotkey`) ; le menu Démarrer,
+//! lui, s'ouvre par HSHELL_TASKMAN, posté avec (`crate::shellhook`). Ses
+//! raccourcis partent avec elle.
 
 use alloc::sync::Arc;
 

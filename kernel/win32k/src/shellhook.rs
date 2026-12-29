@@ -7,12 +7,13 @@
 //! `wParam` et la fenêtre en `lParam`, quand une fenêtre de premier niveau
 //! est montrée ([`window_shown`]), cachée ([`window_hidden`]), détruite
 //! ([`window_destroyed`]), renommée ([`title_changed`]) ou activée
-//! ([`activated`]) : elle y ajoute, retire ou met en avant ses boutons. Les
-//! fenêtres inscrites sont celles du bureau d'entrée qui reçoivent ces
-//! messages ([`notify`]).
+//! ([`activated`]) : elle y ajoute, retire ou met en avant ses boutons.
+//! HSHELL_TASKMAN (Ctrl+Échap et la touche Windows seule, `crate::hotkey`)
+//! lui fait ouvrir ou fermer le menu Démarrer. Les fenêtres inscrites sont
+//! celles du bureau d'entrée qui reçoivent ces messages ([`notify`]).
 //!
-//! Pas encore : les crochets WH_SHELL, HSHELL_TASKMAN, HSHELL_LANGUAGE,
-//! HSHELL_APPCOMMAND, HSHELL_GETMINRECT.
+//! Pas encore : les crochets WH_SHELL, HSHELL_LANGUAGE, HSHELL_APPCOMMAND,
+//! HSHELL_GETMINRECT.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;

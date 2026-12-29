@@ -2055,6 +2055,12 @@ quand la fenêtre était déjà active. Pas encore : la règle du premier plan (
 une application qui garde l'activation en refusant WM_NCACTIVATE, le mouvement de la souris refait après
 WM_CANCELMODE, AttachThreadInput (des files partagées), WM_ASYNC_SHOWWINDOW et WM_ASYNC_SETWINDOWPOS.
 
+**Défaut connu** (vu le 2026-12-28 par `shell-hooks`, pas corrigé) : un thread perd le premier plan, puis le reprend
+lui-même en activant sa fenêtre avant d'avoir lu ses messages. Sa désactivation attend encore dans sa file, et sa
+fenêtre perd le clavier au GetMessage suivant. ReactOS retire cette désactivation dans les deux cas ;
+`input::activate` ne le fait que pour la fenêtre d'un autre thread. `shell-hooks` lit donc ses messages avant l'étape
+11.
+
 Le banc d'essai : `tests/native/asyncact1.c` (`ASYNCACT1.EXE`, MinGW), scénario `async-activate`, à la place de
 `winlogon.exe`. Le thread A montre A1 ; le thread B montre B1 (et sa fille BC) et B2 sans les activer. Étape 1 : A
 appelle SetForegroundWindow(B1) ; A se désactive pendant l'appel (A1 : WM_NCACTIVATE, WM_ACTIVATE, WM_ACTIVATEAPP de
@@ -2360,9 +2366,12 @@ thread. Sans le changement, il s'arrête aux services manquants. Dans la machine
 a son bouton ; réduite, elle quitte l'écran et le bouton reste ; un clic sur le bouton la rétablit, un autre la
 réduit.
 
-Écarts avec ReactOS : pas de crochets WH_SHELL ni de HSHELL_TASKMAN, HSHELL_LANGUAGE, HSHELL_APPCOMMAND,
-HSHELL_GETMINRECT ; SwitchToThisWindow sans Alt+Tab active la fenêtre sans envoyer l'ancienne fenêtre active au fond
-de l'ordre Z (journalisé une fois). SPI_SETMINIMIZEDMETRICS n'écrit pas le registre (SPIF_UPDATEINIFILE).
+Depuis le 2026-12-28, HSHELL_TASKMAN aussi : Ctrl+Échap et la touche Windows seule ouvrent le menu Démarrer
+([`m6-logon.md`](m6-logon.md), « Le menu Démarrer au clavier » ; étapes 11 à 16 du scénario).
+
+Écarts avec ReactOS : pas de crochets WH_SHELL ni de HSHELL_LANGUAGE, HSHELL_APPCOMMAND, HSHELL_GETMINRECT ;
+SwitchToThisWindow sans Alt+Tab active la fenêtre sans envoyer l'ancienne fenêtre active au fond de l'ordre Z (journalisé
+une fois). SPI_SETMINIMIZEDMETRICS n'écrit pas le registre (SPIF_UPDATEINIFILE).
 
 Vu en route, pas fait : déplacer une fenêtre d'OpenOffice laisse des traînées (ses anciennes positions repeintes par
 elle), celles d'`explorer` non : OpenOffice peint par le DC propre de ses fenêtres (CS_OWNDC), que Mino remplace par
