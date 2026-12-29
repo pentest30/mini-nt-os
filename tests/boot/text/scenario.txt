@@ -29,11 +29,17 @@
 # - GetTransform (NtGdiGetTransform), the matrices of a DC with a viewport and
 #   a window origin, and GetOutlineTextMetricsW, which gdi32 computes with one
 #   of them (M8: gdiplus makes no font without it).
-# - what cairo asks before each text of Firefox (M9), without which it drew none:
+# - what cairo asks before each text of Firefox 3.6 (M9), without which it drew none:
 #   SetWorldTransform (NtGdiModifyWorldTransform), whose identity is taken, and a
 #   scale refused so far, leaving the identity; GetGlyphOutlineW's metrics
 #   (NtGdiGetGlyphOutline), its bitmap an error so far; OffsetRgn of a region
 #   that is not a rectangle (NtGdiOffsetRgn), which cuts where Firefox paints.
+# - what Skia does of each glyph of Firefox 52 (M6, step 53), without which almost
+#   none showed: an x drawn alone in a bitmap of its size, where a translation of
+#   the world puts it; the world of a DC through LPtoDP, DPtoLP, a refused scale,
+#   ModifyWorldTransform, a window origin, SaveDC and RestoreDC; and the width of
+#   a glyph by its index (GetCharWidthI, NtGdiGetCharWidthW with GCW_INDICES),
+#   without which the letters of a word fell on one another.
 # It ends with status 0x600D, 5 s after `[text] done`: its windows go with
 # its process, and the screen is captured meanwhile.
 # Update with each step (docs/compat/m6-fenetres.md).
@@ -78,6 +84,14 @@ expect = [text] GetGlyphOutlineW(x): 1, box 6 x 7, origin 0 7, cell 5 0
 expect = [text] GetGlyphOutlineW(g): 1, box 6 x 10, origin 0 7, cell 6 0
 expect = [text] GetGlyphOutlineW( ): 1, box 0 x 0, origin 0 0, cell 3 0
 expect = [text] GetGlyphOutlineW(x) as a bitmap: -1
+expect = [text] GetCharWidthI(Mino): 1, 8 3 6 6; M alone: 1, 8
+expect = [text] like Skia: SetWorldTransform 1, ExtTextOutW 1, ink 2 2 8 9
+expect = [text] the world moved: 0 0 at 2 9, -2 -9 at 0 0
+expect = [text] the world whose scale is refused: 0 0 at 2 9, -2 -9 at 0 0
+expect = [text] the world moved again: 0 0 at 3 10, -3 -10 at 0 0
+expect = [text] the world under a window: 0 0 at -7 -10, 7 10 at 0 0
+expect = [text] the world restored: 0 0 at 2 9, -2 -9 at 0 0
+expect = [text] the world still again: 0 0 at 0 0, 0 0 at 0 0
 expect = [text] OffsetRgn: 3, too far 0, box -8 -28 32 2, its corner 1
 expect = [text] done
 forbid = *** STOP:

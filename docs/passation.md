@@ -1,5 +1,20 @@
 # Notes de passation
 
+- **Firefox 52.9, le dernier pour XP, s'utilise** (`claude/m9-firefox-52`, M9, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étapes 53 à 57). Il ouvre les sites `https` d'aujourd'hui, que
+  Firefox 3.6 ne peut plus joindre.
+  - **Fait** : son texte (SetWorldTransform qui déplace, GetCharWidthI) ; ses menus et ses panneaux, des fenêtres
+    transparentes (UpdateLayeredWindow) ; sa barre de titre, que Mino recouvrait ; l'icône d'un programme dans la barre des
+    tâches, que GetClassLong ne donnait pas ; ses menus encore, une fois réduit puis rétabli (`SWP_FRAMECHANGED`).
+  - **Vérifié** le 2026-12-29 : `text`, `layered-window`, `caption`, `icons` (AMD, Intel), `minmax` (Intel) ; à la main dans
+    VirtualBox, ses menus avant et après une réduction, son icône dans la barre des tâches, et un fichier de 45 626 280 octets
+    téléchargé en `https` d'archive.mozilla.org, au SHA-256 juste.
+  - **Défauts connus** : il s'arrête parfois en démarrant. Une attente qu'une suspension rencontre rend un résultat faux
+    (`ke`, corrigé à part), et GetIpNetTable d'`iphlpapi` lit trop loin quand la table des voisins est vide, ce qu'elle est
+    toujours chez Mino.
+  - **Pas fait** : une échelle ou une rotation du monde ; SetLayeredWindowAttributes ; NtUserTrackMouseEvent. Firefox 52
+    n'est pas dans le banc des applications.
+  - **Ensuite** : un lecteur de CD SATA, ou les concentrateurs USB, au choix du mainteneur.
 - **La fenêtre « Connexions réseau » s'ouvre et montre la carte** (`claude/m9-connexions-reseau`, M9, `ntoskrnl`, `xtask`,
   `minoinit` ; [`compat/m9-reseau.md`](compat/m9-reseau.md#la-fenêtre-connexions-réseau-2026-12-29)). Elle se refermait en
   s'ouvrant.

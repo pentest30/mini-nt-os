@@ -432,6 +432,19 @@ pub fn advances(face: Face, height: i32, text: &[u16]) -> Option<(Vec<i32>, Metr
     Some((advances, font.metrics(em)))
 }
 
+/// L'avance de chaque glyphe de `glyphs` (des index de glyphes) dans la police
+/// `face` à la hauteur de LOGFONT `height`, arrondie au pixel ; 0 pour un index
+/// hors de la police. `None` si elle n'est pas installée.
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn glyph_advances(face: Face, height: i32, glyphs: &[u16]) -> Option<Vec<i32>> {
+    let data = file(face)?;
+    let font = Font::parse(&data).ok()?;
+    let em = em_of(&font, height);
+    Some(glyphs.iter().map(|&glyph| ((font.advance(glyph, em) + ONE / 2) >> 16) as i32).collect())
+}
+
 /// Le glyphe `glyph` de `font` (la police `face`) à l'em `em`, du cache ou
 /// rendu ; `None` sans contour.
 fn rendered(face: Face, font: &Font, em: i64, glyph: u16, quality: Quality) -> Option<Arc<Bitmap>> {

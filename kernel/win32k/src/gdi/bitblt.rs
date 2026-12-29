@@ -37,7 +37,8 @@
 //!
 //! Pas encore : MaskBlt avec un masque, les DC transformés, les motifs
 //! autres que pleins, StretchBlt d'une étendue négative (l'image retournée).
-//! CAPTUREBLT est ignoré : sans fenêtres superposées, c'est le même BitBlt.
+//! CAPTUREBLT est ignoré : l'écran a toujours les images des fenêtres en
+//! couches (`crate::layered`), c'est le même BitBlt.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -345,6 +346,56 @@ fn read_area(target: &Target, area: Rect) -> Option<(Vec<u32>, PixelLayout, Rect
             surface.draw(&mut copy);
         }
     }
+    read
+}
+
+/// Les pixels du rectangle (`x`, `y`, `width`, `height`, en coordonnées
+/// logiques) du DC `hdc` du processus courant, la ligne du haut d'abord, et
+/// l'ordre de leurs octets : l'image d'UpdateLayeredWindow.
+///
+/// # Errors
+/// Celles d'[`alpha_blend`] pour sa source : `ERROR_INVALID_PARAMETER` pour
+/// une étendue vide, un rectangle qui sort de la surface, un bitmap sans
+/// alpha (pas de 32 bits) si `per_pixel` ; `ERROR_INVALID_HANDLE` pour un DC
+/// inconnu ; `ERROR_NOT_ENOUGH_MEMORY`.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans un service système, sans rien tenir.
+pub fn read_dc(
+    hdc: u32,
+    (x, y, width, height): (i32, i32, i32, i32),
+    per_pixel: bool,
+) -> Result<(Vec<u32>, PixelLayout), u32> {
+    use abi::winerror::{ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOT_ENOUGH_MEMORY};
+    let source = dc::lock(hdc).ok_or(ERROR_INVALID_HANDLE)?;
+    let state = source.state();
+    let target = Target::of(&state);
+    if per_pixel && matches!(&target, Target::Bitmap(surface) if surface.bit_count() != 32) {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    let (ox, oy) = dc::logical_origin(&state, None);
+    let (left, top) = (x.saturating_add(ox), y.saturating_add(oy));
+    let area = Rect::new(left, top, left.saturating_add(width), top.saturating_add(height));
+    let mut read = Err(ERROR_INVALID_PARAMETER);
+    let mut copy = |surface: &mut Bitmap<'_>| {
+        // Within the surface: its size bounds what is asked of the pool.
+        if area.is_empty() || area.intersect(&surface.bounds()) != area {
+            return;
+        }
+        let mut pixels = Vec::new();
+        if pixels.try_reserve_exact(width as usize * height as usize).is_err() {
+            read = Err(ERROR_NOT_ENOUGH_MEMORY);
+            return;
+        }
+        for y in area.top..area.bottom {
+            pixels.extend((area.left..area.right).map(|x| surface.pixel(x as u32, y as u32).unwrap_or(0)));
+        }
+        read = Ok((pixels, surface.layout()));
+    };
+    match &target {
+        Target::Display => crate::display::draw(&mut copy),
+        Target::Bitmap(surface) => surface.draw(&mut copy),
+    };
     read
 }
 

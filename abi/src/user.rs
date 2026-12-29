@@ -1293,6 +1293,15 @@ pub const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
 /// WS_EX_LAYERED: a layered window; with WS_EX_TRANSPARENT, the mouse goes
 /// through it (WindowFromPoint skips it).
 pub const WS_EX_LAYERED: u32 = 0x0008_0000;
+/// ULW_COLORKEY of UpdateLayeredWindow: the pixels of the colour `crKey` show
+/// what is beneath.
+pub const ULW_COLORKEY: u32 = 0x0000_0001;
+/// ULW_ALPHA: the BLENDFUNCTION says how the image mixes.
+pub const ULW_ALPHA: u32 = 0x0000_0002;
+/// ULW_OPAQUE: the image hides what is beneath.
+pub const ULW_OPAQUE: u32 = 0x0000_0004;
+/// ULW_EX_NORESIZE: a size other than the window's is an error.
+pub const ULW_EX_NORESIZE: u32 = 0x0000_0008;
 /// WNDS_NONCPAINT: no WM_NCPAINT until the frame is invalidated again.
 pub const WNDS_NONCPAINT: u32 = 0x0000_0100;
 

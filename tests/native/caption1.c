@@ -20,6 +20,9 @@
  *    active or not, a button's face (DC_INBUTTON), the gradient
  *    (DC_GRADIENT), W's text (DC_TEXT; none without a window), its icon
  *    (DC_ICON), and the errors.
+ * 6. WM_NCPAINT with a region, as a program that draws its own caption
+ *    passes it on (Firefox 52): the caption, wiped, stays black when the
+ *    region is below it, and comes back with the whole frame (1).
  * Each step goes to the debug port (DbgPrint, a line each); the program
  * ends with EXIT_STATUS.
  *
@@ -89,6 +92,7 @@ typedef struct {
 #define WS_VISIBLE 0x10000000
 #define WS_CHILD 0x40000000
 #define WM_PAINT 0x000F
+#define WM_NCPAINT 0x0085
 #define COLOR_ACTIVECAPTION 2
 #define COLOR_INACTIVECAPTION 3
 #define COLOR_WINDOW 5
@@ -115,6 +119,7 @@ __declspec(dllimport) HINSTANCE __stdcall GetModuleHandleW(const WCHAR *name);
 __declspec(dllimport) void __stdcall SetLastError(DWORD error);
 
 __declspec(dllimport) int __stdcall GetClipBox(HDC hdc, RECT *rect);
+__declspec(dllimport) HRGN __stdcall CreateRectRgn(int left, int top, int right, int bottom);
 __declspec(dllimport) COLORREF __stdcall GetPixel(HDC hdc, int x, int y);
 __declspec(dllimport) BOOL __stdcall PatBlt(HDC hdc, int x, int y, int width, int height, DWORD rop);
 
@@ -142,6 +147,7 @@ __declspec(dllimport) BOOL __stdcall RegisterLogonProcess(DWORD process, BOOL lo
 __declspec(dllimport) int __stdcall ReleaseDC(HWND window, HDC hdc);
 __declspec(dllimport) BOOL __stdcall SetProcessWindowStation(HWINSTA station);
 __declspec(dllimport) BOOL __stdcall SetThreadDesktop(HDESK desktop);
+__declspec(dllimport) LRESULT __stdcall SendMessageW(HWND window, UINT message, WPARAM wp, LPARAM lp);
 __declspec(dllimport) BOOL __stdcall SetWindowTextW(HWND window, const WCHAR *text);
 __declspec(dllimport) BOOL __stdcall SwitchDesktop(HDESK desktop);
 
@@ -349,6 +355,22 @@ static void drawing(void)
     ReleaseDC(0, hdc);
 }
 
+/* The frame of W asked for in part, then whole. */
+static void part_of_the_frame(void)
+{
+    HRGN below = CreateRectRgn(100, 130, 400, 300);
+    COLORREF part, whole;
+
+    pump();
+    wipe_caption();
+    SendMessageW(w, WM_NCPAINT, (WPARAM)below, 0);
+    part = screen_pixel(CAPTION_X, CAPTION_Y);
+    SendMessageW(w, WM_NCPAINT, 1, 0);
+    whole = screen_pixel(CAPTION_X, CAPTION_Y);
+    DbgPrint("[caption] step 6: WM_NCPAINT below the caption leaves it black %d, for the whole frame %d\n", part == 0,
+             whole == 0);
+}
+
 DWORD __stdcall GuiStartup(void)
 {
     WNDCLASSEXW class_info;
@@ -378,6 +400,7 @@ DWORD __stdcall GuiStartup(void)
 
     locking(v, c, instance);
     drawing();
+    part_of_the_frame();
     DbgPrint("[caption] done\n");
     ExitProcess(EXIT_STATUS);
     return 0;
