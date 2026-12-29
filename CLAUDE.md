@@ -965,6 +965,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   moins ce qu'un processus vivant garde, ses événements, par SystemHandleInformation, et ses threads GUI, par leur TEB).
   Une référence prise sous un verrou par `Weak::upgrade` peut être la dernière : la lâcher une fois le verrou rendu, si
   sa destruction le prend (`ps::ethread::client_exists`).
+  L'APC d'une suspension est livré quand le thread sort de son attente, et attend lui-même : Ke lit donc le résultat d'une
+  attente avant de rabaisser l'IRQL (`ke::dispatcher`, `Platform::swap_thread` revient à DISPATCH_LEVEL), et une attente
+  relancée garde son échéance ; scénario `suspend-wait` (`tests/native/suspend1.c`).
   L'ICD a deux pilotes : `svga` de Mesa dessine par `\Device\Svga0` s'il s'ouvre, llvmpipe sinon
   (`GALLIUM_DRIVER=llvmpipe` le force, `MINO_SVGA_WAIT=1` attend chaque exécution ; `xtask/src/icd/svga.rs` :
   les modifications de Mesa, l'avis `SVGA.TXT` ; `xtask/icd-src/svga-winsys/` : la couche système de Mino).

@@ -1023,3 +1023,29 @@ mutation :
   (0x8002801D) ;
 - sans l'entrée du dessus (les privilèges du jeton emprunté), « Starting 'Rpcss' failed with error 1314 » au second
   démarrage, et CoGetClassObject rend `E_NOINTERFACE` après 54 s.
+
+## Un thread suspendu garde le résultat de son attente (M9, le 2026-12-29)
+
+Firefox 52.9 s'arrêtait parfois en démarrant, sur une vérification à lui (`js::ConditionVariable`, son repli pour XP) : quatre
+threads réveillés par le second de leurs deux événements avaient reçu 0 de WaitForMultipleObjects, l'index du premier.
+
+**La cause.** Une suspension est un APC noyau qui attend la reprise. Il est livré quand le thread sort de son attente, en
+redescendant sous APC_LEVEL. Ke lisait le résultat de l'attente après cette descente. Or l'attente de l'APC s'écrit dans le
+même champ du thread (`KThread::wait_status`), et finit par 0. Deux cas, le même effet :
+
+- le thread est réveillé, puis suspendu avant de s'exécuter : son résultat est perdu ;
+- le thread est suspendu pendant qu'il attend : Ke défait l'attente (`STATUS_KERNEL_APC`) et doit la relancer après l'APC, mais il
+  lit 0 et la rend finie, alors que rien n'a été signalé.
+
+Le second touchait tout programme qui suspend un thread en attente : à la reprise, son attente rendait la main à tort.
+
+**Le correctif** (`ke::dispatcher`). `Platform::swap_thread` revient à DISPATCH_LEVEL ; `ke_wait_for_multiple_objects` lit le
+statut, puis rabaisse l'IRQL. L'ordre est donc dans le code que les tests unitaires exercent, et non plus dans chaque
+plateforme : le banc des tests avait la même faute que le noyau.
+
+**Son délai aussi.** Une attente relancée après l'APC repartait avec son délai entier (un `TODO` du code, sans effet tant que
+l'attente finissait à tort). Elle garde maintenant son échéance, comme sous ReactOS (KiRecalculateDueTime) : sans cela, un
+programme suspendu toutes les 100 ms n'aurait jamais fini une attente de 400 ms.
+
+**Vérifié.** Quatre tests unitaires et le scénario `suspend-wait` (`tests/native/suspend1.c`) : sur le noyau
+d'avant, 0 à chaque étape et une attente qui rend la main dès la reprise ; corrigé, 1, 1 et `WAIT_TIMEOUT`.

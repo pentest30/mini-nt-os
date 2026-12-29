@@ -407,7 +407,7 @@ jobs:
             userland: true
             native: true
           - name: many threads, their priorities and stacks, what a process destroys (M6, M7)
-            args: --scenario many-threads --scenario thread-priority --scenario thread-stack --scenario destroy
+            args: --scenario many-threads --scenario thread-priority --scenario thread-stack --scenario suspend-wait --scenario destroy
             userland: true
             native: true
           - name: "the installer: its pages, its copy, the reboot from the target"

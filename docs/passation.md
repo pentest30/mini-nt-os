@@ -1,5 +1,12 @@
 # Notes de passation
 
+- **Un thread suspendu garde le résultat de son attente** (`claude/ke-statut-attente`, M9, `ke` ;
+  [`compat/m5-csrss.md`](compat/m5-csrss.md#un-thread-suspendu-garde-le-résultat-de-son-attente-m9-le-2026-12-29)). Une attente
+  qu'une suspension rencontrait rendait 0, le premier objet, quoi qu'il arrive : Firefox 52.9 s'arrêtait parfois en démarrant.
+  - **Fait** : Ke lit le résultat de l'attente avant de livrer l'APC de la suspension, qui attend lui-même ; relancée,
+    l'attente garde son échéance.
+  - **Vérifié** le 2026-12-29 : `suspend-wait` (nouveau, échoue sur le noyau d'avant), quatre tests unitaires de `ke`.
+
 - **Le menu Démarrer s'ouvre au clavier** (`claude/menu-demarrer-clavier`, M9, `win32k`, `abi` ;
   [`compat/m6-logon.md`](compat/m6-logon.md), « Le menu Démarrer au clavier »). Ni Ctrl+Échap ni la touche Windows ne
   l'ouvraient : un PC sans souris reconnue semblait en panne.
