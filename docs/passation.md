@@ -1,12 +1,5 @@
 # Notes de passation
 
-- **GetIpNetTable dit les voisins de la carte** (`claude/m9-voisins`, M9, `net`, `afd`, `abi` ;
-  [`compat/m9-reseau.md`](compat/m9-reseau.md#les-voisins-de-la-carte-2026-12-29)). Mino disait cette table vide, et
-  l'`iphlpapi` de ReactOS lit alors 24 octets de trop : Firefox 52.9 en mourait parfois en démarrant.
-  - **Fait** : la pile garde les 32 dernières machines entendues ; la passerelle est demandée dès qu'elle est donnée.
-  - **Vérifié** le 2026-12-29 : `iphlpapi` (@@NET2@@), quatre tests unitaires de `net` et d'`afd`.
-  - **Reste** : une table vraiment vide (pas de passerelle, ou muette) mène encore au défaut d'`iphlpapi`.
-
 - **Firefox 52.9, le dernier pour XP, s'utilise** (`claude/m9-firefox-52`, M9, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étapes 53 à 57). Il ouvre les sites `https` d'aujourd'hui, que
   Firefox 3.6 ne peut plus joindre.
@@ -18,7 +11,7 @@
     téléchargé en `https` d'archive.mozilla.org, au SHA-256 juste.
   - **Défauts connus** : il s'arrête parfois en démarrant. Une attente qu'une suspension rencontre rend un résultat faux
     (`ke`, corrigé à part), et GetIpNetTable d'`iphlpapi` lisait trop loin dans une table des voisins toujours vide
-    (corrigé, l'entrée du dessus).
+    (corrigé, plus bas).
   - **Pas fait** : une échelle ou une rotation du monde ; SetLayeredWindowAttributes ; NtUserTrackMouseEvent. Firefox 52
     n'est pas dans le banc des applications.
   - **Ensuite** : un lecteur de CD SATA, ou les concentrateurs USB, au choix du mainteneur.
@@ -30,6 +23,13 @@
   - **Vérifié** le 2026-12-29 : `network-connections` (AMD, Intel) ; à la main dans VirtualBox, sur un système déjà installé où
     `netshell` a été enregistrée à la main.
   - **À savoir** : un système déjà installé n'a pas la classe ; `regsvr32 netshell.dll` l'ajoute.
+
+- **GetIpNetTable dit les voisins de la carte** (`claude/m9-voisins`, M9, `net`, `afd`, `abi` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#les-voisins-de-la-carte-2026-12-29)). Mino disait cette table vide, et
+  l'`iphlpapi` de ReactOS lit alors 24 octets de trop : Firefox 52.9 en mourait parfois en démarrant.
+  - **Fait** : la pile garde les 32 dernières machines entendues ; la passerelle est demandée dès qu'elle est donnée.
+  - **Vérifié** le 2026-12-29 : `iphlpapi` (@@NET2@@), quatre tests unitaires de `net` et d'`afd`.
+  - **Reste** : une table vraiment vide (pas de passerelle, ou muette) mène encore au défaut d'`iphlpapi`.
 
 - **Le menu Démarrer s'ouvre au clavier** (`claude/menu-demarrer-clavier`, M9, `win32k`, `abi` ;
   [`compat/m6-logon.md`](compat/m6-logon.md), « Le menu Démarrer au clavier »). Ni Ctrl+Échap ni la touche Windows ne
