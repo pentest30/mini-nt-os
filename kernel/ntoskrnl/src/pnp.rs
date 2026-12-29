@@ -28,24 +28,23 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use abi::ks::Guid;
+use abi::ks::{Guid, GUID_DEVCLASS_NET};
 use abi::ntstatus::{NtStatus, STATUS_OBJECT_NAME_COLLISION, STATUS_UNSUCCESSFUL};
 use abi::registry::{REG_DWORD, REG_MULTI_SZ, REG_SZ};
+use io_manager::pci_device::PciDevice;
 
 /// `CurrentControlSet`, par le lien de la ruche SYSTEM.
 const CONTROL_SET: &str = "\\Registry\\Machine\\System\\CurrentControlSet";
 
 /// Un périphérique, comme son instance l'inscrit sous `Enum`.
 pub struct Instance<'a> {
-    /// Son chemin sous `Enum` : énumérateur, périphérique, instance
-    /// (`PCI\VEN_8086&DEV_2668&SUBSYS_11001AF4&REV_01\0&20`).
-    pub id: &'a str,
+    pub device: &'a PciDevice,
     /// Le nom de sa classe d'installation (`MEDIA`).
     pub class: &'a str,
     /// Le GUID de sa classe d'installation.
     pub class_guid: Guid,
-    /// `HardwareID`, du plus précis au moins précis.
-    pub hardware_ids: &'a [String],
+    /// `Driver` : la clé de son pilote sous `Control\Class`, si elle existe.
+    pub driver: Option<&'a str>,
     /// `DeviceDesc`.
     pub description: &'a str,
     /// `Mfg`.
@@ -91,30 +90,35 @@ fn create_path(root: &cm::Key, path: &str) -> Result<cm::Key, NtStatus> {
 /// PASSIVE_LEVEL.
 pub fn register_instance(instance: &Instance) -> Result<(), NtStatus> {
     let control_set = open_key(CONTROL_SET)?;
-    let key = create_path(&control_set, &format!("Enum\\{}", instance.id))?;
+    let key = create_path(&control_set, &format!("Enum\\{}", instance.device.instance_id()))?;
     let class_guid = format!("{}", instance.class_guid);
     for (name, data_type, data) in [
         ("Class", REG_SZ, sz(instance.class)),
         ("ClassGUID", REG_SZ, sz(&class_guid)),
-        ("HardwareID", REG_MULTI_SZ, multi_sz(instance.hardware_ids)),
+        ("HardwareID", REG_MULTI_SZ, multi_sz(&instance.device.hardware_ids())),
         ("DeviceDesc", REG_SZ, sz(instance.description)),
         ("Mfg", REG_SZ, sz(instance.manufacturer)),
         ("ConfigFlags", REG_DWORD, 0u32.to_le_bytes().to_vec()),
     ] {
         key.set_value(&units(name), data_type, data)?;
     }
+    if let Some(driver) = instance.driver {
+        key.set_value(&units("Driver"), REG_SZ, sz(driver))?;
+    }
     Ok(())
 }
 
-/// La classe d'installation des cartes réseau (GUID_DEVCLASS_NET), telle que la
-/// ruche épinglée l'écrit.
+/// La classe d'installation des cartes réseau, telle que la ruche épinglée
+/// l'écrit.
 const NET_CLASS: &str = "{4D36E972-E325-11CE-BFC1-08002BE10318}";
 
-/// Inscrit la carte réseau `adapter` (un GUID entre accolades), comme
-/// l'installation de réseau de ReactOS le fait (`netcfgx`, InstallNetDevice, lu
+/// Inscrit la carte réseau `device`, d'interface `adapter` (un GUID entre
+/// accolades), comme l'installation de réseau de ReactOS le fait (`netcfgx`, InstallNetDevice, lu
 /// comme spécification) :
 /// - sous sa classe, son nom et `description`, où `ipconfig` les lit, et sa
 ///   liaison, où le service DHCP la reconnaît ;
+/// - sous `Enum`, le périphérique, dont `Driver` mène à cette clé : la fenêtre
+///   « Connexions réseau » (`netshell`) part de lui ;
 /// - sous `Control\Network`, le nom de sa connexion, `connection` ;
 /// - sous les paramètres de TCP/IP, ses réglages. Ceux-là restent : le service DHCP
 ///   y écrit son bail, et l'utilisateur peut y mettre une adresse fixe. Le noyau
@@ -122,9 +126,23 @@ const NET_CLASS: &str = "{4D36E972-E325-11CE-BFC1-08002BE10318}";
 ///
 /// # IRQL
 /// PASSIVE_LEVEL.
-pub fn register_network_adapter(adapter: &str, description: &str, connection: &str) -> Result<(), NtStatus> {
+pub fn register_network_adapter(
+    device: &PciDevice,
+    adapter: &str,
+    description: &str,
+    connection: &str,
+) -> Result<(), NtStatus> {
     let control_set = open_key(CONTROL_SET)?;
-    let class = create_path(&control_set, &format!("Control\\Class\\{NET_CLASS}\\0000"))?;
+    let driver = format!("{NET_CLASS}\\0000");
+    register_instance(&Instance {
+        device,
+        class: "Net",
+        class_guid: GUID_DEVCLASS_NET,
+        driver: Some(&driver),
+        description,
+        manufacturer: "Mino",
+    })?;
+    let class = create_path(&control_set, &format!("Control\\Class\\{driver}"))?;
     class.set_value(&units("DriverDesc"), REG_SZ, sz(description))?;
     class.set_value(&units("NetCfgInstanceId"), REG_SZ, sz(adapter))?;
     create_path(&class, "Linkage")?.set_value(&units("RootDevice"), REG_SZ, sz(adapter))?;

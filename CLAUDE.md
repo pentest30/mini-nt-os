@@ -1024,7 +1024,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   à ce qui était ouvert (`net::Stack::remove_address`) ; scénario `iphlpapi` (`tests/native/ipcfg1.c`). Le service
   DHCP de ReactOS (`tools/mkhive/mino.inf` : `dhcpcsvc.dll` sous `svchost -k netsvcs`) donne son adresse à la carte ;
   scénario `dhcp` (`tests/native/dhcp1.c`, `ipconfig`). Son service DNS (Dnscache : `dnsrslvr.dll` sous
-  `svchost -k NetworkService`) répond à `gethostbyname` ; scénario `dns` (`tests/native/dns1.c`). 100 Mio téléchargés d'un
+  `svchost -k NetworkService`) répond à `gethostbyname` ; scénario `dns` (`tests/native/dns1.c`). La carte est aussi un
+  périphérique sous `Enum\PCI` (`io_manager::pci_device`), et `minoinit` enregistre `netshell` : la fenêtre « Connexions réseau »
+  la montre ; scénario `network-connections` (`tests/native/netcon1.c`). 100 Mio téléchargés d'un
   serveur HTTP de `xtask` (`xtask/src/http.rs`), par un socket puis par `dwnl` (`urlmon`, `wininet`), relus de `C:`, ont le
   SHA-256 attendu ; scénario `http` (`tests/native/http1.c`). Firefox 3.6.28, le navigateur choisi par le mainteneur, s'ajoute
   au banc des applications (`app-firefox`, sur le PC du mainteneur) : il affiche une page, son script et trois images de
