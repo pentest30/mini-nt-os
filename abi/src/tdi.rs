@@ -227,7 +227,7 @@ pub const ENTITY_TYPE_ID: u32 = 1;
 pub const MIB_STATS_ID: u32 = 1;
 /// The same. Of a `CL_NL_ENTITY`, each [`RouteEntry`](crate::mib::RouteEntry) of
 /// its interface, and SetInformation.id sets one; of an `AT_ENTITY`, each
-/// neighbour that it knows (24 bytes).
+/// [`NeighbourEntry`](crate::mib::NeighbourEntry) that it knows.
 pub const IP_MIB_ARPTABLE_ENTRY_ID: u32 = 0x101;
 /// The same. Of a `CL_NL_ENTITY`, each [`AddressEntry`](crate::mib::AddressEntry)
 /// of its interface.

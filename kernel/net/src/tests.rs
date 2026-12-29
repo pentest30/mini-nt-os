@@ -168,6 +168,14 @@ fn arp(operation: ArpOperation, sender: Ipv4Addr, target: Ipv4Addr) -> Vec<u8> {
     ethernet(OTHER, MINO, EthernetProtocol::Arp, &bytes)
 }
 
+/// The same, from the machine `number` of the network, to all.
+fn arp_of(number: u8) -> Vec<u8> {
+    let mut frame = arp(ArpOperation::Request, Ipv4Addr::new(10, 0, 2, number), MINO_IP);
+    // Its Ethernet address, in the header and in the packet.
+    (frame[11], frame[27]) = (number, number);
+    frame
+}
+
 /// An echo request or reply from the other machine to Mino.
 fn echo(from: Ipv4Addr, to: Ipv4Addr, icmp: Icmpv4Repr) -> Vec<u8> {
     let checksums = ChecksumCapabilities::default();
@@ -316,6 +324,51 @@ fn another_network_goes_by_the_gateway() {
     cable.give(arp(ArpOperation::Reply, OTHER_IP, MINO_IP));
     settle(&mut mino, 2 * MILLISECOND);
     assert_eq!(cable.sent().iter().map(|frame| ipv4_ends(frame)).collect::<Vec<_>>(), [Some((OTHER, far))]);
+}
+
+#[test]
+fn a_program_is_told_the_neighbours_that_mino_heard() {
+    let (mut mino, cable) = mino();
+    assert_eq!(mino.neighbours().count(), 0);
+    cable.give(arp(ArpOperation::Reply, OTHER_IP, MINO_IP));
+    cable.give(arp_of(77));
+    // Of another network, and for another machine: `smoltcp` believes neither.
+    cable.give(arp(ArpOperation::Reply, Ipv4Addr::new(192, 0, 2, 1), MINO_IP));
+    cable.give(arp(ArpOperation::Reply, Ipv4Addr::new(10, 0, 2, 78), SILENT));
+    settle(&mut mino, MILLISECOND);
+    let heard = [(OTHER_IP, OTHER), (Ipv4Addr::new(10, 0, 2, 77), [0x52, 0x54, 0, 0, 0, 77])];
+    assert_eq!(mino.neighbours().collect::<Vec<_>>(), heard);
+
+    // A lease that is renewed, then another address.
+    mino.remove_address(2 * MILLISECOND);
+    settle(&mut mino, 2 * MILLISECOND);
+    assert_eq!(mino.neighbours().count(), 0, "no network");
+    mino.set_address(MINO_IP, 24, None).unwrap();
+    assert_eq!(mino.neighbours().collect::<Vec<_>>(), heard);
+    mino.set_address(Ipv4Addr::new(10, 0, 2, 16), 24, None).unwrap();
+    assert_eq!(mino.neighbours().count(), 0);
+}
+
+#[test]
+fn the_neighbours_heard_last_are_the_ones_told() {
+    let (mut mino, cable) = mino();
+    (100..=140).for_each(|number| cable.give(arp_of(number)));
+    // Heard again, the first of those left comes last.
+    cable.give(arp_of(109));
+    settle(&mut mino, MILLISECOND);
+    let told = mino.neighbours().map(|(address, _)| address.octets()[3]).collect::<Vec<_>>();
+    assert_eq!(told, (110..=140).chain([109]).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_new_gateway_is_asked_for_at_once() {
+    let (mut mino, cable) = mino();
+    settle(&mut mino, MILLISECOND);
+    assert_eq!(asked(&cable), Vec::<Ipv4Addr>::new());
+    mino.set_gateway(Some(OTHER_IP)).unwrap();
+    assert_eq!(asked(&cable), [OTHER_IP]);
+    mino.set_gateway(None).unwrap();
+    assert_eq!(asked(&cable), Vec::<Ipv4Addr>::new());
 }
 
 #[test]
