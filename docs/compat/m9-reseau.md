@@ -709,7 +709,10 @@ autres préférences ne retirent que ce qu'il demanderait à Internet, ou à son
 | Le run entier, les deux démarrages compris | 132 s | 128 s |
 
 **Limites.**
-- HTTPS n'est pas vérifié. Firefox 3.6 s'arrête à TLS 1.0, que la plupart des sites d'aujourd'hui refusent.
+- HTTPS n'est pas vérifié. Firefox 3.6 s'arrête à TLS 1.0, que la plupart des sites d'aujourd'hui refusent. Firefox
+  52.9 ESR, le dernier pour XP, les ouvre : essayé à la main dans VirtualBox le 2026-12-29, son texte compris ([étape 53 de
+  `m6-fenetres.md`](m6-fenetres.md#étape-53--le-texte-de-firefox-52-setworldtransform-qui-déplace-getcharwidthi)). Il
+  n'est pas dans le banc.
 - Une page qui tourne ou agrandit son texte (`-moz-transform`) le perd.
 - Sans ces préférences, le premier démarrage pose les questions de Firefox (le navigateur par défaut, les onglets à
   garder) ; le banc le termine.

@@ -457,8 +457,9 @@ larges, leurs positions dans `otmp*` ; `glyph::Font::outline_numbers` lit `OS/2`
 `win32k::font::outline` met les nombres à la hauteur du LOGFONT, `fontobj::outline_metrics` les assemble ; la
 `gdi32` de ReactOS relit ces noms comme des chaînes larges, et son GetOutlineTextMetricsA les convertit).
 AbiWord passe alors `libAbiWord.dll` — ses cadres de faute — et sa faute monte dans `AbiWord.exe` : le
-ProcessDebugPort du point 3. Les largeurs restent entières : `GCW_INDICES` et les flottants de GetCharWidth,
-que personne du banc ne demande, attendent. Le scénario `app-abiword` interdit désormais les deux services
+ProcessDebugPort du point 3. Les largeurs restent entières : les flottants de GetCharWidth, que personne du banc ne
+demande, attendent (`GCW_INDICES` est fait depuis l'[étape 53 du
+M6](m6-fenetres.md#étape-53--le-texte-de-firefox-52-setworldtransform-qui-déplace-getcharwidthi)). Le scénario `app-abiword` interdit désormais les deux services
 non faits ; tests hôtes `fontobj::tests::char_widths_are_the_advances_of_the_glyphs` et
 `an_outline_text_metric_carries_its_names_and_numbers`.
 

@@ -277,8 +277,8 @@ const MAX_POINTS: u32 = 0x1_0000;
 
 /// NtGdiTransformPoints(hdc, pptIn, pptOut, Count, iMode) : BOOL, les
 /// `Count` points de `pptIn` (GdiDpToLp : du périphérique vers le logique ;
-/// GdiLpToDp : l'inverse) dans `pptOut`, par la translation MM_TEXT des
-/// origines de la vue et de la fenêtre du DC
+/// GdiLpToDp : l'inverse) dans `pptOut`, par la translation du monde du DC et
+/// celle, MM_TEXT, des origines de sa vue et de sa fenêtre
 /// (`win32k::gdi::dc::logical_offset` ; pas encore les étendues). FALSE pour
 /// un DC qui n'est pas au processus (`ERROR_INVALID_HANDLE`), un autre mode,
 /// un compte nul ou trop grand (`ERROR_INVALID_PARAMETER`), une mémoire
@@ -316,8 +316,9 @@ pub(super) fn nt_gdi_get_transform(arguments: &[u32]) -> NtStatus {
         return fail(ERROR_INVALID_PARAMETER, 0);
     }
     let Some(dc) = win32k::gdi::dc::lock(hdc) else { return fail(ERROR_INVALID_HANDLE, 0) };
-    let offset = win32k::gdi::dc::logical_offset(&dc.state());
-    let Some(matrix) = win32k::gdi::dc::transform(spaces, offset) else { return NtStatus(0) };
+    let state = dc.state();
+    let page = win32k::gdi::dc::page_offset(&state);
+    let Some(matrix) = win32k::gdi::dc::transform(spaces, state.world, page) else { return NtStatus(0) };
     let mut bytes = [0u8; 24];
     for (to, value) in bytes.chunks_exact_mut(4).zip(matrix) {
         to.copy_from_slice(&value.to_le_bytes());
@@ -327,15 +328,13 @@ pub(super) fn nt_gdi_get_transform(arguments: &[u32]) -> NtStatus {
 
 /// NtGdiModifyWorldTransform(hdc, pxform, dwMode) : BOOL, la transformation du
 /// monde du DC change comme `dwMode` le dit de la matrice `pxform`
-/// (`win32k::gdi::dc::modify_world_transform` : l'identité seule, pour
+/// (`win32k::gdi::dc::modified_world` : une translation seule, pour
 /// l'instant). FALSE pour un DC qui n'est pas au processus
 /// (`ERROR_INVALID_HANDLE`), une matrice illisible, ou absente (sauf avec
 /// MWT_IDENTITY), et un mode inconnu.
 pub(super) fn nt_gdi_modify_world_transform(arguments: &[u32]) -> NtStatus {
     let [hdc, xform, mode] = arguments[..3] else { unreachable!("3 arguments") };
-    if win32k::gdi::dc::lock(hdc).is_none() {
-        return fail(ERROR_INVALID_HANDLE, 0);
-    }
+    let Some(dc) = win32k::gdi::dc::lock(hdc) else { return fail(ERROR_INVALID_HANDLE, 0) };
     let mut matrix = None;
     if xform != 0 {
         let mut bytes = [0u8; 24];
@@ -345,7 +344,11 @@ pub(super) fn nt_gdi_modify_world_transform(arguments: &[u32]) -> NtStatus {
         let value = |at: usize| f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
         matrix = Some(core::array::from_fn(|i| value(4 * i)));
     }
-    NtStatus(u32::from(win32k::gdi::dc::modify_world_transform(mode, matrix.as_ref())))
+    let modified = win32k::gdi::dc::modified_world(dc.state().world, mode, matrix.as_ref());
+    if let Some(world) = modified {
+        dc.change(|state| state.world = world);
+    }
+    NtStatus(u32::from(modified.is_some()))
 }
 
 /// NtGdiRectVisible(hdc, prc) : BOOL, une partie du rectangle en `prc`
@@ -474,14 +477,14 @@ const GCW_INDICES: u32 = 0x0008;
 /// BOOL ; écrit en `Buffer` la largeur (`INT`) de chacun des `Count`
 /// caractères qui suivent `FirstChar` — ou de ceux de la chaîne `pwc`
 /// (`GetCharWidth32A`) — dans la police du DC (`GreGetCharWidthW` :
-/// l'avance de chaque glyphe, arrondie au pixel). FALSE et
+/// l'avance de chaque glyphe, arrondie au pixel) ; avec `GCW_INDICES`
+/// (GetCharWidthI), ce sont des index de glyphes. FALSE et
 /// `ERROR_INVALID_PARAMETER` pour un compte nul ou trop grand, un premier
 /// caractère ou une fin de plage hors d'un WCHAR (la somme ne doit pas
-/// faire le tour), un drapeau inconnu, `GCW_INDICES` ou les flottants sans
-/// `GCW_NOFLOAT` — tous deux pas encore, et une réponse juste vaut mieux
-/// qu'une réponse fausse ; `ERROR_INVALID_HANDLE` pour un DC qui n'est pas
-/// au processus, FALSE sans la police installée ou pour une mémoire
-/// inaccessible.
+/// faire le tour), un drapeau inconnu ou les flottants sans `GCW_NOFLOAT` —
+/// pas encore, et une réponse juste vaut mieux qu'une réponse fausse ;
+/// `ERROR_INVALID_HANDLE` pour un DC qui n'est pas au processus, FALSE sans
+/// la police installée ou pour une mémoire inaccessible.
 pub(super) fn nt_gdi_get_char_width_w(arguments: &[u32]) -> NtStatus {
     let [hdc, first, count, string, options, buffer] = arguments[..6] else { unreachable!("6 arguments") };
     if count == 0 || count > 1024 {
@@ -489,11 +492,11 @@ pub(super) fn nt_gdi_get_char_width_w(arguments: &[u32]) -> NtStatus {
     }
     let last = first.checked_add(count).filter(|&last| last <= 0x1_0000 && first <= 0xFFFF);
     let known = GCW_WIN32 | GCW_NOFLOAT | GCW_INDICES;
-    if last.is_none() || options & !known != 0 || options & GCW_INDICES != 0 || options & GCW_NOFLOAT == 0 {
+    if last.is_none() || options & !known != 0 || options & GCW_NOFLOAT == 0 {
         return fail(ERROR_INVALID_PARAMETER, 0);
     }
     let Some((_, _, logfont)) = dc_font(hdc) else { return fail(ERROR_INVALID_HANDLE, 0) };
-    let chars: alloc::vec::Vec<u16> = if string != 0 {
+    let codes: alloc::vec::Vec<u16> = if string != 0 {
         let mut bytes = alloc::vec![0u8; count as usize * 2];
         if copy_from_user(&mut bytes, u64::from(string)).is_err() {
             return NtStatus(0);
@@ -502,7 +505,8 @@ pub(super) fn nt_gdi_get_char_width_w(arguments: &[u32]) -> NtStatus {
     } else {
         (first..first + count).map(|unit| unit as u16).collect()
     };
-    let Some(widths) = win32k::gdi::fontobj::char_widths(&logfont, &chars) else { return NtStatus(0) };
+    let indices = options & GCW_INDICES != 0;
+    let Some(widths) = win32k::gdi::fontobj::char_widths(&logfont, &codes, indices) else { return NtStatus(0) };
     let bytes: alloc::vec::Vec<u8> = widths.iter().flat_map(|width| width.to_le_bytes()).collect();
     NtStatus(u32::from(copy_to_user(u64::from(buffer), &bytes).is_ok()))
 }

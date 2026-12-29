@@ -1,5 +1,14 @@
 # Notes de passation
 
+- **Firefox 52.9, le dernier pour XP, affiche son texte** (`claude/m9-firefox-52`, M9, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md#étape-53--le-texte-de-firefox-52-setworldtransform-qui-déplace-getcharwidthi)).
+  Il ouvre les sites `https` d'aujourd'hui, que Firefox 3.6 ne peut plus joindre.
+  - **Fait** : une transformation du monde qui déplace (SetWorldTransform) ; la largeur d'une lettre par son index
+    (GetCharWidthI).
+  - **Vérifié** le 2026-12-29 : `text` (AMD, Intel) ; à la main dans VirtualBox, `https://duckduckgo.com`.
+  - **Pas fait** : une échelle ou une rotation du monde. Firefox 52 n'est pas dans le banc des applications.
+  - **Ensuite** : un lecteur de CD SATA, ou les concentrateurs USB, au choix du mainteneur.
+
 - **Le menu Démarrer s'ouvre au clavier** (`claude/menu-demarrer-clavier`, M9, `win32k`, `abi` ;
   [`compat/m6-logon.md`](compat/m6-logon.md), « Le menu Démarrer au clavier »). Ni Ctrl+Échap ni la touche Windows ne
   l'ouvraient : un PC sans souris reconnue semblait en panne.

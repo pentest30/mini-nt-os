@@ -11,10 +11,13 @@
  * the rectangle a text needs, a line cut to its rectangle) and the clip
  * region (IntersectClipRect, GetClipBox, SelectClipRgn), the transforms of a DC
  * and the outline metrics that gdi32 computes with one of them (GetTransform,
- * GetOutlineTextMetricsW). Then what cairo (Firefox) asks before each text and
- * each paint: SetWorldTransform, whose identity is taken and whose scale is
+ * GetOutlineTextMetricsW). Then what cairo (Firefox 3.6) asks before each text
+ * and each paint: SetWorldTransform, whose identity is taken and whose scale is
  * refused so far, GetGlyphOutlineW's metrics, and OffsetRgn of a region that is
- * not a rectangle, which gdi32 leaves to the kernel. Each result goes to the
+ * not a rectangle, which gdi32 leaves to the kernel; and what Skia (Firefox 52)
+ * does of each glyph: drawn alone in a bitmap of its size, where a translation
+ * of the world puts it (draw_like_skia), its width asked by its index
+ * (GetCharWidthI). Each result goes to the
  * debug port (DbgPrint), where the scenario looks for it, and the drawing to
  * the screen, where it checks pixels; the program ends with EXIT_STATUS.
  *
@@ -23,6 +26,7 @@
  */
 
 typedef unsigned short WCHAR;
+typedef unsigned short WORD;
 typedef unsigned short ATOM;
 typedef unsigned char BYTE;
 typedef unsigned int UINT;
@@ -144,6 +148,20 @@ typedef struct {
 } GLYPHMETRICS;
 
 typedef struct {
+    DWORD biSize;
+    LONG biWidth;
+    LONG biHeight;
+    WORD biPlanes;
+    WORD biBitCount;
+    DWORD biCompression;
+    DWORD biSizeImage;
+    LONG biXPelsPerMeter;
+    LONG biYPelsPerMeter;
+    DWORD biClrUsed;
+    DWORD biClrImportant;
+} BITMAPINFOHEADER;
+
+typedef struct {
     LONG lfHeight;
     LONG lfWidth;
     LONG lfEscapement;
@@ -178,6 +196,8 @@ typedef struct {
 #define OPAQUE 2
 #define ETO_OPAQUE 0x0002
 #define ETO_CLIPPED 0x0004
+#define ETO_GLYPH_INDEX 0x0010
+#define TA_BASELINE 24
 #define DT_CENTER 0x0001
 #define DT_VCENTER 0x0004
 #define DT_WORDBREAK 0x0010
@@ -188,6 +208,7 @@ typedef struct {
 #define GM_COMPATIBLE 1
 #define GM_ADVANCED 2
 #define MWT_IDENTITY 1
+#define MWT_RIGHTMULTIPLY 3
 #define MWT_SET 4
 #define GGO_METRICS 0
 #define GGO_BITMAP 1
@@ -248,6 +269,18 @@ __declspec(dllimport) int __stdcall SetGraphicsMode(HDC dc, int mode);
 __declspec(dllimport) BOOL __stdcall SetWorldTransform(HDC dc, const DWORD *xform);
 __declspec(dllimport) BOOL __stdcall ModifyWorldTransform(HDC dc, const DWORD *xform, DWORD mode);
 __declspec(dllimport) BOOL __stdcall GetWorldTransform(HDC dc, DWORD *xform);
+__declspec(dllimport) BOOL __stdcall LPtoDP(HDC dc, POINT *points, int count);
+__declspec(dllimport) BOOL __stdcall DPtoLP(HDC dc, POINT *points, int count);
+__declspec(dllimport) int __stdcall SaveDC(HDC dc);
+__declspec(dllimport) BOOL __stdcall RestoreDC(HDC dc, int level);
+__declspec(dllimport) UINT __stdcall SetTextAlign(HDC dc, UINT align);
+__declspec(dllimport) DWORD __stdcall GetGlyphIndicesW(HDC dc, const WCHAR *string, int count, WCHAR *glyphs,
+                                                       DWORD flags);
+__declspec(dllimport) BOOL __stdcall GetCharWidthI(HDC dc, UINT first, UINT count, const WCHAR *glyphs, int *widths);
+__declspec(dllimport) HDC __stdcall CreateCompatibleDC(HDC dc);
+__declspec(dllimport) BOOL __stdcall DeleteDC(HDC dc);
+__declspec(dllimport) HGDIOBJ __stdcall CreateDIBSection(HDC dc, const BITMAPINFOHEADER *info, UINT usage, void **bits,
+                                                         HANDLE section, DWORD offset);
 __declspec(dllimport) DWORD __stdcall GetGlyphOutlineW(HDC dc, UINT code, UINT format, GLYPHMETRICS *metrics,
                                                        DWORD size, void *buffer, const DWORD *mat2);
 __declspec(dllimport) HANDLE __stdcall CreateRectRgn(int left, int top, int right, int bottom);
@@ -414,6 +447,94 @@ static void world_transform(HDC dc)
     SetGraphicsMode(dc, GM_COMPATIBLE);
 }
 
+/* The bits of the XFORM floats 1, 2 and 9. */
+static const DWORD BY_2_9[6] = {0x3f800000, 0, 0, 0x3f800000, 0x40000000, 0x41100000};
+static const DWORD BY_1_1[6] = {0x3f800000, 0, 0, 0x3f800000, 0x3f800000, 0x3f800000};
+
+/* Where the point 0, 0 of `dc` falls, and which one falls at 0, 0. */
+static void print_world(const char *when, HDC dc)
+{
+    POINT device = {0, 0}, logical = {0, 0};
+
+    LPtoDP(dc, &device, 1);
+    DPtoLP(dc, &logical, 1);
+    DbgPrint("[text] the world %s: 0 0 at %ld %ld, %ld %ld at 0 0\n", when, device.x, device.y, logical.x, logical.y);
+}
+
+/* An x as Skia draws each glyph of Firefox 52 (HDCOffscreen::draw): alone, at
+   0, 0 on the baseline, in a bitmap that holds it with 2 pixels around, where a
+   translation of the world puts it. Skia does not look at what
+   SetWorldTransform returned: refused, the glyph was cut to its feet. */
+static void draw_like_skia(void)
+{
+    enum { WIDTH = 10, HEIGHT = 11 };
+    HDC dc = CreateCompatibleDC(0);
+    BITMAPINFOHEADER info;
+    DWORD *bits = 0;
+    HGDIOBJ bitmap, old_bitmap, old_font;
+    RECT ink = {WIDTH, HEIGHT, 0, 0};
+    WCHAR glyph = 0;
+    BOOL moved, drawn, twice;
+    int x, y, saved;
+
+    memset(&info, 0, sizeof info);
+    info.biSize = sizeof info;
+    info.biWidth = WIDTH;
+    info.biHeight = HEIGHT;
+    info.biPlanes = 1;
+    info.biBitCount = 32;
+    bitmap = CreateDIBSection(dc, &info, 0, (void **)&bits, 0, 0);
+    if (!bitmap || !bits) {
+        DbgPrint("[text] like Skia: no bitmap (%lu)\n", GetLastError());
+        return;
+    }
+    old_bitmap = SelectObject(dc, bitmap);
+    SetGraphicsMode(dc, GM_ADVANCED);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextAlign(dc, TA_BASELINE);
+    old_font = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+    SetTextColor(dc, RGB(255, 255, 255));
+    GetGlyphIndicesW(dc, L"x", 1, &glyph, 0);
+    moved = SetWorldTransform(dc, BY_2_9);
+    drawn = ExtTextOutW(dc, 0, 0, ETO_GLYPH_INDEX, 0, &glyph, 1, 0);
+    GdiFlush();
+    for (y = 0; y < HEIGHT; y++) {
+        for (x = 0; x < WIDTH; x++) {
+            /* A bitmap from the bottom up. */
+            if (!(bits[(HEIGHT - 1 - y) * WIDTH + x] & 0xFFFFFF))
+                continue;
+            if (x < ink.left)
+                ink.left = x;
+            if (y < ink.top)
+                ink.top = y;
+            if (x >= ink.right)
+                ink.right = x + 1;
+            if (y >= ink.bottom)
+                ink.bottom = y + 1;
+        }
+    }
+    DbgPrint("[text] like Skia: SetWorldTransform %d, ExtTextOutW %d, ink %ld %ld %ld %ld\n", moved, drawn, ink.left,
+             ink.top, ink.right, ink.bottom);
+
+    print_world("moved", dc);
+    twice = SetWorldTransform(dc, TWICE);
+    print_world(twice ? "scaled" : "whose scale is refused", dc);
+    saved = SaveDC(dc);
+    ModifyWorldTransform(dc, BY_1_1, MWT_RIGHTMULTIPLY);
+    print_world("moved again", dc);
+    SetWindowOrgEx(dc, 10, 20, 0);
+    print_world("under a window", dc);
+    RestoreDC(dc, saved);
+    print_world("restored", dc);
+    ModifyWorldTransform(dc, 0, MWT_IDENTITY);
+    print_world("still again", dc);
+
+    SelectObject(dc, old_font);
+    SelectObject(dc, old_bitmap);
+    DeleteDC(dc);
+    DeleteObject(bitmap);
+}
+
 /* The metrics of an x, of a g (which goes below the baseline) and of a space, in
    the font chosen in the DC; its bitmap, not yet drawn, is an error. */
 static void glyph_outlines(HDC dc)
@@ -433,6 +554,22 @@ static void glyph_outlines(HDC dc)
     }
     got = GetGlyphOutlineW(dc, 'x', GGO_BITMAP, &metrics, 0, 0, MAT2);
     DbgPrint("[text] GetGlyphOutlineW(x) as a bitmap: %ld\n", got);
+}
+
+/* The widths of the glyphs of "Mino", by their indices, then of the one of M
+   alone, as Firefox 52 asks each (gfxGDIFont::GetGlyphWidth): without them, it
+   drew all the letters of a word at the same place. */
+static void glyph_widths(HDC dc)
+{
+    WCHAR glyphs[4] = {0, 0, 0, 0};
+    int widths[4] = {-1, -1, -1, -1}, alone = -1;
+    BOOL got, one;
+
+    GetGlyphIndicesW(dc, L"Mino", 4, glyphs, 0);
+    got = GetCharWidthI(dc, 0, 4, glyphs, widths);
+    one = GetCharWidthI(dc, glyphs[0], 1, 0, &alone);
+    DbgPrint("[text] GetCharWidthI(Mino): %d, %d %d %d %d; M alone: %d, %d\n", got, widths[0], widths[1], widths[2],
+             widths[3], one, alone);
 }
 
 /* A region of 40 x 30 without its corner of 10 x 10, moved by -8, -28; then too
@@ -574,6 +711,8 @@ static void check_metrics(HWND window)
     SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
     world_transform(dc);
     glyph_outlines(dc);
+    glyph_widths(dc);
+    draw_like_skia();
     offset_region();
     {
         int fit = -1, dx[4] = {0, 0, 0, 0};

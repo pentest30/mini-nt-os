@@ -2507,15 +2507,48 @@ premiers, elle vient dans la même seconde que le texte, et la fenêtre est enti
 
 | Service | Qui l'appelle | Sans lui |
 |---|---|---|
-| NtGdiModifyWorldTransform (SetWorldTransform ; `gdi::dc::modify_world_transform`) | `cairo`, avant chaque texte : il pose l'identité | `cairo` abandonne le texte |
+| NtGdiModifyWorldTransform (SetWorldTransform ; `gdi::dc::modified_world`) | `cairo`, avant chaque texte : il pose l'identité | `cairo` abandonne le texte |
 | NtGdiOffsetRgn (`gdi::rgnobj::offset`) | Firefox, qui ramène à sa fenêtre la région visible de GetRandomRgn ; `gdi32` déplace lui-même un rectangle, et laisse au noyau une région complexe | il peint à travers une région décalée de 8 et 28 pixels, la place de sa zone cliente |
 | NtGdiGetGlyphOutline (GGO_METRICS ; `font::glyph_metrics`) | Firefox, pour la hauteur d'un « x » (`ex` et `vertical-align: middle` d'une page) | l'appel rendait 0, qui n'est pas GDI_ERROR : le programme lisait des mesures jamais écrites |
 
-**Ce qui n'est pas fait, et refusé.** Une transformation du monde autre que l'identité (échelle, rotation,
-translation) rend FALSE, plutôt que de dessiner ailleurs que demandé : un texte tourné par une page (`-moz-transform`)
-manquera. L'image et le contour d'un glyphe (GGO_BITMAP, GGO_GRAY*, GGO_NATIVE) et une matrice `MAT2` autre que
+**Ce qui n'est pas fait, et refusé.** Une transformation du monde autre que l'identité (échelle, rotation ; une
+translation est prise depuis l'[étape 53](#étape-53--le-texte-de-firefox-52-setworldtransform-qui-déplace-getcharwidthi)) rend FALSE,
+plutôt que de dessiner ailleurs que demandé : un texte tourné par une page (`-moz-transform`) manquera. L'image et le contour d'un glyphe (GGO_BITMAP, GGO_GRAY*, GGO_NATIVE) et une matrice `MAT2` autre que
 l'identité rendent GDI_ERROR. Chacun est journalisé une fois.
 
 Le scénario `text` (`tests/native/text1.c`, AMD et Intel) : l'identité prise, une échelle refusée sans rien changer,
 GetWorldTransform ; les mesures de « x », de « g » et d'une espace, que les tests hôte comparent à l'image du glyphe
 dessiné ; une région trouée déplacée, puis trop loin.
+
+## Étape 53 : le texte de Firefox 52 (SetWorldTransform qui déplace, GetCharWidthI)
+
+Vu au M9, le 2026-12-29, en essayant Firefox 52.9 ESR (le dernier pour XP) à la main dans VirtualBox : une page
+`https` s'ouvrait, ses images et sa mise en page justes, mais presque aucune lettre ne se voyait, ni dans la page ni dans
+ses menus. Deux causes, trouvées l'une après l'autre.
+
+**Chaque lettre était coupée.** Firefox 52 dessine son texte par `Skia` (`HDCOffscreen::draw` de `SkFontHost_win.cpp`, lu comme le comportement de
+l'appelant), une lettre à la fois. Il la dessine au point (0, 0), sur la ligne de base, dans un petit bitmap à sa taille, et c'est une
+translation du monde (SetWorldTransform) qui l'y met à sa place. Mino la refusait, et `Skia` ne regarde pas ce que rend
+SetWorldTransform : la ligne de base restait en haut du bitmap, qui coupait la lettre au-dessus.
+
+- **Fait** (`win32k::gdi::dc`) : un DC garde la translation de son monde (`DcState::world`, deux nombres à virgule, comme
+  `mxWorldToPage`). MWT_SET la pose, MWT_LEFTMULTIPLY et MWT_RIGHTMULTIPLY s'y ajoutent, MWT_IDENTITY l'efface
+  (`modified_world`). Elle passe avant celle de la page, au pixel le plus proche, dans tout ce qui se dessine
+  (`logical_origin`), dans LPtoDP et DPtoLP (`logical_offset`) et dans GetTransform (`transform`). SaveDC et RestoreDC la
+  gardent, et un DC repris du cache n'en a pas.
+- **Refusé** : une échelle, une rotation, ou une translation au-delà des 28 bits d'une coordonnée de GDI ; le monde reste
+  alors ce qu'il était.
+- **Pas fait** : une fraction de pixel ne décale pas l'image d'une lettre, elle s'arrondit.
+
+**Puis elles tombaient l'une sur l'autre.** Firefox demande la largeur de chaque lettre par l'index de son glyphe
+(GetCharWidthI : NtGdiGetCharWidthW avec GCW_INDICES), que Mino refusait. Sans elle, il n'avance pas d'une lettre à la
+suivante. Elle est servie (`win32k::font::glyph_advances`), par une chaîne d'index ou par une suite d'index, avec la même
+avance arrondie que celle du caractère.
+
+**Encore refusé, sans dommage vu.** `Skia` demande aussi les mesures d'un glyphe agrandi à la taille de l'em
+(GetGlyphOutline avec une matrice `MAT2`), pour une avance plus fine qu'un pixel ; il se passe de la réponse. Firefox a
+aussi posé une fois une échelle de 0,588 : ce qu'il dessinait alors n'a pas été cherché.
+
+Le scénario `text` (`tests/native/text1.c`, AMD et Intel) refait les appels de `Skia` pour un « x », et cherche ses pixels dans
+le bitmap ; puis il suit un point par LPtoDP et DPtoLP : une échelle refusée, une seconde translation, l'origine d'une
+fenêtre, SaveDC et RestoreDC, l'identité. Il demande enfin les largeurs des glyphes de « Mino » par leurs index.

@@ -36,8 +36,9 @@
 //!
 //! Pas encore : les régions de méta
 //! (SetMetaRgn), ExcludeClipRect, IntersectClipRect, OffsetClipRgn,
-//! GetClipRgn, les transformations (le DC est en MM_TEXT, ses matrices à
-//! zéro), les DC d'un autre propriétaire que le processus courant.
+//! GetClipRgn, les transformations autres qu'une translation (le DC est en
+//! MM_TEXT ; les matrices de ses attributs restent à zéro : `gdi32` demande les
+//! siennes au noyau), les DC d'un autre propriétaire que le processus courant.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -83,7 +84,7 @@ impl core::fmt::Debug for Selected {
 }
 
 /// L'état d'un DC.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DcState {
     /// Son propriétaire : son PID, et l'adresse de ses attributs chez lui.
     pub owner: Option<(u32, u32)>,
@@ -100,6 +101,9 @@ pub struct DcState {
     pub pen: Option<(u32, super::pen::Pen)>,
     /// Sa position courante (`dclevel.ptlCurrent`), d'où LineTo part.
     pub position: (i32, i32),
+    /// La translation du monde vers la page (`mxWorldToPage` : eDx, eDy),
+    /// que donne SetWorldTransform ([`modified_world`]).
+    pub world: (f32, f32),
     /// Le bitmap où il peint (`dclevel.pSurface`) : aucun pour un DC de
     /// l'écran, qui peint sur l'écran.
     pub bitmap: Option<Selected>,
@@ -317,6 +321,7 @@ impl Dc {
             current.fill = saved.state.fill;
             current.pen = saved.state.pen;
             current.position = saved.state.position;
+            current.world = saved.state.world;
         });
         // Les attributs du propriétaire reviennent entiers, sauf la région
         // visible, qui reste celle d'aujourd'hui. Le propriétaire et la région
@@ -486,6 +491,7 @@ pub fn take(handle: u32, dc: &Dc, vis: Region, origin: (i32, i32)) -> Result<(),
         fill: Some((white, STOCK_BRUSHES[stock::WHITE_BRUSH])),
         pen: None,
         position: (0, 0),
+        world: (0.0, 0.0),
         bitmap: None,
     };
     let attrs = DcAttr32 {
@@ -599,6 +605,7 @@ pub fn create_memory_dc() -> Result<u32, NtStatus> {
         fill: Some((white, STOCK_BRUSHES[stock::WHITE_BRUSH])),
         pen: None,
         position: (0, 0),
+        world: (0.0, 0.0),
         bitmap: Some(Selected { handle: default, surface }),
     };
     let (width, height) = crate::display::mode().map_or((0, 0), |mode| (mode.width as i32, mode.height as i32));
@@ -1319,67 +1326,111 @@ fn attr_origins(state: &DcState) -> Option<((i32, i32), (i32, i32))> {
 }
 
 /// Où tombe, à l'écran, le point logique (0, 0) du DC : son origine plus la
-/// translation ([`translation`]) de ses attributs ; un appel en lot apporte
-/// l'origine de la vue qu'il avait (`viewport`). Pas encore les étendues
-/// (seul MM_TEXT, sans mise à l'échelle).
+/// translation du monde ([`DcState::world`]) et celle de ses attributs
+/// ([`translation`]) ; un appel en lot apporte l'origine de la vue qu'il avait
+/// (`viewport`). Pas encore les étendues (seul MM_TEXT, sans mise à l'échelle).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans le processus du DC.
 pub fn logical_origin(state: &DcState, viewport: Option<(i32, i32)>) -> (i32, i32) {
     let (window, attr_viewport) = attr_origins(state).unwrap_or_default();
-    let (dx, dy) = translation(window, viewport.unwrap_or(attr_viewport));
+    let (dx, dy) = in_world(state.world, translation(window, viewport.unwrap_or(attr_viewport)));
     (state.origin.0.wrapping_add(dx), state.origin.1.wrapping_add(dy))
 }
 
 /// La translation des coordonnées logiques du DC vers ses coordonnées de
-/// périphérique ([`translation`] de ses attributs).
+/// périphérique : celle du monde, puis celle de la page ([`page_offset`]).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans le processus du DC.
 pub fn logical_offset(state: &DcState) -> (i32, i32) {
+    in_world(state.world, page_offset(state))
+}
+
+/// La translation de la page du DC vers ses coordonnées de périphérique
+/// ([`translation`] de ses attributs).
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans le processus du DC.
+pub fn page_offset(state: &DcState) -> (i32, i32) {
     let (window, viewport) = attr_origins(state).unwrap_or_default();
     translation(window, viewport)
 }
 
-/// NtGdiGetTransform : la matrice (`XFORM` : eM11, eM12, eM21, eM22, eDx,
-/// eDy) de la transformation `spaces` (`abi::gdi::transform_space`) d'un DC
-/// dont la translation est `offset` ([`logical_offset`]) ; `None` pour une
-/// autre. Le monde est la page ([`modify_world_transform`]) ; pas encore
-/// d'étendues.
-pub fn transform(spaces: u32, offset: (i32, i32)) -> Option<[f32; 6]> {
-    use abi::gdi::transform_space;
-    let (dx, dy) = match spaces {
-        transform_space::WORLD_TO_PAGE => (0, 0),
-        transform_space::WORLD_TO_DEVICE | transform_space::PAGE_TO_DEVICE => offset,
-        transform_space::DEVICE_TO_WORLD => (offset.0.wrapping_neg(), offset.1.wrapping_neg()),
-        _ => return None,
-    };
-    Some([1.0, 0.0, 0.0, 1.0, dx as f32, dy as f32])
+/// `offset`, une translation en pixels, après celle du monde `world`, au pixel
+/// le plus proche.
+fn in_world(world: (f32, f32), offset: (i32, i32)) -> (i32, i32) {
+    (offset.0.wrapping_add(nearest(world.0)), offset.1.wrapping_add(nearest(world.1)))
 }
 
-/// GreModifyWorldTransform : vrai si la transformation du monde d'un DC,
-/// l'identité, peut devenir ce que `mode` (`abi::gdi::world_transform`) fait de
-/// la matrice `xform` (sans matrice, MWT_IDENTITY seul). Pas encore d'échelle,
-/// de rotation ni de translation : ce qui n'est pas l'identité est refusé
-/// (journalisé une fois), plutôt que de dessiner ailleurs que demandé. `cairo`
-/// (Firefox) pose l'identité avant chaque texte, et ne dessine rien sans elle.
+/// L'entier le plus proche de `value`, une moitié vers le haut (⌊value + ½⌋,
+/// que `core` n'a pas).
+fn nearest(value: f32) -> i32 {
+    let whole = value as i32;
+    match value - whole as f32 {
+        rest if rest >= 0.5 => whole.saturating_add(1),
+        rest if rest < -0.5 => whole.saturating_sub(1),
+        _ => whole,
+    }
+}
+
+/// NtGdiGetTransform : la matrice (`XFORM` : eM11, eM12, eM21, eM22, eDx,
+/// eDy) de la transformation `spaces` (`abi::gdi::transform_space`) d'un DC
+/// dont le monde est décalé de `world` ([`DcState::world`]) et la page de `page`
+/// ([`page_offset`]) ; `None` pour une autre. Pas encore d'étendues.
+pub fn transform(spaces: u32, world: (f32, f32), page: (i32, i32)) -> Option<[f32; 6]> {
+    use abi::gdi::transform_space;
+    let page = (page.0 as f32, page.1 as f32);
+    let both = (world.0 + page.0, world.1 + page.1);
+    let (dx, dy) = match spaces {
+        transform_space::WORLD_TO_PAGE => world,
+        transform_space::WORLD_TO_DEVICE => both,
+        transform_space::PAGE_TO_DEVICE => page,
+        // Not -0.0 for a DC without an offset.
+        transform_space::DEVICE_TO_WORLD => (0.0 - both.0, 0.0 - both.1),
+        _ => return None,
+    };
+    Some([1.0, 0.0, 0.0, 1.0, dx, dy])
+}
+
+/// Les translations du monde qu'un DC accepte : ce que tiennent les
+/// coordonnées de périphérique de GDI (28 bits entiers, 4 de fraction).
+const WORLD_LIMIT: f32 = 134_217_728.0;
+
+/// GreModifyWorldTransform : la translation que le monde d'un DC, décalé de
+/// `world`, prend quand `mode` (`abi::gdi::world_transform`) le change de la
+/// matrice `xform` ; `None`, et il reste ce qu'il est, sans matrice (sauf
+/// MWT_IDENTITY), pour un mode inconnu et pour ce qui n'est pas encore fait :
+/// une échelle, une rotation, une translation démesurée. Refusées (journalisé
+/// une fois), plutôt que de dessiner ailleurs que demandé.
+///
+/// Deux clients de Firefox s'en servent : `cairo` (3.6) pose l'identité avant
+/// chaque texte, et ne dessine rien sans elle ; `Skia` (52) décale chaque glyphe
+/// pour qu'il tombe dans son bitmap, et ne regarde pas s'il a été écouté.
 ///
 /// # IRQL
 /// Tout niveau.
-pub fn modify_world_transform(mode: u32, xform: Option<&[f32; 6]>) -> bool {
+pub fn modified_world(world: (f32, f32), mode: u32, xform: Option<&[f32; 6]>) -> Option<(f32, f32)> {
     use abi::gdi::world_transform::{IDENTITY, LEFT_MULTIPLY, RIGHT_MULTIPLY, SET};
-    match (mode, xform) {
-        (IDENTITY, _) => true,
-        (LEFT_MULTIPLY | RIGHT_MULTIPLY | SET, Some(xform)) => {
-            let identity = *xform == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-            static REPORTED: AtomicBool = AtomicBool::new(false);
-            if !identity && !REPORTED.swap(true, Ordering::Relaxed) {
-                log::warn!("win32k: world transforms are the identity alone so far: {xform:?} refused");
-            }
-            identity
-        }
-        _ => false,
+    let from = match mode {
+        IDENTITY => return Some((0.0, 0.0)),
+        SET => (0.0, 0.0),
+        // Translations alone: they add up in either order.
+        LEFT_MULTIPLY | RIGHT_MULTIPLY => world,
+        _ => return None,
+    };
+    let xform = xform?;
+    let [scale @ .., dx, dy] = *xform;
+    let to = (from.0 + dx, from.1 + dy);
+    let held = |value: f32| (-WORLD_LIMIT..=WORLD_LIMIT).contains(&value);
+    if scale == [1.0, 0.0, 0.0, 1.0] && held(to.0) && held(to.1) {
+        return Some(to);
     }
+    static REPORTED: AtomicBool = AtomicBool::new(false);
+    if !REPORTED.swap(true, Ordering::Relaxed) {
+        log::warn!("win32k: world transforms are translations alone so far: {xform:?} refused");
+    }
+    None
 }
 
 /// NtGdiRectVisible : une partie de `rect` (coordonnées logiques,
@@ -1473,20 +1524,67 @@ mod tests {
     }
 
     #[test]
-    fn a_world_transform_other_than_the_identity_is_refused() {
+    fn a_world_transform_moves_and_does_not_scale_yet() {
         use abi::gdi::world_transform::{IDENTITY, LEFT_MULTIPLY, RIGHT_MULTIPLY, SET};
-        let identity = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-        let scaled = [2.0, 0.0, 0.0, 2.0, 0.0, 0.0];
+        let moved = [1.0, 0.0, 0.0, 1.0, 2.0, 11.0];
+        let world = (5.0, -1.5);
+        assert_eq!(modified_world(world, SET, Some(&moved)), Some((2.0, 11.0)));
+        for mode in [LEFT_MULTIPLY, RIGHT_MULTIPLY] {
+            assert_eq!(modified_world(world, mode, Some(&moved)), Some((7.0, 9.5)), "{mode}");
+        }
         for mode in [LEFT_MULTIPLY, RIGHT_MULTIPLY, SET] {
-            assert!(modify_world_transform(mode, Some(&identity)), "{mode}");
-            assert!(!modify_world_transform(mode, None), "{mode}: no matrix");
-            for refused in [scaled, [1.0, 0.0, 0.0, 1.0, 5.0, 0.0], [0.0, 1.0, -1.0, 0.0, 0.0, 0.0], [f32::NAN; 6]] {
-                assert!(!modify_world_transform(mode, Some(&refused)), "{mode}, {refused:?}");
+            assert_eq!(modified_world(world, mode, None), None, "{mode}: no matrix");
+            let refused = [
+                [2.0, 0.0, 0.0, 2.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0, -1.0, 0.0, 0.0],
+                [0.0, 1.0, -1.0, 0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0, 1.0, f32::NAN, 0.0],
+                [1.0, 0.0, 0.0, 1.0, 0.0, f32::INFINITY],
+                [1.0, 0.0, 0.0, 1.0, 3.0e8, 0.0],
+                [f32::NAN; 6],
+            ];
+            for xform in refused {
+                assert_eq!(modified_world(world, mode, Some(&xform)), None, "{mode}, {xform:?}");
             }
         }
         // MWT_IDENTITY does not look at the matrix.
-        assert!(modify_world_transform(IDENTITY, None) && modify_world_transform(IDENTITY, Some(&scaled)));
-        assert!(!modify_world_transform(0, Some(&identity)) && !modify_world_transform(5, Some(&identity)));
+        assert_eq!(modified_world(world, IDENTITY, None), Some((0.0, 0.0)));
+        assert_eq!(modified_world(world, IDENTITY, Some(&[2.0; 6])), Some((0.0, 0.0)));
+        assert_eq!(modified_world(world, 0, Some(&moved)), None);
+        assert_eq!(modified_world(world, 5, Some(&moved)), None);
+    }
+
+    #[test]
+    fn the_world_moves_where_a_dc_draws() {
+        // Without an owner, a DC has no attributes: its page is its device.
+        let state = DcState { origin: (100, 50), world: (2.0, 11.0), ..DcState::default() };
+        assert_eq!(logical_offset(&state), (2, 11));
+        assert_eq!(logical_origin(&state, None), (102, 61));
+        assert_eq!(logical_origin(&state, Some((10, 20))), (112, 81), "with the viewport of a batched call");
+        assert_eq!(page_offset(&state), (0, 0));
+    }
+
+    #[test]
+    fn a_world_moves_by_whole_pixels() {
+        let values = [(0.0, 0), (0.49, 0), (0.5, 1), (2.75, 3), (-0.5, 0), (-0.51, -1), (-3.0, -3), (-3.25, -3)];
+        for (value, pixels) in values {
+            assert_eq!(nearest(value), pixels, "{value}");
+        }
+        assert_eq!(nearest(WORLD_LIMIT), 1 << 27);
+        assert_eq!(nearest(-WORLD_LIMIT), -(1 << 27));
+    }
+
+    #[test]
+    fn the_transforms_compose_the_world_and_the_page() {
+        use abi::gdi::transform_space;
+        let at = |spaces| transform(spaces, (0.5, 11.0), (-3, 7)).map(|[.., dx, dy]| (dx, dy));
+        assert_eq!(at(transform_space::WORLD_TO_PAGE), Some((0.5, 11.0)));
+        assert_eq!(at(transform_space::PAGE_TO_DEVICE), Some((-3.0, 7.0)));
+        assert_eq!(at(transform_space::WORLD_TO_DEVICE), Some((-2.5, 18.0)));
+        assert_eq!(at(transform_space::DEVICE_TO_WORLD), Some((2.5, -18.0)));
+        assert_eq!(at(0x302), None);
+        let still = transform(transform_space::DEVICE_TO_WORLD, (0.0, 0.0), (0, 0)).unwrap();
+        assert_eq!(still.map(f32::to_bits), [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0].map(f32::to_bits), "no -0.0");
     }
 
     #[test]
@@ -1549,11 +1647,11 @@ mod tests {
     #[test]
     fn each_transform_is_the_translation_of_its_spaces() {
         let offset = translation((10, 20), (12, 4));
-        assert_eq!(transform(0x203, offset), Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]), "world to page");
-        assert_eq!(transform(0x204, offset), Some([1.0, 0.0, 0.0, 1.0, 2.0, -16.0]), "world to device");
-        assert_eq!(transform(0x304, offset), Some([1.0, 0.0, 0.0, 1.0, 2.0, -16.0]), "page to device");
-        assert_eq!(transform(0x402, offset), Some([1.0, 0.0, 0.0, 1.0, -2.0, 16.0]), "device to world");
-        assert_eq!(transform(0x302, offset), None);
+        assert_eq!(transform(0x203, (0.0, 0.0), offset), Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]), "world to page");
+        assert_eq!(transform(0x204, (0.0, 0.0), offset), Some([1.0, 0.0, 0.0, 1.0, 2.0, -16.0]), "world to device");
+        assert_eq!(transform(0x304, (0.0, 0.0), offset), Some([1.0, 0.0, 0.0, 1.0, 2.0, -16.0]), "page to device");
+        assert_eq!(transform(0x402, (0.0, 0.0), offset), Some([1.0, 0.0, 0.0, 1.0, -2.0, 16.0]), "device to world");
+        assert_eq!(transform(0x302, (0.0, 0.0), offset), None);
     }
 
     #[test]
@@ -1724,6 +1822,7 @@ mod tests {
         dc.change(|state| {
             state.clip = Some(Region::from_rect(Rect::new(0, 0, 40, 40)));
             state.position = (3, 4);
+            state.world = (2.0, 11.0);
         });
         // The first pose: its identifier is 1. The state drawn after it
         // changes, and the restore puts it back.
@@ -1731,6 +1830,7 @@ mod tests {
         dc.change(|state| {
             state.clip = Some(Region::from_rect(Rect::new(5, 5, 30, 30)));
             state.position = (9, 9);
+            state.world = (0.0, 0.0);
         });
         assert!(dc.restore_state(0, -1), "the last pose restores");
         let state = dc.state();
@@ -1740,6 +1840,7 @@ mod tests {
             "the clipping of the save came back"
         );
         assert_eq!(state.position, (3, 4), "the position too");
+        assert_eq!(state.world, (2.0, 11.0), "and the world");
 
         // Two poses, a restore to the first: the second is dropped with it.
         dc.change(|state| state.position = (1, 1));
