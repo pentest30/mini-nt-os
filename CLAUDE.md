@@ -509,6 +509,16 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `logical_origin` et `logical_offset`, SaveDC et RestoreDC compris) : `Skia`, dans Firefox 52, place ainsi chaque lettre
   dans son bitmap ; la largeur d'une lettre par son index (GetCharWidthI, `fontobj::char_widths`). Une échelle ou une
   rotation est encore refusée ; scénario `text`.
+  M6, étape 54 : les fenêtres d'UpdateLayeredWindow (`win32k::layered` : les menus et panneaux de Firefox 52). Mino ne
+  compose pas : une telle fenêtre garde son image et le fond qu'elle couvre, et se mélange toujours sur ce fond, jamais sur
+  elle-même ; un clic traverse ses pixels transparents. SetLayeredWindowAttributes est encore refusé ; scénario
+  `layered-window` (`tests/native/layered1.c`).
+  M6, étape 55 : WM_NCPAINT se coupe à la région demandée (`paint::nc_paint`) : un programme qui dessine son titre ne le
+  perd plus ; scénario `caption`.
+  M6, étape 56 : le `CLS` désigne les icônes et le curseur de sa classe (`cursor::ClassCursor` : la tête de l'objet dans la
+  section partagée), que GetClassLong lit : la barre des tâches y prend l'icône d'un bouton ; scénario `icons`.
+  M6, étape 57 : une fenêtre réduite, agrandie ou rétablie a `SWP_STATECHANGED` et `SWP_FRAMECHANGED` dans son
+  WM_WINDOWPOSCHANGED (`winpos::STATE_CHANGED`), un écart voulu avec ReactOS ; scénario `minmax`.
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité

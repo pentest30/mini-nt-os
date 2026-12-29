@@ -2600,3 +2600,36 @@ région du processus vaut la fenêtre entière, comme avant.
 
 Le scénario `caption` (sixième pas) efface le titre d'une fenêtre, demande WM_NCPAINT pour une région au-dessous (le titre
 reste effacé), puis pour la fenêtre entière.
+
+## Étape 56 : l'icône d'une classe, que lit la barre des tâches
+
+Signalé par le mainteneur le même jour : les boutons de la barre des tâches n'avaient pas l'icône de leur programme.
+`explorer` la demande à la fenêtre (WM_GETICON), puis à sa classe : GetClassLong(GCLP_HICON). Firefox n'a que la seconde.
+`user32` la lit lui-même : `spicn`, dans le `CLS`, désigne l'objet, dont le premier mot est le handle. Mino laissait ce
+pointeur nul, et la barre montrait l'icône générale.
+
+Un curseur ou une icône qu'une classe désigne a maintenant sa tête (HEAD : son handle) dans le tas de la section partagée,
+et `spicn`, `spicnSm` et `spcur` y mènent (`cursor::ClassCursor`). Il n'y en a qu'une par objet, quel que soit le nombre de
+classes. La classe garde l'objet, comme chez ReactOS (UserReferenceObject) : une icône que le programme détruit reste
+lisible par GetClassLong.
+
+Pas encore : SetClassLong, qui change l'icône d'une classe.
+
+Le scénario `icons` relit par GetClassLong les deux icônes et le curseur d'une classe, rien d'une classe qui n'en a pas, et
+la petite icône une fois détruite.
+
+## Étape 57 : SWP_FRAMECHANGED quand une fenêtre change d'état
+
+Réduit puis rétabli par la barre des tâches, Firefox 52 n'ouvrait plus ni menu ni panneau. Il ne relit l'état de sa
+fenêtre que sur un WM_WINDOWPOSCHANGED qui porte `SWP_FRAMECHANGED`. Mino ne le mettait pas. Réduit, Firefox l'apprenait
+par un SetWindowPos à lui, qui a ce drapeau ; rétabli, il n'en faisait pas, et se croyait encore réduit. Le journal des
+SetWindowPos d'un noyau d'essai le montre : après le retour, un clic sur le bouton des menus ne demande plus rien à
+win32k.
+
+Une fenêtre réduite, agrandie ou rétablie reçoit maintenant WM_WINDOWPOSCHANGING et WM_WINDOWPOSCHANGED avec
+`SWP_STATECHANGED` et `SWP_FRAMECHANGED` (`winpos::STATE_CHANGED`). C'est ce que les essais de Wine (`user32/tests/msg.c`)
+ont relevé sous le vrai système, à chaque fois. ReactOS ne met pas le second, ni le premier pour une fenêtre réduite qu'on
+rétablit à sa taille normale : un écart voulu.
+
+Le scénario `minmax` lit les deux drapeaux dans le WM_WINDOWPOSCHANGED de SW_MINIMIZE, SW_RESTORE (depuis réduite, puis
+depuis agrandie) et SW_SHOWMAXIMIZED.
