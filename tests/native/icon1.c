@@ -110,6 +110,10 @@ typedef struct {
 #define IDI_HAND ((const WCHAR *)32513)
 #define IDI_ASTERISK ((const WCHAR *)32516)
 #define IDI_WINLOGO ((const WCHAR *)32517)
+#define IDC_CROSS ((const WCHAR *)32515)
+#define GCL_HCURSOR (-12)
+#define GCL_HICON (-14)
+#define GCL_HICONSM (-34)
 #define EXIT_STATUS 0x6010
 
 typedef struct {
@@ -154,6 +158,9 @@ __declspec(dllimport) int __stdcall GetDIBits(HDC dc, HBITMAP bitmap, UINT start
 __declspec(dllimport) int __stdcall GetObjectW(void *object, int size, void *buffer);
 __declspec(dllimport) void *__stdcall CopyImage(void *image, UINT type, int width, int height, UINT flags);
 __declspec(dllimport) BOOL __stdcall DestroyIcon(HICON icon);
+__declspec(dllimport) BOOL __stdcall DestroyWindow(HWND window);
+__declspec(dllimport) DWORD __stdcall GetClassLongW(HWND window, int index);
+__declspec(dllimport) HCURSOR __stdcall LoadCursorW(HINSTANCE instance, const WCHAR *name);
 __declspec(dllimport) BOOL __stdcall GetIconInfo(HICON icon, ICONINFO *info);
 __declspec(dllimport) void __stdcall Sleep(DWORD milliseconds);
 
@@ -249,6 +256,41 @@ static LRESULT __stdcall icon_procedure(HWND window, UINT message, WPARAM w, LPA
         return 0;
     }
     return DefWindowProcW(window, message, w, l);
+}
+
+/* GetClassLong of a window's class: its icons and its cursor, which user32
+   reads itself through the pointers of the CLS (the task bar takes a
+   button's icon there when the window has none of its own); of a class
+   without them, nothing. The class keeps them once the program has destroyed
+   its icon. */
+static void check_class_icons(HWND plain, HICON asterisk)
+{
+    static const WCHAR name[] = L"MinoIconAll";
+    WNDCLASSEXW class_info;
+    HCURSOR cross = LoadCursorW(0, IDC_CROSS);
+    HICON own = CopyImage(hand, IMAGE_ICON, 16, 16, LR_COPYFROMRESOURCE);
+    HWND window;
+    BOOL large, small, cursor, none, kept;
+
+    memset(&class_info, 0, sizeof class_info);
+    class_info.cbSize = sizeof class_info;
+    class_info.lpfnWndProc = icon_procedure;
+    class_info.hInstance = GetModuleHandleW(0);
+    class_info.hIcon = asterisk;
+    class_info.hIconSm = own;
+    class_info.hCursor = cross;
+    class_info.lpszClassName = name;
+    if (!cross || !own || !RegisterClassExW(&class_info))
+        ExitProcess(5);
+    window = CreateWindowExW(0, name, L"D", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, 0, 0, GetModuleHandleW(0), 0);
+    large = (HICON)GetClassLongW(window, GCL_HICON) == asterisk;
+    small = (HICON)GetClassLongW(window, GCL_HICONSM) == own;
+    cursor = (HCURSOR)GetClassLongW(window, GCL_HCURSOR) == cross;
+    none = !GetClassLongW(plain, GCL_HICON) && !GetClassLongW(plain, GCL_HICONSM) && !GetClassLongW(plain, GCL_HCURSOR);
+    kept = DestroyIcon(own) && (HICON)GetClassLongW(window, GCL_HICONSM) == own;
+    DbgPrint("[icon] GetClassLong: the icon %d, the small one %d, the cursor %d; none of a class without them %d; "
+             "kept once destroyed %d\n", large, small, cursor, none, kept);
+    DestroyWindow(window);
 }
 
 static ATOM register_class(const WCHAR *name, HICON icon)
@@ -355,6 +397,7 @@ DWORD __stdcall GuiStartup(void)
                                instance, 0);
     if (!window_a || !window_c)
         ExitProcess(3);
+    check_class_icons(window_a, asterisk);
     previous = (HICON)SendMessageW(window_c, WM_SETICON, ICON_SMALL, (LPARAM)asterisk);
     given = (HICON)SendMessageW(window_c, WM_GETICON, ICON_SMALL, 0);
     DbgPrint("[icon] WM_SETICON(ICON_SMALL): none before %d; WM_GETICON gives it %d, no big one %d\n", previous == 0,
