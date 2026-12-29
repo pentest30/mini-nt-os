@@ -1,0 +1,34 @@
+# M9, the window « Network Connections » (docs/compat/m9-reseau.md, "La fenêtre
+# Connexions réseau"): NETCON1.EXE (tests/native/netcon1.c) as the shell of
+# Administrator.
+#
+# At its installation, minoinit registers netshell (syssetup.inf's
+# OleControlDlls), the DLL of the window's folder; at each boot, the kernel
+# writes the card as a device of the class Net (Enum\PCI\..., volatile), whose
+# Driver leads to the key of its interface. netshell starts from that device
+# (SetupDiGetClassDevs, by RPC to PlugPlay), finds its interface by
+# GetAdaptersInfo and its name under Control\Network. Before, the window closed
+# as it opened (E_ACCESSDENIED: no class), then was empty (no device).
+features = test-smss, interactive
+requires = userland, native
+session  = NETCON1.EXE
+disk     = system
+boots    = 2
+net      = e1000
+cpus     = default, intel
+timeout  = 600
+
+expect = [minoinit] DllRegisterServer netshell.dll: 0
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [netcon] device 0: Intel 82540EM, driver {4D36E972-E325-11CE-BFC1-08002BE10318}\0000
+expect = [netcon] devices of the class Net: 1
+expect = [netcon] CoCreateInstance(CLSID_NetworkConnections): 0
+expect = [netcon] connection 0: Network Connection
+expect = [netcon] connections in the window: 1
+expect = [netcon] done
+
+forbid = [minoinit] stopped:
+forbid = [netcon] FAIL
+forbid = umpnpmgr/install.c:118) Installing:
+forbid = *** STOP:

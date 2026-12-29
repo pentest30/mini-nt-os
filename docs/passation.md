@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **La fenêtre « Connexions réseau » s'ouvre et montre la carte** (`claude/m9-connexions-reseau`, M9, `ntoskrnl`, `xtask`,
+  `minoinit` ; [`compat/m9-reseau.md`](compat/m9-reseau.md#la-fenêtre-connexions-réseau-2026-12-29)). Elle se refermait en
+  s'ouvrant.
+  - **Fait** : `minoinit` enregistre `netshell.dll` ; la carte est inscrite comme périphérique, comme la carte son.
+  - **Vérifié** le 2026-12-29 : `network-connections` (AMD, Intel) ; à la main dans VirtualBox, sur un système déjà installé où
+    `netshell` a été enregistrée à la main.
+  - **À savoir** : un système déjà installé n'a pas la classe ; `regsvr32 netshell.dll` l'ajoute.
+
 - **Le menu Démarrer s'ouvre au clavier** (`claude/menu-demarrer-clavier`, M9, `win32k`, `abi` ;
   [`compat/m6-logon.md`](compat/m6-logon.md), « Le menu Démarrer au clavier »). Ni Ctrl+Échap ni la touche Windows ne
   l'ouvraient : un PC sans souris reconnue semblait en panne.
