@@ -709,9 +709,29 @@ autres préférences ne retirent que ce qu'il demanderait à Internet, ou à son
 | Le run entier, les deux démarrages compris | 132 s | 128 s |
 
 **Limites.**
-- HTTPS n'est pas vérifié. Firefox 3.6 s'arrête à TLS 1.0, que la plupart des sites d'aujourd'hui refusent.
+- HTTPS n'est pas vérifié. Firefox 3.6 s'arrête à TLS 1.0, que la plupart des sites d'aujourd'hui refusent. Firefox
+  52.9 ESR, le dernier pour XP, les ouvre : essayé à la main dans VirtualBox le 2026-12-29, son texte compris ([étape 53 de
+  `m6-fenetres.md`](m6-fenetres.md#étape-53--le-texte-de-firefox-52-setworldtransform-qui-déplace-getcharwidthi)). Il
+  n'est pas dans le banc.
 - Une page qui tourne ou agrandit son texte (`-moz-transform`) le perd.
 - Sans ces préférences, le premier démarrage pose les questions de Firefox (le navigateur par défaut, les onglets à
   garder) ; le banc le termine.
 - Des services sans handler, dont rien ne souffre à l'écran : NtUserFindWindowEx, NtUserGetGUIThreadInfo,
   NtUserSetClassLong, NtUserUnregisterClass, NtUserFlashWindowEx.
+
+## La fenêtre « Connexions réseau » (2026-12-29)
+
+Signalé par le mainteneur : la fenêtre du réseau se refermait en s'ouvrant. Deux choses manquaient.
+
+- **Sa classe.** Le dossier est dans `netshell.dll`, que `minoinit` n'enregistrait pas (OleControlDlls de
+  `syssetup.inf` l'a). SHCoCreateInstance rend alors E_ACCESSDENIED, et `explorer` ferme la fenêtre. `minoinit`
+  l'enregistre, et `xtask` met la DLL sur chaque disque de démarrage.
+- **La carte.** Enregistrée à la main, la fenêtre restait ouverte, mais vide. `netshell` part des périphériques de la
+  classe Net (SetupDiGetClassDevs), dont la valeur `Driver` mène à la clé où `NetCfgInstanceId` nomme l'interface.
+  Mino écrivait cette clé, mais pas le périphérique : `pnp::register_network_adapter` l'inscrit maintenant sous
+  `Enum\PCI`, comme la carte son (`io_manager::pci_device`).
+
+Un système installé avant cette version n'a pas la classe. Démarrer, « Run », `regsvr32 netshell.dll` l'ajoute.
+
+Le scénario `network-connections` (`tests/native/netcon1.c`, AMD et Intel) demande le périphérique, puis ouvre le dossier
+et y lit « Network Connection ».

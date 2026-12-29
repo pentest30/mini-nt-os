@@ -825,6 +825,9 @@ pub fn set_style(window: &Arc<Window>, index: i32, value: u32) -> u32 {
             restyle_ex(state, value, style.style_new);
         }
     });
+    if state.ex_style & abi::user::WS_EX_LAYERED == 0 {
+        crate::layered::stop(window);
+    }
     style.style_new = if index == GWL_STYLE { state.style } else { state.ex_style };
     let mut bytes = style.as_bytes();
     let changed = LParam::Buffer { bytes: &mut bytes, write_back: false };
@@ -878,8 +881,8 @@ pub fn restyle(state: &mut WindowState, value: u32, style: u32, top_level: bool)
 /// devient le style étendu de `state`, avec le bord de fenêtre que
 /// demandent son style et `value`, le style étendu donné par l'appelant.
 /// ReactOS ôte aussi `WS_EX_TOPMOST` à la fenêtre du shell
-/// (SetShellWindow : pas encore) ; sans fenêtres en couches, rien à faire de
-/// `WS_EX_LAYERED`.
+/// (SetShellWindow : pas encore). Une fenêtre qui perd `WS_EX_LAYERED` perd
+/// aussi son image ([`set_style`]).
 pub fn restyle_ex(state: &mut WindowState, value: u32, ex_style: u32) {
     let mut ex_style = ex_style;
     if frame_edge(state.style, value) {

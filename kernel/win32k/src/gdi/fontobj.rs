@@ -440,15 +440,19 @@ pub fn text_metrics(logfont: &LogFontW32) -> Option<TmwInternal32> {
     Some(TmwInternal32 { text_metric, diff })
 }
 
-/// GreGetCharWidthW : la largeur de chaque caractère de `chars` dans la
-/// police de `logfont` — l'avance de son glyphe, arrondie au pixel. `None`
-/// sans la police installée.
+/// GreGetCharWidthW : la largeur de chaque code de `codes` dans la police de
+/// `logfont` — l'avance de son glyphe, arrondie au pixel ; des index de glyphes
+/// avec `indices` (GCW_INDICES), sinon des caractères. `None` sans la police
+/// installée.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL.
-pub fn char_widths(logfont: &LogFontW32, chars: &[u16]) -> Option<alloc::vec::Vec<i32>> {
+pub fn char_widths(logfont: &LogFontW32, codes: &[u16], indices: bool) -> Option<alloc::vec::Vec<i32>> {
     let (face, height) = realize(logfont)?;
-    font::advances(face, height, chars).map(|(widths, _)| widths)
+    if indices {
+        return font::glyph_advances(face, height, codes);
+    }
+    font::advances(face, height, codes).map(|(widths, _)| widths)
 }
 
 /// IntGetOutlineTextMetrics : l'OUTLINETEXTMETRICW de `logfont` — sa partie
@@ -596,13 +600,17 @@ mod tests {
         }
         let units: alloc::vec::Vec<u16> = "Mino".encode_utf16().collect();
         let logfont = named("Tahoma", FW_NORMAL);
-        let widths = char_widths(&logfont, &units).unwrap();
+        let widths = char_widths(&logfont, &units, false).unwrap();
         assert_eq!(widths.len(), 4);
         assert!(widths.iter().all(|&width| width > 0), "each character advances");
         assert!(widths[0] > widths[1], "M is wider than i");
         let (face, height) = realize(&logfont).unwrap();
         let run = font::text_run(face, height, &units, None, Quality::Antialiased).unwrap();
         assert_eq!(widths.iter().sum::<i32>(), run.width, "the widths add up to the extent of the text");
+        let glyphs = font::glyph_indices(face, &units, None).unwrap();
+        assert_ne!(glyphs, units, "a glyph's index is not its character");
+        assert_eq!(char_widths(&logfont, &glyphs, true).unwrap(), widths, "by index as by character");
+        assert_eq!(char_widths(&logfont, &[u16::MAX], true).unwrap(), [0], "an index past the font's glyphs");
     }
 
     #[test]

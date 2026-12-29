@@ -9,7 +9,9 @@
 # by WM_SETICON, shows it. Before them, GetIconInfo of IDI_HAND: copies of
 # its bitmaps, the program's own (GetObject, GetDIBits, DeleteObject), the
 # icon intact; CopyImage(LR_COPYFROMRESOURCE) loads it again at 16 x 16 from
-# its module and resource.
+# its module and resource. GetClassLong of a class gives its icons and its
+# cursor (the pointers of the CLS, which user32 reads): the task bar takes a
+# button's icon there.
 features = test-smss
 requires = userland, native
 initial-command = ICON1.EXE
@@ -24,6 +26,7 @@ expect = [icon] GetIconInfo(IDI_HAND): 1, an icon 1, hot spot 16 16; mask 32x32 
 expect = [icon] its colours read back: red yes; the copies deleted 1 1
 expect = [icon] GetIconInfo of no icon: refused 1, error 1402
 expect = [icon] CopyImage(IDI_HAND, 16 x 16, LR_COPYFROMRESOURCE): a new icon, mask 16x16
+expect = [icon] GetClassLong: the icon 1, the small one 1, the cursor 1; none of a class without them 1; kept once destroyed 1
 expect = [icon] WM_SETICON(ICON_SMALL): none before 1; WM_GETICON gives it 1, no big one 1
 expect = [icon] DrawIconEx(IDI_HAND, 32 x 32): 1; a handle that is no icon: refused 1, error 1402
 expect = [icon] done

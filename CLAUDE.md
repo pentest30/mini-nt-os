@@ -502,9 +502,23 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`queue::QueueState::key_target` : celle qui a alors le clavier, sinon la fenêtre active en touche système) ; ce
   qu'on tape pendant qu'un programme est occupé suit le clavier. Un écart voulu avec ReactOS ; scénario `type-ahead`
   (`tests/native/typeahd1.c`).
-  M6, étape 52 : ce que Firefox demande à GDI : la transformation du monde identité (`gdi::dc::modify_world_transform` :
-  `cairo` la pose avant chaque texte ; une échelle ou une rotation est encore refusée), OffsetRgn d'une région complexe
+  M6, étape 52 : ce que Firefox demande à GDI : la transformation du monde identité (`gdi::dc::modified_world` :
+  `cairo` la pose avant chaque texte), OffsetRgn d'une région complexe
   (`gdi::rgnobj::offset`), les mesures d'un glyphe (`font::glyph_metrics`) ; scénario `text`.
+  M6, étape 53 : une transformation du monde qui déplace (`gdi::dc::DcState::world`, dans tout ce qui passe par
+  `logical_origin` et `logical_offset`, SaveDC et RestoreDC compris) : `Skia`, dans Firefox 52, place ainsi chaque lettre
+  dans son bitmap ; la largeur d'une lettre par son index (GetCharWidthI, `fontobj::char_widths`). Une échelle ou une
+  rotation est encore refusée ; scénario `text`.
+  M6, étape 54 : les fenêtres d'UpdateLayeredWindow (`win32k::layered` : les menus et panneaux de Firefox 52). Mino ne
+  compose pas : une telle fenêtre garde son image et le fond qu'elle couvre, et se mélange toujours sur ce fond, jamais sur
+  elle-même ; un clic traverse ses pixels transparents. SetLayeredWindowAttributes est encore refusé ; scénario
+  `layered-window` (`tests/native/layered1.c`).
+  M6, étape 55 : WM_NCPAINT se coupe à la région demandée (`paint::nc_paint`) : un programme qui dessine son titre ne le
+  perd plus ; scénario `caption`.
+  M6, étape 56 : le `CLS` désigne les icônes et le curseur de sa classe (`cursor::ClassCursor` : la tête de l'objet dans la
+  section partagée), que GetClassLong lit : la barre des tâches y prend l'icône d'un bouton ; scénario `icons`.
+  M6, étape 57 : une fenêtre réduite, agrandie ou rétablie a `SWP_STATECHANGED` et `SWP_FRAMECHANGED` dans son
+  WM_WINDOWPOSCHANGED (`winpos::STATE_CHANGED`), un écart voulu avec ReactOS ; scénario `minmax`.
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité
@@ -1027,7 +1041,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   à ce qui était ouvert (`net::Stack::remove_address`) ; scénario `iphlpapi` (`tests/native/ipcfg1.c`). Le service
   DHCP de ReactOS (`tools/mkhive/mino.inf` : `dhcpcsvc.dll` sous `svchost -k netsvcs`) donne son adresse à la carte ;
   scénario `dhcp` (`tests/native/dhcp1.c`, `ipconfig`). Son service DNS (Dnscache : `dnsrslvr.dll` sous
-  `svchost -k NetworkService`) répond à `gethostbyname` ; scénario `dns` (`tests/native/dns1.c`). 100 Mio téléchargés d'un
+  `svchost -k NetworkService`) répond à `gethostbyname` ; scénario `dns` (`tests/native/dns1.c`). La carte est aussi un
+  périphérique sous `Enum\PCI` (`io_manager::pci_device`), et `minoinit` enregistre `netshell` : la fenêtre « Connexions réseau »
+  la montre ; scénario `network-connections` (`tests/native/netcon1.c`). 100 Mio téléchargés d'un
   serveur HTTP de `xtask` (`xtask/src/http.rs`), par un socket puis par `dwnl` (`urlmon`, `wininet`), relus de `C:`, ont le
   SHA-256 attendu ; scénario `http` (`tests/native/http1.c`). Firefox 3.6.28, le navigateur choisi par le mainteneur, s'ajoute
   au banc des applications (`app-firefox`, sur le PC du mainteneur) : il affiche une page, son script et trois images de

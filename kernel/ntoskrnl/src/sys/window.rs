@@ -13,7 +13,7 @@ use abi::user::{
     LargeUnicodeString32, WindowPlacement32, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOREDRAW, SWP_NOSIZE, SWP_NOZORDER, SW_MAX,
 };
-use abi::winerror::{dos_error, ERROR_SUCCESS};
+use abi::winerror::{dos_error, ERROR_INVALID_PARAMETER, ERROR_INVALID_WINDOW_HANDLE, ERROR_SUCCESS};
 use ke::usermem::{copy_from_user, probe_for_read, UserPtr};
 use win32k::class::ClassName;
 use win32k::window::CreateParams;
@@ -512,6 +512,51 @@ pub(super) fn read_rect(address: u32) -> Result<Option<win32k::gdi::dib::Rect>, 
     copy_from_user(&mut bytes, u64::from(address))?;
     let word = |i: usize| i32::from_le_bytes([bytes[4 * i], bytes[4 * i + 1], bytes[4 * i + 2], bytes[4 * i + 3]]);
     Ok(Some(win32k::gdi::dib::Rect::new(word(0), word(1), word(2), word(3))))
+}
+
+/// Le POINT ou la SIZE du client en `address` ; aucun pour 0.
+fn read_pair(address: u32) -> Result<Option<(i32, i32)>, NtStatus> {
+    if address == 0 {
+        return Ok(None);
+    }
+    let mut words = [[0u8; 4]; 2];
+    copy_from_user(words.as_flattened_mut(), u64::from(address))?;
+    Ok(Some((i32::from_le_bytes(words[0]), i32::from_le_bytes(words[1]))))
+}
+
+/// NtUserUpdateLayeredWindow(hwnd, hdcDst, pptDst, psize, hdcSrc, pptSrc,
+/// crKey, pblend, dwFlags, prcDirty) : BOOL ; la fenêtre en couches montre
+/// l'image de `hdcSrc` (`win32k::layered::update`). `hdcDst`, qui ne donne
+/// que la palette, ne sert pas. FALSE pour une fenêtre inconnue
+/// (`ERROR_INVALID_WINDOW_HANDLE`) ; un pointeur illisible est, comme dans
+/// ReactOS, `ERROR_INVALID_PARAMETER`.
+pub(super) fn nt_user_update_layered_window(arguments: &[u32]) -> NtStatus {
+    let [hwnd, _hdc_dst, place, size, hdc, source, key, blend, flags, dirty] = arguments[..10] else {
+        unreachable!("10 arguments")
+    };
+    let Some(window) = win32k::window::get(hwnd) else { return fail(ERROR_INVALID_WINDOW_HANDLE) };
+    let read = || {
+        // Without one: AC_SRC_OVER, the whole alpha 255, no alpha by pixel.
+        let mut function = [0, 0, 255, 0];
+        if blend != 0 {
+            copy_from_user(&mut function, u64::from(blend))?;
+        }
+        Ok::<_, NtStatus>(win32k::layered::Request {
+            place: read_pair(place)?,
+            size: read_pair(size)?,
+            hdc,
+            source: read_pair(source)?.unwrap_or_default(),
+            key,
+            blend: u32::from_le_bytes(function),
+            flags,
+            dirty: read_rect(dirty)?,
+        })
+    };
+    let Ok(request) = read() else { return fail(ERROR_INVALID_PARAMETER) };
+    match win32k::layered::update(&window, &request) {
+        Ok(()) => NtStatus(1),
+        Err(error) => fail(error),
+    }
 }
 
 /// La fenêtre `handle`, ou celle du bureau du thread pour 0.
