@@ -1458,6 +1458,9 @@ pub const WMSZ_BOTTOMRIGHT: u32 = 8;
 /// NOPARAM_ROUTINE_RELEASECAPTURE: ReleaseCapture, by NtUserCallNoParam
 /// (user32!ReleaseCapture pushes 0xD).
 pub const NOPARAM_ROUTINE_RELEASECAPTURE: u32 = 0x0D;
+/// NOPARAM_ROUTINE_GETMSESSAGEPOS (ReactOS's spelling): GetMessagePos (XP's
+/// order of the enum; user32's asks for it).
+pub const NOPARAM_ROUTINE_GETMESSAGEPOS: u32 = 0x09;
 /// NOPARAM_ROUTINE_DESTROY_CARET: DestroyCaret (XP's order of the enum).
 pub const NOPARAM_ROUTINE_DESTROY_CARET: u32 = 0x05;
 /// NOPARAM_ROUTINE_MSQCLEARWAKEMASK: after MsgWaitForMultipleObjects
@@ -1493,6 +1496,7 @@ pub const THREADSTATE_FOCUSWINDOW: u32 = 0;
 pub const THREADSTATE_ACTIVEWINDOW: u32 = 1;
 pub const THREADSTATE_CAPTUREWINDOW: u32 = 2;
 pub const THREADSTATE_GETCURSOR: u32 = 6;
+pub const THREADSTATE_GETMESSAGETIME: u32 = 0x0B;
 /// THREADSTATE_PROGMANWINDOW, THREADSTATE_TASKMANWINDOW: GetProgmanWindow,
 /// GetTaskmanWindow (the `DESKTOPINFO` of the thread's desktop).
 pub const THREADSTATE_PROGMANWINDOW: u32 = 0x13;

@@ -1154,13 +1154,25 @@ pub(super) fn nt_gdi_set_pixel(arguments: &[u32]) -> NtStatus {
 
 /// NtGdiCreatePatternBrushInternal(hbmp, ...) : HBRUSH, le pinceau à motif
 /// du bitmap `hbmp` (`win32k::gdi::brush::create_pattern`), au processus
-/// courant ; NULL sans bitmap ou sans place.
+/// courant ; NULL sans bitmap du processus ou sans place.
 pub(super) fn nt_gdi_create_pattern_brush_internal(arguments: &[u32]) -> NtStatus {
     match win32k::gdi::brush::create_pattern(arguments[0]) {
         Ok(handle) => NtStatus(handle),
         Err(STATUS_INVALID_PARAMETER) => fail(ERROR_INVALID_PARAMETER, 0),
         Err(_) => fail(ERROR_NOT_ENOUGH_MEMORY, 0),
     }
+}
+
+/// NtGdiSetBrushOrg(hdc, x, y, pptOut) : l'origine des pinceaux à motif du DC
+/// (`win32k::gdi::dc::set_brush_origin`), l'ancienne dans `pptOut` s'il est
+/// donné ; FALSE pour un DC qui n'est pas au processus
+/// (`ERROR_INVALID_HANDLE`) ou un `pptOut` qu'on ne peut écrire.
+pub(super) fn nt_gdi_set_brush_org(arguments: &[u32]) -> NtStatus {
+    let [hdc, x, y, out] = arguments[..4] else { unreachable!("4 arguments") };
+    let old = win32k::gdi::dc::lock(hdc).and_then(|dc| win32k::gdi::dc::set_brush_origin(&dc, (x as i32, y as i32)));
+    let Some(old) = old else { return fail(ERROR_INVALID_HANDLE, 0) };
+    let bytes = [old.0.to_le_bytes(), old.1.to_le_bytes()].concat();
+    NtStatus(u32::from(out == 0 || copy_to_user(u64::from(out), &bytes).is_ok()))
 }
 
 /// NtGdiOpenDCW(...) : un DC de l'écran — le seul périphérique que le

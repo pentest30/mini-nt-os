@@ -522,6 +522,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   M6, étape 59 : un thread qui devient GUI a la disposition de clavier par défaut (`keyboard::default_layout`, `CLIENTINFO`)
   et GetKeyboardLayout la rend (`keyboard::thread_layout`) ; à 0, Firefox 3.6 tapait un caractère étrange à Ctrl et une
   lettre ; scénario `keyboard`.
+  M6, étape 60 : les pinceaux d'un motif monochrome de 8 × 8 pixels (`brush::pattern_of`, lu à la création) et leur origine
+  (`DcState::brush_origin` : SetBrushOrgEx, en lot) ; le fond des barres de défilement de Firefox 52 était noir ; scénario
+  `bitmap`.
+  M6, étape 58 : GetMessagePos et GetMessageTime (`queue::QueueState::note_last` : la place et la date du dernier message
+  sorti) ; `comctl32` donne cette place à WM_CONTEXTMENU, et `shell32`, en (0, 0), sélectionnait tous les fichiers ; un
+  message posté, une touche et WM_TIMER sont à la place du curseur ; scénario `listview`.
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité
