@@ -2649,7 +2649,7 @@ page de code et les deux dans son `CLIENTINFO`, comme InitThreadCallback de Reac
 du thread courant (0), ou celle d'un autre thread du même bureau (`keyboard::thread_layout`) ; 0 pour les autres.
 
 Le scénario `keyboard` la demande pour son thread, pour un second thread qui n'a rien chargé (de l'intérieur et du
-premier), et pour un numéro qui n'est pas celui d'un thread.
+premier), et pour un numéro qui n'est pas tout à fait le sien : 0, NT ignorant ailleurs ses deux derniers bits.
 
 **Vu au passage, pas corrigé.** Une touche tenue avec Ctrl ne donne pas de WM_CHAR quand la disposition n'a pas de colonne
 pour Ctrl : `kbdtables::Tables::translate_char` s'arrête là où ReactOS continue et rend le caractère de contrôle (Ctrl+A : 1).

@@ -278,7 +278,7 @@ static void ask_layouts(HKL layout)
              "code page %u; no thread's %p\n",
              GetKeyboardLayout(0) == layout ? "yes" : "NO", seen_layout == layout ? "yes" : "NO",
              from_here == layout ? "yes" : "NO", seen_client_layout == layout ? "yes" : "NO", seen_code_page,
-             GetKeyboardLayout(GetCurrentProcessId()));
+             GetKeyboardLayout(id + 1));
     SetEvent(leave);
     WaitForSingleObject(thread, 10000);
     CloseHandle(thread);

@@ -154,7 +154,9 @@ pub fn thread_layout(current: &ThreadInfo, tid: u32) -> u32 {
     if tid == 0 {
         return hkl(current);
     }
-    let other = ps::ethread::lookup_thread(tid).ok().and_then(|thread| thread.win32_thread());
+    // The CID table ignores the two low bits of an ID; ReactOS compares it whole.
+    let thread = ps::ethread::lookup_thread(tid).ok().filter(|thread| thread.tid() == tid);
+    let other = thread.and_then(|thread| thread.win32_thread());
     let Some(other) = other.map(crate::gui::thread_info) else { return 0 };
     match (current.desktop(), other.desktop()) {
         (Some(ours), Some(theirs)) if Arc::ptr_eq(&ours.desktop, &theirs.desktop) => hkl(&other),
