@@ -307,6 +307,22 @@ fn nc_calc_size(window: &Arc<Window>, pos: &mut WindowPos32, new_window: Rect, n
     client
 }
 
+/// SpiNotifyNCMetricsChanged : les tailles des cadres ont changé ; chaque
+/// fenêtre de premier niveau du bureau du thread courant recalcule sa zone
+/// cliente (`SWP_FRAMECHANGED`), sans bouger ni se repeindre.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans un service système, sans rien tenir. Rappelle le mode
+/// utilisateur.
+pub fn frames_changed() {
+    let Some(desktop) = crate::convert_current_thread().ok().and_then(|thread| thread.desktop()) else { return };
+    let flags =
+        SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOREDRAW;
+    for window in window::children(&desktop.desktop.window, false).into_iter().filter_map(window::get) {
+        set_window_pos(&window, 0, 0, 0, 0, 0, flags);
+    }
+}
+
 /// co_WinPosSetWindowPos : place `window` en `x`, `y` (dans la zone cliente
 /// de son parent), de `cx` × `cy`, sous `insert_after` dans l'ordre Z
 /// (`HWND_*` ou une sœur), selon `flags` (`SWP_*`). Rend TRUE, même quand

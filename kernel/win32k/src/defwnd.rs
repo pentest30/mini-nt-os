@@ -39,6 +39,7 @@
 //! - WM_SETICON, WM_GETICON ([`crate::cursor::set_window_icon`],
 //!   [`crate::cursor::window_icon`]) : les icônes de la fenêtre, dans ses
 //!   propriétés ; le cadre se repeint ;
+//! - WM_SYSCOLORCHANGE repeint la fenêtre, son cadre et ses filles ;
 //! - WM_DEVICECHANGE rend TRUE ; un message de l'application (au-delà de
 //!   WM_USER) rend 0.
 //!
@@ -57,9 +58,10 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use abi::ntstatus::NtStatus;
 use abi::user::vk::{VK_ESCAPE, VK_F10, VK_F4, VK_LMENU, VK_MENU, VK_RETURN, VK_RMENU, VK_TAB};
 use abi::user::{
-    sm, MinMaxInfo32, WindowPos32, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED, SWP_NOCLIENTMOVE, SWP_NOCLIENTSIZE,
-    SWP_NOSIZE, SWP_STATECHANGED, WM_DEVICECHANGE, WM_MOVE, WM_NCCALCSIZE, WM_NCPAINT, WM_PAINT, WM_PAINTICON, WM_SIZE,
-    WM_USER, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WNDS_HASCAPTION, WNDS_HASHORIZONTALSCROLLBAR, WNDS_HASMENU,
+    sm, MinMaxInfo32, WindowPos32, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, SIZE_MAXIMIZED,
+    SIZE_MINIMIZED, SIZE_RESTORED, SWP_NOCLIENTMOVE, SWP_NOCLIENTSIZE, SWP_NOSIZE, SWP_STATECHANGED, WM_DEVICECHANGE,
+    WM_MOVE, WM_NCCALCSIZE, WM_NCPAINT, WM_PAINT, WM_PAINTICON, WM_SIZE, WM_SYSCOLORCHANGE, WM_USER,
+    WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WNDS_HASCAPTION, WNDS_HASHORIZONTALSCROLLBAR, WNDS_HASMENU,
     WNDS_HASVERTICALSCROOLLBAR, WS_BORDER, WS_CAPTION, WS_CHILD, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
     WS_EX_LAYOUTRTL, WS_EX_LEFTSCROLLBAR, WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_WINDOWEDGE, WS_HSCROLL,
     WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZE, WS_POPUP, WS_THICKFRAME, WS_VSCROLL, WVR_HREDRAW, WVR_VALIDRECTS,
@@ -778,13 +780,13 @@ pub fn control_brush(ctl_type: u32, colors: &[u32]) -> ControlBrush {
 /// # IRQL
 /// PASSIVE_LEVEL, dans le processus du DC.
 pub fn control_color(hdc: u32, ctl_type: u32) -> u32 {
-    let colors = &crate::metrics::SYSTEM_COLORS;
+    let colors = crate::gdi::syscolor::all();
     let (text, background, _) = default_control_colors(ctl_type);
     if let Some(dc) = crate::gdi::dc::lock(hdc) {
-        let color = |index: usize| colors.get(index).copied().unwrap_or(0);
+        let color = |index: usize| crate::gdi::syscolor::get(index).0;
         let _ = crate::gdi::dc::set_text_colors(&dc, color(text), color(background));
     }
-    match control_brush(ctl_type, colors) {
+    match control_brush(ctl_type, &colors) {
         ControlBrush::System(index) => crate::gdi::brush::sys_color_brush(index),
         ControlBrush::Gray => crate::gdi::brush::gray_brush(),
     }
@@ -846,6 +848,11 @@ pub fn def_window_proc(window: Option<&Arc<Window>>, message: u32, wparam: u32, 
     }
     match (message, window) {
         (WM_DEVICECHANGE, _) => Ok(1),
+        (WM_SYSCOLORCHANGE, Some(window)) => {
+            let flags = RDW_FRAME | RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN;
+            crate::paint::redraw_window(window, None, None, flags);
+            Ok(0)
+        }
         (abi::user::WM_CTLCOLORMSGBOX..=abi::user::WM_CTLCOLORSTATIC, _) => {
             Ok(control_color(wparam, message - abi::user::WM_CTLCOLORMSGBOX))
         }

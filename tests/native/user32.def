@@ -166,6 +166,7 @@ SetMenuInfo@8
 SetProcessWindowStation@4
 SetScrollInfo@16
 SetScrollPos@16
+SetSysColors@12
 SetSystemTimer@16
 SetThreadDesktop@4
 SetTimer@16
