@@ -10,6 +10,8 @@
      the DHCP server of QEMU offers;
    - the card gets that address, then a gateway: what is told, and what can be
      reached with them, then without them;
+   - the machines that answered it, as `arp -a` shows them: the gateway is one before
+     anything goes by it;
    - the address taken away and given back, as at each renewal of a lease: a
      connection that was open goes on.
 
@@ -46,6 +48,7 @@ static union {
     MIB_IFTABLE interfaces;
     MIB_IPADDRTABLE addresses;
     MIB_IPFORWARDTABLE routes;
+    MIB_IPNETTABLE neighbours;
 } told;
 
 static DWORD card;
@@ -101,6 +104,29 @@ static void routes(const char *when)
         MIB_IPFORWARDROW *row = &told.routes.table[i];
         DbgPrint(TAG "%s: route %d.%d.%d.%d/%d.%d.%d.%d by %d.%d.%d.%d, interface %lu\n", when, QUAD(row->dwForwardDest),
                  QUAD(row->dwForwardMask), QUAD(row->dwForwardNextHop), row->dwForwardIfIndex);
+    }
+}
+
+/* The machines that told the card where they are, once the gateway is one. Not to be
+   asked before one of them did: iphlpapi would read past its own memory. */
+static void neighbours(void)
+{
+    DWORD error, i, gateway = 0;
+    ULONG size;
+    while (!gateway) {
+        size = sizeof(told);
+        error = GetIpNetTable(&told.neighbours, &size, TRUE);
+        if (error) FAIL("GetIpNetTable: %lu", error);
+        for (i = 0; i < told.neighbours.dwNumEntries; i++)
+            if (told.neighbours.table[i].dwAddr == NET(GATEWAY)) gateway = 1;
+        if (!gateway) Sleep(20);
+    }
+    for (i = 0; i < told.neighbours.dwNumEntries; i++) {
+        MIB_IPNETROW *row = &told.neighbours.table[i];
+        unsigned char *mac = row->bPhysAddr;
+        DbgPrint(TAG "neighbour %d.%d.%d.%d: station %02x:%02x:%02x:%02x:%02x:%02x of %lu bytes, type %lu, interface %lu\n",
+                 QUAD(row->dwAddr), mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], row->dwPhysAddrLen, row->dwType,
+                 row->dwIndex);
     }
 }
 
@@ -199,6 +225,7 @@ void WINAPI GuiStartup(void)
     set_route(CreateIpForwardEntry);
     adapters("an address");
     routes("an address");
+    neighbours();
     NEED(GetBestInterface(NET(FAR_AWAY), &best) == 0, "GetBestInterface");
     DbgPrint(TAG "gateway: far away, %d then %d, by the interface %lu\n", far_away, say(datagrams, FAR_AWAY), best);
 

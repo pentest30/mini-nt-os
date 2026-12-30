@@ -162,8 +162,8 @@ jobs:
             native: true
           - name: the clock against the RTC, the timer calibrated on three clocks (M8)
             args: --scenario clock-rtc
-          - name: Sleep(1), a wait and a multimedia timer of 1 ms (M8, ADR-028)
-            args: --scenario timer-resolution
+          - name: Sleep(1), a wait and a multimedia timer of 1 ms, waits until a time of day (M5, M8)
+            args: --scenario timer-resolution --scenario absolute-timeout
             userland: true
             native: true
           - name: the boot splash, Mino's logo and its backdrop
@@ -412,7 +412,7 @@ jobs:
             userland: true
             native: true
           - name: many threads, their priorities and stacks, what a process destroys (M6, M7)
-            args: --scenario many-threads --scenario thread-priority --scenario thread-stack --scenario destroy
+            args: --scenario many-threads --scenario thread-priority --scenario thread-stack --scenario suspend-wait --scenario destroy
             userland: true
             native: true
           - name: "the installer: its pages, its copy, the reboot from the target"

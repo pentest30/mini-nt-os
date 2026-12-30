@@ -94,6 +94,9 @@ impl Traffic {
 /// The port of DHCP's clients (RFC 2131).
 const DHCP_CLIENT: u16 = 68;
 
+/// How many machines [`Wire::heard`] tells at most: as many as `smoltcp` knows.
+const HEARD: usize = 32;
+
 pub(crate) struct Wire {
     port: Port,
     /// The frame being received: apart, for the stack reads it while it sends
@@ -114,6 +117,8 @@ struct Port {
     /// The neighbours that the connections go by, those that datagrams wait for,
     /// and whom `smoltcp` asked for since [`Wire::ask`].
     neighbours: BTreeMap<Ipv4Addr, Neighbour>,
+    /// Who told the stack where it is, the last at the end, [`HEARD`] at most.
+    heard: VecDeque<(Ipv4Addr, MacAddress)>,
     /// The time of the poll, in 100 ns.
     now: u64,
     /// The card has no address yet, or no more.
@@ -156,6 +161,7 @@ impl Wire {
             own: Vec::new(),
             local: VecDeque::new(),
             neighbours: BTreeMap::new(),
+            heard: VecDeque::new(),
             now: 0,
             unnamed: true,
             traffic: Default::default(),
@@ -163,8 +169,12 @@ impl Wire {
         Self { port, buffer: Box::new([0; MAXIMUM_FRAME]), looked: None }
     }
 
-    /// The stack's addresses change to `own`, and it forgets its neighbours.
+    /// The stack's addresses change to `own`, and it forgets its neighbours; those
+    /// of the same addresses are told all the same ([`Wire::heard`]).
     pub(crate) fn set_own(&mut self, own: Vec<Ipv4Addr>) {
+        if self.port.own != own {
+            self.port.heard.clear();
+        }
         self.port.own = own;
         self.port.neighbours.clear();
     }
@@ -202,6 +212,20 @@ impl Wire {
             }
             port.send(&request((port.address, own), address));
         }
+    }
+
+    /// Asks, from `own`, for a neighbour that nothing goes by yet. Without room on
+    /// the card, nobody is asked.
+    pub(crate) fn call(&mut self, own: Ipv4Addr, neighbour: Ipv4Addr) {
+        if self.port.ready() {
+            self.port.send(&request((self.port.address, own), neighbour));
+        }
+    }
+
+    /// Who told the stack where it is, by an ARP packet, since it has its
+    /// addresses.
+    pub(crate) fn heard(&self) -> impl Iterator<Item = (Ipv4Addr, MacAddress)> + '_ {
+        self.port.heard.iter().copied()
     }
 
     /// Tells the stack, by the local loop, that its own addresses are at its
@@ -305,10 +329,15 @@ impl Port {
         }
         let station = ethernet.dst_addr();
         let hears = station == EthernetAddress(self.address) || !station.is_unicast();
-        if let Some((from, _)) = told(&ethernet).filter(|(_, to)| hears && self.own.contains(to)) {
+        if let Some((from, station, _)) = told(&ethernet).filter(|(.., to)| hears && self.own.contains(to)) {
             if let Some(neighbour) = self.neighbours.get_mut(&from) {
                 neighbour.heard = Some(self.now);
             }
+            self.heard.retain(|&(address, _)| address != from);
+            if self.heard.len() == HEARD {
+                self.heard.pop_front();
+            }
+            self.heard.push_back((from, station));
         }
         true
     }
@@ -354,16 +383,17 @@ fn readdress(frame: &mut [u8], station: MacAddress) {
     packet.fill_checksum();
 }
 
-/// Whom an ARP packet tells the place of, and to whom, if `smoltcp` believes it:
+/// Whom an ARP packet tells the place of, that place, and to whom, if `smoltcp` believes it:
 /// it ignores an unknown operation, and a group's address.
-fn told(frame: &EthernetFrame<&[u8]>) -> Option<(Ipv4Addr, Ipv4Addr)> {
+fn told(frame: &EthernetFrame<&[u8]>) -> Option<(Ipv4Addr, MacAddress, Ipv4Addr)> {
     if frame.ethertype() != EthernetProtocol::Arp {
         return None;
     }
     match ArpRepr::parse(&ArpPacket::new_checked(frame.payload()).ok()?).ok()? {
         ArpRepr::EthernetIpv4 { operation: ArpOperation::Unknown(_), .. } => None,
         ArpRepr::EthernetIpv4 { source_hardware_addr, source_protocol_addr, target_protocol_addr, .. } => {
-            source_hardware_addr.is_unicast().then_some((source_protocol_addr, target_protocol_addr))
+            let told = (source_protocol_addr, source_hardware_addr.0, target_protocol_addr);
+            source_hardware_addr.is_unicast().then_some(told)
         }
         _ => None,
     }
