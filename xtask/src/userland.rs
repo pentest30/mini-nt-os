@@ -203,6 +203,10 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         "control.exe",
         "rundll32.exe",
         "desk.cpl",
+        // The names of the Appearance page's schemes and sizes, which the
+        // default profile gives as strings of this DLL. Without it, the page
+        // shows a scheme's old name in the place of its size (« Normal »).
+        "themeui.dll",
         // The screen savers, which the panel lists by looking for *.scr in
         // system32, and winlogon starts. ReactOS's others draw by OpenGL
         // (3dtext, butterflies, cylfrac, ssstars): opengl32 and glu32 would

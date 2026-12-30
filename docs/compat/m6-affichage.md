@@ -115,6 +115,8 @@ redonne les 31 couleurs, une à une. Un profil neuf n'en a aucune : le bureau ga
 - **Un premier effet enregistré garde les autres.** Sans `UserPreferencesMask` dans le profil, le noyau part du masque par
   défaut ; ReactOS part de 0, et un seul réglage éteint tous les autres à la session suivante.
 - **`userinit` redonne des couleurs déjà en place** : rien n'est repeint quand rien ne change.
+- **`themeui.dll`** : le profil y prend le nom des combinaisons et de leur taille. Sans elle, « Font size » répétait le nom
+  de la combinaison. `xtask` la met sur le disque.
 
 ### Ce que le profil change
 
@@ -124,7 +126,8 @@ titre de 18 pixels au lieu de 19, et des icônes tous les 75 pixels au lieu de 6
 ### Le vérifier
 
 - `system-colors` (`tests/native/syscolr1.c`) : SetSysColors et les pinceaux, les tailles et les polices lues, écrites,
-  relues du registre, puis les pixels du cadre d'une fenêtre ; un thread qui ne lit plus ses messages ne retient rien.
+  relues du registre, puis les pixels du cadre d'une fenêtre. À la fin, une couleur et une taille changent et s'annoncent
+  comme le fait « Apply », pendant qu'un thread ne lit pas ses messages : les appels reviennent sans l'attendre.
 - `desktop-appearance` : le vrai panneau, ouvert depuis le bureau par Win+R et « control desk.cpl,,2 ». La combinaison
   Brick y est choisie au clavier. Le courant est coupé une fois tout écrit, et le bureau rouge et la barre des tâches beige
   sont encore là au démarrage suivant.

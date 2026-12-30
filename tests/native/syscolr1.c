@@ -18,8 +18,9 @@
  * 7. the effects: the flat menus, the dragged windows, the smoothed fonts;
  * 8. what is refused: arrays and records that cannot be read, which change
  *    nothing; no colour at all is no error;
- * 9. a higher caption while another thread, which has a window, does not read
- *    its messages: the call does not wait for it, and the frame of its window
+ * 9. a colour and a higher caption, announced as the Apply button does, while
+ *    another thread, which has a window, does not read its messages for up to a
+ *    minute: the calls are back within ten seconds, and the frame of its window
  *    follows when it reads them again. Both windows are painted again, though
  *    nothing else asks for it.
  * Each result goes to the debug port (DbgPrint), where the scenario looks
@@ -54,6 +55,7 @@ typedef unsigned char BYTE;
 #define COLOR_BACKGROUND 1
 #define COLOR_ACTIVECAPTION 2
 #define COLOR_WINDOW 5
+#define COLOR_APPWORKSPACE 12
 #define COLOR_GRADIENTACTIVECAPTION 27
 #define SM_CYCAPTION 4
 #define SM_CXICONSPACING 38
@@ -113,6 +115,7 @@ __declspec(dllimport) HANDLE __stdcall GetModuleHandleW(const WCHAR *name);
 __declspec(dllimport) void *__stdcall GetProcAddress(HANDLE module, const char *name);
 __declspec(dllimport) HANDLE __stdcall LoadLibraryW(const WCHAR *name);
 __declspec(dllimport) void __stdcall Sleep(DWORD milliseconds);
+__declspec(dllimport) DWORD __stdcall GetTickCount(void);
 __declspec(dllimport) HANDLE __stdcall CreateThread(void *security, DWORD stack, DWORD(__stdcall *start)(void *),
                                                     void *param, DWORD flags, DWORD *id);
 __declspec(dllimport) HANDLE __stdcall CreateEventW(void *security, BOOL manual, BOOL set, const WCHAR *name);
@@ -254,7 +257,7 @@ void __stdcall GuiStartup(void)
     REG_QUERY_VALUE query_value;
     UPDATE_PER_USER update_per_user;
     RECT all = {0, 0, 8, 8};
-    DWORD size, type, mask, error_colours, error_metrics;
+    DWORD size, type, mask, error_colours, error_metrics, ticks;
     BOOL set, got, same = 1, painted = 1, flat, flat_before, drag, smooth, gradient;
     int i, before, still, mine;
 
@@ -378,12 +381,19 @@ void __stdcall GuiStartup(void)
     same = WaitForSingleObject(created, 30000) == 0 && its_window;
     before = client_height(its_window);
     metrics.caption_height = 40;
-    set = SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof metrics, &metrics, 0);
+    mine = COLOR_APPWORKSPACE;
+    ticks = GetTickCount();
+    set = SetSysColors(1, &mine, values)
+        && SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof metrics, &metrics, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    ticks = GetTickCount() - ticks;
+    if (ticks >= 10000)
+        DbgPrint("[system-colors] step 9: the calls took %lu ms\n", ticks);
+    set = set && ticks < 10000;
     still = before - client_height(its_window);
     SetEvent(released);
     got = WaitForSingleObject(followed, 30000) == 0;
     pump();
-    DbgPrint("[system-colors] step 9: a busy thread %d, the call back %d, its client area %d lower, then %d %d lower\n",
+    DbgPrint("[system-colors] step 9: a busy thread %d, the calls back %d, its client area %d lower, then %d %d lower\n",
              same, set, still, got, before - client_height(its_window));
     DbgPrint("[system-colors] step 9: painted again: mine %d, its own %d\n", whole_caption(X), whole_caption(ITS_X));
 

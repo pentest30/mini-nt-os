@@ -4,9 +4,12 @@
   `ntoskrnl` ; [`compat/m6-affichage.md`](compat/m6-affichage.md#les-couleurs-les-tailles-et-les-polices)). Deux remarques de
   la revue de la PR 389, traitées après sa fusion.
   - **Fait** : la fenêtre d'un autre thread refait son cadre elle-même, quand il lit sa file, et se repeint. Un premier effet
-    enregistré ne coupe plus les autres à la session suivante.
-  - **Vérifié** le 2026-12-30 (Intel, WHPX) : `system-colors`, avec un thread qui ne lit plus ses messages, et
-    `desktop-appearance`.
+    enregistré ne coupe plus les autres à la session suivante. « Font size » dit « Normal » (`themeui.dll` sur le disque).
+  - **Vérifié** le 2026-12-30 (Intel, WHPX) : `system-colors`, avec un thread qui ne lit plus ses messages,
+    `desktop-appearance`, `desktop-wallpaper` et `desktop-screensaver`. À la main, l'image de fond, les couleurs, la taille des
+    titres et l'écran de veille changés ensemble sont tous là après un redémarrage.
+  - **À savoir** : une image de fond demande 6 Mio libres sur `C:`, et le panneau ne dit rien quand ils manquent. Une image de
+    `cargo xtask image` sans `--apps` n'en a que 4.
 - **L'aperçu du panneau Affichage est complet** (`claude/apercu-apparence`, M6, `win32k`, `ntoskrnl`, `abi` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 62). L'onglet Appearance montrait ses fenêtres sans dégradé ni
   bords, et l'écran de veille « Circles » restait noir.
