@@ -542,6 +542,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   M6, étape 60 : les pinceaux d'un motif monochrome de 8 × 8 pixels (`brush::pattern_of`, lu à la création) et leur origine
   (`DcState::brush_origin` : SetBrushOrgEx, en lot) ; le fond des barres de défilement de Firefox 52 était noir ; scénario
   `bitmap`.
+  M6, étape 62 : GDI ne décode plus un bitmap entier : il dessine et lit par tuiles ce que l'appel touche
+  (`gdi::tiles`, `Bitmap::tile`, `Surface::draw_in`, `Surface::read` ; `Surface::raw_pixels` seulement pour un petit
+  bitmap), et ce qui doit tenir d'un bloc se demande par `tiles::room_for` ou `tiles::pixels`, qui échouent. Un programme
+  arrêtait le système avec un grand bitmap d'un bit, ou une étendue démesurée donnée à StretchBlt ; scénario `bitmap-big`
+  (`tests/native/bigbmp1.c`).
   M6, étape 58 : GetMessagePos et GetMessageTime (`queue::QueueState::note_last` : la place et la date du dernier message
   sorti) ; `comctl32` donne cette place à WM_CONTEXTMENU, et `shell32`, en (0, 0), sélectionnait tous les fichiers ; un
   message posté, une touche et WM_TIMER sont à la place du curseur ; scénario `listview`.
@@ -1115,7 +1120,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   lettre même sans disque, le lecteur interrogé à chaque ouverture ; un volume (`io::iso_volume`) ne lit que son disque
   (`DiscReader`) : un autre à sa place, et ses fichiers rendent `STATUS_WRONG_VOLUME`. Les réponses sont celles de
   Windows 11, mesurées ; ne pas lire le `cdfs` de ReactOS, qui est de Microsoft. Scénario `cd-rom`
-  (`tests/native/cd1.c`). Pas encore : un lecteur SATA, `\\.\D:`, les noms courts d'un disque Joliet.
+  (`tests/native/cd1.c`). Un lecteur SATA passe par `drivers/storage/ahci` (`ahci::cd::CdDrive`, PACKET, les secteurs en DMA) ;
+  scénario `cd-rom-sata`. Pas encore : `\\.\D:`, les noms courts d'un disque Joliet.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
@@ -1251,7 +1257,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - `ramdisk-free = MiB` : la place libre du disque RAM (4 Mio sinon) ; le chargeur en prend un de 128 Mio au plus, et
   `xtask` refuse d'en construire un plus grand (scénario `large-ramdisk`).
 - `cd = 1` : un lecteur de CD, l'esclave du canal IDE secondaire, avec le premier des deux disques que fait `xtask`
-  (`xtask/src/cd.rs`) ; dans `keys`, `cd:2` met l'autre à sa place, `cd:eject` le sort (scénario `cd-rom`).
+  (`xtask/src/cd.rs`) ; dans `keys`, `cd:2` met l'autre à sa place, `cd:eject` le sort (scénario `cd-rom`). `cd = ahci` : un
+  lecteur SATA, derrière un contrôleur AHCI (scénario `cd-rom-sata`).
 - `disk-bus = ahci` (avec `disk = installed`, `foreign` ou `ntfs-data`) : ce disque est derrière un contrôleur AHCI de QEMU
   (`ich9-ahci`, SATA) au lieu du contrôleur IDE (scénario `ahci-system`) ; `disk-bus = nvme` : c'est un disque NVMe (scénario
   `nvme-system`).

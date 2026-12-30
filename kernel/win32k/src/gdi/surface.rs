@@ -12,27 +12,33 @@
 //!
 //! Une DIB section de 1, 4 ou 8 bits par pixel ([`Format::Indexed`]) garde
 //! des index dans sa table de couleurs, comme son processus les lit et les
-//! écrit : le moteur dessine sur ses pixels décodés en 32 bits
-//! ([`decode_indexed`]), puis réécrit les pixels changés par l'index de la
-//! couleur la plus proche ([`encode_indexed`], [`nearest_index`]). C'est le
+//! écrit : le moteur dessine sur ses pixels décodés en 32 bits, puis réécrit
+//! les pixels changés par l'index de la couleur la plus proche
+//! ([`nearest_index`]). C'est le
 //! format d'une liste d'images ILC_COLOR4 ou ILC_COLOR8 de `comctl32` (celle
 //! du gestionnaire des tâches).
 //!
 //! Un bitmap de 24 bits par pixel ([`Format::Bgr`] : une DIB section, ou
 //! CreateBitmap de 24 bits) garde ses pixels en BGR, trois octets, ses
 //! lignes alignées sur 32 bits ; le moteur dessine de même sur ses pixels
-//! décodés en 32 bits ([`decode_bgr`]), puis réécrit ceux qui ont changé
-//! ([`encode_bgr`]). C'est la profondeur des images de la LCL de Lazarus
+//! décodés en 32 bits, puis réécrit ceux qui ont changé. C'est la profondeur
+//! des images de la LCL de Lazarus
 //! (PeaZip), qui n'avait sinon que des bitmaps nuls.
 //!
 //! Une DIB section de 16 bits par pixel ([`Format::Rgb16`]) garde ses pixels
 //! sous trois masques : 5-5-5 en BI_RGB ([`RGB555_MASKS`]), ceux de
 //! BI_BITFIELDS sinon (5-6-5, ou tout masque de bits consécutifs qui ne se
 //! chevauchent pas : [`masks_fit_16`]). Le moteur dessine de même sur ses
-//! pixels décodés en 32 bits ([`decode_rgb16`] : une composante de `n` bits
-//! étendue à 8 bits par arrondi, comme les tables 5 → 8 de ReactOS), puis
-//! réécrit ceux qui ont changé ([`encode_rgb16`] : les bits hauts de chaque
-//! composante, comme EXLATEOBJ_iXlateRGBto555 et RGBto565).
+//! pixels décodés en 32 bits (une composante de `n` bits étendue à 8 bits par
+//! arrondi, comme les tables 5 → 8 de ReactOS), puis réécrit ceux qui ont
+//! changé ([`pack_rgb16`] : les bits hauts de chaque composante, comme
+//! EXLATEOBJ_iXlateRGBto555 et RGBto565).
+//!
+//! Un programme choisit la taille de ses bitmaps : jamais un bitmap entier ne
+//! se décode ni ne se recopie d'un bloc. [`Surface::draw_in`] et
+//! [`Surface::read`] vont par tuiles (`super::tiles`), sur la seule partie
+//! demandée ; un bitmap que la mémoire ne tient pas se refuse
+//! ([`insert_kernel_bitmap`]).
 //!
 //! Un bitmap n'est choisi que dans un DC à la fois (`hdc` du SURFACE) ; on
 //! ne le supprime pas tant qu'il y est choisi (ce que dit la documentation
@@ -52,15 +58,16 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use abi::gdi::{objt, BitmapInfoHeader32, BI_BITFIELDS, BI_RGB, LO_BITMAP_TYPE};
-use abi::ntstatus::{NtStatus, STATUS_INVALID_PARAMETER};
+use abi::ntstatus::{NtStatus, STATUS_INVALID_PARAMETER, STATUS_NO_MEMORY};
 use abi::winerror::{ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_PARAMETER};
 use hal::sync::KSpinLock;
 use mm::section::Section;
 use mm::system_view::{self, SystemView};
 use mm::vad::PageProtect;
 
-use super::dib::{Bitmap, ColorRef, PixelLayout};
+use super::dib::{Bitmap, ColorRef, PixelLayout, Rect, SRCCOPY};
 use super::handles::{self, Object, OWNER_PUBLIC};
+use super::tiles::{self, Order};
 
 /// Les pixels d'un bitmap.
 enum Pixels {
@@ -101,49 +108,104 @@ impl Format {
         }
     }
 
-    /// Les pixels BGRX (l'octet haut à zéro, sauf en 32 bits), la ligne du
-    /// haut d'abord, de `bytes`, une DIB de `width` × `height` pixels de ce
-    /// format.
-    fn decode(&self, bytes: &[u8], size: (u32, u32), bottom_up: bool) -> Vec<u32> {
+    /// Les pixels BGRX (l'octet haut à zéro, sauf en 32 bits) de `line`, une
+    /// ligne de ce format, à partir de sa colonne `left`, dans `out`. Un index
+    /// hors de la table donne le noir.
+    fn decode_row(&self, line: &[u8], left: usize, out: &mut [u32]) {
         match self {
-            Format::Indexed { bit_count, palette } => decode_indexed(bytes, size, *bit_count, palette, bottom_up),
-            Format::Bgr => decode_bgr(bytes, size, bottom_up),
-            Format::Rgb16 { masks } => decode_rgb16(bytes, size, *masks, bottom_up),
             Format::Bgrx => {
-                let (w, h) = (size.0 as usize, size.1 as usize);
-                let mut pixels = Vec::with_capacity(w * h);
-                for y in 0..h {
-                    let line = &bytes[memory_line(y, h, bottom_up) * w * 4..][..w * 4];
-                    pixels.extend(line.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])));
+                for (pixel, p) in out.iter_mut().zip(line[4 * left..].chunks_exact(4)) {
+                    *pixel = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
                 }
-                pixels
+            }
+            Format::Indexed { bit_count, palette } => {
+                let mask = (1u16 << bit_count) - 1;
+                for (x, pixel) in (left..).zip(out) {
+                    let (at, shift) = index_place(x, *bit_count);
+                    let index = (u16::from(line[at]) >> shift) & mask;
+                    let color = palette.get(usize::from(index)).copied().unwrap_or(ColorRef::rgb(0, 0, 0));
+                    *pixel = PixelLayout::Bgrx.pixel(color);
+                }
+            }
+            Format::Bgr => {
+                for (pixel, p) in out.iter_mut().zip(line[3 * left..].chunks_exact(3)) {
+                    *pixel = u32::from_le_bytes([p[0], p[1], p[2], 0]);
+                }
+            }
+            Format::Rgb16 { masks: [red, green, blue] } => {
+                for (pixel, p) in out.iter_mut().zip(line[2 * left..].chunks_exact(2)) {
+                    let word = u32::from(u16::from_le_bytes([p[0], p[1]]));
+                    *pixel = u32::from_le_bytes([expand(word, *blue), expand(word, *green), expand(word, *red), 0]);
+                }
             }
         }
     }
 
-    /// Réécrit dans `bytes`, une DIB de `width` × `height` pixels de ce
-    /// format, les pixels de `after` (BGRX, la ligne du haut d'abord) qui
-    /// diffèrent de `before`.
-    fn encode(&self, bytes: &mut [u8], size: (u32, u32), bottom_up: bool, before: &[u32], after: &[u32]) {
-        match self {
-            Format::Indexed { bit_count, palette } => {
-                encode_indexed(bytes, size, (*bit_count, palette), bottom_up, before, after);
-            }
-            Format::Bgr => encode_bgr(bytes, size, bottom_up, before, after),
-            Format::Rgb16 { masks } => encode_rgb16(bytes, size, *masks, bottom_up, before, after),
-            Format::Bgrx => {
-                let (w, h) = (size.0 as usize, size.1 as usize);
-                for y in 0..h {
-                    let base = memory_line(y, h, bottom_up) * w * 4;
-                    for x in 0..w {
-                        let at = y * w + x;
-                        if before[at] != after[at] {
-                            bytes[base + 4 * x..][..4].copy_from_slice(&after[at].to_le_bytes());
-                        }
-                    }
+    /// Réécrit dans `line`, une ligne de ce format, à partir de sa colonne
+    /// `left`, les pixels de `after` (BGRX) qui diffèrent de `before` ; les
+    /// autres gardent leurs octets.
+    fn encode_row(&self, line: &mut [u8], left: usize, before: &[u32], after: &[u32]) {
+        let changed = before.iter().zip(after).zip(left..).filter(|((before, after), _)| before != after);
+        for ((_, &pixel), x) in changed {
+            match self {
+                Format::Bgrx => line[4 * x..][..4].copy_from_slice(&pixel.to_le_bytes()),
+                Format::Indexed { bit_count, palette } => {
+                    let mask = ((1u16 << bit_count) - 1) as u8;
+                    let index = nearest_index(palette, PixelLayout::Bgrx.color(pixel));
+                    let (byte, shift) = index_place(x, *bit_count);
+                    line[byte] = (line[byte] & !(mask << shift)) | ((index & mask) << shift);
+                }
+                Format::Bgr => line[3 * x..][..3].copy_from_slice(&pixel.to_le_bytes()[..3]),
+                Format::Rgb16 { masks } => {
+                    line[2 * x..][..2].copy_from_slice(&pack_rgb16(pixel, *masks).to_le_bytes());
                 }
             }
         }
+    }
+
+    /// Les pixels de `tile`, une partie de la DIB `bytes` de ce format rangée
+    /// selon `lines`, dans `out`, ligne par ligne ([`decode_row`](Self::decode_row)).
+    fn decode(&self, bytes: &[u8], lines: Lines, tile: Rect, out: &mut [u32]) {
+        for (y, out) in (tile.top..tile.bottom).zip(out.chunks_exact_mut(tile.width())) {
+            self.decode_row(&bytes[lines.place(y, self.bit_count())], tile.left as usize, out);
+        }
+    }
+
+    /// Réécrit les pixels de `tile` qui ont changé, de `before` à `after`,
+    /// rangés comme les rend [`decode`](Self::decode).
+    fn encode(&self, bytes: &mut [u8], lines: Lines, tile: Rect, before: &[u32], after: &[u32]) {
+        let rows = before.chunks_exact(tile.width()).zip(after.chunks_exact(tile.width()));
+        for (y, (before, after)) in (tile.top..tile.bottom).zip(rows) {
+            self.encode_row(&mut bytes[lines.place(y, self.bit_count())], tile.left as usize, before, after);
+        }
+    }
+}
+
+/// Où sont les lignes d'une DIB dans ses octets.
+#[derive(Clone, Copy, Debug)]
+struct Lines {
+    width: u32,
+    height: u32,
+    /// La ligne du haut est la dernière en mémoire.
+    bottom_up: bool,
+}
+
+impl Lines {
+    /// Le rang en mémoire de la ligne `y`, depuis le haut de la DIB.
+    fn rank(self, y: i32) -> usize {
+        let y = y as usize;
+        if self.bottom_up {
+            self.height as usize - 1 - y
+        } else {
+            y
+        }
+    }
+
+    /// Les octets de la ligne `y`, de pixels de `bit_count` bits.
+    fn place(self, y: i32, bit_count: u16) -> core::ops::Range<usize> {
+        let stride = stride(self.width, bit_count);
+        let first = self.rank(y) * stride;
+        first..first + stride
     }
 }
 
@@ -195,46 +257,6 @@ pub fn pack_rgb16(pixel: u32, [red, green, blue]: [u32; 3]) -> u16 {
     (narrow(r, red) | narrow(g, green) | narrow(b, blue)) as u16
 }
 
-/// Les pixels BGRX (l'octet haut à zéro), la ligne du haut d'abord, de la
-/// DIB de 16 bits `bytes` de `width` × `height` pixels sous `masks` (rouge,
-/// vert, bleu).
-pub fn decode_rgb16(bytes: &[u8], (width, height): (u32, u32), masks: [u32; 3], bottom_up: bool) -> Vec<u32> {
-    let (w, h, line_bytes) = (width as usize, height as usize, stride(width, 16));
-    let [red, green, blue] = masks;
-    let mut pixels = Vec::with_capacity(w * h);
-    for y in 0..h {
-        let line = &bytes[memory_line(y, h, bottom_up) * line_bytes..][..line_bytes];
-        for x in 0..w {
-            let word = u32::from(u16::from_le_bytes([line[2 * x], line[2 * x + 1]]));
-            pixels.push(u32::from_le_bytes([expand(word, blue), expand(word, green), expand(word, red), 0]));
-        }
-    }
-    pixels
-}
-
-/// Réécrit dans la DIB de 16 bits `bytes` (sous `masks`) les pixels de
-/// `after` (BGRX, la ligne du haut d'abord) qui diffèrent de `before`
-/// ([`pack_rgb16`]).
-pub fn encode_rgb16(
-    bytes: &mut [u8],
-    (width, height): (u32, u32),
-    masks: [u32; 3],
-    bottom_up: bool,
-    before: &[u32],
-    after: &[u32],
-) {
-    let (w, h, line_bytes) = (width as usize, height as usize, stride(width, 16));
-    for y in 0..h {
-        let base = memory_line(y, h, bottom_up) * line_bytes;
-        for x in 0..w {
-            let at = y * w + x;
-            if before[at] != after[at] {
-                bytes[base + 2 * x..][..2].copy_from_slice(&pack_rgb16(after[at], masks).to_le_bytes());
-            }
-        }
-    }
-}
-
 /// L'index de `palette` dont la couleur est `color`, sinon la plus proche
 /// (la plus petite somme des carrés des écarts) ; le premier à égalité.
 pub fn nearest_index(palette: &[ColorRef], color: ColorRef) -> u8 {
@@ -260,99 +282,6 @@ pub fn nearest_index(palette: &[ColorRef], color: ColorRef) -> u8 {
 fn index_place(x: usize, bit_count: u16) -> (usize, u32) {
     let bit = x * usize::from(bit_count);
     (bit / 8, (8 - u32::from(bit_count)) - (bit % 8) as u32)
-}
-
-/// La ligne en mémoire de la ligne `y` (depuis le haut) d'une DIB de `height`
-/// lignes.
-fn memory_line(y: usize, height: usize, bottom_up: bool) -> usize {
-    if bottom_up {
-        height - 1 - y
-    } else {
-        y
-    }
-}
-
-/// Les pixels BGRX, la ligne du haut d'abord, de la DIB indexée `bytes` de
-/// `width` × `height` pixels de `bit_count` bits ; un index hors de `palette`
-/// donne le noir.
-pub fn decode_indexed(
-    bytes: &[u8],
-    (width, height): (u32, u32),
-    bit_count: u16,
-    palette: &[ColorRef],
-    bottom_up: bool,
-) -> Vec<u32> {
-    let (w, h, line_bytes) = (width as usize, height as usize, stride(width, bit_count));
-    let mask = (1u16 << bit_count) - 1;
-    let mut pixels = Vec::with_capacity(w * h);
-    for y in 0..h {
-        let line = &bytes[memory_line(y, h, bottom_up) * line_bytes..][..line_bytes];
-        for x in 0..w {
-            let (at, shift) = index_place(x, bit_count);
-            let index = (u16::from(line[at]) >> shift) & mask;
-            let color = palette.get(usize::from(index)).copied().unwrap_or(ColorRef::rgb(0, 0, 0));
-            pixels.push(PixelLayout::Bgrx.pixel(color));
-        }
-    }
-    pixels
-}
-
-/// Réécrit dans la DIB indexée `bytes` les pixels de `after` (BGRX, la ligne
-/// du haut d'abord) qui diffèrent de `before`, par l'index de leur couleur
-/// la plus proche dans `palette` ; les autres gardent leur index.
-pub fn encode_indexed(
-    bytes: &mut [u8],
-    (width, height): (u32, u32),
-    (bit_count, palette): (u16, &[ColorRef]),
-    bottom_up: bool,
-    before: &[u32],
-    after: &[u32],
-) {
-    let (w, h, line_bytes) = (width as usize, height as usize, stride(width, bit_count));
-    let mask = ((1u16 << bit_count) - 1) as u8;
-    for y in 0..h {
-        let base = memory_line(y, h, bottom_up) * line_bytes;
-        for x in 0..w {
-            let at = y * w + x;
-            if before[at] == after[at] {
-                continue;
-            }
-            let index = nearest_index(palette, PixelLayout::Bgrx.color(after[at]));
-            let (byte, shift) = index_place(x, bit_count);
-            let cell = &mut bytes[base + byte];
-            *cell = (*cell & !(mask << shift)) | ((index & mask) << shift);
-        }
-    }
-}
-
-/// Les pixels BGRX (l'octet haut à zéro), la ligne du haut d'abord, de la
-/// DIB de 24 bits `bytes` de `width` × `height` pixels.
-pub fn decode_bgr(bytes: &[u8], (width, height): (u32, u32), bottom_up: bool) -> Vec<u32> {
-    let (w, h, line_bytes) = (width as usize, height as usize, stride(width, 24));
-    let mut pixels = Vec::with_capacity(w * h);
-    for y in 0..h {
-        let line = &bytes[memory_line(y, h, bottom_up) * line_bytes..][..line_bytes];
-        for x in 0..w {
-            pixels.push(u32::from_le_bytes([line[3 * x], line[3 * x + 1], line[3 * x + 2], 0]));
-        }
-    }
-    pixels
-}
-
-/// Réécrit dans la DIB de 24 bits `bytes` les pixels de `after` (BGRX, la
-/// ligne du haut d'abord) qui diffèrent de `before` ; leur octet haut
-/// n'a pas de place.
-pub fn encode_bgr(bytes: &mut [u8], (width, height): (u32, u32), bottom_up: bool, before: &[u32], after: &[u32]) {
-    let (w, h, line_bytes) = (width as usize, height as usize, stride(width, 24));
-    for y in 0..h {
-        let base = memory_line(y, h, bottom_up) * line_bytes;
-        for x in 0..w {
-            let at = y * w + x;
-            if before[at] != after[at] {
-                bytes[base + 3 * x..][..3].copy_from_slice(&after[at].to_le_bytes()[..3]);
-            }
-        }
-    }
 }
 
 /// Le DC où un bitmap est choisi (`hdc` du SURFACE), 0 sinon.
@@ -443,24 +372,50 @@ impl Surface {
         self.monochrome
     }
 
+    /// Il a des pixels : il n'est pas le bitmap par défaut.
+    pub fn has_pixels(&self) -> bool {
+        matches!(self.pixels, Pixels::Section { .. })
+    }
+
+    /// Son rectangle entier.
+    pub fn bounds(&self) -> Rect {
+        // Its sides come from the `i32` of a header, or are 4096 at most.
+        Rect::new(0, 0, self.width as i32, self.height as i32)
+    }
+
     /// Ses pixels de 32 bits (BGRX, l'octet haut tel que le processus l'a
     /// écrit dans une DIB section : l'alpha d'une icône), de la ligne du haut
-    /// à celle du bas ; `None` sans pixels (le bitmap par défaut), ou sans
-    /// place pour eux : un programme a choisi leur nombre.
+    /// à celle du bas ; `None` sans pixels (le bitmap par défaut), ou quand la
+    /// mémoire manque. Le programme choisit sa taille : pour en lire une
+    /// partie, [`read`](Self::read).
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL.
-    pub fn raw_pixels(&self) -> Option<alloc::vec::Vec<u32>> {
-        let mut pixels = alloc::vec::Vec::new();
-        pixels.try_reserve_exact(self.width as usize * self.height as usize).ok()?;
-        let drawn = self.draw(|bitmap| {
-            for y in 0..self.height {
-                for x in 0..self.width {
-                    pixels.push(bitmap.pixel(x, y).unwrap_or(0));
-                }
-            }
-        });
-        drawn.then_some(pixels)
+    pub fn raw_pixels(&self) -> Option<Vec<u32>> {
+        if !self.has_pixels() {
+            return None;
+        }
+        let mut pixels = tiles::pixels(tiles::count(self.bounds()))?;
+        self.read(self.bounds(), &mut pixels).then_some(pixels)
+    }
+
+    /// Les pixels de `area`, comme [`raw_pixels`](Self::raw_pixels), dans
+    /// `out`, ligne par ligne ; faux, sans rien lire, sans pixels, si `area`
+    /// sort du bitmap ou si `out` n'est pas de sa taille.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn read(&self, area: Rect, out: &mut [u32]) -> bool {
+        if !self.has_pixels() || area.intersect(&self.bounds()) != area || out.len() != tiles::count(area) {
+            return false;
+        }
+        let mut rest = out;
+        for tile in tiles::tiles(area, tiles::PLACE_PIXELS, Order::default()) {
+            let (now, later) = rest.split_at_mut(tiles::count(tile));
+            self.with_bytes(|bytes| self.format.decode(bytes, self.lines(), tile, now));
+            rest = later;
+        }
+        true
     }
 
     /// Une DIB section (`hSecure`), pas un bitmap du noyau : choisie dans un
@@ -499,49 +454,131 @@ impl Surface {
         self.selected.deselect(hdc);
     }
 
-    /// Appelle `draw` avec sa surface ; faux sans pixels (le bitmap par
-    /// défaut).
+    /// Où sont ses lignes dans ses octets.
+    fn lines(&self) -> Lines {
+        Lines { width: self.width, height: self.height, bottom_up: self.bottom_up }
+    }
+
+    /// Appelle `work` avec ses octets, `drawing` tenu ; `None` sans pixels.
+    fn with_bytes<R>(&self, work: impl FnOnce(&mut [u8]) -> R) -> Option<R> {
+        let Pixels::Section { view, .. } = &self.pixels else { return None };
+        let length = stride(self.width, self.format.bit_count()) * self.height as usize;
+        let _one = self.drawing.lock();
+        // SAFETY: the system view maps at least the DIB's `length` bytes
+        // (`create_dib_section`, `insert_kernel_bitmap`), of pages resident
+        // while the view lives, which is as long as `self`; `drawing` keeps
+        // the kernel to one slice at a time. Another thread of the process,
+        // on another processor (ADR-029), may write through its own view
+        // meanwhile, as on XP: the pixels they both write end as either left
+        // them.
+        Some(work(unsafe { core::slice::from_raw_parts_mut(view.base() as *mut u8, length) }))
+    }
+
+    /// Appelle `work` avec ses pixels de 32 bits, `drawing` tenu ; `None`
+    /// sans pixels, ou s'ils sont d'une autre profondeur.
+    fn with_words<R>(&self, work: impl FnOnce(&mut [u32]) -> R) -> Option<R> {
+        let Pixels::Section { view, .. } = &self.pixels else { return None };
+        if !self.is_in_place() {
+            return None;
+        }
+        let count = self.width as usize * self.height as usize;
+        let _one = self.drawing.lock();
+        // SAFETY: as in `with_bytes`: `count` pixels of 4 bytes, from the
+        // start of a page.
+        Some(work(unsafe { core::slice::from_raw_parts_mut(view.base() as *mut u32, count) }))
+    }
+
+    /// Le moteur dessine sur ses pixels mêmes : ils sont de 32 bits.
+    pub fn is_in_place(&self) -> bool {
+        self.format == Format::Bgrx
+    }
+
+    /// Appelle `draw` avec sa surface entière ; faux, sans l'appeler, sans
+    /// pixels ou si le moteur doit les décoder ([`is_in_place`](Self::is_in_place)).
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL (`draw` y tourne).
-    pub fn draw(&self, mut draw: impl FnMut(&mut Bitmap<'_>)) -> bool {
-        let Pixels::Section { view, .. } = &self.pixels else { return false };
-        let _one = self.drawing.lock();
-        if self.format != Format::Bgrx {
-            // Indexed, 16 or 24 bits: drawn on their pixels decoded in 32
-            // bits, then the changed ones written back.
-            let length = stride(self.width, self.format.bit_count()) * self.height as usize;
-            // SAFETY: the system view maps at least the DIB's `length` bytes
-            // (`create_dib_section`, `insert_kernel_bitmap`), resident while
-            // `self` lives; `drawing` keeps the kernel to one slice at a
-            // time, as below.
-            let bytes = unsafe { core::slice::from_raw_parts_mut(view.base() as *mut u8, length) };
-            let size = (self.width, self.height);
-            let mut pixels = self.format.decode(bytes, size, self.bottom_up);
-            let before = pixels.clone();
-            {
-                let Some(mut bitmap) = Bitmap::new(&mut pixels, self.width, self.height, self.width, PixelLayout::Bgrx)
-                else {
-                    return false;
-                };
-                draw(&mut bitmap);
+    pub fn draw_in_place(&self, draw: impl FnOnce(&mut Bitmap<'_>)) -> bool {
+        self.with_words(|pixels| {
+            if let Some(bitmap) = Bitmap::new(pixels, self.width, self.height, self.width, PixelLayout::Bgrx) {
+                draw(&mut if self.bottom_up { bitmap.bottom_up() } else { bitmap });
             }
-            self.format.encode(bytes, size, self.bottom_up, &before, &pixels);
+        })
+        .is_some()
+    }
+
+    /// [`draw_in`](Self::draw_in) sur le bitmap entier.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL (`draw` y tourne).
+    pub fn draw(&self, draw: impl FnMut(&mut Bitmap<'_>)) -> bool {
+        self.draw_in(self.bounds(), draw)
+    }
+
+    /// Dessine par `draw` ce qui tombe dans `area` : `draw` est appelé avec
+    /// chaque tuile de `area` ([`Bitmap::tile`]), et y fait le même dessin à
+    /// chaque fois. Il ne lit pas la surface ailleurs que là où il écrit.
+    /// Faux sans pixels (le bitmap par défaut), ou quand la mémoire manque
+    /// même pour la plus petite tuile.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL (`draw` y tourne).
+    pub fn draw_in(&self, area: Rect, mut draw: impl FnMut(&mut Bitmap<'_>)) -> bool {
+        if !self.has_pixels() {
+            return false;
+        }
+        let area = area.intersect(&self.bounds());
+        if area.is_empty() {
             return true;
         }
-        let count = self.width as usize * self.height as usize;
-        // SAFETY: the system view maps `view.size()` bytes, at least
-        // `count` pixels (`create_dib_section`), of pages resident while the
-        // view lives, which is as long as `self`; `drawing` keeps the kernel
-        // to one slice at a time. Another thread of the process, on another
-        // processor (ADR-029), may write through its own view meanwhile, as
-        // on XP: the pixels they both write end as either left them.
-        let pixels = unsafe { core::slice::from_raw_parts_mut(view.base() as *mut u32, count) };
-        let Some(bitmap) = Bitmap::new(pixels, self.width, self.height, self.width, PixelLayout::Bgrx) else {
-            return false;
-        };
-        draw(&mut if self.bottom_up { bitmap.bottom_up() } else { bitmap });
+        let size = (self.width, self.height);
+        if self.is_in_place() {
+            let rows = (tiles::PLACE_PIXELS / self.width as usize).max(1);
+            for top in (area.top..area.bottom).step_by(rows) {
+                let band = Rect::new(0, top, self.width as i32, area.bottom.min(top.saturating_add(rows as i32)));
+                self.with_words(|pixels| {
+                    let first = self.lines().rank(if self.bottom_up { band.bottom - 1 } else { band.top });
+                    let pixels = &mut pixels[first * self.width as usize..][..tiles::count(band)];
+                    if let Some(bitmap) = Bitmap::tile(pixels, band, size, PixelLayout::Bgrx) {
+                        draw(&mut if self.bottom_up { bitmap.bottom_up() } else { bitmap });
+                    }
+                });
+            }
+            return true;
+        }
+        // Indexed, 16 or 24 bits: drawn on their pixels decoded in 32 bits,
+        // then the changed ones written back.
+        let Some(mut buffer) = tiles::scratch(2 * tiles::count(area)) else { return false };
+        let half = buffer.len() / 2;
+        let (before, after) = buffer.split_at_mut(half);
+        for tile in tiles::tiles(area, half, Order::default()) {
+            let (before, after) = (&mut before[..tiles::count(tile)], &mut after[..tiles::count(tile)]);
+            self.with_bytes(|bytes| {
+                self.format.decode(bytes, self.lines(), tile, before);
+                after.copy_from_slice(before);
+                if let Some(mut bitmap) = Bitmap::tile(after, tile, size, PixelLayout::Bgrx) {
+                    draw(&mut bitmap);
+                }
+                self.format.encode(bytes, self.lines(), tile, before, after);
+            });
+        }
         true
+    }
+
+    /// Tous ses pixels prennent ceux de `source`, de la même taille ; faux
+    /// quand la mémoire manque, ou sans pixels.
+    fn copy_from(&self, source: &Surface) -> bool {
+        let area = self.bounds().intersect(&source.bounds());
+        let Some(mut buffer) = tiles::scratch(tiles::count(area)) else { return false };
+        tiles::tiles(area, buffer.len(), Order::default()).all(|tile| {
+            let pixels = &mut buffer[..tiles::count(tile)];
+            let size = (source.width, source.height);
+            source.read(tile, pixels)
+                && Bitmap::tile(pixels, tile, size, PixelLayout::Bgrx).is_some_and(|piece| {
+                    let from = (tile.left, tile.top);
+                    self.draw_in(tile, |bitmap| bitmap.blt_from(tile, &piece, from, SRCCOPY, ColorRef(0)))
+                })
+        })
     }
 
     /// Ses pixels quittent la mémoire du processus `pid`, s'il les y a
@@ -645,6 +682,9 @@ pub fn create_dib_section(geometry: DibGeometry, palette: Vec<ColorRef>) -> Resu
     let thread = ps::ethread::current_thread().ok_or(STATUS_INVALID_PARAMETER)?;
     let process = thread.process().clone();
     let size = u64::from(geometry.size).next_multiple_of(0x1000);
+    if !tiles::room_for(size) {
+        return Err(STATUS_NO_MEMORY);
+    }
     let section = Section::create_pagefile(size, PageProtect::READWRITE)?;
     let view = system_view::map(&section, 0, size)?;
     let user = process.with_space(|space| space.map_view(&section, 0, 0, size, PageProtect::READWRITE))??;
@@ -699,46 +739,38 @@ pub fn create_from_bits(
         return Err(STATUS_INVALID_PARAMETER);
     }
     let depth = planes * bits_pixel;
-    let count = width as usize * height as usize;
-    let mut pixels = alloc::vec![0u32; count];
-    match (depth, bits) {
-        (1 | 24 | 32, None) => {}
-        (1, Some(bits)) => {
-            let stride = (width as usize).div_ceil(16) * 2;
-            if bits.len() < stride * height as usize {
-                return Err(STATUS_INVALID_PARAMETER);
-            }
-            for y in 0..height as usize {
-                for x in 0..width as usize {
-                    let bit = bits[y * stride + x / 8] >> (7 - x % 8) & 1;
-                    pixels[y * width as usize + x] = if bit == 0 { 0x0000_0000 } else { 0x00FF_FFFF };
-                }
-            }
-        }
-        (24, Some(bits)) => {
-            let stride = (width as usize * 3).div_ceil(2) * 2;
-            if bits.len() < stride * height as usize {
-                return Err(STATUS_INVALID_PARAMETER);
-            }
-            for y in 0..height as usize {
-                for x in 0..width as usize {
-                    let at = y * stride + 3 * x;
-                    pixels[y * width as usize + x] = u32::from_le_bytes([bits[at], bits[at + 1], bits[at + 2], 0]);
-                }
-            }
-        }
-        (32, Some(bits)) => {
-            if bits.len() < count * 4 {
-                return Err(STATUS_INVALID_PARAMETER);
-            }
-            for (pixel, at) in pixels.iter_mut().zip((0..count).map(|i| i * 4)) {
-                *pixel = u32::from_le_bytes([bits[at], bits[at + 1], bits[at + 2], 0]);
-            }
-        }
+    // The caller's lines are aligned on 16 bits.
+    let line = match depth {
+        1 => (width as usize).div_ceil(16) * 2,
+        24 => (width as usize * 3).div_ceil(2) * 2,
+        32 => width as usize * 4,
         _ => return Err(STATUS_INVALID_PARAMETER),
+    };
+    if bits.is_some_and(|bits| bits.len() < line * height as usize) {
+        return Err(STATUS_INVALID_PARAMETER);
     }
+    let given = |bits: &[u8], x: usize, y: usize| {
+        let line = &bits[y * line..];
+        match depth {
+            1 if line[x / 8] >> (7 - x % 8) & 1 == 0 => 0,
+            1 => 0x00FF_FFFF,
+            24 => u32::from_le_bytes([line[3 * x], line[3 * x + 1], line[3 * x + 2], 0]),
+            _ => u32::from_le_bytes([line[4 * x], line[4 * x + 1], line[4 * x + 2], 0]),
+        }
+    };
     let format = if depth == 24 { Format::Bgr } else { Format::Bgrx };
-    insert_kernel_bitmap(width, height, depth == 1, format, &pixels)
+    insert_kernel_bitmap((width, height), depth == 1, format, |surface| {
+        // Without bits it is black: its pages are zeros.
+        let Some(bits) = bits else { return true };
+        surface.draw(|tile| {
+            let at = tile.bounds();
+            for y in at.top..at.bottom {
+                for x in at.left..at.right {
+                    tile.set_pixel(x as u32, y as u32, given(bits, x as usize, y as usize));
+                }
+            }
+        })
+    })
 }
 
 /// CreateCompatibleBitmap : un bitmap de `width` × `height`, noir,
@@ -766,40 +798,36 @@ pub fn create_compatible(width: u32, height: u32, monochrome: bool) -> Result<u3
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir.
 pub fn copy_bitmap(handle: u32) -> Option<u32> {
     let surface = lock(handle, super::dc::current_pid())?;
-    let (width, height) = surface.size();
-    let pixels = surface.raw_pixels()?;
+    if !surface.has_pixels() {
+        return None;
+    }
     // A copy keeps 16 and 24 bits (and its masks); the others become 32 bits.
     let format = match surface.format() {
         format @ (Format::Bgr | Format::Rgb16 { .. }) => format.clone(),
         Format::Indexed { .. } | Format::Bgrx => Format::Bgrx,
     };
-    insert_kernel_bitmap(width, height, surface.is_monochrome(), format, &pixels).ok()
+    insert_kernel_bitmap(surface.size(), surface.is_monochrome(), format, |copy| copy.copy_from(&surface)).ok()
 }
 
-/// Un bitmap de `pixels` (32 bits, la ligne du haut d'abord) dans une section
-/// vue du noyau seul, au processus courant, rangés en `format` (Bgrx, Bgr ou
-/// Rgb16 : les lignes alignées sur 32 bits).
+/// Un bitmap de `width` × `height` pixels dans une section vue du noyau seul,
+/// au processus courant, rangés en `format` (Bgrx, Bgr ou Rgb16 : les lignes
+/// alignées sur 32 bits) : noir, puis ce que `fill` y met avant que personne
+/// ne le voie. `STATUS_NO_MEMORY` quand la mémoire manque, ou si `fill` rend
+/// faux.
 fn insert_kernel_bitmap(
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
     monochrome: bool,
     format: Format,
-    pixels: &[u32],
+    fill: impl FnOnce(&Surface) -> bool,
 ) -> Result<u32, NtStatus> {
     let thread = ps::ethread::current_thread().ok_or(STATUS_INVALID_PARAMETER)?;
     let process = thread.process().clone();
-    let mut bytes = alloc::vec![0u8; stride(width, format.bit_count()) * height as usize];
-    // Written as changes from black: a black pixel is zeros in every format.
-    let zeros = alloc::vec![0u32; pixels.len()];
-    format.encode(&mut bytes, (width, height), false, &zeros, pixels);
-    let size = (bytes.len() as u64).next_multiple_of(0x1000);
+    let size = (stride(width, format.bit_count()) as u64 * u64::from(height)).next_multiple_of(0x1000);
+    if !tiles::room_for(size) {
+        return Err(STATUS_NO_MEMORY);
+    }
     let section = Section::create_pagefile(size, PageProtect::READWRITE)?;
     let view = system_view::map(&section, 0, size)?;
-    for (at, byte) in bytes.iter().enumerate() {
-        // SAFETY: la vue mappe `size` octets, `bytes` tient, à adresse fixe
-        // tant que la vue vit.
-        unsafe { (view.base() as *mut u8).add(at).write_volatile(*byte) };
-    }
     let surface = Surface {
         width,
         height,
@@ -810,6 +838,9 @@ fn insert_kernel_bitmap(
         selected: Selection::default(),
         drawing: KSpinLock::new(()),
     };
+    if !fill(&surface) {
+        return Err(STATUS_NO_MEMORY);
+    }
     handles::insert(Object::Bitmap(Arc::new(surface)), LO_BITMAP_TYPE, objt::SURF, process.pid())
         .map_err(|_| STATUS_INVALID_PARAMETER)
 }
@@ -838,6 +869,27 @@ pub fn lock(handle: u32, pid: u32) -> Option<Arc<Surface>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Les pixels de toute une DIB, la ligne du haut d'abord.
+    fn decode(format: &Format, bytes: &[u8], (width, height): (u32, u32), bottom_up: bool) -> Vec<u32> {
+        let mut pixels = alloc::vec![0; (width * height) as usize];
+        let whole = Rect::new(0, 0, width as i32, height as i32);
+        format.decode(bytes, Lines { width, height, bottom_up }, whole, &mut pixels);
+        pixels
+    }
+
+    /// Réécrit les pixels de toute une DIB qui ont changé.
+    fn encode(
+        format: &Format,
+        bytes: &mut [u8],
+        (width, height): (u32, u32),
+        bottom_up: bool,
+        before: &[u32],
+        after: &[u32],
+    ) {
+        let whole = Rect::new(0, 0, width as i32, height as i32);
+        format.encode(bytes, Lines { width, height, bottom_up }, whole, before, after);
+    }
 
     fn header(width: i32, height: i32, bit_count: u16, compression: u32) -> BitmapInfoHeader32 {
         BitmapInfoHeader32 { size: 40, width, height, planes: 1, bit_count, compression, ..Default::default() }
@@ -923,29 +975,31 @@ mod tests {
         // 3 x 2 in 5-5-5, from the bottom line up, each line padded from 6
         // to 8 bytes: bottom red, green, blue; top white, black, 16 of 31.
         let mut bytes = [0x00, 0x7C, 0xE0, 0x03, 0x1F, 0x00, 0xEE, 0xEE, 0xFF, 0x7F, 0, 0, 0x10, 0x42, 0xEE, 0xEE];
-        let pixels = decode_rgb16(&bytes, (3, 2), RGB555_MASKS, true);
+        let five = Format::Rgb16 { masks: RGB555_MASKS };
+        let pixels = decode(&five, &bytes, (3, 2), true);
         let expected = [0x00FF_FFFF, 0, 0x0084_8484, 0x00FF_0000, 0x0000_FF00, 0x0000_00FF];
         assert_eq!(pixels, expected, "the top line first; 16 of 31 is 132, as ReactOS's table");
         let mut after = pixels.clone();
         after[0] = 0xFF08_10F8; // red 8, green 16, blue 248: their high bits, the alpha dropped
         after[5] = 0;
-        encode_rgb16(&mut bytes, (3, 2), RGB555_MASKS, true, &pixels, &after);
+        encode(&five, &mut bytes, (3, 2), true, &pixels, &after);
         let word = (1u16 << 10) | (2 << 5) | 31;
         let [low, high] = word.to_le_bytes();
         let written = [0x00, 0x7C, 0xE0, 0x03, 0, 0, 0xEE, 0xEE, low, high, 0, 0, 0x10, 0x42, 0xEE, 0xEE];
         assert_eq!(bytes, written, "two pixels changed, the others and the padding kept");
         // 5-6-5, from the top line down: green has 6 bits.
         let mut wide = [0x00, 0xF8, 0x00, 0x04];
-        let decoded = decode_rgb16(&wide, (2, 1), RGB565_MASKS, false);
+        let six = Format::Rgb16 { masks: RGB565_MASKS };
+        let decoded = decode(&six, &wide, (2, 1), false);
         assert_eq!(decoded, [0x00FF_0000, 0x0000_8200], "red; green 32 of 63 is 130");
         let changed = [0x00FF_8200, 0x0000_8200];
-        encode_rgb16(&mut wide, (2, 1), RGB565_MASKS, false, &decoded, &changed);
+        encode(&six, &mut wide, (2, 1), false, &decoded, &changed);
         assert_eq!(wide, [0x00, 0xFC, 0x00, 0x04], "red 31 and green 32");
         // Masks of 4 bits each.
-        let masks = [0x0F00, 0x00F0, 0x000F];
-        assert_eq!(decode_rgb16(&[0x0F, 0x0F, 0, 0], (1, 1), masks, false), [0x00FF_00FF]);
+        let format = Format::Rgb16 { masks: [0x0F00, 0x00F0, 0x000F] };
+        assert_eq!(decode(&format, &[0x0F, 0x0F, 0, 0], (1, 1), false), [0x00FF_00FF]);
         let mut four = [0u8; 4];
-        encode_rgb16(&mut four, (1, 1), masks, false, &[0], &[0x0080_4020]);
+        encode(&format, &mut four, (1, 1), false, &[0], &[0x0080_4020]);
         assert_eq!(four, [0x42, 0x08, 0, 0], "the high 4 bits: red 8, green 4, blue 2");
     }
 
@@ -965,12 +1019,12 @@ mod tests {
         let pixels = [0x00FF_0000, 0, 0x0000_00FF];
         let zeros = [0u32; 3];
         let mut sixteen = alloc::vec![0u8; stride(3, 16)];
-        Format::Rgb16 { masks: RGB565_MASKS }.encode(&mut sixteen, (3, 1), false, &zeros, &pixels);
+        encode(&Format::Rgb16 { masks: RGB565_MASKS }, &mut sixteen, (3, 1), false, &zeros, &pixels);
         assert_eq!(sixteen, [0x00, 0xF8, 0, 0, 0x1F, 0, 0, 0]);
         let mut thirty_two = alloc::vec![0u8; stride(3, 32)];
-        Format::Bgrx.encode(&mut thirty_two, (3, 1), false, &zeros, &[0x80FF_0000, 0, 0x0000_00FF]);
+        encode(&Format::Bgrx, &mut thirty_two, (3, 1), false, &zeros, &[0x80FF_0000, 0, 0x0000_00FF]);
         assert_eq!(thirty_two, [0, 0, 0xFF, 0x80, 0, 0, 0, 0, 0xFF, 0, 0, 0], "the high byte kept");
-        let back = Format::Bgrx.decode(&thirty_two, (3, 1), false);
+        let back = decode(&Format::Bgrx, &thirty_two, (3, 1), false);
         assert_eq!(back, [0x80FF_0000, 0, 0x0000_00FF]);
         assert_eq!(Format::Rgb16 { masks: RGB555_MASKS }.bit_count(), 16);
     }
@@ -980,15 +1034,15 @@ mod tests {
         // 2 x 2, from the bottom line up: bottom (1,2,3) (4,5,6), top
         // (7,8,9) (10,11,12), each line padded from 6 to 8 bytes.
         let mut bytes = [1, 2, 3, 4, 5, 6, 0xEE, 0xEE, 7, 8, 9, 10, 11, 12, 0xEE, 0xEE];
-        let pixels = decode_bgr(&bytes, (2, 2), true);
+        let pixels = decode(&Format::Bgr, &bytes, (2, 2), true);
         assert_eq!(pixels, [0x0009_0807, 0x000C_0B0A, 0x0003_0201, 0x0006_0504], "the top line first, BGR");
         let mut after = pixels.clone();
         after[0] = 0xFF11_2233; // its high byte has no place
         after[3] = 0x0000_0000;
-        encode_bgr(&mut bytes, (2, 2), true, &pixels, &after);
+        encode(&Format::Bgr, &mut bytes, (2, 2), true, &pixels, &after);
         assert_eq!(bytes, [1, 2, 3, 0, 0, 0, 0xEE, 0xEE, 0x33, 0x22, 0x11, 10, 11, 12, 0xEE, 0xEE], "the padding kept");
         // From the top line down.
-        assert_eq!(decode_bgr(&[1, 2, 3, 0], (1, 1), false), [0x0003_0201]);
+        assert_eq!(decode(&Format::Bgr, &[1, 2, 3, 0], (1, 1), false), [0x0003_0201]);
     }
 
     const BLACK: ColorRef = ColorRef::rgb(0, 0, 0);
@@ -1008,30 +1062,66 @@ mod tests {
 
     #[test]
     fn indexed_pixels_decode_and_encode_back() {
-        let palette = [BLACK, RED, GRAY, WHITE];
+        let palette = alloc::vec![BLACK, RED, GRAY, WHITE];
+        let four = Format::Indexed { bit_count: 4, palette: palette.clone() };
         // 3 x 2 of 4 bits, from the bottom line up: bottom 3 2 1, top 1 0 3.
         let mut bytes = [0x32, 0x10, 0, 0, 0x10, 0x30, 0, 0];
-        let pixels = decode_indexed(&bytes, (3, 2), 4, &palette, true);
+        let pixels = decode(&four, &bytes, (3, 2), true);
         let bgrx = |c| PixelLayout::Bgrx.pixel(c);
         assert_eq!(pixels, [bgrx(RED), bgrx(BLACK), bgrx(WHITE), bgrx(WHITE), bgrx(GRAY), bgrx(RED)]);
         let mut after = pixels.clone();
         after[1] = bgrx(ColorRef::rgb(250, 5, 0)); // near red
         after[5] = bgrx(BLACK);
-        encode_indexed(&mut bytes, (3, 2), (4, &palette), true, &pixels, &after);
+        encode(&four, &mut bytes, (3, 2), true, &pixels, &after);
         assert_eq!(bytes, [0x32, 0x00, 0, 0, 0x11, 0x30, 0, 0], "two pixels changed, the others kept");
         // 1 bit, from the top line down: the first pixel in the high bit.
         let mut one = [0b1010_0000, 0, 0, 0];
-        let two = [BLACK, WHITE];
-        let decoded = decode_indexed(&one, (3, 1), 1, &two, false);
+        let two = Format::Indexed { bit_count: 1, palette: alloc::vec![BLACK, WHITE] };
+        let decoded = decode(&two, &one, (3, 1), false);
         assert_eq!(decoded, [bgrx(WHITE), bgrx(BLACK), bgrx(WHITE)]);
         let mut changed = decoded.clone();
         changed[1] = bgrx(ColorRef::rgb(240, 240, 240)); // near white
         changed[2] = bgrx(ColorRef::rgb(100, 100, 100)); // nearer black than white (128 is nearer white)
-        encode_indexed(&mut one, (3, 1), (1, &two), false, &decoded, &changed);
+        encode(&two, &mut one, (3, 1), false, &decoded, &changed);
         assert_eq!(one, [0b1100_0000, 0, 0, 0], "the second pixel set, the third cleared");
         // 8 bits, from the top line down; an index past the table is black.
         let bytes = [3, 9, 0, 0];
-        assert_eq!(decode_indexed(&bytes, (2, 1), 8, &palette, false), [bgrx(WHITE), bgrx(BLACK)]);
+        let eight = Format::Indexed { bit_count: 8, palette };
+        assert_eq!(decode(&eight, &bytes, (2, 1), false), [bgrx(WHITE), bgrx(BLACK)]);
+    }
+
+    #[test]
+    fn a_part_of_a_dib_reads_and_writes_as_in_the_whole() {
+        let palette: Vec<ColorRef> = (0..=255).map(|v| ColorRef::rgb(v, 255 - v, v / 2)).collect();
+        let indexed = |bit_count: u16| Format::Indexed { bit_count, palette: palette[..1 << bit_count].to_vec() };
+        let sixteen = Format::Rgb16 { masks: RGB565_MASKS };
+        let (width, height) = (13, 5);
+        for format in [indexed(1), indexed(4), indexed(8), sixteen, Format::Bgr, Format::Bgrx] {
+            for bottom_up in [false, true] {
+                let length = stride(width, format.bit_count()) * height as usize;
+                let bytes: Vec<u8> = (0..length).map(|at| (at * 73 + 5) as u8).collect();
+                let whole = decode(&format, &bytes, (width, height), bottom_up);
+                let lines = Lines { width, height, bottom_up };
+                let row = |y: i32, tile: Rect| (y * 13 + tile.left) as usize..(y * 13 + tile.right) as usize;
+                let changed: Vec<u32> = whole.iter().map(|pixel| pixel ^ 0x00F0_F0F0).collect();
+                let mut at_once = bytes.clone();
+                encode(&format, &mut at_once, (width, height), bottom_up, &whole, &changed);
+                for limit in [1, 5, 13, 30] {
+                    let mut by_tiles = bytes.clone();
+                    for tile in tiles::tiles(Rect::new(0, 0, 13, 5), limit, Order::default()) {
+                        let mut before = alloc::vec![0; tiles::count(tile)];
+                        format.decode(&bytes, lines, tile, &mut before);
+                        let part =
+                            |all: &[u32]| (tile.top..tile.bottom).flat_map(|y| all[row(y, tile)].to_vec()).collect();
+                        let expected: Vec<u32> = part(&whole);
+                        assert_eq!(before, expected, "{tile:?} of {} bits", format.bit_count());
+                        let after: Vec<u32> = part(&changed);
+                        format.encode(&mut by_tiles, lines, tile, &before, &after);
+                    }
+                    assert!(by_tiles == at_once, "written by {limit} pixels of {} bits", format.bit_count());
+                }
+            }
+        }
     }
 
     #[test]
@@ -1052,5 +1142,7 @@ mod tests {
         assert!(!surface.is_selected() && !surface.is_dib_section());
         assert_eq!(surface.size(), (1, 1));
         assert!(!surface.draw(|_| panic!("drawn")), "nothing to draw on");
+        assert!(!surface.draw_in_place(|_| panic!("drawn")) && !surface.has_pixels());
+        assert!(!surface.read(surface.bounds(), &mut [0]) && surface.raw_pixels().is_none(), "nothing to read");
     }
 }

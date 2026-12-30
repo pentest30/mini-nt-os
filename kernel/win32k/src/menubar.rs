@@ -401,7 +401,7 @@ pub fn paint_into(window: &Window, hdc: u32, left: i32, right: i32, top: i32) ->
     let dc_state = dc.state();
     let origin = crate::gdi::dc::logical_origin(&dc_state, None);
     let clip = dc_state.rao();
-    dc_state.draw(|surface| crate::gdi::draw::paint(surface, &ops, origin, &clip));
+    dc_state.draw_in(clip.bounds(), |surface| crate::gdi::draw::paint(surface, &ops, origin, &clip));
     Ok(bar.rect.bottom - bar.rect.top)
 }
 

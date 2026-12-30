@@ -2730,6 +2730,67 @@ la console traitait la touche, faute de caractère. Il garde contre un Ctrl+C co
 Le contrôle Edit de ReactOS n'a pas de Ctrl+A : il l'ignore. NtUserMapVirtualKeyEx et
 NtUserVkKeyScanEx manquent encore.
 
+## Étape 62 : les grands bitmaps, et les tailles que GDI reçoit d'un programme
+
+Trouvé à la relecture, puis montré par un essai : un programme ordinaire arrêtait le système en choisissant une taille. Un
+bitmap qui n'est pas de 32 bits se décodait en entier dans la mémoire du noyau à chaque appel, même pour un pixel, et une
+allocation du noyau qui échoue est un STOP (0x1E, « memory allocation of … bytes failed »). Une DIB section d'un bit par
+pixel, de 8192 × 8192, prend 8 Mio au programme et en demandait 512 au noyau.
+
+Sur le noyau d'avant, chaque appel seul dans son démarrage, à 256 Mio de mémoire :
+
+| Appel | Ce que le noyau demandait d'un bloc | |
+|---|---|---|
+| PatBlt d'un pixel dans une DIB section d'un bit, 8192 × 8192 | 256 Mio | STOP |
+| GetDIBits d'une seule de ses lignes | 256 Mio | STOP |
+| GetDIBits de tout un bitmap d'un bit, 4096 × 6144 | 96 Mio | STOP |
+| GetDIBits d'un bitmap de 2 × 2 dans une DIB de 16384 × 16384 | 1 Gio | STOP |
+| StretchBlt depuis une étendue de 16384 × 16384 sur un bitmap de 2 × 2 | 1 Gio | STOP |
+| AlphaBlend depuis la même | 1 Gio | STOP |
+| StretchDIBits d'une DIB d'un bit, 8192 × 8192 | 256 Mio | STOP |
+| CreateCompatibleBitmap de 4096 × 4096 | 64 Mio, en plus de ceux du bitmap | STOP |
+| CreateIconIndirect d'un masque de 4096 × 4096 | 64 Mio | STOP |
+
+**Ce qui a changé.** GDI ne tient plus d'un bloc que ce qui doit l'être.
+
+- Un bitmap de 1 à 24 bits se dessine et se lit par tuiles de 32 768 pixels au plus (`gdi::tiles`, `Bitmap::tile`,
+  `Surface::draw_in`, `Surface::read`), sur la seule partie que l'appel touche. Le verrou du bitmap se rend entre deux
+  tuiles ; en 32 bits, entre deux bandes de 262 144 pixels, sauf dans BitBlt entre deux surfaces de 32 bits.
+- GetDIBits ne lit que les lignes demandées, une à une, et les écrit au fur et à mesure (`dibits::DibLines`). Leur taille se
+  compare d'abord à ce que l'appelant annonce.
+- StretchBlt, GdiTransparentBlt et AlphaBlend ne lisent de leur source que ce qui est sur le bitmap (`bitblt::read_area`) ;
+  AlphaBlend refuse une source qui en sort avant de rien lire.
+- Une DIB donnée par le programme (StretchDIBits, SetDIBitsToDevice, CreateDIBitmap) reste dans ses octets : chaque pixel se
+  décode quand on le peint.
+- Un bitmap neuf se remplit par tuiles, dans sa section. GetIconInfo et la création d'un curseur n'en copient que ce qu'ils
+  gardent.
+
+Ce qui reste d'un bloc se demande par `tiles::room_for` : au-dessus de 1 Mio, il doit rester 8 Mio de pages libres après, sinon
+l'appel échoue (`ERROR_NOT_ENOUGH_MEMORY`). Sans cette marge, un refus prendrait d'abord les dernières pages, et une autre
+allocation du noyau, sur un autre processeur, tomberait au même moment.
+
+**Les durées**, en millisecondes, d'un bitmap de 1024 × 1024 (QEMU sous TCG, les deux noyaux côte à côte, sur un hôte
+chargé : seuls les grands écarts comptent).
+
+| | 1 bit, avant | 1 bit, après | 8 bits, avant | 8 bits, après |
+|---|---|---|---|---|
+| lire un pixel (GetPixel) | 493 | 14 | 219 | 1 |
+| GetDIBits d'une ligne | 330 | 20 | 344 | 1 |
+| le remplir (PatBlt) | 370 | 393 | 8 557 | 8 862 |
+| le copier dans un autre (BitBlt) | 773 | 448 | 10 066 | 9 450 |
+
+Le remplir en 8 bits reste long : la couleur la plus proche se cherche dans la table pour chaque pixel qui change. Le verrou du
+bitmap, donc `DISPATCH_LEVEL`, se tenait pendant tout ce temps ; il se rend maintenant 64 fois.
+
+**Limites.**
+
+- La marge de 8 Mio ne vaut qu'au-dessus de 1 Mio. Des bitmaps de 1 Mio, créés jusqu'au refus (127, puis l'erreur 8), laissent
+  un système qui dessine encore ; mais un programme qui épuise la mémoire autrement (VirtualAlloc, des milliers de petits
+  objets) peut encore faire échouer une allocation du noyau qui n'a pas de chemin d'erreur, et arrêter le système.
+- Une tuile d'un bitmap de 8 bits dont tous les pixels changent garde `DISPATCH_LEVEL` 140 ms environ sous TCG.
+
+Le scénario `bitmap-big` fait ces appels l'un après l'autre, puis copie sur lui-même un bitmap plus grand qu'une tuile.
+Après chaque étape, il dessine dans un petit bitmap et le relit.
 ## Étape 62 : l'aperçu du panneau Affichage (GradientFill, DC_PEN) et les ellipses
 
 Vu à la main le 2026-12-30, en essayant le panneau Affichage ([`m6-affichage.md`](m6-affichage.md)). L'aperçu de l'onglet

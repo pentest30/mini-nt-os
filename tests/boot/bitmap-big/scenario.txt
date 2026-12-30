@@ -1,0 +1,35 @@
+# Big bitmaps and big sizes given to GDI (M6, step 62): BIGBMP1.EXE
+# (tests/native/bigbmp1.c, Win32, linked to ReactOS's kernel32, user32 and
+# gdi32) takes the place of winlogon.exe, on a machine of 256 MiB. A program
+# chooses the size of its bitmaps, of the DIB that GetDIBits fills and of the
+# rectangle that StretchBlt reads; win32k decoded or copied all of it at once
+# in kernel memory, and a kernel allocation that fails stops the system: one
+# pixel painted in a DIB section of 1 bit, 8192 x 8192 (8 MiB of the
+# program's), was enough. Each call now works by tiles on what it touches, or
+# fails, and the system still draws after it ("alive"). See
+# docs/compat/m6-fenetres.md.
+features = test-smss
+requires = userland, native
+initial-command = BIGBMP1.EXE
+cpus     = default, intel
+timeout  = 180
+
+expect = [bigbmp] on WinSta0\Default
+expect = [bigbmp] step 1: a DIB section of 1 bit, 8192x8192: 1; alive 1
+expect = [bigbmp] step 2: PatBlt 1: 00 40 00; GetPixel ffffff 000000; alive 1
+expect = [bigbmp] step 3: GetDIBits 1: 04 00; in 32 bits 1: 000000 ffffff 000000; alive 1
+expect = [bigbmp] step 4: GetDIBits 6144 lines, 0 words differ; 100 lines, 0 words differ; alive 1
+expect = [bigbmp] step 5: GetDIBits 0 (error 87), 0; alive 1
+expect = [bigbmp] step 6: from 16384 x 16384: StretchBlt 1: 0000ff; GdiTransparentBlt 1: 0000ff
+expect = [bigbmp] step 6: from 40000 x 60000: StretchBlt 1: 0000ff; GdiTransparentBlt 1: 0000ff
+expect = [bigbmp] step 6: alive 1
+expect = [bigbmp] step 7: GdiAlphaBlend 0 (error 87), 0; from 2 x 2 1: 000080; alive 1
+expect = [bigbmp] step 8: StretchDIBits 8192: ffffff; CreateDIBitmap 1: ffffff 000000; alive 1
+expect = [bigbmp] step 9: CreateCompatibleBitmap 1: ffffff; CreateBitmap of 1 bit 1: ffffff; alive 1
+expect = [bigbmp] step 10: one refused 1 (error 8), alive 1; the others deleted, another 1; alive 1
+expect = [bigbmp] step 11: an icon 1, GetIconInfo 1: mask 256x256, colours 256x256: 0000ff
+expect = [bigbmp] step 11: an icon of 4096 x 4096 0; alive 1
+expect = [bigbmp] step 12: 1024x1024 onto itself, words wrong: 0 0 0 0; 65568x4: 0 0 0; alive 1
+expect = [bigbmp] done
+
+forbid = *** STOP:

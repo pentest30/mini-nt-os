@@ -10,14 +10,16 @@
 //! Le verrou du canal tient toute la commande, celle du disque voisin attend :
 //! deux lecteurs d'un canal ne travaillent pas à la fois. Un lecteur qui ne
 //! répond plus reçoit DEVICE RESET, qui ne touche que lui ; si cela ne suffit
-//! pas, le canal est réinitialisé comme après un DMA (`AtaDrive::recover`).
+//! pas, le canal est réinitialisé comme après un DMA (`AtaDrive::recover`). Après
+//! une réinitialisation du canal, pour lui ou pour le disque voisin, le pilote dit
+//! une fois à la place du lecteur que son disque a pu changer ([`Sense::RESET`]).
 //!
 //! Pas encore : le DMA d'un lecteur (l'IDE de QEMU et de VirtualBox passe un
 //! secteur par chaîne de mots, sans qu'il manque ici).
 
-use core::fmt;
+use core::{fmt, mem};
 
-use super::{port, AtaDrive, AtaError, READY_TIMEOUT_MS, SECTOR, STATUS_BSY, STATUS_DF, STATUS_DRQ, STATUS_ERR};
+use super::{port, AtaDrive, AtaError, State, READY_TIMEOUT_MS, SECTOR, STATUS_BSY, STATUS_DF, STATUS_DRQ, STATUS_ERR};
 use crate::disk::Failure;
 use crate::optical::{Command, OpticalDrive, Refusal, Sense, PACKET_BYTES, REQUEST_SENSE, SECTOR_BYTES, SENSE_BYTES};
 
@@ -146,12 +148,12 @@ impl PacketDrive {
 
     /// Rend le lecteur capable d'une commande après un échange qui a échoué :
     /// DEVICE RESET, qu'il prend même occupé (8.9.7), sinon le canal entier.
-    fn recover(&self) {
+    fn recover(&self, channel: &mut State) {
         let drive = &self.drive;
         if drive.alternate_status() & (STATUS_BSY | STATUS_DRQ) != 0 {
             drive.issue(COMMAND_DEVICE_RESET);
             let _ = drive.wait_not_busy(READY_TIMEOUT_MS);
-            drive.recover();
+            drive.recover(channel);
         }
     }
 }
@@ -161,7 +163,10 @@ impl OpticalDrive for PacketDrive {
         if out.len() != command.answer() {
             return Err(Refusal::Failed("a buffer of the wrong size".into()));
         }
-        let _channel = self.drive.channel.state().lock();
+        let mut channel = self.drive.channel.state().lock();
+        if mem::take(&mut channel.reset[usize::from(self.drive.slave)]) {
+            return Err(Refusal::Sense(Sense::RESET));
+        }
         let failure = match self.exchange(&command.packet(), out) {
             Ok(done) if done == out.len() => return Ok(()),
             Ok(_) => Failure::from("a short answer"),
@@ -178,7 +183,7 @@ impl OpticalDrive for PacketDrive {
             }
             Err(Stop::Failed(failure)) => failure,
         };
-        self.recover();
+        self.recover(&mut channel);
         Err(Refusal::Failed(failure))
     }
 }

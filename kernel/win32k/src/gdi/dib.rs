@@ -10,6 +10,10 @@
 //! bas ([`Bitmap::bottom_up`]) : la ligne `y` de la surface est la ligne
 //! `height - 1 - y` en mémoire.
 //!
+//! Une surface trop grande pour tenir entière en 32 bits se dessine par
+//! tuiles ([`Bitmap::tile`]) : chacune ne tient qu'un de ses rectangles,
+//! sous les coordonnées de la surface.
+//!
 //! BitBlt ([`Bitmap::blt_from`], [`Bitmap::blt_within`]) combine la source,
 //! le motif d'un pinceau plein et la destination par un ROP3 quelconque
 //! ([`rop3`]) ; une copie entre surfaces de même ordre d'octets passe ligne
@@ -93,6 +97,27 @@ impl Rect {
         self.right <= self.left || self.bottom <= self.top
     }
 
+    /// Le nombre de ses colonnes.
+    pub const fn width(&self) -> usize {
+        if self.is_empty() {
+            0
+        } else {
+            self.left.abs_diff(self.right) as usize
+        }
+    }
+
+    /// Le rectangle qui tient `points` et ce qui en est à `margin` pixels au
+    /// plus (0 pour une marge négative) ; vide sans points.
+    pub fn around(points: impl IntoIterator<Item = (i32, i32)>, margin: i32) -> Self {
+        let margin = margin.max(0);
+        let reach = |(x, y): (i32, i32)| {
+            let far = margin.saturating_add(1);
+            let (left, top) = (x.saturating_sub(margin), y.saturating_sub(margin));
+            Self::new(left, top, x.saturating_add(far), y.saturating_add(far))
+        };
+        points.into_iter().map(reach).reduce(|all, one| all.union(&one)).unwrap_or_default()
+    }
+
     /// Le plus petit rectangle qui tient les deux.
     pub fn union(&self, other: &Rect) -> Rect {
         Rect::new(
@@ -144,12 +169,19 @@ pub struct TileFill {
     pub origin: (i32, i32),
 }
 
-/// Une surface de 32 bits par pixel : `width` × `height` pixels, `stride`
-/// par ligne, dans `pixels`.
+/// Une surface de 32 bits par pixel, `stride` pixels par ligne, dans
+/// `pixels` ; ou l'une de ses tuiles ([`tile`](Self::tile)).
 pub struct Bitmap<'a> {
     pixels: &'a mut [u32],
+    /// Le coin, sur la surface, de ce que `pixels` tient d'elle : (0, 0)
+    /// sauf pour une tuile.
+    left: u32,
+    top: u32,
+    /// L'étendue de ce que `pixels` tient.
     width: u32,
     height: u32,
+    /// Le plus grand côté de la surface, tuile ou non.
+    side: u32,
     stride: u32,
     layout: PixelLayout,
     /// La ligne du haut est la dernière en mémoire.
@@ -164,7 +196,26 @@ impl<'a> Bitmap<'a> {
         if stride < width || (height > 0 && pixels.len() < needed) {
             return None;
         }
-        Some(Self { pixels, width, height, stride, layout, bottom_up: false })
+        let side = width.max(height);
+        Some(Self { pixels, left: 0, top: 0, width, height, side, stride, layout, bottom_up: false })
+    }
+
+    /// La tuile `window` d'une surface de `size` pixels : ses pixels dans
+    /// `pixels`, sans rien entre les lignes. Les coordonnées restent celles
+    /// de la surface ; [`bounds`](Self::bounds) est `window`, et ce qui se
+    /// dessine à côté n'est nulle part. Dessiner la même chose sur chaque
+    /// tuile d'une surface donne donc ce que la surface entière aurait, si
+    /// chaque pixel ne dépend que de lui-même et de ce qui est hors d'elle.
+    /// `None` si `window` est vide ou sort de la surface, ou si `pixels` ne
+    /// la tient pas.
+    pub fn tile(pixels: &'a mut [u32], window: Rect, size: (u32, u32), layout: PixelLayout) -> Option<Self> {
+        let (right, bottom) = (u32::try_from(window.right).ok()?, u32::try_from(window.bottom).ok()?);
+        let (left, top) = (u32::try_from(window.left).ok()?, u32::try_from(window.top).ok()?);
+        if window.is_empty() || right > size.0 || bottom > size.1 {
+            return None;
+        }
+        let bitmap = Self::new(pixels, right - left, bottom - top, right - left, layout)?;
+        Some(Self { left, top, side: size.0.max(size.1), ..bitmap })
     }
 
     /// La même surface, ses lignes montant depuis celle du bas (une DIB de
@@ -174,15 +225,28 @@ impl<'a> Bitmap<'a> {
     }
 
     /// L'indice, dans `pixels`, du premier pixel de la ligne `y` (sur la
-    /// surface).
+    /// surface) : ajouter la colonne donne celui d'un pixel. D'une tuile qui
+    /// ne commence pas à la colonne 0, ce premier pixel n'est pas là, et
+    /// l'indice ne vaut qu'avec une de ses colonnes ([`at`](Self::at)).
     fn row(&self, y: u32) -> usize {
-        let line = if self.bottom_up { self.height - 1 - y } else { y };
-        line as usize * self.stride as usize
+        let line = if self.bottom_up { self.height - 1 - (y - self.top) } else { y - self.top };
+        (line as usize * self.stride as usize).wrapping_sub(self.left as usize)
     }
 
-    /// Son rectangle entier.
+    /// L'indice, dans `pixels`, du pixel (`x`, `y`), qui y est.
+    fn at(&self, x: u32, y: u32) -> usize {
+        self.row(y).wrapping_add(x as usize)
+    }
+
+    /// Le pixel (`x`, `y`) est dans `pixels`.
+    fn holds(&self, x: u32, y: u32) -> bool {
+        x >= self.left && x - self.left < self.width && y >= self.top && y - self.top < self.height
+    }
+
+    /// Le rectangle de la surface que `pixels` tient : elle entière, ou la
+    /// tuile.
     pub fn bounds(&self) -> Rect {
-        Rect::new(0, 0, self.width as i32, self.height as i32)
+        Rect::new(self.left as i32, self.top as i32, (self.left + self.width) as i32, (self.top + self.height) as i32)
     }
 
     pub fn layout(&self) -> PixelLayout {
@@ -191,14 +255,14 @@ impl<'a> Bitmap<'a> {
 
     /// Le pixel en (`x`, `y`), s'il est sur la surface.
     pub fn pixel(&self, x: u32, y: u32) -> Option<u32> {
-        (x < self.width && y < self.height).then(|| self.pixels[self.row(y) + x as usize])
+        self.holds(x, y).then(|| self.pixels[self.at(x, y)])
     }
 
     /// Le pixel en (`x`, `y`) prend la valeur `value` (dans le format de la
     /// surface), s'il est sur elle.
     pub fn set_pixel(&mut self, x: u32, y: u32, value: u32) {
-        if x < self.width && y < self.height {
-            let at = self.row(y) + x as usize;
+        if self.holds(x, y) {
+            let at = self.at(x, y);
             self.pixels[at] = value;
         }
     }
@@ -211,9 +275,9 @@ impl<'a> Bitmap<'a> {
         if line.is_empty() {
             return;
         }
-        let (row, skipped) = (self.row(line.top as u32), (line.left - columns.start) as usize);
+        let (first, skipped) = (self.at(line.left as u32, line.top as u32), (line.left - columns.start) as usize);
         let layout = self.layout;
-        for (at, to) in self.pixels[row + line.left as usize..row + line.right as usize].iter_mut().enumerate() {
+        for (at, to) in self.pixels[first..first + line.width()].iter_mut().enumerate() {
             let value = pixel(skipped + at);
             *to = if layout == PixelLayout::Bgrx { value } else { layout.pixel(PixelLayout::Bgrx.color(value)) };
         }
@@ -226,11 +290,14 @@ impl<'a> Bitmap<'a> {
     /// ([`PixelLayout::pixel`]), avec son alpha dans l'octet haut si
     /// `keep_alpha` (une surface de 32 bits), à zéro sinon.
     pub fn copy_bgra_row(&mut self, (x, y): (u32, u32), bgra: &[u8], keep_alpha: bool) {
-        if x >= self.width || y >= self.height {
+        // What of the row is left of a tile stays out of it.
+        let skipped = self.left.saturating_sub(x);
+        let (x, bgra) = (x + skipped, bgra.get(4 * skipped as usize..).unwrap_or(&[]));
+        if !self.holds(x, y) {
             return;
         }
-        let count = (bgra.len() / 4).min((self.width - x) as usize);
-        let at = self.row(y) + x as usize;
+        let count = (bgra.len() / 4).min((self.left + self.width - x) as usize);
+        let at = self.at(x, y);
         let row = &mut self.pixels[at..at + count];
         let keep = if keep_alpha { u32::MAX } else { 0x00FF_FFFF };
         match self.layout {
@@ -256,9 +323,10 @@ impl<'a> Bitmap<'a> {
             return;
         }
         let pixel = self.layout.pixel(color);
+        let width = (rect.right - rect.left) as usize;
         for y in rect.top as u32..rect.bottom as u32 {
-            let row = self.row(y);
-            self.pixels[row + rect.left as usize..row + rect.right as usize].fill(pixel);
+            let at = self.at(rect.left as u32, y);
+            self.pixels[at..at + width].fill(pixel);
         }
     }
 
@@ -277,11 +345,11 @@ impl<'a> Bitmap<'a> {
         let full = self.layout.pixel(color);
         let (r, g, b) = color.components();
         for py in area.top..area.bottom {
-            let row = self.row(py as u32);
+            let first = self.at(area.left as u32, py as u32);
             let line = (py - y) as usize * width;
             for px in area.left..area.right {
                 let alpha = u32::from(coverage[line + (px - x) as usize]);
-                let pixel = &mut self.pixels[row + px as usize];
+                let pixel = &mut self.pixels[first + (px - area.left) as usize];
                 *pixel = match alpha {
                     0 => continue,
                     255 => full,
@@ -342,14 +410,19 @@ impl<'a> Bitmap<'a> {
         if !with_end && steps == 0 {
             return;
         }
-        let (first, last) = if steps > u64::from(MAX_UNCUT_LINE) {
-            let reach = clip.iter().skip(1).fold(clip[0], |all, part| all.union(part));
-            match cut_steps(from, to, reach, thickness) {
-                Some(range) => range,
-                None => return,
-            }
+        // Each tile of a surface gets the whole line: only the steps near it.
+        let is_tile = self.side > self.width.max(self.height);
+        let reach = if is_tile {
+            Some(self.bounds())
+        } else if steps > u64::from(MAX_UNCUT_LINE) {
+            Some(clip.iter().skip(1).fold(clip[0], |all, part| all.union(part)))
         } else {
-            (0, steps)
+            None
+        };
+        let (first, last) = match reach.map(|reach| cut_steps(from, to, reach, thickness)) {
+            Some(Some(range)) => range,
+            Some(None) => return,
+            None => (0, steps),
         };
         // Sans son dernier pixel : un pas de moins (il en a un au moins).
         let last = if with_end { last } else { last.min(steps - 1) };
@@ -383,9 +456,7 @@ impl<'a> Bitmap<'a> {
     /// 2^31 - 1) et élargir la coupe d'un trait démesuré, sous le verrou de
     /// la surface.
     fn line_thickness(&self, width: i32) -> i32 {
-        let bounds = self.bounds();
-        let side = (bounds.right - bounds.left).max(bounds.bottom - bounds.top).max(1);
-        width.clamp(1, side)
+        width.clamp(1, i32::try_from(self.side).unwrap_or(i32::MAX).max(1))
     }
 
     /// Le pixel épais d'un trait : `(x, y)` et ses voisins perpendiculaires,
@@ -404,8 +475,8 @@ impl<'a> Bitmap<'a> {
     /// Le pixel (`x`, `y`), s'il est sur la surface, prend `pattern` par le
     /// ROP3 sans source `rop3` (PATCOPY : `pattern` tel quel).
     pub fn mix_pixel(&mut self, x: u32, y: u32, pattern: u32, rop3: u8) {
-        if x < self.width && y < self.height {
-            let at = self.row(y) + x as usize;
+        if self.holds(x, y) {
+            let at = self.at(x, y);
             let pixel = &mut self.pixels[at];
             // The unused byte stays zero.
             *pixel = if rop3 == PATCOPY { pattern } else { rop3_without_source(rop3, pattern, *pixel) & 0x00FF_FFFF };
@@ -420,10 +491,10 @@ impl<'a> Bitmap<'a> {
         let colors = [self.layout.pixel(fill.zero), self.layout.pixel(fill.one)];
         for y in rect.top..rect.bottom {
             let bits = fill.rows[(y.wrapping_sub(fill.origin.1) & 7) as usize];
-            let row = self.row(y as u32);
+            let first = self.at(rect.left as u32, y as u32);
             for x in rect.left..rect.right {
                 let bit = (bits >> (7 - (x.wrapping_sub(fill.origin.0) & 7))) & 1;
-                let pixel = &mut self.pixels[row + x as usize];
+                let pixel = &mut self.pixels[first + (x - rect.left) as usize];
                 // The unused byte stays zero.
                 *pixel = rop3_without_source(rop3, colors[usize::from(bit)], *pixel) & 0x00FF_FFFF;
             }
@@ -445,13 +516,14 @@ impl<'a> Bitmap<'a> {
         for y in rect.top..rect.bottom {
             let line = phase(y, fill.origin.1, height) as usize * width;
             let from = fill.pixels[line..line + width].iter().cycle().skip(first);
-            let row = self.row(y as u32);
-            for (x, &pixel) in (rect.left..rect.right).zip(from) {
+            let row = self.at(rect.left as u32, y as u32);
+            let to = row..row + rect.width();
+            for (at, &pixel) in to.zip(from) {
                 let pattern = match colors {
                     Some(colors) => colors[usize::from(pixel & 0x00FF_FFFF != 0)],
                     None => self.converted(pixel, PixelLayout::Bgrx),
                 };
-                let pixel = &mut self.pixels[row + x as usize];
+                let pixel = &mut self.pixels[at];
                 // The unused byte stays zero.
                 *pixel = rop3_without_source(rop3, pattern, *pixel) & 0x00FF_FFFF;
             }
@@ -469,9 +541,10 @@ impl<'a> Bitmap<'a> {
             return;
         }
         let pattern = self.layout.pixel(color);
+        let width = (rect.right - rect.left) as usize;
         for y in rect.top as u32..rect.bottom as u32 {
-            let row = self.row(y);
-            for pixel in &mut self.pixels[row + rect.left as usize..row + rect.right as usize] {
+            let at = self.at(rect.left as u32, y);
+            for pixel in &mut self.pixels[at..at + width] {
                 // The unused byte stays zero.
                 *pixel = rop3_without_source(rop3, pattern, *pixel) & 0x00FF_FFFF;
             }
@@ -512,10 +585,10 @@ impl Bitmap<'_> {
             return;
         }
         let pattern = self.layout.pixel(pattern);
-        let (left, width) = (area.left as usize, (area.right - area.left) as usize);
-        let source_left = (area.left + dx) as usize;
+        let (left, width) = (area.left as u32, (area.right - area.left) as usize);
+        let source_left = (area.left + dx) as u32;
         for y in area.top..area.bottom {
-            let (to, at) = (self.row(y as u32) + left, source.row((y + dy) as u32) + source_left);
+            let (to, at) = (self.at(left, y as u32), source.at(source_left, (y + dy) as u32));
             let from = &source.pixels[at..at + width];
             if rop3 == SRCCOPY && source.layout == self.layout {
                 self.pixels[to..to + width].copy_from_slice(from);
@@ -536,18 +609,19 @@ impl Bitmap<'_> {
     /// [`blt_from`](Self::blt_from), la source et la destination pouvant se
     /// chevaucher. Chaque pixel de la source est lu avant d'être écrit : les
     /// lignes vont vers la source, et les colonnes aussi sur une même ligne.
+    /// La surface est entière : une tuile n'a pas toute la source.
     pub fn blt_within(&mut self, rect: Rect, from: (i32, i32), rop3: u8, pattern: ColorRef) {
         let (area, (dx, dy)) = self.blt_area(rect, self.bounds(), from);
         if area.is_empty() {
             return;
         }
         let pattern = self.layout.pixel(pattern);
-        let (left, width) = (area.left as usize, (area.right - area.left) as usize);
-        let source_left = (area.left + dx) as usize;
+        let (left, width) = (area.left as u32, (area.right - area.left) as usize);
+        let source_left = (area.left + dx) as u32;
         let rows: &mut dyn Iterator<Item = i32> =
             if dy > 0 { &mut (area.top..area.bottom) } else { &mut (area.top..area.bottom).rev() };
         for y in rows {
-            let (to, at) = (self.row(y as u32) + left, self.row((y + dy) as u32) + source_left);
+            let (to, at) = (self.at(left, y as u32), self.at(source_left, (y + dy) as u32));
             if rop3 == SRCCOPY {
                 self.pixels.copy_within(at..at + width, to);
                 continue;
@@ -1154,6 +1228,100 @@ mod tests {
         bitmap.blt_within(Rect::new(1, 1, 4, 4), (0, 0), SRCCOPY, ColorRef(0));
         let at = |bitmap: &Bitmap<'_>, x, y| bitmap.pixel(x, y).unwrap();
         assert_eq!((at(&bitmap, 1, 1), at(&bitmap, 3, 3), at(&bitmap, 0, 3)), (12, 6, 0));
+    }
+
+    #[test]
+    fn a_rectangle_around_points() {
+        assert_eq!(Rect::around([(3, 9), (-2, 4)], 2), Rect::new(-4, 2, 6, 12));
+        assert_eq!(Rect::around([(5, 6)], 0), Rect::new(5, 6, 6, 7), "a pixel");
+        assert_eq!(Rect::around([(5, 6)], -7), Rect::new(5, 6, 6, 7), "a width that the caller gives");
+        assert!(Rect::around([], 3).is_empty());
+        let far = Rect::around([(i32::MIN, 0), (i32::MAX, 1)], i32::MAX);
+        assert_eq!((far.left, far.right), (i32::MIN, i32::MAX), "nothing wraps");
+    }
+
+    /// Ce que `draw` fait sur une surface de `size` pixels, entière puis par
+    /// tuiles de `tile` pixels.
+    fn whole_and_tiled(
+        size: (u32, u32),
+        tile: (i32, i32),
+        draw: impl Fn(&mut Bitmap<'_>),
+    ) -> [alloc::vec::Vec<u32>; 2] {
+        let start: alloc::vec::Vec<u32> =
+            (0..size.0 * size.1).map(|at| at.wrapping_mul(0x0001_0307) & 0xFF_FFFF).collect();
+        let mut whole = start.clone();
+        draw(&mut Bitmap::new(&mut whole, size.0, size.1, size.0, PixelLayout::Bgrx).unwrap());
+        let mut tiled = start;
+        for top in (0..size.1 as i32).step_by(tile.1 as usize) {
+            for left in (0..size.0 as i32).step_by(tile.0 as usize) {
+                let window = Rect::new(left, top, left + tile.0, top + tile.1).intersect(&Rect::new(
+                    0,
+                    0,
+                    size.0 as i32,
+                    size.1 as i32,
+                ));
+                let place = |x: i32, y: i32| (y * size.0 as i32 + x) as usize;
+                let mut pixels: alloc::vec::Vec<u32> = (window.top..window.bottom)
+                    .flat_map(|y| tiled[place(window.left, y)..place(window.right, y)].to_vec())
+                    .collect();
+                draw(&mut Bitmap::tile(&mut pixels, window, size, PixelLayout::Bgrx).unwrap());
+                let width = (window.right - window.left) as usize;
+                for (y, row) in (window.top..).zip(pixels.chunks_exact(width)) {
+                    tiled[place(window.left, y)..place(window.right, y)].copy_from_slice(row);
+                }
+            }
+        }
+        [whole, tiled]
+    }
+
+    #[test]
+    fn drawing_on_each_tile_draws_on_the_whole_surface() {
+        use super::super::pen::Pen;
+        let (red, gray) = (ColorRef::rgb(255, 0, 0), ColorRef::rgb(0x80, 0x80, 0x80));
+        let clip = [Rect::new(1, 1, 30, 9), Rect::new(3, 9, 25, 20)];
+        let fill =
+            MonoFill { rows: [0x81, 0x42, 0x24, 0x18, 0xF0, 0x0F, 0xAA, 0x55], zero: red, one: gray, origin: (3, -2) };
+        let motif = Arc::new((0..5 * 3).map(|at| at * 0x0011_2305).collect());
+        let motif = TileFill { size: (5, 3), pixels: motif, colors: None, origin: (4, -7) };
+        let coverage: alloc::vec::Vec<u8> = (0..12 * 9).map(|at| (at * 7) as u8).collect();
+        let row: alloc::vec::Vec<u8> = (0..4 * 20).map(|at| at as u8).collect();
+        let mut source: alloc::vec::Vec<u32> = (0..15 * 11).map(|at| at * 0x0102_0304).collect();
+        let source = Bitmap::new(&mut source, 15, 11, 15, PixelLayout::Bgrx).unwrap().bottom_up();
+        let thick = Pen { style: 0, width: 9, color: red };
+        let dotted = Pen { style: 2, width: 1, color: gray };
+        for tile in [(32, 1), (7, 1), (32, 6), (5, 4), (1, 1)] {
+            let [whole, tiled] = whole_and_tiled((32, 21), tile, |surface| {
+                surface.fill_rect(Rect::new(2, 1, 20, 12), gray);
+                surface.pat_blt(Rect::new(-5, 4, 40, 8), red, 0x5A);
+                surface.pat_blt_mono(Rect::new(6, 6, 28, 40), &fill, 0x5A);
+                surface.blend_coverage((4, 10), 12, &coverage, red, Rect::new(0, 0, 14, 17));
+                surface.pat_blt_tile(Rect::new(13, 9, 30, 21), &motif, 0x5A);
+                surface.copy_bgra_row((9, 13), &row, true);
+                surface.copy_bgra_row((9, 14), &row, false);
+                surface.set_row(-3..29, 18, |at| at as u32 * 0x0301);
+                surface.blt_from(Rect::new(11, 3, 40, 40), &source, (2, 1), 0x66, red);
+                surface.blt_from(Rect::new(1, 15, 9, 40), &source, (0, 0), SRCCOPY, red);
+                surface.draw_line((-4, -2), (33, 22), &dotted, &clip);
+                surface.draw_segment((28, 2), (3, 17), &thick, 7, &clip);
+                surface.set_pixel(31, 20, 5);
+                surface.mix_pixel(0, 20, 0xFF_FFFF, 0x5A);
+                let under = surface.pixel(7, 7);
+                surface.set_pixel(7, 7, under.map_or(0, |pixel| pixel ^ 1));
+            });
+            assert_eq!(whole, tiled, "tiles of {tile:?}");
+        }
+    }
+
+    #[test]
+    fn a_tile_is_on_its_surface() {
+        let mut pixels = [0u32; 6];
+        let mut tile = |window| Bitmap::tile(&mut pixels, window, (8, 4), PixelLayout::Bgrx).map(|tile| tile.bounds());
+        assert_eq!(tile(Rect::new(5, 2, 8, 4)), Some(Rect::new(5, 2, 8, 4)));
+        assert_eq!(tile(Rect::new(6, 2, 9, 4)), None, "past the right edge");
+        assert_eq!(tile(Rect::new(5, 3, 8, 5)), None, "past the last row");
+        assert_eq!(tile(Rect::new(-1, 0, 2, 2)), None, "before the first column");
+        assert_eq!(tile(Rect::new(5, 2, 5, 4)), None, "empty");
+        assert_eq!(tile(Rect::new(0, 0, 7, 1)), None, "more pixels than given");
     }
 
     #[test]

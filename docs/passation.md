@@ -5,9 +5,34 @@
   les coins des titres.
   - **Fait** : SetWindowRgn avec une région, GetWindowRgn, ExtCreateRegion. Dans un coin découpé, on voit la fenêtre de
     derrière, et le clic lui va.
-  - **Vérifié** le 2026-12-30 : VERIFIED
+  - **Vérifié** le 2026-12-30 : `window-region` (nouveau) et `defer-window-pos` (AMD, Intel) ; `gui`, `layered-window`,
+    `minmax`, `scrollex`, `destroy`, `shell-hooks`, `window-menu` et `desktop-appearance` (Intel, WHPX) ; les tests hôte de `win32k`.
   - **Pas fait** : CreateEllipticRgn, CreateRoundRectRgn, PtInRegion, EqualRgn.
   - **Ensuite** : les crochets d'`uxtheme`, le service Themes et les fichiers des thèmes.
+- **Un lecteur de CD SATA** (`claude/m9-cd-sata`, M9, `drivers/storage/ahci`, `ntoskrnl`, `xtask` ;
+  [`compat/m9-cd.md`](compat/m9-cd.md)), celui de la plupart des PC et des machines virtuelles d'aujourd'hui. Mino le laissait.
+  - **Fait** : `ahci::cd::CdDrive`, la commande PACKET derrière un contrôleur AHCI, les secteurs en DMA. La lettre, le changement de
+    disque et les réponses sont ceux d'un lecteur IDE. Clé `cd = ahci` d'un scénario.
+  - **Aussi** : le pilote sépare ce qui est commun à un disque et à un lecteur (`ahci::engine`). Un disque muet reste abandonné ;
+    un lecteur, que Mino ne fait que lire, est repris si son port s'est arrêté.
+  - **Corrigé, pour un lecteur IDE aussi** : un disque changé pendant qu'un échange avec le lecteur échouait pouvait être lu
+    comme l'ancien. Tout échange raté fait maintenant vérifier le disque (`io::optical`), et toute réinitialisation du lecteur
+    aussi, celle que demande le disque dur du même canal IDE comprise (`Sense::RESET`).
+  - **Vérifié** le 2026-12-30 : `cd-rom-sata`, `cd-rom`, `ahci-system` (AMD, Intel), `foreign-disk-ahci` (AMD) ; à la main dans
+    VirtualBox, à un et à quatre processeurs, `C:` et le lecteur sur le même contrôleur.
+  - **Pas vérifié** : un vrai lecteur, dont le moteur peut mettre des secondes à répondre.
+  - **Ensuite** : les concentrateurs USB ; et le premier critère du M9, deux vrais PC.
+- **Un programme n'arrête plus le système avec un grand bitmap** (`claude/amazing-archimedes-76216d`, M6, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 62). GDI décodait tout le bitmap dans la mémoire du noyau à chaque
+  appel, même pour un pixel.
+  - **Fait** : GDI dessine et lit par tuiles, sur la seule partie touchée ; GetDIBits ne lit que les lignes demandées ;
+    StretchBlt et AlphaBlend, que ce qui est sur le bitmap ; ce qui doit tenir d'un bloc échoue proprement
+    (`gdi::tiles`).
+  - **Vérifié** le 2026-12-30 : `bitmap-big` (nouveau) arrête le noyau d'avant dès l'étape 2, et passe avec la correction,
+    comme `bitmap`, `bitmap-16`, `bitmap-24`, `cursor`, `icons` et `text`, sur AMD et Intel ; les 555 tests hôte de `win32k`.
+  - **Pas fait** : un programme qui épuise la mémoire autrement (VirtualAlloc, des milliers d'objets) peut encore arrêter le
+    système. Remplir un bitmap de 8 bits reste lent (9 s sous TCG pour 1024 × 1024, comme avant) : chaque pixel cherche sa
+    couleur dans la table, et une tuile garde `DISPATCH_LEVEL` 140 ms environ.
 - **Un programme figé ne bloque plus « Apply » du panneau Affichage** (`claude/panneau-affichage-suite`, M6, `win32k`,
   `ntoskrnl` ; [`compat/m6-affichage.md`](compat/m6-affichage.md#les-couleurs-les-tailles-et-les-polices)). Deux remarques de
   la revue de la PR 389, traitées après sa fusion.
@@ -131,7 +156,7 @@
     (corrigé, plus bas).
   - **Pas fait** : une échelle ou une rotation du monde ; SetLayeredWindowAttributes ; NtUserTrackMouseEvent. Firefox 52
     n'est pas dans le banc des applications.
-  - **Ensuite** : un lecteur de CD SATA, ou les concentrateurs USB, au choix du mainteneur.
+  - **Ensuite** : les concentrateurs USB.
 
 - **La fenêtre « Connexions réseau » s'ouvre et montre la carte** (`claude/m9-connexions-reseau`, M9, `ntoskrnl`, `xtask`,
   `minoinit` ; [`compat/m9-reseau.md`](compat/m9-reseau.md#la-fenêtre-connexions-réseau-2026-12-29)). Elle se refermait en
@@ -167,7 +192,7 @@
   - **Vérifié** le 2026-12-28 (AMD, Intel) : `cd-rom` ; un disque fait par d'autres, lu pareil par Windows et par Mino ;
     à la main dans VirtualBox, à un et à quatre processeurs.
   - **Pas vérifié** : un vrai lecteur, dont le moteur peut mettre des secondes à répondre.
-  - **Ensuite** : un lecteur SATA, derrière un contrôleur AHCI.
+  - **Ensuite** : un lecteur SATA (fait : l'entrée « Un lecteur de CD SATA », plus haut).
 
 - **Un PC sans contrôleur PS/2 redémarre** (`claude/m9-redemarrage`, M9, `hal`, `ntoskrnl`, `xtask` ;
   [`compat/m6-logon.md`](compat/m6-logon.md#un-pc-sans-contrôleur-ps2-redémarre-m9-le-2026-12-28)). Il restait figé.
