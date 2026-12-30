@@ -519,6 +519,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   section partagée), que GetClassLong lit : la barre des tâches y prend l'icône d'un bouton ; scénario `icons`.
   M6, étape 57 : une fenêtre réduite, agrandie ou rétablie a `SWP_STATECHANGED` et `SWP_FRAMECHANGED` dans son
   WM_WINDOWPOSCHANGED (`winpos::STATE_CHANGED`), un écart voulu avec ReactOS ; scénario `minmax`.
+  M6, étape 60 : les pinceaux d'un motif monochrome de 8 × 8 pixels (`brush::pattern_of`, lu à la création) et leur origine
+  (`DcState::brush_origin` : SetBrushOrgEx, en lot) ; le fond des barres de défilement de Firefox 52 était noir ; scénario
+  `bitmap`.
   M6, étape 58 : GetMessagePos et GetMessageTime (`queue::QueueState::note_last` : la place et la date du dernier message
   sorti) ; `comctl32` donne cette place à WM_CONTEXTMENU, et `shell32`, en (0, 0), sélectionnait tous les fichiers ; un
   message posté, une touche et WM_TIMER sont à la place du curseur ; scénario `listview`.

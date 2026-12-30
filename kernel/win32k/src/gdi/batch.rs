@@ -10,15 +10,14 @@
 //! ou d'aucune région : [`dc::select_clip_rect`]), DeleteObject (d'une
 //! région, d'un pinceau ou d'une police : [`super::delete_object`]),
 //! TextOut et ExtTextOut (GdiBCTextOut, avec les attributs de texte pris
-//! par `gdi32` ; GdiBCExtTextOut, un rectangle rempli : [`text`]) et
-//! SelectObject d'une police (GdiBCSelObj : `gdi32` a déjà changé `hlfntNew`
+//! par `gdi32` ; GdiBCExtTextOut, un rectangle rempli : [`text`]),
+//! SetBrushOrgEx ([`dc::batched_brush_origin`]) et SelectObject d'une police (GdiBCSelObj : `gdi32` a déjà changé `hlfntNew`
 //! des attributs, que le noyau lit quand il dessine ; rien à faire).
 //!
 //! Un appel plus court que son enregistrement finit le lot (ReactOS lirait
 //! les octets qui le suivent).
 //!
-//! Pas encore, journalisé une fois : les autres appels en lot (PolyPatBlt,
-//! SetBrushOrg), sautés.
+//! Pas encore, journalisé une fois : PolyPatBlt, sauté.
 
 use core::mem::{offset_of, size_of};
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -52,6 +51,8 @@ pub enum Call {
     ExtTextOut(GdiBsExtTextOut32),
     /// SelectObject (GdiBCSelObj) : le handle.
     Select(u32),
+    /// SetBrushOrgEx (GdiBCSetBrushOrg) : la nouvelle origine.
+    BrushOrigin(i32, i32),
     /// Un appel pas encore exécuté : sa commande (GDIBATCHCMD).
     Other(u16),
 }
@@ -76,6 +77,7 @@ pub fn calls(buffer: &[u8], count: u32) -> alloc::vec::Vec<Call> {
             }),
             batch::DEL_RGN | batch::DEL_OBJ => GdiBsObject32::from_bytes(bytes).map(|call| Call::Delete(call.handle)),
             batch::SEL_OBJ => GdiBsObject32::from_bytes(bytes).map(|call| Call::Select(call.handle)),
+            batch::SET_BRUSH_ORG => brush_origin(bytes),
             batch::TEXT_OUT => text_out(bytes),
             batch::EXT_TEXT_OUT => GdiBsExtTextOut32::from_bytes(bytes).map(Call::ExtTextOut),
             other => Some(Call::Other(other)),
@@ -85,6 +87,14 @@ pub fn calls(buffer: &[u8], count: u32) -> alloc::vec::Vec<Call> {
         at += size;
     }
     calls
+}
+
+/// Un SetBrushOrgEx en lot (GDIBSSETBRHORG) : l'origine suit l'en-tête ;
+/// `None` si elle dépasse l'appel.
+fn brush_origin(bytes: &[u8]) -> Option<Call> {
+    let word = |at: usize| Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    let at = size_of::<GdiBatchHeader32>();
+    Some(Call::BrushOrigin(word(at)?, word(at + 4)?))
 }
 
 /// Un TextOut en lot : l'appel, puis, depuis l'octet 0x50, ses avances
@@ -124,6 +134,11 @@ fn run(call: &Call, dc: Option<&Dc>) {
             super::delete_object(*handle);
         }
         Call::Select(_) => {}
+        Call::BrushOrigin(x, y) => {
+            if let Some(dc) = dc {
+                dc::batched_brush_origin(dc, (*x, *y));
+            }
+        }
         Call::TextOut(call, string, dx) => {
             if let Some(dc) = dc {
                 let rect = call.rect;
@@ -242,13 +257,11 @@ mod tests {
         let mut buffer = alloc::vec::Vec::new();
         buffer.extend_from_slice(pat_blt(1).as_bytes());
         // A SetBrushOrg: 4 + 8 bytes.
-        buffer.extend_from_slice(&[12, 0, batch::SET_BRUSH_ORG as u8, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        buffer.extend_from_slice(&[12, 0, batch::SET_BRUSH_ORG as u8, 0, 5, 0, 0, 0, 0xFE, 0xFF, 0xFF, 0xFF]);
         buffer.extend_from_slice(pat_blt(2).as_bytes());
-        assert_eq!(
-            calls(&buffer, 3),
-            [Call::PatBlt(pat_blt(1)), Call::Other(batch::SET_BRUSH_ORG), Call::PatBlt(pat_blt(2))]
-        );
+        assert_eq!(calls(&buffer, 3), [Call::PatBlt(pat_blt(1)), Call::BrushOrigin(5, -2), Call::PatBlt(pat_blt(2))]);
         assert_eq!(calls(&buffer, 1), [Call::PatBlt(pat_blt(1))], "only the counted calls");
+        assert_eq!(calls(&[8, 0, batch::SET_BRUSH_ORG as u8, 0, 5, 0, 0, 0], 1), [], "an origin without its height");
     }
 
     #[test]
