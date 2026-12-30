@@ -47,6 +47,26 @@ pub fn gradient_color(from: ColorRef, to: ColorRef, left: i32, right: i32, x: i3
     ColorRef::rgb(mix(fr, tr), mix(fg, tg), mix(fb, tb))
 }
 
+/// Un rectangle qui tient tout ce que [`paint`] fait de `ops`, sur la surface.
+pub fn reach(ops: &[Op], origin: (i32, i32)) -> Rect {
+    let of = |op: &Op| match op {
+        Op::Fill(rect, _) | Op::GradientH(rect, ..) | Op::Icon(rect, _) | Op::Mono(rect, _) => *rect,
+        Op::Glyph { at: (x, y), bitmap, clip, .. } => {
+            let extent = |extent: usize| i32::try_from(extent).unwrap_or(i32::MAX);
+            let (right, bottom) = (x.saturating_add(extent(bitmap.width)), y.saturating_add(extent(bitmap.height)));
+            Rect::new(*x, *y, right, bottom).intersect(clip)
+        }
+    };
+    let all = ops.iter().map(of).filter(|rect| !rect.is_empty()).reduce(|all, rect| all.union(&rect));
+    let Some(all) = all else { return Rect::default() };
+    Rect::new(
+        all.left.saturating_add(origin.0),
+        all.top.saturating_add(origin.1),
+        all.right.saturating_add(origin.0),
+        all.bottom.saturating_add(origin.1),
+    )
+}
+
 /// Fait `ops`, en coordonnées d'un contexte d'origine `origin` (à l'écran),
 /// sur `surface`, dans la région `clip` (à l'écran).
 pub fn paint(surface: &mut Bitmap<'_>, ops: &[Op], origin: (i32, i32), clip: &Region) {

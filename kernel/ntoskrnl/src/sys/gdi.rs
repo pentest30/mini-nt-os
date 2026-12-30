@@ -1030,12 +1030,14 @@ pub(super) fn nt_gdi_create_bitmap(arguments: &[u32]) -> NtStatus {
     else {
         return fail(ERROR_INVALID_PARAMETER, 0);
     };
-    let mut bytes = alloc::vec![0u8; if bits == 0 { 0 } else { total as usize }];
-    if bits != 0 && ke::usermem::copy_from_user(&mut bytes, u64::from(bits)).is_err() {
-        return fail(ERROR_INVALID_PARAMETER, 0);
-    }
-    let given = (bits != 0).then_some(&bytes[..]);
-    match surface::create_from_bits(width, height, planes, bits_pixel, given) {
+    let given = match bits {
+        0 => None,
+        bits => match read_dib_bits(bits, total as usize) {
+            Ok(bytes) => Some(bytes),
+            Err(error) => return fail(error, 0),
+        },
+    };
+    match surface::create_from_bits(width, height, planes, bits_pixel, given.as_deref()) {
         Ok(handle) => NtStatus(handle),
         Err(STATUS_INVALID_PARAMETER) => fail(ERROR_INVALID_PARAMETER, 0),
         Err(_) => fail(ERROR_NOT_ENOUGH_MEMORY, 0),
@@ -1232,6 +1234,9 @@ fn read_dib_format(info: u32, info_size: u32, usage: u32) -> Result<win32k::gdi:
 /// Les `size` octets de lignes d'une DIB, copiés de l'appelant ; `Err` :
 /// l'erreur de Win32, `ERROR_NOT_ENOUGH_MEMORY` sans place pour eux.
 fn read_dib_bits(bits: u32, size: usize) -> Result<alloc::vec::Vec<u8>, u32> {
+    if !win32k::gdi::tiles::room_for(size as u64) {
+        return Err(ERROR_NOT_ENOUGH_MEMORY);
+    }
     let mut bytes = alloc::vec::Vec::new();
     bytes.try_reserve_exact(size).map_err(|_| ERROR_NOT_ENOUGH_MEMORY)?;
     bytes.resize(size, 0);
@@ -1321,7 +1326,9 @@ pub(super) fn nt_gdi_set_dibits_to_device_internal(arguments: &[u32]) -> NtStatu
 /// dans `pBits` (`win32k::gdi::dibits::get_dibits`), l'en-tête de `pbmi`
 /// rempli, la table de couleurs ou les masques écrits derrière lui s'ils
 /// tiennent dans `cjMaxInfo` octets ; 0 en cas d'échec, l'erreur de Win32
-/// posée s'il y en a une. DIB_PAL_COLORS n'est pas encore fait (0,
+/// posée s'il y en a une (`ERROR_INVALID_PARAMETER` si `cjMaxBits` octets ne
+/// tiennent pas les lignes, `ERROR_NOT_ENOUGH_MEMORY` quand la mémoire
+/// manque). DIB_PAL_COLORS n'est pas encore fait (0,
 /// journalisé une fois).
 pub(super) fn nt_gdi_get_dibits_internal(arguments: &[u32]) -> NtStatus {
     use abi::gdi::{DIB_PAL_COLORS, DIB_RGB_COLORS};
@@ -1355,15 +1362,17 @@ pub(super) fn nt_gdi_get_dibits_internal(arguments: &[u32]) -> NtStatus {
             copy_to_user(u64::from(info) + u64::from(header.size), &reply.after_header)?;
         }
         if let Some(lines) = &reply.bits {
-            if lines.len() > max_bits as usize {
+            if lines.size() > u64::from(max_bits) {
                 return Err(STATUS_INVALID_PARAMETER);
             }
-            copy_to_user(u64::from(bits), lines)?;
+            // No more than `max_bits` bytes from `bits`: 33 bits hold it.
+            lines.write(|at, bytes| copy_to_user(u64::from(bits) + at, bytes))?;
         }
         Ok(())
     };
     match write() {
         Ok(()) => NtStatus(reply.lines),
+        Err(abi::ntstatus::STATUS_NO_MEMORY) => fail(ERROR_NOT_ENOUGH_MEMORY, 0),
         Err(_) => fail(ERROR_INVALID_PARAMETER, 0),
     }
 }
@@ -1487,16 +1496,15 @@ pub(super) fn nt_gdi_create_dibitmap_internal(arguments: &[u32]) -> NtStatus {
         if bits_size == 0 || bits_size > MAX_DIB_BITS {
             return fail(ERROR_INVALID_PARAMETER, 0);
         }
-        let mut bytes = alloc::vec![0u8; bits_size as usize];
-        if copy_from_user(&mut bytes, u64::from(bits)).is_err() {
-            return fail(ERROR_INVALID_PARAMETER, 0);
+        match read_dib_bits(bits, bits_size as usize) {
+            Ok(bytes) => Some(bytes),
+            Err(error) => return fail(error, 0),
         }
-        Some(bytes)
     } else {
         None
     };
     let size = (width as i32, height as i32);
-    match create_dibitmap(hdc, size, init, info_bytes.as_deref(), bits_bytes.as_deref(), usage) {
+    match create_dibitmap(hdc, size, init, info_bytes.as_deref(), bits_bytes, usage) {
         Ok(handle) => NtStatus(handle),
         Err(error) => fail(error, 0),
     }

@@ -189,7 +189,11 @@ pub fn draw(caret: &Caret) {
         bitmap => {
             let pid = crate::gdi::dc::current_pid();
             let Some(surface) = crate::gdi::surface::lock(bitmap, pid) else { return };
-            surface.draw(|source| {
+            // What shows of it, from its own corner.
+            let shown = parts.iter().skip(1).fold(parts[0], |all, part| all.union(part));
+            let area =
+                Rect::new(shown.left - corner.0, shown.top - corner.1, shown.right - corner.0, shown.bottom - corner.1);
+            surface.draw_in(area, |source| {
                 crate::display::draw(|screen| {
                     for &part in &parts {
                         let from = (part.left - corner.0, part.top - corner.1);
