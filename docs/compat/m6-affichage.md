@@ -187,7 +187,8 @@ disques qui portent tout l'arbre de ReactOS (`cargo xtask image --apps`).
 
 ## Les thèmes visuels : ce qu'il faut
 
-Étudié le 2026-12-30, rien n'est écrit. ReactOS 0.4.16 apporte quatre thèmes à lui (`Resources\Themes` : Lautus, Lunar,
+Étudié le 2026-12-30. Les régions des fenêtres sont faites ([`m6-fenetres.md`](m6-fenetres.md), étape 63) ; les crochets et
+le disque restent à faire. ReactOS 0.4.16 apporte quatre thèmes à lui (`Resources\Themes` : Lautus, Lunar,
 Mizu, Modern ; 1 à 3 Mio chacun), que l'onglet Appearance liste à côté de « Classic Theme ». `uxtheme` et `gdi32` les
 lisent et les dessinent sans le noyau (`GdiDrawStream` est fait dans `gdi32`). Il manque :
 

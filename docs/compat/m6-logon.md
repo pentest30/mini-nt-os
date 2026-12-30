@@ -201,12 +201,12 @@ déplacement de la même fenêtre se fondant dans le premier (IntDeferWindowPos 
 l'autre par SetWindowPos, saute une fenêtre détruite entre-temps, s'arrête au premier échec et rend le lot. Les
 drapeaux et les fenêtres refusés le sont comme dans ReactOS (`ERROR_INVALID_FLAGS`, `ERROR_INVALID_PARAMETER`,
 `ERROR_INVALID_DWP_HANDLE`, le bureau et sa fenêtre des messages). La barre appelle aussi NtUserSetWindowRgn sans région
-(un seul moniteur) : la fenêtre n'en a pas, son cadre se recalcule et elle passe en tête de ses sœurs (SetWindowPos
-HWND_TOP, SWP_FRAMECHANGED), et NtUserRemoveProp (UserRemoveProp, la liste des propriétés republiée dans le tas
-partagé). Le bouton Démarrer est maintenant à gauche de la barre, (2, 776)-(66, 796), le bouton de `user32` avec son
-texte « Start » : pas encore son logo, ni le thème de comctl32 6, faute de l'assemblage côte à côte
-`Microsoft.Windows.Common-Controls` 6.0 (« Could not find dependent assembly ») et des listes d'images. Pas encore :
-une vraie région de fenêtre (refusée, journalisée une fois), EndDeferWindowPos asynchrone.
+(un seul moniteur) : la fenêtre n'en a pas, son cadre se recalcule (SetWindowPos, SWP_FRAMECHANGED ; elle passait alors
+en tête de ses sœurs, comme dans ReactOS, ce que l'étape 63 de [`m6-fenetres.md`](m6-fenetres.md) a changé), et
+NtUserRemoveProp (UserRemoveProp, la liste des propriétés republiée dans le tas partagé). Le bouton Démarrer est
+maintenant à gauche de la barre, (2, 776)-(66, 796), le bouton de `user32` avec son texte « Start » : pas encore son
+logo, ni le thème de comctl32 6, faute de l'assemblage côte à côte `Microsoft.Windows.Common-Controls` 6.0 (« Could not
+find dependent assembly ») et des listes d'images. Pas encore : EndDeferWindowPos asynchrone.
 
 **Le menu Démarrer attendait les icônes.** Avec les classes COM de la PR 133, `explorer` crée son menu Démarrer
 pendant la création de sa barre (CTrayWindow::OnCreate, CreateStartMenu : les dossiers `Start Menu` de
@@ -673,7 +673,8 @@ Hôte : `ob` (le premier handle d'un type), `win32k::startup` (la station d'un c
 Scénario `defer-window-pos` (`defer1.c`, AMD et Intel) : BeginDeferWindowPos(-1) refusé ; un lot de trois
 déplacements, le troisième fondu dans le premier, chacun rendant le lot, EndDeferWindowPos place les deux fenêtres ;
 le lot fini refusé (`ERROR_INVALID_DWP_HANDLE`) ; un drapeau inconnu, SWP_ASYNCWINDOWPOS et le bureau refusés, un lot
-vide fini ; SetWindowRgn(NULL) met la fenêtre en tête ; RemoveProp rend la donnée puis plus rien. Quatre mutations
+vide fini ; SetWindowRgn(NULL) mettait la fenêtre en tête (elle garde son rang depuis l'étape 63 de
+`m6-fenetres.md`) ; RemoveProp rend la donnée puis plus rien. Quatre mutations
 (sans la routine BEGINDEFERWNDPOS, SetWindowRgn qui garde le rang, RemoveProp sans republier la liste, les drapeaux
 du lot non vérifiés) le font échouer. Hôte : `win32k::deferpos` (la fusion de deux déplacements). Scénario `logon` :
 le bouton Démarrer à l'écran (ses bords gauche et droit), « BeginDeferWindowPos failed » interdit. Puis, avec les

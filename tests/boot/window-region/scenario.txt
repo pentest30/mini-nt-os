@@ -1,0 +1,70 @@
+# Windows that are not rectangles (win32k::winrgn; tests/native/winrgn1.c,
+# MinGW, linked to ReactOS's kernel32, user32 and gdi32): WINRGN1.EXE takes
+# the place of winlogon.exe and switches to WinSta0\Default. F, red, is above
+# B, blue, and above the desktop; C, green, is a child of F. The region of F
+# leaves out two of its corners. The pixels are those of five points on the
+# screen (COLORREF: blue, green, red): the upper left corner of F, the part of
+# C in it, the rest of C, F, its lower right corner. dc7e5a is the desktop.
+# CombineRgn(RGN_COPY) of a region that is not a rectangle, which GetWindowRgn
+# is, always failed in win32k before this scenario.
+# What the calls answer was measured on Windows 11 (docs/compat/m6-affichage.md).
+features = test-smss
+requires = userland, native
+initial-command = WINRGN1.EXE
+cpus     = default, intel
+timeout  = 120
+
+# The mouse starts at 640, 400: to 300, 200 in F, to 155, 155 in its corner,
+# then away from the pixels of the capture.
+keys = [winrgn] click F => move:-170,-100 move:-170,-100 press:1 release
+keys = [winrgn] click the corner => move:-145,-45 press:1 release
+keys = [winrgn] the mouse may go => move:200,200 move:200,145
+
+expect = [winrgn] on WinSta0\Default
+expect = [winrgn] rectangles: 0000ff 00ff00 00ff00 0000ff 0000ff
+expect = [winrgn] SetWindowRgn: 1, flags 1837
+expect = [winrgn] the desktop in the corner at once: 1
+expect = [winrgn] corners cut: ff0000 ff0000 00ff00 0000ff dc7e5a
+expect = [winrgn] the region given: 0; GetWindowRgn: 3, the same: 1
+expect = [winrgn] GetWindowRgnBox: 3, 0 0 200 200
+expect = [winrgn] WindowFromPoint: B B C F desktop
+expect = [winrgn] a rectangle for B: 1, flags 1837, F above it: 1, its lower part gone: 1
+expect = [winrgn] moved: ff0000 ff0000 00ff00 0000ff dc7e5a
+expect = [winrgn] its old place: ff0000
+expect = [winrgn] moved back: ff0000 ff0000 00ff00 0000ff dc7e5a
+expect = [winrgn] no region, no redraw: 1, flags 183f, GetWindowRgn: 0
+expect = [winrgn] not painted yet: ff0000 ff0000 00ff00 0000ff dc7e5a
+expect = [winrgn] a rectangle again: 0000ff 00ff00 00ff00 0000ff 0000ff
+expect = [winrgn] an empty region: GetWindowRgn 1, WindowFromPoint B
+expect = [winrgn] an empty region: ff0000 ff0000 ff0000 dc7e5a dc7e5a
+expect = [winrgn] a region that is none: 0, error 77, GetWindowRgn 3
+expect = [winrgn] a window that is none: 0, error 1400, the region is kept: 2
+expect = [winrgn] the desktop window: 0
+expect = [winrgn] a caption: its corner cut: 0 1, the caption the same: 1
+expect = [winrgn] minimized: its bar whole: 1, its old place empty: 1, GetWindowRgn 3
+expect = [winrgn] restored: its corner cut: 1, the caption the same: 1
+expect = [winrgn] 300 regions one after the other, their handles freed: 1
+expect = [winrgn] ExtCreateRegion: 3, 3 rectangles
+expect = [winrgn] - 0 0 20 5
+expect = [winrgn] - 0 5 30 10
+expect = [winrgn] - 10 10 30 15
+expect = [winrgn] moved by a matrix: 3, 5 7 35 22
+expect = [winrgn] made larger: 3, 0 0 60 45
+expect = [winrgn] one byte short: 0, error 77
+expect = [winrgn] a count that wraps: 0
+expect = [winrgn] no rectangle: 1
+expect = [winrgn] F clicked: F
+expect = [winrgn] the corner clicked: B
+expect = [winrgn] at the end: ff0000 ff0000 00ff00 0000ff dc7e5a
+expect = [winrgn] done
+
+forbid = *** STOP:
+forbid = NtUserSetWindowRgn with a region: not yet
+forbid = NtGdiExtCreateRegion (0x108d) is not implemented
+
+# The same at the end: the two corners of F, C in the first, C, F.
+screen = 155 155 0000FF
+screen = 175 175 0000FF
+screen = 210 210 00FF00
+screen = 300 200 FF0000
+screen = 330 330 5A7EDC

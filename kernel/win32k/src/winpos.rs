@@ -87,8 +87,10 @@ use abi::user::{
 };
 
 use crate::gdi::dib::Rect;
+use crate::gdi::region::Region;
 use crate::paint;
 use crate::window::{self, LParam, StartupPlace, Window};
+use crate::winrgn::WindowRegion;
 
 /// SWP_AGG_*, des drapeaux ensemble : rien ne bouge, ce qui dit ce qui a
 /// changé, la zone cliente ne change pas ; la géométrie ne change pas
@@ -355,7 +357,29 @@ pub fn frame_changed(hwnd: u32) {
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir. Rappelle le mode
 /// utilisateur.
 pub fn set_window_pos(window: &Arc<Window>, insert_after: u32, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> bool {
-    let mut pos = WindowPos32 { hwnd: window.handle, insert_after, x, y, cx, cy, flags };
+    place(window, WindowPos32 { hwnd: window.handle, insert_after, x, y, cx, cy, flags }, None)
+}
+
+/// NtUserSetWindowRgn, son SetWindowPos : la région de `window` devient
+/// `region` et son cadre se recalcule, sans qu'elle bouge ni change de rang
+/// (`SWP_NOZORDER`, mesuré sur Windows 11, et comme Wine : ReactOS la fait
+/// passer devant ses sœurs). Avec `redraw`, ce qu'elle montre de plus et ce
+/// qu'elle découvre se repeignent.
+///
+/// # IRQL
+/// Comme [`set_window_pos`].
+pub fn set_region(window: &Arc<Window>, region: Option<Arc<WindowRegion>>, redraw: bool) -> bool {
+    let flags = FRAME_ONLY & !SWP_NOCOPYBITS | SWP_NOCLIENTSIZE | SWP_NOCLIENTMOVE;
+    let flags = if redraw { flags } else { flags | SWP_NOREDRAW };
+    let pos = WindowPos32 { hwnd: window.handle, insert_after: 0, x: 0, y: 0, cx: 0, cy: 0, flags };
+    place(window, pos, Some(region))
+}
+
+/// [`set_window_pos`] ; `region`, s'il y en a une, devient celle de la fenêtre
+/// (`hrgnNewFrame` de ReactOS) entre ce qu'on en voyait et ce qu'on en voit.
+fn place(window: &Arc<Window>, pos: WindowPos32, region: Option<Option<Arc<WindowRegion>>>) -> bool {
+    let flags = pos.flags;
+    let mut pos = pos;
     if pos.flags & SWP_ASYNCWINDOWPOS != 0 {
         static REPORTED: AtomicBool = AtomicBool::new(false);
         report_missing("SWP_ASYNCWINDOWPOS (done at once)", &REPORTED);
@@ -395,6 +419,9 @@ pub fn set_window_pos(window: &Arc<Window>, insert_after: u32, x: i32, y: i32, c
         Some(after) => InsertAfter::Sibling { followed_by_window: after.state().next == window.handle },
     };
     if !fixup_flags(&mut pos, &situation, sibling) {
+        if let Some(region) = region {
+            crate::winrgn::install(window, region);
+        }
         return true;
     }
     if pos.flags & (SWP_NOZORDER | SWP_HIDEWINDOW | SWP_SHOWWINDOW) != SWP_NOZORDER
@@ -405,7 +432,7 @@ pub fn set_window_pos(window: &Arc<Window>, insert_after: u32, x: i32, y: i32, c
         report_missing("owned windows kept above their owner (WinPosDoOwnedPopups)", &REPORTED);
     }
 
-    // Visible before: its region would not be empty (no regions yet).
+    // Visible before.
     let visible_before = pos.flags & (SWP_NOREDRAW | SWP_SHOWWINDOW) == 0
         && pos.flags & (SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_HIDEWINDOW | SWP_FRAMECHANGED)
             != (SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER)
@@ -415,7 +442,15 @@ pub fn set_window_pos(window: &Arc<Window>, insert_after: u32, x: i32, y: i32, c
     let new_client = nc_calc_size(window, &mut pos, new_window, new_client);
     // What was seen of it before (VisBefore): its siblings above clip it.
     let clip_siblings = state.style & WS_CLIPSIBLINGS != 0;
-    let seen_before = visible_before.then(|| paint::visible_region(window, false, false, clip_siblings));
+    let seen_before = visible_before.then(|| {
+        if pos.flags & SWP_STATECHANGED != 0 {
+            // Its style already says its new state, which may not be the one
+            // that its region counted in: all of its old rectangle.
+            paint::visible_part(window, Region::from_rect(state.window), false, clip_siblings)
+        } else {
+            paint::visible_region(window, false, false, clip_siblings)
+        }
+    });
     // The image of UpdateLayeredWindow gives back what it covered before it
     // goes elsewhere, under a sibling or away.
     let moves = new_window != state.window
@@ -423,6 +458,9 @@ pub fn set_window_pos(window: &Arc<Window>, insert_after: u32, x: i32, y: i32, c
         || pos.flags & (SWP_HIDEWINDOW | SWP_SHOWWINDOW) != 0;
     let image_before = if moves { crate::layered::leave(window) } else { None };
     let seen_before = seen_before.or(image_before);
+    if let Some(region) = region {
+        crate::winrgn::install(window, region);
+    }
     // The shell's window keeps its place, at the bottom (UserGetShellWindow).
     if pos.flags & SWP_NOZORDER == 0 && !crate::shell::is_shell_window(window.handle) {
         window::link(window, pos.insert_after);

@@ -253,3 +253,5 @@ SetShellWindow@4
 SwitchToThisWindow@8
 ShowWindowAsync@8
 wsprintfA
+GetWindowRgn@8
+GetWindowRgnBox@8

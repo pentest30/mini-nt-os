@@ -154,7 +154,7 @@ fn region_object(hrgn: u32) -> Result<Option<alloc::sync::Arc<win32k::gdi::rgnob
     if hrgn == 0 {
         return Ok(None);
     }
-    win32k::gdi::rgnobj::lock(hrgn).map(Some).ok_or(ERROR_INVALID_HANDLE)
+    win32k::gdi::rgnobj::lock_own(hrgn).map(Some).ok_or(ERROR_INVALID_HANDLE)
 }
 
 /// NtUserScrollWindowEx(hWnd, dx, dy, prcScroll, prcClip, hrgnUpdate,

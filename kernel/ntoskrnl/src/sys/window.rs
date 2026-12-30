@@ -273,16 +273,13 @@ pub(super) fn nt_user_end_defer_window_pos_ex(arguments: &[u32]) -> NtStatus {
     }
 }
 
-/// NtUserSetWindowRgn(hWnd, hRgn, bRedraw) : la région de la fenêtre. Sans
-/// région (`hRgn` NULL), la fenêtre n'en a pas : comme ReactOS, son cadre se
-/// recalcule et elle passe en tête de ses sœurs (SetWindowPos HWND_TOP,
-/// SWP_FRAMECHANGED, sans la déplacer ni l'activer ; SWP_NOREDRAW sans
-/// `bRedraw`) ; rend ce que SetWindowPos rend. 0 pour une fenêtre qui
-/// n'existe pas (`ERROR_INVALID_WINDOW_HANDLE`), un bureau ou sa fenêtre des
-/// messages. Pas encore : une vraie région (régions visibles et test de
-/// position la suivant), refusée (0, `ERROR_CALL_NOT_IMPLEMENTED`,
-/// journalisée une fois) ; la barre des tâches n'en pose une que sur
-/// plusieurs moniteurs.
+/// NtUserSetWindowRgn(hWnd, hRgn, bRedraw) : la région de la fenêtre, depuis
+/// son coin haut gauche, ou aucune (`hRgn` NULL : un rectangle) ; son cadre se
+/// recalcule, sans qu'elle change de rang (`win32k::winrgn::set`). `hRgn` est au
+/// système ensuite : son handle n'existe plus. 0 sans rien changer pour une
+/// fenêtre qui n'existe pas (`ERROR_INVALID_WINDOW_HANDLE`), un bureau ou sa
+/// fenêtre des messages, une région qui n'est pas au processus (la dernière
+/// erreur reste ce qu'elle est), et sans place (`ERROR_NOT_ENOUGH_MEMORY`).
 pub(super) fn nt_user_set_window_rgn(arguments: &[u32]) -> NtStatus {
     let (handle, region, redraw) = (arguments[0], arguments[1], arguments[2] != 0);
     match movable_window(handle) {
@@ -290,24 +287,23 @@ pub(super) fn nt_user_set_window_rgn(arguments: &[u32]) -> NtStatus {
         Err(None) => return NtStatus(0),
         Ok(()) => {}
     }
-    if region != 0 {
-        static REPORTED: AtomicBool = AtomicBool::new(false);
-        if !REPORTED.swap(true, Ordering::Relaxed) {
-            log::warn!("sys: NtUserSetWindowRgn with a region: not yet");
-        }
-        return fail(abi::winerror::ERROR_CALL_NOT_IMPLEMENTED);
-    }
+    let shape = match region {
+        0 => None,
+        _ => match win32k::gdi::rgnobj::lock_own(region) {
+            Some(object) => Some(object.get()),
+            None => return NtStatus(0),
+        },
+    };
     let Some(window) = win32k::window::get(handle) else { return NtStatus(0) };
-    let mut flags = abi::user::SWP_NOCLIENTSIZE
-        | abi::user::SWP_NOCLIENTMOVE
-        | SWP_NOACTIVATE
-        | abi::user::SWP_FRAMECHANGED
-        | SWP_NOSIZE
-        | SWP_NOMOVE;
-    if !redraw {
-        flags |= SWP_NOREDRAW;
+    match win32k::winrgn::set(&window, shape, redraw) {
+        Ok(done) => {
+            if region != 0 {
+                win32k::gdi::delete_object(region);
+            }
+            NtStatus(u32::from(done))
+        }
+        Err(_) => fail(abi::winerror::ERROR_NOT_ENOUGH_MEMORY),
     }
-    NtStatus(u32::from(win32k::winpos::set_window_pos(&window, HWND_TOP, 0, 0, 0, 0, flags)))
 }
 
 /// NtUserSetShellWindowEx(hwndShell, hwndShellListView) : la fenêtre du
@@ -664,7 +660,7 @@ pub(super) fn nt_user_get_update_rgn(arguments: &[u32]) -> NtStatus {
         return NtStatus(abi::gdi::ERROR as u32);
     };
     let update = win32k::paint::get_update_region(&window, erase != 0);
-    let object = win32k::gdi::rgnobj::lock(hrgn);
+    let object = win32k::gdi::rgnobj::lock_own(hrgn);
     let region = match update {
         Some(region) if !region.is_empty() => region,
         _ => {

@@ -2811,3 +2811,53 @@ Trois dessins de GDI manquaient :
 pointillé d'une ellipse se dessine plein. Arc, Pie, Chord, RoundRect et `DC_BRUSH` manquent encore.
 
 Le scénario `polygons` relit les pixels de chacun dans une DIB section.
+
+## Étape 63 : les fenêtres qui ne sont pas des rectangles (SetWindowRgn, ExtCreateRegion)
+
+Un thème visuel arrondit les coins de chaque titre, et bien des programmes ont une fenêtre ronde ou découpée. Ils donnent
+pour cela une **région** à leur fenêtre : la part du rectangle qui existe. Mino refusait toute région, et la fenêtre restait
+un rectangle.
+
+### Le noyau
+
+| Quoi | Où |
+|---|---|
+| La région d'une fenêtre, depuis son coin haut gauche ; SetWindowRgn | `win32k::winrgn` |
+| Ce qu'on voit, ce qu'on peint, ce qu'on invalide | `win32k::paint` (`visible_region`, `visible_part`) |
+| La souris et WindowFromPoint | `win32k::mouse`, par `WindowState::holds` |
+| La région posée au milieu d'un SetWindowPos | `win32k::winpos::set_region` |
+| ExtCreateRegion : des rectangles en vrac, une matrice qui déplace ou agrandit | `win32k::gdi::rgnobj::from_data` |
+
+- **La région suit la fenêtre** : elle est relative à son coin, un déplacement ne la change pas. Une fenêtre réduite n'en
+  tient pas compte.
+- **GetWindowRgn se fait dans `user32`** : il lit dans le `WND` le handle d'une région publique, que chaque programme peut
+  lire. Aucun ne peut la changer ni la détruire ; le noyau la libère avec la fenêtre ou à la région suivante.
+- **ExtCreateRegion** accepte au plus 65 536 rectangles déjà rangés en bandes (ce que GetRegionData rend), et 8 192 en
+  vrac : win32k est tenu pendant tout le calcul.
+- **CombineRgn(RGN_COPY) échouait toujours** dans le noyau. `gdi32` copie lui-même un rectangle : seule une région plus
+  compliquée y passait, et GetWindowRgn en est une.
+
+### Écarts voulus avec ReactOS
+
+Les mêmes appels ont été faits sur Windows 11 le 2026-12-30. Mino suit Windows sur trois points :
+
+| | Windows 11, Mino | ReactOS |
+|---|---|---|
+| Rang de la fenêtre après SetWindowRgn | le même | elle passe devant ses sœurs |
+| Une fille dans le coin découpé de sa mère | coupée, à l'écran comme pour la souris | visible, mais la souris passe au travers |
+| Le handle de la région donnée | détruit par le noyau | copié ; `user32` le détruit |
+
+Le premier compte pour les thèmes : poser celui-ci sur chaque fenêtre changerait leur ordre. Le dernier aussi : `uxtheme`
+appelle le noyau sans passer par `user32`, et chaque changement de taille y perdrait un handle.
+
+### Le vérifier
+
+`window-region` (`tests/native/winrgn1.c`) : une fenêtre aux deux coins découpés, au-dessus d'une autre et du bureau. Il
+relit les pixels à chaque pas (région posée, fenêtre déplacée, région retirée, région vide, fenêtre à titre réduite puis
+rétablie), change 300 fois de région sans perdre de handle, puis clique : dans la fenêtre, et dans son coin, où le clic va à
+la fenêtre de derrière. Il ne dit pas qui détruit la région donnée : `user32` le fait aussi après le noyau.
+
+### Pas encore
+
+CreateEllipticRgn, CreateRoundRectRgn, PtInRegion, EqualRgn, ExtCreateRegion avec une matrice qui tourne, et
+ChildWindowFromPoint.

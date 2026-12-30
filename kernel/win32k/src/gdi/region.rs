@@ -16,8 +16,6 @@
 //! Ses rectangles ne sont pas rangés : deux régions égales peuvent en avoir
 //! de différents. [`Region::bands`] en donne la forme normalisée, en bandes,
 //! celle que montre GetRegionData.
-//!
-//! Pas encore : les régions d'une fenêtre (SetWindowRgn).
 
 use alloc::vec::Vec;
 
@@ -46,6 +44,30 @@ impl Region {
     pub fn from_disjoint(mut rects: Vec<Rect>) -> Self {
         rects.retain(|rect| !rect.is_empty());
         Self { rects }
+    }
+
+    /// L'union de `rects`, non vides, dans n'importe quel ordre. Rangés en
+    /// bandes comme ceux de [`Self::bands`], ils sont pris tels quels ;
+    /// autrement ils sont `limit` au plus, leur union aussi, sinon `None`.
+    pub fn from_rects(rects: Vec<Rect>, limit: usize) -> Option<Self> {
+        let sorted = rects.windows(2).all(|pair| {
+            let (a, b) = (pair[0], pair[1]);
+            b.top >= a.bottom || ((a.top, a.bottom) == (b.top, b.bottom) && b.left >= a.right)
+        });
+        if sorted {
+            return Some(Self { rects });
+        }
+        if rects.len() > limit {
+            return None;
+        }
+        let mut region = Self::default();
+        for rect in rects {
+            region.union_rect(rect);
+            if region.rects.len() > limit {
+                return None;
+            }
+        }
+        Some(region)
     }
 
     /// Ses rectangles.
@@ -379,6 +401,24 @@ mod tests {
         let rects = alloc::vec![Rect::new(0, 20, 5, 30), Rect::new(0, 0, 5, 10), Rect::new(0, 30, 5, 40)];
         let region = Region::from_disjoint(rects);
         assert_eq!(region.bands(), [Rect::new(0, 0, 5, 10), Rect::new(0, 20, 5, 40)]);
+    }
+
+    #[test]
+    fn a_union_of_rectangles_in_any_order() {
+        let banded = [Rect::new(0, 0, 5, 5), Rect::new(8, 0, 12, 5), Rect::new(0, 5, 12, 9), Rect::new(3, 20, 4, 21)];
+        let region = Region::from_rects(banded.to_vec(), 1).unwrap();
+        assert_eq!(region.rects(), banded, "in bands: as they are, however many");
+        let mut turned = banded.to_vec();
+        turned.reverse();
+        assert_eq!(Region::from_rects(turned.clone(), 4).unwrap().bands(), region.bands());
+        assert!(Region::from_rects(turned, 3).is_none(), "too many");
+        // The second in the first: disjoint all the same.
+        let nested = Region::from_rects(alloc::vec![Rect::new(0, 0, 9, 9), Rect::new(2, 2, 4, 4)], 8).unwrap();
+        assert_eq!(nested.area(), 81);
+        // A grid of bars: more pieces than bars.
+        let bars = (0..8).flat_map(|i| [Rect::new(0, 4 * i, 32, 4 * i + 1), Rect::new(4 * i, 0, 4 * i + 1, 32)]);
+        assert!(Region::from_rects(bars.clone().collect(), 16).is_none());
+        assert_eq!(Region::from_rects(bars.collect(), 1000).unwrap().area(), 2 * 8 * 32 - 64);
     }
 
     #[test]

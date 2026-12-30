@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 137 | 296 |
-| win32k | 246 | 737 |
+| win32k | 247 | 737 |
 
 ## ntoskrnl
 
@@ -457,7 +457,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x108a` | `NtGdiEudcLoadUnloadLink` | 7 |  |
 | `0x108b` | `NtGdiExcludeClipRect` | 5 |  |
 | `0x108c` | `NtGdiExtCreatePen` | 11 | ✅ |
-| `0x108d` | `NtGdiExtCreateRegion` | 3 |  |
+| `0x108d` | `NtGdiExtCreateRegion` | 3 | ✅ |
 | `0x108e` | `NtGdiExtEscape` | 8 | ✅ |
 | `0x108f` | `NtGdiExtFloodFill` | 5 |  |
 | `0x1090` | `NtGdiExtGetObjectW` | 3 | ✅ |

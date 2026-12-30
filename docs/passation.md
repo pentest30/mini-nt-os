@@ -1,5 +1,14 @@
 # Notes de passation
 
+- **Une fenêtre peut ne plus être un rectangle** (`claude/fenetres-decoupees`, M6, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 63). C'est la première moitié des thèmes visuels, qui arrondissent
+  les coins des titres.
+  - **Fait** : SetWindowRgn avec une région, GetWindowRgn, ExtCreateRegion. Dans un coin découpé, on voit la fenêtre de
+    derrière, et le clic lui va.
+  - **Vérifié** le 2026-12-30 : `window-region` (nouveau) et `defer-window-pos` (AMD, Intel) ; `gui`, `layered-window`,
+    `minmax`, `scrollex`, `destroy`, `shell-hooks`, `window-menu` et `desktop-appearance` (Intel, WHPX) ; les tests hôte de `win32k`.
+  - **Pas fait** : CreateEllipticRgn, CreateRoundRectRgn, PtInRegion, EqualRgn.
+  - **Ensuite** : les crochets d'`uxtheme`, le service Themes et les fichiers des thèmes.
 - **Un lecteur de CD SATA** (`claude/m9-cd-sata`, M9, `drivers/storage/ahci`, `ntoskrnl`, `xtask` ;
   [`compat/m9-cd.md`](compat/m9-cd.md)), celui de la plupart des PC et des machines virtuelles d'aujourd'hui. Mino le laissait.
   - **Fait** : `ahci::cd::CdDrive`, la commande PACKET derrière un contrôleur AHCI, les secteurs en DMA. La lettre, le changement de

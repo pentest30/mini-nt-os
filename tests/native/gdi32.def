@@ -92,3 +92,4 @@ SetBrushOrgEx@16
 GdiGradientFill@24
 SetDCPenColor@8
 Ellipse@20
+ExtCreateRegion@12
