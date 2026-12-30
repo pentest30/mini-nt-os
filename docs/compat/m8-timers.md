@@ -344,7 +344,8 @@ plus.
   des deux ticks), au plus une tous les deux ticks, plus une.
 - `quantum_self_test` calcule jusqu'à 20 de ces interruptions, pendant 200 ms au moins et 2 s au plus. Il juge les
   commutations sur elles : la borne basse moins 2 (des interruptions imputées à un autre thread), la haute plus 20
-  (dix réveils d'autres threads).
+  (dix réveils d'autres threads). **Cette règle était fausse** : elle a arrêté le système deux fois le 2026-12-30, voir
+  [plusieurs interruptions pour une seule imputation](#plusieurs-interruptions-pour-une-seule-imputation-du-quantum-m9-le-2026-12-30).
 - Tests hôte :
   - `a_clock_interrupt_raised_late_is_still_watched` (`hal::timer`) : une interruption levée 38 périodes en retard
     est prise, ou en attente 30 périodes si elle est masquée. La mutation qui compte toutes les périodes, comme
@@ -522,6 +523,102 @@ services y attendent, quatorze attentes en même temps : jusqu'à une heure à v
 passée, qui doit rendre la main tout de suite. NtReleaseKeyedEvent n'y est pas ; il lit son délai par le même code que
 NtWaitForKeyedEvent. Sur le noyau d'avant, aucune des quatorze attentes n'est finie après 3 s. Sur le noyau corrigé, les
 quatorze finissent, 10 ms au plus après leur heure (QEMU sous TCG).
+
+## Plusieurs interruptions pour une seule imputation du quantum (M9, le 2026-12-30)
+
+**Vu.** Deux démarrages arrêtés par `quantum_self_test` (STOP 0x1E) dans VirtualBox, à un processeur, pendant que le PC
+compilait trois noyaux et faisait tourner deux machines virtuelles : « 8 switches in 268 ms », 9 à 34 attendues, et « 8
+switches in 244 ms (24 ticks, 22 clock interrupts charged the quantum, 9 to 33 expected) ».
+
+**Mesuré.** Une trace temporaire (jamais commitée) note, pendant 60 passages de l'auto-test par démarrage :
+- chaque interruption d'horloge qui finit un tick, avec l'IRQL et l'adresse qu'elle interrompt ;
+- chaque passage de `schedule()`, avec le thread courant, les interruptions et les ticks qu'il impute, et le quantum avant
+  et après.
+
+Rien n'échappe à la trace : dans les 60 passages, la somme des interruptions et celle des commutations sont celles que compte
+le noyau.
+
+| Dans VirtualBox, le PC à 100 % | Premier démarrage | Second |
+|---|---|---|
+| Passages de l'auto-test | 60 | 60 |
+| Que l'ancienne règle aurait arrêtés | 14 | 0 |
+| Interruptions imputées à un autre thread | 0 | 1 |
+| Interruptions imputées avec une autre, dans le même passage | 563 | 211 |
+| Passages de `schedule()` qui imputent au moins un tick aux deux threads | 779 | 1 040 |
+
+**La cause.** Ce n'est pas un autre thread qui prend le processeur. Plusieurs interruptions viennent avant un seul passage
+de `schedule()`, jusqu'à douze : il les impute toutes d'un coup, et ne finit qu'un quantum. L'auto-test supposait une
+imputation par interruption.
+
+Elles s'accumulent à cause du timer d'une milliseconde que l'auto-test fait tourner. L'interruption DISPATCH vide la file de DPC
+avant d'appeler `schedule()`, et les DPC s'exécutent interruptions actives. Sur un hôte lent, la milliseconde suivante est
+déjà passée quand le DPC d'expiration commence : l'horloge interrompt aussitôt, remet le DPC dans la file, et ainsi de suite. Au
+second démarrage, dont la trace notait l'IRQL, les 211 interruptions en trop sont toutes venues à DISPATCH_LEVEL. Sur les 228
+prises à ce niveau, 224 l'ont été en deux points : la première instruction de `ki_timer_expiration_dpc`, et
+`hal::timer::timer_due`, qu'il appelle.
+
+Le quantum, lui, est juste : chaque passage impute les ticks que l'horloge a finis, sans en perdre un, et finit le quantum dès
+qu'il en a imputé deux. Ke ne change pas, l'ADR-028 non plus.
+
+**Maintenant.**
+- Ke compte, par thread et là où il débite le quantum (`Scheduler::dispatch`), les passages qui imputent au moins un tick, ceux
+  qui en imputent deux ou plus, et ceux qui finissent le quantum (`ke::sched::QuantumUse`). `ke::sched::quantum_account` les
+  relève avec le temps d'interruption, les ticks imputés et les commutations, à un même instant, interruptions masquées.
+- `quantum_self_test` vérifie quatre choses :
+  - les ticks imputés sont exactement ceux que l'horloge a finis ;
+  - les fins de quantum des deux threads sont celles d'un quantum de deux ticks (`spinning_quantum_ends`) : une par passage qui
+    en impute deux ou plus, une tous les deux passages qui n'en imputent qu'un. Au repos, dix fins exactement en 200 ms ;
+  - chaque fin donne le processeur ;
+  - le processeur ne va jamais de l'un à l'autre sans une fin. Les deux threads le comptent eux-mêmes.
+- Les marges devinées ont disparu : ni les deux fins « perdues », ni les dix réveils d'autres threads, qui ne changent rien à ces
+  comptes.
+- L'auto-test calcule jusqu'à 20 passages, pas 20 interruptions : un hôte chargé allonge la mesure (2 s au plus), au lieu de
+  l'affaiblir.
+- Tests hôte : `interrupts_charged_together_end_one_quantum` rejoue un passage tracé (24 interruptions, 11 passages, 8 fins) que
+  l'ancien jugement rejette, et où un quantum de 10, 30 ou 40 ms reste rejeté ; `only_the_passes_with_a_tick_charge_the_quantum` ;
+  `the_quantum_end_bounds_hold_for_any_charges`, sur toutes les suites de six passages.
+
+**Vérifié par mutation.** Un noyau d'essai (jamais commité) fait 60 passages de l'auto-test, puis six sous chacun de neuf
+défauts, choisis en route. Le tableau donne les passages rejetés par chaque règle, sur les mêmes mesures :
+
+| Défaut mis dans Ke | QEMU : nouvelle | QEMU : ancienne | VirtualBox chargé : nouvelle | VirtualBox chargé : ancienne |
+|---|---|---|---|---|
+| Aucun (60 passages) | 0 | 0 | 0 | **14** |
+| Un tick imputé à chaque interruption | 6 | 6 | 6 | 0 |
+| Quantum de 10 ms | 6 | 0 | 6 | 0 |
+| Quantum de 30 ms | 6 | 4 | 5 | 6 |
+| Quantum de 40 ms | 6 | 5 | 6 | 6 |
+| Aucun tick imputé | 6 | 6 | 6 | 6 |
+| Une imputation sur huit perdue | 6 | 0 | 6 | 1 |
+| Un tick au plus par interruption | 2 | 0 | 2 | 0 |
+| Pas de commutation à la fin du quantum | 6 | 6 | 6 | 6 |
+| Une commutation à chaque tick | 6 | 0 | 6 | 1 |
+
+- « Un tick au plus par interruption » ne change rien tant qu'aucune interruption ne finit deux ticks : c'est le cas des passages
+  acceptés. Sur les mêmes, les deux règles ont raison.
+- Un quantum de 30 ms a été accepté une fois sur six, sous charge : dix fins pour vingt passages, dont neuf de deux ticks ou plus,
+  juste la borne basse. Quand les passages imputent plusieurs ticks, il ressemble à celui de 20 ms.
+- Sous charge, les rejets de l'ancienne règle ne prouvent rien : elle rejetait aussi un quantum juste.
+- Une première version de la règle comparait les fins aux seuls passages et ticks, sans compter à part les passages de deux
+  ticks ou plus. Dans VirtualBox sous charge, elle laissait passer les quanta de 10 et de 30 ms, et presque toujours celui
+  de 40 ms.
+
+Le noyau final passe `smoke` (AMD et Intel) et cinq démarrages sur cinq dans VirtualBox, deux programmes occupant les cœurs de la
+machine virtuelle.
+
+**Les autres auto-tests de l'horloge** n'ont pas ce défaut, à une réserve près :
+- `boost_self_test` compte aussi les interruptions (`ke::sched::decayed_boost`), mais dans l'autre sens : avant trois
+  interruptions, il ne peut pas y avoir trois fins de quantum. Des interruptions groupées le rendent plus tolérant, jamais plus
+  strict. La réserve : il laisse 100 interruptions à un relèvement pour retomber, soit sept niveaux et quatorze passages au plus.
+  Il faudrait sept interruptions par passage en moyenne ; la plus forte moyenne mesurée est de cinq, avec un timer d'une
+  milliseconde, qui ne tourne pas pendant cette attente.
+- `clock_self_test` et `tpr_self_test` jugent le temps d'interruption et ce que tient l'IRR, pas des fins de quantum.
+- `clock_check` n'arrête le système que pour une attente trop courte, ce qu'un hôte lent ne peut pas causer. Une attente trop
+  longue est une ligne d'erreur, que `smoke` interdit.
+
+**Ce que la mesure montre aussi.** Pendant que les DPC s'enchaînent, `schedule()` attend. Entre deux passages, il s'est écoulé
+jusqu'à 164 ms alors que douze interruptions de tick étaient venues : l'hôte n'avait donc pas arrêté le processeur tout ce temps.
+Un thread plus prioritaire, réveillé à ce moment, attend autant. Rien n'est changé ici.
 
 ## Écarts avec XP
 

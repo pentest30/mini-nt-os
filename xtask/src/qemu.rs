@@ -9,7 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::host_cores::{self, CoreClass};
-use crate::scenario::{Scenario, Sequence, Verdict};
+use crate::scenario::{Keys, Scenario, Sequence, Verdict};
 use crate::{cargo, Args, Artifacts, Result, Workspace};
 
 pub const DEFAULT_MEMORY_MB: u32 = 256;
@@ -595,10 +595,12 @@ pub fn assemble_esp(
     let ramdisk = esp.join("fat.img");
     let name = ramdisk.to_str().ok_or_else(|| format!("non UTF-8 path: {}", ramdisk.display()))?;
     let files = crate::userland::start_present_services(extra_files, &run_dir.join("ramdisk-system"))?;
-    let free_mib = free_mib.to_string();
-    let mut mkfat = vec!["run", "--quiet", "-p", "mkfat", "--", name, "--free-mib", &free_mib];
-    mkfat.extend(files.iter().map(String::as_str));
-    cargo(ws, &mkfat)?;
+    // Through a file: Windows refuses a command line of more than 32,767
+    // characters, which these paths reach in a deep worktree.
+    let list = run_dir.join("ramdisk.lst");
+    fs::write(&list, files.join("\n")).map_err(io_error(&list))?;
+    let (free_mib, list) = (free_mib.to_string(), format!("@{}", list.display()));
+    cargo(ws, &["run", "--quiet", "-p", "mkfat", "--", name, "--free-mib", &free_mib, &list])?;
     check_ramdisk(fs::metadata(&ramdisk).map_err(io_error(&ramdisk))?.len())?;
     Ok(esp)
 }
@@ -662,7 +664,9 @@ pub fn boot_and_watch(
             Some((cut, after)) if *cut == boot => End::PowerCut(after),
             _ => End::Reset,
         };
-        let outcome = boot_once(machine_of(boot), opts, scenario, timeout, run_dir, &serial_log, &earlier, end)?;
+        let keys = scenario.keys_of_boot(boot);
+        let machine = machine_of(boot);
+        let outcome = boot_once(machine, opts, scenario, keys, timeout, run_dir, &serial_log, &earlier, end)?;
         if !outcome.passed {
             return Ok(Outcome { reason: format!("boot {boot}: {}", outcome.reason), ..outcome });
         }
@@ -673,7 +677,8 @@ pub fn boot_and_watch(
     }
     let serial_log = run_dir.join("serial.log");
     let last = machine_of(scenario.boots);
-    let outcome = boot_once(last, opts, scenario, timeout, run_dir, &serial_log, &earlier, End::Markers)?;
+    let keys = scenario.keys_of_boot(scenario.boots);
+    let outcome = boot_once(last, opts, scenario, keys, timeout, run_dir, &serial_log, &earlier, End::Markers)?;
     // What the guest played, once QEMU has ended (its file is complete; each
     // boot writes it anew, the last boot's is kept).
     if outcome.passed && !(scenario.sound.is_empty() && scenario.voices.is_empty()) {
@@ -724,6 +729,7 @@ fn boot_once(
     machine: &Machine,
     opts: &Options,
     scenario: &Scenario,
+    keys: &[Keys],
     timeout: Duration,
     run_dir: &Path,
     serial_log: &Path,
@@ -770,7 +776,7 @@ fn boot_once(
         // Read the log after checking for exit, so that it is complete.
         let exited = child.try_wait().map_err(|e| format!("QEMU: {e}"))?;
         let this_boot = read_lossy(serial_log);
-        while let Some(keys) = scenario.keys.get(typed).filter(|keys| this_boot.contains(&keys.after)) {
+        while let Some(keys) = keys.get(typed).filter(|keys| this_boot.contains(&keys.after)) {
             if let Err(why) = crate::screen::send_keys(&monitor, &keys.keys, run_dir) {
                 eprintln!("xtask: keys after `{}`: {why}", keys.after);
             }

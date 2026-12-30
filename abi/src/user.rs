@@ -66,6 +66,8 @@ pub const EWX_NONOTIFY: u32 = 0x0001_0000;
 pub const WM_LOGONNOTIFY: u32 = 0x004C;
 /// LN_LOGOFF: a session is to end; lParam, the EWX_* flags.
 pub const LN_LOGOFF: u32 = 0x0;
+/// LN_START_SCREENSAVE: the screen saver is to start.
+pub const LN_START_SCREENSAVE: u32 = 0xA;
 /// LN_LOGOFF_CANCELED: it did not end; lParam, the status.
 pub const LN_LOGOFF_CANCELED: u32 = 0xB;
 
@@ -331,6 +333,10 @@ pub struct ServerInfo32 {
     /// The gray brush: a 0x55AA monochrome pattern, one pixel in two, a
     /// stock object (DrawFocusRect, the background of a scroll bar).
     pub hbr_gray: u32,
+    /// ptCursor and ptCursorReal, left at zero.
+    pub cursors: [i32; 4],
+    /// The tick count of the last input of the user (GetLastInputInfo).
+    pub last_rit_event_tick_count: u32,
 }
 
 /// FNID_FIRST: the first window function identifier (the scroll bar's).
@@ -657,6 +663,46 @@ pub const SPI_SETWORKAREA: u32 = 0x002F;
 /// SPI_GETWORKAREA: the primary monitor's work area (`pvParam` a RECT,
 /// `uiParam` ignored), where programs place and centre their windows.
 pub const SPI_GETWORKAREA: u32 = 0x0030;
+/// SPI_GETSCREENSAVETIMEOUT: the seconds without input before the screen
+/// saver (`pvParam` an INT); 0, never.
+pub const SPI_GETSCREENSAVETIMEOUT: u32 = 0x000E;
+/// SPI_SETSCREENSAVETIMEOUT: takes them (`uiParam`).
+pub const SPI_SETSCREENSAVETIMEOUT: u32 = 0x000F;
+/// SPI_GETSCREENSAVEACTIVE: whether it starts then (`pvParam` a BOOL).
+pub const SPI_GETSCREENSAVEACTIVE: u32 = 0x0010;
+/// SPI_SETSCREENSAVEACTIVE: takes it (`uiParam`).
+pub const SPI_SETSCREENSAVEACTIVE: u32 = 0x0011;
+/// SPI_SETSCREENSAVERRUNNING: `winlogon` says that it runs.
+pub const SPI_SETSCREENSAVERRUNNING: u32 = 0x0061;
+/// SPI_GETSCREENSAVERRUNNING: whether it runs (`pvParam` a BOOL).
+pub const SPI_GETSCREENSAVERRUNNING: u32 = 0x0072;
+/// SPI_GETSCREENSAVESECURE: whether it asks for the password at its end
+/// (`pvParam` a BOOL).
+pub const SPI_GETSCREENSAVESECURE: u32 = 0x0076;
+/// SPI_SETSCREENSAVESECURE: takes it (`uiParam`).
+pub const SPI_SETSCREENSAVESECURE: u32 = 0x0077;
+/// SPI_SETICONTITLELOGFONT: takes that font.
+pub const SPI_SETICONTITLELOGFONT: u32 = 0x0022;
+/// SPI_SETDRAGFULLWINDOWS: whether a window shows what it has while it is
+/// dragged (`uiParam`).
+pub const SPI_SETDRAGFULLWINDOWS: u32 = 0x0025;
+/// SPI_GETDRAGFULLWINDOWS: writes it (`pvParam` a BOOL).
+pub const SPI_GETDRAGFULLWINDOWS: u32 = 0x0026;
+/// SPI_SETNONCLIENTMETRICS: takes a NONCLIENTMETRICSW (`pvParam`).
+pub const SPI_SETNONCLIENTMETRICS: u32 = 0x002A;
+/// SPI_GETICONMETRICS: fills an ICONMETRICSW (`pvParam`).
+pub const SPI_GETICONMETRICS: u32 = 0x002D;
+/// SPI_SETICONMETRICS: takes one.
+pub const SPI_SETICONMETRICS: u32 = 0x002E;
+/// SPI_GETFONTSMOOTHING: whether the edges of the fonts are smoothed
+/// (`pvParam` a BOOL).
+pub const SPI_GETFONTSMOOTHING: u32 = 0x004A;
+/// SPI_SETFONTSMOOTHING: takes it (`uiParam`).
+pub const SPI_SETFONTSMOOTHING: u32 = 0x004B;
+/// SPI_GETFONTSMOOTHINGTYPE: how (`pvParam` a UINT, FE_FONTSMOOTHING*).
+pub const SPI_GETFONTSMOOTHINGTYPE: u32 = 0x200A;
+/// SPI_SETFONTSMOOTHINGTYPE: takes it (`pvParam` the value itself).
+pub const SPI_SETFONTSMOOTHINGTYPE: u32 = 0x200B;
 /// SPI_GETFOCUSBORDERWIDTH: the width of the sides of a focus rectangle
 /// (`pvParam` a UINT), which DrawFocusRect reads.
 pub const SPI_GETFOCUSBORDERWIDTH: u32 = 0x200E;
@@ -692,6 +738,95 @@ const _: () = {
     assert!(offset_of!(NonClientMetricsW32, menu_font) == 224);
     assert!(offset_of!(NonClientMetricsW32, message_font) == 408);
 };
+
+/// ICONMETRICSW: the grid of the icons of a desktop, and the font of their
+/// titles.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IconMetricsW32 {
+    pub cb_size: u32,
+    pub horizontal_spacing: i32,
+    pub vertical_spacing: i32,
+    pub title_wrap: i32,
+    pub font: crate::gdi::LogFontW32,
+}
+
+const _: () = {
+    assert!(size_of::<IconMetricsW32>() == 108);
+    assert!(offset_of!(IconMetricsW32, font) == 16);
+};
+
+/// The little-endian LONG at `at` in `bytes`.
+fn long(bytes: &[u8], at: usize) -> Option<i32> {
+    Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+}
+
+impl NonClientMetricsW32 {
+    /// The metrics in `bytes`, as a client wrote them; `None` if they are too
+    /// few.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let font = |at: usize| crate::gdi::LogFontW32::from_bytes(bytes.get(at..)?);
+        Some(Self {
+            cb_size: long(bytes, 0)? as u32,
+            border_width: long(bytes, 4)?,
+            scroll_width: long(bytes, 8)?,
+            scroll_height: long(bytes, 12)?,
+            caption_width: long(bytes, 16)?,
+            caption_height: long(bytes, 20)?,
+            caption_font: font(offset_of!(Self, caption_font))?,
+            sm_caption_width: long(bytes, offset_of!(Self, sm_caption_width))?,
+            sm_caption_height: long(bytes, offset_of!(Self, sm_caption_height))?,
+            sm_caption_font: font(offset_of!(Self, sm_caption_font))?,
+            menu_width: long(bytes, offset_of!(Self, menu_width))?,
+            menu_height: long(bytes, offset_of!(Self, menu_height))?,
+            menu_font: font(offset_of!(Self, menu_font))?,
+            status_font: font(offset_of!(Self, status_font))?,
+            message_font: font(offset_of!(Self, message_font))?,
+        })
+    }
+}
+
+impl IconMetricsW32 {
+    /// The metrics in `bytes`, as a client wrote them; `None` if they are too
+    /// few.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        Some(Self {
+            cb_size: long(bytes, 0)? as u32,
+            horizontal_spacing: long(bytes, 4)?,
+            vertical_spacing: long(bytes, 8)?,
+            title_wrap: long(bytes, 12)?,
+            font: crate::gdi::LogFontW32::from_bytes(bytes.get(offset_of!(Self, font)..)?)?,
+        })
+    }
+}
+
+/// UPM_*: the preferences of a user (`UserPreferencesMask`), a bit each.
+/// SystemParametersInfo reads the bit n by the action 0x1000 + 2 n and writes
+/// it by the next one (SPI_GETMENUANIMATION 0x1002 and SPI_SETMENUANIMATION
+/// 0x1003: the bit 1): [`preference_of`].
+pub const UPM_GRADIENTCAPTIONS: u32 = 0x0000_0010;
+/// The menus show the underlined letters without Alt.
+pub const UPM_KEYBOARDCUES: u32 = 0x0000_0020;
+/// The flat menus: COLOR_MENUBAR, COLOR_MENUHILIGHT.
+pub const UPM_FLATMENU: u32 = 0x0002_0000;
+/// All the effects.
+pub const UPM_UIEFFECTS: u32 = 0x8000_0000;
+
+/// The preference that the action `action` of SystemParametersInfo reads
+/// (`false`) or writes (`true`): its bit in the mask; `None` for an action of
+/// another kind. SPI_GETACTIVEWINDOWTRACKING (0x1000) to SPI_SETDROPSHADOW
+/// (0x1025), without the numbers that XP does not define, and
+/// SPI_GETUIEFFECTS, SPI_SETUIEFFECTS (0x103E, 0x103F).
+pub const fn preference_of(action: u32) -> Option<(u32, bool)> {
+    match action {
+        // The bit 8 is reserved; SPI_GETMOUSESONAR and SPI_SETMOUSESONAR are
+        // no bit of the mask for ReactOS.
+        0x1010 | 0x1011 | 0x101C | 0x101D => None,
+        0x1000..=0x1025 | 0x103E | 0x103F => Some((1 << ((action - 0x1000) / 2), action & 1 != 0)),
+        _ => None,
+    }
+}
+
 /// HWNDPARAM_ROUTINE_KILLSYSTEMTIMER: the routine of NtUserCallHwndParam
 /// behind KillSystemTimer (read from the pinned `user32`).
 pub const HWNDPARAM_ROUTINE_KILLSYSTEMTIMER: u32 = 0x4E;
@@ -1342,6 +1477,8 @@ pub const SIZE_MAXIMIZED: u32 = 2;
 pub const WM_NCCALCSIZE: u32 = 0x0083;
 pub const WM_PARENTNOTIFY: u32 = 0x0210;
 pub const WM_QUIT: u32 = 0x0012;
+/// WM_SYSCOLORCHANGE: the colours of the system have changed.
+pub const WM_SYSCOLORCHANGE: u32 = 0x0015;
 pub const WM_DEVICECHANGE: u32 = 0x0219;
 /// The keyboard messages: a key down or up, the character it gives
 /// (TranslateMessage), and their system variants (Alt down, F10).
@@ -1454,6 +1591,9 @@ pub const SC_MOUSEMENU: u32 = 0xF090;
 /// MENU_TrackKbdMenuBar.
 pub const SC_KEYMENU: u32 = 0xF100;
 pub const SC_RESTORE: u32 = 0xF120;
+/// SC_SCREENSAVE: the screen saver (sent to the active window, which may
+/// refuse it).
+pub const SC_SCREENSAVE: u32 = 0xF140;
 /// SC_TASKLIST: the task list (the Start menu of the shell, Ctrl+Esc).
 pub const SC_TASKLIST: u32 = 0xF130;
 /// WMSZ_*: the edge SC_SIZE drags, in the low 4 bits of `wParam`; WMSZ_LEFT
@@ -2315,6 +2455,8 @@ const _: () = {
     assert!(offset_of!(ServerInfo32, ahbr_system) == 0x838);
     // user32!DrawFocusRect: mov eax, [eax + 0x8B4], gpsi in eax.
     assert!(offset_of!(ServerInfo32, hbr_gray) == 0x8B4);
+    // user32!GetLastInputInfo: mov eax, [eax + 0x8C8], gpsi in eax.
+    assert!(offset_of!(ServerInfo32, last_rit_event_tick_count) == 0x8C8);
     assert!(size_of::<Msg32>() == 28);
     assert!(size_of::<PaintStruct32>() == 64);
     assert!(offset_of!(PaintStruct32, paint) == 8);
@@ -2945,6 +3087,7 @@ as_bytes!(
     CwpStruct32,
     CwpRetStruct32,
     NonClientMetricsW32,
+    IconMetricsW32,
     Msg32,
     UserHandleEntry32,
     UserHandleTable32,
@@ -2988,6 +3131,34 @@ as_bytes!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_metrics_a_client_writes_are_read_back() {
+        let mut bytes = [0u8; 504];
+        for (at, byte) in bytes.iter_mut().enumerate() {
+            *byte = (at * 7) as u8;
+        }
+        let metrics = NonClientMetricsW32::from_bytes(&bytes).expect("a Vista record is long enough");
+        assert_eq!(metrics.as_bytes(), &bytes[..500]);
+        assert_eq!(NonClientMetricsW32::from_bytes(&bytes[..499]), None, "one byte short");
+        let icons = IconMetricsW32::from_bytes(&bytes).expect("long enough");
+        assert_eq!(icons.as_bytes(), &bytes[..108]);
+        assert_eq!(IconMetricsW32::from_bytes(&bytes[..107]), None, "one byte short");
+    }
+
+    #[test]
+    fn the_preferences_have_two_actions_each() {
+        assert_eq!(preference_of(0x1002), Some((0x0000_0002, false)), "SPI_GETMENUANIMATION");
+        assert_eq!(preference_of(0x100B), Some((UPM_KEYBOARDCUES, true)), "SPI_SETKEYBOARDCUES");
+        assert_eq!(preference_of(0x1013), Some((0x0000_0200, true)), "SPI_SETMENUFADE");
+        assert_eq!(preference_of(0x1017), Some((0x0000_0800, true)), "SPI_SETTOOLTIPANIMATION");
+        assert_eq!(preference_of(0x1022), Some((UPM_FLATMENU, false)), "SPI_GETFLATMENU");
+        assert_eq!(preference_of(0x1024), Some((0x0004_0000, false)), "SPI_GETDROPSHADOW");
+        assert_eq!(preference_of(0x103F), Some((UPM_UIEFFECTS, true)), "SPI_SETUIEFFECTS");
+        for none in [0x0029, 0x0FFF, 0x1010, 0x101C, 0x1026, 0x103D, 0x1040, 0x2000] {
+            assert_eq!(preference_of(none), None, "{none:#x}");
+        }
+    }
 
     #[test]
     fn the_clipboard_records_have_their_layout() {

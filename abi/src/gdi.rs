@@ -630,6 +630,33 @@ pub mod poly_func {
     pub const POLY_POLY_RGN: u32 = 6;
 }
 
+/// GradientFill's modes: rectangles from left to right, from top to bottom,
+/// and triangles.
+pub const GRADIENT_FILL_RECT_H: u32 = 0;
+pub const GRADIENT_FILL_RECT_V: u32 = 1;
+pub const GRADIENT_FILL_TRIANGLE: u32 = 2;
+
+/// TRIVERTEX: a corner of a GradientFill and its colour, 16 bits each.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TriVertex32 {
+    pub x: i32,
+    pub y: i32,
+    pub red: u16,
+    pub green: u16,
+    pub blue: u16,
+    pub alpha: u16,
+}
+
+impl TriVertex32 {
+    /// From the bytes of a program.
+    pub fn from_bytes(bytes: &[u8; size_of::<Self>()]) -> Self {
+        let long = |at: usize| i32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+        let word = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+        Self { x: long(0), y: long(4), red: word(8), green: word(10), blue: word(12), alpha: word(14) }
+    }
+}
+
 pub mod rop {
     /// The brush.
     pub const PATCOPY: u32 = 0x00F0_0021;
@@ -763,6 +790,8 @@ pub mod stock {
     pub const DEVICE_DEFAULT_FONT: usize = 14;
     pub const SYSTEM_FIXED_FONT: usize = 16;
     pub const DEFAULT_GUI_FONT: usize = 17;
+    /// The pen whose colour is the one of the DC (`SetDCPenColor`).
+    pub const DC_PEN: usize = 19;
     /// The bitmap of a new memory DC: 1 × 1, monochrome (outside
     /// `STOCK_LAST`, as ReactOS has it; 20 is not used).
     pub const DEFAULT_BITMAP: usize = 21;
@@ -790,6 +819,8 @@ const _: () = {
     assert!(offset_of!(DcAttr32, ul_foreground_clr) == 0x1C);
     assert!(offset_of!(DcAttr32, cr_brush_clr) == 0x20);
     assert!(offset_of!(DcAttr32, ul_brush_clr) == 0x24);
+    assert!(offset_of!(DcAttr32, cr_pen_clr) == 0x28);
+    assert!(size_of::<TriVertex32>() == 16 && offset_of!(TriVertex32, red) == 8);
     assert!(offset_of!(DcAttr32, current) == 0x3C);
     assert!(offset_of!(DcAttr32, lfnt_new) == 0x90);
     assert!(offset_of!(DcAttr32, world_to_device) == 0x94);

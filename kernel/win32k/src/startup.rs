@@ -174,12 +174,19 @@ pub fn resolve_desktop(
     }
 }
 
+/// `WindowFlags` des paramètres de `process`, le processus courant : les
+/// `STARTF_*` que son créateur lui a donnés.
+pub(crate) fn window_flags(process: &EProcess) -> Result<u32, NtStatus> {
+    let parameters = UserPtr::<u32>::new(process.peb() + offset_of!(Peb32, process_parameters) as u32).read()?;
+    UserPtr::<u32>::new(parameters + offset_of!(RtlUserProcessParameters32, window_flags) as u32).read()
+}
+
 /// Le bureau que demandent les paramètres du processus courant
 /// (`DesktopInfo`, et `STARTF_INHERITDESKTOP` de `WindowFlags`).
 fn desktop_info(process: &EProcess) -> Result<(String, bool), NtStatus> {
     let parameters = UserPtr::<u32>::new(process.peb() + offset_of!(Peb32, process_parameters) as u32).read()?;
     let field = |offset: usize| UserPtr::<u32>::new(parameters + offset as u32).read();
-    let flags = field(offset_of!(RtlUserProcessParameters32, window_flags))?;
+    let flags = window_flags(process)?;
     let at = offset_of!(RtlUserProcessParameters32, desktop_info);
     let length = field(at)? & 0xFFFF;
     let buffer = field(at + 4)?;

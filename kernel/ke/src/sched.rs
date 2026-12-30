@@ -353,6 +353,33 @@ pub struct Thread {
     affinity: u32,
     /// Le processeur où il s'exécute, ou s'est exécuté en dernier.
     processor: u32,
+    /// Ce que l'horloge a imputé à son quantum depuis sa création.
+    quantum_use: QuantumUse,
+}
+
+/// Ce que l'horloge a imputé au quantum d'un thread, compté là où il est débité
+/// ([`Scheduler::dispatch`]) et lu par [`quantum_account`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QuantumUse {
+    /// Les passages de l'interruption DISPATCH qui lui ont imputé au moins un
+    /// tick. Un passage impute d'un coup tous les ticks finis depuis le
+    /// précédent, par une ou plusieurs interruptions d'horloge.
+    pub charges: u64,
+    /// Ceux de ces passages qui ont imputé un quantum entier ou plus
+    /// ([`QUANTUM_TICKS`]).
+    pub whole: u64,
+    /// Ceux de ces passages qui ont fini son quantum.
+    pub ends: u64,
+}
+
+impl QuantumUse {
+    /// Ce qui a été imputé depuis le relevé `start`.
+    ///
+    /// # IRQL
+    /// Tout niveau.
+    pub fn since(self, start: Self) -> Self {
+        Self { charges: self.charges - start.charges, whole: self.whole - start.whole, ends: self.ends - start.ends }
+    }
 }
 
 impl Thread {
@@ -391,6 +418,7 @@ impl Thread {
             ptr::addr_of_mut!((*t).ready_link).write(ReadyLink::new());
             ptr::addr_of_mut!((*t).affinity).write(ALL_PROCESSORS);
             ptr::addr_of_mut!((*t).processor).write(0);
+            ptr::addr_of_mut!((*t).quantum_use).write(QuantumUse::default());
         }
         t
     }
@@ -869,6 +897,9 @@ impl Scheduler {
             if expired {
                 end_quantum(cur);
             }
+            (*cur).quantum_use.charges += u64::from(ticks > 0);
+            (*cur).quantum_use.whole += u64::from(ticks >= QUANTUM_TICKS);
+            (*cur).quantum_use.ends += u64::from(expired);
             expired
         };
         if !eligible(cur, cpu) {
@@ -1053,23 +1084,73 @@ pub fn try_current_tid() -> Option<usize> {
 static CONTEXT_SWITCHES: AtomicU64 = AtomicU64::new(0);
 
 /// Les fins de quantum de deux threads de même priorité qui calculent sans
-/// attendre, seuls (ADR-028), quand `charged` interruptions d'horloge ont
-/// fini au moins un tick (`hal::timer::tick_interrupts`) et que le temps a
-/// passé `ticks` ticks de 10 ms.
-/// - Chacune de ces interruptions impute au quantum au moins un de ses
-///   [`QUANTUM_TICKS`] ticks : au moins une fin toutes les `QUANTUM_TICKS`.
-/// - Chaque fin demande un quantum entier, sauf celle du quantum entamé du
-///   premier : au plus une tous les `QUANTUM_TICKS` ticks, plus une.
+/// attendre (ADR-028), d'après ce que l'horloge leur a imputé, ajouté
+/// ([`quantum_account`]). Le quantum est de deux ticks :
+/// - un passage qui en impute deux ou plus finit toujours un quantum, et un
+///   seul ;
+/// - un passage qui en impute un seul entame un quantum entier, ou finit un
+///   quantum entamé, celui du premier thread compris : un sur deux au plus,
+///   arrondi au-dessus ;
+/// - un quantum entamé finit au passage suivant : au moins une fin tous les
+///   deux passages.
 ///
-/// Un hôte qui arrête le processeur, ou qui lève l'interruption en retard,
-/// fait finir plusieurs ticks à une seule interruption : moins de fins par
-/// tick, jamais par interruption (l'auto-test du quantum de `smoke`).
+/// Sur un hôte chargé, un passage impute plusieurs ticks : moins de fins par
+/// tick, jamais par passage. Les interruptions d'horloge ne comptent pas les
+/// passages : plusieurs peuvent venir avant un seul (l'auto-test du quantum de
+/// `smoke`).
 ///
 /// # IRQL
 /// Tout niveau.
-pub fn spinning_quantum_ends(charged: u64, ticks: u64) -> core::ops::RangeInclusive<u64> {
-    let quantum = u64::from(QUANTUM_TICKS);
-    charged / quantum..=ticks / quantum + 1
+pub fn spinning_quantum_ends(used: QuantumUse) -> core::ops::RangeInclusive<u64> {
+    const { assert!(QUANTUM_TICKS == 2) };
+    let QuantumUse { charges, whole, .. } = used;
+    whole.max(charges / 2)..=whole + (charges - whole).div_ceil(2)
+}
+
+/// Un relevé de l'horloge et des quanta à un même instant ([`quantum_account`]).
+#[derive(Clone, Copy, Debug)]
+pub struct QuantumAccount {
+    /// Le temps d'interruption (`hal::timer::interrupt_time`), en unités de
+    /// 100 ns.
+    pub time: u64,
+    /// Les ticks de 10 ms imputés depuis le démarrage, au thread idle compris.
+    pub ticks: u64,
+    /// Les commutations depuis le démarrage.
+    pub switches: u64,
+    /// Ce qui a été imputé aux threads demandés, ajouté.
+    pub used: QuantumUse,
+}
+
+/// Relève l'horloge et le quantum des threads `tids`, interruptions masquées.
+/// Sous DISPATCH_LEVEL, aucun tick fini n'attend alors d'être imputé : entre
+/// deux relevés, les ticks imputés sont ceux du temps
+/// (`hal::timer::ticks_completed`), exactement.
+///
+/// # IRQL
+/// < DISPATCH_LEVEL, avant le démarrage des autres processeurs.
+pub fn quantum_account(tids: &[usize]) -> QuantumAccount {
+    // SAFETY: verrou tenu de acquire à release ; un thread enregistré est valide.
+    let read = || unsafe {
+        let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
+        let mut used = QuantumUse::default();
+        for &tid in tids {
+            let t = (*threads()).get(tid);
+            if !t.is_null() {
+                used.charges += (*t).quantum_use.charges;
+                used.whole += (*t).quantum_use.whole;
+                used.ends += (*t).quantum_use.ends;
+            }
+        }
+        let account = QuantumAccount {
+            time: hal::timer::interrupt_time(),
+            ticks: (*sched()).clock,
+            switches: context_switches(),
+            used,
+        };
+        DISPATCHER_LOCK.release::<KePlatform>(old_irql);
+        account
+    };
+    x86_64::instructions::interrupts::without_interrupts(read)
 }
 
 /// Les priorités que peut montrer un thread réveillé un niveau au-dessus de
@@ -2661,14 +2742,33 @@ mod tests {
     }
 
     /// Two threads of one priority that spin, the current one with
-    /// `quantum` units left, each clock interrupt charging `charges[i]`
-    /// ticks: the switches.
-    fn spinning_switches(quantum: i32, charges: &[u32]) -> u64 {
+    /// `quantum` units left, each DISPATCH interrupt charging `charges[i]`
+    /// ticks: what they were charged. Each quantum end switches.
+    fn spin(quantum: i32, charges: &[u32]) -> QuantumUse {
         let (mut s, boot) = scheduler();
-        ready(&mut s, thread(NORMAL_PRIORITY), false);
+        let peer = thread(NORMAL_PRIORITY);
+        ready(&mut s, peer, false);
         // SAFETY: test thread, valid.
         unsafe { (*boot).quantum = quantum };
-        charges.iter().filter(|&&ticks| s.dispatch(0, ticks).is_some()).count() as u64
+        let switches = charges.iter().filter(|&&ticks| s.dispatch(0, ticks).is_some()).count() as u64;
+        // SAFETY: test threads, valid.
+        let (a, b) = unsafe { ((*boot).quantum_use, (*peer).quantum_use) };
+        let used = QuantumUse { charges: a.charges + b.charges, whole: a.whole + b.whole, ends: a.ends + b.ends };
+        assert_eq!((used.charges, used.ends), (charges.len() as u64, switches), "{charges:?}");
+        assert_eq!(used.whole, charges.iter().filter(|&&ticks| ticks >= 2).count() as u64, "{charges:?}");
+        used
+    }
+
+    /// The same with a quantum of `ticks` ticks, on paper: the quantum ends.
+    fn ends_with_a_quantum_of(ticks: u32, charges: &[u32]) -> u64 {
+        let (mut left, mut ends) = (ticks, 0);
+        for &charged in charges {
+            left = left.saturating_sub(charged);
+            if left == 0 {
+                (left, ends) = (ticks, ends + 1);
+            }
+        }
+        ends
     }
 
     fn ticks(charges: &[u32]) -> u64 {
@@ -2680,35 +2780,76 @@ mod tests {
     /// interrupt 90 ms late, twice (or stops the processor), leaves two:
     /// one interrupt then completes nine ticks, and ends one quantum. Judged on the 200 ms, as `smoke` did, 4 to 40
     /// failed ("2 switches in 200 ms" under 16 busy processes); judged
-    /// on the interrupts that charged the quantum, it is right. Charged at
+    /// on the passes that charged the quantum, it is right. Charged at
     /// each interrupt of 1 ms, the quantum makes a hundred.
     #[test]
-    fn the_quantum_ends_follow_the_interrupts_that_charged_it() {
-        let on_time = [1; 20];
-        assert_eq!(spinning_switches(QUANTUM, &on_time), 10);
-        assert_eq!(spinning_quantum_ends(20, 20), 10..=11);
+    fn the_quantum_ends_follow_the_passes_that_charged_it() {
+        let on_time = spin(QUANTUM, &[1; 20]);
+        assert_eq!(on_time.ends, 10);
+        assert_eq!(spinning_quantum_ends(on_time), 10..=10);
         let stopped = [1, 9, 1, 9];
-        let switches = spinning_switches(QUANTUM, &stopped);
-        assert_eq!((switches, ticks(&stopped)), (2, 20), "one quantum end per interrupt, at most");
-        assert!(!(4..=40).contains(&switches), "the old judgement");
-        assert!(spinning_quantum_ends(4, 20).contains(&switches));
-        let per_interrupt = spinning_switches(QUANTUM, &[1; 200]);
-        assert_eq!(per_interrupt, 100);
-        assert!(!spinning_quantum_ends(20, 20).contains(&per_interrupt));
+        let used = spin(QUANTUM, &stopped);
+        assert_eq!((used.ends, ticks(&stopped)), (2, 20), "one quantum end per pass, at most");
+        assert!(!(4..=40).contains(&used.ends), "the old judgement");
+        assert!(spinning_quantum_ends(used).contains(&used.ends));
     }
 
-    /// The bounds hold whatever the interrupts charged and whatever the
+    /// A run of `quantum_self_test` traced in VirtualBox on a loaded host
+    /// (2026-12-30): each DISPATCH interrupt with the clock interrupts that had
+    /// completed a tick since the one before, and their ticks. Eleven passes
+    /// charged the 24 interrupts, and ended 8 quanta. Judged on the
+    /// interrupts, as `smoke` did, at least 12 ends less 2 stopped the
+    /// system; judged on the passes, the quantum is right, and one of
+    /// another length is still seen.
+    #[test]
+    fn interrupts_charged_together_end_one_quantum() {
+        const TRACED: [(u64, u32); 11] =
+            [(2, 2), (1, 1), (3, 3), (1, 2), (1, 1), (3, 4), (4, 4), (1, 1), (3, 3), (2, 2), (3, 3)];
+        let charges = TRACED.map(|(_, ticks)| ticks);
+        let interrupts: u64 = TRACED.iter().map(|&(interrupts, _)| interrupts).sum();
+        let used = spin(QUANTUM, &charges);
+        assert_eq!((used.ends, interrupts, ticks(&charges)), (8, 24, 26));
+        assert!(used.ends < interrupts / 2 - 2, "the old judgement");
+        let expected = spinning_quantum_ends(used);
+        assert_eq!(expected, 8..=10);
+        for (quantum, ends) in [(1, 11), (2, 8), (3, 7), (4, 5)] {
+            assert_eq!(ends_with_a_quantum_of(quantum, &charges), ends, "{quantum} ticks");
+            assert_eq!(expected.contains(&ends), quantum == 2, "{quantum} ticks");
+        }
+    }
+
+    /// A pass without a tick (a DPC, a wake) charges nothing; the idle thread
+    /// has no quantum.
+    #[test]
+    fn only_the_passes_with_a_tick_charge_the_quantum() {
+        let (mut s, boot) = scheduler();
+        s.dispatch(0, 0);
+        // SAFETY: test thread, valid.
+        let used = |t: *mut Thread| unsafe { (*t).quantum_use };
+        assert_eq!(used(boot), QuantumUse::default());
+        s.dispatch(0, 1);
+        assert_eq!(used(boot), QuantumUse { charges: 1, whole: 0, ends: 0 });
+        s.dispatch(0, QUANTUM_TICKS * 3);
+        assert_eq!(used(boot), QuantumUse { charges: 2, whole: 1, ends: 1 }, "an end without a peer counts");
+        let idle = s.idle[0];
+        assert_eq!(s.select_next(0), idle, "nothing else is ready");
+        s.dispatch(0, 5);
+        assert_eq!(used(idle), QuantumUse::default());
+        assert_eq!(s.clock, 1 + 3 * u64::from(QUANTUM_TICKS) + 5, "its ticks count for the clock");
+    }
+
+    /// The bounds hold whatever the passes charge and whatever the
     /// current thread had left of its quantum: every sequence of up to six
-    /// interrupts charging one to four ticks each.
+    /// passes charging one to four ticks each.
     #[test]
     fn the_quantum_end_bounds_hold_for_any_charges() {
         for len in 0..=6u32 {
             for code in 0..4u32.pow(len) {
                 let charges: Vec<u32> = (0..len).map(|i| code / 4u32.pow(i) % 4 + 1).collect();
-                let expected = spinning_quantum_ends(u64::from(len), ticks(&charges));
                 for quantum in 1..=QUANTUM {
-                    let switches = spinning_switches(quantum, &charges);
-                    assert!(expected.contains(&switches), "{charges:?}, quantum {quantum}: {switches}");
+                    let used = spin(quantum, &charges);
+                    let expected = spinning_quantum_ends(used);
+                    assert!(expected.contains(&used.ends), "{charges:?}, quantum {quantum}: {used:?}, {expected:?}");
                 }
             }
         }

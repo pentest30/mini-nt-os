@@ -783,9 +783,9 @@ pub fn sync_and_paint(window: &Arc<Window>) {
     paint_windows(window);
 }
 
-/// La couleur système `index`.
+/// La couleur système `index` en vigueur.
 pub(crate) fn system_color(index: usize) -> ColorRef {
-    ColorRef(crate::metrics::SYSTEM_COLORS.get(index).copied().unwrap_or(0))
+    crate::gdi::syscolor::get(index)
 }
 
 /// NC_HandleNCActivate : le cadre de `window` devient actif ou inactif

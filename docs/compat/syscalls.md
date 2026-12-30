@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 137 | 296 |
-| win32k | 242 | 737 |
+| win32k | 244 | 737 |
 
 ## ntoskrnl
 
@@ -444,7 +444,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x107d` | `NtGdiDoBanding` | 4 |  |
 | `0x107e` | `NtGdiDoPalette` | 6 |  |
 | `0x107f` | `NtGdiDrawEscape` | 4 |  |
-| `0x1080` | `NtGdiEllipse` | 5 |  |
+| `0x1080` | `NtGdiEllipse` | 5 | ✅ |
 | `0x1081` | `NtGdiEnableEudc` | 1 |  |
 | `0x1082` | `NtGdiEndDoc` | 1 |  |
 | `0x1083` | `NtGdiEndPage` | 1 |  |
@@ -532,7 +532,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x10d5` | `NtGdiAddEmbFontToDC` | 2 |  |
 | `0x10d6` | `NtGdiGetFontUnicodeRanges` | 2 |  |
 | `0x10d7` | `NtGdiGetWidthTable` | 7 |  |
-| `0x10d8` | `NtGdiGradientFill` | 6 |  |
+| `0x10d8` | `NtGdiGradientFill` | 6 | ✅ |
 | `0x10d9` | `NtGdiHfontCreate` | 5 | ✅ |
 | `0x10da` | `NtGdiIcmBrushInfo` | 8 |  |
 | `0x10db` | `NtGdiInit` | 0 | ✅ |
@@ -847,7 +847,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x1210` | `NtUserSetProp` | 3 | ✅ |
 | `0x1211` | `NtUserSetScrollInfo` | 4 | ✅ |
 | `0x1212` | `NtUserSetShellWindowEx` | 2 | ✅ |
-| `0x1213` | `NtUserSetSysColors` | 4 |  |
+| `0x1213` | `NtUserSetSysColors` | 4 | ✅ |
 | `0x1214` | `NtUserSetSystemCursor` | 2 | ✅ |
 | `0x1215` | `NtUserSetSystemMenu` | 2 | ✅ |
 | `0x1216` | `NtUserSetSystemTimer` | 4 | ✅ |
@@ -894,7 +894,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x123f` | `NtUserUpdateLayeredWindow` | 10 | ✅ |
 | `0x1240` | `NtUserGetLayeredWindowAttributes` | 4 |  |
 | `0x1241` | `NtUserSetLayeredWindowAttributes` | 4 |  |
-| `0x1242` | `NtUserUpdatePerUserSystemParameters` | 2 |  |
+| `0x1242` | `NtUserUpdatePerUserSystemParameters` | 2 | ✅ |
 | `0x1243` | `NtUserUserHandleGrantAccess` | 3 |  |
 | `0x1244` | `NtUserValidateHandleSecure` | 1 |  |
 | `0x1245` | `NtUserValidateRect` | 2 | ✅ |

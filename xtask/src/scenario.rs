@@ -132,7 +132,8 @@
 //!   with a power cut instead of a reset: once the markers are in its serial
 //!   log, in this order, QEMU is killed, and what the guest had not written
 //!   to the disk is lost, as when the machine is switched off. The boot
-//!   fails if QEMU exits before.
+//!   fails if QEMU exits before. No `keys` line is typed after it: the next
+//!   boots show what the disk kept.
 //! - `expect-last = MARKER => …`: the markers must appear in the serial log
 //!   of the last boot itself, in this order (an `expect` marker may come
 //!   from any boot).
@@ -857,6 +858,16 @@ impl Scenario {
         }
     }
 
+    /// The `keys` lines of the boot number `boot` (from 1): none after the
+    /// power cut, so that what a boot then shows was kept by the disk, and not
+    /// chosen again.
+    pub fn keys_of_boot(&self, boot: u32) -> &[Keys] {
+        match &self.power_cut {
+            Some((cut, _)) if boot > *cut => &[],
+            _ => &self.keys,
+        }
+    }
+
     /// The verdict of the last boot: [`check`](Self::check) on every serial
     /// log (`earlier`, then `this_boot`), and the `expect-last` markers in
     /// `this_boot` alone.
@@ -1171,6 +1182,14 @@ requires = userland
             "`expect` still counts"
         );
         assert_eq!(Scenario::parse("x", "expect = a").unwrap().power_cut, None);
+        // Nothing is typed after the cut.
+        let typed = |line: &str| {
+            let sc = Scenario::parse("x", &format!("expect = a\ndisk = system\nboots = 4\nkeys = b => c\n{line}"));
+            let sc = sc.unwrap();
+            [1, 2, 3, 4].map(|boot| sc.keys_of_boot(boot).len())
+        };
+        assert_eq!(typed("power-cut = 2 => b"), [1, 1, 0, 0]);
+        assert_eq!(typed(""), [1, 1, 1, 1]);
         let cut = |line: &str| Scenario::parse("x", &format!("expect = a\ndisk = system\nboots = 3\n{line}"));
         assert!(cut("power-cut = 3 => b").is_err(), "the last boot ends with its markers");
         assert!(cut("power-cut = 0 => b").is_err());
