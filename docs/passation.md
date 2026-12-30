@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **Ctrl et une lettre n'écrivent plus de caractère étrange dans Firefox 3.6** (`claude/clavier-disposition`, M9, `win32k`,
+  `ntoskrnl`, `abi` ; [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 59). GetKeyboardLayout rendait 0.
+  - **Fait** : chaque thread GUI a une disposition dès sa conversion ; GetKeyboardLayout, d'un autre thread aussi.
+  - **Vérifié** le 2026-12-30 : `keyboard` (AMD, Intel) ; à la main dans VirtualBox, Firefox 3.6 : le premier Ctrl+A sélectionne,
+    Ctrl+C et Ctrl+V copient et collent.
+  - **Ensuite** : Ctrl+C et Ctrl+V ne font rien dans un champ de saisie de `user32` : Ctrl et une lettre ne donnent pas de
+    WM_CHAR (`kbdtables::Tables::translate_char`).
+
 - **Firefox 52.9, le dernier pour XP, s'utilise** (`claude/m9-firefox-52`, M9, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étapes 53 à 57). Il ouvre les sites `https` d'aujourd'hui, que
   Firefox 3.6 ne peut plus joindre.
