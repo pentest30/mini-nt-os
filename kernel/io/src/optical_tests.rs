@@ -322,8 +322,8 @@ fn a_change_told_several_times_is_one_change() {
         assert_eq!(read(&file, 0, 300_000).unwrap(), big(), "{told}: the same disc");
         fake.insert(second_disc());
         fake.0.lock().unwrap().attentions = told;
-        assert_eq!(read(&file, 0, 300_000), Err(STATUS_WRONG_VOLUME), "{told}: another one");
-        assert_eq!(read(&open(&device, "\\Lisez-moi.txt").unwrap(), 0, 10).unwrap(), b"deux", "{told}");
+        assert_eq!(read(&open(&device, "\\Lisez-moi.txt").unwrap(), 0, 10).unwrap(), b"deux", "{told}: another one");
+        assert_eq!(read(&file, 0, 300_000), Err(STATUS_WRONG_VOLUME), "{told}");
     }
 }
 
