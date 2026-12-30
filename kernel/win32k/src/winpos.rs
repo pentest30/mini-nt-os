@@ -309,10 +309,11 @@ fn nc_calc_size(window: &Arc<Window>, pos: &mut WindowPos32, new_window: Rect, n
 
 /// SpiNotifyNCMetricsChanged : les tailles des cadres ont changé ; chaque
 /// fenêtre de premier niveau du bureau du thread courant recalcule sa zone
-/// cliente (`SWP_FRAMECHANGED`), sans bouger ni se repeindre. Celle d'un autre
-/// thread le fait elle-même, quand il lit sa file ([`frame_changed`]) :
-/// ReactOS l'attend, et un programme qui ne répond plus y bloque le panneau
-/// Affichage.
+/// cliente (`SWP_FRAMECHANGED`) et se repeint, sans bouger : ReactOS ne la
+/// repeint pas (`SWP_NOREDRAW`), et son ancien titre reste à l'écran. Celle
+/// d'un autre thread le fait elle-même, quand il lit sa file
+/// ([`frame_changed`]) : ReactOS l'attend, et un programme qui ne répond plus
+/// y bloque le panneau Affichage.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir. Rappelle le mode
@@ -322,7 +323,7 @@ pub fn frames_changed() {
     let Some(desktop) = current.desktop() else { return };
     for window in window::children(&desktop.desktop.window, false).into_iter().filter_map(window::get) {
         if window.pti == 0 || window.pti == current.server {
-            set_window_pos(&window, 0, 0, 0, 0, 0, FRAME_ONLY | SWP_NOREDRAW);
+            set_window_pos(&window, 0, 0, 0, 0, 0, FRAME_ONLY);
         } else if let Some(thread) = crate::gui::thread_info_of(window.pti) {
             crate::queue::post_event(&thread, crate::queue::QueueEvent::FrameChanged { hwnd: window.handle });
         }
@@ -334,8 +335,7 @@ const FRAME_ONLY: u32 = SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP
 
 /// La fenêtre `hwnd` du thread courant recalcule sa zone cliente et se
 /// repeint : ce que [`frames_changed`] a posté à sa file
-/// (`crate::queue::QueueEvent::FrameChanged`). L'écran a pu être repeint
-/// depuis, avec l'ancien cadre.
+/// (`crate::queue::QueueEvent::FrameChanged`).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans le thread de la fenêtre, sans rien tenir. Rappelle le

@@ -108,7 +108,7 @@ redonne les 31 couleurs, une à une. Un profil neuf n'en a aucune : le bureau ga
 - **Une couleur du système ne change pas de pinceau.** Les programmes gardent le handle que GetSysColorBrush leur a donné :
   le noyau remplace l'objet derrière ce handle.
 - **Les titres, les menus et les barres d'état** prennent les polices du profil. Une taille de titre qui change refait le
-  cadre de chaque fenêtre (SWP_FRAMECHANGED). Celle d'un autre thread le refait elle-même, quand il lit sa file
+  cadre de chaque fenêtre (SWP_FRAMECHANGED) et la repeint (ReactOS y laisse l'ancien titre). Celle d'un autre thread le refait elle-même, quand il lit sa file
   (`queue::QueueEvent::FrameChanged`) : ReactOS l'attend, et un programme qui ne répond plus y bloque « Apply ».
 - **Un premier effet enregistré garde les autres.** Sans `UserPreferencesMask` dans le profil, le noyau part du masque par
   défaut ; ReactOS part de 0, et un seul réglage éteint tous les autres à la session suivante.
