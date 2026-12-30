@@ -58,7 +58,8 @@
 # BeginDeferWindowPos, DeferWindowPos and EndDeferWindowPos
 # (win32k::deferpos), which once failed ("BeginDeferWindowPos failed",
 # traywnd.cpp:1705): the button kept a size of 0; it is now at the left of
-# the taskbar, (2, 776)-(66, 796), its right edge dark (COLOR_3DDKSHADOW).
+# the taskbar, (2, 776)-(63, 796), its right edge dark (COLOR_3DDKSHADOW):
+# four pixels and three captions of 19, the height the user's profile gives.
 # With the icons (the system image list of shell32, which the Start menu's
 # toolbars ask by SHGetImageList), explorer creates its Start menu, then
 # the rest of its taskbar (the notification area and its clock). A click on
@@ -97,7 +98,7 @@ keys = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Deskto
 screen = 640 790 D4D0C8
 screen = 640 773 FFFFFF
 screen = 2 786 404040
-screen = 65 786 FFFFFF
+screen = 62 786 FFFFFF
 screen = 100 560 D4D0C8
 screen = 174 600 404040
 screen-wait = 120
