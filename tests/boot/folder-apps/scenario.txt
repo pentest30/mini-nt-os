@@ -18,8 +18,8 @@ keys = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Deskto
 expect = ReadDirectoryChangesW for 'C:\APPS'
 # The installer's icon in the list (Details view): the blue and the green
 # of its gull.
-screen = 14 124 0E85CD
-screen = 20 134 B3D646
+screen = 14 123 0E85CD
+screen = 20 133 B3D646
 screen-wait = 60
 
 forbid = *** STOP:
