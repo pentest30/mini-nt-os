@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **Un programme n'arrête plus le système avec un grand bitmap** (`claude/amazing-archimedes-76216d`, M6, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 61). GDI décodait tout le bitmap dans la mémoire du noyau à chaque
+  appel, même pour un pixel.
+  - **Fait** : GDI dessine et lit par tuiles, sur la seule partie touchée ; GetDIBits ne lit que les lignes demandées ;
+    StretchBlt et AlphaBlend, que ce qui est sur le bitmap ; ce qui doit tenir d'un bloc échoue proprement
+    (`gdi::tiles`).
+  - **Vérifié** le 2026-12-30 : `bitmap-big` (nouveau) arrête le noyau d'avant dès l'étape 2, et passe avec la correction,
+    comme `bitmap`, `bitmap-16`, `bitmap-24`, `cursor`, `icons` et `text`, sur AMD et Intel ; les 530 tests hôte de `win32k`.
+  - **Pas fait** : un programme qui épuise la mémoire autrement (VirtualAlloc, des milliers d'objets) peut encore arrêter le
+    système. Remplir un bitmap de 8 bits reste lent (9 s sous TCG pour 1024 × 1024, comme avant) : chaque pixel cherche sa
+    couleur dans la table, et une tuile garde `DISPATCH_LEVEL` 140 ms environ.
 - **Ctrl et une lettre n'écrivent plus de caractère étrange dans Firefox 3.6** (`claude/clavier-disposition`, M9, `win32k`,
   `ntoskrnl`, `abi` ; [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 59). GetKeyboardLayout rendait 0.
   - **Fait** : chaque thread GUI a une disposition dès sa conversion ; GetKeyboardLayout, d'un autre thread aussi.
