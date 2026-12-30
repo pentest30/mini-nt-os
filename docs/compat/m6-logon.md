@@ -180,9 +180,9 @@ sans bureau (`Default` à la place).
 **Le fond du bureau : NtUserPaintDesktop.** `explorer` peint le fond de son bureau par PaintDesktop. Comme
 IntPaintDesktop sans papier peint (`win32k::desktop::paint_desktop`), la boîte de découpage du DC prend le pinceau
 de la classe de la fenêtre du bureau, COLOR_BACKGROUND (la classe garde la forme « couleur + 1 », ramenée au pinceau
-public de la couleur), par PATCOPY, sans changer le pinceau choisi dans le DC. Pas encore : le papier peint
-(SPI_SETDESKWALLPAPER, classe 0x14 de NtUserSystemParametersInfo), le texte de version (PaintDesktopVersion), le
-fond noir du mode sans échec.
+public de la couleur), par PATCOPY, sans changer le pinceau choisi dans le DC. Le papier peint est venu le 2026-12-30
+([`m6-affichage.md`](m6-affichage.md)). Pas encore : le texte de version (PaintDesktopVersion), le fond noir du mode
+sans échec.
 
 **Les DC pris pendant qu'une fenêtre bouge.** `explorer` prend le DC de son bureau quand celui-ci est au-dessus de
 tout, et le garde. Comme DceResetActiveDCEs, `win32k::dce::reset_active_dcs` refait après chaque SetWindowPos la
@@ -634,8 +634,8 @@ handles vers le tour 25, puis la fin de `userinit`. Un hôte lent aurait pu manq
 Le premier critère du M6 est atteint ; restent le changement de résolution (troisième critère : `bochs-dispi`,
 ChangeDisplaySettings, le panneau Affichage). Pour le shell : ce que la fenêtre de dossier demande encore
 (SetActiveWindow, EnableWindow, SetParent, EnumDisplayMonitors, les chemins de GDI, ReadDirectoryChangesW ; étape 36
-de [`m6-fenetres.md`](m6-fenetres.md)) ; EnableWindow, Tab dans les boîtes de `msgina` ; la zone de travail (SPI_SETWORKAREA), FindWindowEx, SetParent, TrackMouseEvent ; le papier peint
-(SPI_SETDESKWALLPAPER), la station des services, les notifications, `NtNotifyChangeKey` (le presse-papiers est
+de [`m6-fenetres.md`](m6-fenetres.md)) ; EnableWindow, Tab dans les boîtes de `msgina` ; la zone de travail (SPI_SETWORKAREA), FindWindowEx, SetParent, TrackMouseEvent ;
+la station des services, les notifications, `NtNotifyChangeKey` (le presse-papiers est
 fait : étape 45 de [`m6-fenetres.md`](m6-fenetres.md)).
 
 ## Tests
