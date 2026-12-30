@@ -2,8 +2,8 @@
 
 - **Un lecteur de CD SATA** (`claude/m9-cd-sata`, M9, `drivers/storage/ahci`, `ntoskrnl`, `xtask` ;
   [`compat/m9-cd.md`](compat/m9-cd.md)), celui de la plupart des PC et des machines virtuelles d'aujourd'hui. Mino le laissait.
-  - **Fait** : `ahci::cd::CdDrive`, la commande PACKET derrière un contrôleur AHCI, les secteurs en DMA. Io n'a pas changé : lettre,
-    changement de disque et réponses sont ceux d'un lecteur IDE. Clé `cd = ahci` d'un scénario.
+  - **Fait** : `ahci::cd::CdDrive`, la commande PACKET derrière un contrôleur AHCI, les secteurs en DMA. La lettre, le changement de
+    disque et les réponses sont ceux d'un lecteur IDE. Clé `cd = ahci` d'un scénario.
   - **Aussi** : le pilote sépare ce qui est commun à un disque et à un lecteur (`ahci::engine`). Un disque muet reste abandonné ;
     un lecteur, que Mino ne fait que lire, est repris si son port s'est arrêté.
   - **Corrigé, pour un lecteur IDE aussi** : un disque changé pendant qu'un échange avec le lecteur échouait pouvait être lu
@@ -12,7 +12,6 @@
     VirtualBox, à un et à quatre processeurs, `C:` et le lecteur sur le même contrôleur.
   - **Pas vérifié** : un vrai lecteur, dont le moteur peut mettre des secondes à répondre.
   - **Ensuite** : les concentrateurs USB ; et le premier critère du M9, deux vrais PC.
-
 - **L'aperçu du panneau Affichage est complet** (`claude/apercu-apparence`, M6, `win32k`, `ntoskrnl`, `abi` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 61). L'onglet Appearance montrait ses fenêtres sans dégradé ni
   bords, et l'écran de veille « Circles » restait noir.
