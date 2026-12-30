@@ -66,6 +66,8 @@ pub const EWX_NONOTIFY: u32 = 0x0001_0000;
 pub const WM_LOGONNOTIFY: u32 = 0x004C;
 /// LN_LOGOFF: a session is to end; lParam, the EWX_* flags.
 pub const LN_LOGOFF: u32 = 0x0;
+/// LN_START_SCREENSAVE: the screen saver is to start.
+pub const LN_START_SCREENSAVE: u32 = 0xA;
 /// LN_LOGOFF_CANCELED: it did not end; lParam, the status.
 pub const LN_LOGOFF_CANCELED: u32 = 0xB;
 
@@ -331,6 +333,10 @@ pub struct ServerInfo32 {
     /// The gray brush: a 0x55AA monochrome pattern, one pixel in two, a
     /// stock object (DrawFocusRect, the background of a scroll bar).
     pub hbr_gray: u32,
+    /// ptCursor and ptCursorReal, left at zero.
+    pub cursors: [i32; 4],
+    /// The tick count of the last input of the user (GetLastInputInfo).
+    pub last_rit_event_tick_count: u32,
 }
 
 /// FNID_FIRST: the first window function identifier (the scroll bar's).
@@ -657,6 +663,24 @@ pub const SPI_SETWORKAREA: u32 = 0x002F;
 /// SPI_GETWORKAREA: the primary monitor's work area (`pvParam` a RECT,
 /// `uiParam` ignored), where programs place and centre their windows.
 pub const SPI_GETWORKAREA: u32 = 0x0030;
+/// SPI_GETSCREENSAVETIMEOUT: the seconds without input before the screen
+/// saver (`pvParam` an INT); 0, never.
+pub const SPI_GETSCREENSAVETIMEOUT: u32 = 0x000E;
+/// SPI_SETSCREENSAVETIMEOUT: takes them (`uiParam`).
+pub const SPI_SETSCREENSAVETIMEOUT: u32 = 0x000F;
+/// SPI_GETSCREENSAVEACTIVE: whether it starts then (`pvParam` a BOOL).
+pub const SPI_GETSCREENSAVEACTIVE: u32 = 0x0010;
+/// SPI_SETSCREENSAVEACTIVE: takes it (`uiParam`).
+pub const SPI_SETSCREENSAVEACTIVE: u32 = 0x0011;
+/// SPI_SETSCREENSAVERRUNNING: `winlogon` says that it runs.
+pub const SPI_SETSCREENSAVERRUNNING: u32 = 0x0061;
+/// SPI_GETSCREENSAVERRUNNING: whether it runs (`pvParam` a BOOL).
+pub const SPI_GETSCREENSAVERRUNNING: u32 = 0x0072;
+/// SPI_GETSCREENSAVESECURE: whether it asks for the password at its end
+/// (`pvParam` a BOOL).
+pub const SPI_GETSCREENSAVESECURE: u32 = 0x0076;
+/// SPI_SETSCREENSAVESECURE: takes it (`uiParam`).
+pub const SPI_SETSCREENSAVESECURE: u32 = 0x0077;
 /// SPI_SETICONTITLELOGFONT: takes that font.
 pub const SPI_SETICONTITLELOGFONT: u32 = 0x0022;
 /// SPI_SETDRAGFULLWINDOWS: whether a window shows what it has while it is
@@ -1567,6 +1591,9 @@ pub const SC_MOUSEMENU: u32 = 0xF090;
 /// MENU_TrackKbdMenuBar.
 pub const SC_KEYMENU: u32 = 0xF100;
 pub const SC_RESTORE: u32 = 0xF120;
+/// SC_SCREENSAVE: the screen saver (sent to the active window, which may
+/// refuse it).
+pub const SC_SCREENSAVE: u32 = 0xF140;
 /// SC_TASKLIST: the task list (the Start menu of the shell, Ctrl+Esc).
 pub const SC_TASKLIST: u32 = 0xF130;
 /// WMSZ_*: the edge SC_SIZE drags, in the low 4 bits of `wParam`; WMSZ_LEFT
@@ -2428,6 +2455,8 @@ const _: () = {
     assert!(offset_of!(ServerInfo32, ahbr_system) == 0x838);
     // user32!DrawFocusRect: mov eax, [eax + 0x8B4], gpsi in eax.
     assert!(offset_of!(ServerInfo32, hbr_gray) == 0x8B4);
+    // user32!GetLastInputInfo: mov eax, [eax + 0x8C8], gpsi in eax.
+    assert!(offset_of!(ServerInfo32, last_rit_event_tick_count) == 0x8C8);
     assert!(size_of::<Msg32>() == 28);
     assert!(size_of::<PaintStruct32>() == 64);
     assert!(offset_of!(PaintStruct32, paint) == 8);

@@ -63,6 +63,7 @@ mod pipe;
 mod port;
 mod process;
 mod registry;
+mod screensaver;
 mod scroll;
 mod section;
 mod security;

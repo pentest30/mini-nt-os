@@ -3,14 +3,16 @@
 //! station de fenêtres interactive. Il donne aussi sa fenêtre SAS
 //! (NtUserSetLogonNotifyWindow), où USER postera WM_LOGONNOTIFY.
 //!
-//! La fin d'une session y poste WM_LOGONNOTIFY (`crate::shutdown`).
+//! La fin d'une session (`crate::shutdown`) et l'écran de veille
+//! (`crate::screensaver`) y postent WM_LOGONNOTIFY ([`notify`]).
 //!
 //! Pas encore : l'oubli du processus de logon à sa fin (le rappel de sortie
-//! d'un processus GUI n'existe pas encore) ; WM_LOGONNOTIFY de Ctrl+Alt+Suppr
-//! et de l'écran de veille.
+//! d'un processus GUI n'existe pas encore) ; WM_LOGONNOTIFY de
+//! Ctrl+Alt+Suppr.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use abi::user::{Msg32, WM_LOGONNOTIFY};
 use abi::winerror::{ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER};
 
 /// Le PID du processus de logon ; 0 sans lui (gpidLogon).
@@ -47,6 +49,22 @@ pub fn set_logon_notify_window(hwnd: u32, pid: u32) -> Result<(), u32> {
     }
     SAS_WINDOW.store(hwnd, Ordering::Release);
     Ok(())
+}
+
+/// Poste WM_LOGONNOTIFY à la fenêtre SAS, avec `w_param` (LN_*) et
+/// `l_param` ; rend s'il y en a une.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn notify(w_param: u32, l_param: u32) -> bool {
+    let hwnd = sas_window();
+    let Some(window) = crate::window::get(hwnd) else { return false };
+    if let Some(thread) = crate::gui::thread_info_of(window.pti) {
+        let time = hal::timer::get_tick_count() as u32;
+        let message = Msg32 { hwnd, message: WM_LOGONNOTIFY, w_param, l_param, time, ..Msg32::default() };
+        crate::queue::post(&thread, message);
+    }
+    true
 }
 
 /// Ce que décide l'inscription (`register`) ou la désinscription du

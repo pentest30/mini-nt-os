@@ -76,6 +76,7 @@ GetFocus@0
 GetGuiResources@8
 GetIconInfo@8
 GetKeyboardState@4
+GetLastInputInfo@4
 GetKeyState@4
 GetKeyNameTextW@12
 GetMenu@4
@@ -159,6 +160,7 @@ SetCaretBlinkTime@4
 SetCaretPos@8
 SetCursor@4
 SetFocus@4
+SetLogonNotifyWindow@4
 SetMenu@8
 SetMenuContextHelpId@8
 SetMenuDefaultItem@12

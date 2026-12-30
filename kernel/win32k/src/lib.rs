@@ -69,6 +69,7 @@ pub mod mouse;
 pub mod nonclient;
 pub mod paint;
 pub mod queue;
+pub mod screensaver;
 pub mod scroll;
 pub mod scrollex;
 pub mod sent;

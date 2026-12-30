@@ -528,10 +528,11 @@ pub fn sys_command(window: &Arc<Window>, wparam: u32, lparam: u32) {
         SC_VSCROLL | SC_HSCROLL => {}
         SC_MOUSEMENU => crate::menutrack::track_mouse_menu_bar(window, wparam & 0x000F, point_of(lparam)),
         SC_KEYMENU => crate::menutrack::track_kbd_menu_bar(window, lparam as u16),
+        abi::user::SC_SCREENSAVE => crate::screensaver::start(),
         _ => {
             static REPORTED: AtomicBool = AtomicBool::new(false);
             report_missing(
-                "WM_SYSCOMMAND other than move, size, close, minimize, maximize, restore and the menus",
+                "WM_SYSCOMMAND other than move, size, close, minimize, maximize, restore, the menus and the screen saver",
                 &REPORTED,
             );
         }

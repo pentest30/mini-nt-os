@@ -203,7 +203,8 @@ fn load_picture(path: &str) -> Result<win32k::wallpaper::Picture, NtStatus> {
 /// - SPI_GETDESKWALLPAPER, SPI_SETDESKWALLPAPER : le papier peint
 ///   ([`give_desk_wallpaper`], [`set_desk_wallpaper`]) ;
 /// - les tailles, les polices et les effets
-///   ([`super::appearance::parameters_action`]).
+///   ([`super::appearance::parameters_action`]), l'écran de veille
+///   ([`super::screensaver::parameters_action`]).
 ///
 /// FALSE et `ERROR_INVALID_PARAMETER` pour une taille fausse. Une autre
 /// action est journalisée une fois et rend FALSE
@@ -288,10 +289,12 @@ pub(super) fn nt_user_system_parameters_info(arguments: &[u32]) -> NtStatus {
                 NtStatus(0)
             }
         },
-        _ => super::appearance::parameters_action(action, param, pv, win_ini).unwrap_or_else(|| {
-            UNSUPPORTED_SPI_ACTIONS.report(action);
-            let _ = win32k::set_last_error(ERROR_CALL_NOT_IMPLEMENTED);
-            NtStatus(0)
-        }),
+        _ => super::appearance::parameters_action(action, param, pv, win_ini)
+            .or_else(|| super::screensaver::parameters_action(action, param, pv, win_ini))
+            .unwrap_or_else(|| {
+                UNSUPPORTED_SPI_ACTIONS.report(action);
+                let _ = win32k::set_last_error(ERROR_CALL_NOT_IMPLEMENTED);
+                NtStatus(0)
+            }),
     }
 }

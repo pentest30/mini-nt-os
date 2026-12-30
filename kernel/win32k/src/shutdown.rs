@@ -29,8 +29,8 @@ use abi::ntstatus::{
     STATUS_PRIVILEGE_NOT_HELD, STATUS_SUCCESS,
 };
 use abi::user::{
-    Msg32, EWX_CALLER_SYSTEM, EWX_CALLER_WINLOGON, EWX_NONOTIFY, EWX_POWEROFF, EWX_REBOOT, EWX_SHUTDOWN,
-    EWX_SHUTDOWN_CANCELED, LN_LOGOFF, LN_LOGOFF_CANCELED, WM_LOGONNOTIFY,
+    EWX_CALLER_SYSTEM, EWX_CALLER_WINLOGON, EWX_NONOTIFY, EWX_POWEROFF, EWX_REBOOT, EWX_SHUTDOWN,
+    EWX_SHUTDOWN_CANCELED, LN_LOGOFF, LN_LOGOFF_CANCELED,
 };
 use ob::{AccessMask, HandleAttributes, Object, ObjectRef};
 use ps::eprocess::EProcess;
@@ -151,17 +151,8 @@ pub fn end(status: NtStatus) {
 /// NotifyLogon : WM_LOGONNOTIFY posté à la fenêtre SAS, s'il y en a une.
 fn notify_logon(flags: u32, status: NtStatus) {
     let Some((w_param, l_param)) = logon_notification(flags, status) else { return };
-    let hwnd = crate::logon::sas_window();
-    let Some(window) = crate::window::get(hwnd) else {
+    if !crate::logon::notify(w_param, l_param) {
         log::warn!("win32k: no SAS window to tell of the end of the session");
-        return;
-    };
-    if let Some(thread) = crate::gui::thread_info_of(window.pti) {
-        let time = hal::timer::get_tick_count() as u32;
-        crate::queue::post(
-            &thread,
-            Msg32 { hwnd, message: WM_LOGONNOTIFY, w_param, l_param, time, ..Msg32::default() },
-        );
     }
 }
 
