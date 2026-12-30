@@ -1,5 +1,17 @@
 # Notes de passation
 
+- **On choisit le fond d'écran dans le panneau Affichage** (`claude/fond-ecran`, M6, `win32k`, `ntoskrnl`, `xtask`,
+  `mkhive` ; [`compat/m6-affichage.md`](compat/m6-affichage.md)). Demandé par le mainteneur le 2026-12-30, avec les
+  autres onglets du panneau.
+  - **Fait** : l'image choisie s'affiche sur le bureau, centrée, en mosaïque, étirée, ajustée ou remplie, et revient après un
+    redémarrage. Trois images de ReactOS, aux licences libres, sont sur le disque. `sys::sysparams` a maintenant tout
+    NtUserSystemParametersInfo.
+  - **Vérifié** le 2026-12-30 (Intel, WHPX) : `wallpaper` (les cinq positions, les fichiers refusés) et `desktop-wallpaper` (le
+    vrai panneau, à la souris, puis une coupure de courant).
+  - **À savoir** : le panneau écrit un BMP de 6 Mio dans le profil. Un `C:` sans cette place, le disque RAM seul, garde son
+    fond sans rien dire.
+  - **Pas fait** : les BMP compressés (RLE).
+  - **Ensuite** : les couleurs et l'apparence, l'écran de veille, puis les thèmes.
 - **Les pinceaux à motif se peignent** (`claude/pinceaux-a-motif`, M9, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 60). Le fond des barres de défilement de Firefox 52 était noir.
   - **Fait** : CreatePatternBrush d'un bitmap monochrome de 8 × 8 pixels ; SetBrushOrgEx, en lot et par NtGdiSetBrushOrg.

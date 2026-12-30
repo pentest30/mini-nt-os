@@ -283,8 +283,22 @@ pub fn whole_tree(ws: &Workspace, files: &[(PathBuf, String)]) -> Option<Vec<(Pa
 const WINDOWS_DIR: &str = "WINDOWS";
 
 /// The shell, in the fetched userland's Windows directory, which userinit
-/// starts from `%SystemRoot%` (`Winlogon\Shell`, M6).
-const SHELL_FILES: [&str; 1] = ["explorer.exe"];
+/// starts from `%SystemRoot%` (`Winlogon\Shell`, M6), and what the
+/// Background page of its Display panel needs (`docs/compat/m6-affichage.md`):
+/// - `windowscodecs.dll`, by which gdiplus reads a JPEG or a PNG; it is a
+///   delayed import, which [`import_closure`] does not follow;
+/// - three of ReactOS's wallpapers, in the directory that the hive names
+///   (`WallPaperDir`): two in the public domain (CC0-1.0), Mizu under
+///   CC-BY-SA-4.0. Their licences are in its README, which goes with them.
+///   Those under a licence that forbids commercial use stay out.
+const SHELL_FILES: [&str; 6] = [
+    "explorer.exe",
+    "system32/windowscodecs.dll",
+    "Web/Wallpaper/Grass.jpg",
+    "Web/Wallpaper/Polarlicht.jpg",
+    "Web/Wallpaper/Mizu.png",
+    "Web/Wallpaper/README.txt",
+];
 
 /// The file `name` of the fetched userland's Windows directory (the parent
 /// of `system32`); `None` until `fetch-userland` ran, or without it.

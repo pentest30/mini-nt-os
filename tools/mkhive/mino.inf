@@ -96,6 +96,12 @@ HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer","InstallerLocation",0
 ; (minoinit.exe), puis au profil de chaque utilisateur.
 HKCU,"Control Panel\International","Locale",0x00000000,"00000409"
 
+; Pas de papier peint au départ, comme hivedef.inf : la version publiée de
+; ReactOS nomme Web\Wallpaper\Nebula.bmp, que le disque de Mino n'a pas, et
+; l'onglet « Background » du panneau Affichage ne liste plus aucune image
+; quand celle du profil manque.
+HKCU,"Control Panel\Desktop","Wallpaper",0x00000000,""
+
 ; L'ouverture de session automatique d'Administrator, sans mot de passe
 ; (SetAutoAdminLogon de syssetup) ; son domaine est le nom de la machine.
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","AutoAdminLogon",0x00000000,"1"
