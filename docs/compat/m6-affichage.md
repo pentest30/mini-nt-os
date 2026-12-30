@@ -7,8 +7,8 @@ change la résolution depuis l'étape 44 de [`m6-fenetres.md`](m6-fenetres.md). 
 | Onglet | État |
 |---|---|
 | Settings (résolution) | fait ([étape 44](m6-fenetres.md)) |
-| Background (papier peint) | fait (ci-dessous) |
-| Appearance (couleurs, tailles, polices) | pas encore : NtUserSetSysColors et les SPI_SET* des métriques |
+| Background (papier peint) | fait ([ci-dessous](#le-papier-peint)) |
+| Appearance (couleurs, tailles, polices) | fait ([ci-dessous](#les-couleurs-les-tailles-et-les-polices)) ; les effets sont gardés, pas dessinés |
 | Screensaver (écran de veille) | pas encore : SPI_SETSCREENSAVE* et les messages que `winlogon` attend |
 
 Les images et les thèmes viennent de ReactOS, ou sont faits par nous. Rien ne vient de Microsoft.
@@ -83,3 +83,50 @@ Une image agrandie ou réduite prend le pixel le plus proche, sans moyenne : une
 
 - Les BMP compressés (RLE) : SystemParametersInfo rend FALSE.
 - Le texte de version sur le bureau (PaintDesktopVersion) et le fond noir du mode sans échec.
+
+## Les couleurs, les tailles et les polices
+
+### Ce que fait le panneau, et ce qui arrive au noyau
+
+L'onglet Appearance liste les 23 combinaisons de couleurs de `HKCU\Control Panel\Appearance\New Schemes`, celles de
+ReactOS. « Apply » (`ApplyScheme` de `theme.c`) donne les 31 couleurs à SetSysColors et les écrit lui-même dans
+`HKCU\Control Panel\Colors`. Les tailles et les polices passent par SPI_SETNONCLIENTMETRICS et SPI_SETICONMETRICS, les
+effets par une dizaine d'autres SPI_SET*. Là, c'est le noyau qui écrit le profil.
+
+À l'ouverture d'une session, `winlogon` demande au noyau de lire le profil (UpdatePerUserSystemParameters), et `userinit`
+redonne les 31 couleurs, une à une. Un profil neuf n'en a aucune : le bureau garde alors le bleu de Mino.
+
+### Le noyau
+
+| Quoi | Où |
+|---|---|
+| NtUserSetSysColors, NtUserUpdatePerUserSystemParameters, les SPI_* de l'apparence | `sys::appearance` |
+| Les couleurs : table, pinceaux, `SERVERINFO`, WM_SYSCOLORCHANGE, tout repeindre | `win32k::gdi::syscolor` |
+| Les tailles, les polices et les effets | `win32k::metrics` (`Parameters`) |
+| Repeindre bureaux et cadres | `win32k::display_settings::redraw_desktops`, `win32k::winpos::frames_changed` |
+
+- **Une couleur du système ne change pas de pinceau.** Les programmes gardent le handle que GetSysColorBrush leur a donné :
+  le noyau remplace l'objet derrière ce handle.
+- **Les titres, les menus et les barres d'état** prennent les polices du profil. Une taille de titre qui change refait le
+  cadre de chaque fenêtre (SWP_FRAMECHANGED).
+- **`userinit` redonne des couleurs déjà en place** : rien n'est repeint quand rien ne change.
+
+### Ce que le profil change
+
+Mino avait jusque-là ses propres tailles. Dans une session, il a maintenant celles du profil de ReactOS : une barre de
+titre de 18 pixels au lieu de 19, et des icônes tous les 75 pixels au lieu de 64.
+
+### Le vérifier
+
+- `system-colors` (`tests/native/syscolr1.c`) : SetSysColors et les pinceaux, les tailles et les polices lues, écrites,
+  relues du registre, puis les pixels du cadre d'une fenêtre.
+- `desktop-appearance` : le vrai panneau, ouvert depuis le bureau par Win+R et « control desk.cpl,,2 ». La combinaison
+  Brick y est choisie au clavier. Le courant est coupé une fois tout écrit, et le bureau rouge et la barre des tâches beige
+  sont encore là au démarrage suivant.
+
+### Pas encore
+
+- Les effets (animation et fondu des menus, ombres, contenu pendant un déplacement, lissage des polices, lettres
+  soulignées) : le choix est gardé et relu, mais Mino dessine comme avant.
+- L'aperçu en petit de l'onglet n'a ni les dégradés des titres (NtGdiGradientFill), ni les bords des fenêtres et du bouton
+  (`DC_PEN`, un stylo du système que Mino ne crée pas).

@@ -1,0 +1,64 @@
+# The colours (M6), from ReactOS's desktop: winlogon opens the session,
+# userinit starts explorer (see the `logon` scenario); on its desktop, Win+R
+# opens Run, and "control desk.cpl,,2" starts the Display panel on its
+# Appearance page (control.exe hands it to rundll32 shell32.dll,
+# Control_RunDLL). Alt+C goes to the colour schemes, B to "Brick", and Enter
+# is OK.
+#
+# The panel gives the scheme to SetSysColors and SystemParametersInfo (the
+# sizes and the fonts of the windows and of the icons, the effects), and
+# writes the colours in the user's profile (Control Panel\Colors); the kernel
+# writes the sizes (win32k::gdi::syscolor, sys::appearance).
+#
+# Once the lazy writer has written everything, the power goes out. The third
+# boot logs on again: userinit gives the kernel the colours of the profile
+# before it starts explorer, and the screen then shows them on its desktop
+# and its taskbar.
+#
+# `interactive`: the probe waits for smss for good.
+features = test-smss, interactive, trace-lazy-writer
+requires = userland, native
+shell = explorer
+disk = system
+boots = 3
+cpus = default, intel
+timeout = 480
+power-cut = 2 => (rundll32.exe) ended => everything written
+
+expect = of explorer.exe
+# The desktop is up once explorer watches the user's Desktop folder (see
+# `display-desktop`).
+expect = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop'
+keys = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop' => pause:15000 meta_l-r pause:6000 "control desk.cpl,,2" ret
+expect = of rundll32.exe
+keys = of rundll32.exe => pause:25000 alt-c b pause:3000 ret
+expect = (rundll32.exe) ended
+expect-last = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop'
+
+# Brick: a dark red desktop, a taskbar of its button face.
+screen = 640 400 420000
+screen = 1000 300 420000
+screen = 640 790 C2BFA5
+screen-wait = 60
+
+forbid = *** STOP:
+# What the page asks; 0x5a (the default keyboard layout) is not of it.
+forbid = NtUserSystemParametersInfo class 0x22 is
+forbid = NtUserSystemParametersInfo class 0x25 is
+forbid = NtUserSystemParametersInfo class 0x26 is
+forbid = NtUserSystemParametersInfo class 0x29 is
+forbid = NtUserSystemParametersInfo class 0x2a is
+forbid = NtUserSystemParametersInfo class 0x2d is
+forbid = NtUserSystemParametersInfo class 0x2e is
+forbid = NtUserSystemParametersInfo class 0x4a is
+forbid = NtUserSystemParametersInfo class 0x4b is
+forbid = NtUserSystemParametersInfo class 0x100
+forbid = NtUserSystemParametersInfo class 0x101
+forbid = NtUserSystemParametersInfo class 0x102
+forbid = NtUserSystemParametersInfo class 0x103
+forbid = NtUserSystemParametersInfo class 0x200a is
+forbid = NtUserSystemParametersInfo class 0x200b is
+forbid = of explorer.exe (NtStatus
+forbid = (explorer.exe) ended
+forbid = [lazy writer] the hives not written back
+forbid = [lazy writer] the mounted volumes not written back

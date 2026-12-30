@@ -7556,7 +7556,7 @@ fn resolution_self_test() {
     let painted = win32k::display::draw(|screen| {
         screen.fill_rect(
             win32k::gdi::dib::Rect::new(0, 0, mode.width as i32, mode.height as i32),
-            win32k::gdi::syscolor::BACKGROUND,
+            win32k::gdi::syscolor::get(abi::user::color::BACKGROUND),
         );
     });
     log::info!("[resolution] {}x{}, the desktop repainted: {painted}", mode.width, mode.height);

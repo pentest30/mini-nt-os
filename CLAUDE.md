@@ -528,6 +528,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   étiré, ajusté, rempli), peint par PaintDesktop et par la fenêtre du bureau ; trois images de ReactOS et `windowscodecs.dll`
   sur le disque ; scénarios `wallpaper` (`tests/native/wallppr1.c`) et `desktop-wallpaper` (le panneau, une coupure de
   courant, l'image encore là).
+  Ses couleurs, tailles et polices (`sys::appearance` : NtUserSetSysColors, NtUserUpdatePerUserSystemParameters qui lit le
+  profil à l'ouverture de la session, les SPI_* de l'apparence) : `win32k::gdi::syscolor` (une couleur change l'objet
+  derrière le handle de son pinceau ; WM_SYSCOLORCHANGE, tout repeint), `win32k::metrics` (`Parameters`) ; les effets sont
+  gardés, pas dessinés ; scénarios `system-colors` (`tests/native/syscolr1.c`) et `desktop-appearance` (la combinaison
+  Brick, une coupure de courant, les couleurs encore là).
   M6, étape 60 : les pinceaux d'un motif monochrome de 8 × 8 pixels (`brush::pattern_of`, lu à la création) et leur origine
   (`DcState::brush_origin` : SetBrushOrgEx, en lot) ; le fond des barres de défilement de Firefox 52 était noir ; scénario
   `bitmap`.
@@ -1247,8 +1252,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - `disk = system` attache l'image du disque RAM comme disque système ATA (`C:`), `boots = N` démarre QEMU N fois sur
   elle (scénario `persistence`) ; `fsck.vfat` (paquet `dosfstools`) vérifie ensuite l'image.
 - `power-cut = N => MARQUEUR => …` : le démarrage N finit par une coupure de courant (QEMU tué) une fois ces
-  marqueurs parus dans son journal, dans cet ordre, au lieu d'un redémarrage ; `expect-last = MARQUEUR => …` : ces
-  marqueurs doivent paraître, dans cet ordre, dans le journal du dernier démarrage lui-même (scénario `power-cut`).
+  marqueurs parus dans son journal, dans cet ordre, au lieu d'un redémarrage ; les démarrages d'après ne reçoivent aucune
+  touche de `keys` : ils montrent ce que le disque a gardé. `expect-last = MARQUEUR => …` : ces marqueurs doivent paraître,
+  dans cet ordre, dans le journal du dernier démarrage lui-même (scénario `power-cut`).
 - `app = ID` : une application du banc du M7 (`xtask/src/apps.rs`) ; son installeur et `C:\APPS\PROBE.TXT` vont
   sur un disque système plus grand, avec tout l'arbre de ReactOS (sans `cargo xtask fetch-apps`, sauté).
 - `cargo xtask image --apps` (toutes) ou `--app ID` (répétable) : les installeurs du banc vont dans `C:\APPS` d'une
@@ -1261,7 +1267,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   `trace-lazy-writer` chaque passage de l'écrivain paresseux qui écrit (« everything written » quand rien n'attend). Le CPU par défaut de QEMU annonce un fabricant AMD (chemin `int 2Eh`) ;
   `--cpu intel` exerce le chemin SYSENTER.
 - Formatage : `cargo fmt --all` (rustfmt.toml). Un lint justifié à garder se marque `#[expect(clippy::…, reason = "…")]`.
-- La CI (`.github/workflows/ci.yml`) exécute `cargo xtask lint` et `cargo xtask test`, avec les builds bare-metal sans warning.
+- La CI (`.github/workflows/ci.yml`) exécute `cargo xtask lint` et `cargo xtask test`, avec les builds bare-metal sans warning,
+  une fois par version d'une PR (la suivante arrête la précédente) et à chaque commit de `main` ; pousser une branche sans
+  PR ne lance rien (`workflow_dispatch` à la demande).
 - **Un nouveau scénario va dans un job de `ci.yml`** (la matrice `qemu`, `--scenario NOM`), dans la même PR. Seuls en
   sont dispensés ceux qui ont besoin du PC du mainteneur (`app`, `requires = icd`, `game`, `accelerator`,
   `ghost-recon`, `ghost-recon-gog`) et ceux de `LEFT_OUT` (`xtask/src/ci.rs`), chacun avec sa raison ;

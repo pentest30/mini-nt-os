@@ -187,6 +187,14 @@ impl Table {
         Some(slot.entry)
     }
 
+    /// L'objet de `handle` devient `object`, du même type ; faux sans objet
+    /// à ce handle.
+    pub fn replace(&mut self, handle: u32, object: Object) -> bool {
+        let Some(slot) = self.slot_mut(handle) else { return false };
+        slot.object = Some(object);
+        true
+    }
+
     /// GDIOBJ_ConvertToStockObj : `handle` devient un objet de stock, public.
     /// Rend son nouveau handle (avec le bit de stock) et l'entrée du client.
     pub fn make_stock(&mut self, handle: u32) -> Option<(u32, GdiTableEntry32)> {
@@ -411,6 +419,17 @@ pub fn make_stock(handle: u32) -> Result<u32, NtStatus> {
     Ok(stock)
 }
 
+/// L'objet de `handle` devient `object`, du même type : le handle, que les
+/// clients gardent, reste (les pinceaux des couleurs du système, la police
+/// des menus). Un DC qui a déjà pris l'objet d'avant le garde jusqu'à ce qu'il
+/// relise son handle. Faux sans objet à ce handle.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn replace(handle: u32, object: Object) -> bool {
+    TABLE.lock().replace(handle, object)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,6 +486,17 @@ mod tests {
         assert!(gdi32_validates(&entry, stock, 0x1234), "any process");
         assert!(table.get(handle).is_none(), "the old handle");
         assert_eq!(table.get(stock).map(|(_, owner)| owner), Some(OWNER_PUBLIC));
+    }
+
+    #[test]
+    fn an_object_is_replaced_under_its_handle() {
+        let mut table = Table { slots: Vec::new(), free: Vec::new() };
+        let (handle, _) = table.insert(brush(), LO_BRUSH_TYPE, objt::BRUSH, 8).unwrap();
+        let (stock, _) = table.make_stock(handle).unwrap();
+        let other = Object::Brush(Arc::new(Brush::solid(ColorRef(0x777777))));
+        assert!(!table.replace(handle, other.clone()), "the handle of before");
+        assert!(table.replace(stock, other));
+        assert!(matches!(table.get(stock), Some((Object::Brush(brush), _)) if brush.color == ColorRef(0x777777)));
     }
 
     #[test]
