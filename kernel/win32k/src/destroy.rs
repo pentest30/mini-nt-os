@@ -171,7 +171,7 @@ fn hide_silently(window: &Arc<Window>) {
     crate::layered::leave(window);
     let state = window::change(window, |state| state.style &= !WS_VISIBLE);
     if visible {
-        crate::paint::expose(window, &Region::from_rect(state.window));
+        crate::paint::expose(window, &state.shape());
     }
 }
 
@@ -272,6 +272,7 @@ fn finish(window: &Arc<Window>, thread: Option<&Arc<ThreadInfo>>) {
     }
     crate::sysmenu::destroy_of(window);
     crate::dce::free_window_dcs(hwnd);
+    crate::winrgn::install(window, None);
     window::unlink(window);
     window::remove_properties(hwnd);
     for owned in window::owned_by(hwnd) {

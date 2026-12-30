@@ -2,9 +2,10 @@
 //! comme spécification).
 //!
 //! - [`visible_region`] : ce qu'on voit d'une fenêtre (VIS_ComputeVisibleRegion) :
-//!   son rectangle coupé à la zone cliente de chacun de ses parents, sans les
-//!   sœurs visibles au-dessus d'elle (et de ses parents), ni, à la demande,
-//!   ses enfants visibles ;
+//!   son rectangle, dans sa région si elle en a une ([`crate::winrgn`]),
+//!   coupé à la zone cliente et à la région de chacun de ses parents, sans
+//!   les sœurs visibles au-dessus d'elle (et de ses parents), ni, à la
+//!   demande, ses enfants visibles ;
 //! - [`invalidate`] (IntInvalidateWindows) : la fenêtre entière, cadre et
 //!   fond, est à repeindre, et ses enfants visibles ;
 //! - [`sync_and_paint`] (UserSyncAndPaintWindows, `RDW_ERASENOW`) : son cadre
@@ -31,8 +32,7 @@
 //! ([`set_frame_active`], WM_NCACTIVATE).
 //!
 //! Pas encore, journalisé une fois : les fenêtres d'un autre thread (WM_NCPAINT et WM_ERASEBKGND ne
-//! leur sont pas envoyés aussitôt ; WM_PAINT leur vient de leur file), les
-//! régions de fenêtre (SetWindowRgn), et sans journal : `WS_EX_TRANSPARENT`
+//! leur sont pas envoyés aussitôt ; WM_PAINT leur vient de leur file), et sans journal : `WS_EX_TRANSPARENT`
 //! (ignoré, sauf pour l'ordre de WM_PAINT), InvalidateRect, ValidateRect,
 //! RedrawWindow, UpdateWindow et GetUpdateRect du client, le curseur caché
 //! pendant BeginPaint. Le bureau n'a pas de thread : il se repeint dans le
@@ -66,10 +66,11 @@ fn report_missing(what: &str, reported: &AtomicBool) {
     }
 }
 
-/// Les fenêtres visibles de la liste des enfants de `parent`, dans l'ordre
-/// Z, jusqu'à `until` exclu (toutes si `until` n'y est pas).
-fn visible_children_until(parent: &Window, until: u32) -> Vec<Rect> {
-    let mut rects = Vec::new();
+/// `region` (à l'écran) perd ce que couvrent les fenêtres visibles de la
+/// liste des enfants de `parent`, dans l'ordre Z, jusqu'à `until` exclu
+/// (toutes si `until` n'y est pas), chacune dans sa région
+/// ([`WindowState::take_out_of`]).
+fn hide_under_children(region: &mut Region, parent: &Window, until: u32) {
     let mut child = window::get(parent.state().child);
     while let Some(current) = child {
         if current.handle == until {
@@ -77,24 +78,37 @@ fn visible_children_until(parent: &Window, until: u32) -> Vec<Rect> {
         }
         let state = current.state();
         if state.style & WS_VISIBLE != 0 && state.ex_style & WS_EX_TRANSPARENT == 0 {
-            rects.push(state.window);
+            state.take_out_of(region);
         }
         child = window::get(state.next);
     }
-    rects
 }
 
 /// VIS_ComputeVisibleRegion : ce qu'on voit de `window` (sa zone cliente si
-/// `client`), à l'écran : vide si elle ou un parent est caché.
+/// `client`, coupées à sa région), à l'écran : vide si elle ou un parent est
+/// caché.
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.
 pub fn visible_region(window: &Window, client: bool, clip_children: bool, clip_siblings: bool) -> Region {
     let state = window.state();
+    let mut region = Region::from_rect(if client { state.client } else { state.window });
+    state.keep_within(&mut region);
+    visible_part(window, region, clip_children, clip_siblings)
+}
+
+/// Ce qu'on voit de `region`, une partie de `window` à l'écran : dans ses
+/// parents, leurs régions comprises, sans ce que couvrent les sœurs et, à la
+/// demande, les enfants ; vide si elle ou un parent est caché.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub(crate) fn visible_part(window: &Window, region: Region, clip_children: bool, clip_siblings: bool) -> Region {
+    let state = window.state();
     if state.style & WS_VISIBLE == 0 {
         return Region::default();
     }
-    let mut region = Region::from_rect(if client { state.client } else { state.window });
+    let mut region = region;
     let mut previous = (window.handle, state.style);
     let mut current = window::get(state.parent);
     while let Some(parent) = current {
@@ -103,18 +117,15 @@ pub fn visible_region(window: &Window, client: bool, clip_children: bool, clip_s
             return Region::default();
         }
         region.intersect_rect(parent_state.client);
+        parent_state.keep_within(&mut region);
         if previous.1 & WS_CLIPSIBLINGS != 0 || (previous.0 == window.handle && clip_siblings) {
-            for above in visible_children_until(&parent, previous.0) {
-                region.subtract_rect(above);
-            }
+            hide_under_children(&mut region, &parent, previous.0);
         }
         previous = (parent.handle, parent_state.style);
         current = window::get(parent_state.parent);
     }
     if clip_children {
-        for child in visible_children_until(window, 0) {
-            region.subtract_rect(child);
-        }
+        hide_under_children(&mut region, window, 0);
     }
     region
 }
@@ -144,8 +155,8 @@ fn client_part(state: &WindowState, region: &Region) -> Region {
 /// seuls drapeaux) est à repeindre (`RDW_INVALIDATE`, avec `RDW_FRAME` le
 /// cadre, `RDW_ERASE` le fond ; `RDW_INTERNALPAINT` : WM_PAINT sans rien à
 /// peindre) ou ne l'est plus (`RDW_VALIDATE`, `RDW_NOFRAME`, `RDW_NOERASE`,
-/// `RDW_NOINTERNALPAINT`), coupée à la fenêtre (et à sa zone cliente sans
-/// `RDW_FRAME`). Ses enfants visibles suivent, sauf `RDW_NOCHILDREN`, et
+/// `RDW_NOINTERNALPAINT`), coupée à la fenêtre et à sa région (et à sa zone
+/// cliente sans `RDW_FRAME`). Ses enfants visibles suivent, sauf `RDW_NOCHILDREN`, et
 /// sauf ceux d'une fenêtre à `WS_CLIPCHILDREN` sans `RDW_ALLCHILDREN`. Une
 /// fenêtre invalidée par un autre thread que le sien l'est
 /// « salement » (`WNDS_UPDATEDIRTY`) : sans `RDW_NOUPDATEDIRTY`, une
@@ -162,6 +173,7 @@ pub fn invalidate_windows(window: &Window, region: Option<&Region>, flags: u32) 
             region.intersect_rect(state.client);
         }
         region.intersect_rect(state.window);
+        state.keep_within(&mut region);
         region
     });
     if flags & RDW_INVALIDATE != 0 && region.as_ref().is_none_or(Region::is_empty) {
@@ -398,8 +410,10 @@ fn intersect_with_parents(window: &Window, rect: Rect) -> Option<Rect> {
 /// leurs enfants (jusqu'au premier à `WS_CLIPCHILDREN`). Sans
 /// `WNDS_SYNCPAINTPENDING` (pas encore), toujours.
 fn validate_parents(window: &Window) {
-    let Some(rect) = intersect_with_parents(window, window.state().window) else { return };
-    let region = Region::from_rect(rect);
+    let own = window.state();
+    let Some(rect) = intersect_with_parents(window, own.window) else { return };
+    let mut region = Region::from_rect(rect);
+    own.keep_within(&mut region);
     let mut parent = window::get(window.state().parent);
     while let Some(current) = parent {
         let state = current.state();

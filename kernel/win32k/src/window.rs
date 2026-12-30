@@ -128,6 +128,9 @@ pub struct WindowState {
     pub name: Option<Name>,
     pub window: Rect,
     pub client: Rect,
+    /// Sa région (SetWindowRgn), depuis le coin de `window` ; `None` : son
+    /// rectangle ([`crate::winrgn`]).
+    pub region: Option<Arc<crate::winrgn::WindowRegion>>,
     /// La région à mettre à jour, dans la zone cliente, depuis son coin
     /// (vide : rien).
     pub update: Region,
@@ -465,6 +468,7 @@ fn wnd(window: &Window, state: &WindowState) -> Wnd32 {
         prop_list_items: state.prop_list.map_or(0, |(_, _, count)| count),
         sb_info: state.scroll.map_or(0, |bars| heap.server_address(bars.at)),
         system_menu: state.system_menu,
+        hrgn_clip: state.region.as_ref().map_or(0, |region| region.handle()),
         ..Wnd32::default()
     }
 }

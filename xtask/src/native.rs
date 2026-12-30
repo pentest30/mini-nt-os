@@ -62,6 +62,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["scroll1.c"], "SCROLL1.EXE", Toolchain::MinGwWin32),
     (&["scrollx1.c"], "SCROLLX1.EXE", Toolchain::MinGwWin32),
     (&["layered1.c"], "LAYERED1.EXE", Toolchain::MinGwWin32),
+    (&["winrgn1.c"], "WINRGN1.EXE", Toolchain::MinGwWin32),
     (&["minmax1.c"], "MINMAX1.EXE", Toolchain::MinGwWin32),
     (&["sysmenu1.c"], "SYSMENU1.EXE", Toolchain::MinGwWin32),
     (&["kbdmove1.c"], "KBDMOVE1.EXE", Toolchain::MinGwWin32),

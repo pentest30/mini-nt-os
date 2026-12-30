@@ -16,8 +16,8 @@
  * 4. flags DeferWindowPos refuses (an unknown one: ERROR_INVALID_FLAGS;
  *    SWP_ASYNCWINDOWPOS: ERROR_INVALID_PARAMETER), the desktop window
  *    refused; an empty batch ends;
- * 5. SetWindowRgn(A, NULL, TRUE): A, under B, goes to the top of its
- *    siblings (SetWindowPos HWND_TOP, as ReactOS);
+ * 5. SetWindowRgn(A, NULL, TRUE): A stays under B, as measured on Windows
+ *    11 (ReactOS brings it to the top of its siblings);
  * 6. RemoveProp: the property's data, then nothing left.
  * Each result goes to the debug port (DbgPrint), where the scenario looks
  * for it.
@@ -222,8 +222,8 @@ DWORD __stdcall GuiStartup(void)
 
     under = GetWindow(a, GW_HWNDPREV) == b;
     region = SetWindowRgn(a, 0, 1);
-    DbgPrint("[defer] step 5: A under B: %d; SetWindowRgn(A, NULL) %d, A on top %d\n", under, region != 0,
-             GetWindow(a, GW_HWNDPREV) == 0);
+    DbgPrint("[defer] step 5: A under B: %d; SetWindowRgn(A, NULL) %d, A under B still: %d\n", under, region != 0,
+             GetWindow(a, GW_HWNDPREV) == b);
 
     SetPropW(a, L"MinoProp", (HANDLE)0x1234);
     removed = (DWORD)RemovePropW(a, L"MinoProp");

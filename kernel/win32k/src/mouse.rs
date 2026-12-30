@@ -223,15 +223,13 @@ pub fn make_lparam(x: i32, y: i32) -> u32 {
 /// (`x`, `y`) parmi les enfants de `parent`, et, si le point tombe dans sa
 /// zone cliente, la plus haute de ses enfants à elle, à toute profondeur.
 /// L'image d'une fenêtre laisse passer la souris là où elle n'a rien
-/// ([`crate::layered::lets_through`]).
+/// ([`crate::layered::lets_through`]), comme une fenêtre hors de sa région
+/// ([`crate::winrgn`]).
 fn window_at(parent: &Window, x: i32, y: i32) -> Option<Arc<Window>> {
     let mut next = parent.state().child;
     while let Some(window) = crate::window::get(next) {
         let state = window.state();
-        if state.style & WS_VISIBLE != 0
-            && contains(&state.window, x, y)
-            && !crate::layered::lets_through(&window, x, y)
-        {
+        if state.style & WS_VISIBLE != 0 && state.holds(x, y) && !crate::layered::lets_through(&window, x, y) {
             if contains(&state.client, x, y) {
                 if let Some(inner) = window_at(&window, x, y) {
                     return Some(inner);
@@ -246,7 +244,8 @@ fn window_at(parent: &Window, x: i32, y: i32) -> Option<Arc<Window>> {
 
 /// co_WinPosSearchChildren : la fenêtre sous (`x`, `y`) dans `scope` et
 /// ses enfants (dans l'ordre Z, à toute profondeur, dans sa zone cliente
-/// quand elle n'est pas réduite) ; aucune hors de `scope`, cachée, ou
+/// quand elle n'est pas réduite) ; aucune hors de `scope` ou de sa région
+/// ([`crate::winrgn`]), cachée, ou
 /// transparente à la souris (WS_EX_LAYERED et WS_EX_TRANSPARENT, ou une image
 /// qui n'a rien là, [`crate::layered::lets_through`]). Une
 /// fenêtre désactivée est la réponse (HTERROR), sauf une fille, qui n'en est
@@ -254,7 +253,7 @@ fn window_at(parent: &Window, x: i32, y: i32) -> Option<Arc<Window>> {
 /// (WM_NCHITTEST) : HTTRANSPARENT la laisse aux suivantes.
 fn search_children(scope: &Arc<Window>, x: i32, y: i32, pti: u32, hit: &mut u32) -> Option<Arc<Window>> {
     let state = scope.state();
-    if state.style & WS_VISIBLE == 0 || !contains(&state.window, x, y) {
+    if state.style & WS_VISIBLE == 0 || !state.holds(x, y) {
         return None;
     }
     let see_through = abi::user::WS_EX_LAYERED | abi::user::WS_EX_TRANSPARENT;

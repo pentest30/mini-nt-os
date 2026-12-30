@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **Une fenêtre peut ne plus être un rectangle** (`claude/fenetres-decoupees`, M6, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 63). C'est la première moitié des thèmes visuels, qui arrondissent
+  les coins des titres.
+  - **Fait** : SetWindowRgn avec une région, GetWindowRgn, ExtCreateRegion. Dans un coin découpé, on voit la fenêtre de
+    derrière, et le clic lui va.
+  - **Vérifié** le 2026-12-30 : VERIFIED
+  - **Pas fait** : CreateEllipticRgn, CreateRoundRectRgn, PtInRegion, EqualRgn.
+  - **Ensuite** : les crochets d'`uxtheme`, le service Themes et les fichiers des thèmes.
 - **Un programme figé ne bloque plus « Apply » du panneau Affichage** (`claude/panneau-affichage-suite`, M6, `win32k`,
   `ntoskrnl` ; [`compat/m6-affichage.md`](compat/m6-affichage.md#les-couleurs-les-tailles-et-les-polices)). Deux remarques de
   la revue de la PR 389, traitées après sa fusion.

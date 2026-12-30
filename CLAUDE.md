@@ -551,6 +551,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   M6, étape 62 : GradientFill de rectangles (`gdi::gradient`), DC_PEN et sa couleur (SetDCPenColor, lue à chaque trait par
   `dc::line_pen`), Ellipse (`gdi::ellipse`) : l'aperçu de l'onglet Appearance du panneau Affichage et l'écran de veille
   « Circles » ; scénario `polygons`.
+  M6, étape 63 : les fenêtres qui ne sont pas des rectangles (`win32k::winrgn` : NtUserSetWindowRgn avec une région, que
+  suivent les régions visibles, le dessin et la souris ; `WND.hrgnClip` désigne une région publique, que `user32` lit et
+  qu'aucun programme ne change ; la fenêtre garde son rang et ses filles sont coupées, comme sur Windows 11, un écart voulu
+  avec ReactOS), NtGdiExtCreateRegion (`gdi::rgnobj::from_data`) ; scénario `window-region` (`tests/native/winrgn1.c`).
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité

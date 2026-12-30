@@ -13,9 +13,14 @@
 //! verrouille l'objet) : l'un des changements peut se perdre, sans danger
 //! pour le noyau.
 //!
-//! Une région de polygones vient de `super::shape` (CreatePolyPolygonRgn).
+//! Une région de polygones vient de `super::shape` (CreatePolyPolygonRgn), une
+//! région quelconque de ses rectangles ([`from_data`], ExtCreateRegion).
 //!
-//! Pas encore : les autres formes (ellipses, ExtCreateRegion),
+//! Le noyau publie la région d'une fenêtre ([`publish`], [`crate::winrgn`]) :
+//! un objet public, sans attributs, que chaque processus lit par son handle
+//! et qu'aucun ne change ([`lock_own`]) ni ne supprime.
+//!
+//! Pas encore : les autres formes (CreateEllipticRgn, CreateRoundRectRgn),
 //! EqualRgn, PtInRegion, RectInRegion, les régions d'un
 //! processus rendues à sa fin.
 
@@ -34,13 +39,15 @@ use hal::sync::KSpinLock;
 use ke::usermem::{copy_from_user, copy_to_user};
 
 use super::dc::{allocate_attr, current_pid, free_attr, AttrKind};
+use super::dib::Rect;
 use super::handles::{self, Object};
 use super::region::Region;
 
 /// Une région de GDI.
 pub struct RegionObject {
     region: KSpinLock<Region>,
-    /// L'adresse de ses attributs chez son propriétaire.
+    /// L'adresse de ses attributs chez son propriétaire ; 0 pour une région
+    /// du noyau ([`publish`]), qui n'en a pas.
     attr: u32,
 }
 
@@ -102,6 +109,11 @@ pub fn data(region: &Region) -> Vec<u8> {
 }
 
 impl RegionObject {
+    /// Elle est à un processus, qui peut la changer, et non au noyau.
+    fn is_a_process_s(&self) -> bool {
+        self.attr != 0
+    }
+
     /// Ses attributs, chez le processus courant.
     fn read_attr(&self) -> Option<RgnAttr32> {
         let mut bytes = [0u8; size_of::<RgnAttr32>()];
@@ -116,8 +128,12 @@ impl RegionObject {
     /// # IRQL
     /// PASSIVE_LEVEL, dans le processus propriétaire, sans rien tenir.
     pub fn update<R>(&self, change: impl FnOnce(&mut Region) -> R) -> R {
-        let attr = self.read_attr();
         let mut region = self.region.lock().clone();
+        if !self.is_a_process_s() {
+            // The kernel's own: read, never changed ([`lock_own`]).
+            return change(&mut region);
+        }
+        let attr = self.read_attr();
         if let Some(attr) = &attr {
             region = synced(region, attr);
         }
@@ -201,21 +217,136 @@ pub fn offset(region: &mut Region, dx: i32, dy: i32) -> i32 {
     region.complexity()
 }
 
-/// REGION_LockRgn : la région de `hrgn`, si elle est au processus courant.
+/// REGION_LockRgn : la région de `hrgn`, si elle est au processus courant ou
+/// au noyau ([`publish`]) : pour la lire.
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.
 pub fn lock(hrgn: u32) -> Option<Arc<RegionObject>> {
-    match handles::get(hrgn, current_pid())? {
+    lock_for(hrgn, current_pid())
+}
+
+/// [`lock`] pour le processus `pid`.
+fn lock_for(hrgn: u32, pid: u32) -> Option<Arc<RegionObject>> {
+    match handles::get(hrgn, pid)? {
         Object::Region(region) => Some(region),
         _ => None,
     }
 }
 
+/// [`lock`] d'une région du processus courant, qu'il peut changer : pas celle
+/// d'une fenêtre, que le noyau publie.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn lock_own(hrgn: u32) -> Option<Arc<RegionObject>> {
+    lock(hrgn).filter(|region| region.is_a_process_s())
+}
+
+/// `region` dans la table des handles, publique et sans attributs : chaque
+/// processus la lit par le handle rendu (IntGdiSetRegionOwner,
+/// `GDI_OBJ_HMGR_PUBLIC`), jusqu'à [`unpublish`].
+///
+/// # Errors
+/// Celles de la table.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn publish(region: Region) -> Result<u32, NtStatus> {
+    let object = Object::Region(Arc::new(RegionObject { region: KSpinLock::new(region), attr: 0 }));
+    handles::insert(object, LO_REGION_TYPE, objt::RGN, handles::OWNER_PUBLIC)
+}
+
+/// La région que [`publish`] a mise en `hrgn` quitte la table.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn unpublish(hrgn: u32) {
+    drop(handles::delete_public(hrgn));
+}
+
+/// Le plus de rectangles d'une région donnée par ses données ([`from_data`]).
+/// Une fenêtre découpée au pixel près en a un par ligne de l'écran et par
+/// morceau : quelques milliers.
+pub const MAX_DATA_RECTS: usize = 1 << 16;
+/// Le plus de rectangles quand ils ne sont pas rangés en bandes, et de
+/// morceaux de leur union : chacun est comparé à tous les autres.
+pub const MAX_LOOSE_RECTS: usize = 1 << 13;
+
+/// Ce qui empêche une région de se faire de ses données ([`from_data`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataError {
+    /// L'en-tête n'est pas celui de rectangles, ou il en annonce plus qu'il
+    /// n'y en a.
+    Invalid,
+    /// Trop de rectangles, ou de morceaux ([`MAX_DATA_RECTS`],
+    /// [`MAX_LOOSE_RECTS`]).
+    TooLarge,
+    /// Une matrice qui tourne ou incline, ou qui sort des coordonnées.
+    Transform,
+}
+
+/// Le nombre de rectangles qu'annonce l'en-tête `header` d'un RGNDATA de
+/// `size` octets en tout.
+///
+/// # Errors
+/// [`DataError::Invalid`] et [`DataError::TooLarge`].
+pub fn data_count(header: &RgnDataHeader32, size: u32) -> Result<usize, DataError> {
+    let head = size_of::<RgnDataHeader32>() as u32;
+    let held = size.checked_sub(head).ok_or(DataError::Invalid)? / size_of::<Rect32>() as u32;
+    if header.size != head || header.kind != RDH_RECTANGLES || header.count > held {
+        return Err(DataError::Invalid);
+    }
+    let count = header.count as usize;
+    if count > MAX_DATA_RECTS {
+        return Err(DataError::TooLarge);
+    }
+    Ok(count)
+}
+
+/// NtGdiExtCreateRegion : l'union de `rects`, chacun passé par la matrice
+/// `xform` s'il y en a une (eM11, eM12, eM21, eM22, eDx, eDy). Un rectangle
+/// vide ou à l'envers ne compte pas.
+///
+/// # Errors
+/// [`DataError::TooLarge`] et [`DataError::Transform`].
+pub fn from_data(rects: Vec<Rect>, xform: Option<&[f32; 6]>) -> Result<Region, DataError> {
+    let mut rects = rects;
+    rects.retain(|rect| !rect.is_empty());
+    if let Some(xform) = xform {
+        for rect in &mut rects {
+            *rect = transformed(rect, xform).ok_or(DataError::Transform)?;
+        }
+        rects.retain(|rect| !rect.is_empty());
+    }
+    Region::from_rects(rects, MAX_LOOSE_RECTS).ok_or(DataError::TooLarge)
+}
+
+/// `rect` passé par `xform`, une échelle et un déplacement ; `None` pour une
+/// matrice qui tourne ou incline (un rectangle n'y reste pas un rectangle),
+/// et hors des coordonnées d'une région ([`MIN_COORD`], [`MAX_COORD`]).
+fn transformed(rect: &Rect, xform: &[f32; 6]) -> Option<Rect> {
+    let [m11, m12, m21, m22, dx, dy] = *xform;
+    if m12 != 0.0 || m21 != 0.0 {
+        return None;
+    }
+    // To the nearest whole number, halves up, as GDI rounds a point.
+    let place = |at: i32, scale: f32, by: f32| {
+        let value = f64::from(at) * f64::from(scale) + f64::from(by) + 0.5;
+        if !(f64::from(MIN_COORD)..=f64::from(MAX_COORD)).contains(&value) {
+            return None;
+        }
+        let whole = value as i32;
+        Some(if f64::from(whole) > value { whole - 1 } else { whole })
+    };
+    let (x1, x2) = (place(rect.left, m11, dx)?, place(rect.right, m11, dx)?);
+    let (y1, y2) = (place(rect.top, m22, dy)?, place(rect.bottom, m22, dy)?);
+    Some(Rect::new(x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gdi::dib::Rect;
     use abi::gdi::COMPLEXREGION;
 
     fn attr(flags: u32, complexity: i32, rect: Rect32) -> RgnAttr32 {
@@ -232,6 +363,46 @@ mod tests {
         assert!(synced(old.clone(), &attr(ATTR_RGN_DIRTY, NULLREGION, RECT)).is_empty());
         assert_eq!(synced(old.clone(), &attr(ATTR_RGN_VALID, NULLREGION, RECT)), old, "not changed");
         assert_eq!(synced(old.clone(), &attr(ATTR_RGN_DIRTY, COMPLEXREGION, RECT)), old, "corrupted: ignored");
+    }
+
+    /// Measured on Windows 11 with ExtCreateRegion.
+    #[test]
+    fn a_region_is_made_of_its_data() {
+        let rects = || alloc::vec![Rect::new(0, 0, 20, 10), Rect::new(10, 5, 30, 15), Rect::new(40, 40, 30, 30)];
+        let region = from_data(rects(), None).unwrap();
+        assert_eq!(region.bands(), [Rect::new(0, 0, 20, 5), Rect::new(0, 5, 30, 10), Rect::new(10, 10, 30, 15)]);
+        let bounds = |xform: [f32; 6]| from_data(rects(), Some(&xform)).map(|region| region.bounds());
+        assert_eq!(bounds([1.0, 0.0, 0.0, 1.0, 5.0, 7.0]), Ok(Rect::new(5, 7, 35, 22)), "moved");
+        assert_eq!(bounds([2.0, 0.0, 0.0, 3.0, 0.0, 0.0]), Ok(Rect::new(0, 0, 60, 45)), "larger");
+        assert_eq!(bounds([-1.0, 0.0, 0.0, 1.0, -0.6, 0.0]), Ok(Rect::new(-31, 0, -1, 15)), "mirrored");
+        assert_eq!(bounds([0.0, 1.0, -1.0, 0.0, 0.0, 0.0]), Err(DataError::Transform), "turned");
+        assert_eq!(bounds([1.0, 0.0, 0.0, 1.0, f32::NAN, 0.0]), Err(DataError::Transform));
+        assert_eq!(bounds([1e30, 0.0, 0.0, 1.0, 0.0, 0.0]), Err(DataError::Transform), "out of the coordinates");
+        assert_eq!(from_data(Vec::new(), None), Ok(Region::default()), "no rectangle: an empty region");
+    }
+
+    #[test]
+    fn the_header_of_a_region_s_data_is_not_trusted() {
+        let header = |count| RgnDataHeader32 { size: 32, kind: RDH_RECTANGLES, count, ..RgnDataHeader32::default() };
+        assert_eq!(data_count(&header(3), 32 + 48), Ok(3));
+        assert_eq!(data_count(&header(0), 32), Ok(0));
+        assert_eq!(data_count(&header(3), 32 + 47), Err(DataError::Invalid), "one byte short");
+        assert_eq!(data_count(&header(0), 31), Err(DataError::Invalid), "no room for the header");
+        assert_eq!(data_count(&header(0x1000_0001), 64), Err(DataError::Invalid), "its size wraps to 16 bytes");
+        assert_eq!(data_count(&RgnDataHeader32 { size: 16, ..header(1) }, 48), Err(DataError::Invalid));
+        assert_eq!(data_count(&RgnDataHeader32 { kind: 2, ..header(1) }, 48), Err(DataError::Invalid));
+        assert_eq!(data_count(&header(1 << 20), u32::MAX), Err(DataError::TooLarge));
+    }
+
+    #[test]
+    fn a_published_region_is_read_and_never_changed() {
+        let hrgn = publish(Region::from_rect(Rect::new(0, 0, 5, 5))).unwrap();
+        let object = lock_for(hrgn, 1234).expect("any process reads it");
+        assert!(!object.is_a_process_s(), "none may change it");
+        object.set(Region::default());
+        assert_eq!(object.get().rects(), [Rect::new(0, 0, 5, 5)], "not even by mistake");
+        unpublish(hrgn);
+        assert!(lock_for(hrgn, 1234).is_none());
     }
 
     #[test]

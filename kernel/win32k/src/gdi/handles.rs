@@ -390,6 +390,25 @@ pub fn delete(handle: u32, pid: u32, deletable: impl FnOnce(&Object) -> bool) ->
     Some((object, user_data))
 }
 
+/// L'objet public de `handle`, qui n'est pas de stock, quitte la table : la
+/// région d'une fenêtre ([`crate::winrgn`]), que le noyau y a mise et que lui
+/// seul en retire. L'objet est rendu une fois le verrou de la table lâché.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn delete_public(handle: u32) -> Option<Object> {
+    if handle & GDI_HANDLE_STOCK_MASK != 0 {
+        return None;
+    }
+    let mut table = TABLE.lock();
+    if table.slot(handle)?.entry.process_id != OWNER_PUBLIC {
+        return None;
+    }
+    let (object, entry) = table.remove(handle)?;
+    let _ = publish(handle, &entry);
+    Some(object)
+}
+
 /// `handle` est désormais à `owner`, ses attributs en `user_data` chez lui.
 ///
 /// # Errors

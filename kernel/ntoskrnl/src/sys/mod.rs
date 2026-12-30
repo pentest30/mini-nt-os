@@ -184,6 +184,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtGdiCreateSolidBrush, Handler::Status(gdi::nt_gdi_create_solid_brush)),
     (services::NtGdiDeleteObjectApp, Handler::Status(gdi::nt_gdi_delete_object_app)),
     (services::NtGdiExtCreatePen, Handler::Status(gdi::nt_gdi_ext_create_pen)),
+    (services::NtGdiExtCreateRegion, Handler::Status(gdi::nt_gdi_ext_create_region)),
     (services::NtGdiExtSelectClipRgn, Handler::Status(gdi::nt_gdi_ext_select_clip_rgn)),
     (services::NtGdiExtTextOutW, Handler::Status(gdi::nt_gdi_ext_text_out_w)),
     (services::NtGdiFlush, Handler::Status(gdi::nt_gdi_flush)),

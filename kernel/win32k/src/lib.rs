@@ -85,6 +85,7 @@ pub mod user_lock;
 pub mod wallpaper;
 pub mod window;
 pub mod winpos;
+pub mod winrgn;
 pub mod winsta;
 
 use alloc::sync::Arc;

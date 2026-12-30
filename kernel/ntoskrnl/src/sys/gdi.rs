@@ -18,6 +18,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::gdi::{rgn, BitmapInfoHeader32, BI_BITFIELDS, ERROR, GDI_HANDLE_STOCK_MASK, GDI_HANDLE_TYPE_MASK, LO_DC_TYPE};
 use abi::ntstatus::{NtStatus, STATUS_INVALID_PARAMETER, STATUS_SUCCESS};
+use abi::user::Rect32;
 use abi::winerror::{
     ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOT_ENOUGH_MEMORY,
     ERROR_NO_SYSTEM_RESOURCES,
@@ -840,7 +841,7 @@ const SYSRGN: u32 = 4;
 /// un DC ou une région qui ne sont pas au processus, ou un code inconnu.
 pub(super) fn nt_gdi_get_random_rgn(arguments: &[u32]) -> NtStatus {
     let [hdc, hrgn, code] = arguments[..3] else { unreachable!("3 arguments") };
-    let (Some(dc), Some(region)) = (win32k::gdi::dc::lock(hdc), rgnobj::lock(hrgn)) else {
+    let (Some(dc), Some(region)) = (win32k::gdi::dc::lock(hdc), rgnobj::lock_own(hrgn)) else {
         return NtStatus(-1i32 as u32);
     };
     let state = dc.state();
@@ -917,10 +918,60 @@ pub(super) fn nt_gdi_create_rect_rgn(arguments: &[u32]) -> NtStatus {
     }
 }
 
+/// NtGdiExtCreateRegion(pxform, cjBuffer, lpRgnData) : HRGN, l'union des
+/// rectangles d'un RGNDATA de `cjBuffer` octets, passés par la matrice
+/// `pxform` s'il y en a une (`rgnobj::from_data`). NULL pour un en-tête qui
+/// n'est pas celui de rectangles ou qui en annonce trop pour sa taille (la
+/// dernière erreur reste ce qu'elle est, comme dans ReactOS et Windows), pour
+/// ce qu'on ne peut lire (`ERROR_INVALID_PARAMETER`), sans place ou pour trop
+/// de rectangles (`ERROR_NOT_ENOUGH_MEMORY`). Pas encore : une matrice qui tourne
+/// ou incline, refusée (`ERROR_CALL_NOT_IMPLEMENTED`, journalisée une fois).
+/// `gdi32` fait lui-même la région d'un seul rectangle.
+pub(super) fn nt_gdi_ext_create_region(arguments: &[u32]) -> NtStatus {
+    use rgnobj::DataError;
+    const HEADER: usize = size_of::<abi::gdi::RgnDataHeader32>();
+    let [xform, size, data] = arguments[..3] else { unreachable!("3 arguments") };
+    let mut header = [0u8; HEADER];
+    let mut matrix = [0u8; 24];
+    if copy_from_user(&mut header, u64::from(data)).is_err()
+        || (xform != 0 && copy_from_user(&mut matrix, u64::from(xform)).is_err())
+    {
+        return fail(ERROR_INVALID_PARAMETER, 0);
+    }
+    let word = |at: usize| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]]);
+    let header = abi::gdi::RgnDataHeader32 { size: word(0), kind: word(4), count: word(8), ..Default::default() };
+    let made = rgnobj::data_count(&header, size).and_then(|count| {
+        let mut bytes = alloc::vec![0u8; count * size_of::<Rect32>()];
+        copy_from_user(&mut bytes, u64::from(data) + HEADER as u64).map_err(|_| DataError::Invalid)?;
+        let side = |rect: &[u8], at: usize| i32::from_le_bytes([rect[at], rect[at + 1], rect[at + 2], rect[at + 3]]);
+        let rects = bytes
+            .chunks_exact(size_of::<Rect32>())
+            .map(|rect| Rect::new(side(rect, 0), side(rect, 4), side(rect, 8), side(rect, 12)))
+            .collect();
+        let factor = |at: usize| f32::from_le_bytes([matrix[at], matrix[at + 1], matrix[at + 2], matrix[at + 3]]);
+        let matrix: Option<[f32; 6]> = (xform != 0).then(|| core::array::from_fn(|i| factor(4 * i)));
+        rgnobj::from_data(rects, matrix.as_ref())
+    });
+    match made.map(rgnobj::create) {
+        Ok(Ok(hrgn)) => NtStatus(hrgn),
+        Ok(Err(_)) | Err(DataError::TooLarge) => fail(ERROR_NOT_ENOUGH_MEMORY, 0),
+        Err(DataError::Invalid) => NtStatus(0),
+        Err(DataError::Transform) => {
+            static REPORTED: AtomicBool = AtomicBool::new(false);
+            if !REPORTED.swap(true, Ordering::Relaxed) {
+                log::warn!("sys: NtGdiExtCreateRegion with a matrix that turns or shears: not yet");
+            }
+            fail(abi::winerror::ERROR_CALL_NOT_IMPLEMENTED, 0)
+        }
+    }
+}
+
 /// NtGdiCombineRgn(hrgnDst, hrgnSrc1, hrgnSrc2, iMode) : la complexité de
 /// `hrgnDst` devenue la combinaison des deux autres (`RGN_COPY` : la copie
 /// de la première), ou ERROR : un mode inconnu, une région manquante
-/// (`ERROR_INVALID_HANDLE`), une région qui n'est pas au processus.
+/// (`ERROR_INVALID_HANDLE`), une région qui n'est pas au processus. La région
+/// d'une fenêtre, publique, se lit (GetWindowRgn de `user32`) et ne se change
+/// pas.
 pub(super) fn nt_gdi_combine_rgn(arguments: &[u32]) -> NtStatus {
     let [dst, src1, src2, mode] = arguments[..4] else { unreachable!("4 arguments") };
     let mode = mode as i32;
@@ -930,8 +981,8 @@ pub(super) fn nt_gdi_combine_rgn(arguments: &[u32]) -> NtStatus {
     if dst == 0 || src1 == 0 || (mode != rgn::COPY && src2 == 0) {
         return fail(ERROR_INVALID_HANDLE, ERROR as u32);
     }
-    let second = if mode == rgn::COPY { None } else { rgnobj::lock(src2).map(Some) };
-    let (Some(dst), Some(src1), Some(src2)) = (rgnobj::lock(dst), rgnobj::lock(src1), second) else {
+    let second = if mode == rgn::COPY { Some(None) } else { rgnobj::lock(src2).map(Some) };
+    let (Some(dst), Some(src1), Some(src2)) = (rgnobj::lock_own(dst), rgnobj::lock(src1), second) else {
         return NtStatus(ERROR as u32);
     };
     let (first, second) = (src1.get(), src2.map(|src2| src2.get()));
@@ -960,7 +1011,7 @@ pub(super) fn nt_gdi_get_rgn_box(arguments: &[u32]) -> NtStatus {
 /// région complexe vient ici.
 pub(super) fn nt_gdi_offset_rgn(arguments: &[u32]) -> NtStatus {
     let [hrgn, dx, dy] = arguments[..3] else { unreachable!("3 arguments") };
-    let Some(object) = rgnobj::lock(hrgn) else { return NtStatus(ERROR as u32) };
+    let Some(object) = rgnobj::lock_own(hrgn) else { return NtStatus(ERROR as u32) };
     NtStatus(object.update(|region| rgnobj::offset(region, dx as i32, dy as i32)) as u32)
 }
 
