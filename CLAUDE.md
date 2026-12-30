@@ -1116,7 +1116,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   lettre même sans disque, le lecteur interrogé à chaque ouverture ; un volume (`io::iso_volume`) ne lit que son disque
   (`DiscReader`) : un autre à sa place, et ses fichiers rendent `STATUS_WRONG_VOLUME`. Les réponses sont celles de
   Windows 11, mesurées ; ne pas lire le `cdfs` de ReactOS, qui est de Microsoft. Scénario `cd-rom`
-  (`tests/native/cd1.c`). Pas encore : un lecteur SATA, `\\.\D:`, les noms courts d'un disque Joliet.
+  (`tests/native/cd1.c`). Un lecteur SATA passe par `drivers/storage/ahci` (`ahci::cd::CdDrive`, PACKET, les secteurs en DMA) ;
+  scénario `cd-rom-sata`. Pas encore : `\\.\D:`, les noms courts d'un disque Joliet.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal
@@ -1252,7 +1253,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - `ramdisk-free = MiB` : la place libre du disque RAM (4 Mio sinon) ; le chargeur en prend un de 128 Mio au plus, et
   `xtask` refuse d'en construire un plus grand (scénario `large-ramdisk`).
 - `cd = 1` : un lecteur de CD, l'esclave du canal IDE secondaire, avec le premier des deux disques que fait `xtask`
-  (`xtask/src/cd.rs`) ; dans `keys`, `cd:2` met l'autre à sa place, `cd:eject` le sort (scénario `cd-rom`).
+  (`xtask/src/cd.rs`) ; dans `keys`, `cd:2` met l'autre à sa place, `cd:eject` le sort (scénario `cd-rom`). `cd = ahci` : un
+  lecteur SATA, derrière un contrôleur AHCI (scénario `cd-rom-sata`).
 - `disk-bus = ahci` (avec `disk = installed`, `foreign` ou `ntfs-data`) : ce disque est derrière un contrôleur AHCI de QEMU
   (`ich9-ahci`, SATA) au lieu du contrôleur IDE (scénario `ahci-system`) ; `disk-bus = nvme` : c'est un disque NVMe (scénario
   `nvme-system`).

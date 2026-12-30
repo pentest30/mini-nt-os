@@ -5,37 +5,22 @@ use std::sync::atomic::Ordering;
 use std::vec;
 
 use super::*;
-use crate::fake::{Fake, Fault, Kernel, BAR, PORT};
-use crate::port::{CMD, IE, RUNNING, SSTS, TFD};
-use crate::{bring_up, BOHC, FIRMWARE_BUSY, FIRMWARE_OWNS, GHC, SYSTEM_OWNS};
+use crate::fake::{wires, Fake, Fault, Kernel, Wires, BAR, PORT};
+use crate::port::{CMD, IE, RUNNING, SIG, SSTS, TFD};
+use crate::{bring_up, Device, BOHC, FIRMWARE_BUSY, FIRMWARE_OWNS, GHC, SYSTEM_OWNS};
 
 const PLACE: Function = Function { bus: 0, device: 0x1F, function: 2 };
 const SECTORS: usize = 1000;
-
-/// The registers are `Copy` for the driver; the test keeps the controller.
-#[derive(Clone, Copy)]
-struct Wires(&'static Fake);
-
-impl Registers for Wires {
-    fn read(&self, offset: usize) -> u32 {
-        self.0.read(offset)
-    }
-
-    fn write(&self, offset: usize, value: u32) {
-        self.0.write(offset, value);
-    }
-}
-
-fn wires(fake: &Fake) -> Wires {
-    Wires(std::boxed::Box::leak(std::boxed::Box::new(fake.clone())))
-}
 
 fn found(fake: &Fake) -> Result<Disk<Wires, Kernel>, Failure> {
     let mut found = bring_up(wires(fake), BAR, PLACE, fake.kernel()).unwrap();
     assert_eq!(found.len(), 1, "the port 0 is empty");
     let (number, disk) = found.pop().unwrap();
     assert_eq!(number, PORT);
-    disk
+    disk.map(|device| match device {
+        Device::Disk(disk) => disk,
+        Device::CdDrive(drive) => panic!("a CD drive: {drive}"),
+    })
 }
 
 fn disk() -> (Disk<Wires, Kernel>, Fake) {
@@ -169,8 +154,6 @@ fn a_disk_that_spins_up_is_awaited() {
 #[test]
 fn what_is_not_a_disk_is_left_alone() {
     let fake = Fake::new(SECTORS);
-    fake.set_port(SIG, 0xEB14_0101);
-    assert_eq!(found(&fake).err(), Some("a CD drive".into()));
     fake.set_port(SIG, 0x9669_0101);
     assert_eq!(found(&fake).err(), Some(Failure { what: "not a disk", status: 0x9669_0101 }));
     assert_eq!(fake.commands(), [], "no command for it");

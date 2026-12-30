@@ -6,6 +6,7 @@ use core::sync::atomic::{fence, Ordering};
 use hal::disk::{wait_for, Failure, Host};
 use hal::dma::Dma;
 use hal::mmio::Registers;
+use hal::optical::PACKET_BYTES;
 
 /// Where the ports begin, and the bytes of each.
 pub const REGISTERS: usize = 0x100;
@@ -49,16 +50,20 @@ pub const REFUSED: u32 = 1 << 30;
 const FATAL: u32 = OVERFLOW | LINK_FAILED | 3 << 28 | REFUSED;
 
 /// The memory of a port, one page: the list of commands, the answers of the
-/// device, and the table of the only command (its frame, then its buffers).
+/// device, and the table of the only command (its frame, its packet, then its
+/// buffers).
 pub const LIST: usize = 0;
 pub const ANSWERS: usize = 1024;
 pub const TABLE: usize = 2048;
+pub const PACKET_AT: usize = TABLE + 0x40;
 pub const BUFFERS: usize = TABLE + 0x80;
 const TABLE_END: usize = BUFFERS + 16;
 
-/// In the header of a command: a frame of 5 words, one buffer; to the device.
+/// In the header of a command: a frame of 5 words, one buffer; a packet goes with
+/// it; its bytes go to the device.
 const FRAME_WORDS: u32 = 5;
-const WRITES: u32 = 1 << 6;
+pub const HAS_PACKET: u32 = 1 << 5;
+pub const WRITES: u32 = 1 << 6;
 const ONE_BUFFER: u32 = 1 << 16;
 /// The frame that gives a command to a device (host to device), and the bit that
 /// says that it holds one.
@@ -66,6 +71,12 @@ const HOST_TO_DEVICE: u32 = 0x27;
 const IS_COMMAND: u32 = 1 << 15;
 /// The sector number is an LBA (the device register).
 const LBA_MODE: u32 = 1 << 30;
+
+/// PACKET (ATA/ATAPI-6 8.23.4), and the most bytes that come at once by PIO, in the
+/// place of an LBA: 8 KiB, which AHCI asks for (5.6.3). By DMA, it says nothing, but
+/// 0 may have the command refused (8.16.46).
+pub const PACKET: u32 = 0xA0;
+pub const MOST_AT_ONCE: u32 = 8192;
 
 /// How long the port may take to stop (AHCI 10.1.2), its link to come up, and a
 /// device to be ready after that: a disk that spins up.
@@ -84,13 +95,37 @@ pub fn end(number: u8) -> usize {
 /// A command for the device.
 #[derive(Clone, Copy)]
 pub struct Command {
-    pub code: u8,
-    pub lba: u64,
-    pub sectors: u16,
-    /// What passes through the buffer, and which way.
+    pub request: Request,
+    /// What passes through the buffer, at most.
     pub bytes: usize,
-    pub to_device: bool,
     pub milliseconds: u64,
+}
+
+/// What is asked.
+#[derive(Clone, Copy)]
+pub enum Request {
+    /// An ATA command, whose bytes all pass, to the device or from it.
+    Ata { code: u8, lba: u64, sectors: u16, to_device: bool },
+    /// PACKET, whose bytes only come from the device, by PIO or as `features` say; it
+    /// may have fewer to give.
+    Packet { packet: [u8; PACKET_BYTES], features: u8 },
+}
+
+impl Request {
+    /// The frame that gives it to the device: its first words.
+    fn frame(self) -> [u32; 4] {
+        match self {
+            Self::Ata { code, lba, sectors, .. } => [
+                HOST_TO_DEVICE | IS_COMMAND | u32::from(code) << 16,
+                lba as u32 & 0xFF_FFFF | LBA_MODE,
+                (lba >> 24) as u32 & 0xFF_FFFF,
+                u32::from(sectors),
+            ],
+            Self::Packet { features, .. } => {
+                [HOST_TO_DEVICE | IS_COMMAND | PACKET << 16 | u32::from(features) << 24, MOST_AT_ONCE << 8, 0, 0]
+            }
+        }
+    }
 }
 
 /// How a command failed.
@@ -104,16 +139,26 @@ pub enum Trouble {
     Lost(Failure),
 }
 
+impl Trouble {
+    pub fn failure(self) -> Failure {
+        match self {
+            Self::Refused(failure) | Self::Link(failure) | Self::Lost(failure) => failure,
+        }
+    }
+}
+
 pub struct Port<R, H> {
     registers: R,
     base: usize,
     pub number: u8,
     pub host: H,
+    /// Its device was reset, since the last time that this was set back to `false`.
+    pub was_reset: bool,
 }
 
 impl<R: Registers, H: Host> Port<R, H> {
     pub fn new(registers: R, number: u8, host: H) -> Self {
-        Self { registers, base: end(number) - PORT_BYTES, number, host }
+        Self { registers, base: end(number) - PORT_BYTES, number, host, was_reset: false }
     }
 
     pub fn read(&self, register: usize) -> u32 {
@@ -131,6 +176,11 @@ impl<R: Registers, H: Host> Port<R, H> {
     /// A device is there, and the link with it is up.
     fn is_linked(&self) -> bool {
         self.read(SSTS) & 0xF == 3
+    }
+
+    /// What the device says it is, after a reset.
+    pub fn signature(&self) -> u32 {
+        self.read(SIG)
     }
 
     fn is_ready(&self) -> bool {
@@ -154,7 +204,7 @@ impl<R: Registers, H: Host> Port<R, H> {
 
     /// Stops the port, whatever the firmware left it doing, and gives it `memory`,
     /// a page; whatever is plugged in is then ready, and has said what it is.
-    pub fn prepare(&self, memory: &Dma) -> Result<(), Failure> {
+    pub fn prepare(&mut self, memory: &Dma) -> Result<(), Failure> {
         self.write(IE, 0);
         if !self.stop() {
             self.reset_link();
@@ -198,12 +248,13 @@ impl<R: Registers, H: Host> Port<R, H> {
     }
 
     /// Resets the device by the link (AHCI 10.4.2); whether it is ready again.
-    fn reset(&self) -> bool {
+    fn reset(&mut self) -> bool {
         self.reset_link();
         self.wait(SPIN_UP_MS, || self.is_ready())
     }
 
-    fn reset_link(&self) {
+    fn reset_link(&mut self) {
+        self.was_reset = true;
         let control = self.read(SCTL) & !0xF;
         self.write(SCTL, control | 1);
         self.wait(RESET_MS, || false);
@@ -213,28 +264,28 @@ impl<R: Registers, H: Host> Port<R, H> {
     }
 
     /// Gives `command` to the device, whose bytes pass through `buffer`, and waits
-    /// for its end. After a [`Trouble::Lost`], the port is stopped, and takes no
-    /// other command.
-    pub fn run(&self, command: &Command, memory: &Dma, buffer: &Dma) -> Result<(), Trouble> {
+    /// for its end; how many passed, all of them but for a packet. After a
+    /// [`Trouble::Lost`], the port is told to stop, and takes no other command
+    /// before [`Self::prepare`].
+    pub fn run(&mut self, command: &Command, memory: &Dma, buffer: &Dma) -> Result<usize, Trouble> {
         assert!(command.bytes <= buffer.bytes && command.bytes.is_multiple_of(2));
         memory.zero(TABLE, TABLE_END - TABLE);
-        let lba = command.lba;
-        let frame = [
-            HOST_TO_DEVICE | IS_COMMAND | u32::from(command.code) << 16,
-            lba as u32 & 0xFF_FFFF | LBA_MODE,
-            (lba >> 24) as u32 & 0xFF_FFFF,
-            u32::from(command.sectors),
-        ];
+        let frame = command.request.frame();
         (0..).step_by(4).zip(frame).for_each(|(at, word)| memory.write32(TABLE + at, word));
         let mut header = FRAME_WORDS;
+        match command.request {
+            Request::Ata { to_device: true, .. } => header |= WRITES,
+            Request::Ata { .. } => {}
+            Request::Packet { packet, .. } => {
+                memory.copy_in(PACKET_AT, &packet);
+                header |= HAS_PACKET;
+            }
+        }
         if command.bytes != 0 {
             header |= ONE_BUFFER;
             memory.write32(BUFFERS, buffer.physical as u32);
             memory.write32(BUFFERS + 4, (buffer.physical >> 32) as u32);
             memory.write32(BUFFERS + 12, command.bytes as u32 - 1);
-        }
-        if command.to_device {
-            header |= WRITES;
         }
         let table = memory.physical + TABLE as u64;
         let words = [header, 0, table as u32, (table >> 32) as u32];
@@ -248,6 +299,7 @@ impl<R: Registers, H: Host> Port<R, H> {
         fence(Ordering::SeqCst);
 
         let (events, status) = (self.read(IS), self.read(TFD) & 0xFFFF);
+        let passed = memory.read32(LIST + 4);
         if !over || !self.is_linked() {
             self.stop();
             let what = if over { "it was unplugged" } else { "it stopped answering" };
@@ -257,10 +309,10 @@ impl<R: Registers, H: Host> Port<R, H> {
             Trouble::Refused(Failure { what: "it refused", status })
         } else if events & FATAL != 0 {
             Trouble::Link(Failure { what: "the transfer failed", status: events })
-        } else if memory.read32(LIST + 4) as usize != command.bytes {
-            Trouble::Link(Failure { what: "not all the bytes passed", status: memory.read32(LIST + 4) })
+        } else if passed as usize != command.bytes && matches!(command.request, Request::Ata { .. }) {
+            Trouble::Link(Failure { what: "not all the bytes passed", status: passed })
         } else {
-            return Ok(());
+            return Ok(passed as usize);
         };
         if self.recover() {
             return Err(trouble);
@@ -270,7 +322,7 @@ impl<R: Registers, H: Host> Port<R, H> {
     }
 
     /// Makes the port ready for a command after one that failed (AHCI 6.2.2.1).
-    fn recover(&self) -> bool {
+    fn recover(&mut self) -> bool {
         if !self.stop_commands() {
             return false;
         }

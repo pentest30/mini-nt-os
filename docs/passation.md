@@ -1,5 +1,18 @@
 # Notes de passation
 
+- **Un lecteur de CD SATA** (`claude/m9-cd-sata`, M9, `drivers/storage/ahci`, `ntoskrnl`, `xtask` ;
+  [`compat/m9-cd.md`](compat/m9-cd.md)), celui de la plupart des PC et des machines virtuelles d'aujourd'hui. Mino le laissait.
+  - **Fait** : `ahci::cd::CdDrive`, la commande PACKET derrière un contrôleur AHCI, les secteurs en DMA. La lettre, le changement de
+    disque et les réponses sont ceux d'un lecteur IDE. Clé `cd = ahci` d'un scénario.
+  - **Aussi** : le pilote sépare ce qui est commun à un disque et à un lecteur (`ahci::engine`). Un disque muet reste abandonné ;
+    un lecteur, que Mino ne fait que lire, est repris si son port s'est arrêté.
+  - **Corrigé, pour un lecteur IDE aussi** : un disque changé pendant qu'un échange avec le lecteur échouait pouvait être lu
+    comme l'ancien. Tout échange raté fait maintenant vérifier le disque (`io::optical`), et toute réinitialisation du lecteur
+    aussi, celle que demande le disque dur du même canal IDE comprise (`Sense::RESET`).
+  - **Vérifié** le 2026-12-30 : `cd-rom-sata`, `cd-rom`, `ahci-system` (AMD, Intel), `foreign-disk-ahci` (AMD) ; à la main dans
+    VirtualBox, à un et à quatre processeurs, `C:` et le lecteur sur le même contrôleur.
+  - **Pas vérifié** : un vrai lecteur, dont le moteur peut mettre des secondes à répondre.
+  - **Ensuite** : les concentrateurs USB ; et le premier critère du M9, deux vrais PC.
 - **Un programme n'arrête plus le système avec un grand bitmap** (`claude/amazing-archimedes-76216d`, M6, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 62). GDI décodait tout le bitmap dans la mémoire du noyau à chaque
   appel, même pour un pixel.
@@ -134,7 +147,7 @@
     (corrigé, plus bas).
   - **Pas fait** : une échelle ou une rotation du monde ; SetLayeredWindowAttributes ; NtUserTrackMouseEvent. Firefox 52
     n'est pas dans le banc des applications.
-  - **Ensuite** : un lecteur de CD SATA, ou les concentrateurs USB, au choix du mainteneur.
+  - **Ensuite** : les concentrateurs USB.
 
 - **La fenêtre « Connexions réseau » s'ouvre et montre la carte** (`claude/m9-connexions-reseau`, M9, `ntoskrnl`, `xtask`,
   `minoinit` ; [`compat/m9-reseau.md`](compat/m9-reseau.md#la-fenêtre-connexions-réseau-2026-12-29)). Elle se refermait en
@@ -170,7 +183,7 @@
   - **Vérifié** le 2026-12-28 (AMD, Intel) : `cd-rom` ; un disque fait par d'autres, lu pareil par Windows et par Mino ;
     à la main dans VirtualBox, à un et à quatre processeurs.
   - **Pas vérifié** : un vrai lecteur, dont le moteur peut mettre des secondes à répondre.
-  - **Ensuite** : un lecteur SATA, derrière un contrôleur AHCI.
+  - **Ensuite** : un lecteur SATA (fait : l'entrée « Un lecteur de CD SATA », plus haut).
 
 - **Un PC sans contrôleur PS/2 redémarre** (`claude/m9-redemarrage`, M9, `hal`, `ntoskrnl`, `xtask` ;
   [`compat/m6-logon.md`](compat/m6-logon.md#un-pc-sans-contrôleur-ps2-redémarre-m9-le-2026-12-28)). Il restait figé.

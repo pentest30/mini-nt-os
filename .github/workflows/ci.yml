@@ -129,8 +129,8 @@ jobs:
             args: --scenario nvme-system --scenario foreign-disk-nvme
             userland: true
             fsck: true
-          - name: the CD drive, its disc changed under a program that runs from it (M9, AMD + Intel)
-            args: --scenario cd-rom
+          - name: a CD drive, IDE then SATA, its disc changed under a program that runs from it (M9, AMD + Intel)
+            args: --scenario cd-rom --scenario cd-rom-sata
             userland: true
             native: true
           - name: the network card and the TCP/IP stack, pings to QEMU's gateway (M9, AMD + Intel)

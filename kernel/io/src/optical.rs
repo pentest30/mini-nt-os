@@ -6,7 +6,8 @@
 //! s'il est prêt ([`CdRom::volume`]), et son volume se monte alors. Un lecteur
 //! dit une fois, à la première commande qui suit, que son disque a pu changer :
 //! cette réponse, à qui que ce soit, rend le disque suspect ([`State::suspect`])
-//! et il est vérifié avant toute autre lecture. Le même disque remis (mêmes
+//! et il est vérifié avant toute autre lecture. Un échange qui échoue le rend
+//! suspect aussi : la réponse perdue le disait peut-être. Le même disque remis (mêmes
 //! descripteurs, même taille) continue de servir les fichiers ouverts ; un autre
 //! a son propre [`Volume`], et les fichiers de l'ancien rendent
 //! `STATUS_WRONG_VOLUME`, un programme lancé depuis lui compris. C'est
@@ -219,7 +220,10 @@ impl CdRom {
 impl State {
     /// Retient ce que `refusal` apprend du disque ; rend ce qu'il veut dire.
     fn learn(&mut self, refusal: &Refusal) -> Meaning {
-        let Refusal::Sense(sense) = refusal else { return Meaning::Other };
+        let Refusal::Sense(sense) = refusal else {
+            self.suspect = true;
+            return Meaning::Other;
+        };
         let meaning = sense.meaning();
         self.suspect |= !matches!(meaning, Meaning::Other | Meaning::NoData);
         meaning
