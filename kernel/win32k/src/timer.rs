@@ -121,7 +121,8 @@ struct Timer<O> {
 }
 
 impl<O> Timer<O> {
-    /// WM_TIMER ou WM_SYSTIMER, daté de `time`.
+    /// WM_TIMER ou WM_SYSTIMER, daté de `time`, sans place : [`message`] lui
+    /// donne celle du curseur.
     fn message(&self, time: u32) -> Msg32 {
         Msg32 {
             hwnd: self.key.hwnd,
@@ -571,7 +572,8 @@ pub fn message(thread: &ThreadInfo, filter: &Filter, remove: bool) -> Option<Msg
     let (wake, change) = set_ready_bit(thread, still_ready);
     drop(timers);
     thread.mirror_queue_bits(wake, change);
-    found
+    let (pt_x, pt_y) = crate::mouse::cursor_or_center();
+    found.map(|timer| Msg32 { pt_x, pt_y, ..timer })
 }
 
 /// ValidateTimerCallback : le processus courant a posé une minuterie de

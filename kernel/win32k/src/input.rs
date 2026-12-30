@@ -605,7 +605,8 @@ fn send_key(input: &KeyInput, foreground: Option<&ThreadInfo>) {
         return;
     }
     if let Some(thread) = foreground {
-        crate::queue::post_input(thread, message);
+        let (pt_x, pt_y) = crate::mouse::cursor_or_center();
+        crate::queue::post_input(thread, Msg32 { pt_x, pt_y, ..message });
     }
 }
 

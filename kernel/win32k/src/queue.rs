@@ -69,8 +69,8 @@ use abi::user::vk::{
 use abi::user::{
     Msg32, MWMO_INPUTAVAILABLE, POINTER_MESSAGES, QS_ALLPOSTMESSAGE, QS_KEY, QS_MOUSEBUTTON, QS_MOUSEMOVE, QS_PAINT,
     QS_POSTMESSAGE, QS_SENDMESSAGE, QS_TIMER, WM_DEVICECHANGE, WM_KEYDOWN, WM_KEYFIRST, WM_KEYLAST, WM_KEYUP,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, WM_MOUSEMOVE, WM_NCMOUSEMOVE, WM_NC_MOUSE_OFFSET, WM_QUIT,
-    WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, WM_MOUSEMOVE, WM_NCMOUSEMOVE, WM_NC_MOUSE_OFFSET, WM_PAINT,
+    WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 /// The wake bit of a hardware message: QS_KEY for the keyboard's,
@@ -215,6 +215,11 @@ pub struct QueueState {
     pub change: u16,
     /// Le caret du thread (`CaretInfo`, `crate::caret`).
     pub caret: crate::caret::Caret,
+    /// La place et la date du dernier message que PeekMessage ou GetMessage a
+    /// donné (`ptLast`, `timeLast` du THREADINFO ; [`Self::note_last`]) :
+    /// GetMessagePos et GetMessageTime.
+    pub last_point: (i32, i32),
+    pub last_time: u32,
 }
 
 impl Default for QueueState {
@@ -235,6 +240,8 @@ impl Default for QueueState {
             wake: 0,
             change: 0,
             caret: crate::caret::Caret::default(),
+            last_point: (0, 0),
+            last_time: 0,
         }
     }
 }
@@ -501,6 +508,17 @@ impl QueueState {
         found
     }
 
+    /// `message` va au programme : GetMessagePos et GetMessageTime donnent sa
+    /// place et sa date, qu'il sorte de la file ou reste dedans. WM_PAINT et
+    /// WM_QUIT n'en ont pas : celles du message d'avant restent (comme
+    /// co_IntGetPeekMessage).
+    pub fn note_last(&mut self, message: &Msg32) {
+        if message.message != WM_PAINT && message.message != WM_QUIT {
+            self.last_point = (message.pt_x, message.pt_y);
+            self.last_time = message.time;
+        }
+    }
+
     /// Sort de la file le message brut de la souris `raw`, à la place `index`
     /// des entrées, s'il y est encore (un mouvement suivant peut l'avoir
     /// remplacé) ; rend s'il en est sorti.
@@ -630,12 +648,14 @@ impl Default for MessageQueue {
 }
 
 /// UserPostThreadMessage : `message` à la fin de la file de `thread`, qui
-/// est réveillé.
+/// est réveillé. Un message posté est à la place du curseur (`pt` du MSG,
+/// `ptCursor` de ReactOS), que GetMessagePos donnera.
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.
 pub fn post(thread: &ThreadInfo, message: Msg32) {
-    let ((), wake, change) = thread.queue.with(|queue| queue.post(message));
+    let (pt_x, pt_y) = crate::mouse::cursor_or_center();
+    let ((), wake, change) = thread.queue.with(|queue| queue.post(Msg32 { pt_x, pt_y, ..message }));
     thread.mirror_queue_bits(wake, change);
     thread.queue.wake();
 }
@@ -709,12 +729,14 @@ pub fn post_quit(thread: &ThreadInfo, code: u32) {
 /// Le message trouvé passe ensuite par les crochets WH_GETMESSAGE du thread
 /// (`crate::hook::get_message`), qui peuvent le changer, comme dans
 /// co_IntGetPeekMessage : PeekMessage, GetMessage et les boucles du noyau
-/// (menus, déplacement) les appellent ainsi.
+/// (menus, déplacement) les appellent ainsi. Avant eux, sa place et sa date
+/// deviennent celles du dernier message ([`QueueState::note_last`]).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans le thread, sans rien tenir (des rappels).
 pub fn peek(thread: &ThreadInfo, filter: &Filter, remove: bool) -> Option<Msg32> {
     let mut message = peek_unhooked(thread, filter, remove)?;
+    thread.queue.with(|queue| queue.note_last(&message));
     crate::hook::get_message(thread, &mut message, remove);
     Some(message)
 }
@@ -931,6 +953,20 @@ mod tests {
     /// A key as `crate::input` queues it: without a window.
     fn key(message: u32, vk: u8) -> Msg32 {
         self::message(0, message, vk.into())
+    }
+
+    #[test]
+    fn the_last_message_s_place_and_time_are_kept_but_not_wm_paint_s() {
+        use abi::user::WM_RBUTTONUP;
+        let mut queue = QueueState::default();
+        assert_eq!((queue.last_point, queue.last_time), ((0, 0), 0), "none yet");
+        let click = Msg32 { pt_x: 135, pt_y: -7, time: 1234, ..message(7, WM_RBUTTONUP, 0) };
+        queue.note_last(&click);
+        assert_eq!((queue.last_point, queue.last_time), ((135, -7), 1234));
+        // They have neither: explorer asks after it painted what it selected.
+        queue.note_last(&message(7, WM_PAINT, 0));
+        queue.note_last(&message(0, WM_QUIT, 3));
+        assert_eq!((queue.last_point, queue.last_time), ((135, -7), 1234), "still the click's");
     }
 
     #[test]
