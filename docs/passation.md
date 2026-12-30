@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **Un thread suspendu garde le résultat de son attente** (`claude/ke-statut-attente`, M9, `ke` ;
+  [`compat/m5-csrss.md`](compat/m5-csrss.md#un-thread-suspendu-garde-le-résultat-de-son-attente-m9-le-2026-12-29)). Une attente
+  qu'une suspension rencontrait rendait 0, le premier objet, quoi qu'il arrive : Firefox 52.9 s'arrêtait parfois en démarrant.
+  - **Fait** : Ke lit le résultat de l'attente avant de livrer l'APC de la suspension, qui attend lui-même ; relancée,
+    l'attente garde son échéance.
+  - **Vérifié** le 2026-12-29 : `suspend-wait` (nouveau, échoue sur le noyau d'avant), quatre tests unitaires de `ke` ; Firefox 52.9
+    dans VirtualBox, 4 arrêts en 11 démarrages avant, aucun en 26 après (avec le correctif des voisins de la carte).
+
 - **Firefox 52.9, le dernier pour XP, s'utilise** (`claude/m9-firefox-52`, M9, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étapes 53 à 57). Il ouvre les sites `https` d'aujourd'hui, que
   Firefox 3.6 ne peut plus joindre.
