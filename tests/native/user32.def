@@ -5,6 +5,8 @@
 LIBRARY user32.dll
 EXPORTS
 GetClassNameW@12
+GetMessagePos@0
+GetMessageTime@0
 MessageBoxW@16
 GetClassNameA@12
 AdjustWindowRectEx@16

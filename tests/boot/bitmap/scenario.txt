@@ -43,7 +43,12 @@
 #   line of the DIB that each row shows (`rows`: '.' where nothing was
 #   painted): whole images, parts of one (ySrc counts from the bottom line,
 #   whatever the order of the lines), bands, a clipped DC, columns, 5-6-5
-#   masks, a colour table; SetDIBits, which gdi32 makes with it.
+#   masks, a colour table; SetDIBits, which gdi32 makes with it;
+# - a brush of an 8x8 monochrome pattern (CreatePatternBrush), its bitmap
+#   deleted before it paints, in the text's and the background's colours, from
+#   the origin SetBrushOrgEx gives, each pixel compared: on a DIB section, and
+#   in gdi32's batch on the window. Firefox 52 paints the track of its scroll
+#   bars so, which came out black.
 features = test-smss
 requires = userland, native
 initial-command = BITMAP1.EXE
@@ -81,6 +86,9 @@ expect = [bitmap] CreateDIBitmap of 32 bits: a bitmap, read back 80402010
 expect = [bitmap] GdiAlphaBlend: 1, 80a3a3a3 00c8c8c8
 expect = [bitmap] CreateCompatibleBitmap in a DC holding a bitmap: a bitmap 24, 6x2, 32 bits; holding a DIB section: a bitmap 84, 6x2, 32 bits
 expect = [bitmap] SetDIBitsToDevice to the window: 8
+expect = [bitmap] a pattern brush on a DIB section: 1, its origin was 0,0; the pattern's corner aabbcc, wrong pixels 0 of 128
+expect = [bitmap] a pattern brush on the window: 1, its origin was 0,0; wrong pixels 0
+expect = [bitmap] CreatePatternBrush of no bitmap: none
 expect = [bitmap] SetDIBitsToDevice, bottom-up: 8, rows 76543210
 expect = [bitmap] SetDIBitsToDevice, top-down: 8, rows 01234567
 expect = [bitmap] SetDIBitsToDevice, scans 2 to 5 at row 2: 6, rows ..5432..
@@ -103,6 +111,7 @@ forbid = sys: NtGdiCreateDIBSection (0x1021) is not implemented
 forbid = sys: NtGdiSelectBitmap (0x1100) is not implemented
 forbid = sys: NtGdiBitBlt (0x100d) is not implemented
 forbid = sys: NtGdiCreateSolidBrush (0x102c) is not implemented
+forbid = sys: NtGdiSetBrushOrg (0x110a) is not implemented
 forbid = sys: NtGdiStretchBlt (0x1123) is not implemented
 forbid = sys: NtGdiGetDIBitsInternal (0x10ad) is not implemented
 forbid = sys: NtGdiGetNearestColor (0x10b9) is not implemented

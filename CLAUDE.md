@@ -525,6 +525,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   étiré, ajusté, rempli), peint par PaintDesktop et par la fenêtre du bureau ; trois images de ReactOS et `windowscodecs.dll`
   sur le disque ; scénarios `wallpaper` (`tests/native/wallppr1.c`) et `desktop-wallpaper` (le panneau, une coupure de
   courant, l'image encore là).
+  M6, étape 60 : les pinceaux d'un motif monochrome de 8 × 8 pixels (`brush::pattern_of`, lu à la création) et leur origine
+  (`DcState::brush_origin` : SetBrushOrgEx, en lot) ; le fond des barres de défilement de Firefox 52 était noir ; scénario
+  `bitmap`.
+  M6, étape 58 : GetMessagePos et GetMessageTime (`queue::QueueState::note_last` : la place et la date du dernier message
+  sorti) ; `comctl32` donne cette place à WM_CONTEXTMENU, et `shell32`, en (0, 0), sélectionnait tous les fichiers ; un
+  message posté, une touche et WM_TIMER sont à la place du curseur ; scénario `listview`.
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité

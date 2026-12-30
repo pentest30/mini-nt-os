@@ -104,6 +104,11 @@ pub struct DcState {
     /// La translation du monde vers la page (`mxWorldToPage` : eDx, eDy),
     /// que donne SetWorldTransform ([`modified_world`]).
     pub world: (f32, f32),
+    /// L'origine de ses pinceaux à motif (`dclevel.ptlBrushOrigin`), depuis la
+    /// sienne ([`set_brush_origin`]). Pas lue dans ses attributs : `gdi32` y
+    /// écrit la nouvelle avant que les PatBlt mis en lot plus tôt ne soient
+    /// peints, et chacun prend celle d'alors.
+    pub brush_origin: (i32, i32),
     /// Le bitmap où il peint (`dclevel.pSurface`) : aucun pour un DC de
     /// l'écran, qui peint sur l'écran.
     pub bitmap: Option<Selected>,
@@ -322,6 +327,7 @@ impl Dc {
             current.pen = saved.state.pen;
             current.position = saved.state.position;
             current.world = saved.state.world;
+            current.brush_origin = saved.state.brush_origin;
         });
         // Les attributs du propriétaire reviennent entiers, sauf la région
         // visible, qui reste celle d'aujourd'hui. Le propriétaire et la région
@@ -492,6 +498,7 @@ pub fn take(handle: u32, dc: &Dc, vis: Region, origin: (i32, i32)) -> Result<(),
         pen: None,
         position: (0, 0),
         world: (0.0, 0.0),
+        brush_origin: (0, 0),
         bitmap: None,
     };
     let attrs = DcAttr32 {
@@ -606,6 +613,7 @@ pub fn create_memory_dc() -> Result<u32, NtStatus> {
         pen: None,
         position: (0, 0),
         world: (0.0, 0.0),
+        brush_origin: (0, 0),
         bitmap: Some(Selected { handle: default, surface }),
     };
     let (width, height) = crate::display::mode().map_or((0, 0), |mode| (mode.width as i32, mode.height as i32));
@@ -1052,6 +1060,32 @@ pub fn pat_rect(x: i32, y: i32, width: i32, height: i32, origin: (i32, i32)) -> 
     )
 }
 
+/// SetBrushOrgEx mis en lot (GdiBCSetBrushOrg) : l'origine des pinceaux à
+/// motif de `dc` devient `origin` ; `gdi32` l'a déjà écrite dans ses
+/// attributs.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn batched_brush_origin(dc: &Dc, origin: (i32, i32)) {
+    dc.change(|state| state.brush_origin = origin);
+}
+
+/// NtGdiSetBrushOrg (GreSetBrushOrg), que SetBrushOrgEx appelle quand il ne
+/// peut rien mettre en lot : l'origine des pinceaux à motif de `dc` devient
+/// `origin`, dans ses attributs aussi ; rend l'ancienne, ou `None` sans
+/// attributs qu'on puisse écrire.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans le processus du DC.
+pub fn set_brush_origin(dc: &Dc, origin: (i32, i32)) -> Option<(i32, i32)> {
+    let (_, attr) = dc.state().owner?;
+    let bytes = [origin.0.to_le_bytes(), origin.1.to_le_bytes()].concat();
+    copy_to_user(u64::from(attr) + offset_of!(DcAttr32, brush_origin) as u64, &bytes).ok()?;
+    let mut old = (0, 0);
+    dc.change(|state| old = core::mem::replace(&mut state.brush_origin, origin));
+    Some(old)
+}
+
 /// Ce qu'un pinceau peint sur un DC ([`fill_of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fill {
@@ -1067,7 +1101,7 @@ pub enum Fill {
 /// prend les couleurs du texte et du fond `colors` (un lot apporte celles
 /// qu'avait le DC) ou, sans elles, celles des attributs du DC (noir sur
 /// blanc, celles d'un nouveau DC, sans attributs) ; son coin tombe à
-/// l'origine du DC plus celle du pinceau (`ptlBrushOrigin`, SetBrushOrgEx :
+/// l'origine du DC plus celle de ses pinceaux (`brush_origin`, SetBrushOrgEx :
 /// ptlFillOrigin de ReactOS).
 ///
 /// # IRQL
@@ -1088,8 +1122,7 @@ pub fn fill_of(state: &DcState, brush: &Brush, colors: Option<(u32, u32)>) -> Fi
             Some((word(offset_of!(DcAttr32, cr_foreground_clr))?, word(offset_of!(DcAttr32, cr_background_clr))?))
         })
         .unwrap_or((0, 0x00FF_FFFF));
-    let brush_origin = offset_of!(DcAttr32, brush_origin);
-    let (bx, by) = (word(brush_origin).unwrap_or(0) as i32, word(brush_origin + 4).unwrap_or(0) as i32);
+    let (bx, by) = state.brush_origin;
     Fill::Mono(MonoFill {
         rows,
         zero: ColorRef(text & 0x00FF_FFFF),
