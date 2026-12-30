@@ -55,8 +55,9 @@ volume se monte à ce moment-là.
 - **Un autre disque** a son propre volume. Un fichier resté ouvert sur l'ancien rend `STATUS_WRONG_VOLUME`
   (`ERROR_WRONG_DISK`), jamais les octets du nouveau. Un programme lancé depuis l'ancien se termine à la première page qu'il
   n'avait pas encore lue (`STATUS_IN_PAGE_ERROR`) ; le système continue.
-- **Un échange raté rend aussi le disque suspect** : la réponse perdue disait peut-être que le disque a changé, et un lecteur
-  réinitialisé peut l'avoir oublié. Jusqu'au 2026-12-30, Mino pouvait alors lire le nouveau disque comme l'ancien.
+- **Un échange raté rend aussi le disque suspect** : la réponse perdue disait peut-être que le disque a changé. Un lecteur
+  réinitialisé peut l'avoir oublié : son pilote le dit alors à sa place (`Sense::RESET`), même quand c'est le disque dur du même
+  canal IDE qui a demandé la réinitialisation. Jusqu'au 2026-12-30, Mino pouvait lire le nouveau disque comme l'ancien.
 - Un lecteur qui prépare un disque est attendu dix secondes au plus. Un lecteur qui se dit vide est interrogé quatre fois : juste
   après un changement, QEMU se dit vide une fois, puis annonce le disque.
 

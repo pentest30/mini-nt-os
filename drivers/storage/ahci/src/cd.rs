@@ -45,10 +45,6 @@ const _: () = assert!(4096 << BUFFER_ORDER == MOST_SECTORS * SECTOR_BYTES);
 pub(crate) const BY_DMA: u8 = 1;
 pub(crate) const FROM_THE_DRIVE: u8 = 1 << 2;
 
-/// What a drive says of a reset (MMC-6 table F.1), or the driver in its place: the
-/// disc is to be verified.
-const MAY_HAVE_CHANGED: Sense = Sense { key: 6, code: 0x29, qualifier: 0 };
-
 /// How long a drive may take to answer, as for `hal::ata::PacketDrive`.
 const ANSWER_MS: u64 = 10_000;
 
@@ -134,7 +130,7 @@ impl<R: Registers + Send + Sync, H: Host> OpticalDrive for CdDrive<R, H> {
         // Whatever the drive said, the disc is verified first.
         match result {
             Err(Refusal::Failed(_)) => result,
-            _ if mem::take(&mut engine.in_doubt) => Err(Refusal::Sense(MAY_HAVE_CHANGED)),
+            _ if mem::take(&mut engine.in_doubt) => Err(Refusal::Sense(Sense::RESET)),
             _ => result,
         }
     }

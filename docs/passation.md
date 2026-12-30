@@ -7,7 +7,8 @@
   - **Aussi** : le pilote sépare ce qui est commun à un disque et à un lecteur (`ahci::engine`). Un disque muet reste abandonné ;
     un lecteur, que Mino ne fait que lire, est repris si son port s'est arrêté.
   - **Corrigé, pour un lecteur IDE aussi** : un disque changé pendant qu'un échange avec le lecteur échouait pouvait être lu
-    comme l'ancien. Tout échange raté fait maintenant vérifier le disque (`io::optical`).
+    comme l'ancien. Tout échange raté fait maintenant vérifier le disque (`io::optical`), et toute réinitialisation du lecteur
+    aussi, celle que demande le disque dur du même canal IDE comprise (`Sense::RESET`).
   - **Vérifié** le 2026-12-30 : `cd-rom-sata`, `cd-rom`, `ahci-system` (AMD, Intel), `foreign-disk-ahci` (AMD) ; à la main dans
     VirtualBox, à un et à quatre processeurs, `C:` et le lecteur sur le même contrôleur.
   - **Pas vérifié** : un vrai lecteur, dont le moteur peut mettre des secondes à répondre.

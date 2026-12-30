@@ -96,11 +96,14 @@ struct State {
     master: Option<BusMaster>,
     /// How its master and its slave transfer their sectors.
     modes: [Mode; 2],
+    /// Its master and its slave were reset with it ([`AtaDrive::recover`]), which
+    /// a CD drive has still to say ([`PacketDrive`]).
+    reset: [bool; 2],
 }
 
 impl State {
     const fn new() -> Self {
-        Self { master: None, modes: [Mode::Pio(PioReason::NotIdentified); 2] }
+        Self { master: None, modes: [Mode::Pio(PioReason::NotIdentified); 2], reset: [false; 2] }
     }
 }
 
@@ -903,7 +906,7 @@ impl AtaDrive {
         let dma = state.modes[slot] == Mode::Dma;
         let Some(master) = state.master.as_mut().filter(|_| dma) else { return self.pio(lba, &mut data) };
         let Some(failure) = self.dma(master, lba, &mut data)? else { return Ok(()) };
-        self.recover();
+        self.recover(&mut state);
         let result = self.pio(lba, &mut data);
         let by_pio = matches!(result, Err(AtaError::Transfer(TransferError { cause: Cause::Error(..), .. })));
         if by_pio && matches!(failure.fault, DmaFault::Drive(..)) {
@@ -961,11 +964,13 @@ impl AtaDrive {
     /// canal se réinitialise (SRST, tenu 5 us, puis 2 ms avant de lire l'état :
     /// ATA). Ses deux disques y perdent leurs blocs ; celui-ci retrouve les
     /// siens, l'autre passe ses secteurs un par un en PIO jusqu'à sa prochaine
-    /// identification.
-    fn recover(&self) {
+    /// identification. Un lecteur de CD y perd ce qu'il avait à dire de son
+    /// disque : `state`, celui du canal, le retient.
+    fn recover(&self, state: &mut State) {
         if self.alternate_status() & (STATUS_BSY | STATUS_DRQ) == 0 {
             return;
         }
+        state.reset = [true; 2];
         self.control(CONTROL_SRST);
         pause(5_000);
         self.control(0);

@@ -32,9 +32,9 @@ const UNKNOWN_FORMAT: Sense = Sense { key: 2, code: 0x30, qualifier: 1 };
 #[derive(Default)]
 struct Tray {
     disc: Option<Vec<u8>>,
-    /// Ce qu'il dira une fois, à la prochaine commande, après s'être dit vide
-    /// autant de fois (comme QEMU).
-    attention: bool,
+    /// Les fois où il dira que son disque a pu changer, aux prochaines
+    /// commandes, après s'être dit vide `absences` fois (comme QEMU).
+    attentions: u32,
     absences: u32,
     /// Les commandes qu'il refuse encore, le temps de préparer le disque.
     preparing: u32,
@@ -62,7 +62,7 @@ impl fmt::Display for Fake {
 impl Fake {
     fn insert(&self, disc: Vec<u8>) {
         let mut tray = self.0.lock().unwrap();
-        (tray.disc, tray.attention, tray.absences) = (Some(disc), true, 1);
+        (tray.disc, tray.attentions, tray.absences) = (Some(disc), 1, 1);
     }
 
     fn eject(&self) {
@@ -81,7 +81,7 @@ impl OpticalDrive for Fake {
         let mut tray = self.0.lock().unwrap();
         tray.commands.push(command);
         match tray.swap.take() {
-            Some((0, disc)) => (tray.disc, tray.attention, tray.absences) = (Some(disc), true, 1),
+            Some((0, disc)) => (tray.disc, tray.attentions, tray.absences) = (Some(disc), 1, 1),
             Some((left, disc)) => tray.swap = Some((left - 1, disc)),
             None => {}
         }
@@ -98,7 +98,8 @@ impl OpticalDrive for Fake {
             tray.absences = tray.absences.saturating_sub(1);
             return refuse(NO_DISC);
         }
-        if core::mem::take(&mut tray.attention) {
+        if tray.attentions > 0 {
+            tray.attentions -= 1;
             return refuse(CHANGED);
         }
         if tray.preparing > 0 {
@@ -308,6 +309,22 @@ fn a_disc_changed_while_an_exchange_failed_is_never_taken_for_the_first() {
         assert_eq!(read(&open(&device, "\\Lisez-moi.txt").unwrap(), 0, 10).unwrap(), b"deux", "{moment}");
     }
     assert!(failures > 3, "{failures}");
+}
+
+/// Après une réinitialisation, le pilote dit que le disque a pu changer, puis le
+/// lecteur le dit aussi.
+#[test]
+fn a_change_told_several_times_is_one_change() {
+    for told in 2..=3 {
+        let (fake, device) = drive(Some(first_disc()));
+        let file = open(&device, "\\Dossier\\Un nom assez long.bin").unwrap();
+        fake.0.lock().unwrap().attentions = told;
+        assert_eq!(read(&file, 0, 300_000).unwrap(), big(), "{told}: the same disc");
+        fake.insert(second_disc());
+        fake.0.lock().unwrap().attentions = told;
+        assert_eq!(read(&file, 0, 300_000), Err(STATUS_WRONG_VOLUME), "{told}: another one");
+        assert_eq!(read(&open(&device, "\\Lisez-moi.txt").unwrap(), 0, 10).unwrap(), b"deux", "{told}");
+    }
 }
 
 #[test]

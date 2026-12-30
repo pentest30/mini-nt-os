@@ -93,6 +93,12 @@ pub enum Meaning {
 }
 
 impl Sense {
+    /// Ce qu'un lecteur dit après une réinitialisation, ou son pilote à sa place
+    /// ([`Sense::meaning`] : le disque est à vérifier). Un lecteur ne dit qu'une
+    /// fois que son disque a changé, et une réinitialisation peut le lui faire
+    /// oublier.
+    pub const RESET: Self = Self { key: 6, code: 0x29, qualifier: 0 };
+
     /// Celui que dit la réponse `data` à REQUEST SENSE, si elle est au format
     /// fixe (codes 70h et 71h).
     pub fn parse(data: &[u8; SENSE_BYTES]) -> Option<Self> {

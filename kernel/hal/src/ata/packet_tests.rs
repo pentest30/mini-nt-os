@@ -7,7 +7,7 @@ extern crate std;
 use std::vec;
 use std::vec::Vec;
 
-use super::model::{self, blank, written, Model};
+use super::model::{self, blank, written, Fault, Model};
 use super::*;
 use crate::optical::{Meaning, OpticalDrive, Refusal, Sense, SECTOR_BYTES};
 
@@ -301,9 +301,32 @@ fn a_drive_that_hangs_is_reset_alone_and_a_dead_one_with_its_channel() {
         |_, drive| {
             assert!(matches!(drive.read(7, &mut [0; 2048]), Err(Refusal::Failed(_))));
             assert_eq!(model::with(|model| model.resets), 1);
+            assert_eq!(drive.ready(), Err(Refusal::Sense(Sense::RESET)));
             assert_eq!(drive.ready(), Ok(()));
         },
     );
+}
+
+/// Le disque dur du canal échoue, et son pilote réinitialise les deux : ce que le
+/// lecteur avait à dire de son disque est perdu.
+#[test]
+fn a_reset_for_the_disk_beside_it_makes_the_disc_doubtful() {
+    let mut model = Model::failing_dma(Fault::Memory);
+    model.packet = Some(PacketModel::new());
+    let model = model.run(|disk| {
+        disk.identify().expect("the disk");
+        let drive = PacketDrive::probe(AtaDrive::new(SECONDARY, true)).expect("the CD drive");
+        assert_eq!(drive.ready(), Ok(()));
+        assert_eq!(disk.read_sectors(5, &mut blank(20)), Ok(()));
+        assert_eq!(model::with(|model| model.resets), 1);
+        let mut read = vec![0; SECTOR_BYTES];
+        assert_eq!(drive.read(7, &mut read), Err(Refusal::Sense(Sense::RESET)));
+        assert_eq!(Sense::RESET.meaning(), Meaning::MayHaveChanged);
+        assert_eq!(read, vec![0; SECTOR_BYTES], "nothing of a disc that may be another one");
+        assert_eq!(drive.read(7, &mut read), Ok(()));
+        assert!(model::with(|model| sectors(model.packet.as_ref().unwrap(), 7, 1) == read));
+    });
+    assert_eq!(model.resets, 1);
 }
 
 /// Un PC sans contrôleur IDE a les mêmes ports, que rien ne tient ; un canal
