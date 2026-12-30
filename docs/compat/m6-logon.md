@@ -60,8 +60,9 @@ sur le disque : « Failed to start default shell », puis la boîte « Userinit 
   (STATUS_NOT_IMPLEMENTED) » (`win32k::startup`) ; il prend celui de son processus ensuite. À diagnostiquer avant
   `explorer`, qui doit s'ouvrir sur `WinSta0\Default`.
 - NtDeleteKey (le nettoyage de `winlogon` à la fermeture d'une session : `Volatile Environment`), FileStreamInformation
-  (classe 22, que CopyFileW demande sans en dépendre), NtUserSetThreadState, NtUserUpdatePerUserSystemParameters
-  (rend 0), NtUserSystemParametersInfo (classes 0x0E, 0x14, 0x5A), NtUserCallOneParam (0x31), NtUserCallHwnd.
+  (classe 22, que CopyFileW demande sans en dépendre), NtUserSetThreadState
+  (NtUserUpdatePerUserSystemParameters et le reste de NtUserSystemParametersInfo sont venus avec le panneau Affichage :
+  [`m6-affichage.md`](m6-affichage.md)), NtUserCallOneParam (0x31), NtUserCallHwnd.
 - La parenté des jetons (`ParentTokenId`, SeIsTokenChild, SeIsTokenSibling) n'est pas suivie : un jeton tiré de celui
   de l'appelant demande donc aussi `SeAssignPrimaryTokenPrivilege` ; `winlogon` l'a actif.
 - NtUnloadKey démonte une ruche dont des clés sont ouvertes (NT refuse : `STATUS_CANNOT_DELETE`).
