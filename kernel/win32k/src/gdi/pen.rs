@@ -8,8 +8,8 @@
 //! qui suffisent aux axes des graphes ; PS_NULL ne dessine rien. Une
 //! largeur au-delà d'un pixel épaissit le trait perpendiculairement.
 //!
-//! Les stylos de stock (WHITE_PEN, BLACK_PEN, NULL_PEN : [`STOCK_PENS`])
-//! sont créés au démarrage avec les pinceaux, publics ; BLACK_PEN est celui
+//! Les stylos de stock (WHITE_PEN, BLACK_PEN, NULL_PEN, DC_PEN :
+//! [`STOCK_PENS`]) sont créés au démarrage avec les pinceaux, publics ; BLACK_PEN est celui
 //! d'un DC neuf. `gdi32` choisit un stylo dans les attributs du DC sans
 //! appeler le noyau : le DC le reprend quand il dessine
 //! (`super::dc::line_pen`, DC_vUpdateLineBrush).
@@ -26,6 +26,8 @@ use super::handles::{self, Object, OWNER_PUBLIC};
 pub const PS_SOLID: u32 = 0;
 /// PS_NULL : le stylo ne dessine rien.
 pub const PS_NULL: u32 = 5;
+/// PS_INSIDEFRAME : un stylo large reste dans la forme qu'il trace.
+pub const PS_INSIDEFRAME: u32 = 6;
 /// PS_TYPE_MASK et PS_STYLE_MASK (les quatre bits du style), et son type
 /// cosmétique (le géométrique : le bit 0x10).
 pub const PS_TYPE_MASK: u32 = 0x000F_0000;
@@ -47,11 +49,13 @@ pub struct Pen {
 }
 
 /// Les stylos de stock (CreateStockObjects) : leur indice de GetStockObject,
-/// et eux.
-pub const STOCK_PENS: [(usize, Pen); 3] = [
+/// et eux. DC_PEN prend, à chaque trait, la couleur du DC (SetDCPenColor,
+/// `super::dc::line_pen`).
+pub const STOCK_PENS: [(usize, Pen); 4] = [
     (stock::WHITE_PEN, Pen { style: PS_SOLID, width: 1, color: ColorRef(0x00FF_FFFF) }),
     (stock::BLACK_PEN, Pen::BLACK),
     (stock::NULL_PEN, Pen { style: PS_NULL, width: 1, color: ColorRef(0) }),
+    (stock::DC_PEN, Pen::BLACK),
 ];
 
 /// Un stylo de stock, public ; rend son handle.

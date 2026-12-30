@@ -31,6 +31,7 @@
 
 mod accel;
 pub mod apc;
+mod appearance;
 mod atom;
 mod callback;
 mod caret;
@@ -62,6 +63,7 @@ mod pipe;
 mod port;
 mod process;
 mod registry;
+mod screensaver;
 mod scroll;
 mod section;
 mod security;
@@ -197,6 +199,8 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtGdiGetTextExtentExW, Handler::Status(gdi::nt_gdi_get_text_extent_ex_w)),
     (services::NtGdiGetTextMetricsW, Handler::Status(gdi::nt_gdi_get_text_metrics_w)),
     (services::NtGdiGetTransform, Handler::Status(gdi::nt_gdi_get_transform)),
+    (services::NtGdiEllipse, Handler::Status(gdi::nt_gdi_ellipse)),
+    (services::NtGdiGradientFill, Handler::Status(gdi::nt_gdi_gradient_fill)),
     (services::NtGdiHfontCreate, Handler::Status(gdi::nt_gdi_hfont_create)),
     (services::NtGdiExtGetObjectW, Handler::Status(gdi::nt_gdi_ext_get_object_w)),
     (services::NtGdiInit, Handler::Status(user::nt_gdi_init)),
@@ -480,6 +484,8 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtUserSwitchDesktop, Handler::Status(desktop::nt_user_switch_desktop)),
     (services::NtUserPaintDesktop, Handler::Status(desktop::nt_user_paint_desktop)),
     (services::NtUserSystemParametersInfo, Handler::Status(sysparams::nt_user_system_parameters_info)),
+    (services::NtUserSetSysColors, Handler::Status(appearance::nt_user_set_sys_colors)),
+    (services::NtUserUpdatePerUserSystemParameters, Handler::Status(appearance::nt_user_update_per_user_parameters)),
     (services::NtUserToUnicodeEx, Handler::Status(input::nt_user_to_unicode_ex)),
     (services::NtUserTranslateAccelerator, Handler::Status(accel::nt_user_translate_accelerator)),
     (services::NtUserTranslateMessage, Handler::Status(input::nt_user_translate_message)),

@@ -319,6 +319,21 @@ pub fn broadcast(current: &ThreadInfo, message: u32, wparam: u32, lparam: u32, t
     }
 }
 
+/// SendNotifyMessage de HWND_BROADCAST, depuis le noyau : `message` à chaque
+/// fenêtre de premier niveau du bureau du thread courant `current`, sans
+/// attendre celles d'un autre thread ([`notify_window`]).
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans un service système, sans rien tenir. Rappelle le
+/// mode utilisateur.
+pub fn notify_all(current: &ThreadInfo, message: u32, wparam: u32, lparam: u32) {
+    let Some(desktop) = current.desktop() else { return };
+    let top_level = crate::window::children(&desktop.desktop.window, false);
+    for window in top_level.into_iter().filter_map(crate::window::get) {
+        let _ = notify_window(current, &window, message, wparam, lparam);
+    }
+}
+
 /// Met `sent` parmi les messages envoyés de `target`, qui est réveillé.
 fn queue_to(target: &ThreadInfo, sent: Arc<SentMessage>) {
     let ((), wake, change) = target.queue.with(|queue| queue.push_sent(sent));

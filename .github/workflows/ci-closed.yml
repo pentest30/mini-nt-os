@@ -1,0 +1,22 @@
+# The end of a pull request cancels the CI run it still has: once merged, the
+# push to `main` tests the same code (ci.yml), and closed, nobody waits for it.
+# This run does nothing itself: it only joins the concurrency group of the pull
+# request's CI run.
+name: CI of a closed pull request
+
+on:
+  pull_request:
+    types: [closed]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  cancel:
+    name: Cancel the pull request's CI run
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "The CI run of this pull request is cancelled by the concurrency group."

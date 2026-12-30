@@ -656,7 +656,11 @@ pub fn convert_current_thread() -> Result<Arc<ThreadInfo>, NtStatus> {
         return Ok(downcast(info));
     }
     let process = thread.process().clone();
+    let first = process.win32_process().is_none();
     let process_info = process_info(&process)?;
+    if first {
+        crate::screensaver::process_started(process.pid(), crate::startup::window_flags(&process).unwrap_or(0));
+    }
     let info = Arc::new(ThreadInfo::new(
         thread_server_address(thread.tid()),
         thread_flags(crate::csrss::csrss(), process.pid()),

@@ -33,7 +33,7 @@ use alloc::vec::Vec;
 use abi::display::{
     cds, disp_change, display_device, dm, set_text, DevModeW, DisplayDeviceW, DM_SPECVERSION, WM_DISPLAYCHANGE,
 };
-use abi::user::{RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE};
+use abi::user::{RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE};
 
 use hal::sync::KSpinLock;
 
@@ -261,9 +261,7 @@ fn desktops() -> Vec<Arc<ob::Object<crate::desktop::Desktop>>> {
 /// MAKELONG(largeur, hauteur)) aux fenêtres de premier niveau du bureau du
 /// thread courant, [`DISPLAY_CHANGE_TIMEOUT_MS`] au plus chacune, livré plus
 /// tard à celles qui n'ont pas répondu à temps ([`crate::sent::broadcast`]).
-/// Puis UserRedrawDesktop : la fenêtre du bureau et toutes ses filles sont
-/// invalidées, fond et cadres compris, et le fond du bureau se repeint
-/// aussitôt (les autres fenêtres, par leur WM_PAINT).
+/// Puis tout se repeint ([`redraw_desktops`]).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir. Rappelle le mode
@@ -272,11 +270,30 @@ fn broadcast(mode: &Mode) {
     let lparam = (mode.width & 0xFFFF) | (mode.height & 0xFFFF) << 16;
     let Ok(thread) = crate::convert_current_thread() else { return };
     crate::sent::broadcast(&thread, WM_DISPLAYCHANGE, BITS_PER_PEL, lparam, DISPLAY_CHANGE_TIMEOUT_MS);
+    redraw_desktops(true);
+}
+
+/// UserRedrawDesktop : toutes les fenêtres de chaque bureau de la station
+/// interactive sont invalidées, fond et cadres compris, et se repeignent par
+/// leur WM_PAINT ; avec `background`, le fond du bureau se repeint aussi, tout
+/// de suite.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans un service système, sans rien tenir. Rappelle le mode
+/// utilisateur.
+pub fn redraw_desktops(background: bool) {
     for desktop in desktops() {
         let window = &desktop.window;
-        // Its children get RDW_FRAME too; the desktop window has no frame.
-        crate::paint::redraw_window(window, None, None, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
-        crate::paint::update_window(window, 0);
+        if background {
+            // Its children get RDW_FRAME too; the desktop window has no frame.
+            crate::paint::redraw_window(window, None, None, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
+            crate::paint::update_window(window, 0);
+            continue;
+        }
+        let flags = RDW_FRAME | RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN;
+        for child in crate::window::children(window, false).into_iter().filter_map(crate::window::get) {
+            crate::paint::redraw_window(&child, None, None, flags);
+        }
     }
     crate::layered::screen_changed();
 }

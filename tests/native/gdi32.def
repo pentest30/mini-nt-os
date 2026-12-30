@@ -89,3 +89,6 @@ GetGlyphOutlineW@28
 OffsetRgn@12
 CreatePatternBrush@4
 SetBrushOrgEx@16
+GdiGradientFill@24
+SetDCPenColor@8
+Ellipse@20

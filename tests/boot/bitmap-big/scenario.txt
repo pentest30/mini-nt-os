@@ -1,4 +1,4 @@
-# Big bitmaps and big sizes given to GDI (M6, step 61): BIGBMP1.EXE
+# Big bitmaps and big sizes given to GDI (M6, step 62): BIGBMP1.EXE
 # (tests/native/bigbmp1.c, Win32, linked to ReactOS's kernel32, user32 and
 # gdi32) takes the place of winlogon.exe, on a machine of 256 MiB. A program
 # chooses the size of its bitmaps, of the DIB that GetDIBits fills and of the

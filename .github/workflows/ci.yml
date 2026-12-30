@@ -16,10 +16,21 @@
 # has, nor left out with its reason (xtask/src/ci.rs).
 name: CI
 
+# One run per version: a pull request's branch is tested by the pull request
+# alone, not by its push too, and `main` by each push (each merge). A branch
+# without a pull request is tested on demand (workflow_dispatch).
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+# A new version of a pull request cancels the run of the one before, and so
+# does its end (ci-closed.yml, the same group). Any other run is alone in its
+# group: every commit of `main` is tested to the end.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -375,8 +386,8 @@ jobs:
             args: --scenario send-messages --scenario msg-wait --scenario hooks --scenario cbt-hook --scenario cbt-hook-wnd
             userland: true
             native: true
-          - name: timers, hot keys, shell hooks, DeferWindowPos, the work area, the wallpaper (M6, M7)
-            args: --scenario timers --scenario hotkey --scenario shell-hooks --scenario defer-window-pos --scenario work-area --scenario wallpaper
+          - name: timers, hot keys, shell hooks, DeferWindowPos, the work area, the wallpaper, the system colours, the wait for the screen saver (M6, M7)
+            args: --scenario timers --scenario hotkey --scenario shell-hooks --scenario defer-window-pos --scenario work-area --scenario wallpaper --scenario system-colors --scenario screen-saver
             userland: true
             native: true
           - name: bitmaps of 1 to 32 bits, polygons, SaveDC and device contexts (M5, M7)
@@ -396,7 +407,7 @@ jobs:
             userland: true
             native: true
           - name: keyboard and mouse to the windows, the report of the threads (M5, M6)
-            args: --scenario keyboard --scenario type-ahead --scenario mouse --scenario mouse-windows --scenario thread-report
+            args: --scenario keyboard --scenario edit-keys --scenario type-ahead --scenario mouse --scenario mouse-windows --scenario thread-report
             userland: true
             native: true
           - name: a console, cmd.exe typed in, a batch file (M5, M7)
@@ -439,6 +450,16 @@ jobs:
             fsck: true
           - name: a wallpaper chosen in the Display panel, kept after a power cut (M6)
             args: --scenario desktop-wallpaper
+            userland: true
+            native: true
+            fsck: true
+          - name: a colour scheme chosen in the Display panel, kept after a power cut (M6)
+            args: --scenario desktop-appearance
+            userland: true
+            native: true
+            fsck: true
+          - name: a screen saver chosen in the Display panel, which comes back after a power cut (M6)
+            args: --scenario desktop-screensaver
             userland: true
             native: true
             fsck: true

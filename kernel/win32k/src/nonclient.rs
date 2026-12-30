@@ -37,17 +37,13 @@ use abi::user::{
 use abi::user::{HTCLOSE, HTMAXBUTTON, HTMINBUTTON, WS_BORDER};
 
 use crate::defwnd::has_window_edge;
-use crate::font::{Named, Quality, TextRun, MARLETT, TAHOMA, TAHOMA_BOLD};
+use crate::font::{Named, Quality, TextRun, ITS_OWN_HEIGHT, MARLETT};
 use crate::gdi::dib::{ColorRef, Rect};
 use crate::gdi::draw::{draw_edge, Op, BF_ADJUST, BF_MIDDLE, BF_RECT, BF_SOFT, EDGE_RAISED, EDGE_SUNKEN};
 
 /// La mise en glyphes d'un texte (`crate::font::text_run_named`) : police,
 /// hauteur de LOGFONT, texte, largeur au plus, rendu.
 pub type Layout<'a> = &'a dyn Fn(Named, i32, &[u16], Option<i32>, Quality) -> Option<TextRun>;
-
-/// La hauteur de lfCaptionFont et de lfSmCaptionFont par défaut : un em de
-/// 11 pixels.
-pub const CAPTION_FONT_HEIGHT: i32 = -11;
 
 /// Ce que le cadre aurait et qui n'est pas dessiné.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -293,9 +289,9 @@ fn caption_text(
             room.right -= 2 * (m(sm::CXSIZE) + 1);
         }
     }
-    let face = if small { TAHOMA } else { TAHOMA_BOLD };
+    let face = if small { Named::SmallCaption } else { Named::Caption };
     let width = (room.right - room.left).max(0);
-    let Some(run) = layout(face, CAPTION_FONT_HEIGHT, text, Some(width), Quality::Antialiased) else {
+    let Some(run) = layout(face, ITS_OWN_HEIGHT, text, Some(width), Quality::Antialiased) else {
         return false;
     };
     let top = caption.top + (caption.bottom - caption.top - run.metrics.height()) / 2;

@@ -528,10 +528,21 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   étiré, ajusté, rempli), peint par PaintDesktop et par la fenêtre du bureau ; trois images de ReactOS et `windowscodecs.dll`
   sur le disque ; scénarios `wallpaper` (`tests/native/wallppr1.c`) et `desktop-wallpaper` (le panneau, une coupure de
   courant, l'image encore là).
+  Ses couleurs, tailles et polices (`sys::appearance` : NtUserSetSysColors, NtUserUpdatePerUserSystemParameters qui lit le
+  profil à l'ouverture de la session, les SPI_* de l'apparence) : `win32k::gdi::syscolor` (une couleur change l'objet
+  derrière le handle de son pinceau ; WM_SYSCOLORCHANGE, tout repeint), `win32k::metrics` (`Parameters`) ; les effets sont
+  gardés, pas dessinés ; scénarios `system-colors` (`tests/native/syscolr1.c`) et `desktop-appearance` (la combinaison
+  Brick, une coupure de courant, les couleurs encore là).
+  Son écran de veille (`win32k::screensaver`, `sys::screensaver`) : le thread d'entrée brute compte le temps sans entrée
+  (GetLastInputInfo), demande à la fenêtre active (SC_SCREENSAVE), puis DefWindowProc à `winlogon`
+  (LN_START_SCREENSAVE), qui lance `SCRNSAVE.EXE` ; SPI_GETSCREENSAVEACTIVE rend FALSE à `winlogon`, qui a son propre
+  décompte ; six `.scr` de ReactOS sur le disque ; scénarios `screen-saver` (`tests/native/scrsave1.c`) et
+  `desktop-screensaver` (le panneau, une minute, une coupure de courant, et l'écran de veille revient). Les thèmes visuels
+  sont étudiés, pas écrits.
   M6, étape 60 : les pinceaux d'un motif monochrome de 8 × 8 pixels (`brush::pattern_of`, lu à la création) et leur origine
   (`DcState::brush_origin` : SetBrushOrgEx, en lot) ; le fond des barres de défilement de Firefox 52 était noir ; scénario
   `bitmap`.
-  M6, étape 61 : GDI ne décode plus un bitmap entier : il dessine et lit par tuiles ce que l'appel touche
+  M6, étape 62 : GDI ne décode plus un bitmap entier : il dessine et lit par tuiles ce que l'appel touche
   (`gdi::tiles`, `Bitmap::tile`, `Surface::draw_in`, `Surface::read` ; `Surface::raw_pixels` seulement pour un petit
   bitmap), et ce qui doit tenir d'un bloc se demande par `tiles::room_for` ou `tiles::pixels`, qui échouent. Un programme
   arrêtait le système avec un grand bitmap d'un bit, ou une étendue démesurée donnée à StretchBlt ; scénario `bitmap-big`
@@ -539,6 +550,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   M6, étape 58 : GetMessagePos et GetMessageTime (`queue::QueueState::note_last` : la place et la date du dernier message
   sorti) ; `comctl32` donne cette place à WM_CONTEXTMENU, et `shell32`, en (0, 0), sélectionnait tous les fichiers ; un
   message posté, une touche et WM_TIMER sont à la place du curseur ; scénario `listview`.
+  M6, étape 61 : GradientFill de rectangles (`gdi::gradient`), DC_PEN et sa couleur (SetDCPenColor, lue à chaque trait par
+  `dc::line_pen`), Ellipse (`gdi::ellipse`) : l'aperçu de l'onglet Appearance du panneau Affichage et l'écran de veille
+  « Circles » ; scénario `polygons`.
+  M6, étape 61 : Ctrl et une lettre donnent leur caractère de contrôle (WM_CHAR 1 à 0x1A) quand la disposition n'en a pas
+  (`kbdtables::Tables::translate_char` : une ligne sans caractère laisse chercher plus loin) ; Ctrl+C et Ctrl+V marchent dans
+  un champ de saisie de `user32` ; scénario `edit-keys` (`tests/native/editkey1.c`).
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité
@@ -827,8 +844,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `clock-rtc` : le compteur de performance contre le RTC (`hal::rtc::next_second`). Sous TCG, un hôte chargé lève
   l'interruption du timer jusqu'à 110 ms en retard, alors que le compte de l'APIC se recharge à l'heure. Les
   auto-tests de l'horloge de `smoke` ne comptent donc que les millisecondes où l'IRR la tient
-  (`hal::timer::watch_clock_interrupt`). Ils jugent le quantum sur les interruptions qui l'ont imputé
-  (`hal::timer::tick_interrupts`, `ke::sched::spinning_quantum_ends`).
+  (`hal::timer::watch_clock_interrupt`). Ils jugent le quantum sur les passages de l'interruption DISPATCH qui l'imputent, comptés
+  par Ke (`ke::sched::quantum_account`, `spinning_quantum_ends`), pas sur les interruptions d'horloge : un passage en impute
+  jusqu'à douze sur un hôte chargé.
   Le son ([`docs/compat/m8-son.md`](docs/compat/m8-son.md), ADR-030 acceptée) : le `wdmaud.drv` épinglé parle
   directement aux filtres de *kernel streaming* par sa bibliothèque `mmixer` (ni `wdmaud.sys`, ni `sysaudio`, ni
   `kmixer`), et le `dsound` de Wine joue par `waveOut`. Le noyau sert à `mmixer` un sous-ensemble de KS. Le premier
@@ -1251,8 +1269,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - `disk = system` attache l'image du disque RAM comme disque système ATA (`C:`), `boots = N` démarre QEMU N fois sur
   elle (scénario `persistence`) ; `fsck.vfat` (paquet `dosfstools`) vérifie ensuite l'image.
 - `power-cut = N => MARQUEUR => …` : le démarrage N finit par une coupure de courant (QEMU tué) une fois ces
-  marqueurs parus dans son journal, dans cet ordre, au lieu d'un redémarrage ; `expect-last = MARQUEUR => …` : ces
-  marqueurs doivent paraître, dans cet ordre, dans le journal du dernier démarrage lui-même (scénario `power-cut`).
+  marqueurs parus dans son journal, dans cet ordre, au lieu d'un redémarrage ; les démarrages d'après ne reçoivent aucune
+  touche de `keys` : ils montrent ce que le disque a gardé. `expect-last = MARQUEUR => …` : ces marqueurs doivent paraître,
+  dans cet ordre, dans le journal du dernier démarrage lui-même (scénario `power-cut`).
 - `app = ID` : une application du banc du M7 (`xtask/src/apps.rs`) ; son installeur et `C:\APPS\PROBE.TXT` vont
   sur un disque système plus grand, avec tout l'arbre de ReactOS (sans `cargo xtask fetch-apps`, sauté).
 - `cargo xtask image --apps` (toutes) ou `--app ID` (répétable) : les installeurs du banc vont dans `C:\APPS` d'une
@@ -1265,7 +1284,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   `trace-lazy-writer` chaque passage de l'écrivain paresseux qui écrit (« everything written » quand rien n'attend). Le CPU par défaut de QEMU annonce un fabricant AMD (chemin `int 2Eh`) ;
   `--cpu intel` exerce le chemin SYSENTER.
 - Formatage : `cargo fmt --all` (rustfmt.toml). Un lint justifié à garder se marque `#[expect(clippy::…, reason = "…")]`.
-- La CI (`.github/workflows/ci.yml`) exécute `cargo xtask lint` et `cargo xtask test`, avec les builds bare-metal sans warning.
+- La CI (`.github/workflows/ci.yml`) exécute `cargo xtask lint` et `cargo xtask test`, avec les builds bare-metal sans warning,
+  une fois par version d'une PR (la suivante arrête la précédente) et à chaque commit de `main` ; pousser une branche sans
+  PR ne lance rien (`workflow_dispatch` à la demande).
 - **Un nouveau scénario va dans un job de `ci.yml`** (la matrice `qemu`, `--scenario NOM`), dans la même PR. Seuls en
   sont dispensés ceux qui ont besoin du PC du mainteneur (`app`, `requires = icd`, `game`, `accelerator`,
   `ghost-recon`, `ghost-recon-gog`) et ceux de `LEFT_OUT` (`xtask/src/ci.rs`), chacun avec sa raison ;

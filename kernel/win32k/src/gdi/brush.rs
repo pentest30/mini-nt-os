@@ -24,7 +24,7 @@
 //! Pas encore : les pinceaux hachurés, le motif d'un bitmap en couleurs ou
 //! d'une autre taille (journalisé une fois, peint en noir), le pinceau du DC
 //! (`DC_BRUSH`), le cache de pinceaux du PEB, les autres objets de stock
-//! (palette, `DC_PEN`), un changement des couleurs du système (SetSysColors).
+//! (palette), un changement des couleurs du système (SetSysColors).
 //! Les stylos de stock sont créés avec eux (`super::pen::STOCK_PENS`).
 
 use alloc::sync::Arc;
@@ -134,6 +134,19 @@ pub fn stock_object(index: usize) -> u32 {
 /// Tout niveau.
 pub fn sys_color_brush(index: usize) -> u32 {
     SYSTEM.get().and_then(|brushes| brushes.get(index).copied()).unwrap_or(0)
+}
+
+/// Le pinceau de la couleur du système `index` devient plein de `color`
+/// (IntGdiSetSolidBrushColor) : son handle, que `user32` a donné aux
+/// programmes, reste. Rien avant [`init`] ni hors de la table.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn recolor_system_brush(index: usize, color: ColorRef) {
+    let handle = sys_color_brush(index);
+    if handle != 0 {
+        handles::replace(handle, Object::Brush(Arc::new(Brush::solid(color))));
+    }
 }
 
 /// Le pinceau gris (`hbrGray`, [`GRAY_PATTERN`]), public ; 0 avant

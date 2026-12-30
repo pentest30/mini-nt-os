@@ -10,11 +10,12 @@
 //! périphérique de l'écran et en mémoire ([`dc`]), BitBlt ([`bitblt`]), le
 //! texte ([`text`], ADR-013), les appels qu'un client met en lot
 //! ([`batch`]), les stylos ([`pen`]), les polygones, polylignes et courbes
-//! de Bézier ([`shape`], sur la géométrie de [`polyfill`]). La mémoire que
-//! prennent des pixels dont un programme choisit le nombre : [`tiles`].
+//! de Bézier ([`shape`], sur la géométrie de [`polyfill`]), les dégradés d'un
+//! client ([`gradient`]), les ellipses ([`ellipse`]). La mémoire que prennent
+//! des pixels dont un programme choisit le nombre : [`tiles`].
 //!
 //! Pas encore : les palettes comme objets GDI, les transformations, les
-//! chemins, les ellipses, MaskBlt.
+//! chemins, les arcs, MaskBlt.
 
 pub mod batch;
 pub mod bitblt;
@@ -24,8 +25,10 @@ pub mod devcaps;
 pub mod dib;
 pub mod dibits;
 pub mod draw;
+pub mod ellipse;
 pub mod escape;
 pub mod fontobj;
+pub mod gradient;
 pub mod handles;
 pub mod object;
 pub mod pen;

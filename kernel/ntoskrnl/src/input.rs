@@ -148,6 +148,13 @@ fn wake_for_timers() {
     signal(ptr::null(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
 }
 
+/// Une entrée arrive : son heure, pour la sonde de `smss` et pour l'écran
+/// de veille.
+fn input_received() {
+    LAST_KEY.store(hal::timer::interrupt_time().max(1), Ordering::Relaxed);
+    win32k::screensaver::input_received();
+}
+
 /// Le délai relatif (négatif, en 100 ns) jusqu'à l'échéance `due` de la
 /// minuterie la plus proche ; `None` sans minuterie. Une échéance passée
 /// donne le délai le plus court.
@@ -169,12 +176,14 @@ fn raw_input_thread(_context: *mut c_void) {
         // SAFETY: an event initialised by `start`, never freed; this kernel
         // thread waits at PASSIVE_LEVEL.
         let header = unsafe { ptr::addr_of_mut!((*event).header) };
-        let timeout = timer_timeout(win32k::timer::next_due(), hal::timer::precise_time());
+        let due = win32k::timer::next_due().into_iter().chain(win32k::screensaver::due()).min();
+        let timeout = timer_timeout(due, hal::timer::precise_time());
         // SAFETY: as above.
         let _ = unsafe { ke_wait_for_single_object::<KePlatform>(header, ProcessorMode::Kernel, false, timeout) };
         {
             let _user = win32k::user_lock::enter();
             win32k::timer::expire();
+            win32k::screensaver::expire();
         }
         if !win32k::display::acquired() {
             continue;
@@ -184,8 +193,8 @@ fn raw_input_thread(_context: *mut c_void) {
         }
         while let Some(data) = keyboard.read() {
             let _user = win32k::user_lock::enter();
+            input_received();
             win32k::input::process_keyboard_input(&data);
-            LAST_KEY.store(hal::timer::interrupt_time().max(1), Ordering::Relaxed);
         }
         while let Some(mut data) = mouse.as_mut().and_then(i8042::Mouse::read) {
             if absolute.as_mut().is_some_and(|vbox| vbox.apply(&mut data)) {
@@ -205,16 +214,16 @@ fn raw_input_thread(_context: *mut c_void) {
                 );
             }
             let _user = win32k::user_lock::enter();
+            input_received();
             win32k::mouse::process_mouse_input(&data);
-            LAST_KEY.store(hal::timer::interrupt_time().max(1), Ordering::Relaxed);
         }
         while let Some(input) = next_usb_input() {
             let _user = win32k::user_lock::enter();
+            input_received();
             match input {
                 Input::Key(data) => win32k::input::process_keyboard_input(&data),
                 Input::Mouse(data) => win32k::mouse::process_mouse_input(&data),
             }
-            LAST_KEY.store(hal::timer::interrupt_time().max(1), Ordering::Relaxed);
         }
     }
 }
