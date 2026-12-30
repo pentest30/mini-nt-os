@@ -31,16 +31,16 @@ const LANGUAGE_GROUPS_KEY: &str = "\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSe
 const USERS_KEY: &str = "\\REGISTRY\\USER";
 /// Les paramètres régionaux d'un utilisateur, sous sa ruche.
 const INTERNATIONAL_KEY: &str = "Control Panel\\International";
-/// La langue de l'interface d'un utilisateur (`MultiUILanguageId`), sous sa
-/// ruche.
-const DESKTOP_KEY: &str = "Control Panel\\Desktop";
+/// Le bureau d'un utilisateur (son papier peint), et la langue de son
+/// interface (`MultiUILanguageId`), sous sa ruche.
+pub(super) const DESKTOP_KEY: &str = "Control Panel\\Desktop";
 
 /// Les octets de données que tient le tampon d'ExpGetCurrentUserUILanguage
 /// (256, moins l'en-tête de KEY_VALUE_PARTIAL_INFORMATION).
 const UI_LANGUAGE_DATA_MAX: usize = 256 - 12;
 
 /// REG_SZ.
-const REG_SZ: u32 = 1;
+pub(super) const REG_SZ: u32 = 1;
 
 /// Les bits qu'un LCID n'a jamais (BOGUS_LOCALE_ID).
 const BOGUS_LOCALE_ID: u32 = 0xFFFF_0000;
@@ -170,7 +170,7 @@ pub(super) fn nt_query_default_locale(arguments: &[u32]) -> NtStatus {
 /// effectif du thread (celui qu'il emprunte, sinon le jeton primaire de son
 /// processus), sous `\REGISTRY\USER\<SID>` ; sous `\REGISTRY\USER\.DEFAULT`
 /// si sa ruche n'est pas chargée.
-fn user_key(path: &str) -> Result<Arc<Object<cm::Key>>, NtStatus> {
+pub(super) fn user_key(path: &str) -> Result<Arc<Object<cm::Key>>, NtStatus> {
     let open = |path: &str| ob::namespace().open(path, None, Some(&cm::KEY_TYPE), abi::object::OBJ_CASE_INSENSITIVE);
     let thread = ps::ethread::current_thread().expect("a system service outside a Ps thread");
     let token = match thread.impersonation() {

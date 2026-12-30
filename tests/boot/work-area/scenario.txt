@@ -7,7 +7,7 @@
 # screen, a full-screen application for explorer): the taskbar keeps its
 # room with SPI_SETWORKAREA. As ReactOS (sysparams.c,
 # UserSystemParametersInfo: the primary monitor's rcWork, SpiGet, SpiSet;
-# sys::user::nt_user_system_parameters_info, win32k::monitor::set_work_area):
+# sys::sysparams::nt_user_system_parameters_info, win32k::monitor::set_work_area):
 # 1. TRUE and the whole screen (no taskbar takes room from it);
 # 2. the same rectangle as GetMonitorInfo's rcWork;
 # 3. uiParam ignored;
