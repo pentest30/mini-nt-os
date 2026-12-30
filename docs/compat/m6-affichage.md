@@ -108,7 +108,10 @@ redonne les 31 couleurs, une à une. Un profil neuf n'en a aucune : le bureau ga
 - **Une couleur du système ne change pas de pinceau.** Les programmes gardent le handle que GetSysColorBrush leur a donné :
   le noyau remplace l'objet derrière ce handle.
 - **Les titres, les menus et les barres d'état** prennent les polices du profil. Une taille de titre qui change refait le
-  cadre de chaque fenêtre (SWP_FRAMECHANGED).
+  cadre de chaque fenêtre (SWP_FRAMECHANGED). Celle d'un autre thread le refait elle-même, quand il lit sa file
+  (`queue::QueueEvent::FrameChanged`) : ReactOS l'attend, et un programme qui ne répond plus y bloque « Apply ».
+- **Un premier effet enregistré garde les autres.** Sans `UserPreferencesMask` dans le profil, le noyau part du masque par
+  défaut ; ReactOS part de 0, et un seul réglage éteint tous les autres à la session suivante.
 - **`userinit` redonne des couleurs déjà en place** : rien n'est repeint quand rien ne change.
 
 ### Ce que le profil change
@@ -119,7 +122,7 @@ titre de 18 pixels au lieu de 19, et des icônes tous les 75 pixels au lieu de 6
 ### Le vérifier
 
 - `system-colors` (`tests/native/syscolr1.c`) : SetSysColors et les pinceaux, les tailles et les polices lues, écrites,
-  relues du registre, puis les pixels du cadre d'une fenêtre.
+  relues du registre, puis les pixels du cadre d'une fenêtre ; un thread qui ne lit plus ses messages ne retient rien.
 - `desktop-appearance` : le vrai panneau, ouvert depuis le bureau par Win+R et « control desk.cpl,,2 ». La combinaison
   Brick y est choisie au clavier. Le courant est coupé une fois tout écrit, et le bureau rouge et la barre des tâches beige
   sont encore là au démarrage suivant.

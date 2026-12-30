@@ -39,8 +39,9 @@
 //! Les événements de la file ([`QueueEvent`], `dwQEvent` : POSTEVENT_SAW,
 //! WM_ASYNC_SETACTIVEWINDOW, et POSTEVENT_DAW) disent au thread, posté par
 //! un autre, d'activer une de ses fenêtres ou de se désactiver
-//! (`crate::input`) : ce qui envoie des messages à ses fenêtres se fait dans
-//! son thread. PeekMessage, GetMessage et WaitMessage les traitent quand
+//! (`crate::input`), ou de recalculer le cadre d'une fenêtre
+//! (`crate::winpos::frames_changed`) : ce qui envoie des messages à ses
+//! fenêtres se fait dans son thread. PeekMessage, GetMessage et WaitMessage les traitent quand
 //! aucun message posté ni aucune entrée ne sort, avant WM_PAINT et WM_TIMER
 //! (co_IntPeekMessage, handle_internal_events) ; ils ne sortent jamais.
 //!
@@ -162,7 +163,7 @@ pub enum Peeked {
 }
 
 /// Un événement de la file (`dwQEvent`), qu'un autre thread y a posté pour
-/// ce que le thread doit faire lui-même de son activation
+/// ce que le thread doit faire lui-même de ses fenêtres
 /// (handle_internal_events).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueueEvent {
@@ -175,6 +176,10 @@ pub enum QueueEvent {
     /// POSTEVENT_DAW : le thread a perdu le premier plan au profit du thread
     /// `tid` (IntDeactivateWindow, `crate::input::deactivate_thread`).
     Deactivate { tid: u32 },
+    /// La taille des cadres a changé (SPI_SETNONCLIENTMETRICS) : la fenêtre
+    /// `hwnd` du thread recalcule sa zone cliente
+    /// (`crate::winpos::frame_changed`).
+    FrameChanged { hwnd: u32 },
 }
 
 /// Ce que tient une file.
@@ -338,7 +343,10 @@ impl QueueState {
     /// sont plus elle.
     pub fn remove_window_messages(&mut self, hwnd: u32) -> Vec<Arc<crate::sent::SentMessage>> {
         self.posted.retain(|message| message.hwnd != hwnd);
-        self.events.retain(|event| !matches!(event, QueueEvent::Activate { hwnd: target, .. } if *target == hwnd));
+        self.events.retain(|event| match event {
+            QueueEvent::Activate { hwnd: target, .. } | QueueEvent::FrameChanged { hwnd: target } => *target != hwnd,
+            QueueEvent::Deactivate { .. } => true,
+        });
         self.input.retain(|message| input_bit(message) == QS_KEY || message.hwnd != hwnd);
         let (gone, kept): (Vec<_>, Vec<_>) = self.sent.drain(..).partition(|sent| sent.hwnd == hwnd);
         self.sent = kept.into();
@@ -378,8 +386,13 @@ impl QueueState {
         self.refresh();
     }
 
-    /// MsqPostMessage d'un événement (QS_EVENT) : `event` après les autres.
+    /// MsqPostMessage d'un événement (QS_EVENT) : `event` après les autres. Un
+    /// cadre à recalculer n'y est qu'une fois : un thread qui ne lit plus sa
+    /// file n'en accumule pas.
     pub fn post_event(&mut self, event: QueueEvent) {
+        if matches!(event, QueueEvent::FrameChanged { .. }) && self.events.contains(&event) {
+            return;
+        }
         self.events.push_back(event);
     }
 
@@ -672,7 +685,8 @@ pub fn post_event(thread: &ThreadInfo, event: QueueEvent) {
 
 /// handle_internal_events : le thread courant `thread` fait ce que disent
 /// les événements de sa file, dans l'ordre ([`crate::input::activate_event`],
-/// [`crate::input::deactivate_thread`]) ; rend s'il y en avait.
+/// [`crate::input::deactivate_thread`], [`crate::winpos::frame_changed`]) ;
+/// rend s'il y en avait.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans le thread, sans rien tenir (des rappels).
@@ -685,6 +699,7 @@ pub fn process_events(thread: &ThreadInfo) -> bool {
                 crate::input::activate_event(thread, hwnd, foreground_from);
             }
             QueueEvent::Deactivate { tid } => crate::input::deactivate_thread(thread, tid),
+            QueueEvent::FrameChanged { hwnd } => crate::winpos::frame_changed(hwnd),
         }
     }
     any
@@ -1287,6 +1302,24 @@ mod tests {
         queue.post_event(activate(7));
         queue.clear();
         assert_eq!(queue.take_event(), None);
+    }
+
+    #[test]
+    fn a_frame_to_compute_waits_once_for_each_window() {
+        let mut queue = QueueState::default();
+        let frame = |hwnd| QueueEvent::FrameChanged { hwnd };
+        for hwnd in [7, 9, 7, 9, 11] {
+            queue.post_event(frame(hwnd));
+        }
+        // The thread's activation does not touch them; a destroyed window
+        // takes its own.
+        queue.remove_activations();
+        assert!(!queue.remove_deactivations());
+        queue.remove_window_messages(9);
+        assert_eq!([queue.take_event(), queue.take_event()], [Some(frame(7)), Some(frame(11))]);
+        assert_eq!(queue.take_event(), None);
+        queue.post_event(frame(7));
+        assert_eq!(queue.take_event(), Some(frame(7)), "again, once the first is done");
     }
 
     #[test]

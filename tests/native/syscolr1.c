@@ -17,7 +17,10 @@
  * 6. the grid of the icons and their font;
  * 7. the effects: the flat menus, the dragged windows, the smoothed fonts;
  * 8. what is refused: arrays and records that cannot be read, which change
- *    nothing; no colour at all is no error.
+ *    nothing; no colour at all is no error;
+ * 9. a higher caption while another thread, which has a window, does not read
+ *    its messages: the call does not wait for it, and the frame of its window
+ *    follows when it reads them again.
  * Each result goes to the debug port (DbgPrint), where the scenario looks
  * for it.
  *
@@ -109,6 +112,11 @@ __declspec(dllimport) HANDLE __stdcall GetModuleHandleW(const WCHAR *name);
 __declspec(dllimport) void *__stdcall GetProcAddress(HANDLE module, const char *name);
 __declspec(dllimport) HANDLE __stdcall LoadLibraryW(const WCHAR *name);
 __declspec(dllimport) void __stdcall Sleep(DWORD milliseconds);
+__declspec(dllimport) HANDLE __stdcall CreateThread(void *security, DWORD stack, DWORD(__stdcall *start)(void *),
+                                                    void *param, DWORD flags, DWORD *id);
+__declspec(dllimport) HANDLE __stdcall CreateEventW(void *security, BOOL manual, BOOL set, const WCHAR *name);
+__declspec(dllimport) BOOL __stdcall SetEvent(HANDLE event);
+__declspec(dllimport) DWORD __stdcall WaitForSingleObject(HANDLE object, DWORD milliseconds);
 
 __declspec(dllimport) HANDLE __stdcall CreateDesktopW(const WCHAR *name, const WCHAR *device, void *mode, DWORD flags,
                                                       DWORD access, void *attributes);
@@ -153,7 +161,7 @@ typedef BOOL(__stdcall *UPDATE_PER_USER)(DWORD reserved, BOOL enable);
 #define W 400
 #define H 200
 
-static HANDLE screen;
+static HANDLE screen, desktop;
 static int colour_changes, setting_changes;
 static DWORD last_setting;
 
@@ -171,7 +179,7 @@ static LONG __stdcall window_procedure(HANDLE window, UINT message, DWORD wparam
 /* Like winlogon: the logon process, WinSta0, a desktop, on it. */
 static BOOL take_a_desktop(void)
 {
-    HANDLE station, desktop;
+    HANDLE station;
 
     if (!RegisterLogonProcess(GetCurrentProcessId(), 1))
         return 0;
@@ -198,6 +206,22 @@ static int client_height(HANDLE window)
     return rect.bottom;
 }
 
+/* A thread with a window, which reads no message until `released`. */
+static HANDLE its_window, created, released, followed;
+
+static DWORD __stdcall busy_thread(void *name)
+{
+    SetThreadDesktop(desktop);
+    its_window = CreateWindowExW(0, name, L"Busy", WS_OVERLAPPEDWINDOW | WS_VISIBLE, X + W + 50, Y, W, H, 0, 0, 0, 0);
+    pump();
+    SetEvent(created);
+    WaitForSingleObject(released, 60000);
+    pump();
+    SetEvent(followed);
+    Sleep(0xFFFFFFFF);
+    return 0;
+}
+
 static BOOL same_text(const WCHAR *left, const WCHAR *right)
 {
     while (*left && *left == *right)
@@ -221,7 +245,7 @@ void __stdcall GuiStartup(void)
     RECT all = {0, 0, 8, 8};
     DWORD size, type, mask, error_colours, error_metrics;
     BOOL set, got, same = 1, painted = 1, flat, flat_before, drag, smooth, gradient;
-    int i, before, mine;
+    int i, before, still, mine;
 
     if (!take_a_desktop()) {
         DbgPrint("[system-colors] no desktop: %lu\n", GetLastError());
@@ -334,6 +358,21 @@ void __stdcall GuiStartup(void)
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof read, &read, 0);
     DbgPrint("[system-colors] step 8: %d (%lu), %d (%lu), kept %d, no colour %d\n", set, error_colours, got,
              error_metrics, same && read.caption_height == 30, SetSysColors(0, 0, 0));
+
+    /* 9. Another thread is busy. */
+    created = CreateEventW(0, 0, 0, 0);
+    released = CreateEventW(0, 0, 0, 0);
+    followed = CreateEventW(0, 0, 0, 0);
+    CreateThread(0, 0, busy_thread, (void *)class.name, 0, 0);
+    same = WaitForSingleObject(created, 30000) == 0 && its_window;
+    before = client_height(its_window);
+    metrics.caption_height = 40;
+    set = SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof metrics, &metrics, 0);
+    still = before - client_height(its_window);
+    SetEvent(released);
+    got = WaitForSingleObject(followed, 30000) == 0;
+    DbgPrint("[system-colors] step 9: a busy thread %d, the call back %d, its client area %d lower, then %d %d lower\n",
+             same, set, still, got, before - client_height(its_window));
 
     pump();
     DbgPrint("[system-colors] done\n");

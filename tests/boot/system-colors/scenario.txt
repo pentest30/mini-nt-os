@@ -12,7 +12,9 @@
 # 5. the profile read again;
 # 6. the grid and the font of the icons;
 # 7. the effects, kept in UserPreferencesMask;
-# 8. what cannot be read is refused and changes nothing.
+# 8. what cannot be read is refused and changes nothing;
+# 9. a higher caption does not wait for a thread that reads no message: its
+#    window follows when it reads them again.
 # The panel itself, the desktop of explorer and a restart: the scenario
 # `desktop-appearance`.
 features = test-smss
@@ -30,6 +32,7 @@ expect = [system-colors] step 5: 1, still 30 and -20
 expect = [system-colors] step 6: 1 1, icons every 90 (90), their font -13, told 2 (2e)
 expect = [system-colors] step 7: 1 1, flat menus 0 then 1, gradients 1, dragged whole 0, smooth 1, mask 80020010
 expect = [system-colors] step 8: 0 (998), 0 (998), kept 1, no colour 1
+expect = [system-colors] step 9: a busy thread 1, the call back 1, its client area 0 lower, then 1 10 lower
 expect = [system-colors] done
 
 # RGB, where the COLORREFs above are BGR: the desktop, then the window's
