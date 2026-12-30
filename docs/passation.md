@@ -10,8 +10,11 @@
     proposée. Une petite DLL de Mino, `MINOTHEM.DLL`, enregistre `uxtheme` à la place du service Themes, que le `user32` de
     ReactOS refuse sous la version d'XP. Aucun binaire de ReactOS n'est modifié.
   - **Vérifié** le 2026-12-30 : `visual-styles`, `track-mouse`, `desktop-theme` (nouveaux), `bitmap`,
-    `class-null-instance`, `desktop-appearance` et les scénarios voisins (Intel, WHPX) ; à la main, les quatre thèmes l'un après
-    l'autre dans une même session, le menu Démarrer, l'explorateur, le Bloc-notes, puis le retour au classique.
+    `class-null-instance`, `desktop-appearance`, `callwndproc`, `caption`, `cbt-hook`, `close-button` et `cursor` (Intel, WHPX) ;
+    les tests hôte de `win32k`, `abi` et `xtask` ; à la main, les quatre thèmes l'un après l'autre dans une même session, le
+    menu Démarrer, l'explorateur, le Bloc-notes, puis le retour au classique.
+  - **À savoir** : `uxtheme` entre maintenant dans chaque programme de la session, thème choisi ou non. Un programme figé
+    bloque « Apply » quand on change de thème (un défaut de ReactOS, décrit dans `m6-affichage.md`).
   - **Pas fait** : une console garde son cadre classique, comme dans ReactOS ; les effets des menus (fondu, ombres).
 - **Une fenêtre peut ne plus être un rectangle** (`claude/fenetres-decoupees`, M6, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 63). C'est la première moitié des thèmes visuels, qui arrondissent

@@ -223,6 +223,8 @@ affiche 5.1 (ADR-003) : l'appel échoue, sans message, et aucun thème ne s'affi
 | Le bouton qui s'éclaire sous la souris et s'éteint quand elle part (TrackMouseEvent) | `win32k::trackmouse` |
 | Les pinceaux de tout bitmap : le fond des pages d'un dialogue | `win32k::gdi::brush` |
 | ExcludeClipRect : un contrôle peint son bord sans toucher à son contenu | `win32k::gdi::dc::exclude_clip_rect` |
+| La classe de fenêtre que l'aperçu du panneau crée et retire à chaque thème (UnregisterClass) | `win32k::class` |
+| La table des couleurs d'une image de 8 bits (GetDIBColorTable) | `win32k::gdi::dibits::color_table` |
 | Les fenêtres découpées | [`m6-fenetres.md`](m6-fenetres.md), étape 63 |
 
 ### Le disque
@@ -251,3 +253,6 @@ panneau, la barre des tâches, le menu Démarrer, le Bloc-notes, puis le retour 
 - WM_NCUAHDRAWFRAME, que le noyau n'envoie pas : ReactOS non plus.
 - Le délai et la zone de WM_MOUSEHOVER dans le registre : 400 ms et 4 pixels, toujours.
 - Une console garde son cadre classique : `csrss` ne charge pas le crochet, dans ReactOS non plus.
+- **Un programme figé bloque « Apply »** quand on change de thème. `uxtheme` annonce le thème à chaque fenêtre par un
+  SendMessage ordinaire, qui attend la réponse (`UXTHEME_broadcast_theme_changed`). C'est un défaut de ReactOS ; le noyau
+  n'y peut rien. Les couleurs et les tailles, elles, n'attendent pas (plus haut).
