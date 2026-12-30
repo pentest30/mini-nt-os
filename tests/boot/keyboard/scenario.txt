@@ -18,6 +18,10 @@
 # from its window (SetFocus(NULL)), and A, typed, is a system key for the
 # active window (WM_SYSKEYDOWN, WM_SYSKEYUP), after which SetFocus gives it
 # back.
+# Before its window, GetKeyboardLayout: a thread has the default layout from
+# its first call to win32k (InitThreadCallback), in its TEB too. Firefox 3.6
+# asks for it to build its key tables: given 0, it built none, and its first
+# Ctrl + letter typed a character read before them.
 features = test-smss
 requires = userland, native
 initial-command = KEYS1.EXE
@@ -29,6 +33,7 @@ keys = [keys] unfocused => a
 
 expect = [keys] on WinSta0\Default
 expect = [keys] LoadKeyboardLayoutW: loaded
+expect = [keys] GetKeyboardLayout: this thread's yes; another thread's yes there, yes from here, yes in its TEB, code page 1252; no thread's 00000000
 expect = [keys] WM_ACTIVATE 1
 expect = [keys] WM_SETFOCUS
 expect = [keys] waiting

@@ -2634,6 +2634,28 @@ rétablit à sa taille normale : un écart voulu.
 Le scénario `minmax` lit les deux drapeaux dans le WM_WINDOWPOSCHANGED de SW_MINIMIZE, SW_RESTORE (depuis réduite, puis
 depuis agrandie) et SW_SHOWMAXIMIZED.
 
+## Étape 59 : la disposition de clavier d'un thread (GetKeyboardLayout), et Ctrl+lettre dans Firefox 3.6
+
+Signalé par le mainteneur le 2026-12-29 : dans Firefox 3.6, le premier Ctrl+A d'un champ y écrivait un caractère étrange
+(U+E744 dans un essai) au lieu de tout sélectionner. Les suivants marchaient.
+
+Firefox demande sa disposition par GetKeyboardLayout, et n'en lit les tables que si elle diffère de celle qu'il connaît, 0
+au départ (`KeyboardLayout::LoadLayout`). Mino n'avait pas ce service (NtUserCallOneParam 0x28) et rendait 0 : Firefox ne
+lisait rien, et ses variables gardaient leur valeur de départ, qui n'est pas « aucune touche morte ». Avec Ctrl, il
+cherchait la touche morte numéro 0 dans une table, avant son début.
+
+Un thread qui devient GUI reçoit maintenant la disposition par défaut (la première chargée, `keyboard::default_layout`), sa
+page de code et les deux dans son `CLIENTINFO`, comme InitThreadCallback de ReactOS. GetKeyboardLayout rend la disposition
+du thread courant (0), ou celle d'un autre thread du même bureau (`keyboard::thread_layout`) ; 0 pour les autres.
+
+Le scénario `keyboard` la demande pour son thread, pour un second thread qui n'a rien chargé (de l'intérieur et du
+premier), et pour un numéro qui n'est pas tout à fait le sien : 0, NT ignorant ailleurs ses deux derniers bits.
+
+**Vu au passage, pas corrigé.** Une touche tenue avec Ctrl ne donne pas de WM_CHAR quand la disposition n'a pas de colonne
+pour Ctrl : `kbdtables::Tables::translate_char` s'arrête là où ReactOS continue et rend le caractère de contrôle (Ctrl+A : 1).
+Un champ de saisie de `user32` copie et colle sur ces caractères : Ctrl+C et Ctrl+V n'y font rien, quand Ctrl+Inser et
+Maj+Inser marchent (essayé le 2026-12-30 dans « Create New Task » du gestionnaire des tâches). NtUserMapVirtualKeyEx et
+NtUserVkKeyScanEx manquent aussi.
 ## Étape 60 : les pinceaux à motif (CreatePatternBrush), et la barre de défilement de Firefox 52
 
 Signalé le 2026-12-29 : le fond des barres de défilement de Firefox 52 était noir. Firefox le peint avec un pinceau dont le

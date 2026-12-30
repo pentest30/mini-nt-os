@@ -519,6 +519,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   section partagée), que GetClassLong lit : la barre des tâches y prend l'icône d'un bouton ; scénario `icons`.
   M6, étape 57 : une fenêtre réduite, agrandie ou rétablie a `SWP_STATECHANGED` et `SWP_FRAMECHANGED` dans son
   WM_WINDOWPOSCHANGED (`winpos::STATE_CHANGED`), un écart voulu avec ReactOS ; scénario `minmax`.
+  M6, étape 59 : un thread qui devient GUI a la disposition de clavier par défaut (`keyboard::default_layout`, `CLIENTINFO`)
+  et GetKeyboardLayout la rend (`keyboard::thread_layout`) ; à 0, Firefox 3.6 tapait un caractère étrange à Ctrl et une
+  lettre ; scénario `keyboard`.
   Le panneau Affichage ([`docs/compat/m6-affichage.md`](docs/compat/m6-affichage.md)), le papier peint :
   SPI_SETDESKWALLPAPER et SPI_GETDESKWALLPAPER (`sys::sysparams`, où est tout NtUserSystemParametersInfo),
   `win32k::wallpaper` (le BMP que le panneau a converti par `gdiplus`, lu dans une section du noyau ; centré, en mosaïque,
