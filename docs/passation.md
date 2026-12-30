@@ -1,5 +1,18 @@
 # Notes de passation
 
+- **Les quatre thèmes visuels de ReactOS marchent** (`claude/themes-visuels`, M6, `win32k`, `ntoskrnl`, `abi`, `xtask` ;
+  [`compat/m6-affichage.md`](compat/m6-affichage.md#les-thèmes-visuels) et [`compat/m6-fenetres.md`](compat/m6-fenetres.md),
+  étape 64). On choisit Lautus, Lunar, Mizu ou Modern dans le panneau Affichage : les titres, les boutons et la barre des tâches
+  changent aussitôt, et le thème est là après un redémarrage.
+  - **Fait** : le crochet d'API de USER, par lequel `uxtheme` dessine dans chaque programme ; TrackMouseEvent, UnregisterClass,
+    GetDIBColorTable, ExcludeClipRect, les pinceaux de tout bitmap.
+  - **À trancher par le mainteneur** : [ADR-037](03-decisions.md#adr-037--thèmes-visuels--le-crochet-duxtheme-est-enregistré-par-une-dll-de-mino-que-winlogon-charge-au-démarrage),
+    proposée. Une petite DLL de Mino, `MINOTHEM.DLL`, enregistre `uxtheme` à la place du service Themes, que le `user32` de
+    ReactOS refuse sous la version d'XP. Aucun binaire de ReactOS n'est modifié.
+  - **Vérifié** le 2026-12-30 : `visual-styles`, `track-mouse`, `desktop-theme` (nouveaux), `bitmap`,
+    `class-null-instance`, `desktop-appearance` et les scénarios voisins (Intel, WHPX) ; à la main, les quatre thèmes l'un après
+    l'autre dans une même session, le menu Démarrer, l'explorateur, le Bloc-notes, puis le retour au classique.
+  - **Pas fait** : une console garde son cadre classique, comme dans ReactOS ; les effets des menus (fondu, ombres).
 - **Une fenêtre peut ne plus être un rectangle** (`claude/fenetres-decoupees`, M6, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 63). C'est la première moitié des thèmes visuels, qui arrondissent
   les coins des titres.
@@ -8,7 +21,6 @@
   - **Vérifié** le 2026-12-30 : `window-region` (nouveau) et `defer-window-pos` (AMD, Intel) ; `gui`, `layered-window`,
     `minmax`, `scrollex`, `destroy`, `shell-hooks`, `window-menu` et `desktop-appearance` (Intel, WHPX) ; les tests hôte de `win32k`.
   - **Pas fait** : CreateEllipticRgn, CreateRoundRectRgn, PtInRegion, EqualRgn.
-  - **Ensuite** : les crochets d'`uxtheme`, le service Themes et les fichiers des thèmes.
 - **Un lecteur de CD SATA** (`claude/m9-cd-sata`, M9, `drivers/storage/ahci`, `ntoskrnl`, `xtask` ;
   [`compat/m9-cd.md`](compat/m9-cd.md)), celui de la plupart des PC et des machines virtuelles d'aujourd'hui. Mino le laissait.
   - **Fait** : `ahci::cd::CdDrive`, la commande PACKET derrière un contrôleur AHCI, les secteurs en DMA. La lettre, le changement de
@@ -68,8 +80,6 @@
     une coupure de courant après laquelle plus rien n'est tapé) ; à la main, l'aperçu en petit et en grand.
   - **À savoir** : `winlogon` lit toujours « éteint ». Il a son propre décompte, et lancerait un second écran de veille.
   - **Pas fait** : le mot de passe au retour, que le `msgina` de ReactOS ne demande jamais.
-  - **Ensuite** : les thèmes visuels, étudiés et pas écrits
-    ([ce qu'il faut](compat/m6-affichage.md#les-thèmes-visuels)). Le mainteneur décide.
 
 - **Un PC chargé n'arrête plus le démarrage sur l'auto-test du quantum** (`claude/dreamy-euclid-342b73`, M9, `ke`, `ntoskrnl`,
   `hal` ;
@@ -3600,7 +3610,7 @@ revenait sur la fonction ; et les clics du scénario ne répètent plus le même
   `queue::the_last_sent_message_out_clears_its_change_bit`) vise ce symptôme : vérifier que `display2.c` peut se
   passer de son contournement.
   **Dettes** : NtGdiPolyPolyDraw, NtGdiSetLayout, NtUserSetParent, SPI_GETKEYBOARDCUES (0x100A),
-  NtUserSetThreadState, NtUserSetActiveWindow, NtUserUnregisterClass (vus dans le panneau, sans effet sur le
+  NtUserSetThreadState, NtUserSetActiveWindow (vus dans le panneau, sans effet sur le
   parcours) ; CDS_FULLSCREEN et le retour au mode du registre à la fin du processus ; ClipCursor ; le
   `VisRectRegion` chez le client d'un DC ouvert sur l'écran ; « Advanced… » du panneau ; essayer sous VirtualBox (VBoxVGA : la mémoire vidéo n'est pas lue,
   seuls les modes qui tiennent où celui du micrologiciel tient).

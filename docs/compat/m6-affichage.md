@@ -230,17 +230,21 @@ affiche 5.1 (ADR-003) : l'appel échoue, sans message, et aucun thème ne s'affi
 - **Les thèmes** : `WINDOWS\Resources\Themes`, 1 à 3 Mio chacun. Chaque fichier porte sa licence : GPL 2.0 pour Lautus,
   Lunar et Mizu, GPL 3.0 pour Modern. Ce sont ceux que ReactOS publie. Leurs crédits nomment des modèles : « Luna Inspirat »,
   un thème d'amateur, pour Lautus dont Lunar et Mizu descendent, et l'allure de Windows 10 pour Modern.
-- **`comctl32` version 6** (`WINDOWS\winsxs`) : les contrôles qu'un thème dessine. Sans lui, les boutons des dialogues et le
-  bouton Démarrer restent classiques.
+- **`comctl32` versions 5.82 et 6** (`WINDOWS\winsxs`) : la 6 a les contrôles qu'un thème dessine. Sans elle, les boutons des
+  dialogues et le bouton Démarrer restent classiques. La 5.82 va avec : un programme sans manifeste la demande dès que ce
+  répertoire existe, et avec la 6 seule, `minoinit` s'arrêtait pendant l'installation.
 - **`MINOTHEM.DLL`** et son entrée `Winlogon\Notify` (`tools/mkhive/mino.inf`).
 
 ### Le vérifier
 
 - `visual-styles` (`tests/native/theme1.c`) : le crochet posé, un thème appliqué comme le fait le panneau, la fenêtre
   découpée, une seconde fenêtre, puis le thème et le crochet retirés, avec les pixels à chaque pas.
-- `desktop-theme` : le vrai panneau, ouvert depuis le bureau par Win+R. Lautus y est choisi au clavier. Le courant est coupé
-  une fois tout écrit, et le thème est encore là au démarrage suivant.
+- `desktop-theme` : le vrai panneau, ouvert depuis le bureau par Win+R. Lautus puis Lunar y sont choisis au clavier. Le
+  courant est coupé une fois tout écrit, et Lunar est encore là au démarrage suivant.
 - `track-mouse` (`tests/native/trackms1.c`) : TrackMouseEvent, dont les réponses sont celles mesurées sur Windows 11.
+
+À la main, le 2026-12-30, dans une même session : les quatre thèmes l'un après l'autre par « Apply », leur aperçu dans le
+panneau, la barre des tâches, le menu Démarrer, le Bloc-notes, puis le retour à « Classic Theme ».
 
 ### Pas encore
 

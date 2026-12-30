@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 137 | 296 |
-| win32k | 252 | 737 |
+| win32k | 254 | 737 |
 
 ## ntoskrnl
 
@@ -442,7 +442,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x107b` | `NtGdiDescribePixelFormat` | 4 | ✅ |
 | `0x107c` | `NtGdiGetPerBandInfo` | 2 |  |
 | `0x107d` | `NtGdiDoBanding` | 4 |  |
-| `0x107e` | `NtGdiDoPalette` | 6 |  |
+| `0x107e` | `NtGdiDoPalette` | 6 | ✅ |
 | `0x107f` | `NtGdiDrawEscape` | 4 |  |
 | `0x1080` | `NtGdiEllipse` | 5 | ✅ |
 | `0x1081` | `NtGdiEnableEudc` | 1 |  |
@@ -886,7 +886,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x1237` | `NtUserUnhookWinEvent` | 1 |  |
 | `0x1238` | `NtUserUnloadKeyboardLayout` | 1 |  |
 | `0x1239` | `NtUserUnlockWindowStation` | 1 |  |
-| `0x123a` | `NtUserUnregisterClass` | 3 |  |
+| `0x123a` | `NtUserUnregisterClass` | 3 | ✅ |
 | `0x123b` | `NtUserUnregisterUserApiHook` | 0 | ✅ |
 | `0x123c` | `NtUserUnregisterHotKey` | 2 | ✅ |
 | `0x123d` | `NtUserUpdateInputContext` | 3 |  |

@@ -42,7 +42,7 @@ s'arrêtait ensuite à NtUserCreateWindowEx (étape 2).
 Écarts : ni objets curseur et icône (les handles sont gardés, `spicn` et `spcur` restent nuls), ni pinceaux (un
 pinceau du système vaut sa couleur plus un, comme pour la classe du bureau) ; le nom de menu reste dans le client
 (les pointeurs de `CLSMENUNAME`) ; le compte des fenêtres d'une classe n'est pas tenu dans le `CLS` ; pas de
-`atomSysClass` dans le `SERVERINFO` ; ni désenregistrement (NtUserUnregisterClass), ni procédures d'appel (une
+`atomSysClass` dans le `SERVERINFO` ; ni désenregistrement (fait à l'étape 64), ni procédures d'appel (une
 classe Unicode demandée en ANSI rend sa procédure, journalisé une fois).
 
 Tests : hôte (`win32k::atom` : casse, atomes entiers, longueurs, références et réutilisation ; `win32k::class` :
@@ -2128,8 +2128,7 @@ scénario `dialog`.
 Pas encore : plusieurs écrans, le panoramique (`dmPanningWidth`), CDS_FULLSCREEN et le retour au mode du registre à
 la fin du processus (UserDisplayNotifyShutdown), ClipCursor ; les attributs chez le client d'un DC de tout l'écran
 gardent l'ancien `VisRectRegion` jusqu'à ce qu'il soit repris. Vu dans le panneau, pas fait : NtGdiPolyPolyDraw, NtGdiSetLayout,
-NtUserSetParent, SPI_GETKEYBOARDCUES (0x100A), NtUserSetThreadState, NtUserSetActiveWindow,
-NtUserUnregisterClass ; « Advanced… » (les pages de propriétés du pilote) n'est pas essayé.
+NtUserSetParent, SPI_GETKEYBOARDCUES (0x100A), NtUserSetThreadState, NtUserSetActiveWindow ; « Advanced… » (les pages de propriétés du pilote) n'est pas essayé.
 
 Vu en chemin : MsgWaitForMultipleObjects d'un thread qui a reçu un message envoyé rend aussitôt « entrée », sans
 fin (3,8 millions de tours en 180 s, même avec le seul QS_SENDMESSAGE) : l'événement de la file reste signalé
@@ -2861,3 +2860,68 @@ la fenêtre de derrière. Il ne dit pas qui détruit la région donnée : `user3
 
 CreateEllipticRgn, CreateRoundRectRgn, PtInRegion, EqualRgn, ExtCreateRegion avec une matrice qui tourne, et
 ChildWindowFromPoint.
+
+## Étape 64 : ce que les thèmes visuels demandent à win32k (RegisterUserApiHook, TrackMouseEvent, UnregisterClass, les pinceaux de tout bitmap)
+
+`uxtheme` dessine les fenêtres d'un thème dans chaque programme. Le noyau doit l'y faire entrer, puis ne plus peindre le
+cadre à sa place. Le reste (le panneau, le disque, la DLL qui enregistre `uxtheme`) est dans
+[`m6-affichage.md`](m6-affichage.md#les-thèmes-visuels).
+
+### Le noyau
+
+| Quoi | Où |
+|---|---|
+| RegisterUserApiHook : la DLL enregistrée, chargée une fois par processus | `win32k::apihook` |
+| Le rappel ClientLoadLibrary de `user32` | `win32k::callback` |
+| Un programme déjà ouvert charge la DLL quand il traite ses messages | `win32k::sent::ask_api_hook` |
+| WM_NCUAHDRAWCAPTION : la fenêtre redessine son titre | `win32k::paint::repaint_caption` |
+| La barre de menus dessinée dans le DC d'`uxtheme` (NtUserPaintMenuBar) | `win32k::menubar::paint_into` |
+| TrackMouseEvent, WM_MOUSELEAVE, WM_MOUSEHOVER | `win32k::trackmouse` |
+| Un pinceau de tout bitmap, en couleurs ou non | `win32k::gdi::brush::Tile` |
+| ExcludeClipRect | `win32k::gdi::dc::exclude_clip_rect` |
+| GetDIBColorTable (NtGdiDoPalette) | `win32k::gdi::dibits::color_table` |
+| UnregisterClass | `win32k::class::ClassLists::unregister` |
+
+- **Un seul crochet à la fois.** Une seconde inscription est refusée. Il part avec le processus qui l'a posé.
+- **Le noyau ne sait pas si un thème est choisi.** Tant que le crochet est là, il demande le titre à la fenêtre ; sans thème,
+  `uxtheme` rend le message à DefWindowProc, et le cadre classique revient.
+- **`csrss` n'est jamais accroché**, comme dans ReactOS : une console garde son cadre classique.
+- **Un pinceau copie son bitmap à sa création**, dans 4 millions de pixels au plus (un écran de 2560 × 1600).
+
+### TrackMouseEvent
+
+Ses réponses ont été mesurées sur Windows 11 le 2026-12-30, avec les mêmes appels :
+
+| Appel | Réponse |
+|---|---|
+| Taille de la structure fausse | `ERROR_INVALID_PARAMETER` |
+| Drapeau inconnu, même avec TME_QUERY | `ERROR_INVALID_FLAGS` |
+| Fenêtre inconnue ou nulle | `ERROR_INVALID_WINDOW_HANDLE` |
+| TME_LEAVE, la souris ailleurs | WM_MOUSELEAVE aussitôt |
+| TME_HOVER, la souris ailleurs | rien |
+
+### Trois défauts que les thèmes ont montrés
+
+| Ce qu'on voyait | La cause |
+|---|---|
+| Lunar sans titres ni bas de cadre ; un reste de l'ancienne barre des tâches en changeant de thème | Pour une image sans marges, `gdi32` copie d'abord des coins de 0 × 0 pixel, et ne dessine rien si cette copie échoue. TransparentBlt refusait une étendue nulle ; il réussit maintenant sans rien peindre, comme dans ReactOS (Windows 11 rend FALSE, mais son `gdi32` ne fait pas cet appel) |
+| La barre d'état de Lunar rouge | `gdi32` recopie la table des couleurs d'une image de 8 bits par GetDIBColorTable, que Mino n'avait pas : la copie avait des couleurs au hasard |
+| L'aperçu du panneau classique dès le deuxième thème choisi | `uxtheme` enregistre une classe à chaque aperçu, puis la retire. UnregisterClass n'existait pas, et le deuxième enregistrement échouait |
+
+UnregisterClass répond comme Windows 11, mesuré le même jour : `ERROR_CLASS_HAS_WINDOWS` tant qu'une fenêtre est de cette
+classe, `ERROR_CLASS_DOES_NOT_EXIST` pour une classe inconnue, celle d'une autre instance, et celles de `user32` (« Button »),
+que ReactOS laisse retirer.
+
+### Le vérifier
+
+- `visual-styles` (`tests/native/theme1.c`) et `desktop-theme` : [`m6-affichage.md`](m6-affichage.md#les-thèmes-visuels).
+- `track-mouse` (`tests/native/trackms1.c`) : les réponses du tableau, puis une souris qui s'arrête et qui part.
+- `bitmap` : un pinceau de 5 × 3 pixels en couleurs, dans une DIB section et dans une fenêtre, et un de 16 × 1 en noir et blanc ;
+  GetDIBColorTable, d'une DIB section et de sa copie ; TransparentBlt de 0 × 0 pixel.
+- `class-null-instance` : UnregisterClass, refusé puis accepté, et la classe enregistrée de nouveau.
+
+### Pas encore
+
+WM_NCUAHDRAWFRAME (ReactOS ne l'envoie pas non plus), SPI_SETMOUSEHOVERTIME et la taille de la zone d'arrêt, le motif d'un
+pinceau dans un BitBlt avec source, NtGdiSetLayout, les chemins de GDI (BeginPath) ; les autres fonctions de NtGdiDoPalette
+(SetDIBColorTable, les palettes logiques).
