@@ -1,5 +1,12 @@
 # Notes de passation
 
+- **Les pinceaux à motif se peignent** (`claude/pinceaux-a-motif`, M9, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 60). Le fond des barres de défilement de Firefox 52 était noir.
+  - **Fait** : CreatePatternBrush d'un bitmap monochrome de 8 × 8 pixels ; SetBrushOrgEx, en lot et par NtGdiSetBrushOrg.
+  - **Pas fait** : un motif en couleurs ou d'une autre taille (peint en noir, journalisé une fois).
+  - **Vérifié** le 2026-12-30 : `bitmap` (AMD, Intel ; échoue si le motif n'est pas lu) ; à la main dans VirtualBox, la barre de
+    défilement de Firefox 52.
+
 - **Firefox 52.9, le dernier pour XP, s'utilise** (`claude/m9-firefox-52`, M9, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étapes 53 à 57). Il ouvre les sites `https` d'aujourd'hui, que
   Firefox 3.6 ne peut plus joindre.

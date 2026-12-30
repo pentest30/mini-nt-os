@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 137 | 296 |
-| win32k | 241 | 737 |
+| win32k | 242 | 737 |
 
 ## ntoskrnl
 
@@ -582,7 +582,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x1107` | `NtGdiSetBitmapDimension` | 4 |  |
 | `0x1108` | `NtGdiSetBoundsRect` | 3 |  |
 | `0x1109` | `NtGdiSetBrushAttributes` | 2 |  |
-| `0x110a` | `NtGdiSetBrushOrg` | 4 |  |
+| `0x110a` | `NtGdiSetBrushOrg` | 4 | ✅ |
 | `0x110b` | `NtGdiSetColorAdjustment` | 2 |  |
 | `0x110c` | `NtGdiSetColorSpace` | 2 |  |
 | `0x110d` | `NtGdiSetDeviceGammaRamp` | 2 |  |
