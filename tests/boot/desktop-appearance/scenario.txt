@@ -42,6 +42,8 @@ screen = 640 790 C2BFA5
 screen-wait = 60
 
 forbid = *** STOP:
+# The names of the schemes and of their sizes come from it.
+forbid = LoadLibraryExW(themeui.dll) failing
 # What the page asks; 0x5a (the default keyboard layout) is not of it.
 forbid = NtUserSystemParametersInfo class 0x22 is
 forbid = NtUserSystemParametersInfo class 0x25 is

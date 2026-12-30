@@ -288,12 +288,12 @@ pub(super) fn parameters_action(action: u32, param: u32, pv: u32, win_ini: u32) 
             if !set {
                 return give(u32::from(parameters.preferences & preference != 0));
             }
-            let with = |mask: u32| if pv != 0 { mask | preference } else { mask & !preference };
+            let with = |mask| metrics::with_preference(mask, preference, pv != 0);
             if update {
-                let mask = with(read_word("UserPreferencesMask", REG_BINARY).unwrap_or(0));
+                let mask = with(read_word("UserPreferencesMask", REG_BINARY));
                 store(DESKTOP_KEY, "UserPreferencesMask", REG_BINARY, mask.to_le_bytes().to_vec());
             }
-            metrics::set_parameters(|p| p.preferences = with(p.preferences))
+            metrics::set_parameters(|p| p.preferences = with(Some(p.preferences)))
         }
     };
     if let Err(status) = changed {
