@@ -282,11 +282,19 @@ impl Tables {
     }
 
     /// IntTranslateChar : le caractère de la touche `vk` dans l'état
-    /// `state` (aucun : sans modificateur) ; `None` sans caractère.
+    /// `state` (aucun : sans modificateur), celui de la première table qui en
+    /// a un ; sinon, pour Ctrl et une lettre sans Alt, le caractère de
+    /// contrôle ASCII (1 à 0x1A), que la plupart des dispositions n'ont pas ;
+    /// `None` sans caractère.
     pub fn translate_char(&self, vk: u8, state: Option<&KeyState>) -> Option<Translated> {
         let mut bits = state.map_or(0, |state| self.mod_bits(state));
         let alt_gr = state.is_some_and(|state| self.locale_flags & KLLF_ALTGR != 0 && is_down(state, VK_RMENU));
-        let caplok = if alt_gr { CAPLOKALTGR } else { CAPLOK };
+        let caps_lock = state.is_some_and(|state| is_locked(state, VK_CAPITAL));
+        let shifted_by_caps = match (caps_lock, alt_gr) {
+            (false, _) => 0,
+            (true, false) => CAPLOK,
+            (true, true) => CAPLOKALTGR,
+        };
         // Alt without Ctrl gives the character without Alt.
         if bits & (KBDALT | KBDCTRL) == KBDALT {
             bits &= !KBDALT;
@@ -294,31 +302,33 @@ impl Tables {
         if u16::from(bits) > self.max_mod_bits {
             return None;
         }
-        for table in &self.wchar_tables {
-            let Some(index) = table.rows.iter().position(|row| row.vk == vk) else { continue };
-            let row = &table.rows[index];
-            let mut row_bits = bits;
-            if row.attributes & caplok != 0 && state.is_some_and(|state| is_locked(state, VK_CAPITAL)) {
-                row_bits ^= KBDSHIFT;
-            }
-            let column = usize::from(*self.mod_number.get(usize::from(row_bits))?);
-            let &ch = row.chars.get(column)?;
-            if ch == WCH_NONE {
-                return None;
-            }
-            if ch == WCH_DEAD {
+        let in_layout = self.wchar_tables.iter().find_map(|table| self.char_in(table, vk, bits, shifted_by_caps));
+        in_layout.or_else(|| {
+            let control = state.is_some_and(|state| is_down(state, VK_CONTROL) && !is_down(state, VK_MENU));
+            let letter = vk.is_ascii_uppercase();
+            (letter && control).then(|| Translated { ch: u16::from(vk - b'A' + 1), dead: false, ligature: false })
+        })
+    }
+
+    /// Le caractère de la touche `vk` dans `table`, avec les modificateurs
+    /// `bits` ; Caps Lock, basculée, échange Maj pour une touche qui a
+    /// l'attribut `shifted_by_caps`. `None` si la table n'a pas la touche, ou
+    /// pas de caractère pour ces modificateurs : une autre table peut en avoir
+    /// un.
+    fn char_in(&self, table: &WcharTable, vk: u8, bits: u8, shifted_by_caps: u8) -> Option<Translated> {
+        let index = table.rows.iter().position(|row| row.vk == vk)?;
+        let row = &table.rows[index];
+        let bits = if row.attributes & shifted_by_caps != 0 { bits ^ KBDSHIFT } else { bits };
+        let column = usize::from(*self.mod_number.get(usize::from(bits))?);
+        match *row.chars.get(column)? {
+            WCH_NONE => None,
+            WCH_DEAD => {
                 // The dead character is on the next row, of key 0xFF.
                 let trailer = table.rows.get(index + 1).filter(|next| next.vk == 0xFF)?;
-                return Some(Translated { ch: *trailer.chars.get(column)?, dead: true, ligature: false });
+                Some(Translated { ch: *trailer.chars.get(column)?, dead: true, ligature: false })
             }
-            return Some(Translated { ch, dead: false, ligature: ch == WCH_LGTR });
+            ch => Some(Translated { ch, dead: false, ligature: ch == WCH_LGTR }),
         }
-        // Ctrl + a letter: an ASCII control character, which no table has.
-        let state = state?;
-        if vk.is_ascii_uppercase() && is_down(state, VK_CONTROL) && !is_down(state, VK_MENU) {
-            return Some(Translated { ch: u16::from(vk - b'A' + 1), dead: false, ligature: false });
-        }
-        None
     }
 }
 
@@ -404,6 +414,8 @@ mod tests {
     }
 
     const ACUTE: u16 = 0x00B4;
+    /// VK_OEM_4, `[` on a US keyboard: the key with a Ctrl column.
+    const BRACKET: u8 = 0xDB;
     /// Bit 24 of GetKeyNameText's `lParam`: an extended key.
     const EXTENDED: u32 = 1 << 24;
 
@@ -438,6 +450,7 @@ mod tests {
         rows.extend(row(b'A', CAPLOK, &[u16::from(b'a'), u16::from(b'A'), WCH_NONE, WCH_NONE]));
         rows.extend(row(b'1', 0, &[u16::from(b'1'), u16::from(b'!'), WCH_NONE, WCH_NONE]));
         rows.extend(row(b'E', CAPLOK, &[u16::from(b'e'), u16::from(b'E'), WCH_NONE, 0x20AC]));
+        rows.extend(row(BRACKET, 0, &[u16::from(b'['), u16::from(b'{'), 0x1B, WCH_NONE]));
         rows.extend(row(0xDE, 0, &[WCH_DEAD, u16::from(b'"'), WCH_NONE, WCH_NONE]));
         rows.extend(row(0xFF, 0, &[ACUTE, WCH_NONE, WCH_NONE, WCH_NONE]));
         rows.extend(row(0, 0, &[0, 0, 0, 0]));
@@ -506,7 +519,7 @@ mod tests {
         let tables = tables();
         assert_eq!(tables.vk_to_bit, [(VK_SHIFT, KBDSHIFT), (VK_CONTROL, KBDCTRL), (VK_MENU, KBDALT)]);
         assert_eq!((tables.max_mod_bits, tables.mod_number.len()), (6, 7));
-        assert_eq!((tables.wchar_tables.len(), tables.wchar_tables[0].rows.len()), (1, 5));
+        assert_eq!((tables.wchar_tables.len(), tables.wchar_tables[0].rows.len()), (1, 6));
         assert_eq!(tables.dead_keys.len(), 1);
         assert_eq!((tables.vsc_to_vk.len(), tables.vsc_to_vk_e0.len(), tables.vsc_to_vk_e1.len()), (0x13, 1, 0));
     }
@@ -544,8 +557,58 @@ mod tests {
     #[test]
     fn ctrl_and_a_letter_give_a_control_character() {
         let tables = tables();
-        assert_eq!(tables.translate_char(b'C', Some(&state(&[VK_CONTROL], &[]))).map(|t| t.ch), Some(3));
-        assert_eq!(tables.translate_char(b'C', Some(&state(&[VK_CONTROL, VK_MENU], &[]))), None);
+        let control = |vk, down: &[u8], locked: &[u8]| ch(&tables, vk, &state(down, locked));
+        assert_eq!(control(b'A', &[VK_CONTROL], &[]), Some('\x01'), "its row has no character for Ctrl");
+        assert_eq!(control(b'E', &[VK_CONTROL], &[]), Some('\x05'));
+        assert_eq!(control(b'C', &[VK_CONTROL], &[]), Some('\x03'), "no row at all");
+        assert_eq!(control(b'A', &[VK_CONTROL, VK_SHIFT], &[]), Some('\x01'), "no column for Ctrl+Shift");
+        assert_eq!(control(b'A', &[VK_CONTROL], &[VK_CAPITAL]), Some('\x01'), "Caps Lock changes nothing");
+        assert_eq!(control(b'A', &[VK_CONTROL, VK_SHIFT], &[VK_CAPITAL]), Some('\x01'));
+        assert_eq!(control(b'A', &[VK_CONTROL, VK_MENU], &[]), None, "Ctrl+Alt is AltGr");
+        assert_eq!(control(b'C', &[VK_CONTROL, VK_MENU], &[]), None);
+    }
+
+    #[test]
+    fn ctrl_and_another_key_give_what_the_layout_says() {
+        let tables = tables();
+        assert_eq!(ch(&tables, BRACKET, &state(&[VK_CONTROL], &[])), Some('\x1B'), "its Ctrl column");
+        assert_eq!(ch(&tables, BRACKET, &state(&[VK_CONTROL, VK_SHIFT], &[])), None);
+        assert_eq!(ch(&tables, b'1', &state(&[VK_CONTROL], &[])), None, "a digit is no letter");
+        assert_eq!(ch(&tables, 0xDE, &state(&[VK_CONTROL], &[])), None);
+    }
+
+    /// Ctrl's column of a letter's row, when it has one, wins over the
+    /// control character.
+    #[test]
+    fn a_letter_with_a_ctrl_column_keeps_it() {
+        let mut tables = tables();
+        tables.wchar_tables[0].rows[0].chars[2] = 0x00E6;
+        assert_eq!(ch(&tables, b'A', &state(&[VK_CONTROL], &[])), Some('æ'));
+    }
+
+    /// Without Ctrl+Shift in the layout, Caps Lock leads past its columns.
+    #[test]
+    fn caps_lock_past_the_last_column_leaves_the_control_character() {
+        let mut tables = tables();
+        tables.max_mod_bits = 2;
+        tables.mod_number.truncate(3);
+        assert_eq!(ch(&tables, b'A', &state(&[VK_CONTROL], &[VK_CAPITAL])), Some('\x01'));
+        assert_eq!(ch(&tables, b'A', &state(&[VK_CONTROL, VK_SHIFT], &[])), None, "a combination of no layout");
+    }
+
+    #[test]
+    fn a_key_without_a_character_in_a_table_is_looked_for_in_the_next() {
+        let mut tables = tables();
+        let rows = alloc::vec![
+            Row { vk: b'1', attributes: 0, chars: alloc::vec![u16::from(b'x'), u16::from(b'X'), 0x1F] },
+            Row { vk: 0xDE, attributes: 0, chars: alloc::vec![u16::from(b'y'), WCH_NONE, WCH_NONE] },
+        ];
+        tables.wchar_tables.push(WcharTable { modifications: 3, rows });
+        assert_eq!(ch(&tables, b'1', &state(&[], &[])), Some('1'), "the first table's");
+        assert_eq!(ch(&tables, b'1', &state(&[VK_CONTROL], &[])), Some('\x1F'), "the second one's");
+        // A dead key whose character is missing.
+        tables.wchar_tables[0].rows.retain(|row| row.vk != 0xFF);
+        assert_eq!(ch(&tables, 0xDE, &state(&[], &[])), Some('y'));
     }
 
     #[test]
@@ -644,6 +707,19 @@ mod tests {
         assert_eq!(ch(&tables, b'1', &state(&[VK_SHIFT], &[])), Some('!'));
         assert_eq!(ch(&tables, 0x0D, &none), Some('\r'));
         assert_eq!(ch(&tables, 0x20, &none), Some(' '));
+        let control = |vk, down: &[u8], locked: &[u8]| ch(&tables, vk, &state(down, locked));
+        for vk in b'A'..=b'Z' {
+            let expected = Some(char::from(vk - b'A' + 1));
+            assert_eq!(control(vk, &[VK_CONTROL], &[]), expected);
+            assert_eq!(control(vk, &[VK_CONTROL], &[VK_CAPITAL]), expected);
+            assert_eq!(control(vk, &[VK_CONTROL, VK_SHIFT], &[]), expected);
+            assert_eq!(control(vk, &[VK_CONTROL, VK_MENU], &[]), None);
+        }
+        assert_eq!((control(b'1', &[VK_CONTROL], &[]), control(b'2', &[VK_CONTROL], &[])), (None, None));
+        assert_eq!(control(b'6', &[VK_CONTROL, VK_SHIFT], &[]), Some('\x1E'), "Ctrl+^");
+        assert_eq!(control(BRACKET, &[VK_CONTROL], &[]), Some('\x1B'), "Ctrl+[");
+        assert_eq!(control(0x0D, &[VK_CONTROL], &[]), Some('\n'), "Ctrl+Enter");
+        assert_eq!(control(0x08, &[VK_CONTROL], &[]), Some('\x7F'), "Ctrl+Backspace");
         assert_eq!((tables.key_names.len(), tables.key_names_ext.len()), (52, 23));
         assert_eq!(name(&tables, 0x01 << 16).as_deref(), Some("Esc"));
         assert_eq!(name(&tables, EXTENDED | 0x1D << 16).as_deref(), Some("Right Ctrl"));

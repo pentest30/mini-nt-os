@@ -12,7 +12,9 @@
 # the end); copy, which finds its source (FindFirstFile:
 # NtQueryDirectoryFile, by its name) and copies it; type; dir /b C:\*.TXT
 # (FindFirstFile turns *.TXT into <.TXT, DOS_STAR) and dir C:\; a batch file
-# written by echo, with a variable and if exist; exit. CONCMD1.EXE then
+# written by echo, with a variable and if exist; READ1.EXE again, which
+# Ctrl+C interrupts once, not once for the key and once for its character
+# (WM_CHAR 3), the line begun dropped; exit. CONCMD1.EXE then
 # prints C:\OUT.TXT and C:\DIR.TXT, one numbered line at a time, and
 # C:\LIST.TXT, the names of dir /b, without numbers. The probe waits for smss
 # 10 s after the last key.
@@ -55,7 +57,10 @@ keys = [read] the line: => "C:\T.BAT>> C:\OUT.TXT" ret
 keys = [read] the line: => "copy C:\KERNEL.BIN C:\K.BIN>> C:\LOG.TXT" ret
 keys = [read] the line: => "dir /TC C:\K.BIN>> C:\OUT.TXT" ret
 keys = [read] the line: => "vol>> C:\OUT.TXT" ret
-keys = [read] the line: => "exit" ret
+keys = [read] the line: => "C:\READ1.EXE ctrl" ret
+keys = [read] ready for Ctrl+C => x ctrl-c
+keys = [read] Ctrl+C ended a read => y ret
+keys = [read] CTRL_C_EVENT: => "exit" ret
 
 expect = [concmd] on WinSta0\Default
 expect = [concmd] FILE_BASIC_INFORMATION on a 4-byte boundary: 0
@@ -65,6 +70,7 @@ expect = [read] the console window: visible
 expect = [read] waiting
 expect = [read] ReadConsoleW: 1 (0), 4 characters
 expect = [read] the line: 68 69 0d 0a
+expect = [read] CTRL_C_EVENT: 1 time(s); then 3 characters, the first 79
 expect = [concmd] CMD.EXE: wait 0, exit code
 expect = [concmd] OUT.TXT 1: hello
 expect = [concmd] OUT.TXT 2: MINO=xp

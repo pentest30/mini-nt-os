@@ -1,5 +1,15 @@
 # Notes de passation
 
+- **Ctrl+C et Ctrl+V marchent dans un champ de saisie ordinaire** (`claude/funny-villani-0dd8cb`, M9, `win32k` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 61). Ctrl+C, V, X et Z n'y faisaient rien, dans « Create New
+  Task » par exemple.
+  - **Fait** : Ctrl et une lettre donnent leur caractère de contrôle (WM_CHAR 1 à 0x1A) quand la disposition n'en a pas, comme
+    chez ReactOS ; `xtask` passe à `mkfat` les fichiers du disque RAM par une liste, trop longue pour une ligne de commande de
+    Windows dans un worktree au nom long.
+  - **Vérifié** le 2026-12-30 : `edit-keys` (nouveau, échoue sur le noyau d'avant), `keyboard`, `hotkey`, `cmd`, `console`,
+    `notepad-clipboard` (AMD, Intel), et les tests hôte de `win32k`.
+  - **À savoir** : le contrôle Edit de ReactOS n'a pas de Ctrl+A.
+  - **Pas fait** : NtUserMapVirtualKeyEx et NtUserVkKeyScanEx.
 - **L'écran de veille vient tout seul** (`claude/ecran-de-veille`, M6, `win32k`, `ntoskrnl`, `xtask`, `abi` ;
   [`compat/m6-affichage.md`](compat/m6-affichage.md#lécran-de-veille)). Le panneau Affichage le proposait, sans effet.
   - **Fait** : la liste, l'aperçu dans le panneau et en grand, le délai. Le délai passé sans touche ni souris, `winlogon`
@@ -44,8 +54,6 @@
   - **Fait** : chaque thread GUI a une disposition dès sa conversion ; GetKeyboardLayout, d'un autre thread aussi.
   - **Vérifié** le 2026-12-30 : `keyboard` (AMD, Intel) ; à la main dans VirtualBox, Firefox 3.6 : le premier Ctrl+A sélectionne,
     Ctrl+C et Ctrl+V copient et collent.
-  - **Ensuite** : Ctrl+C et Ctrl+V ne font rien dans un champ de saisie de `user32` : Ctrl et une lettre ne donnent pas de
-    WM_CHAR (`kbdtables::Tables::translate_char`).
 - **On choisit le fond d'écran dans le panneau Affichage** (`claude/fond-ecran`, M6, `win32k`, `ntoskrnl`, `xtask`,
   `mkhive` ; [`compat/m6-affichage.md`](compat/m6-affichage.md)). Demandé par le mainteneur le 2026-12-30, avec les
   autres onglets du panneau.
