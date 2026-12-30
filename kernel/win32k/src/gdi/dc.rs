@@ -128,6 +128,19 @@ impl DcState {
         }
     }
 
+    /// [`draw`](Self::draw) de ce qui tombe dans `area` (sur sa surface) : un
+    /// bitmap n'y décode que cette partie (`Surface::draw_in`, qui dit ce que
+    /// `draw` doit être).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL (`draw` y tourne).
+    pub fn draw_in(&self, area: Rect, draw: impl FnMut(&mut Bitmap<'_>)) -> bool {
+        match &self.bitmap {
+            None => crate::display::draw(draw),
+            Some(selected) => selected.surface.draw_in(area, draw),
+        }
+    }
+
     /// Où il peint, à l'écran (`prgnRao`) : sa région visible, coupée par sa
     /// région de découpage.
     pub fn rao(&self) -> Region {
@@ -1053,7 +1066,8 @@ pub fn line_to(dc: &Dc, x: i32, y: i32) -> bool {
         return false;
     }
     let parts: alloc::vec::Vec<Rect> = rao.rects().to_vec();
-    let drew = state.draw(|surface| surface.draw_segment(from, to, &pen, rop2, &parts));
+    let area = Rect::around([from, to], pen.width);
+    let drew = state.draw_in(area, |surface| surface.draw_segment(from, to, &pen, rop2, &parts));
     drop(state);
     set_current_position(dc, (x, y));
     drew
@@ -1158,17 +1172,18 @@ pub fn fill_of(state: &DcState, brush: &Brush, colors: Option<(u32, u32)>) -> Fi
 pub fn paint(state: &DcState, rect: Rect, rop: u32, fill: &Fill) {
     let rop3 = (rop >> 16) as u8;
     let rao = state.rao();
+    let area = rao.bounds().intersect(&rect);
     match fill {
         Fill::Nothing => {}
         Fill::Solid(color) => {
-            state.draw(|surface| {
+            state.draw_in(area, |surface| {
                 for part in rao.rects() {
                     surface.pat_blt(part.intersect(&rect), *color, rop3);
                 }
             });
         }
         Fill::Mono(pattern) => {
-            state.draw(|surface| {
+            state.draw_in(area, |surface| {
                 for part in rao.rects() {
                     surface.pat_blt_mono(part.intersect(&rect), pattern, rop3);
                 }
@@ -1225,7 +1240,8 @@ pub fn rectangle(hdc: u32, left: i32, top: i32, right: i32, bottom: i32) -> Resu
     if !pen.is_null() {
         let (rop2, _) = draw_modes(&state);
         let parts: alloc::vec::Vec<Rect> = state.rao().rects().to_vec();
-        state.draw(|surface| {
+        let area = Rect::around(outline.map(|(from, _)| moved(from)), pen.width);
+        state.draw_in(area, |surface| {
             for (from, to) in outline {
                 surface.draw_segment(moved(from), moved(to), &pen, rop2, &parts);
             }
@@ -1527,7 +1543,7 @@ pub const CLR_INVALID: u32 = 0xFFFF_FFFF;
 pub fn get_pixel(state: &DcState, x: i32, y: i32) -> u32 {
     let Some((column, row)) = pixel_of(state, x, y) else { return CLR_INVALID };
     let mut color = CLR_INVALID;
-    state.draw(|surface| {
+    state.draw_in(Rect::around([(column as i32, row as i32)], 0), |surface| {
         if let Some(pixel) = surface.pixel(column, row) {
             color = surface.layout().color(pixel).0;
         }
@@ -1547,7 +1563,8 @@ pub fn get_pixel(state: &DcState, x: i32, y: i32) -> u32 {
 pub fn set_pixel(state: &DcState, x: i32, y: i32, color: u32) -> u32 {
     let color = ColorRef(color & 0x00FF_FFFF);
     let target = pixel_of(state, x, y);
-    let drew = state.draw(|surface| {
+    let area = Rect::around(target.map(|(column, row)| (column as i32, row as i32)), 0);
+    let drew = state.draw_in(area, |surface| {
         if let Some((column, row)) = target {
             let pixel = surface.layout().pixel(color);
             surface.mix_pixel(column, row, pixel, super::dib::PATCOPY);

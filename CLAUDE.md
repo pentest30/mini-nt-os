@@ -542,6 +542,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   M6, étape 60 : les pinceaux d'un motif monochrome de 8 × 8 pixels (`brush::pattern_of`, lu à la création) et leur origine
   (`DcState::brush_origin` : SetBrushOrgEx, en lot) ; le fond des barres de défilement de Firefox 52 était noir ; scénario
   `bitmap`.
+  M6, étape 62 : GDI ne décode plus un bitmap entier : il dessine et lit par tuiles ce que l'appel touche
+  (`gdi::tiles`, `Bitmap::tile`, `Surface::draw_in`, `Surface::read` ; `Surface::raw_pixels` seulement pour un petit
+  bitmap), et ce qui doit tenir d'un bloc se demande par `tiles::room_for` ou `tiles::pixels`, qui échouent. Un programme
+  arrêtait le système avec un grand bitmap d'un bit, ou une étendue démesurée donnée à StretchBlt ; scénario `bitmap-big`
+  (`tests/native/bigbmp1.c`).
   M6, étape 58 : GetMessagePos et GetMessageTime (`queue::QueueState::note_last` : la place et la date du dernier message
   sorti) ; `comctl32` donne cette place à WM_CONTEXTMENU, et `shell32`, en (0, 0), sélectionnait tous les fichiers ; un
   message posté, une touche et WM_TIMER sont à la place du curseur ; scénario `listview`.

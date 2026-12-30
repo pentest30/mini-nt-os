@@ -23,6 +23,7 @@ ExtSelectClipRgn@12
 ExtTextOutW@32
 GdiAlphaBlend@44
 GdiFlush@0
+GdiTransparentBlt@44
 GetCharWidthI@20
 GetClipBox@8
 GetCurrentObject@8

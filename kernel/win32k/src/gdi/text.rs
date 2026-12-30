@@ -23,7 +23,7 @@ use abi::gdi::{eto, ta, OPAQUE};
 
 use super::dc::DcState;
 use super::dib::{ColorRef, Rect};
-use super::draw::{paint, Op};
+use super::draw::{paint, reach, Op};
 use super::fontobj;
 
 /// Les attributs de texte d'un DC.
@@ -140,7 +140,8 @@ pub fn ext_text_out(
     };
     let rao = state.rao();
     let origin = super::dc::logical_origin(state, viewport);
-    state.draw(|surface| paint(surface, &ops, origin, &rao));
+    let area = rao.bounds().intersect(&reach(&ops, origin));
+    state.draw_in(area, |surface| paint(surface, &ops, origin, &rao));
     true
 }
 
