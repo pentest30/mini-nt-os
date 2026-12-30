@@ -9,7 +9,8 @@ change la résolution depuis l'étape 44 de [`m6-fenetres.md`](m6-fenetres.md). 
 | Settings (résolution) | fait ([étape 44](m6-fenetres.md)) |
 | Background (papier peint) | fait ([ci-dessous](#le-papier-peint)) |
 | Appearance (couleurs, tailles, polices) | fait ([ci-dessous](#les-couleurs-les-tailles-et-les-polices)) ; les effets sont gardés, pas dessinés |
-| Screensaver (écran de veille) | pas encore : SPI_SETSCREENSAVE* et les messages que `winlogon` attend |
+| Screensaver (écran de veille) | fait ([ci-dessous](#lécran-de-veille)) ; pas le mot de passe au retour |
+| Appearance, les thèmes visuels | étudié, pas écrit ([ci-dessous](#les-thèmes-visuels--ce-quil-faut)) |
 
 Les images et les thèmes viennent de ReactOS, ou sont faits par nous. Rien ne vient de Microsoft.
 
@@ -130,3 +131,68 @@ titre de 18 pixels au lieu de 19, et des icônes tous les 75 pixels au lieu de 6
   soulignées) : le choix est gardé et relu, mais Mino dessine comme avant.
 - L'aperçu en petit de l'onglet n'a ni les dégradés des titres (NtGdiGradientFill), ni les bords des fenêtres et du bouton
   (`DC_PEN`, un stylo du système que Mino ne crée pas).
+
+## L'écran de veille
+
+### Ce que fait le panneau, et ce qui arrive au noyau
+
+L'onglet Screensaver liste les `*.scr` de `system32`. Choisi, un programme se dessine aussitôt en petit dans l'écran du
+panneau (`X.scr /p FENÊTRE`) ; « Preview » le lance en grand. « Apply » écrit son chemin dans `SCRNSAVE.EXE` de
+`HKCU\Control Panel\Desktop`, puis donne le reste à SystemParametersInfo : en marche (SPI_SETSCREENSAVEACTIVE), et le
+délai (SPI_SETSCREENSAVETIMEOUT). Le noyau écrit ces deux-là dans le profil.
+
+### Qui le lance
+
+1. Le thread d'entrée brute compte le temps depuis la dernière touche ou le dernier mouvement
+   (`win32k::screensaver`).
+2. Le délai passé, il demande à la fenêtre active : WM_SYSCOMMAND SC_SCREENSAVE. Un jeu ou un lecteur de films qui répond
+   lui-même garde l'écran.
+3. DefWindowProc transmet à `winlogon` : WM_LOGONNOTIFY LN_START_SCREENSAVE.
+4. `winlogon` lance le programme de `SCRNSAVE.EXE` sous le jeton de l'utilisateur. Le programme finit de lui-même à la
+   première touche ou au premier mouvement.
+
+GetLastInputInfo donne aux programmes l'heure de la dernière entrée (`SERVERINFO`).
+
+### Ce que `winlogon` lit
+
+`winlogon` a aussi son propre décompte (`screensaver.c`), qu'il arme si l'écran de veille est en marche quand la session
+s'ouvre. Sous ReactOS, le noyau lui répond toujours non à ce moment-là, et c'est le noyau qui compte. Avec la vraie
+valeur, les deux demanderaient, et un second écran de veille suivrait le premier. Mino répond donc non à `winlogon`, et la
+vraie valeur aux autres programmes.
+
+### Le disque
+
+Six des dix économiseurs de ReactOS sont sur chaque disque : `blankscr`, `circles`, `logon`, `matrix`, `mazescr` et
+`starfield`. Les quatre autres dessinent par OpenGL (`3dtext`, `butterflies`, `cylfrac`, `ssstars`) ; ils sont sur les
+disques qui portent tout l'arbre de ReactOS (`cargo xtask image --apps`).
+
+### Le vérifier
+
+- `screen-saver` (`tests/native/scrsave1.c`) : les réglages lus et écrits, la fenêtre active demandée une seule fois, une
+  touche qui fait repartir le décompte, `winlogon` prévenu, puis rien une fois l'écran de veille éteint.
+- `desktop-screensaver` : le vrai panneau, ouvert depuis le bureau par Win+R et « control desk.cpl,,1 ». « Blank screen »
+  y est choisi au clavier, avec une minute de délai. L'écran de veille vient, une touche le finit, et le courant est
+  coupé. Au démarrage suivant, personne ne touche à rien : il revient, et couvre tout l'écran, barre des tâches comprise.
+
+### Pas encore
+
+- **Le mot de passe au retour** (« Ask for password on resume ») : la case est gardée, sans effet. Le `msgina` de ReactOS ne
+  verrouille jamais la session à la fin d'un écran de veille (WlxScreenSaverNotify), un manque de ReactOS.
+- L'écran de veille « Circles » reste noir : il dessine par Ellipse, que Mino n'a pas (NtGdiEllipse).
+- Le bouton « Power... » ouvre la gestion d'énergie, que Mino n'a pas.
+
+## Les thèmes visuels : ce qu'il faut
+
+Étudié le 2026-12-30, rien n'est écrit. ReactOS 0.4.16 apporte quatre thèmes à lui (`Resources\Themes` : Lautus, Lunar,
+Mizu, Modern ; 1 à 3 Mio chacun), que l'onglet Appearance liste à côté de « Classic Theme ». `uxtheme` et `gdi32` les
+lisent et les dessinent sans le noyau (`GdiDrawStream` est fait dans `gdi32`). Il manque :
+
+| Quoi | Où | Taille |
+|---|---|---|
+| Les crochets d'`uxtheme` dans chaque programme : NtUserRegisterUserApiHook, NtUserUnregisterUserApiHook, le drapeau `SRVINFO_APIHOOK`, le rappel ClientLoadLibrary de `user32`, l'ordre de charger ou de rendre la DLL envoyé aux threads | `win32k`, `ntoskrnl` | moyen |
+| Les fenêtres qui ne sont pas des rectangles : NtUserSetWindowRgn avec une région. Un thème arrondit ainsi les coins de chaque titre, et `explorer` ses menus. Les régions visibles, le dessin et le clic doivent en tenir compte | `win32k` | le plus gros |
+| NtGdiExtCreateRegion, NtUserTrackMouseEvent (le bouton du titre qui s'éclaire sous la souris), NtGdiGradientFill | `win32k` | petit |
+| Le service Themes (`shsvcs.dll`, chargé aussi par `winlogon`) et les fichiers des thèmes | `xtask`, `mkhive` | petit |
+
+Les régions servent aussi sans thème : un programme à la fenêtre ronde ou découpée se montre aujourd'hui en rectangle.
+Une PR pour les régions, une pour les crochets et le disque.

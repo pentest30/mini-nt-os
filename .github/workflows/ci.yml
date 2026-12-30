@@ -375,8 +375,8 @@ jobs:
             args: --scenario send-messages --scenario msg-wait --scenario hooks --scenario cbt-hook --scenario cbt-hook-wnd
             userland: true
             native: true
-          - name: timers, hot keys, shell hooks, DeferWindowPos, the work area, the wallpaper, the system colours (M6, M7)
-            args: --scenario timers --scenario hotkey --scenario shell-hooks --scenario defer-window-pos --scenario work-area --scenario wallpaper --scenario system-colors
+          - name: timers, hot keys, shell hooks, DeferWindowPos, the work area, the wallpaper, the system colours, the wait for the screen saver (M6, M7)
+            args: --scenario timers --scenario hotkey --scenario shell-hooks --scenario defer-window-pos --scenario work-area --scenario wallpaper --scenario system-colors --scenario screen-saver
             userland: true
             native: true
           - name: bitmaps of 1 to 32 bits, polygons, SaveDC and device contexts (M5, M7)
@@ -444,6 +444,11 @@ jobs:
             fsck: true
           - name: a colour scheme chosen in the Display panel, kept after a power cut (M6)
             args: --scenario desktop-appearance
+            userland: true
+            native: true
+            fsck: true
+          - name: a screen saver chosen in the Display panel, which comes back after a power cut (M6)
+            args: --scenario desktop-screensaver
             userland: true
             native: true
             fsck: true

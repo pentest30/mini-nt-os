@@ -533,6 +533,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   derrière le handle de son pinceau ; WM_SYSCOLORCHANGE, tout repeint), `win32k::metrics` (`Parameters`) ; les effets sont
   gardés, pas dessinés ; scénarios `system-colors` (`tests/native/syscolr1.c`) et `desktop-appearance` (la combinaison
   Brick, une coupure de courant, les couleurs encore là).
+  Son écran de veille (`win32k::screensaver`, `sys::screensaver`) : le thread d'entrée brute compte le temps sans entrée
+  (GetLastInputInfo), demande à la fenêtre active (SC_SCREENSAVE), puis DefWindowProc à `winlogon`
+  (LN_START_SCREENSAVE), qui lance `SCRNSAVE.EXE` ; SPI_GETSCREENSAVEACTIVE rend FALSE à `winlogon`, qui a son propre
+  décompte ; six `.scr` de ReactOS sur le disque ; scénarios `screen-saver` (`tests/native/scrsave1.c`) et
+  `desktop-screensaver` (le panneau, une minute, une coupure de courant, et l'écran de veille revient). Les thèmes visuels
+  sont étudiés, pas écrits.
   M6, étape 60 : les pinceaux d'un motif monochrome de 8 × 8 pixels (`brush::pattern_of`, lu à la création) et leur origine
   (`DcState::brush_origin` : SetBrushOrgEx, en lot) ; le fond des barres de défilement de Firefox 52 était noir ; scénario
   `bitmap`.
