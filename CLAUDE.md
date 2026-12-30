@@ -1033,7 +1033,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   socket surveillé que `closesocket` vient de libérer : à plusieurs processeurs, le programme peut en mourir. ConnectEx
   marche (IOCTL_AFD_SUPER_CONNECT : un appel et ses premiers octets, en une E/S) ; scénario `connect-ex`
   (`tests/native/connex1.c`). `iphlpapi` répond (`afd::interfaces`, `abi::mib` : les interfaces, les adresses, les
-  routes et la passerelle par `\Device\Tcp`), et la carte est dans le registre
+  routes, la passerelle et les voisins par `\Device\Tcp`), et la carte est dans le registre
   (`ntoskrnl::pnp::register_network_adapter`) ; une carte sans adresse envoie des diffusions, et une adresse reprise sert 2 s
   à ce qui était ouvert (`net::Stack::remove_address`) ; scénario `iphlpapi` (`tests/native/ipcfg1.c`). Le service
   DHCP de ReactOS (`tools/mkhive/mino.inf` : `dhcpcsvc.dll` sous `svchost -k netsvcs`) donne son adresse à la carte ;

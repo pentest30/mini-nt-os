@@ -131,7 +131,8 @@ impl Disc {
         }
         // Its directory lies on whole sectors; the sections of the file, one
         // record each, need no more than this.
-        let end = record.saturating_add((MAX_SECTIONS as u64 + 1) * 256).next_multiple_of(SECTOR as u64);
+        let end = record.saturating_add((MAX_SECTIONS as u64 + 1) * 256);
+        let end = end.checked_next_multiple_of(SECTOR as u64).unwrap_or(u64::MAX);
         let entry = Walk::new(record, end).next(self, reader)?;
         entry.flatten().ok_or(Error::Corrupt("no directory record there"))
     }

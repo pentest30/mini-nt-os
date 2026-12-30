@@ -7,6 +7,8 @@
 #   (EnableDHCP, that the kernel wrote with its name in the registry);
 # - from 0.0.0.0:68, it asks everyone for an address, and the DHCP server of QEMU
 #   offers 10.0.2.15;
+# - the machines that answered the card, and their stations: the gateway is one as soon
+#   as it is set, before anything goes by it;
 # - without an address or a gateway, WSAENETUNREACH (10051); with them, what it
 #   sends leaves by the gateway;
 # - the address taken away and given back, as at the renewal of a lease: the
@@ -31,6 +33,8 @@ expect = [ipcfg] AddIPAddress: 0, context 1; twice, refused: 1; to its network, 
 expect = [ipcfg] an address: card 1, DHCP 1, address 10.0.2.15, mask 255.255.255.0, gateway 10.0.2.2
 expect = [ipcfg] an address: route 10.0.2.0/255.255.255.0 by 10.0.2.15, interface 1
 expect = [ipcfg] an address: route 0.0.0.0/0.0.0.0 by 10.0.2.2, interface 1
+expect = [ipcfg] neighbour 10.0.2.2: station 52:55:0a:00:02:02 of 6 bytes, type 3, interface 1
+expect = [ipcfg] neighbour 10.0.2.100: station 52:55:0a:00:02:64 of 6 bytes, type 3, interface 1
 expect = [ipcfg] gateway: far away, 10051 then 0, by the interface 1
 expect = [ipcfg] taken away: card 1, DHCP 1, address 0.0.0.0, mask 0.0.0.0, gateway 0.0.0.0
 expect = [ipcfg] renewal: no gateway, 10051; DeleteIPAddress 0; no address, 10051; the connection goes on
