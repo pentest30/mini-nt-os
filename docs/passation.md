@@ -1,5 +1,19 @@
 # Notes de passation
 
+- **Un PC chargé n'arrête plus le démarrage sur l'auto-test du quantum** (`claude/dreamy-euclid-342b73`, M9, `ke`, `ntoskrnl`,
+  `hal` ;
+  [`compat/m8-timers.md`](compat/m8-timers.md#plusieurs-interruptions-pour-une-seule-imputation-du-quantum-m9-le-2026-12-30)).
+  Deux STOP 0x1E dans VirtualBox le 2026-12-30 : l'auto-test se trompait, pas le noyau.
+  - **La cause** : sur un hôte lent, jusqu'à douze interruptions de l'horloge viennent avant que Ke impute le quantum. Il les impute
+    toutes d'un coup ; l'auto-test en attendait autant d'imputations.
+  - **Fait** : Ke compte les imputations et les fins de quantum là où il les fait (`ke::sched::quantum_account`), et l'auto-test
+    juge sur elles, sans marge. L'ordonnanceur ne change pas.
+  - **Vérifié** le 2026-12-30 : tests hôte de `ke` et de `hal` ; `smoke` (AMD, Intel) ; dans VirtualBox sur un PC chargé, cinq
+    démarrages sur cinq, et 60 passages de suite sans arrêt là où l'ancienne règle en aurait arrêté 14. Un quantum de 10 ou de 40 ms
+    est rejeté à chaque fois, un de 30 ms cinq fois sur six sous charge.
+  - **À trancher par le mainteneur** : un noyau `interactive` doit-il s'arrêter pour une mesure de temps, ou seulement l'écrire
+    dans le journal ?
+  - **Ensuite** : un timer d'une milliseconde retarde `schedule()` sur un hôte lent (les DPC s'enchaînent devant lui).
 - **Ctrl et une lettre n'écrivent plus de caractère étrange dans Firefox 3.6** (`claude/clavier-disposition`, M9, `win32k`,
   `ntoskrnl`, `abi` ; [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 59). GetKeyboardLayout rendait 0.
   - **Fait** : chaque thread GUI a une disposition dès sa conversion ; GetKeyboardLayout, d'un autre thread aussi.

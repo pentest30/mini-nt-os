@@ -248,7 +248,7 @@ static PROCESSOR_CLOCK_HOOK: AtomicUsize = AtomicUsize::new(0);
 static NEXT_TIMER_HOOK: AtomicUsize = AtomicUsize::new(0);
 
 /// The clock interrupts that completed at least one scheduler tick
-/// ([`tick`]): Ke charged the quantum after each.
+/// ([`tick`]).
 static TICK_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 
 /// Milliseconds [`watch_clock_interrupt`] waits for the clock interrupt to be
@@ -776,10 +776,13 @@ pub fn one_shot() -> bool {
 }
 
 /// The clock interrupts since the start that completed at least one
-/// scheduler tick ([`TICK_INTERVAL_MS`]): Ke charged the quantum after each
-/// (ADR-028). One of them completes several ticks when it came late: the
-/// host of a virtual machine stopped the processor, or raised the
-/// interrupt late.
+/// scheduler tick ([`TICK_INTERVAL_MS`]). One of them completes several ticks
+/// when it came late: the host of a virtual machine stopped the processor, or
+/// raised the interrupt late.
+///
+/// Ke charges their ticks to the quantum at its next DISPATCH interrupt
+/// (ADR-028), which can come after several of them: at least as many as its
+/// charges, not one for one (`ke::sched::QuantumUse`).
 ///
 /// # IRQL
 /// Any level.

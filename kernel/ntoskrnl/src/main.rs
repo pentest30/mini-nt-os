@@ -1112,76 +1112,117 @@ fn deferred_preemption_self_test() {
 /// Checks the quantum's length (ADR-028, `ke::clock`): two ticks of 10 ms,
 /// however often the clock interrupts. A timer of 1 ms has it interrupt every
 /// millisecond meanwhile. The boot thread and a kernel thread of its priority
-/// both spin and take turns at each quantum end: about ten switches in
-/// 200 ms. Charged at each clock interrupt, the quantum would last 2 ms:
-/// about a hundred.
+/// both spin and take turns at each quantum end: ten in 200 ms. Charged at
+/// each clock interrupt, the quantum would last 2 ms: a hundred.
 ///
-/// The switches are judged against the clock interrupts that charged the
-/// quantum (`hal::timer::tick_interrupts`, `ke::sched::spinning_quantum_ends`),
-/// not against the time alone: a host that stops the processor, or raises
-/// the timer's interrupt late, makes one interrupt complete several ticks,
-/// and end one quantum where the time had room for several. The test spins
-/// until 20 such interrupts, 200 ms at least and 2 s at most.
+/// Four checks, between two readings taken with interrupts masked
+/// (`ke::sched::quantum_account`):
+/// - Ke charged exactly the ticks of 10 ms that the clock completed;
+/// - the two threads' quantum ends are those of a quantum of two ticks: one
+///   per pass that charged two or more, and one every two passes that charged
+///   a single one (`ke::sched::spinning_quantum_ends`);
+/// - each end gave the processor away;
+/// - the processor never went from one to the other without an end.
+///
+/// The ends are judged on the passes of the DISPATCH interrupt, where the
+/// quantum is charged, not on the time, nor on the clock interrupts. A loaded
+/// host makes one interrupt complete several ticks, and several interrupts
+/// come before one pass: up to twelve, traced in VirtualBox. That pass charges
+/// them all and ends one quantum; counting interrupts stopped two boots there
+/// (2026-12-30). Other threads that run meanwhile change none of this.
+/// The test spins until 20 such passes, 200 ms at least and 2 s at most.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, interrupts enabled, scheduler and dispatch hook ready.
 fn quantum_self_test() {
     use abi::ntstatus::STATUS_WAIT_0;
-    use core::sync::atomic::{AtomicBool, Ordering};
+    use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use ke::dispatcher::{ke_wait_for_single_object, ProcessorMode};
-    use ke::sched::KePlatform;
+    use ke::sched::{KePlatform, NORMAL_PRIORITY};
 
     const MIN_MS: u64 = 200;
     const MAX_MS: u64 = 2_000;
     const CHARGES: u64 = 20;
-    // Other threads woken meanwhile add two switches each, up to WAKES of
-    // them; a clock interrupt that comes while one runs charges its quantum,
-    // which costs the spinning ones up to LOST quantum ends.
-    const WAKES: u64 = 10;
-    const LOST: u64 = 2;
     const MS: i64 = 10_000;
     static STOP: AtomicBool = AtomicBool::new(false);
-    fn peer(_: *mut core::ffi::c_void) {
-        while !STOP.load(Ordering::Acquire) {
-            core::hint::spin_loop();
-        }
-    }
-    let tid = spawn_kernel_thread(ke::sched::NORMAL_PRIORITY, peer, core::ptr::null_mut());
-
-    let interrupts = hal::pcr::current().clock_interrupts();
-    let switches = ke::sched::context_switches();
-    let charged = hal::timer::tick_interrupts();
-    let start = hal::timer::interrupt_time();
-    clock_check::with_periodic_timer(|_| loop {
-        let elapsed = hal::timer::interrupt_time() - start;
-        let enough = hal::timer::tick_interrupts() - charged >= CHARGES;
-        if elapsed >= MAX_MS * MS as u64 || (elapsed >= MIN_MS * MS as u64 && enough) {
-            break;
+    /// Which of the two spun last, and how often that changed.
+    static PEER_SPUN: AtomicBool = AtomicBool::new(false);
+    static HANDOVERS: AtomicU64 = AtomicU64::new(0);
+    fn spin(peer: bool) {
+        if PEER_SPUN.swap(peer, Ordering::Relaxed) != peer {
+            HANDOVERS.fetch_add(1, Ordering::Relaxed);
         }
         core::hint::spin_loop();
+    }
+    fn peer(_: *mut core::ffi::c_void) {
+        while !STOP.load(Ordering::Acquire) {
+            spin(true);
+        }
+    }
+    let boot = ke::sched::try_current_tid().expect("current thread");
+    let tid = spawn_kernel_thread(NORMAL_PRIORITY, peer, core::ptr::null_mut());
+    let read = || {
+        x86_64::instructions::interrupts::without_interrupts(|| {
+            spin(false);
+            let interrupts = hal::pcr::current().clock_interrupts();
+            (ke::sched::quantum_account(&[boot, tid]), HANDOVERS.load(Ordering::Relaxed), interrupts)
+        })
+    };
+
+    // A boosted thread ends one quantum per level before it is the peer's equal.
+    let boost = u64::from(ke::sched::current_priority().saturating_sub(NORMAL_PRIORITY));
+    let (start, handovers_before, interrupts_before) = read();
+    let (finish, handovers, interrupts) = clock_check::with_periodic_timer(|_| {
+        let mut seen = start.time;
+        loop {
+            spin(false);
+            // One reading at most per clock interrupt.
+            let now = hal::timer::interrupt_time();
+            if now == seen || now - start.time < MIN_MS * MS as u64 {
+                continue;
+            }
+            seen = now;
+            let last = read();
+            if last.0.used.since(start.used).charges >= CHARGES || now - start.time >= MAX_MS * MS as u64 {
+                break last;
+            }
+        }
     });
-    let finish = hal::timer::interrupt_time();
-    let switches = ke::sched::context_switches() - switches;
-    let charged = hal::timer::tick_interrupts() - charged;
-    let interrupts = hal::pcr::current().clock_interrupts() - interrupts;
-    let ticks = u64::from(hal::timer::ticks_completed(start, finish));
-    let run_ms = (finish - start) / MS as u64;
     STOP.store(true, Ordering::Release);
+    let run_ms = (finish.time - start.time) / MS as u64;
+    let ticks = u64::from(hal::timer::ticks_completed(start.time, finish.time));
+    let charged_ticks = finish.ticks - start.ticks;
+    let used = finish.used.since(start.used);
+    let (charges, whole, ends) = (used.charges, used.whole, used.ends);
+    let switches = finish.switches - start.switches;
+    let handovers = handovers - handovers_before;
+    let interrupts = interrupts - interrupts_before;
     let thread = ke::sched::thread_object(tid).expect("thread object");
     // SAFETY: on the boot thread; the thread object is never freed.
     let end =
         unsafe { ke_wait_for_single_object::<KePlatform>(thread, ProcessorMode::Kernel, false, Some(-1000 * MS)) };
     assert_eq!(end, STATUS_WAIT_0, "the spinning peer did not end");
-    let expected = ke::sched::spinning_quantum_ends(charged, ticks);
-    let (least, most) = (expected.start().saturating_sub(LOST), expected.end() + 2 * WAKES);
+    assert_eq!(
+        charged_ticks, ticks,
+        "ticks of 10 ms charged to the quantum, and completed by the clock in {run_ms} ms"
+    );
+    let expected = ke::sched::spinning_quantum_ends(used);
     assert!(
-        (least..=most).contains(&switches),
-        "{switches} switches in {run_ms} ms ({ticks} ticks, {charged} clock interrupts charged the quantum, \
-         {least} to {most} expected) between two spinning threads of one priority: the quantum is not 20 ms"
+        expected.contains(&ends),
+        "{ends} quantum ends in {run_ms} ms ({ticks} ticks charged in {charges} passes, {whole} of them of 20 ms or \
+         more: {expected:?} expected) of two spinning threads of one priority: the quantum is not 20 ms"
+    );
+    assert!(
+        switches + boost >= ends,
+        "{switches} switches for {ends} quantum ends: a thread kept the processor after its quantum"
+    );
+    assert!(
+        handovers <= ends,
+        "the processor went {handovers} times from one spinning thread to the other for {ends} quantum ends"
     );
     log::info!(
-        "[smoke] Ke: quantum of 20 ms with a timer of 1 ms: {switches} switches in {run_ms} ms, \
-         {charged} of {interrupts} clock interrupts charged it"
+        "[smoke] Ke: quantum of 20 ms with a timer of 1 ms: {ends} quantum ends in {run_ms} ms, {ticks} ticks \
+         charged in {charges} passes; {handovers} handovers, {switches} switches, {interrupts} clock interrupts"
     );
 }
 

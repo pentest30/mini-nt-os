@@ -822,8 +822,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `clock-rtc` : le compteur de performance contre le RTC (`hal::rtc::next_second`). Sous TCG, un hôte chargé lève
   l'interruption du timer jusqu'à 110 ms en retard, alors que le compte de l'APIC se recharge à l'heure. Les
   auto-tests de l'horloge de `smoke` ne comptent donc que les millisecondes où l'IRR la tient
-  (`hal::timer::watch_clock_interrupt`). Ils jugent le quantum sur les interruptions qui l'ont imputé
-  (`hal::timer::tick_interrupts`, `ke::sched::spinning_quantum_ends`).
+  (`hal::timer::watch_clock_interrupt`). Ils jugent le quantum sur les passages de l'interruption DISPATCH qui l'imputent, comptés
+  par Ke (`ke::sched::quantum_account`, `spinning_quantum_ends`), pas sur les interruptions d'horloge : un passage en impute
+  jusqu'à douze sur un hôte chargé.
   Le son ([`docs/compat/m8-son.md`](docs/compat/m8-son.md), ADR-030 acceptée) : le `wdmaud.drv` épinglé parle
   directement aux filtres de *kernel streaming* par sa bibliothèque `mmixer` (ni `wdmaud.sys`, ni `sysaudio`, ni
   `kmixer`), et le `dsound` de Wine joue par `waveOut`. Le noyau sert à `mmixer` un sous-ensemble de KS. Le premier
