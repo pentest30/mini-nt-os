@@ -22,7 +22,14 @@
       count that is not 1 + 3n;
    7. CreatePolygonRgn: a complex region, the triangle's box;
    8. SetPixel;
-   9. a window painted by Polygon in WM_PAINT (bands of a gradient, NULL_PEN,
+   9. DC_PEN takes the colour of SetDCPenColor at each line, as the preview
+      of the Appearance tab draws its edges; another pen keeps its own;
+   10. GradientFill: from left to right, from top to bottom, from right to
+      left (a colour stays with its corner); a corner that does not exist is
+      refused, and clipping holds;
+   11. Ellipse: the pen around, the brush inside, nothing in its corners nor
+      on its right and bottom edges;
+   12. a window painted by Polygon in WM_PAINT (bands of a gradient, NULL_PEN,
       as VCL), a popup shown over it, then destroyed: the window paints
       again where the popup was (the scenario checks pixels of the screen).
    Each result goes to the debug port (DbgPrint), where the scenario looks
@@ -184,7 +191,46 @@ DWORD WINAPI GuiStartup(void)
     COLORREF set = SetPixel(dc, 63, 63, RGB(1, 2, 3));
     DbgPrint(TAG "step 8: SetPixel %06lx: %06lx\n", set, at(63, 63));
 
-    /* 9. A window painted by Polygon, a popup over it, then gone. */
+    /* 9. The DC's pen, and its colour. */
+    HPEN dc_pen = GetStockObject(DC_PEN);
+    SelectObject(dc, dc_pen);
+    SetDCPenColor(dc, RGB(0xFF, 0x80, 0));
+    MoveToEx(dc, 40, 0, 0);
+    LineTo(dc, 45, 0);
+    COLORREF before = SetDCPenColor(dc, RGB(0, 0x80, 0xFF));
+    MoveToEx(dc, 40, 1, 0);
+    LineTo(dc, 45, 1);
+    SelectObject(dc, blue);
+    MoveToEx(dc, 40, 2, 0);
+    LineTo(dc, 45, 2);
+    DbgPrint(TAG "step 9: DC_PEN %d: %06lx, then %06lx (was %06lx); another pen %06lx\n", dc_pen != 0, at(40, 0),
+             at(44, 1), before, at(42, 2));
+
+    /* 10. Gradients: 8 pixels wide or high. */
+    TRIVERTEX corners[6] = {{40, 10, 0xFF00, 0, 0, 0}, {48, 12, 0, 0, 0xFF00, 0}, {40, 20, 0xFF00, 0, 0, 0},
+                            {42, 28, 0, 0, 0xFF00, 0}, {48, 30, 0, 0, 0xFF00, 0}, {40, 32, 0xFF00, 0, 0, 0}};
+    GRADIENT_RECT across = {0, 1}, down = {2, 3}, back = {4, 5}, wrong_corner = {0, 6};
+    BOOL first = GdiGradientFill(dc, corners, 6, &across, 1, GRADIENT_FILL_RECT_H);
+    BOOL second = GdiGradientFill(dc, corners, 6, &down, 1, GRADIENT_FILL_RECT_V);
+    HRGN half = CreateRectRgn(0, 0, 44, SIZE);
+    SelectClipRgn(dc, half);
+    BOOL third = GdiGradientFill(dc, corners, 6, &back, 1, GRADIENT_FILL_RECT_H);
+    SelectClipRgn(dc, 0);
+    SetLastError(0);
+    BOOL fourth = GdiGradientFill(dc, corners, 6, &wrong_corner, 1, GRADIENT_FILL_RECT_H);
+    DbgPrint(TAG "step 10: gradients %d %d %d %d (%lu): across %06lx %06lx %06lx, beyond %06lx; down %06lx %06lx; "
+                 "back %06lx, clipped %06lx\n",
+             first, second, third, fourth, GetLastError(), at(40, 10), at(44, 11), at(47, 11), at(48, 10), at(41, 20),
+             at(40, 24), at(40, 30), at(44, 31));
+
+    /* 11. A circle of 8 pixels. */
+    SelectObject(dc, blue);
+    SelectObject(dc, green);
+    drawn = Ellipse(dc, 50, 40, 58, 48);
+    DbgPrint(TAG "step 11: Ellipse %d: corner %06lx, top %06lx, left %06lx, inside %06lx, right %06lx, beyond %06lx\n",
+             drawn, at(50, 40), at(53, 40), at(50, 44), at(54, 44), at(57, 44), at(58, 44));
+
+    /* 12. A window painted by Polygon, a popup over it, then gone. */
     WNDCLASSW banded = {0}, plain = {0};
     banded.lpfnWndProc = banded_proc;
     banded.hInstance = GetModuleHandleW(0);
@@ -209,7 +255,7 @@ DWORD WINAPI GuiStartup(void)
         pump();
         Sleep(50);
     }
-    DbgPrint(TAG "step 9: the popup over the bands is gone\n");
+    DbgPrint(TAG "step 12: the popup over the bands is gone\n");
     DbgPrint(TAG "done\n");
     for (;;) {
         pump();

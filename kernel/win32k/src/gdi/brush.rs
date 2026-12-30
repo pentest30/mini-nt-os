@@ -24,7 +24,7 @@
 //! Pas encore : les pinceaux hachurés, le motif d'un bitmap en couleurs ou
 //! d'une autre taille (journalisé une fois, peint en noir), le pinceau du DC
 //! (`DC_BRUSH`), le cache de pinceaux du PEB, les autres objets de stock
-//! (palette, `DC_PEN`), un changement des couleurs du système (SetSysColors).
+//! (palette), un changement des couleurs du système (SetSysColors).
 //! Les stylos de stock sont créés avec eux (`super::pen::STOCK_PENS`).
 
 use alloc::sync::Arc;

@@ -1,5 +1,12 @@
 # Notes de passation
 
+- **L'aperçu du panneau Affichage est complet** (`claude/apercu-apparence`, M6, `win32k`, `ntoskrnl`, `abi` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 61). L'onglet Appearance montrait ses fenêtres sans dégradé ni
+  bords, et l'écran de veille « Circles » restait noir.
+  - **Fait** : GradientFill (des rectangles), le stylo `DC_PEN` et sa couleur, Ellipse.
+  - **Vérifié** le 2026-12-30 (Intel, WHPX) : `polygons`, qui relit les pixels de chaque dessin.
+  - **Pas fait** : les triangles de GradientFill, Arc, Pie, Chord, RoundRect, `DC_BRUSH`.
+
 - **Ctrl et une lettre n'écrivent plus de caractère étrange dans Firefox 3.6** (`claude/clavier-disposition`, M9, `win32k`,
   `ntoskrnl`, `abi` ; [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 59). GetKeyboardLayout rendait 0.
   - **Fait** : chaque thread GUI a une disposition dès sa conversion ; GetKeyboardLayout, d'un autre thread aussi.

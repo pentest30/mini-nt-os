@@ -914,13 +914,15 @@ fn resolve_pen(handle: u32) -> Option<super::pen::Pen> {
 /// (`DIRTY_LINE | DC_PEN_DIRTY` : SelectObject de `gdi32` y a écrit un
 /// autre `hpen` sans appeler le noyau), leur stylo devient celui du DC — un
 /// handle qui n'est pas un stylo du processus ou public laisse l'ancien —,
-/// et ces bits sont retirés. Sans stylo, le noir d'un pixel.
+/// et ces bits sont retirés. Sans stylo, le noir d'un pixel. DC_PEN a la
+/// couleur que SetDCPenColor a écrite dans les attributs (`crPenClr`).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans le processus du DC, sans rien tenir.
 pub fn line_pen(dc: &Dc) -> super::pen::Pen {
+    let mut dc_color = None;
     if let Some((_, attr)) = dc.state().owner {
-        let mut head = [0u8; offset_of!(DcAttr32, hpen) + 4];
+        let mut head = [0u8; offset_of!(DcAttr32, cr_pen_clr) + 4];
         if copy_from_user(&mut head, u64::from(attr)).is_ok() {
             let word = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
             let (dirty, hpen) = (word(offset_of!(DcAttr32, dirty)), word(offset_of!(DcAttr32, hpen)));
@@ -930,9 +932,23 @@ pub fn line_pen(dc: &Dc) -> super::pen::Pen {
                 }
                 let _ = change_dirty(attr, 0, DIRTY_LINE | DC_PEN_DIRTY);
             }
+            dc_color = Some(word(offset_of!(DcAttr32, cr_pen_clr)));
         }
     }
-    dc.state().pen.map_or(super::pen::Pen::BLACK, |(_, pen)| pen)
+    colored_pen(dc.state().pen, super::brush::stock_object(stock::DC_PEN), dc_color)
+}
+
+/// Le stylo choisi, `selected` (son handle et lui ; sans lui, le noir d'un
+/// pixel) ; `dc_pen`, le handle de DC_PEN, y prend la couleur du DC,
+/// `dc_color`.
+fn colored_pen(selected: Option<(u32, super::pen::Pen)>, dc_pen: u32, dc_color: Option<u32>) -> super::pen::Pen {
+    match (selected, dc_color) {
+        (Some((handle, pen)), Some(color)) if handle == dc_pen => {
+            super::pen::Pen { color: ColorRef(color & 0x00FF_FFFF), ..pen }
+        }
+        (Some((_, pen)), _) => pen,
+        (None, _) => super::pen::Pen::BLACK,
+    }
 }
 
 /// Le mode de mélange (`jROP2`, SetROP2 ; R2_COPYPEN sans attributs) et le
@@ -1569,6 +1585,19 @@ mod tests {
         assert!(!uses_source(rop::WHITENESS));
         assert!(uses_source(0x00CC_0020), "SRCCOPY");
         assert!(uses_source(0x0088_0C6A), "SRCAND");
+    }
+
+    #[test]
+    fn the_pen_of_the_dc_has_its_color() {
+        use crate::gdi::pen::{Pen, STOCK_PENS};
+        const DC_PEN: u32 = 0x0010_0013;
+        let stock_pen = STOCK_PENS.iter().find(|(index, _)| *index == stock::DC_PEN).unwrap().1;
+        let red = Pen { color: ColorRef(0xFF), ..Pen::BLACK };
+        // Its high byte is not a colour (PALETTERGB).
+        assert_eq!(colored_pen(Some((DC_PEN, stock_pen)), DC_PEN, Some(0x0200_00FF)), red);
+        assert_eq!(colored_pen(Some((DC_PEN, stock_pen)), DC_PEN, None), Pen::BLACK, "no attributes to read");
+        assert_eq!(colored_pen(Some((0x0130_0042, red)), DC_PEN, Some(0xFF00)), red, "another pen keeps its own");
+        assert_eq!(colored_pen(None, DC_PEN, Some(0xFF)), Pen::BLACK);
     }
 
     #[test]
