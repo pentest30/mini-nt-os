@@ -77,6 +77,18 @@ pub(super) fn nt_gdi_rectangle(arguments: &[u32]) -> NtStatus {
     }
 }
 
+/// NtGdiEllipse(hdc, left, top, right, bottom) : BOOL, l'ellipse qui tient
+/// dans ce rectangle, son dedans du pinceau du DC, son contour du stylo
+/// (`win32k::gdi::ellipse`) ; TRUE aussi pour une ellipse vide, FALSE et
+/// `ERROR_INVALID_HANDLE` pour un DC qui n'est pas au processus.
+pub(super) fn nt_gdi_ellipse(arguments: &[u32]) -> NtStatus {
+    let [hdc, left, top, right, bottom] = arguments[..5] else { unreachable!("5 arguments") };
+    match win32k::gdi::ellipse::ellipse(hdc, (left as i32, top as i32), (right as i32, bottom as i32)) {
+        Ok(done) => NtStatus(u32::from(done)),
+        Err(error) => fail(error, 0),
+    }
+}
+
 /// NtGdiDescribePixelFormat(hdc, ipfd, cjpfd, ppfd) : comme ReactOS
 /// (`wingl.c`), le nombre de formats de pixel que décrit le pilote
 /// d'affichage (DrvDescribePixelFormat). Celui de Mino (`gopfb`) n'en décrit
@@ -1135,6 +1147,66 @@ pub(super) fn nt_gdi_poly_poly_draw(arguments: &[u32]) -> NtStatus {
     }
     match win32k::gdi::shape::poly_poly_draw(hdc, &points, &counts, function) {
         Ok(done) => NtStatus(u32::from(done)),
+        Err(error) => fail(error, 0),
+    }
+}
+
+/// Les sommets et les rectangles qu'un appel de NtGdiGradientFill accepte au
+/// plus : ReactOS n'en a pas de limite, mais chaque rectangle peut couvrir
+/// l'écran, et win32k est tenu jusqu'au dernier.
+const MAX_GRADIENT_VERTICES: u32 = 0x2000;
+const MAX_GRADIENT_RECTS: u32 = 0x1000;
+
+/// NtGdiGradientFill(hdc, pVertex, nVertex, pMesh, nMesh, ulMode) : BOOL, les
+/// `nMesh` rectangles de `pMesh` (deux indices de sommets chacun) remplis
+/// d'un dégradé entre les couleurs de leurs sommets
+/// (`win32k::gdi::gradient::fill_rects`). Comme ReactOS :
+/// `ERROR_INVALID_PARAMETER` pour un pointeur nul, aucun sommet, aucun
+/// rectangle, un mode inconnu ou un sommet qui n'existe pas ; FALSE pour une
+/// mémoire illisible. `ERROR_NOT_ENOUGH_MEMORY` au-delà de
+/// [`MAX_GRADIENT_VERTICES`] sommets ou [`MAX_GRADIENT_RECTS`] rectangles. Les
+/// triangles ne sont pas encore servis (`ERROR_CALL_NOT_IMPLEMENTED`,
+/// journalisé une fois).
+pub(super) fn nt_gdi_gradient_fill(arguments: &[u32]) -> NtStatus {
+    use abi::gdi::{TriVertex32, GRADIENT_FILL_RECT_H, GRADIENT_FILL_RECT_V, GRADIENT_FILL_TRIANGLE};
+    use win32k::gdi::gradient::{fill_rects, Vertex};
+    static REPORTED: AtomicBool = AtomicBool::new(false);
+    let [hdc, vertices, vertex_count, mesh, mesh_count, mode] = arguments[..6] else { unreachable!("6 arguments") };
+    if vertices == 0 || vertex_count == 0 || mesh == 0 || mesh_count == 0 {
+        return fail(ERROR_INVALID_PARAMETER, 0);
+    }
+    match mode {
+        GRADIENT_FILL_RECT_H | GRADIENT_FILL_RECT_V => {}
+        GRADIENT_FILL_TRIANGLE => {
+            if !REPORTED.swap(true, Ordering::Relaxed) {
+                log::warn!("sys: NtGdiGradientFill: triangles are not drawn yet");
+            }
+            return fail(abi::winerror::ERROR_CALL_NOT_IMPLEMENTED, 0);
+        }
+        _ => return fail(ERROR_INVALID_PARAMETER, 0),
+    }
+    if vertex_count > MAX_GRADIENT_VERTICES || mesh_count > MAX_GRADIENT_RECTS {
+        return fail(ERROR_NOT_ENOUGH_MEMORY, 0);
+    }
+    let mut vertex_bytes = alloc::vec![0u8; vertex_count as usize * size_of::<TriVertex32>()];
+    let mut mesh_bytes = alloc::vec![0u8; mesh_count as usize * 8];
+    if copy_from_user(&mut vertex_bytes, u64::from(vertices)).is_err()
+        || copy_from_user(&mut mesh_bytes, u64::from(mesh)).is_err()
+    {
+        return NtStatus(0);
+    }
+    let vertices: alloc::vec::Vec<Vertex> = vertex_bytes
+        .as_chunks()
+        .0
+        .iter()
+        .map(TriVertex32::from_bytes)
+        .map(|vertex| Vertex { x: vertex.x, y: vertex.y, color: [vertex.red, vertex.green, vertex.blue] })
+        .collect();
+    let word = |at: &[u8]| u32::from_le_bytes([at[0], at[1], at[2], at[3]]);
+    let rects: alloc::vec::Vec<(u32, u32)> =
+        mesh_bytes.chunks_exact(8).map(|rect| (word(&rect[..4]), word(&rect[4..]))).collect();
+    match fill_rects(hdc, &vertices, &rects, mode == GRADIENT_FILL_RECT_V) {
+        Ok(()) => NtStatus(1),
         Err(error) => fail(error, 0),
     }
 }

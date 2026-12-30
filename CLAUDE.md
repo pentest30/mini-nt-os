@@ -545,6 +545,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   M6, étape 58 : GetMessagePos et GetMessageTime (`queue::QueueState::note_last` : la place et la date du dernier message
   sorti) ; `comctl32` donne cette place à WM_CONTEXTMENU, et `shell32`, en (0, 0), sélectionnait tous les fichiers ; un
   message posté, une touche et WM_TIMER sont à la place du curseur ; scénario `listview`.
+  M6, étape 61 : GradientFill de rectangles (`gdi::gradient`), DC_PEN et sa couleur (SetDCPenColor, lue à chaque trait par
+  `dc::line_pen`), Ellipse (`gdi::ellipse`) : l'aperçu de l'onglet Appearance du panneau Affichage et l'écran de veille
+  « Circles » ; scénario `polygons`.
   M6, étape 61 : Ctrl et une lettre donnent leur caractère de contrôle (WM_CHAR 1 à 0x1A) quand la disposition n'en a pas
   (`kbdtables::Tables::translate_char` : une ligne sans caractère laisse chercher plus loin) ; Ctrl+C et Ctrl+V marchent dans
   un champ de saisie de `user32` ; scénario `edit-keys` (`tests/native/editkey1.c`).

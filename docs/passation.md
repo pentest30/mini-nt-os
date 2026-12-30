@@ -1,5 +1,11 @@
 # Notes de passation
 
+- **L'aperçu du panneau Affichage est complet** (`claude/apercu-apparence`, M6, `win32k`, `ntoskrnl`, `abi` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 61). L'onglet Appearance montrait ses fenêtres sans dégradé ni
+  bords, et l'écran de veille « Circles » restait noir.
+  - **Fait** : GradientFill (des rectangles), le stylo `DC_PEN` et sa couleur, Ellipse.
+  - **Vérifié** le 2026-12-30 (Intel, WHPX) : `polygons`, qui relit les pixels de chaque dessin.
+  - **Pas fait** : les triangles de GradientFill, Arc, Pie, Chord, RoundRect, `DC_BRUSH`.
 - **Ctrl+C et Ctrl+V marchent dans un champ de saisie ordinaire** (`claude/funny-villani-0dd8cb`, M9, `win32k` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 61). Ctrl+C, V, X et Z n'y faisaient rien, dans « Create New
   Task » par exemple.

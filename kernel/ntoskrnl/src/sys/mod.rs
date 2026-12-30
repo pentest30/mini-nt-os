@@ -199,6 +199,8 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtGdiGetTextExtentExW, Handler::Status(gdi::nt_gdi_get_text_extent_ex_w)),
     (services::NtGdiGetTextMetricsW, Handler::Status(gdi::nt_gdi_get_text_metrics_w)),
     (services::NtGdiGetTransform, Handler::Status(gdi::nt_gdi_get_transform)),
+    (services::NtGdiEllipse, Handler::Status(gdi::nt_gdi_ellipse)),
+    (services::NtGdiGradientFill, Handler::Status(gdi::nt_gdi_gradient_fill)),
     (services::NtGdiHfontCreate, Handler::Status(gdi::nt_gdi_hfont_create)),
     (services::NtGdiExtGetObjectW, Handler::Status(gdi::nt_gdi_ext_get_object_w)),
     (services::NtGdiInit, Handler::Status(user::nt_gdi_init)),
