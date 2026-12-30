@@ -6,7 +6,8 @@
     changement de disque et réponses sont ceux d'un lecteur IDE. Clé `cd = ahci` d'un scénario.
   - **Aussi** : le pilote sépare ce qui est commun à un disque et à un lecteur (`ahci::engine`). Un disque muet reste abandonné ;
     un lecteur, que Mino ne fait que lire, est repris si son port s'est arrêté.
-  - **Vérifié** le 2026-12-30 : VERIF
+  - **Vérifié** le 2026-12-30 : `cd-rom-sata`, `cd-rom`, `ahci-system` (AMD, Intel), `foreign-disk-ahci` (AMD) ; à la main dans
+    VirtualBox, à un et à quatre processeurs, `C:` et le lecteur sur le même contrôleur.
   - **Pas vérifié** : un vrai lecteur, dont le moteur peut mettre des secondes à répondre.
   - **Ensuite** : les concentrateurs USB ; et le premier critère du M9, deux vrais PC.
 - **Ctrl et une lettre n'écrivent plus de caractère étrange dans Firefox 3.6** (`claude/clavier-disposition`, M9, `win32k`,

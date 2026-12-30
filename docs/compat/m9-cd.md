@@ -90,7 +90,7 @@ volume se monte à ce moment-là.
   par un lecteur SATA. Les tests hôte du pilote, contre un contrôleur en mémoire, arrêtent l'essai à tout paquet hors de la
   liste ; ils couvrent un refus, un lecteur muet, un port qui ne s'arrête pas, un lecteur débranché et un lecteur derrière un pont.
 - **Dans VirtualBox**, à la main, le même programme, à un et à quatre processeurs (à deux, son micrologiciel plante avant
-  Mino : [`vbox.md`](vbox.md)).
+  Mino : [`vbox.md`](vbox.md)), par un lecteur IDE puis par un lecteur SATA, celui-ci sur le contrôleur du disque `C:`.
 - **Un PC sans contrôleur IDE** a les mêmes ports, que rien ne tient : la recherche d'un lecteur y finit en une milliseconde au
   plus (q35 de QEMU, sans accélérateur) et n'y réinitialise rien (test hôte). Sur un canal qui n'a qu'un disque dur non plus.
 - **L'explorateur** ouvre `D:\` : les noms longs, les tailles et les dates y sont, le nom du disque dans le titre.
