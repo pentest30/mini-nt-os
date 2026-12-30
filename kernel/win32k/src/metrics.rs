@@ -376,6 +376,20 @@ pub fn set_parameters(change: impl FnOnce(&mut Parameters)) -> Result<(), NtStat
     write_screen(get(sm::CXSCREEN), get(sm::CYSCREEN))
 }
 
+/// SpiSetUserPref : le masque `UserPreferencesMask` où `preference` devient
+/// `on`. `mask` est celui de la session, ou du profil ; `None`, une valeur que
+/// le profil n'a pas : le masque par défaut, celui qu'y lit une ouverture de
+/// session. (ReactOS part de 0 : un seul réglage y éteint tous les autres à la
+/// session suivante.)
+pub fn with_preference(mask: Option<u32>, preference: u32, on: bool) -> u32 {
+    let mask = mask.unwrap_or(Parameters::DEFAULT.preferences);
+    if on {
+        mask | preference
+    } else {
+        mask & !preference
+    }
+}
+
 /// SPI_SETNONCLIENTMETRICS : les tailles et les polices des cadres, des
 /// titres, des menus et des barres de défilement. Les fenêtres gardent leur
 /// cadre jusqu'à `crate::winpos::frames_changed`.
@@ -500,6 +514,17 @@ pub fn write_screen(width: i32, height: i32) -> Result<(), NtStatus> {
 mod tests {
     use super::*;
     use alloc::string::String;
+
+    #[test]
+    fn a_first_saved_preference_keeps_the_other_defaults() {
+        let default = Parameters::DEFAULT.preferences;
+        const NEW: u32 = 1;
+        assert_eq!(default & NEW, 0);
+        assert_eq!(with_preference(None, NEW, true), default | NEW);
+        assert_eq!(with_preference(None, UPM_GRADIENTCAPTIONS, false), default & !UPM_GRADIENTCAPTIONS);
+        assert_eq!(with_preference(Some(0), NEW, true), NEW, "a mask that is there, even empty");
+        assert_eq!(with_preference(Some(default | NEW), NEW, false), default);
+    }
 
     #[test]
     fn the_metrics_of_a_1280_by_800_screen() {
