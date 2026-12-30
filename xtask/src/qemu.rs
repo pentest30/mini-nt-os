@@ -583,10 +583,12 @@ pub fn assemble_esp(
     let ramdisk = esp.join("fat.img");
     let name = ramdisk.to_str().ok_or_else(|| format!("non UTF-8 path: {}", ramdisk.display()))?;
     let files = crate::userland::start_present_services(extra_files, &run_dir.join("ramdisk-system"))?;
-    let free_mib = free_mib.to_string();
-    let mut mkfat = vec!["run", "--quiet", "-p", "mkfat", "--", name, "--free-mib", &free_mib];
-    mkfat.extend(files.iter().map(String::as_str));
-    cargo(ws, &mkfat)?;
+    // Through a file: Windows refuses a command line of more than 32,767
+    // characters, which these paths reach in a deep worktree.
+    let list = run_dir.join("ramdisk.lst");
+    fs::write(&list, files.join("\n")).map_err(io_error(&list))?;
+    let (free_mib, list) = (free_mib.to_string(), format!("@{}", list.display()));
+    cargo(ws, &["run", "--quiet", "-p", "mkfat", "--", name, "--free-mib", &free_mib, &list])?;
     check_ramdisk(fs::metadata(&ramdisk).map_err(io_error(&ramdisk))?.len())?;
     Ok(esp)
 }
