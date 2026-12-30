@@ -102,7 +102,7 @@ volume se monte à ce moment-là.
 
 - **Pas essayé** : un vrai lecteur. Son moteur peut mettre des secondes à répondre, et la commande se fait sous le verrou de
   son canal ou de son port : le processeur attend avec elle.
-- Un lecteur SATA branché après le démarrage, ou remplacé par un autre modèle ; `\\.\D:` et ses contrôles, donc ni éjection ni gravure ; les CD audio et vidéo ; UDF ; les noms
-  Unix (Rock Ridge) ; la dernière session d'un disque multisession ; démarrer d'un CD ; prévenir les programmes qu'un disque
-  arrive (WM_DEVICECHANGE, lancement automatique).
+- Un lecteur SATA branché après le démarrage, ou remplacé par un autre modèle ; `\\.\D:` et ses contrôles, donc ni éjection ni
+  gravure ; les CD audio et vidéo ; UDF ; les noms Unix (Rock Ridge) ; la dernière session d'un disque multisession ; démarrer
+  d'un CD ; prévenir les programmes qu'un disque arrive (WM_DEVICECHANGE, lancement automatique).
 - Un disque retiré ne fait pas demander de le remettre : le programme reçoit l'erreur.

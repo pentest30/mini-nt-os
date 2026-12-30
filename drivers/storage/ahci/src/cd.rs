@@ -88,14 +88,12 @@ impl<R: Registers, H: Host> Engine<R, H> {
         self.run(&Command { request: Request::Packet { packet, features }, bytes, milliseconds: ANSWER_MS })
     }
 
-    /// Asks `command` of the drive, whose answer goes to `out`, but if the disc is in
-    /// doubt after it; `by_dma`: the features of a PACKET that reads sectors.
+    /// Asks `command` of the drive, whose answer goes to `out`; `by_dma`: the features
+    /// of a PACKET that reads sectors.
     fn ask(&mut self, command: optical::Command, by_dma: u8, out: &mut [u8]) -> Result<(), Refusal> {
         let features = if matches!(command, optical::Command::Read { .. }) { by_dma } else { 0 };
         match self.exchange(command.packet(), out.len(), features) {
             Err(Trouble::Link(failure) | Trouble::Lost(failure)) => Err(Refusal::Failed(failure)),
-            // Whatever it says, its caller has the disc verified first.
-            _ if self.in_doubt => Ok(()),
             Ok(came) if came == out.len() => {
                 self.buffer.copy_out(0, out);
                 Ok(())
@@ -133,6 +131,7 @@ impl<R: Registers + Send + Sync, H: Host> OpticalDrive for CdDrive<R, H> {
         let mut engine = self.engine.lock();
         engine.revive(PACKET_DEVICE).map_err(Refusal::Failed)?;
         let result = if engine.in_doubt { Ok(()) } else { engine.ask(command, self.by_dma, out) };
+        // Whatever the drive said, the disc is verified first.
         match result {
             Err(Refusal::Failed(_)) => result,
             _ if mem::take(&mut engine.in_doubt) => Err(Refusal::Sense(MAY_HAVE_CHANGED)),
