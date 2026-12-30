@@ -18,6 +18,7 @@
 //! - [`winsta`] : les stations de fenêtres ;
 //! - [`desktop`] : les bureaux et leurs tas ; le bureau d'un thread GUI
 //!   ([`gui`]) ;
+//! - [`wallpaper`] : le papier peint ;
 //! - [`clipboard`] : le presse-papiers de chaque station ;
 //! - [`keyboard`] : les dispositions de clavier ;
 //! - [`callback`] : les rappels vers `user32` (KeUserModeCallback).
@@ -80,6 +81,7 @@ pub mod startup;
 pub mod sysmenu;
 pub mod timer;
 pub mod user_lock;
+pub mod wallpaper;
 pub mod window;
 pub mod winpos;
 pub mod winsta;

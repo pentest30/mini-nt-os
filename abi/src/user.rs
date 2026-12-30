@@ -635,6 +635,11 @@ pub const HSHELL_RUDEAPPACTIVATED: u32 = 0x8004;
 pub const HWNDLOCK_ROUTINE_SETFOREGROUNDWINDOW: u32 = 0x5B;
 
 /// SPI_*: the actions of SystemParametersInfo that win32k answers.
+/// SPI_SETDESKWALLPAPER: the wallpaper is the bitmap file that `pvParam`
+/// names (a UNICODE_STRING for win32k; an empty name: no wallpaper).
+pub const SPI_SETDESKWALLPAPER: u32 = 0x0014;
+/// SPI_GETDESKWALLPAPER: writes that name in `pvParam`, `uiParam` characters.
+pub const SPI_GETDESKWALLPAPER: u32 = 0x0073;
 /// SPI_GETICONTITLELOGFONT: the font of the icon titles (`pvParam` a
 /// LOGFONTW of `uiParam` bytes), the ListView's default font.
 pub const SPI_GETICONTITLELOGFONT: u32 = 0x001F;
@@ -1458,6 +1463,9 @@ pub const WMSZ_BOTTOMRIGHT: u32 = 8;
 /// NOPARAM_ROUTINE_RELEASECAPTURE: ReleaseCapture, by NtUserCallNoParam
 /// (user32!ReleaseCapture pushes 0xD).
 pub const NOPARAM_ROUTINE_RELEASECAPTURE: u32 = 0x0D;
+/// NOPARAM_ROUTINE_GETMSESSAGEPOS (ReactOS's spelling): GetMessagePos (XP's
+/// order of the enum; user32's asks for it).
+pub const NOPARAM_ROUTINE_GETMESSAGEPOS: u32 = 0x09;
 /// NOPARAM_ROUTINE_DESTROY_CARET: DestroyCaret (XP's order of the enum).
 pub const NOPARAM_ROUTINE_DESTROY_CARET: u32 = 0x05;
 /// NOPARAM_ROUTINE_MSQCLEARWAKEMASK: after MsgWaitForMultipleObjects
@@ -1493,6 +1501,7 @@ pub const THREADSTATE_FOCUSWINDOW: u32 = 0;
 pub const THREADSTATE_ACTIVEWINDOW: u32 = 1;
 pub const THREADSTATE_CAPTUREWINDOW: u32 = 2;
 pub const THREADSTATE_GETCURSOR: u32 = 6;
+pub const THREADSTATE_GETMESSAGETIME: u32 = 0x0B;
 /// THREADSTATE_PROGMANWINDOW, THREADSTATE_TASKMANWINDOW: GetProgmanWindow,
 /// GetTaskmanWindow (the `DESKTOPINFO` of the thread's desktop).
 pub const THREADSTATE_PROGMANWINDOW: u32 = 0x13;
@@ -1608,6 +1617,9 @@ pub const ONEPARAM_ROUTINE_GETQUEUESTATUS: u32 = 0x2B;
 /// MsgWaitForMultipleObjects (NtUserxMsqSetWakeMask; the parameter is
 /// MAKELONG(wake mask, MWMO_* flags)).
 pub const ONEPARAM_ROUTINE_GETINPUTEVENT: u32 = 0x27;
+/// ONEPARAM_ROUTINE_GETKEYBOARDLAYOUT: GetKeyboardLayout, of the thread whose
+/// ID is the parameter (0: the caller).
+pub const ONEPARAM_ROUTINE_GETKEYBOARDLAYOUT: u32 = 0x28;
 /// MWMO_INPUTAVAILABLE: MsgWaitForMultipleObjectsEx also returns for input
 /// already in the queue (its wake bits), not only for new input.
 pub const MWMO_INPUTAVAILABLE: u16 = 0x0004;

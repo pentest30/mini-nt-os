@@ -19,7 +19,13 @@
  *   with its ListView in list view (file_view_columns): SendMessage to its
  *   header, not there yet, gives 0, and the Name column inserted at the
  *   end creates the header and reads back as subitem 0;
- * - once painted: the ListView's background and the parent's.
+ * - once painted: the ListView's background and the parent's;
+ * - a right click on the second item (QEMU's mouse): the ListView selects
+ *   it, then sends WM_CONTEXTMENU with the place GetMessagePos gives, the
+ *   mouse's. Without it (0, 0), shell32's file view opened its menu in the
+ *   corner of the screen and selected every file;
+ * - GetMessagePos and GetMessageTime follow each message out of the queue,
+ *   and a posted message and WM_TIMER carry the cursor's place.
  * Then it ends with EXIT_STATUS. Each result goes to the debug port
  * (DbgPrint), where the scenario looks for it.
  *
@@ -68,6 +74,13 @@ typedef struct {
     LONG x;
     LONG y;
 } POINT;
+
+typedef struct {
+    LONG left;
+    LONG top;
+    LONG right;
+    LONG bottom;
+} RECT;
 
 typedef struct {
     HWND hwnd;
@@ -153,7 +166,16 @@ typedef struct {
 #define LVCF_FMT 0x0001
 #define LVCF_SUBITEM 0x0008
 #define HDM_GETITEMCOUNT 0x1200
+#define LVM_GETITEMRECT 0x100E
+#define LVM_GETITEMSTATE 0x102C
+#define LVM_GETSELECTEDCOUNT 0x1032
+#define LVIR_LABEL 2
+#define LVIS_SELECTED 0x0002
 #define WM_CREATE 0x0001
+#define WM_PAINT 0x000F
+#define WM_CONTEXTMENU 0x007B
+#define WM_TIMER 0x0113
+#define WM_APP 0x8000
 #define SPI_GETICONTITLELOGFONT 0x001F
 #define SPI_GETNONCLIENTMETRICS 0x0029
 #define PM_REMOVE 0x0001
@@ -172,6 +194,7 @@ __declspec(dllimport) HINSTANCE __stdcall GetModuleHandleW(const WCHAR *name);
 __declspec(dllimport) HMODULE __stdcall LoadLibraryW(const WCHAR *name);
 __declspec(dllimport) void __stdcall Sleep(DWORD milliseconds);
 
+__declspec(dllimport) BOOL __stdcall ClientToScreen(HWND window, POINT *point);
 __declspec(dllimport) HDESK __stdcall CreateDesktopW(const WCHAR *name, const WCHAR *device, void *mode, DWORD flags,
                                                      DWORD access, void *attributes);
 __declspec(dllimport) HWND __stdcall CreateWindowExW(DWORD ex_style, const WCHAR *class_name, const WCHAR *name,
@@ -184,13 +207,18 @@ __declspec(dllimport) LRESULT __stdcall DispatchMessageW(const MSG *message);
 __declspec(dllimport) BOOL __stdcall EnumChildWindows(HWND parent, WNDENUMPROC procedure, LPARAM l);
 __declspec(dllimport) BOOL __stdcall EnumThreadWindows(DWORD thread, WNDENUMPROC procedure, LPARAM l);
 __declspec(dllimport) BOOL __stdcall EnumWindows(WNDENUMPROC procedure, LPARAM l);
+__declspec(dllimport) BOOL __stdcall GetCursorPos(POINT *point);
 __declspec(dllimport) HWND __stdcall GetDlgItem(HWND dialog, int id);
+__declspec(dllimport) DWORD __stdcall GetMessagePos(void);
+__declspec(dllimport) LONG __stdcall GetMessageTime(void);
 __declspec(dllimport) BOOL __stdcall PeekMessageW(MSG *message, HWND window, UINT min, UINT max, UINT remove);
+__declspec(dllimport) BOOL __stdcall PostMessageW(HWND window, UINT message, WPARAM w, LPARAM l);
 __declspec(dllimport) ATOM __stdcall RegisterClassExW(const WNDCLASSEXW *class_info);
 __declspec(dllimport) BOOL __stdcall RegisterLogonProcess(DWORD process, BOOL logon);
 __declspec(dllimport) LRESULT __stdcall SendMessageW(HWND window, UINT message, WPARAM w, LPARAM l);
 __declspec(dllimport) BOOL __stdcall SetProcessWindowStation(HWINSTA station);
 __declspec(dllimport) BOOL __stdcall SetThreadDesktop(HDESK desktop);
+__declspec(dllimport) UINT __stdcall SetTimer(HWND window, UINT id, UINT elapse, void *procedure);
 __declspec(dllimport) BOOL __stdcall SwitchDesktop(HDESK desktop);
 __declspec(dllimport) BOOL __stdcall SystemParametersInfoW(UINT action, UINT param, void *pv, UINT win_ini);
 __declspec(dllimport) BOOL __stdcall TranslateMessage(const MSG *message);
@@ -198,6 +226,8 @@ __declspec(dllimport) BOOL __stdcall UpdateWindow(HWND window);
 
 static HWND parent;
 static HWND list;
+/* The parent's WM_CONTEXTMENU came. */
+static int context_menu;
 
 void *memset(void *destination, int value, unsigned int count)
 {
@@ -269,6 +299,20 @@ static LRESULT __stdcall files_procedure(HWND window, UINT message, WPARAM w, LP
 
 static LRESULT __stdcall procedure(HWND window, UINT message, WPARAM w, LPARAM l)
 {
+    if (message == WM_CONTEXTMENU) {
+        /* From the ListView, whose DefWindowProc gives it to its parent. */
+        POINT cursor;
+
+        context_menu = 1;
+        if (!GetCursorPos(&cursor))
+            cursor.x = cursor.y = -1;
+        DbgPrint("[list] WM_CONTEXTMENU of the ListView %d at %d,%d, the cursor %ld,%ld; selected: %ld, the second "
+                 "%d\n",
+                 (HWND)w == list, (short)(l & 0xFFFF), (short)((l >> 16) & 0xFFFF), cursor.x, cursor.y,
+                 SendMessageW(list, LVM_GETSELECTEDCOUNT, 0, 0),
+                 SendMessageW(list, LVM_GETITEMSTATE, 1, LVIS_SELECTED) == LVIS_SELECTED);
+        return 0;
+    }
     return DefWindowProcW(window, message, w, l);
 }
 
@@ -342,6 +386,57 @@ static void items(void)
     DbgPrint("[list] items: %ld, the second %ls\n", SendMessageW(list, LVM_GETITEMCOUNT, 0, 0), text);
 }
 
+/* Whether `message`, just out of the queue, is at `cursor`. */
+static int is_at(const MSG *message, const POINT *cursor)
+{
+    return message->pt.x == cursor->x && message->pt.y == cursor->y;
+}
+
+/* The right click on the second item, then messages that are not the
+ * mouse's: each one's place and time are GetMessagePos's and
+ * GetMessageTime's once it is out (WM_PAINT has none). */
+static void right_click(void)
+{
+    MSG message;
+    RECT label;
+    POINT corner = {0, 0}, cursor;
+    int i, seen = 0, wrong = 0, posted = -1, timer = -1;
+
+    memset(&label, 0, sizeof label);
+    label.left = LVIR_LABEL;
+    SendMessageW(list, LVM_GETITEMRECT, 1, (LPARAM)&label);
+    ClientToScreen(list, &corner);
+    DbgPrint("[list] right-click the second item: its label from %ld,%ld to %ld,%ld\n", corner.x + label.left,
+             corner.y + label.top, corner.x + label.right, corner.y + label.bottom);
+    for (i = 0; i < 1500 && timer < 0; i++) {
+        while (PeekMessageW(&message, 0, 0, 0, PM_REMOVE)) {
+            if (message.message != WM_PAINT) {
+                seen = 1;
+                if (GetMessagePos() != ((message.pt.x & 0xFFFF) | (DWORD)message.pt.y << 16) ||
+                    GetMessageTime() != (LONG)message.time)
+                    wrong++;
+            }
+            GetCursorPos(&cursor);
+            if (message.message == WM_APP) {
+                posted = is_at(&message, &cursor);
+                SetTimer(parent, 1, 10, 0);
+            } else if (message.message == WM_TIMER && message.hwnd == parent) {
+                timer = is_at(&message, &cursor);
+            }
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        if (context_menu == 1) {
+            context_menu = 2;
+            PostMessageW(parent, WM_APP, 0, 0);
+        }
+        Sleep(20);
+    }
+    DbgPrint("[list] GetMessagePos and GetMessageTime: messages seen %d, wrong %d; at the cursor: posted %d, "
+             "WM_TIMER %d\n",
+             seen, wrong, posted, timer);
+}
+
 DWORD __stdcall GuiStartup(void)
 {
     WNDCLASSEXW class_info;
@@ -395,6 +490,7 @@ DWORD __stdcall GuiStartup(void)
         Sleep(20);
     }
     DbgPrint("[list] painted\n");
+    right_click();
     Sleep(5000);
     ExitProcess(EXIT_STATUS);
     return 0;

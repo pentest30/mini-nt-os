@@ -2635,6 +2635,64 @@ rétablit à sa taille normale : un écart voulu.
 Le scénario `minmax` lit les deux drapeaux dans le WM_WINDOWPOSCHANGED de SW_MINIMIZE, SW_RESTORE (depuis réduite, puis
 depuis agrandie) et SW_SHOWMAXIMIZED.
 
+## Étape 59 : la disposition de clavier d'un thread (GetKeyboardLayout), et Ctrl+lettre dans Firefox 3.6
+
+Signalé par le mainteneur le 2026-12-29 : dans Firefox 3.6, le premier Ctrl+A d'un champ y écrivait un caractère étrange
+(U+E744 dans un essai) au lieu de tout sélectionner. Les suivants marchaient.
+
+Firefox demande sa disposition par GetKeyboardLayout, et n'en lit les tables que si elle diffère de celle qu'il connaît, 0
+au départ (`KeyboardLayout::LoadLayout`). Mino n'avait pas ce service (NtUserCallOneParam 0x28) et rendait 0 : Firefox ne
+lisait rien, et ses variables gardaient leur valeur de départ, qui n'est pas « aucune touche morte ». Avec Ctrl, il
+cherchait la touche morte numéro 0 dans une table, avant son début.
+
+Un thread qui devient GUI reçoit maintenant la disposition par défaut (la première chargée, `keyboard::default_layout`), sa
+page de code et les deux dans son `CLIENTINFO`, comme InitThreadCallback de ReactOS. GetKeyboardLayout rend la disposition
+du thread courant (0), ou celle d'un autre thread du même bureau (`keyboard::thread_layout`) ; 0 pour les autres.
+
+Le scénario `keyboard` la demande pour son thread, pour un second thread qui n'a rien chargé (de l'intérieur et du
+premier), et pour un numéro qui n'est pas tout à fait le sien : 0, NT ignorant ailleurs ses deux derniers bits.
+
+**Vu au passage, corrigé à l'étape 61.** Ctrl et une lettre ne donnaient pas de WM_CHAR quand la disposition n'a pas de
+colonne pour Ctrl. NtUserMapVirtualKeyEx et NtUserVkKeyScanEx manquent aussi.
+## Étape 60 : les pinceaux à motif (CreatePatternBrush), et la barre de défilement de Firefox 52
+
+Signalé le 2026-12-29 : le fond des barres de défilement de Firefox 52 était noir. Firefox le peint avec un pinceau dont le
+motif est un damier monochrome de 8 × 8 pixels, aux couleurs du texte et du fond du DC (DrawCheckedRect). Mino créait le
+pinceau, mais n'en lisait pas le bitmap : il peignait en noir.
+
+CreatePatternBrush lit maintenant le motif d'un bitmap monochrome de 8 × 8 pixels (`brush::pattern_of`), à la création :
+Firefox supprime le bitmap avant de peindre. Le pinceau se peint comme le pinceau gris du système, un bit à 0 de la couleur
+du texte, un bit à 1 de celle du fond.
+
+Le motif se pose à l'origine que donne SetBrushOrgEx (`DcState::brush_origin`). `gdi32` met cet appel en lot avec les
+PatBlt : chacun prend l'origine qu'il a dans l'ordre du lot, même si le programme la rend aussitôt. Quand rien ne peut aller
+en lot, c'est NtGdiSetBrushOrg.
+
+**Limites.** Un motif en couleurs ou d'une autre taille se peint encore en noir, journalisé une fois. BitBlt avec une source
+et un pinceau à motif, et le fond d'une classe de fenêtres, n'en prennent que la couleur.
+
+Le scénario `bitmap` peint un F, qui ne ressemble à aucun de ses reflets, avec un pinceau décalé dont le bitmap est déjà
+supprimé, et compare chaque pixel : dans une DIB section, puis en lot sur la fenêtre.
+## Étape 58 : la place du dernier message (GetMessagePos), et le clic droit de l'explorateur
+
+Signalé par le mainteneur le 2026-12-30 : dans l'explorateur, un clic droit sur un fichier sélectionnait tous les
+fichiers, et le menu s'ouvrait dans le coin de l'écran. Les deux ont la même cause. Au relâchement du bouton, la vue liste
+de `comctl32` s'envoie WM_CONTEXTMENU avec GetMessagePos pour place (LISTVIEW_RButtonDown), et Mino, qui n'avait pas ce
+service (NtUserCallNoParam 9), rendait 0 :
+
+- `shell32` ouvre son menu à la place reçue, (0, 0) ;
+- il cherche d'abord le fichier qui s'y trouve (CDefView::OnContextMenu). Le point est au-dessus de la liste, et
+  `LVHT_ABOVE` a la valeur de `LVHT_ONITEMSTATEICON` : `shell32` croit tenir un fichier, le numéro -1, et -1 veut dire
+  « tous » quand il le sélectionne.
+
+Un message que PeekMessage ou GetMessage donne laisse maintenant sa place et sa date dans la file du thread
+(`queue::QueueState::note_last`, `ptLast` et `timeLast` de ReactOS), que rendent GetMessagePos et GetMessageTime. WM_PAINT
+et WM_QUIT n'en ont pas : celles d'avant restent. Un message posté, une touche et WM_TIMER ont la place du curseur dans
+leur MSG ; ils y avaient (0, 0).
+
+Le scénario `listview` fait un vrai clic droit sur le deuxième fichier d'une vue liste : il est seul sélectionné, et
+WM_CONTEXTMENU est à la place du curseur. Il compare aussi GetMessagePos et GetMessageTime à chaque message sorti.
+
 ## Étape 61 : Ctrl et une lettre donnent leur caractère de contrôle (Ctrl+C et Ctrl+V dans un champ de saisie)
 
 Vu le 2026-12-30 dans « Create New Task » du gestionnaire des tâches : Ctrl+C puis Ctrl+V n'y collaient rien, quand

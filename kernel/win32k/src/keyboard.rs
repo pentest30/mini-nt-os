@@ -34,6 +34,7 @@ use abi::teb32::Teb32;
 use abi::user::{CharsetInfo32, ClientInfo32, ANSI_CHARSET, CP_ACP, FS_LATIN1, KLF_ACTIVATE, KLF_SETFORPROCESS};
 use hal::sync::KSpinLock;
 
+use crate::gui::ThreadInfo;
 use crate::kbdtables::Tables;
 
 /// Un fichier de disposition (KBDFILE) : son nom (le KLID), son image, la
@@ -130,6 +131,37 @@ static LAYOUTS: KSpinLock<Vec<Arc<KeyboardLayout>>> = KSpinLock::new(Vec::new())
 /// <= DISPATCH_LEVEL.
 pub fn layout(hkl: u32) -> Option<Arc<KeyboardLayout>> {
     LAYOUTS.lock().iter().find(|layout| layout.hkl == hkl).cloned()
+}
+
+/// W32kGetDefaultKeyLayout : la disposition d'un nouveau thread GUI, la
+/// première chargée ; `None` tant qu'aucune ne l'est.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn default_layout() -> Option<Arc<KeyboardLayout>> {
+    LAYOUTS.lock().first().cloned()
+}
+
+/// UserGetKeyboardLayout (GetKeyboardLayout) : le HKL de la disposition du
+/// thread `tid`, ou de `current`, le thread appelant, pour 0. 0 sans
+/// disposition, et, comme ReactOS, pour un `tid` qui n'est pas celui d'un
+/// thread GUI du bureau de `current`.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn thread_layout(current: &ThreadInfo, tid: u32) -> u32 {
+    let hkl = |thread: &ThreadInfo| thread.keyboard_layout().map_or(0, |layout| layout.hkl);
+    if tid == 0 {
+        return hkl(current);
+    }
+    // The CID table ignores the two low bits of an ID; ReactOS compares it whole.
+    let thread = ps::ethread::lookup_thread(tid).ok().filter(|thread| thread.tid() == tid);
+    let other = thread.and_then(|thread| thread.win32_thread());
+    let Some(other) = other.map(crate::gui::thread_info) else { return 0 };
+    match (current.desktop(), other.desktop()) {
+        (Some(ours), Some(theirs)) if Arc::ptr_eq(&ours.desktop, &theirs.desktop) => hkl(&other),
+        _ => 0,
+    }
 }
 
 /// Les HKL des dispositions chargées, dans leur ordre (IntGetKeyboardLayoutList).

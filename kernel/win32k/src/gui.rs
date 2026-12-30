@@ -631,8 +631,10 @@ pub fn process_info(process: &Arc<Object<EProcess>>) -> Result<Arc<ProcessInfo>,
 
 /// PsConvertToGuiThread : le thread courant devient un thread GUI, s'il ne
 /// l'est pas, et son processus un processus GUI ; rend son `THREADINFO`.
-/// Son TEB reçoit son `THREADINFO` et son `CLIENTINFO`, la table de son
-/// processus un handle sur l'événement de sa file (`hEventQueueClient`). Un thread client
+/// Il prend la disposition de clavier par défaut
+/// ([`crate::keyboard::default_layout`]). Son TEB reçoit son `THREADINFO` et
+/// son `CLIENTINFO`, la table de son processus un handle sur l'événement de
+/// sa file (`hEventQueueClient`). Un thread client
 /// (ni du système ni de `csrss`) va sur le bureau de démarrage de son
 /// processus, pris de ses paramètres s'il n'en a pas encore
 /// ([`crate::startup::assign_startup_desktop`] ; sans lui, il reste sans
@@ -659,6 +661,9 @@ pub fn convert_current_thread() -> Result<Arc<ThreadInfo>, NtStatus> {
         thread_server_address(thread.tid()),
         thread_flags(crate::csrss::csrss(), process.pid()),
     ));
+    if let Some(layout) = crate::keyboard::default_layout() {
+        info.set_keyboard_layout(layout);
+    }
     write_teb(&thread, &process, &process_info, &info)?;
     let info: Arc<ThreadInfo> = downcast(thread.set_win32_thread(info));
     info.open_queue_event(&process)?;
@@ -681,7 +686,8 @@ pub fn convert_current_thread() -> Result<Arc<ThreadInfo>, NtStatus> {
     Ok(downcast(thread.win32_thread().expect("a GUI thread stays one")))
 }
 
-/// Écrit dans le TEB de `thread` son `THREADINFO` et son `CLIENTINFO`.
+/// Écrit dans le TEB de `thread` son `THREADINFO` et son `CLIENTINFO` (avec
+/// le HKL et la page de code de sa disposition de clavier, s'il en a une).
 fn write_teb(
     thread: &EThread,
     process: &EProcess,
@@ -693,7 +699,10 @@ fn write_teb(
     process.read_memory(at, &mut version)?;
     let major = u32::from_le_bytes([version[0], version[1], version[2], version[3]]);
     let minor = u32::from_le_bytes([version[4], version[5], version[6], version[7]]);
+    let layout = info.keyboard_layout();
     let client = ClientInfo32 {
+        hkl: layout.as_ref().map_or(0, |layout| layout.hkl),
+        code_page: layout.as_ref().map_or(0, |layout| layout.code_page),
         exp_win_ver: exp_win_ver(major, minor),
         ti_flags: info.ti_flags,
         ppi: process_info.server,

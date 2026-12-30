@@ -148,6 +148,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["shellhk1.c"], "SHELLHK1.EXE", Toolchain::MinGwWin32),
     (&["startmn1.c"], "STARTMN1.EXE", Toolchain::MinGwWin32),
     (&["workarea1.c"], "WORKAREA1.EXE", Toolchain::MinGwWin32),
+    (&["wallppr1.c"], "WALLPPR1.EXE", Toolchain::MinGwWin32),
     (&["manythr1.c"], "MANYTHR1.EXE", Toolchain::MinGwWin32),
     (&["bmp16.c"], "BMP16.EXE", Toolchain::MinGwWin32),
     (&["priv1.c"], "PRIV1.EXE", Toolchain::MinGwWin32),

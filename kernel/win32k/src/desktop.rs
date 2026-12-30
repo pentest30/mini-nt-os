@@ -367,13 +367,13 @@ impl Desktop {
     }
 }
 
-/// IntPaintDesktop (PaintDesktop : NtUserPaintDesktop) : le DC `hdc` prend,
-/// dans sa boîte de découpage, le pinceau de la classe de la fenêtre du
-/// bureau du thread courant (COLOR_BACKGROUND : la classe garde la forme
-/// « couleur + 1 », ramenée au pinceau public de la couleur), comme le
-/// fond du bureau sans papier peint. Pas encore : le papier peint
-/// (SPI_SETDESKWALLPAPER), le texte de version (PaintDesktopVersion), le
-/// fond noir du mode sans échec (SM_CLEANBOOT, jamais levé).
+/// IntPaintDesktop (PaintDesktop : NtUserPaintDesktop) : le DC `hdc` montre,
+/// là où il peint, le papier peint (`crate::wallpaper`) et, autour ou sans
+/// lui, le pinceau de la classe de la fenêtre du bureau du thread courant
+/// (COLOR_BACKGROUND : la classe garde la forme « couleur + 1 », ramenée au
+/// pinceau public de la couleur). Pas encore : le texte de version
+/// (PaintDesktopVersion), le fond noir du mode sans échec (SM_CLEANBOOT,
+/// jamais levé).
 ///
 /// # Errors
 /// L'erreur Win32 : `ERROR_INVALID_HANDLE` pour un DC qui n'est pas au
@@ -393,7 +393,12 @@ pub fn paint_desktop(hdc: u32) -> Result<bool, u32> {
     let mut background = [0u8; 4];
     let at = u64::from(window.cls) + offset_of!(abi::user::Cls32, background) as u64;
     window.heap.section.read_kernel(at, &mut background).map_err(|_| abi::winerror::ERROR_INVALID_WINDOW_HANDLE)?;
-    crate::gdi::dc::fill_with_brush(hdc, class_brush_handle(u32::from_le_bytes(background)))
+    let brush = class_brush_handle(u32::from_le_bytes(background));
+    let bounds = window.state().window;
+    match crate::wallpaper::paint_dc(hdc, brush, (bounds.right - bounds.left, bounds.bottom - bounds.top))? {
+        Some(painted) => Ok(painted),
+        None => crate::gdi::dc::fill_with_brush(hdc, brush),
+    }
 }
 
 /// Le pinceau d'une classe : une couleur du système plus un (`COLOR_* + 1`,

@@ -1,5 +1,37 @@
 # Notes de passation
 
+- **Ctrl et une lettre n'écrivent plus de caractère étrange dans Firefox 3.6** (`claude/clavier-disposition`, M9, `win32k`,
+  `ntoskrnl`, `abi` ; [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 59). GetKeyboardLayout rendait 0.
+  - **Fait** : chaque thread GUI a une disposition dès sa conversion ; GetKeyboardLayout, d'un autre thread aussi.
+  - **Vérifié** le 2026-12-30 : `keyboard` (AMD, Intel) ; à la main dans VirtualBox, Firefox 3.6 : le premier Ctrl+A sélectionne,
+    Ctrl+C et Ctrl+V copient et collent.
+  - **Ensuite** : Ctrl+C et Ctrl+V ne font rien dans un champ de saisie de `user32` : Ctrl et une lettre ne donnent pas de
+    WM_CHAR (`kbdtables::Tables::translate_char`).
+- **On choisit le fond d'écran dans le panneau Affichage** (`claude/fond-ecran`, M6, `win32k`, `ntoskrnl`, `xtask`,
+  `mkhive` ; [`compat/m6-affichage.md`](compat/m6-affichage.md)). Demandé par le mainteneur le 2026-12-30, avec les
+  autres onglets du panneau.
+  - **Fait** : l'image choisie s'affiche sur le bureau, centrée, en mosaïque, étirée, ajustée ou remplie, et revient après un
+    redémarrage. Trois images de ReactOS, aux licences libres, sont sur le disque. `sys::sysparams` a maintenant tout
+    NtUserSystemParametersInfo.
+  - **Vérifié** le 2026-12-30 (Intel, WHPX) : `wallpaper` (les cinq positions, les fichiers refusés) et `desktop-wallpaper` (le
+    vrai panneau, à la souris, puis une coupure de courant).
+  - **À savoir** : le panneau écrit un BMP de 6 Mio dans le profil. Un `C:` sans cette place, le disque RAM seul, garde son
+    fond sans rien dire.
+  - **Pas fait** : les BMP compressés (RLE).
+  - **Ensuite** : les couleurs et l'apparence, l'écran de veille, puis les thèmes.
+- **Les pinceaux à motif se peignent** (`claude/pinceaux-a-motif`, M9, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 60). Le fond des barres de défilement de Firefox 52 était noir.
+  - **Fait** : CreatePatternBrush d'un bitmap monochrome de 8 × 8 pixels ; SetBrushOrgEx, en lot et par NtGdiSetBrushOrg.
+  - **Pas fait** : un motif en couleurs ou d'une autre taille (peint en noir, journalisé une fois).
+  - **Vérifié** le 2026-12-30 : `bitmap` (AMD, Intel ; échoue si le motif n'est pas lu) ; à la main dans VirtualBox, la barre de
+    défilement de Firefox 52.
+- **Le clic droit de l'explorateur vise le bon fichier** (`claude/position-message`, M9, `win32k`, `ntoskrnl`, `abi` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 58). Il sélectionnait tous les fichiers, et son menu s'ouvrait
+  dans le coin de l'écran : GetMessagePos rendait 0.
+  - **Fait** : GetMessagePos et GetMessageTime ; la place du curseur dans les messages postés, les touches et WM_TIMER.
+  - **Vérifié** le 2026-12-30 : `listview` (AMD, Intel ; échoue sur le noyau d'avant) ; à la main dans VirtualBox, un clic
+    droit sur un dossier puis sur un fichier de `C:\` : un seul est choisi, et le menu est sous la souris.
+
 - **Une attente jusqu'à une heure finit à cette heure** (`claude/delais-absolus-6f1a00`, M9, `ke`, `ntoskrnl` ;
   [`compat/m8-timers.md`](compat/m8-timers.md#attendre-jusquà-une-heure-m9-le-2026-12-30)). Elle ne finissait jamais : le
   noyau prenait une heure système pour un temps depuis le démarrage.

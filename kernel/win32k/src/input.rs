@@ -540,15 +540,14 @@ pub fn activate_other_min(window: &Arc<Window>) -> bool {
     }
 }
 
-/// La disposition de `thread` (aucun : la première chargée,
-/// W32kGetDefaultKeyLayout) ; `None` sans disposition chargée.
+/// La disposition de `thread` (aucun, ou un thread converti avant qu'une
+/// disposition soit chargée : [`crate::keyboard::default_layout`]) ; `None`
+/// sans disposition chargée.
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.
 pub fn layout_of(thread: Option<&ThreadInfo>) -> Option<Arc<KeyboardLayout>> {
-    thread
-        .and_then(ThreadInfo::keyboard_layout)
-        .or_else(|| crate::keyboard::layouts().first().and_then(|&hkl| crate::keyboard::layout(hkl)))
+    thread.and_then(ThreadInfo::keyboard_layout).or_else(crate::keyboard::default_layout)
 }
 
 /// Le temps d'un message : les millisecondes depuis le démarrage.
@@ -605,7 +604,8 @@ fn send_key(input: &KeyInput, foreground: Option<&ThreadInfo>) {
         return;
     }
     if let Some(thread) = foreground {
-        crate::queue::post_input(thread, message);
+        let (pt_x, pt_y) = crate::mouse::cursor_or_center();
+        crate::queue::post_input(thread, Msg32 { pt_x, pt_y, ..message });
     }
 }
 

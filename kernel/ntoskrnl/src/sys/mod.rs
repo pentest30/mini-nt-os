@@ -65,6 +65,7 @@ mod registry;
 mod scroll;
 mod section;
 mod security;
+mod sysparams;
 mod system;
 mod time;
 mod timer;
@@ -225,6 +226,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtGdiSelectPen, Handler::Status(gdi::nt_gdi_select_pen)),
     (services::NtGdiSetDIBitsToDeviceInternal, Handler::Status(gdi::nt_gdi_set_dibits_to_device_internal)),
     (services::NtGdiSetPixel, Handler::Status(gdi::nt_gdi_set_pixel)),
+    (services::NtGdiSetBrushOrg, Handler::Status(gdi::nt_gdi_set_brush_org)),
     (services::NtGdiStretchBlt, Handler::Status(gdi::nt_gdi_stretch_blt)),
     (services::NtGdiStretchDIBitsInternal, Handler::Status(gdi::nt_gdi_stretch_dibits_internal)),
     (services::NtGdiTransformPoints, Handler::Status(gdi::nt_gdi_transform_points)),
@@ -477,7 +479,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtUserShowWindowAsync, Handler::Status(window::nt_user_show_window_async)),
     (services::NtUserSwitchDesktop, Handler::Status(desktop::nt_user_switch_desktop)),
     (services::NtUserPaintDesktop, Handler::Status(desktop::nt_user_paint_desktop)),
-    (services::NtUserSystemParametersInfo, Handler::Status(user::nt_user_system_parameters_info)),
+    (services::NtUserSystemParametersInfo, Handler::Status(sysparams::nt_user_system_parameters_info)),
     (services::NtUserToUnicodeEx, Handler::Status(input::nt_user_to_unicode_ex)),
     (services::NtUserTranslateAccelerator, Handler::Status(accel::nt_user_translate_accelerator)),
     (services::NtUserTranslateMessage, Handler::Status(input::nt_user_translate_message)),
