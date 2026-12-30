@@ -28,7 +28,7 @@
   [`compat/m9-reseau.md`](compat/m9-reseau.md#les-voisins-de-la-carte-2026-12-29)). Mino disait cette table vide, et
   l'`iphlpapi` de ReactOS lit alors 24 octets de trop : Firefox 52.9 en mourait parfois en démarrant.
   - **Fait** : la pile garde les 32 dernières machines entendues ; la passerelle est demandée dès qu'elle est donnée.
-  - **Vérifié** le 2026-12-29 : `iphlpapi` (@@NET2@@), quatre tests unitaires de `net` et d'`afd`.
+  - **Vérifié** le 2026-12-29 : `iphlpapi` (AMD, Intel), quatre tests unitaires de `net` et d'`afd`.
   - **Reste** : une table vraiment vide (pas de passerelle, ou muette) mène encore au défaut d'`iphlpapi`.
 
 - **Le menu Démarrer s'ouvre au clavier** (`claude/menu-demarrer-clavier`, M9, `win32k`, `abi` ;

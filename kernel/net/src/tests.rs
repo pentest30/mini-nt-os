@@ -426,6 +426,7 @@ fn a_neighbour_does_not_take_minos_own_traffic() {
     assert_eq!(mino.receive_echo().map(|echo| echo.from), Some(MINO_IP));
     assert_eq!(mino.receive_echo().map(|echo| echo.from), Some(Ipv4Addr::LOCALHOST));
     assert_eq!(cable.sent(), Vec::<Vec<u8>>::new());
+    assert_eq!(mino.neighbours().count(), 0, "nobody else has its address");
 }
 
 #[test]

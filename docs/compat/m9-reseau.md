@@ -582,7 +582,7 @@ que font `ipconfig` et le service DHCP (scénario `iphlpapi`, AMD et Intel, quat
 
 ### Les voisins de la carte (2026-12-29)
 
-Firefox 52.9 mourait parfois en démarrant (une fois sur dix, sous VirtualBox) d'une lecture hors de sa mémoire, dans la
+Firefox 52.9 mourait parfois en démarrant (une fois en dix démarrages, dans VirtualBox) d'une lecture hors de sa mémoire, dans la
 GetIpNetTable d'`iphlpapi`. Il y cherche l'adresse Ethernet de la passerelle, pour reconnaître un réseau.
 
 **La cause a deux moitiés.**
@@ -601,8 +601,10 @@ dans la table avant la première connexion, comme sur un PC où l'on vient de s'
   défaut avec tout noyau ; il y faut une machine nouvelle dans cet instant, et l'ancienne table vide le cachait.
 - Une machine éteinte depuis reste dite, jusqu'à ce que 32 autres la remplacent ou que l'adresse change.
 
-**Vérifié.** Quatre tests unitaires, et le scénario `iphlpapi` : la passerelle et le serveur d'écho, avec leurs stations.
-@@NET@@
+**Vérifié.** Quatre tests unitaires, et le scénario `iphlpapi` : la passerelle et le serveur d'écho, avec leurs stations (AMD,
+Intel). Firefox a démarré 26 fois sans s'arrêter, avec aussi le correctif des attentes suspendues
+([`m5-csrss.md`](m5-csrss.md)), qui était la première cause de ses arrêts. Celui-ci était rare, vu une seule fois : ces
+démarrages ne suffisent pas, seuls, à prouver qu'il a disparu.
 
 ## Étape 5, deuxième pas — L'adresse vient de DHCP (2026-12-27)
 
