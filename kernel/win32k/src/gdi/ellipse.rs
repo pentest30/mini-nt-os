@@ -139,7 +139,7 @@ pub fn ellipse(hdc: u32, corner: (i32, i32), far: (i32, i32)) -> Result<bool, u3
     let fill = brush.map_or(Fill::Nothing, |brush| dc::fill_of(&state, &brush, None));
     let (rop2, _) = dc::draw_modes(&state);
     let rop3 = rop3_of_rop2(rop2);
-    state.draw(|surface| {
+    state.draw_in(shape.outer.intersect(&rao.bounds()), |surface| {
         for part in rao.rects() {
             for line in &inside {
                 match &fill {

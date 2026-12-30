@@ -73,6 +73,8 @@
 //!   named for Mino, as someone's. Its SHA-256 must remain unchanged (ADR-036).
 //! - `cd = 1`: a CD drive, the slave of the secondary IDE channel, with the first
 //!   of two discs that xtask makes (`xtask/src/cd.rs`); `keys` changes it.
+//!   `cd = ahci`: the drive is a SATA one, on an AHCI controller, that of
+//!   `disk-bus = ahci` if there is one.
 //! - `disk-bus = ahci` or `nvme` (with a `disk`): that disk is plugged into an
 //!   AHCI controller (SATA), or is an NVMe disk, instead of the IDE one.
 //! - `disk = system`: the image of the ramdisk is also the system disk `C:`,
@@ -276,8 +278,8 @@ pub struct Scenario {
     /// The guest has an 8042, with its PS/2 keyboard and mouse (all but `ps2 =
     /// off`).
     pub ps2: bool,
-    /// A CD drive, with the first disc of [`crate::cd`].
-    pub cd: bool,
+    /// A CD drive, with the first disc of [`crate::cd`], and what it is plugged into.
+    pub cd: Option<DiskBus>,
     /// The guest's controllers of USB ports, one per `usb` line.
     pub usb: Vec<crate::qemu::Usb>,
     /// The tones the guest must play, in order (`sound = HZ MS`), checked in
@@ -513,7 +515,7 @@ impl Scenario {
             vga: Vga::Standard,
             board: Board::Pc,
             ps2: true,
-            cd: false,
+            cd: None,
             usb: Vec::new(),
             sound: Vec::new(),
             sound_gap_ms: None,
@@ -674,7 +676,8 @@ impl Scenario {
                     _ => return Err(format!("{}: unknown ps2 `{value}`", at())),
                 },
                 "cd" => match value {
-                    "1" => sc.cd = true,
+                    "1" => sc.cd = Some(DiskBus::Ide),
+                    "ahci" => sc.cd = Some(DiskBus::Ahci),
                     _ => return Err(format!("{}: unknown cd `{value}`", at())),
                 },
                 "usb" => sc.usb.push(crate::qemu::Usb::parse(value).map_err(|e| format!("{}: {e}", at()))?),
@@ -829,6 +832,9 @@ impl Scenario {
             return Err(format!(
                 "{name}/{SCENARIO_FILE}: `machine = q35` has no IDE controller: its disk needs `disk-bus`"
             ));
+        }
+        if sc.board == Board::Q35 && sc.cd == Some(DiskBus::Ide) {
+            return Err(format!("{name}/{SCENARIO_FILE}: `machine = q35` has no IDE controller: `cd = ahci`"));
         }
         if sc.system_disk && sc.target_disk && !sc.installed_disk {
             return Err(format!("{name}/{SCENARIO_FILE}: a disk cannot be both system and target"));
@@ -1265,6 +1271,8 @@ requires = userland
         assert_eq!(board(""), Ok(Board::Pc));
         assert_eq!(board("machine = q35"), Ok(Board::Q35));
         assert_eq!(board("machine = q35\ndisk = installed\ndisk-bus = ahci"), Ok(Board::Q35));
+        assert_eq!(board("machine = q35\ncd = ahci"), Ok(Board::Q35));
+        assert!(board("machine = q35\ncd = 1").is_err());
         for disk in ["installed", "system", "foreign"] {
             assert!(board(&format!("machine = q35\ndisk = {disk}")).is_err(), "{disk} on IDE");
         }

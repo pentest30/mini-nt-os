@@ -685,7 +685,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
             if let Some(image) = &boot_image {
                 install::create(&esp, &esp.join("fat.img"), image)?;
             }
-            let disc = sc.cd.then(|| cd::path(&run_dir, 1));
+            let disc = sc.cd.map(|bus| qemu::CdDrive { disc: cd::path(&run_dir, 1), bus });
             if disc.is_some() {
                 cd::create(&run_dir, &extra_files)?;
             }

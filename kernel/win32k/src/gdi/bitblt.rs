@@ -9,7 +9,10 @@
 //! BitBlt ne retourne pas l'image. Un ROP sans source est un PatBlt.
 //!
 //! Deux surfaces : les bitmaps se prennent avant l'écran, et deux bitmaps
-//! dans l'ordre de leurs adresses ; une même surface copie en place
+//! dans l'ordre de leurs adresses, quand le moteur dessine sur leurs pixels
+//! mêmes. S'il doit les décoder (1 à 24 bits) ou les convertir, la source se
+//! lit et s'écrit par tuiles ([`blit_by_tiles`]), un verrou à la fois ; une
+//! même surface copie en place
 //! ([`Bitmap::blt_within`]), un rectangle de la région après l'autre dans
 //! le sens du décalage ([`overlap_order`]) : aucun n'écrase la source d'un
 //! suivant (ScrollDC, ScrollWindowEx sur une région découpée par des
@@ -33,7 +36,9 @@
 //! StretchBlt ([`stretch_blt`]) : aux mêmes tailles, BitBlt ; sinon chaque
 //! pixel de la destination prend celui de la source qui lui répond, le plus
 //! proche (STRETCH_DELETESCANS, comme StretchDIBits), la source lue d'abord
-//! dans un tampon ([`read_area`]) : une même surface ne s'écrase pas.
+//! dans un tampon ([`read_area`]) : une même surface ne s'écrase pas. Un
+//! programme donne l'étendue qu'il veut : seul ce qui est sur la surface se
+//! lit, et l'appel échoue si la mémoire ne le tient pas.
 //!
 //! Pas encore : MaskBlt avec un masque, les DC transformés, les motifs
 //! autres que pleins, StretchBlt d'une étendue négative (l'image retournée).
@@ -47,12 +52,13 @@ use abi::gdi::rop::{CAPTUREBLT, NOMIRRORBITMAP};
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use abi::winerror::ERROR_CALL_NOT_IMPLEMENTED;
+use abi::winerror::{ERROR_CALL_NOT_IMPLEMENTED, ERROR_NOT_ENOUGH_MEMORY};
 
 use super::dc::{self, DcState};
 use super::dib::{Bitmap, ColorRef, PixelLayout, Rect, SRCCOPY};
 use super::dibits::source_of;
 use super::surface::Surface;
+use super::tiles::{self, Order};
 
 /// Une étape de BitBlt : un rectangle de la destination, sur sa surface, et
 /// le pixel de la source qui répond à son coin.
@@ -132,6 +138,51 @@ impl Target {
         }
     }
 
+    /// Son rectangle entier ; `None` sans pixels (le bitmap par défaut d'un
+    /// DC en mémoire, ou pas d'écran).
+    fn bounds(&self) -> Option<Rect> {
+        match self {
+            Self::Display => crate::display::mode().map(|mode| Rect::new(0, 0, mode.width as i32, mode.height as i32)),
+            Self::Bitmap(surface) => surface.has_pixels().then(|| surface.bounds()),
+        }
+    }
+
+    /// Le moteur dessine sur ses pixels mêmes.
+    fn is_in_place(&self) -> bool {
+        match self {
+            Self::Display => true,
+            Self::Bitmap(surface) => surface.is_in_place(),
+        }
+    }
+
+    /// Dessine par `draw` ce qui tombe dans `area` ([`Surface::draw_in`]).
+    fn draw_in(&self, area: Rect, draw: impl FnMut(&mut Bitmap<'_>)) -> bool {
+        match self {
+            Self::Display => crate::display::draw(draw),
+            Self::Bitmap(surface) => surface.draw_in(area, draw),
+        }
+    }
+
+    /// Les pixels de `area`, qui y est tout entière, dans `out`, ligne par
+    /// ligne ; rend l'ordre de leurs octets.
+    fn read(&self, area: Rect, out: &mut [u32]) -> Option<PixelLayout> {
+        match self {
+            Self::Display => {
+                let mut layout = None;
+                crate::display::draw(|screen| {
+                    layout = Some(screen.layout());
+                    for (y, row) in (area.top..area.bottom).zip(out.chunks_exact_mut(area.width())) {
+                        for (x, pixel) in (area.left..area.right).zip(row) {
+                            *pixel = screen.pixel(x as u32, y as u32).unwrap_or(0);
+                        }
+                    }
+                });
+                layout
+            }
+            Self::Bitmap(surface) => surface.read(area, out).then_some(PixelLayout::Bgrx),
+        }
+    }
+
     /// Un bitmap monochrome (l'écran ne l'est jamais).
     fn is_monochrome(&self) -> bool {
         matches!(self, Self::Bitmap(surface) if surface.is_monochrome())
@@ -204,38 +255,62 @@ fn conversion(source: &dc::Dc, dest: &dc::Dc, source_target: &Target, dest_targe
     Convert::between(monochrome, source_background, dest_colors)
 }
 
-/// Les étapes `parts` de BitBlt de `source` vers `dest` par `rop3`, les
-/// pixels de la source convertis par `convert` : chacune lue de la source,
-/// convertie, puis écrite sur la destination (ce qui tombe hors de la source
-/// n'est pas écrit).
-fn blit_converted(source: &Target, dest: &Target, parts: &[Part], convert: Convert, rop3: u8, pattern: ColorRef) {
-    for &(rect, from) in parts {
-        let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
-        let area = Rect::new(from.0, from.1, from.0 + width, from.1 + height);
-        let Some((mut pixels, layout, bounds)) = read_area(source, area) else { continue };
-        for pixel in pixels.iter_mut() {
-            *pixel = PixelLayout::Bgrx.pixel(convert.color(layout.color(*pixel)));
+/// Les étapes `parts` de BitBlt de `source` vers `dest` par `rop3`, une tuile
+/// de la source après l'autre : lue, convertie par `convert` s'il le faut, puis
+/// écrite sur la destination. Ce qui tombe hors de la source n'est pas écrit ;
+/// dans une même surface, aucune tuile n'écrase la source d'une suivante.
+/// `Err` : l'erreur de Win32, quand la mémoire manque.
+fn blit_by_tiles(
+    source: &Target,
+    dest: &Target,
+    parts: &[Part],
+    convert: Option<Convert>,
+    rop3: u8,
+    pattern: ColorRef,
+) -> Result<(), u32> {
+    let Some(bounds) = source.bounds() else { return Ok(()) };
+    let mut buffer = tiles::scratch(tiles::TILE_PIXELS).ok_or(ERROR_NOT_ENOUGH_MEMORY)?;
+    for (rect, from) in overlap_order(parts) {
+        let Some((target, shift)) = seen_part(rect, from, bounds) else { continue };
+        for tile in tiles::tiles(target, buffer.len(), Order::of_shift(shift)) {
+            let at = Rect::new(tile.left - shift.0, tile.top - shift.1, tile.right - shift.0, tile.bottom - shift.1);
+            let pixels = &mut buffer[..tiles::count(tile)];
+            let Some(mut layout) = source.read(at, pixels) else { continue };
+            if let Some(convert) = convert {
+                for pixel in pixels.iter_mut() {
+                    *pixel = PixelLayout::Bgrx.pixel(convert.color(layout.color(*pixel)));
+                }
+                layout = PixelLayout::Bgrx;
+            }
+            let (width, height) = (tile.width() as u32, tile.top.abs_diff(tile.bottom));
+            let Some(piece) = Bitmap::new(pixels, width, height, width, layout) else { continue };
+            dest.draw_in(tile, |surface| surface.blt_from(tile, &piece, (0, 0), rop3, pattern));
         }
-        // What of the source is on it, where it lands on the destination.
-        let seen = area.intersect(&bounds);
-        let (dx, dy) = (rect.left - from.0, rect.top - from.1);
-        let target = Rect::new(seen.left + dx, seen.top + dy, seen.right + dx, seen.bottom + dy);
-        let Some(converted) = Bitmap::new(&mut pixels, width as u32, height as u32, width as u32, PixelLayout::Bgrx)
-        else {
-            continue;
-        };
-        let corner = (target.left - rect.left, target.top - rect.top);
-        let write = |surface: &mut Bitmap<'_>| surface.blt_from(target, &converted, corner, rop3, pattern);
-        match dest {
-            Target::Display => crate::display::draw(write),
-            Target::Bitmap(surface) => surface.draw(write),
-        };
     }
+    Ok(())
+}
+
+/// De l'étape de BitBlt de `rect`, dont le pixel `from` de la source répond au
+/// coin, ce dont la source, de rectangle `bounds`, a les pixels : la partie de
+/// `rect`, et son décalage depuis la source.
+fn seen_part(rect: Rect, from: (i32, i32), bounds: Rect) -> Option<(Rect, (i32, i32))> {
+    let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+    let area = Rect::new(from.0, from.1, from.0.saturating_add(width), from.1.saturating_add(height));
+    let seen = area.intersect(&bounds);
+    if seen.is_empty() {
+        return None;
+    }
+    let (dx, dy) = (rect.left.checked_sub(from.0)?, rect.top.checked_sub(from.1)?);
+    Some((Rect::new(seen.left + dx, seen.top + dy, seen.right + dx, seen.bottom + dy), (dx, dy)))
 }
 
 /// Fait les étapes `parts` de `source` vers `dest` par `rop3` avec le motif
-/// `pattern`, les verrous pris dans l'ordre (voir le module).
-fn blit(source: &Target, dest: &Target, parts: &[Part], rop3: u8, pattern: ColorRef) {
+/// `pattern`, les verrous pris dans l'ordre (voir le module). `Err` :
+/// l'erreur de Win32, quand la mémoire manque.
+fn blit(source: &Target, dest: &Target, parts: &[Part], rop3: u8, pattern: ColorRef) -> Result<(), u32> {
+    if !source.is_in_place() || !dest.is_in_place() {
+        return blit_by_tiles(source, dest, parts, None, rop3, pattern);
+    }
     let between = |dest: &mut Bitmap<'_>, source: &Bitmap<'_>| {
         for &(rect, from) in parts {
             dest.blt_from(rect, source, from, rop3, pattern);
@@ -251,30 +326,31 @@ fn blit(source: &Target, dest: &Target, parts: &[Part], rop3: u8, pattern: Color
             crate::display::draw(within);
         }
         (Target::Bitmap(a), Target::Bitmap(b)) if Arc::ptr_eq(a, b) => {
-            a.draw(within);
+            a.draw_in_place(within);
         }
         (Target::Bitmap(a), Target::Display) => {
-            a.draw(|source| {
+            a.draw_in_place(|source| {
                 crate::display::draw(|dest| between(dest, source));
             });
         }
         (Target::Display, Target::Bitmap(b)) => {
-            b.draw(|dest| {
+            b.draw_in_place(|dest| {
                 crate::display::draw(|source| between(dest, source));
             });
         }
         (Target::Bitmap(a), Target::Bitmap(b)) => {
             if Arc::as_ptr(a) < Arc::as_ptr(b) {
-                a.draw(|source| {
-                    b.draw(|dest| between(dest, source));
+                a.draw_in_place(|source| {
+                    b.draw_in_place(|dest| between(dest, source));
                 });
             } else {
-                b.draw(|dest| {
-                    a.draw(|source| between(dest, source));
+                b.draw_in_place(|dest| {
+                    a.draw_in_place(|source| between(dest, source));
                 });
             }
         }
     }
+    Ok(())
 }
 
 /// NtGdiBitBlt : le rectangle (`x`, `y`, `width`, `height`) du DC `hdc`
@@ -282,7 +358,7 @@ fn blit(source: &Target, dest: &Target, parts: &[Part], rop3: u8, pattern: Color
 /// `rop`, avec le pinceau du DC s'il s'en sert. Un ROP sans source est un
 /// PatBlt (sa source est ignorée). `Ok(false)` pour un DC qui n'est pas au
 /// processus (comme ReactOS, sans erreur), ou sans pinceau quand il en
-/// faut ; `Err` : l'erreur de Win32 de PatBlt.
+/// faut ; `Err` : l'erreur de Win32 de PatBlt, ou `ERROR_NOT_ENOUGH_MEMORY`.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir.
@@ -317,36 +393,24 @@ pub fn bit_blt(
     let parts = parts(rect, from, dest_state.rao().rects());
     let (source_target, dest_target) = (Target::of(&source_state), Target::of(&dest_state));
     match conversion(&source, &dest, &source_target, &dest_target) {
-        Some(convert) => blit_converted(&source_target, &dest_target, &parts, convert, (rop >> 16) as u8, pattern),
-        None => blit(&source_target, &dest_target, &parts, (rop >> 16) as u8, pattern),
+        Some(convert) => {
+            blit_by_tiles(&source_target, &dest_target, &parts, Some(convert), (rop >> 16) as u8, pattern)?;
+        }
+        None => blit(&source_target, &dest_target, &parts, (rop >> 16) as u8, pattern)?,
     }
     Ok(true)
 }
 
-/// Les pixels de `area` sur la surface `target`, ligne par ligne (0 hors
-/// d'elle), l'ordre de leurs octets et les bornes de la surface ; `None` pour
-/// un bitmap sans pixels.
-fn read_area(target: &Target, area: Rect) -> Option<(Vec<u32>, PixelLayout, Rect)> {
-    let mut read = None;
-    let mut copy = |surface: &mut Bitmap<'_>| {
-        let mut pixels = Vec::with_capacity(((area.right - area.left) * (area.bottom - area.top)) as usize);
-        for y in area.top..area.bottom {
-            for x in area.left..area.right {
-                let inside = x >= 0 && y >= 0;
-                pixels.push(if inside { surface.pixel(x as u32, y as u32).unwrap_or(0) } else { 0 });
-            }
-        }
-        read = Some((pixels, surface.layout(), surface.bounds()));
-    };
-    match target {
-        Target::Display => {
-            crate::display::draw(&mut copy);
-        }
-        Target::Bitmap(surface) => {
-            surface.draw(&mut copy);
-        }
-    }
-    read
+/// La source d'un étirement, lue de la surface `target` : le rectangle
+/// `area`, dont seule la partie sur la surface prend de la mémoire. `None`
+/// pour un bitmap sans pixels. `Err` : l'erreur de Win32,
+/// `ERROR_NOT_ENOUGH_MEMORY`.
+fn read_area(target: &Target, area: Rect) -> Result<Option<Stretched>, u32> {
+    let Some(bounds) = target.bounds() else { return Ok(None) };
+    let seen = area.intersect(&bounds);
+    let mut pixels = tiles::pixels(tiles::count(seen)).ok_or(ERROR_NOT_ENOUGH_MEMORY)?;
+    let layout = if seen.is_empty() { Some(PixelLayout::Bgrx) } else { target.read(seen, &mut pixels) };
+    Ok(layout.map(|layout| Stretched::new(pixels, layout, area, seen)))
 }
 
 /// Les pixels du rectangle (`x`, `y`, `width`, `height`, en coordonnées
@@ -366,7 +430,7 @@ pub fn read_dc(
     (x, y, width, height): (i32, i32, i32, i32),
     per_pixel: bool,
 ) -> Result<(Vec<u32>, PixelLayout), u32> {
-    use abi::winerror::{ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOT_ENOUGH_MEMORY};
+    use abi::winerror::{ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER};
     let source = dc::lock(hdc).ok_or(ERROR_INVALID_HANDLE)?;
     let state = source.state();
     let target = Target::of(&state);
@@ -376,50 +440,67 @@ pub fn read_dc(
     let (ox, oy) = dc::logical_origin(&state, None);
     let (left, top) = (x.saturating_add(ox), y.saturating_add(oy));
     let area = Rect::new(left, top, left.saturating_add(width), top.saturating_add(height));
-    let mut read = Err(ERROR_INVALID_PARAMETER);
-    let mut copy = |surface: &mut Bitmap<'_>| {
-        // Within the surface: its size bounds what is asked of the pool.
-        if area.is_empty() || area.intersect(&surface.bounds()) != area {
-            return;
-        }
-        let mut pixels = Vec::new();
-        if pixels.try_reserve_exact(width as usize * height as usize).is_err() {
-            read = Err(ERROR_NOT_ENOUGH_MEMORY);
-            return;
-        }
-        for y in area.top..area.bottom {
-            pixels.extend((area.left..area.right).map(|x| surface.pixel(x as u32, y as u32).unwrap_or(0)));
-        }
-        read = Ok((pixels, surface.layout()));
-    };
-    match &target {
-        Target::Display => crate::display::draw(&mut copy),
-        Target::Bitmap(surface) => surface.draw(&mut copy),
-    };
-    read
+    // Within the surface: its size bounds what is asked of the pool.
+    let bounds = target.bounds().ok_or(ERROR_INVALID_PARAMETER)?;
+    if area.is_empty() || area.intersect(&bounds) != area {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    let mut pixels = tiles::pixels(tiles::count(area)).ok_or(ERROR_NOT_ENOUGH_MEMORY)?;
+    let layout = target.read(area, &mut pixels).ok_or(ERROR_INVALID_PARAMETER)?;
+    Ok((pixels, layout))
 }
 
-/// Une source de StretchBlt lue : ses pixels (`width` × `height`, la ligne du
-/// haut d'abord) et l'ordre de leurs octets.
-pub struct Stretched<'a> {
-    pub pixels: &'a [u32],
-    pub width: i32,
-    pub height: i32,
-    pub layout: PixelLayout,
+/// Une source de StretchBlt lue : `width` × `height` pixels, dont seuls ceux
+/// de `seen` (depuis son coin) sont là, ligne par ligne, et l'ordre de leurs
+/// octets ; les autres étaient hors de la surface.
+pub struct Stretched {
+    pixels: Vec<u32>,
+    seen: Rect,
+    width: i32,
+    height: i32,
+    layout: PixelLayout,
+    /// Ce que vaut un pixel hors de la surface.
+    outside: u32,
+}
+
+impl Stretched {
+    /// La source `area` d'une surface, dont `pixels` sont ceux de `seen`, ce
+    /// qu'elle a sur la surface.
+    fn new(pixels: Vec<u32>, layout: PixelLayout, area: Rect, seen: Rect) -> Self {
+        let seen = if seen.is_empty() {
+            Rect::default()
+        } else {
+            // On the surface: from a corner of the area to the other.
+            let from = |at: i32, start: i32| at.wrapping_sub(start);
+            let (left, top) = (from(seen.left, area.left), from(seen.top, area.top));
+            Rect::new(left, top, from(seen.right, area.left), from(seen.bottom, area.top))
+        };
+        Self { pixels, seen, width: area.width() as i32, height: area.bottom - area.top, layout, outside: 0 }
+    }
+
+    /// Son pixel (`x`, `y`), depuis son coin.
+    fn pixel(&self, x: i32, y: i32) -> u32 {
+        if !self.seen.contains(x, y) {
+            return self.outside;
+        }
+        let row = (y - self.seen.top) as usize * self.seen.width();
+        self.pixels[row + (x - self.seen.left) as usize]
+    }
+
+    /// Ses pixels convertis par `convert`, ceux du dehors compris.
+    fn convert(&mut self, convert: Convert) {
+        let layout = core::mem::replace(&mut self.layout, PixelLayout::Bgrx);
+        for pixel in self.pixels.iter_mut().chain([&mut self.outside]) {
+            *pixel = PixelLayout::Bgrx.pixel(convert.color(layout.color(*pixel)));
+        }
+    }
 }
 
 /// La partie `part` du rectangle `rect` de `dest` reçoit `source`, étirée ou
 /// réduite à `rect` (le pixel le plus proche), par le ROP3 `rop3` avec le
 /// motif plein `pattern`. SRCCOPY garde l'octet haut d'une source du même
 /// ordre d'octets, comme BitBlt.
-pub fn stretch_part(
-    dest: &mut Bitmap<'_>,
-    part: Rect,
-    rect: Rect,
-    source: &Stretched<'_>,
-    rop3: u8,
-    pattern: ColorRef,
-) {
+pub fn stretch_part(dest: &mut Bitmap<'_>, part: Rect, rect: Rect, source: &Stretched, rop3: u8, pattern: ColorRef) {
     let part = part.intersect(&rect).intersect(&dest.bounds());
     let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
     let layout = dest.layout();
@@ -428,7 +509,7 @@ pub fn stretch_part(
         let sy = source_of(y - rect.top, height, 0, source.height);
         for x in part.left..part.right {
             let sx = source_of(x - rect.left, width, 0, source.width);
-            let raw = source.pixels[(sy * source.width + sx) as usize];
+            let raw = source.pixel(sx, sy);
             let pixel = if source.layout == layout { raw } else { layout.pixel(source.layout.color(raw)) };
             let value = if rop3 == SRCCOPY {
                 pixel
@@ -476,7 +557,8 @@ static NEGATIVE_STRETCH_REPORTED: AtomicBool = AtomicBool::new(false);
 /// `rop`, avec le pinceau du DC s'il s'en sert. Aux mêmes tailles, c'est
 /// [`bit_blt`] ; un ROP sans source, PatBlt. `Ok(false)` comme BitBlt ; `Err`
 /// : l'erreur de Win32, `ERROR_CALL_NOT_IMPLEMENTED` pour une étendue
-/// négative (journalisé une fois).
+/// négative (journalisé une fois), `ERROR_NOT_ENOUGH_MEMORY` si la mémoire
+/// ne tient pas la source.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir.
@@ -521,24 +603,17 @@ pub fn stretch_blt(
     let (src_left, src_top) = (x_src.saturating_add(sx), y_src.saturating_add(sy));
     let area = Rect::new(src_left, src_top, src_left.saturating_add(width_src), src_top.saturating_add(height_src));
     let (source_target, dest_target) = (Target::of(&source_state), Target::of(&dest_state));
-    let Some((mut pixels, mut layout, _)) = read_area(&source_target, area) else { return Ok(false) };
+    let Some(mut stretched) = read_area(&source_target, area)? else { return Ok(false) };
     if let Some(convert) = conversion(&source, &dest, &source_target, &dest_target) {
-        for pixel in pixels.iter_mut() {
-            *pixel = PixelLayout::Bgrx.pixel(convert.color(layout.color(*pixel)));
-        }
-        layout = PixelLayout::Bgrx;
+        stretched.convert(convert);
     }
-    let stretched = Stretched { pixels: &pixels, width: width_src, height: height_src, layout };
     let clip: Vec<Rect> = dest_state.rao().rects().to_vec();
     let draw = |surface: &mut Bitmap<'_>| {
         for &visible in &clip {
             stretch_part(surface, visible, rect, &stretched, (rop >> 16) as u8, pattern);
         }
     };
-    match dest_target {
-        Target::Display => crate::display::draw(draw),
-        Target::Bitmap(surface) => surface.draw(draw),
-    };
+    dest_target.draw_in(rect, draw);
     Ok(true)
 }
 
@@ -550,7 +625,8 @@ pub fn stretch_blt(
 /// octet par octet. `Ok(false)` pour un DC qui n'est pas au processus ;
 /// `Err(ERROR_INVALID_PARAMETER)` pour une étendue négative, une opération
 /// autre qu'AC_SRC_OVER, des drapeaux, AC_SRC_ALPHA d'une source qui n'est
-/// pas de 32 bits, une source hors de son bitmap.
+/// pas de 32 bits, une source hors de son bitmap ;
+/// `Err(ERROR_NOT_ENOUGH_MEMORY)` si la mémoire ne tient pas la source.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir.
@@ -585,10 +661,12 @@ pub fn alpha_blend(
     let rect = Rect::new(left, top, left.saturating_add(width), top.saturating_add(height));
     let (src_left, src_top) = (x_src.saturating_add(sx), y_src.saturating_add(sy));
     let area = Rect::new(src_left, src_top, src_left.saturating_add(width_src), src_top.saturating_add(height_src));
-    let Some((pixels, layout, bounds)) = read_area(&source_target, area) else { return Ok(false) };
+    let Some(bounds) = source_target.bounds() else { return Ok(false) };
     if area.intersect(&bounds) != area {
         return Err(ERROR_INVALID_PARAMETER);
     }
+    let Some(stretched) = read_area(&source_target, area)? else { return Ok(false) };
+    let layout = stretched.layout;
     let clip: Vec<Rect> = dest_state.rao().rects().to_vec();
     let draw = |surface: &mut Bitmap<'_>| {
         let dest_layout = surface.layout();
@@ -598,7 +676,7 @@ pub fn alpha_blend(
                 let row = source_of(py - top, height, 0, height_src);
                 for px in part.left..part.right {
                     let column = source_of(px - left, width, 0, width_src);
-                    let raw = pixels[(row * width_src + column) as usize];
+                    let raw = stretched.pixel(column, row);
                     let under = surface.pixel(px as u32, py as u32).unwrap_or(0);
                     let (color, alpha) = blend(
                         (layout.color(raw), (raw >> 24) as u8),
@@ -611,10 +689,7 @@ pub fn alpha_blend(
             }
         }
     };
-    match dest_target {
-        Target::Display => crate::display::draw(draw),
-        Target::Bitmap(surface) => surface.draw(draw),
-    };
+    dest_target.draw_in(rect, draw);
     Ok(true)
 }
 
@@ -630,7 +705,7 @@ pub fn is_transparent(raw: u32, layout: PixelLayout, transparent: u32) -> bool {
 /// `width`, `height`) du DC `hdc`, là où il peint, sauf ses pixels de la
 /// couleur `transparent`. `Ok(false)` pour un DC qui n'est pas au
 /// processus ; `Err(ERROR_INVALID_PARAMETER)` pour une étendue négative ou
-/// nulle.
+/// nulle, `Err(ERROR_NOT_ENOUGH_MEMORY)` si la mémoire ne tient pas la source.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir.
@@ -654,7 +729,8 @@ pub fn transparent_blt(
     let rect = Rect::new(left, top, left.saturating_add(width), top.saturating_add(height));
     let (src_left, src_top) = (x_src.saturating_add(sx), y_src.saturating_add(sy));
     let area = Rect::new(src_left, src_top, src_left.saturating_add(width_src), src_top.saturating_add(height_src));
-    let Some((pixels, layout, _)) = read_area(&source_target, area) else { return Ok(false) };
+    let Some(stretched) = read_area(&source_target, area)? else { return Ok(false) };
+    let layout = stretched.layout;
     let convert = conversion(&source, &dest, &source_target, &dest_target);
     let clip: Vec<Rect> = dest_state.rao().rects().to_vec();
     let draw = |surface: &mut Bitmap<'_>| {
@@ -665,7 +741,7 @@ pub fn transparent_blt(
                 let row = source_of(py - top, height, 0, height_src);
                 for px in part.left..part.right {
                     let column = source_of(px - left, width, 0, width_src);
-                    let raw = pixels[(row * width_src + column) as usize];
+                    let raw = stretched.pixel(column, row);
                     if is_transparent(raw, layout, transparent) {
                         continue;
                     }
@@ -676,10 +752,7 @@ pub fn transparent_blt(
             }
         }
     };
-    match dest_target {
-        Target::Display => crate::display::draw(draw),
-        Target::Bitmap(surface) => surface.draw(draw),
-    };
+    dest_target.draw_in(rect, draw);
     Ok(true)
 }
 
@@ -687,6 +760,42 @@ pub fn transparent_blt(
 mod tests {
     use super::*;
     use abi::gdi::rop;
+
+    /// Une source d'étirement de `width` × `height` pixels, tous là.
+    fn whole(pixels: &[u32], width: i32, height: i32, layout: PixelLayout) -> Stretched {
+        let area = Rect::new(0, 0, width, height);
+        Stretched::new(pixels.to_vec(), layout, area, area)
+    }
+
+    #[test]
+    fn a_source_past_its_surface_is_only_read_on_it() {
+        // Of a surface of 2 x 2 pixels, a source of 40 000 x 60 000 from
+        // (-1, 0): its first row holds nothing, then 1 2, below 3 4.
+        let area = Rect::new(-1, 0, 39_999, 60_000);
+        let seen = area.intersect(&Rect::new(0, 0, 2, 2));
+        let mut source = Stretched::new(alloc::vec![1, 2, 3, 4], PixelLayout::Rgbx, area, seen);
+        assert_eq!((source.width, source.height), (40_000, 60_000));
+        assert_eq!([source.pixel(0, 0), source.pixel(1, 0), source.pixel(2, 0), source.pixel(3, 0)], [0, 1, 2, 0]);
+        assert_eq!([source.pixel(1, 1), source.pixel(2, 1), source.pixel(1, 2)], [3, 4, 0]);
+        assert_eq!(source.pixel(39_999, 59_999), 0, "no index wraps");
+        let (black, white) = (ColorRef::rgb(0, 0, 0), ColorRef::rgb(255, 255, 255));
+        source.convert(Convert::ColorToMono { background: black });
+        assert_eq!([source.pixel(0, 0), source.pixel(1, 0)], [PixelLayout::Bgrx.pixel(white), 0], "outside is black");
+        // Nothing of it on the surface.
+        let away = Rect::new(i32::MIN, 5, i32::MIN + 9, 6);
+        let none = Stretched::new(Vec::new(), PixelLayout::Bgrx, away, away.intersect(&Rect::new(0, 0, 2, 2)));
+        assert_eq!((none.pixel(0, 0), none.pixel(8, 0)), (0, 0));
+    }
+
+    #[test]
+    fn a_step_keeps_what_its_source_has() {
+        let bounds = Rect::new(0, 0, 10, 8);
+        let rect = Rect::new(100, 50, 120, 60);
+        assert_eq!(seen_part(rect, (0, 0), bounds), Some((Rect::new(100, 50, 110, 58), (100, 50))));
+        assert_eq!(seen_part(rect, (-3, 6), bounds), Some((Rect::new(103, 50, 113, 52), (103, 44))));
+        assert_eq!(seen_part(rect, (10, 0), bounds), None, "past the right edge");
+        assert_eq!(seen_part(rect, (i32::MAX, i32::MIN), bounds), None);
+    }
 
     #[test]
     fn the_transparent_colour_is_compared_without_its_high_byte() {
@@ -740,7 +849,7 @@ mod tests {
         let layout = PixelLayout::Bgrx;
         let (red, blue) = (layout.pixel(ColorRef::rgb(255, 0, 0)), layout.pixel(ColorRef::rgb(0, 0, 255)));
         let source = [red | 0x8000_0000, blue];
-        let stretched = Stretched { pixels: &source, width: 2, height: 1, layout };
+        let stretched = whole(&source, 2, 1, layout);
         let mut pixels = alloc::vec![0u32; 6 * 3];
         let mut surface = Bitmap::new(&mut pixels, 6, 3, 6, layout).unwrap();
         let rect = Rect::new(1, 1, 5, 3);
@@ -753,12 +862,12 @@ mod tests {
         // SRCAND with white keeps the destination, with black clears it.
         let white = layout.pixel(ColorRef::rgb(255, 255, 255));
         let mask = [white, 0];
-        let and = Stretched { pixels: &mask, width: 2, height: 1, layout };
+        let and = whole(&mask, 2, 1, layout);
         stretch_part(&mut surface, rect, rect, &and, 0x88, ColorRef(0));
         assert_eq!([at(&surface, 1, 1), at(&surface, 3, 1)], [red, 0], "SRCAND; the high byte cleared");
         // Shrunk: a 4 x 1 source drawn at 2 x 1 takes every other pixel.
         let four = [1, 2, 3, 4];
-        let shrunk = Stretched { pixels: &four, width: 4, height: 1, layout };
+        let shrunk = whole(&four, 4, 1, layout);
         stretch_part(&mut surface, rect, Rect::new(0, 0, 2, 1), &shrunk, SRCCOPY, ColorRef(0));
         assert_eq!([at(&surface, 0, 0), at(&surface, 1, 0)], [0, 0], "outside the part");
         stretch_part(&mut surface, Rect::new(0, 0, 6, 3), Rect::new(0, 0, 2, 1), &shrunk, SRCCOPY, ColorRef(0));
@@ -766,7 +875,7 @@ mod tests {
         // Taller: a 1 x 2 source (5 over 6) drawn at 1 x 4 — rows apart from
         // columns, the extents not square.
         let column = [5, 6];
-        let tall = Stretched { pixels: &column, width: 1, height: 2, layout };
+        let tall = whole(&column, 1, 2, layout);
         let mut pixels = alloc::vec![0u32; 4];
         let mut surface = Bitmap::new(&mut pixels, 1, 4, 1, layout).unwrap();
         stretch_part(&mut surface, Rect::new(0, 0, 1, 4), Rect::new(0, 0, 1, 4), &tall, SRCCOPY, ColorRef(0));

@@ -1,7 +1,9 @@
 //! Les disques d'une machine réelle (M9, `docs/compat/m9-disques.md`) : chaque
 //! contrôleur AHCI (`drivers/storage/ahci`) ou NVMe (`drivers/storage/nvme`)
 //! reçoit la projection de ses registres et sa mémoire, et ses disques vont à Io,
-//! qui dit seul où Mino peut écrire (`io_manager::hard_disk`, ADR-036).
+//! qui dit seul où Mino peut écrire (`io_manager::hard_disk`, ADR-036). Un lecteur
+//! de CD d'un port SATA va à Io aussi, à part : rien ne s'y écrit
+//! (`io_manager::optical`).
 //!
 //! Les disques sont lus sans interruption : Io lit ses volumes avant qu'elles
 //! soient permises, et un volume FAT tient un verrou pendant ses lectures.
@@ -11,9 +13,11 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use ahci::Device;
 use hal::disk::{Drive, Failure, Host};
 use hal::dma::Dma;
 use hal::mmio::Mmio;
+use hal::optical::OpticalDrive;
 use hal::pci::{self, Function};
 use hal::sync::Once;
 
@@ -48,26 +52,32 @@ impl Host for Kernel {
     }
 }
 
-/// Met en route chaque contrôleur ; les disques trouvés.
+/// Ce qui est branché aux contrôleurs.
+#[derive(Default)]
+pub struct Found {
+    pub disks: Vec<&'static dyn Drive>,
+    pub cd_drives: Vec<Box<dyn OpticalDrive>>,
+}
+
+/// Met en route chaque contrôleur ; ce qu'il a trouvé.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, au démarrage, une fois, avant les autres processeurs.
-pub fn start() -> &'static [&'static dyn Drive] {
-    DRIVES.call_once(|| {
-        let mut drives = Vec::new();
-        let (class, subclass, interface) = AHCI;
-        pci::each_of_class(class, subclass, interface, |function| {
-            if let Err(reason) = start_ahci(function, &mut drives) {
-                log::warn!("[boot] storage: AHCI at {function}: {reason}: left alone");
-            }
-        });
-        let (class, subclass, interface) = NVME;
-        pci::each_of_class(class, subclass, interface, |function| match start_nvme(function) {
-            Ok(disk) => drives.push(disk),
-            Err(reason) => log::warn!("[boot] storage: NVMe at {function}: {reason}: left alone"),
-        });
-        drives
-    })
+pub fn start() -> Found {
+    let mut found = Found::default();
+    let (class, subclass, interface) = AHCI;
+    pci::each_of_class(class, subclass, interface, |function| {
+        if let Err(reason) = start_ahci(function, &mut found) {
+            log::warn!("[boot] storage: AHCI at {function}: {reason}: left alone");
+        }
+    });
+    let (class, subclass, interface) = NVME;
+    pci::each_of_class(class, subclass, interface, |function| match start_nvme(function) {
+        Ok(disk) => found.disks.push(disk),
+        Err(reason) => log::warn!("[boot] storage: NVMe at {function}: {reason}: left alone"),
+    });
+    DRIVES.call_once(|| found.disks.clone());
+    found
 }
 
 /// La machine va s'éteindre ou redémarrer, tout est écrit : chaque disque finit
@@ -84,15 +94,19 @@ pub fn shut_down() {
     }
 }
 
-fn start_ahci(function: Function, drives: &mut Vec<&'static dyn Drive>) -> Result<(), Failure> {
+fn start_ahci(function: Function, found: &mut Found) -> Result<(), Failure> {
     let (registers, bytes) = registers(function, AHCI_BAR)?;
-    let found = ahci::bring_up(registers, bytes, function, Kernel)?;
-    log::info!("[boot] storage: AHCI at {function}, {} ports in use", found.len());
-    for (port, disk) in found {
-        match disk {
-            Ok(disk) => {
+    let devices = ahci::bring_up(registers, bytes, function, Kernel)?;
+    log::info!("[boot] storage: AHCI at {function}, {} ports in use", devices.len());
+    for (port, device) in devices {
+        match device {
+            Ok(Device::Disk(disk)) => {
                 log::info!("[boot] storage: {disk}: {}, {} sectors", disk.model(), disk.sectors());
-                drives.push(Box::leak(Box::new(disk)));
+                found.disks.push(Box::leak(Box::new(disk)));
+            }
+            Ok(Device::CdDrive(drive)) => {
+                log::info!("[boot] storage: {drive}: {}", drive.model());
+                found.cd_drives.push(Box::new(drive));
             }
             Err(reason) => log::info!("[boot] storage: AHCI {function} port {port}: {reason}: left alone"),
         }

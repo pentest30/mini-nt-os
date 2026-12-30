@@ -3,14 +3,14 @@
 use alloc::string::String;
 use core::fmt;
 
-use hal::disk::{takes, Drive, Failure, Host, BUFFER_ORDER, SECTOR_BYTES};
-use hal::dma::Dma;
+use hal::disk::{takes, Drive, Failure, Host, SECTOR_BYTES};
 use hal::mmio::Registers;
 use hal::pci::Function;
 use hal::sync::KSpinLock;
 
+use crate::engine::Engine;
 use crate::identity::Identity;
-use crate::port::{Command, Port, Trouble, SIG};
+use crate::port::{Command, Request, Trouble};
 
 /// The commands (ACS). No other is ever given to a disk.
 pub(crate) const IDENTIFY: u8 = 0xEC;
@@ -19,9 +19,8 @@ pub(crate) const WRITE_DMA_EXT: u8 = 0x35;
 pub(crate) const FLUSH_CACHE: u8 = 0xE7;
 pub(crate) const FLUSH_CACHE_EXT: u8 = 0xEA;
 
-/// The signature of a disk; that of a CD drive.
+/// The signature of a disk.
 pub(crate) const DISK: u32 = 0x0000_0101;
-const CD_DRIVE: u32 = 0xEB14_0101;
 
 /// How long a disk may take to say what it is; to read, write, or empty its
 /// cache, as for `hal::ata`.
@@ -39,34 +38,16 @@ pub struct Disk<R, H> {
     number: u8,
 }
 
-struct Engine<R, H> {
-    port: Port<R, H>,
-    memory: Dma,
-    buffer: Dma,
-    /// Why the disk takes no more commands.
-    lost: Option<Failure>,
-}
-
 impl<R: Registers, H: Host> Disk<R, H> {
-    /// Makes the port of a controller at `place` ready, and asks the disk what it is.
-    pub(crate) fn start(port: Port<R, H>, place: Function) -> Result<Self, Failure> {
-        let memory = port.host.memory(0).ok_or("no memory for its commands")?;
-        port.prepare(&memory)?;
-        match port.read(SIG) {
-            DISK => {}
-            CD_DRIVE => return Err("a CD drive".into()),
-            status => return Err(Failure { what: "not a disk", status }),
-        }
-        let buffer = port.host.memory(BUFFER_ORDER).ok_or("no memory for its sectors")?;
-        port.start();
-        let number = port.number;
-        let mut engine = Engine { port, memory, buffer, lost: None };
+    /// Asks the disk of `engine`, on a controller at `place`, what it is.
+    pub(crate) fn identify(mut engine: Engine<R, H>, place: Function) -> Result<Self, Failure> {
+        let request = Request::Ata { code: IDENTIFY, lba: 0, sectors: 0, to_device: false };
         let mut data = [0; SECTOR_BYTES];
-        let (bytes, milliseconds) = (data.len(), IDENTIFY_MS);
-        engine.run(Command { code: IDENTIFY, lba: 0, sectors: 0, bytes, to_device: false, milliseconds })?;
+        engine.finish(Command { request, bytes: data.len(), milliseconds: IDENTIFY_MS })?;
         engine.buffer.copy_out(0, &mut data);
         let Identity { sectors, model, flushes_ext } = Identity::read(&data)?;
         let flush = if flushes_ext { FLUSH_CACHE_EXT } else { FLUSH_CACHE };
+        let number = engine.port.number;
         Ok(Self { place, sectors, model, flush, engine: KSpinLock::new(engine), number })
     }
 
@@ -77,17 +58,12 @@ impl<R: Registers, H: Host> Disk<R, H> {
 
     fn transfer(code: u8, lba: u64, bytes: usize) -> Command {
         let sectors = (bytes / SECTOR_BYTES) as u16;
-        Command { code, lba, sectors, bytes, to_device: code == WRITE_DMA_EXT, milliseconds: TRANSFER_MS }
+        let request = Request::Ata { code, lba, sectors, to_device: code == WRITE_DMA_EXT };
+        Command { request, bytes, milliseconds: TRANSFER_MS }
     }
 }
 
 impl<R: Registers, H: Host> Engine<R, H> {
-    /// Whether the disk still takes commands. Of one that is lost, the port may not
-    /// have stopped: the memory that it reads must no longer change.
-    fn check(&self) -> Result<(), Failure> {
-        self.lost.map_or(Ok(()), Err)
-    }
-
     /// Puts `data` in the buffer, for a write. Not for a disk that is lost: its port
     /// could write them where the command that it still has goes.
     fn fill(&mut self, data: &[u8]) -> Result<(), Failure> {
@@ -96,17 +72,8 @@ impl<R: Registers, H: Host> Engine<R, H> {
         Ok(())
     }
 
-    /// A command whose link failed is given once more.
-    fn run(&mut self, command: Command) -> Result<(), Failure> {
-        self.check()?;
-        let mut result = self.port.run(&command, &self.memory, &self.buffer);
-        if let Err(Trouble::Link(_)) = result {
-            result = self.port.run(&command, &self.memory, &self.buffer);
-        }
-        result.map_err(|trouble| match trouble {
-            Trouble::Refused(failure) | Trouble::Link(failure) => failure,
-            Trouble::Lost(failure) => *self.lost.insert(failure),
-        })
+    fn finish(&mut self, command: Command) -> Result<(), Failure> {
+        self.run(&command).map(|_| ()).map_err(Trouble::failure)
     }
 }
 
@@ -126,7 +93,7 @@ impl<R: Registers + Send + Sync, H: Host> Drive for Disk<R, H> {
             return Err("a request outside the disk".into());
         }
         let mut engine = self.engine.lock();
-        engine.run(Self::transfer(READ_DMA_EXT, lba, out.len()))?;
+        engine.finish(Self::transfer(READ_DMA_EXT, lba, out.len()))?;
         engine.buffer.copy_out(0, out);
         Ok(())
     }
@@ -137,12 +104,12 @@ impl<R: Registers + Send + Sync, H: Host> Drive for Disk<R, H> {
         }
         let mut engine = self.engine.lock();
         engine.fill(data)?;
-        engine.run(Self::transfer(WRITE_DMA_EXT, lba, data.len()))
+        engine.finish(Self::transfer(WRITE_DMA_EXT, lba, data.len()))
     }
 
     fn flush(&self) -> Result<(), Failure> {
-        let (code, milliseconds) = (self.flush, FLUSH_MS);
-        self.engine.lock().run(Command { code, lba: 0, sectors: 0, bytes: 0, to_device: false, milliseconds })
+        let request = Request::Ata { code: self.flush, lba: 0, sectors: 0, to_device: false };
+        self.engine.lock().finish(Command { request, bytes: 0, milliseconds: FLUSH_MS })
     }
 }
 

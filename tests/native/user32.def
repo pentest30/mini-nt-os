@@ -25,6 +25,7 @@ CreateAcceleratorTableW@8
 CreateCaret@16
 CreateDesktopW@24
 CreateDialogIndirectParamW@20
+CreateIconIndirect@4
 CreateMenu@0
 CreatePopupMenu@0
 CreateWindowExW@48
