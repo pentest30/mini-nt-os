@@ -26,7 +26,7 @@ use ps::{EProcess, EThread};
 /// NT : négatif relatif, positif absolu), STATUS_SUCCESS à l'échéance ; une
 /// attente alertable finit sur un APC utilisateur (STATUS_USER_APC).
 pub(super) fn nt_delay_execution(arguments: &[u32]) -> NtStatus {
-    let interval = match UserPtr::<i64>::new(arguments[1]).read() {
+    let interval = match read_due_time(arguments[1]) {
         Ok(interval) => interval,
         Err(status) => return status,
     };
@@ -36,12 +36,25 @@ pub(super) fn nt_delay_execution(arguments: &[u32]) -> NtStatus {
     unsafe { ke_delay_execution_thread::<KePlatform>(ProcessorMode::User, alertable, interval) }
 }
 
-/// L'échéance en `timeout` (format NT) ; `None` sans elle (pointeur nul).
+/// L'échéance en `timeout` (format NT), pour Ke ; `None` sans elle (pointeur
+/// nul).
 pub(super) fn capture_timeout(timeout: u32) -> Result<Option<i64>, NtStatus> {
     match timeout {
         0 => Ok(None),
-        at => UserPtr::<i64>::new(at).read().map(Some),
+        at => read_due_time(at).map(Some),
     }
+}
+
+/// Le délai d'un programme en `at`, pour Ke.
+fn read_due_time(at: u32) -> Result<i64, NtStatus> {
+    UserPtr::<i64>::new(at).read().map(due_time_of)
+}
+
+/// `due_time`, le délai d'un programme (négatif : relatif ; positif : une heure
+/// système), dans le temps de Ke, où un délai absolu se compte depuis le
+/// démarrage.
+pub(super) fn due_time_of(due_time: i64) -> i64 {
+    ke::timer::interrupt_due_time(due_time, hal::rtc::boot_time())
 }
 
 /// L'objet que désigne `handle` dans le processus courant, avec `SYNCHRONIZE` ;

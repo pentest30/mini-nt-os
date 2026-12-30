@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **Une attente jusqu'à une heure finit à cette heure** (`claude/delais-absolus-6f1a00`, M9, `ke`, `ntoskrnl` ;
+  [`compat/m8-timers.md`](compat/m8-timers.md#attendre-jusquà-une-heure-m9-le-2026-12-30)). Elle ne finissait jamais : le
+  noyau prenait une heure système pour un temps depuis le démarrage.
+  - **Fait** : chaque service convertit l'heure là où il lit le délai (attentes, NtDelayExecution, ports de complétion,
+    événements à clé, ports LPC, FSCTL_PIPE_WAIT). À l'intérieur de Ke, une échéance absolue reste un temps d'interruption.
+  - **Vérifié** le 2026-12-30 : `absolute-timeout` (AMD ; ses quatorze attentes échouent sur le noyau d'avant),
+    `timer-resolution`, `pipes`, `thread-kill` (AMD), et les tests hôte.
+  - **À savoir** : vu en lisant le code, pas dans un programme. Ce n'est pas la cause des arrêts de Firefox 52.9.
 - **Un thread suspendu garde le résultat de son attente** (`claude/ke-statut-attente`, M9, `ke` ;
   [`compat/m5-csrss.md`](compat/m5-csrss.md#un-thread-suspendu-garde-le-résultat-de-son-attente-m9-le-2026-12-29)). Une attente
   qu'une suspension rencontrait rendait 0, le premier objet, quoi qu'il arrive : Firefox 52.9 s'arrêtait parfois en démarrant.
