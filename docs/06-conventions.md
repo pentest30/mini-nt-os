@@ -74,6 +74,8 @@ Ces règles s'appliquent à tout le code, qu'il soit écrit à la main ou avec C
 - La CI exécute `cargo fmt --check`, `cargo clippy -D warnings`, les tests hôte et tous les scénarios QEMU qui n'ont pas
   besoin du PC du mainteneur. `cargo xtask lint` signale un scénario qui manque à la CI sans raison écrite
   (`xtask/src/ci.rs`).
+- Elle teste chaque version une seule fois : celle d'une PR, dont une nouvelle version ou la fermeture arrête la série
+  en cours, et chaque commit de `main`. Une branche sans PR se teste à la demande (`workflow_dispatch` de `ci.yml`).
 - Un scénario juge un fait (un compte, un état, un pixel) plutôt qu'une durée : les machines de la CI n'ont pas la
   vitesse du PC où il a été écrit.
 

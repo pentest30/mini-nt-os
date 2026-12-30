@@ -2,6 +2,7 @@ name: NTFS read-only format
 
 on:
   push:
+    branches: [main]
     paths:
       - 'libs/ntfs/**'
       - 'kernel/io/**'
@@ -18,6 +19,11 @@ on:
       - 'rust-toolchain.toml'
       - '.github/workflows/ntfs-readonly.yml'
   workflow_dispatch:
+
+# As ci.yml: a new version of a pull request cancels the run of the one before.
+concurrency:
+  group: ntfs-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

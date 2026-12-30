@@ -1251,7 +1251,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   `trace-lazy-writer` chaque passage de l'écrivain paresseux qui écrit (« everything written » quand rien n'attend). Le CPU par défaut de QEMU annonce un fabricant AMD (chemin `int 2Eh`) ;
   `--cpu intel` exerce le chemin SYSENTER.
 - Formatage : `cargo fmt --all` (rustfmt.toml). Un lint justifié à garder se marque `#[expect(clippy::…, reason = "…")]`.
-- La CI (`.github/workflows/ci.yml`) exécute `cargo xtask lint` et `cargo xtask test`, avec les builds bare-metal sans warning.
+- La CI (`.github/workflows/ci.yml`) exécute `cargo xtask lint` et `cargo xtask test`, avec les builds bare-metal sans warning,
+  une fois par version d'une PR (la suivante arrête la précédente) et à chaque commit de `main` ; pousser une branche sans
+  PR ne lance rien (`workflow_dispatch` à la demande).
 - **Un nouveau scénario va dans un job de `ci.yml`** (la matrice `qemu`, `--scenario NOM`), dans la même PR. Seuls en
   sont dispensés ceux qui ont besoin du PC du mainteneur (`app`, `requires = icd`, `game`, `accelerator`,
   `ghost-recon`, `ghost-recon-gog`) et ceux de `LEFT_OUT` (`xtask/src/ci.rs`), chacun avec sa raison ;
