@@ -981,6 +981,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   moins ce qu'un processus vivant garde, ses événements, par SystemHandleInformation, et ses threads GUI, par leur TEB).
   Une référence prise sous un verrou par `Weak::upgrade` peut être la dernière : la lâcher une fois le verrou rendu, si
   sa destruction le prend (`ps::ethread::client_exists`).
+  L'APC d'une suspension est livré quand le thread sort de son attente, et attend lui-même : Ke lit donc le résultat d'une
+  attente avant de rabaisser l'IRQL (`ke::dispatcher`, `Platform::swap_thread` revient à DISPATCH_LEVEL), et une attente
+  relancée garde son échéance ; scénario `suspend-wait` (`tests/native/suspend1.c`).
   L'ICD a deux pilotes : `svga` de Mesa dessine par `\Device\Svga0` s'il s'ouvre, llvmpipe sinon
   (`GALLIUM_DRIVER=llvmpipe` le force, `MINO_SVGA_WAIT=1` attend chaque exécution ; `xtask/src/icd/svga.rs` :
   les modifications de Mesa, l'avis `SVGA.TXT` ; `xtask/icd-src/svga-winsys/` : la couche système de Mino).
@@ -1035,7 +1038,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   socket surveillé que `closesocket` vient de libérer : à plusieurs processeurs, le programme peut en mourir. ConnectEx
   marche (IOCTL_AFD_SUPER_CONNECT : un appel et ses premiers octets, en une E/S) ; scénario `connect-ex`
   (`tests/native/connex1.c`). `iphlpapi` répond (`afd::interfaces`, `abi::mib` : les interfaces, les adresses, les
-  routes et la passerelle par `\Device\Tcp`), et la carte est dans le registre
+  routes, la passerelle et les voisins par `\Device\Tcp`), et la carte est dans le registre
   (`ntoskrnl::pnp::register_network_adapter`) ; une carte sans adresse envoie des diffusions, et une adresse reprise sert 2 s
   à ce qui était ouvert (`net::Stack::remove_address`) ; scénario `iphlpapi` (`tests/native/ipcfg1.c`). Le service
   DHCP de ReactOS (`tools/mkhive/mino.inf` : `dhcpcsvc.dll` sous `svchost -k netsvcs`) donne son adresse à la carte ;

@@ -138,6 +138,27 @@ const _: () = {
     assert!(offset_of!(RouteEntry, mask) == 40);
 };
 
+/// IPArpEntry, a MIB_IPNETROW: the station of a neighbour.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NeighbourEntry {
+    /// The interface.
+    pub index: u32,
+    pub station_length: u32,
+    pub station: [u8; 8],
+    pub address: [u8; 4],
+    /// `MIB_IPNET_TYPE_*`.
+    pub kind: u32,
+}
+
+const _: () = {
+    assert!(size_of::<NeighbourEntry>() == 24);
+    assert!(offset_of!(NeighbourEntry, address) == 16);
+};
+
+/// NeighbourEntry.kind: learned from the network.
+pub const MIB_IPNET_TYPE_DYNAMIC: u32 = 3;
+
 /// RouteEntry.kind, to set one: take it away. MIB_IPROUTE_TYPE_INVALID.
 pub const IP_ROUTE_TYPE_DELETE: u32 = 2;
 /// Set it. Read, a network that the interface is on: MIB_IPROUTE_TYPE_DIRECT.
@@ -182,7 +203,7 @@ macro_rules! as_bytes {
     )*};
 }
 
-as_bytes!(InterfaceEntry, IpStatistics, AddressEntry, RouteEntry);
+as_bytes!(InterfaceEntry, IpStatistics, AddressEntry, RouteEntry, NeighbourEntry);
 
 /// IP_SET_DATA: the address that an interface gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -72,13 +72,15 @@ pub unsafe trait Platform {
     unsafe fn ready_thread(thread: *mut KThread, increment: u8);
 
     /// Verrou dispatcher tenu, thread courant en état `Waiting`. Bascule vers le
-    /// prochain thread prêt. À la reprise de ce thread, le verrou a été relâché et
-    /// l'IRQL rabaissé à `old_irql`. Retourne `wait_status` du thread.
+    /// prochain thread prêt. À la reprise de ce thread, le verrou a été relâché,
+    /// mais l'IRQL est encore à DISPATCH_LEVEL : l'appelant lit le `wait_status`
+    /// du thread, puis rabaisse l'IRQL. Dans l'autre ordre, un APC noyau livré à
+    /// la descente peut attendre à son tour (une suspension) et y écrire le sien.
     ///
     /// # Safety
-    /// Verrou dispatcher tenu, pris depuis `old_irql` ; le thread courant est chaîné
-    /// dans les objets qu'il attend.
-    unsafe fn swap_thread(old_irql: Irql) -> NtStatus;
+    /// Verrou dispatcher tenu ; le thread courant est chaîné dans les objets
+    /// qu'il attend.
+    unsafe fn swap_thread();
 
     /// Verrou dispatcher tenu, pris depuis `old_irql`. Le thread courant cède
     /// le reste de son quantum à un thread prêt de sa priorité, s'il y en a
@@ -96,7 +98,9 @@ pub unsafe trait Platform {
     /// (`ke::timer::interrupt_due_time`).
     /// Retourne `false` si l'échéance est déjà passée (timer non inséré).
     /// Inséré, le timer a `header.inserted` à 1 ; `cancel_timer` et son
-    /// expiration le remettent à 0 (`ke::timer::TimerTable` le fait).
+    /// expiration le remettent à 0 (`ke::timer::TimerTable` le fait). Son
+    /// `due_time` est alors son échéance, qui redonnée ici, absolue, l'arme pour
+    /// le même instant.
     ///
     /// # Safety
     /// Verrou dispatcher tenu ; `timer` reste valide jusqu'à son échéance ou son
@@ -679,6 +683,7 @@ pub unsafe fn ke_wait_for_multiple_objects<P: Platform>(
     timeout: Option<i64>,
     wait_block_array: Option<&mut [WaitBlock]>,
 ) -> NtStatus {
+    let mut timeout = timeout;
     let count = objects.len();
     assert!(count <= MAXIMUM_WAIT_OBJECTS, "wait on {count} objects");
     assert!(count > 0 || (wait_type == WaitType::WaitAny && timeout.is_some()), "wait on nothing, forever");
@@ -802,11 +807,17 @@ pub unsafe fn ke_wait_for_multiple_objects<P: Platform>(
             (*thread).wait_status = STATUS_WAIT_0;
             (*thread).state = ThreadState::Waiting;
 
-            let status = P::swap_thread(old_irql);
+            P::swap_thread();
+            // Lus avant de redescendre : l'APC noyau livré là peut attendre, et
+            // cette attente-là a le même `wait_status` et le même timer.
+            let status = (*thread).wait_status;
+            // Relancée, l'attente garde son échéance (KiRecalculateDueTime) :
+            // le temps de l'APC, une suspension par exemple, compte.
+            timeout = timeout.map(|_| i64::try_from((*thread).timer.due_time).unwrap_or(i64::MAX));
+            P::lower_irql(old_irql);
 
-            // Un APC noyau a interrompu l'attente (et l'a défaite) ; il a été
-            // livré à la reprise, en redescendant sous APC_LEVEL : on la relance.
-            // TODO : recalculer un timeout relatif à partir du temps déjà écoulé.
+            // Un APC noyau a interrompu l'attente (et l'a défaite) ; il vient
+            // d'être livré, en redescendant sous APC_LEVEL : on la relance.
             if status != STATUS_KERNEL_APC {
                 return status;
             }

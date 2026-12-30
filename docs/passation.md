@@ -8,6 +8,14 @@
   - **Vérifié** le 2026-12-30 : `absolute-timeout` (AMD ; ses quatorze attentes échouent sur le noyau d'avant),
     `timer-resolution`, `pipes`, `thread-kill` (AMD), et les tests hôte.
   - **À savoir** : vu en lisant le code, pas dans un programme. Ce n'est pas la cause des arrêts de Firefox 52.9.
+- **Un thread suspendu garde le résultat de son attente** (`claude/ke-statut-attente`, M9, `ke` ;
+  [`compat/m5-csrss.md`](compat/m5-csrss.md#un-thread-suspendu-garde-le-résultat-de-son-attente-m9-le-2026-12-29)). Une attente
+  qu'une suspension rencontrait rendait 0, le premier objet, quoi qu'il arrive : Firefox 52.9 s'arrêtait parfois en démarrant.
+  - **Fait** : Ke lit le résultat de l'attente avant de livrer l'APC de la suspension, qui attend lui-même ; relancée,
+    l'attente garde son échéance.
+  - **Vérifié** le 2026-12-29 : `suspend-wait` (nouveau, échoue sur le noyau d'avant), quatre tests unitaires de `ke` ; Firefox 52.9
+    dans VirtualBox, 4 arrêts en 11 démarrages avant, aucun en 26 après (avec le correctif des voisins de la carte).
+
 - **Firefox 52.9, le dernier pour XP, s'utilise** (`claude/m9-firefox-52`, M9, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étapes 53 à 57). Il ouvre les sites `https` d'aujourd'hui, que
   Firefox 3.6 ne peut plus joindre.
@@ -18,11 +26,12 @@
     VirtualBox, ses menus avant et après une réduction, son icône dans la barre des tâches, et un fichier de 45 626 280 octets
     téléchargé en `https` d'archive.mozilla.org, au SHA-256 juste.
   - **Défauts connus** : il s'arrête parfois en démarrant. Une attente qu'une suspension rencontre rend un résultat faux
-    (`ke`, corrigé à part), et GetIpNetTable d'`iphlpapi` lit trop loin quand la table des voisins est vide, ce qu'elle est
-    toujours chez Mino.
+    (`ke`, corrigé à part), et GetIpNetTable d'`iphlpapi` lisait trop loin dans une table des voisins toujours vide
+    (corrigé, plus bas).
   - **Pas fait** : une échelle ou une rotation du monde ; SetLayeredWindowAttributes ; NtUserTrackMouseEvent. Firefox 52
     n'est pas dans le banc des applications.
   - **Ensuite** : un lecteur de CD SATA, ou les concentrateurs USB, au choix du mainteneur.
+
 - **La fenêtre « Connexions réseau » s'ouvre et montre la carte** (`claude/m9-connexions-reseau`, M9, `ntoskrnl`, `xtask`,
   `minoinit` ; [`compat/m9-reseau.md`](compat/m9-reseau.md#la-fenêtre-connexions-réseau-2026-12-29)). Elle se refermait en
   s'ouvrant.
@@ -30,6 +39,13 @@
   - **Vérifié** le 2026-12-29 : `network-connections` (AMD, Intel) ; à la main dans VirtualBox, sur un système déjà installé où
     `netshell` a été enregistrée à la main.
   - **À savoir** : un système déjà installé n'a pas la classe ; `regsvr32 netshell.dll` l'ajoute.
+
+- **GetIpNetTable dit les voisins de la carte** (`claude/m9-voisins`, M9, `net`, `afd`, `abi` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#les-voisins-de-la-carte-2026-12-29)). Mino disait cette table vide, et
+  l'`iphlpapi` de ReactOS lit alors 24 octets de trop : Firefox 52.9 en mourait parfois en démarrant.
+  - **Fait** : la pile garde les 32 dernières machines entendues ; la passerelle est demandée dès qu'elle est donnée.
+  - **Vérifié** le 2026-12-29 : `iphlpapi` (AMD, Intel), quatre tests unitaires de `net` et d'`afd`.
+  - **Reste** : une table vraiment vide (pas de passerelle, ou muette) mène encore au défaut d'`iphlpapi`.
 
 - **Le menu Démarrer s'ouvre au clavier** (`claude/menu-demarrer-clavier`, M9, `win32k`, `abi` ;
   [`compat/m6-logon.md`](compat/m6-logon.md), « Le menu Démarrer au clavier »). Ni Ctrl+Échap ni la touche Windows ne
