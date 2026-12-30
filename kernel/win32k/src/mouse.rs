@@ -319,6 +319,15 @@ fn key_flags(buttons: u32) -> u32 {
     flags
 }
 
+/// MsqGetDownKeyState : les touches et boutons de la souris enfoncés, en MK_*
+/// (le `wParam` de WM_MOUSEHOVER).
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn buttons_down() -> u32 {
+    key_flags(STATE.lock().as_ref().map_or(0, |state| state.buttons))
+}
+
 /// Un message de la souris pour `window`, à la place (`x`, `y`) de l'écran :
 /// dans la zone cliente (`hit` nul), `flags` (MK_*) et la place depuis son
 /// coin ; ailleurs, le code de l'endroit et la place à l'écran.
@@ -634,7 +643,8 @@ fn needs_activation(thread: &ThreadInfo, top: &Window) -> bool {
 }
 
 /// La suite de co_IntProcessMouseMessage, une fois `resolved` sorti de la
-/// file de `thread` (`remove`) ou seulement regardé : à un appui qui sort,
+/// file de `thread` (`remove`) ou seulement regardé : la fenêtre que la souris
+/// vient de quitter l'apprend ([`crate::trackmouse`]) ; à un appui qui sort,
 /// il devient le dernier clic (un double-clic n'en commence pas un autre),
 /// et WM_MOUSEACTIVATE va à sa fenêtre si sa fenêtre de premier niveau est
 /// à activer ([`needs_activation`] : MA_ACTIVATE l'active, un `…ANDEAT` mange
@@ -646,6 +656,10 @@ fn needs_activation(thread: &ThreadInfo, top: &Window) -> bool {
 /// PASSIVE_LEVEL, dans le thread, sans rien tenir (des rappels).
 pub fn commit(thread: &ThreadInfo, resolved: Resolved, remove: bool) -> Option<Msg32> {
     let Resolved { message, window, hit, click, set_cursor } = resolved;
+    if message.message != WM_MOUSEWHEEL {
+        let is_move = matches!(message.message, WM_MOUSEMOVE | abi::user::WM_NCMOUSEMOVE);
+        crate::trackmouse::moved(window.handle, hit, (message.pt_x, message.pt_y), is_move);
+    }
     if !remove {
         return Some(message);
     }

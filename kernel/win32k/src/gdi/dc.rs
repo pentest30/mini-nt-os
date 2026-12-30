@@ -47,8 +47,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::gdi::dirty::{DC_BRUSH_DIRTY, DC_DIBSECTION, DC_PEN_DIRTY, DIRTY_FILL, DIRTY_LINE};
 use abi::gdi::{
-    objt, rgn, stock, BrushAttr32, DcAttr32, RgnAttr32, ATTR_RGN_VALID, ERROR, GDI_HANDLE_STOCK_MASK, LO_BITMAP_TYPE,
-    LO_DC_TYPE, SIMPLEREGION,
+    objt, rgn, stock, BrushAttr32, DcAttr32, RgnAttr32, ATTR_RGN_VALID, COMPLEXREGION, ERROR, GDI_HANDLE_STOCK_MASK,
+    LO_BITMAP_TYPE, LO_DC_TYPE, SIMPLEREGION,
 };
 use abi::ntstatus::{NtStatus, STATUS_INVALID_PARAMETER, STATUS_UNSUCCESSFUL};
 use abi::user::Rect32;
@@ -58,7 +58,7 @@ use mm::vad::PageProtect;
 use mm::virtual_alloc::AllocType;
 
 use super::brush::{Brush, STOCK_BRUSHES};
-use super::dib::{Bitmap, ColorRef, MonoFill, Rect};
+use super::dib::{Bitmap, ColorRef, MonoFill, Rect, TileFill};
 use super::handles::{self, Object, OWNER_NONE};
 use super::region::{combine, Region};
 use super::surface::{self, Surface};
@@ -193,6 +193,19 @@ pub fn select_clip_rect(state: &mut DcState, rect: Option<Rect>, mode: i32) -> i
         return state.rao().complexity();
     }
     select_clip(state, Some(&region), mode)
+}
+
+/// NtGdiExcludeClipRect, les coordonnées déjà celles du DC : le rectangle
+/// `rect`, ses coins dans n'importe quel ordre, quitte la région de découpage
+/// (sans elle, la boîte de la région visible). Rend la complexité de la région
+/// où le DC peint ; jamais SIMPLEREGION, même pour un rectangle : Windows rend
+/// alors COMPLEXREGION (mesuré le 2026-12-30), et ReactOS aussi.
+pub fn exclude_clip_rect(state: &mut DcState, rect: Rect) -> i32 {
+    let region = Region::from_corners(rect.left, rect.top, rect.right, rect.bottom);
+    match select_clip(state, Some(&region), rgn::DIFF) {
+        SIMPLEREGION => COMPLEXREGION,
+        complexity => complexity,
+    }
 }
 
 /// NtGdiExtSelectClipRgn, une fois la région lue : sur le DC `hdc`, voir
@@ -495,7 +508,7 @@ pub fn take(handle: u32, dc: &Dc, vis: Region, origin: (i32, i32)) -> Result<(),
         origin,
         vis,
         clip: None,
-        fill: Some((white, STOCK_BRUSHES[stock::WHITE_BRUSH])),
+        fill: Some((white, STOCK_BRUSHES[stock::WHITE_BRUSH].clone())),
         pen: None,
         position: (0, 0),
         world: (0.0, 0.0),
@@ -610,7 +623,7 @@ pub fn create_memory_dc() -> Result<u32, NtStatus> {
         origin: (0, 0),
         vis: Region::from_rect(Rect::new(0, 0, 1, 1)),
         clip: None,
-        fill: Some((white, STOCK_BRUSHES[stock::WHITE_BRUSH])),
+        fill: Some((white, STOCK_BRUSHES[stock::WHITE_BRUSH].clone())),
         pen: None,
         position: (0, 0),
         world: (0.0, 0.0),
@@ -787,19 +800,19 @@ pub fn updated_fill(
     resolve: impl Fn(u32) -> Option<Brush>,
 ) -> (Option<(u32, Brush)>, u32, u32) {
     let clean = dirty & !(DIRTY_FILL | DC_BRUSH_DIRTY);
-    if fill.is_some_and(|(handle, _)| handle == hbrush) {
+    if fill.as_ref().is_some_and(|(handle, _)| *handle == hbrush) {
         return (fill, hbrush, clean);
     }
     match (resolve(hbrush), fill) {
         (Some(brush), _) => (Some((hbrush, brush)), hbrush, clean),
-        (None, Some((handle, _))) => (fill, handle, clean),
+        (None, Some((handle, brush))) => (Some((handle, brush)), handle, clean),
         (None, None) => (None, hbrush, clean),
     }
 }
 
 /// Le pinceau `handle`, s'il est au processus courant ou public.
 fn resolve_brush(handle: u32) -> Option<Brush> {
-    handles::brush(handle, current_pid()).map(|brush| *brush)
+    handles::brush(handle, current_pid()).map(|brush| (*brush).clone())
 }
 
 /// Le pinceau du DC après DC_vUpdateFillBrush, si ses attributs le
@@ -1106,7 +1119,7 @@ pub fn set_brush_origin(dc: &Dc, origin: (i32, i32)) -> Option<(i32, i32)> {
 }
 
 /// Ce qu'un pinceau peint sur un DC ([`fill_of`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fill {
     /// Rien : un pinceau nul (BS_NULL).
     Nothing,
@@ -1114,6 +1127,20 @@ pub enum Fill {
     Solid(ColorRef),
     /// Un motif monochrome, posé sur la surface du DC.
     Mono(MonoFill),
+    /// Un motif en couleurs ou d'une autre taille, posé de même.
+    Tile(TileFill),
+}
+
+impl Fill {
+    /// PatBlt : `rect` de `surface` prend ce remplissage par le ROP3 `rop3`.
+    pub fn apply(&self, surface: &mut Bitmap<'_>, rect: Rect, rop3: u8) {
+        match self {
+            Fill::Nothing => {}
+            Fill::Solid(color) => surface.pat_blt(rect, *color, rop3),
+            Fill::Mono(pattern) => surface.pat_blt_mono(rect, pattern, rop3),
+            Fill::Tile(pattern) => surface.pat_blt_tile(rect, pattern, rop3),
+        }
+    }
 }
 
 /// Ce que `brush` peint sur le DC d'état `state`. Un motif monochrome
@@ -1129,7 +1156,14 @@ pub fn fill_of(state: &DcState, brush: &Brush, colors: Option<(u32, u32)>) -> Fi
     if brush.null {
         return Fill::Nothing;
     }
-    let Some(rows) = brush.mono else { return Fill::Solid(brush.color) };
+    if brush.mono.is_none() && brush.tile.is_none() {
+        return Fill::Solid(brush.color);
+    }
+    let (bx, by) = state.brush_origin;
+    let origin = (state.origin.0.wrapping_add(bx), state.origin.1.wrapping_add(by));
+    if let Some(tile) = brush.tile.as_ref().filter(|tile| !tile.monochrome) {
+        return Fill::Tile(TileFill { size: tile.size, pixels: tile.pixels.clone(), colors: None, origin });
+    }
     let word = |field: usize| {
         let (_, attr) = state.owner?;
         let mut bytes = [0u8; 4];
@@ -1141,13 +1175,14 @@ pub fn fill_of(state: &DcState, brush: &Brush, colors: Option<(u32, u32)>) -> Fi
             Some((word(offset_of!(DcAttr32, cr_foreground_clr))?, word(offset_of!(DcAttr32, cr_background_clr))?))
         })
         .unwrap_or((0, 0x00FF_FFFF));
-    let (bx, by) = state.brush_origin;
-    Fill::Mono(MonoFill {
-        rows,
-        zero: ColorRef(text & 0x00FF_FFFF),
-        one: ColorRef(background & 0x00FF_FFFF),
-        origin: (state.origin.0.wrapping_add(bx), state.origin.1.wrapping_add(by)),
-    })
+    let (zero, one) = (ColorRef(text & 0x00FF_FFFF), ColorRef(background & 0x00FF_FFFF));
+    match (&brush.mono, &brush.tile) {
+        (Some(rows), _) => Fill::Mono(MonoFill { rows: *rows, zero, one, origin }),
+        (None, Some(tile)) => {
+            Fill::Tile(TileFill { size: tile.size, pixels: tile.pixels.clone(), colors: Some((zero, one)), origin })
+        }
+        (None, None) => Fill::Solid(brush.color),
+    }
 }
 
 /// IntPatBlt : `rect` (sur la surface du DC d'état `state`), là où il peint,
@@ -1158,23 +1193,14 @@ pub fn fill_of(state: &DcState, brush: &Brush, colors: Option<(u32, u32)>) -> Fi
 pub fn paint(state: &DcState, rect: Rect, rop: u32, fill: &Fill) {
     let rop3 = (rop >> 16) as u8;
     let rao = state.rao();
-    match fill {
-        Fill::Nothing => {}
-        Fill::Solid(color) => {
-            state.draw(|surface| {
-                for part in rao.rects() {
-                    surface.pat_blt(part.intersect(&rect), *color, rop3);
-                }
-            });
-        }
-        Fill::Mono(pattern) => {
-            state.draw(|surface| {
-                for part in rao.rects() {
-                    surface.pat_blt_mono(part.intersect(&rect), pattern, rop3);
-                }
-            });
-        }
+    if *fill == Fill::Nothing {
+        return;
     }
+    state.draw(|surface| {
+        for part in rao.rects() {
+            fill.apply(surface, part.intersect(&rect), rop3);
+        }
+    });
 }
 
 /// Un trait, de son premier point à son dernier (exclu).
@@ -1575,7 +1601,7 @@ fn pixel_of(state: &DcState, x: i32, y: i32) -> Option<(u32, u32)> {
 mod tests {
     use super::*;
     use crate::gdi::dib::ColorRef;
-    use abi::gdi::{rop, COMPLEXREGION, NULLREGION};
+    use abi::gdi::{rop, NULLREGION};
 
     const RED: Brush = Brush::solid(ColorRef(0xFF));
 
@@ -1676,16 +1702,16 @@ mod tests {
 
     #[test]
     fn a_selected_brush_becomes_the_dc_s_brush() {
-        let white = Some((0x0090_000A, STOCK_BRUSHES[0]));
+        let white = Some((0x0090_000A, STOCK_BRUSHES[0].clone()));
         let resolve = |handle| (handle == 0x0090_0020).then_some(RED);
-        let (fill, kept, dirty) = updated_fill(white, 0x0090_0020, DC_BRUSH_DIRTY | 0x80, resolve);
+        let (fill, kept, dirty) = updated_fill(white.clone(), 0x0090_0020, DC_BRUSH_DIRTY | 0x80, resolve);
         assert_eq!((fill, kept, dirty), (Some((0x0090_0020, RED)), 0x0090_0020, 0x80));
     }
 
     #[test]
     fn a_brush_handle_without_a_brush_keeps_the_old_one() {
-        let white = Some((0x0090_000A, STOCK_BRUSHES[0]));
-        let (fill, kept, dirty) = updated_fill(white, 0x1234, DC_BRUSH_DIRTY | DIRTY_FILL, |_| None);
+        let white = Some((0x0090_000A, STOCK_BRUSHES[0].clone()));
+        let (fill, kept, dirty) = updated_fill(white.clone(), 0x1234, DC_BRUSH_DIRTY | DIRTY_FILL, |_| None);
         assert_eq!((fill, kept, dirty), (white, 0x0090_000A, 0), "the attributes take the old handle back");
         let (fill, kept, _) = updated_fill(None, 0x1234, DIRTY_FILL, |_| None);
         assert_eq!((fill, kept), (None, 0x1234));
@@ -1693,8 +1719,8 @@ mod tests {
 
     #[test]
     fn the_same_brush_is_not_looked_up_again() {
-        let white = Some((0x0090_000A, STOCK_BRUSHES[0]));
-        let (fill, kept, dirty) = updated_fill(white, 0x0090_000A, DIRTY_FILL, |_| panic!("not looked up"));
+        let white = Some((0x0090_000A, STOCK_BRUSHES[0].clone()));
+        let (fill, kept, dirty) = updated_fill(white.clone(), 0x0090_000A, DIRTY_FILL, |_| panic!("not looked up"));
         assert_eq!((fill, kept, dirty), (white, 0x0090_000A, 0));
     }
 
@@ -1839,6 +1865,28 @@ mod tests {
         );
         assert_eq!(select_clip(&mut state, None, rgn::AND), ERROR, "no region to combine");
         assert_eq!(select_clip(&mut state, Some(&top), 9), ERROR);
+    }
+
+    /// The cases measured on Windows 11 with a memory DC of 100 x 50.
+    #[test]
+    fn an_excluded_rectangle_leaves_the_clip_region() {
+        let excluded = |rect: Rect| {
+            let vis = Region::from_rect(Rect::new(0, 0, 100, 50));
+            let mut state = DcState { vis, ..DcState::default() };
+            let complexity = exclude_clip_rect(&mut state, rect);
+            (complexity, clip_box(&state))
+        };
+        let all = Rect::new(0, 0, 100, 50);
+        assert_eq!(excluded(Rect::new(10, 10, 20, 20)), (COMPLEXREGION, (COMPLEXREGION, all)), "a hole");
+        assert_eq!(excluded(all), (NULLREGION, (NULLREGION, Rect::default())));
+        let right = (SIMPLEREGION, Rect::new(50, 0, 100, 50));
+        assert_eq!(excluded(Rect::new(0, 0, 50, 50)), (COMPLEXREGION, right), "never SIMPLEREGION");
+        assert_eq!(excluded(Rect::new(50, 50, 0, 0)), (COMPLEXREGION, right), "the corners in any order");
+        assert_eq!(excluded(Rect::new(200, 200, 300, 300)), (COMPLEXREGION, (SIMPLEREGION, all)), "away");
+        // The very rectangle of the clip region: nothing is left.
+        let mut state = seeing();
+        select_clip(&mut state, Some(&Region::from_rect(Rect::new(20, 20, 40, 40))), rgn::COPY);
+        assert_eq!(exclude_clip_rect(&mut state, Rect::new(20, 20, 40, 40)), NULLREGION);
     }
 
     #[test]

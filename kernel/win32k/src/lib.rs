@@ -31,6 +31,7 @@
 extern crate alloc;
 
 pub mod accel;
+pub mod apihook;
 pub mod atom;
 pub mod callback;
 pub mod callproc;
@@ -81,6 +82,7 @@ pub mod sizemove;
 pub mod startup;
 pub mod sysmenu;
 pub mod timer;
+pub mod trackmouse;
 pub mod user_lock;
 pub mod wallpaper;
 pub mod window;

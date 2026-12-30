@@ -65,7 +65,7 @@ use abi::ntstatus::NtStatus;
 use abi::user::{
     cursorf, di, CursorData32, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
     HTTOPRIGHT, ICON_BIG, ICON_SMALL, ICON_SMALL2, OCR_CURSORS, OCR_NORMAL, OCR_SIZENESW, OCR_SIZENS, OCR_SIZENWSE,
-    OCR_SIZEWE, OIC_ICONS, RT_ICON, TYPE_CURSOR, WM_SETCURSOR, WS_CAPTION, WS_CHILD, WS_EX_DLGMODALFRAME, WS_MAXIMIZE,
+    OCR_SIZEWE, OIC_ICONS, RT_ICON, TYPE_CURSOR, WM_SETCURSOR, WS_CHILD, WS_EX_DLGMODALFRAME, WS_MAXIMIZE,
 };
 use hal::sync::KSpinLock;
 
@@ -777,9 +777,9 @@ pub fn set_window_icon(window: &Window, which: u32, handle: u32) -> Option<u32> 
         _ => return None,
     };
     crate::window::set_property(window, atom, handle, true);
-    if window.state().style & WS_CAPTION == WS_CAPTION {
+    crate::paint::repaint_caption(window, abi::user::DC_ICON, || {
         crate::paint::nc_paint(window, abi::user::HRGN_WINDOW);
-    }
+    });
     Some(old)
 }
 

@@ -142,11 +142,7 @@ pub fn ellipse(hdc: u32, corner: (i32, i32), far: (i32, i32)) -> Result<bool, u3
     state.draw(|surface| {
         for part in rao.rects() {
             for line in &inside {
-                match &fill {
-                    Fill::Solid(color) => surface.pat_blt(part.intersect(line), *color, rop3),
-                    Fill::Mono(pattern) => surface.pat_blt_mono(part.intersect(line), pattern, rop3),
-                    Fill::Nothing => {}
-                }
+                fill.apply(surface, part.intersect(line), rop3);
             }
             for line in &outline {
                 surface.pat_blt(part.intersect(line), pen.color, rop3);

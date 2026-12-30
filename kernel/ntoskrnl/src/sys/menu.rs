@@ -339,6 +339,20 @@ pub(super) fn nt_user_menu_item_from_point(arguments: &[u32]) -> NtStatus {
     NtStatus(win32k::menubar::item_from_point(hmenu, (x as i32, y as i32)).unwrap_or(u32::MAX))
 }
 
+/// NtUserPaintMenuBar(hWnd, hDC, leftBorder, rightBorder, top, bActive) : la
+/// barre de menus de la fenêtre dessinée dans le DC, à cette place depuis le
+/// coin de la fenêtre (`win32k::menubar::paint_into`) ; rend sa hauteur, 0
+/// sans barre, pour une fenêtre inconnue (`ERROR_INVALID_WINDOW_HANDLE`) ou un
+/// DC inconnu.
+pub(super) fn nt_user_paint_menu_bar(arguments: &[u32]) -> NtStatus {
+    let [hwnd, hdc, left, right, top] = arguments[..5] else { unreachable!("6 arguments") };
+    let Some(window) = win32k::window::get(hwnd) else { return fail(ERROR_INVALID_WINDOW_HANDLE, 0) };
+    match win32k::menubar::paint_into(&window, hdc, left as i32, right as i32, top as i32) {
+        Ok(height) => NtStatus(height as u32),
+        Err(error) => fail(error, 0),
+    }
+}
+
 /// NtUserHiliteMenuItem(hWnd, hMenu, uItemHilite, uHilite) : l'item de la
 /// barre surligné (MF_HILITE) ou éteint, par position (MF_BYPOSITION) ou
 /// identifiant, et la barre repeinte (`win32k::menubar::hilite`) ; TRUE,

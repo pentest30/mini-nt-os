@@ -19,10 +19,12 @@
 //! leur suppression en lot. Ceux à motif aussi (CreatePatternBrush,
 //! [`create_pattern`]) : le motif d'un bitmap monochrome de 8 × 8 pixels est
 //! lu à la création, et se peint comme le pinceau gris (Firefox y fait le fond
-//! de ses barres de défilement).
+//! de ses barres de défilement). Celui de tout autre bitmap, en couleurs ou
+//! d'une autre taille, est copié à la création ([`Tile`]) : `uxtheme` y fait le
+//! fond des pages à onglets d'un thème.
 //!
-//! Pas encore : les pinceaux hachurés, le motif d'un bitmap en couleurs ou
-//! d'une autre taille (journalisé une fois, peint en noir), le pinceau du DC
+//! Pas encore : les pinceaux hachurés, le motif d'un pinceau dans un BitBlt ou
+//! un StretchBlt avec source (sa couleur, noire, y sert), le pinceau du DC
 //! (`DC_BRUSH`), le cache de pinceaux du PEB, les autres objets de stock
 //! (palette), un changement des couleurs du système (SetSysColors).
 //! Les stylos de stock sont créés avec eux (`super::pen::STOCK_PENS`).
@@ -30,10 +32,9 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::mem::offset_of;
-use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::gdi::{objt, stock, BrushAttr32, LO_BRUSH_TYPE};
-use abi::ntstatus::{NtStatus, STATUS_INVALID_PARAMETER, STATUS_UNSUCCESSFUL};
+use abi::ntstatus::{NtStatus, STATUS_INVALID_PARAMETER, STATUS_NO_MEMORY, STATUS_UNSUCCESSFUL};
 use abi::user::{ServerInfo32, NUM_SYSCOLORS};
 use hal::sync::Once;
 
@@ -50,55 +51,86 @@ pub type MonoPattern = [u8; 8];
 /// deux, en damier.
 pub const GRAY_PATTERN: MonoPattern = [0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA];
 
-/// Un pinceau : plein, d'une couleur, à motif monochrome, ou nul (il ne
-/// peint rien).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Le motif d'un pinceau pris d'un bitmap en couleurs, ou qui n'a pas 8 × 8
+/// pixels : une copie de ses pixels, faite à la création.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tile {
+    /// Sa largeur et sa hauteur, aucune nulle.
+    pub size: (u32, u32),
+    /// Ses pixels (BGRX), de la ligne du haut à celle du bas.
+    pub pixels: Arc<Vec<u32>>,
+    /// D'un bitmap monochrome : un pixel noir se peint de la couleur du texte
+    /// du DC, un blanc de celle de son fond.
+    pub monochrome: bool,
+}
+
+/// Le plus grand motif copié, en pixels : un écran de 2560 × 1600. Le programme
+/// choisit la taille du bitmap, et chaque pinceau garde sa copie dans le noyau.
+pub const LARGEST_TILE: usize = 1 << 22;
+
+/// Un pinceau : plein, d'une couleur, à motif, ou nul (il ne peint rien).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Brush {
     pub color: ColorRef,
     /// BS_NULL (`BR_IS_NULL`).
     pub null: bool,
     /// BS_PATTERN : le handle du bitmap dont le motif vient ; 0 pour un
-    /// pinceau sans motif. Sans `mono`, sa couleur de repli (`color`) sert en
-    /// attendant.
+    /// pinceau sans motif.
     pub pattern: u32,
     /// Un motif monochrome (celui du pinceau gris, ou du bitmap `pattern`) ;
     /// il se peint à la place de `color`.
     pub mono: Option<MonoPattern>,
+    /// Tout autre motif ; il se peint de même.
+    pub tile: Option<Tile>,
 }
 
 impl Brush {
     /// Un pinceau plein de `color`.
     pub const fn solid(color: ColorRef) -> Self {
-        Self { color, null: false, pattern: 0, mono: None }
+        Self { color, null: false, pattern: 0, mono: None, tile: None }
     }
 
-    /// Un pinceau à motif, du bitmap GDI `bitmap`, dont le motif monochrome
-    /// est `mono` ([`pattern_of`]).
-    pub const fn pattern(bitmap: u32, mono: Option<MonoPattern>) -> Self {
-        Self { color: ColorRef(0), null: false, pattern: bitmap, mono }
+    /// Un pinceau à motif, du bitmap GDI `bitmap`.
+    fn pattern(bitmap: u32, motif: Motif) -> Self {
+        let (mono, tile) = match motif {
+            Motif::Mono(rows) => (Some(rows), None),
+            Motif::Tile(tile) => (None, Some(tile)),
+        };
+        Self { color: ColorRef(0), null: false, pattern: bitmap, mono, tile }
     }
 
     /// Un pinceau du motif monochrome `rows`.
     pub const fn mono(rows: MonoPattern) -> Self {
-        Self { color: ColorRef(0), null: false, pattern: 0, mono: Some(rows) }
+        Self { color: ColorRef(0), null: false, pattern: 0, mono: Some(rows), tile: None }
     }
 }
 
-/// Le motif d'un bitmap monochrome de `size` pixels : un pixel blanc y est un
-/// bit à 1 ; `None` s'il n'a pas 8 × 8 pixels. `pixels` lit ses pixels de 32
-/// bits, de la ligne du haut à celle du bas ; il n'est appelé que pour un
-/// bitmap de cette taille : le programme choisit celle du bitmap, et en lire un
-/// grand prendrait de la mémoire du noyau pour rien.
-pub fn pattern_of(size: (u32, u32), pixels: impl FnOnce() -> Option<Vec<u32>>) -> Option<MonoPattern> {
-    if size != (8, 8) {
+/// Ce qu'un pinceau garde du bitmap dont son motif vient ([`pattern_of`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Motif {
+    Mono(MonoPattern),
+    Tile(Tile),
+}
+
+/// Le motif d'un bitmap de `size` pixels : les bits d'un monochrome de 8 × 8
+/// pixels (un pixel blanc y est à 1), sinon la copie de ses pixels ; `None`
+/// au-delà de [`LARGEST_TILE`], ou sans pixels. `pixels` les lit, de la ligne
+/// du haut à celle du bas ; il n'est pas appelé pour un trop grand bitmap : en
+/// lire un prendrait de la mémoire du noyau pour rien.
+fn pattern_of(size: (u32, u32), monochrome: bool, pixels: impl FnOnce() -> Option<Vec<u32>>) -> Option<Motif> {
+    let count = size.0 as usize * size.1 as usize;
+    if count == 0 || count > LARGEST_TILE {
         return None;
     }
-    let pixels = pixels().filter(|pixels| pixels.len() == 64)?;
+    let pixels = pixels().filter(|pixels| pixels.len() == count)?;
+    if !monochrome || size != (8, 8) {
+        return Some(Motif::Tile(Tile { size, pixels: Arc::new(pixels), monochrome }));
+    }
     let mut rows = [0; 8];
     for (row, line) in rows.iter_mut().zip(pixels.chunks_exact(8)) {
         *row = line.iter().fold(0, |bits, pixel| bits << 1 | u8::from(pixel & 0x00FF_FFFF != 0));
     }
-    Some(rows)
+    Some(Motif::Mono(rows))
 }
 
 /// Les pinceaux de stock, de WHITE_BRUSH à NULL_BRUSH (CreateStockObjects).
@@ -108,7 +140,7 @@ pub const STOCK_BRUSHES: [Brush; stock::NULL_BRUSH + 1] = [
     Brush::solid(ColorRef::rgb(128, 128, 128)),
     Brush::solid(ColorRef::rgb(64, 64, 64)),
     Brush::solid(ColorRef::rgb(0, 0, 0)),
-    Brush { color: ColorRef(0), null: true, pattern: 0, mono: None },
+    Brush { color: ColorRef(0), null: true, pattern: 0, mono: None, tile: None },
 ];
 
 /// Les handles des objets de stock (0 : pas encore créé).
@@ -228,27 +260,22 @@ pub fn create_solid(color: u32) -> Result<u32, NtStatus> {
 /// `CreatePatternBrush` : un pinceau à motif, du bitmap GDI `hbmp` ; rend
 /// son handle GDI, au processus courant. Le motif est celui qu'a le bitmap
 /// maintenant (NtGdiCreatePatternBrushInternal le copie) : un programme le
-/// supprime souvent avant de peindre. Un motif que Mino ne peint pas encore
-/// ([`pattern_of`]) est journalisé une fois.
+/// supprime souvent avant de peindre.
 ///
 /// # Errors
-/// `STATUS_INVALID_PARAMETER` sans bitmap du processus ; `STATUS_NO_MEMORY`
-/// sans place pour ses attributs.
+/// `STATUS_INVALID_PARAMETER` sans bitmap du processus, ou pour celui par
+/// défaut d'un DC en mémoire ; `STATUS_NO_MEMORY` sans place pour ses attributs
+/// ou pour la copie de ses pixels ([`LARGEST_TILE`]).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, sans rien tenir.
 pub fn create_pattern(hbmp: u32) -> Result<u32, NtStatus> {
     use super::dc::{allocate_attr, current_pid, free_attr, AttrKind};
-    static REPORTED: AtomicBool = AtomicBool::new(false);
     let bitmap = super::surface::lock(hbmp, current_pid()).ok_or(STATUS_INVALID_PARAMETER)?;
-    let mono = if bitmap.is_monochrome() { pattern_of(bitmap.size(), || bitmap.raw_pixels()) } else { None };
-    if mono.is_none() && !REPORTED.swap(true, Ordering::Relaxed) {
-        let ((width, height), bits) = (bitmap.size(), bitmap.bit_count());
-        log::warn!("win32k: a brush of a {width}x{height} bitmap of {bits} bits: its pattern is not painted yet");
-    }
+    let motif = pattern_of(bitmap.size(), bitmap.is_monochrome(), || bitmap.raw_pixels()).ok_or(STATUS_NO_MEMORY)?;
     let (pid, attr) = allocate_attr(AttrKind::Brush)?;
     let attrs = BrushAttr32 { attr_flags: 0, color: 0 };
-    let brush = Object::Brush(Arc::new(Brush::pattern(hbmp, mono)));
+    let brush = Object::Brush(Arc::new(Brush::pattern(hbmp, motif)));
     let inserted = ke::usermem::copy_to_user(u64::from(attr), attrs.as_bytes())
         .and_then(|()| handles::insert_with_user_data(brush, LO_BRUSH_TYPE, objt::BRUSH, pid, attr));
     if inserted.is_err() {
@@ -269,15 +296,24 @@ mod tests {
             .iter()
             .flat_map(|row| (0..8).map(move |x| if row >> (7 - x) & 1 == 1 { 0x00FF_FFFF } else { 0 }))
             .collect();
-        assert_eq!(pattern_of((8, 8), || Some(pixels.clone())), Some(rows));
-        assert_eq!(pattern_of((8, 8), || Some(pixels[..63].to_vec())), None, "its pixels missing");
-        assert_eq!(pattern_of((8, 8), || None), None, "no pixels at all");
+        assert_eq!(pattern_of((8, 8), true, || Some(pixels.clone())), Some(Motif::Mono(rows)));
+        assert_eq!(pattern_of((8, 8), true, || Some(pixels[..63].to_vec())), None, "its pixels missing");
+        assert_eq!(pattern_of((8, 8), true, || None), None, "no pixels at all");
     }
 
     #[test]
-    fn the_pixels_of_a_bitmap_of_another_size_are_not_read() {
-        for size in [(4, 16), (16, 4), (4096, 4096)] {
-            assert_eq!(pattern_of(size, || panic!("{size:?}: read for nothing")), None);
+    fn any_other_bitmap_is_copied() {
+        for (size, monochrome) in [((8, 8), false), ((4, 16), true), ((3, 1), false)] {
+            let pixels: Vec<u32> = (0..size.0 * size.1).collect();
+            let tile = Tile { size, pixels: Arc::new(pixels.clone()), monochrome };
+            assert_eq!(pattern_of(size, monochrome, || Some(pixels)), Some(Motif::Tile(tile)), "{size:?}");
+        }
+    }
+
+    #[test]
+    fn the_pixels_of_a_bitmap_too_large_or_empty_are_not_read() {
+        for size in [(4096, 4096), (u32::MAX, u32::MAX), (0, 8)] {
+            assert_eq!(pattern_of(size, false, || panic!("{size:?}: read for nothing")), None);
         }
     }
 }

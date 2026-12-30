@@ -255,6 +255,7 @@ fn finish(window: &Arc<Window>, thread: Option<&Arc<ThreadInfo>>) {
         crate::sent::abandon_all(gone);
     }
     crate::mouse::forget_capture(hwnd);
+    crate::trackmouse::forget(hwnd);
     crate::shell::forget(hwnd);
     crate::hotkey::forget_window(hwnd);
     crate::clipboard::forget_window(hwnd);
@@ -399,6 +400,7 @@ pub fn process_exit(process: &Arc<Object<EProcess>>) {
     let gdi = crate::gdi::cleanup_process(pid);
     info.release();
     crate::screensaver::process_ended(pid);
+    crate::apihook::process_ended(pid);
     if windows != 0 || menus != 0 || cursors != 0 || accelerators != 0 || dcs != 0 || gdi != 0 {
         log::info!(
             "win32k: process {pid} ({}) ended: {windows} windows, {menus} menus, {cursors} cursors, {accelerators} accelerator tables, {dcs} cache DCs, {gdi} GDI objects given back",

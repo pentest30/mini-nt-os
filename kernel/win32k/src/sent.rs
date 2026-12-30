@@ -88,6 +88,10 @@ pub struct SentMessage {
     /// L'appel d'un crochet de bas niveau plutôt qu'un message à une
     /// fenêtre.
     pub hook: Option<HookCall>,
+    /// `MSQ_INJECTMODULE` : le processus du thread charge la DLL du crochet
+    /// d'API (faux) ou la décharge (vrai), plutôt qu'un message
+    /// (`crate::apihook`).
+    pub api_hook_unload: Option<bool>,
     /// La valeur de la procédure, une fois revenue.
     reply: KSpinLock<Option<u32>>,
     /// Le destinataire ne répondra pas : son thread a fini, ou sa fenêtre
@@ -115,6 +119,7 @@ impl SentMessage {
             wparam,
             lparam,
             hook: None,
+            api_hook_unload: None,
             reply: KSpinLock::new(None),
             abandoned: AtomicBool::new(false),
             buffer: KSpinLock::new(None),
@@ -129,6 +134,14 @@ impl SentMessage {
         let mut sent = Self::build(0, id as u32, wparam, 0, true);
         sent.hook = Some(HookCall { handle, code });
         sent.buffer = KSpinLock::new(Some((record, false)));
+        Arc::new(sent)
+    }
+
+    /// La DLL du crochet d'API à charger, ou à décharger (`unload`), par le
+    /// processus du destinataire ; sans fenêtre, et personne n'attend.
+    fn api_hook(unload: bool) -> Arc<Self> {
+        let mut sent = Self::build(0, 0, 0, 0, false);
+        sent.api_hook_unload = Some(unload);
         Arc::new(sent)
     }
 
@@ -339,6 +352,16 @@ fn queue_to(target: &ThreadInfo, sent: Arc<SentMessage>) {
     let ((), wake, change) = target.queue.with(|queue| queue.push_sent(sent));
     target.mirror_queue_bits(wake, change);
     target.queue.wake();
+}
+
+/// Demande au processus de `target` de charger la DLL du crochet d'API, ou de
+/// la décharger (`unload`), quand ce thread traitera ses messages envoyés
+/// (co_MsqSendMessageAsync, `MSQ_INJECTMODULE`).
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn ask_api_hook(target: &ThreadInfo, unload: bool) {
+    queue_to(target, SentMessage::api_hook(unload));
 }
 
 /// Retire `sent` des messages envoyés de `target`, s'il n'en est pas
@@ -556,6 +579,15 @@ pub fn dispatch_one(thread: &ThreadInfo) -> bool {
             None => 0,
         };
         sent.complete(result);
+        return true;
+    }
+    if let Some(unload) = sent.api_hook_unload {
+        let done = if unload {
+            crate::apihook::unload_from_current_process()
+        } else {
+            crate::apihook::load_in_current_process()
+        };
+        sent.complete(u32::from(done));
         return true;
     }
     let result = match crate::window::get(sent.hwnd) {

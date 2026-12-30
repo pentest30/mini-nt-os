@@ -109,11 +109,8 @@ pub fn poly_poly_draw(hdc: u32, points: &[(i32, i32)], counts: &[usize], functio
     state.draw(|surface| {
         for span in &spans {
             for part in &parts {
-                let area = part.intersect(span);
-                match &fill {
-                    Some(Fill::Solid(color)) => surface.pat_blt(area, *color, rop3),
-                    Some(Fill::Mono(pattern)) => surface.pat_blt_mono(area, pattern, rop3),
-                    Some(Fill::Nothing) | None => {}
+                if let Some(fill) = &fill {
+                    fill.apply(surface, part.intersect(span), rop3);
                 }
             }
         }

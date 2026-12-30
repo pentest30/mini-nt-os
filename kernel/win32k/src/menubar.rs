@@ -368,6 +368,43 @@ pub fn paint(window: &Window, rect: Rect) -> Option<Bar> {
     })
 }
 
+/// Le rectangle de la barre de `window`, à l'écran ; `None` sans barre, ou
+/// tant qu'elle n'a pas été mise en page.
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn bar_rect(window: &Window) -> Option<Rect> {
+    let menu = crate::menu::state(bar_menu(window)?)?;
+    let first = menu.items.first().filter(|_| menu.height != 0)?;
+    let origin = window.state().window;
+    let (left, top) = (origin.left + first.x as i32, origin.top + first.y as i32);
+    Some(Rect::new(left, top, left + menu.width as i32, top + menu.height as i32))
+}
+
+/// NtUserPaintMenuBar : la barre de `window` dessinée dans le DC `hdc`, dont
+/// l'origine est le coin de la fenêtre, de `left` à `right` pixels de ses bords
+/// et depuis `top` ; rend sa hauteur (0 sans barre). `uxtheme` dessine le cadre
+/// d'une fenêtre, et la fait dessiner ici.
+///
+/// # Errors
+/// `ERROR_INVALID_HANDLE` pour un DC inconnu.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sans rien tenir.
+pub fn paint_into(window: &Window, hdc: u32, left: i32, right: i32, top: i32) -> Result<i32, u32> {
+    let state = window.state();
+    let width = state.window.right.saturating_sub(state.window.left);
+    let Some(bar) = paint(window, Rect::new(left, top, width.saturating_sub(right), top)) else { return Ok(0) };
+    let mut ops = Vec::new();
+    bar_ops(&bar, &crate::paint::system_color, &crate::font::text_run_named, &mut ops);
+    let dc = crate::gdi::dc::lock(hdc).ok_or(abi::winerror::ERROR_INVALID_HANDLE)?;
+    let dc_state = dc.state();
+    let origin = crate::gdi::dc::logical_origin(&dc_state, None);
+    let clip = dc_state.rao();
+    dc_state.draw(|surface| crate::gdi::draw::paint(surface, &ops, origin, &clip));
+    Ok(bar.rect.bottom - bar.rect.top)
+}
+
 /// IntGetMenuItemRect : la place de l'item `position` du menu `menu` à
 /// l'écran : dans la fenêtre dont il est la barre, ou dans la zone cliente
 /// d'un menu déroulant ; `None` sans l'item ou sans fenêtre.
@@ -411,13 +448,13 @@ pub fn item_from_point(menu: u32, (x, y): (i32, i32)) -> Option<u32> {
 
 /// HiliteMenuItem : l'item `at` (MF_BYPOSITION, sinon par identifiant) de la
 /// barre `menu` de `window` est surligné (MF_HILITE dans `flags`) ou ne l'est
-/// plus ; le cadre se repeint s'il a changé.
+/// plus ; la barre se repeint s'il a changé.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL.
 pub fn hilite(window: &Window, menu: u32, at: u32, flags: u32) {
     if crate::menu::hilite(menu, at, flags) && bar_menu(window) == Some(menu) {
-        crate::paint::nc_paint(window, abi::user::HRGN_WINDOW);
+        crate::paint::repaint_menu_bar(window);
     }
 }
 

@@ -78,6 +78,9 @@ pub struct ProcessInfo {
     /// la première fenêtre recouvrante montrée en prend la commande
     /// (`STARTF_USESHOWWINDOW`), une seule fois.
     pub startup: KSpinLock<Option<crate::window::StartupPlace>>,
+    /// `W32PF_APIHOOKLOADED` : il a chargé la DLL du crochet d'API
+    /// (`crate::apihook`).
+    pub api_hook_loaded: core::sync::atomic::AtomicBool,
 }
 
 /// La vue d'un tas de bureau dans un processus.
@@ -111,6 +114,7 @@ impl ProcessInfo {
             startup_desktop: KSpinLock::new(None),
             classes: KSpinLock::new(crate::class::ClassLists::default()),
             startup: KSpinLock::new(None),
+            api_hook_loaded: core::sync::atomic::AtomicBool::new(false),
         }
     }
 

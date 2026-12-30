@@ -989,6 +989,11 @@ pub fn def_window_proc(window: Option<&Arc<Window>>, message: u32, wparam: u32, 
             Ok(calc.result)
         }
         (WM_NCCALCSIZE, _) => Ok(0),
+        // A caption that no visual style draws (`crate::apihook`).
+        (abi::user::WM_NCUAHDRAWCAPTION, Some(window)) => {
+            crate::paint::draw_caption_message(window, wparam);
+            Ok(0)
+        }
         (WM_NCPAINT, Some(window)) => {
             crate::paint::nc_paint(window, wparam);
             Ok(0)

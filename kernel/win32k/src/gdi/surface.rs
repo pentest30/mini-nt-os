@@ -445,12 +445,14 @@ impl Surface {
 
     /// Ses pixels de 32 bits (BGRX, l'octet haut tel que le processus l'a
     /// écrit dans une DIB section : l'alpha d'une icône), de la ligne du haut
-    /// à celle du bas ; `None` sans pixels (le bitmap par défaut).
+    /// à celle du bas ; `None` sans pixels (le bitmap par défaut), ou sans
+    /// place pour eux : un programme a choisi leur nombre.
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn raw_pixels(&self) -> Option<alloc::vec::Vec<u32>> {
-        let mut pixels = alloc::vec::Vec::with_capacity(self.width as usize * self.height as usize);
+        let mut pixels = alloc::vec::Vec::new();
+        pixels.try_reserve_exact(self.width as usize * self.height as usize).ok()?;
         let drawn = self.draw(|bitmap| {
             for y in 0..self.height {
                 for x in 0..self.width {

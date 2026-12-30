@@ -145,7 +145,7 @@ fn redraw(menu: u32) {
     if is_popup(menu) {
         crate::menupopup::paint(&window);
     } else {
-        crate::paint::nc_paint(&window, abi::user::HRGN_WINDOW);
+        crate::paint::repaint_menu_bar(&window);
     }
 }
 

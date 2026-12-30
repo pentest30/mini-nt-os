@@ -954,6 +954,60 @@ pub fn draw_caption_button(window: &Window, hit: u32, pushed: bool) {
     }
 }
 
+/// UserPaintCaption : le titre de `window` a changé (`flags`, des `DC_*` : son
+/// icône, ses boutons, son texte), et `classic` le repeint, sauf si un crochet
+/// d'API est là (`crate::apihook`) : la fenêtre reçoit alors
+/// WM_NCUAHDRAWCAPTION, et `uxtheme` dessine son titre à lui, ou laisse
+/// DefWindowProc peindre le cadre ([`draw_caption_message`]). Rien pour une
+/// fenêtre sans titre ou qui n'a pas `WS_VISIBLE`.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans un service système, sans rien tenir. Rappelle le
+/// mode utilisateur.
+pub fn repaint_caption(window: &Window, flags: u32, classic: impl FnOnce()) {
+    let state = window.state();
+    if state.style & WS_VISIBLE == 0 || state.style & abi::user::WS_CAPTION != abi::user::WS_CAPTION {
+        return;
+    }
+    if !crate::apihook::is_active() {
+        return classic();
+    }
+    let Some(window) = window::get(window.handle) else { return };
+    let active = if state.state & WNDS_ACTIVEFRAME != 0 { abi::user::DC_ACTIVE } else { 0 };
+    let _ = window::send_message(&window, abi::user::WM_NCUAHDRAWCAPTION, flags | active, LParam::Value(0));
+}
+
+/// DefWindowProc de WM_NCUAHDRAWCAPTION, d'une fenêtre qu'aucun thème ne
+/// dessine : son cadre classique, actif selon `DC_ACTIVE` dans `flags`
+/// (UserDrawCaptionBar ne peint que le titre et le bord : Mino repeint tout
+/// le cadre, comme [`draw_caption`]).
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn draw_caption_message(window: &Window, flags: u32) {
+    let state = window.state();
+    if window::is_visible(window) && state.window != state.client {
+        paint_frame(window, flags & abi::user::DC_ACTIVE != 0, None);
+    }
+}
+
+/// La barre de menus de `window` repeinte aussitôt : un de ses items a changé.
+/// Sans crochet d'API, tout le cadre l'est ; avec lui, la barre seule
+/// (`uxtheme` la fait dessiner par le noyau : NtUserPaintMenuBar), pour ne pas
+/// remettre un cadre classique autour.
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn repaint_menu_bar(window: &Window) {
+    if !crate::apihook::is_active() {
+        return nc_paint(window, HRGN_WINDOW);
+    }
+    let state = window.state();
+    if let Some(bar) = crate::menubar::bar_rect(window).filter(|_| window::is_visible(window)) {
+        paint_frame(window, state.state & WNDS_ACTIVEFRAME != 0, Some(&Region::from_rect(bar)));
+    }
+}
+
 /// UserPaintCaption (`DC_BUTTONS`) : les boutons du titre de `window`
 /// repeints aussitôt, relevés ([`draw_caption_button`]) : l'état de Close
 /// dans son menu système a changé.

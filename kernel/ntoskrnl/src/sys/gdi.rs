@@ -825,6 +825,20 @@ pub(super) fn nt_gdi_intersect_clip_rect(arguments: &[u32]) -> NtStatus {
     NtStatus(dc.change(|state| win32k::gdi::dc::select_clip_rect(state, Some(rect), rgn::AND)) as u32)
 }
 
+/// NtGdiExcludeClipRect(hdc, xLeft, yTop, xRight, yBottom) : la complexité de
+/// la région où le DC peint, une fois ce rectangle retiré de sa région de
+/// découpage (`win32k::gdi::dc::exclude_clip_rect`) ; ERROR et
+/// `ERROR_INVALID_HANDLE` pour un DC qui n'est pas au processus. Un contrôle à
+/// thème peint ainsi son bord sans toucher à son contenu.
+pub(super) fn nt_gdi_exclude_clip_rect(arguments: &[u32]) -> NtStatus {
+    let [hdc, left, top, right, bottom] = arguments[..5] else { unreachable!("5 arguments") };
+    let Some(dc) = win32k::gdi::dc::lock(hdc) else { return fail(ERROR_INVALID_HANDLE, ERROR as u32) };
+    // A logical rectangle: to the DC's device coordinates.
+    let (dx, dy) = win32k::gdi::dc::logical_offset(&dc.state());
+    let rect = Rect::new(left as i32 + dx, top as i32 + dy, right as i32 + dx, bottom as i32 + dy);
+    NtStatus(dc.change(|state| win32k::gdi::dc::exclude_clip_rect(state, rect)) as u32)
+}
+
 /// GetRandomRgn : CLIPRGN.
 const CLIPRGN: u32 = 1;
 /// METARGN.
