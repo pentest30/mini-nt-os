@@ -1049,3 +1049,7 @@ programme suspendu toutes les 100 ms n'aurait jamais fini une attente de 400 ms.
 
 **Vérifié.** Quatre tests unitaires et le scénario `suspend-wait` (`tests/native/suspend1.c`) : sur le noyau
 d'avant, 0 à chaque étape et une attente qui rend la main dès la reprise ; corrigé, 1, 1 et `WAIT_TIMEOUT`.
+
+Firefox 52.9 aussi, dans deux machines VirtualBox côte à côte, à un processeur, le 2026-12-30 : sur le noyau d'avant, il s'arrête sur sa
+vérification à 4 démarrages sur 11 ; avec ce correctif et celui des voisins de la carte
+([`m9-reseau.md`](m9-reseau.md)), à aucun de 26.
