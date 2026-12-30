@@ -24,9 +24,11 @@
 # a disabled label; the `dialog` scenario checks that relief). Without the
 # style, the tab control painted over the page, gray. The selected row is
 # checked after its text: the list's image list (comctl32) has the tasks'
-# icons (GetIconInfo), which shift the text; the list has the keyboard, so the
-# first one, cmd's, is drawn selected, blended half and half with
-# COLOR_HIGHLIGHT (0A246A): its white inside becomes 8491B4.
+# icons (GetIconInfo), which shift the text. The first one is the console's
+# own, that of its window class (GetClassLong(GCL_HICONSM); without it, Task
+# Manager puts its default icon, white inside); the list has the keyboard, so
+# it is drawn selected, blended half and half with COLOR_HIGHLIGHT (0A246A):
+# the dark edge of its screen, 080806, becomes 091638.
 features = test-smss
 requires = userland, native
 initial-command = DESKTOP1.EXE
@@ -48,7 +50,7 @@ expect = (TASKMGR.EXE) ended
 screen = 200 300 000000
 screen = 700 785 1E5CDB
 screen = 660 288 0A246A
-screen = 472 281 8491B4
+screen = 472 281 091638
 screen = 751 572 000000
 screen = 672 572 000000
 screen = 672 573 D4D0C8
