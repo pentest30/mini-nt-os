@@ -55,6 +55,8 @@ volume se monte à ce moment-là.
 - **Un autre disque** a son propre volume. Un fichier resté ouvert sur l'ancien rend `STATUS_WRONG_VOLUME`
   (`ERROR_WRONG_DISK`), jamais les octets du nouveau. Un programme lancé depuis l'ancien se termine à la première page qu'il
   n'avait pas encore lue (`STATUS_IN_PAGE_ERROR`) ; le système continue.
+- **Un échange raté rend aussi le disque suspect** : la réponse perdue disait peut-être que le disque a changé, et un lecteur
+  réinitialisé peut l'avoir oublié. Jusqu'au 2026-12-30, Mino pouvait alors lire le nouveau disque comme l'ancien.
 - Un lecteur qui prépare un disque est attendu dix secondes au plus. Un lecteur qui se dit vide est interrogé quatre fois : juste
   après un changement, QEMU se dit vide une fois, puis annonce le disque.
 
@@ -65,7 +67,8 @@ volume se monte à ce moment-là.
 - **Un lecteur SATA** (`drivers/storage/ahci`, `cd`) : la même commande, que son contrôleur donne et dont il écrit la réponse en
   mémoire. Les secteurs viennent en DMA : AHCI déconseille le PIO des réponses longues, dont un contrôleur peut ne connaître
   que le premier bloc (5.6.3). Son port n'est qu'à lui, comme son verrou.
-  - Un lecteur qui se tait dix secondes est réinitialisé à la commande suivante, et Io vérifie alors son disque. **Rien d'une
+  - Un lecteur qui se tait dix secondes est repris à la commande suivante, réinitialisé s'il travaille encore. Le pilote dit
+    alors lui-même que le disque a pu changer, sans compter sur le lecteur, et Io le vérifie. **Rien d'une
     commande perdue ne peut passer pour la réponse d'une autre** : il ne reprend que si son port s'est arrêté, sinon il ne
     sert plus jusqu'au redémarrage. Débranché, il échoue sans attendre.
   - Un lecteur sans DMA, ou qui prend des paquets de 16 octets, est laissé. Le journal dit pourquoi.
@@ -85,7 +88,7 @@ volume se monte à ce moment-là.
 - **Les tests hôte** changent le disque avant chacune des quarante premières commandes d'une lecture : jamais un octet du
   nouveau disque ne passe pour l'ancien. Sans la comparaison du numéro de disque, trois tests échouent.
 - **Windows 11 et Mino lisent pareil** le disque d'essai et les additions invité de VirtualBox : noms, tailles, dates, contenu
-  et numéro de série.
+  et numéro de série. Les additions invité sont lues pareil par un lecteur SATA (2026-12-30 : 45 entrées, 51 Mio en 2,1 s).
 - **Le scénario `cd-rom-sata`** (2026-12-30, AMD et Intel, deux processeurs, en CI) : le même programme et les mêmes réponses,
   par un lecteur SATA. Les tests hôte du pilote, contre un contrôleur en mémoire, arrêtent l'essai à tout paquet hors de la
   liste ; ils couvrent un refus, un lecteur muet, un port qui ne s'arrête pas, un lecteur débranché et un lecteur derrière un pont.
@@ -99,7 +102,7 @@ volume se monte à ce moment-là.
 
 - **Pas essayé** : un vrai lecteur. Son moteur peut mettre des secondes à répondre, et la commande se fait sous le verrou de
   son canal ou de son port : le processeur attend avec elle.
-- Un lecteur SATA branché après le démarrage ; `\\.\D:` et ses contrôles, donc ni éjection ni gravure ; les CD audio et vidéo ; UDF ; les noms
+- Un lecteur SATA branché après le démarrage, ou remplacé par un autre modèle ; `\\.\D:` et ses contrôles, donc ni éjection ni gravure ; les CD audio et vidéo ; UDF ; les noms
   Unix (Rock Ridge) ; la dernière session d'un disque multisession ; démarrer d'un CD ; prévenir les programmes qu'un disque
   arrive (WM_DEVICECHANGE, lancement automatique).
 - Un disque retiré ne fait pas demander de le remettre : le programme reçoit l'erreur.

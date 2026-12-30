@@ -347,8 +347,11 @@ impl Registers for Fake {
                 } else if self.get(offset) & 0xF == 1 {
                     self.set_port(TFD, READY);
                     self.set_port(SIG, if self.0.cd.is_some() { PACKET_DEVICE } else { DISK });
+                    // The worst drive: it forgets what it had to say, and says nothing
+                    // of the reset.
                     if let Some(cd) = &self.0.cd {
-                        cd.lock().unwrap().attention(0x29);
+                        let mut cd = cd.lock().unwrap();
+                        (cd.sense, cd.pending) = (None, false);
                     }
                     self.set_port(SSTS, 0x133);
                 }

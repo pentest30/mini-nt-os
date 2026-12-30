@@ -131,7 +131,8 @@ impl fmt::Display for Sense {
 pub enum Refusal {
     /// Le lecteur répond, et refuse.
     Sense(Sense),
-    /// L'échange avec le lecteur a échoué.
+    /// L'échange avec le lecteur a échoué : ce qu'on savait du disque est à
+    /// vérifier.
     Failed(Failure),
 }
 

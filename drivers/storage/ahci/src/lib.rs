@@ -106,7 +106,7 @@ pub fn bring_up<R: Registers + Copy, H: Host>(
 }
 
 /// Makes `port`, of a controller at `place`, ready, and asks its device what it is.
-fn start<R: Registers, H: Host>(port: Port<R, H>, place: Function) -> Result<Device<R, H>, Failure> {
+fn start<R: Registers, H: Host>(mut port: Port<R, H>, place: Function) -> Result<Device<R, H>, Failure> {
     let memory = port.host.memory(0).ok_or("no memory for its commands")?;
     port.prepare(&memory)?;
     match port.signature() {

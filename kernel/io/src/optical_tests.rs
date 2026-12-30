@@ -44,6 +44,9 @@ struct Tray {
     no_data: Option<Sense>,
     /// Le disque change juste avant cette commande, comptée d'ici.
     swap: Option<(u32, Vec<u8>)>,
+    /// L'échange de cette commande, comptée d'ici, échoue ; le disque change
+    /// pendant ce temps, et le lecteur n'en dira rien.
+    fails: Option<(u32, Vec<u8>)>,
     commands: Vec<Command>,
 }
 
@@ -80,6 +83,14 @@ impl OpticalDrive for Fake {
         match tray.swap.take() {
             Some((0, disc)) => (tray.disc, tray.attention, tray.absences) = (Some(disc), true, 1),
             Some((left, disc)) => tray.swap = Some((left - 1, disc)),
+            None => {}
+        }
+        match tray.fails.take() {
+            Some((0, disc)) => {
+                tray.disc = Some(disc);
+                return Err(Refusal::Failed("no answer".into()));
+            }
+            Some((left, disc)) => tray.fails = Some((left - 1, disc)),
             None => {}
         }
         let refuse = |sense| Err(Refusal::Sense(sense));
@@ -276,6 +287,27 @@ fn a_disc_changed_at_any_moment_is_never_taken_for_the_first() {
             Err(status) => assert_eq!(status, STATUS_WRONG_VOLUME, "{moment}"),
         }
     }
+}
+
+/// Un lecteur muet qu'on a réinitialisé peut avoir oublié que son disque a changé.
+#[test]
+fn a_disc_changed_while_an_exchange_failed_is_never_taken_for_the_first() {
+    let mut failures = 0;
+    for moment in 0..40 {
+        let (fake, device) = drive(Some(first_disc()));
+        let file = open(&device, "\\Dossier\\Un nom assez long.bin").unwrap();
+        fake.0.lock().unwrap().fails = Some((moment, second_disc()));
+        let first = read(&file, 0, 300_000);
+        if fake.0.lock().unwrap().fails.is_some() {
+            assert_eq!(first.unwrap(), big(), "{moment}: nothing failed yet");
+            continue;
+        }
+        failures += 1;
+        assert_eq!(first, Err(STATUS_IO_DEVICE_ERROR), "{moment}");
+        assert_eq!(read(&file, 0, 10), Err(STATUS_WRONG_VOLUME), "{moment}");
+        assert_eq!(read(&open(&device, "\\Lisez-moi.txt").unwrap(), 0, 10).unwrap(), b"deux", "{moment}");
+    }
+    assert!(failures > 3, "{failures}");
 }
 
 #[test]

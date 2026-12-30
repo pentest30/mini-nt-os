@@ -152,11 +152,13 @@ pub struct Port<R, H> {
     base: usize,
     pub number: u8,
     pub host: H,
+    /// Its device was reset, since the last time that this was set back to `false`.
+    pub was_reset: bool,
 }
 
 impl<R: Registers, H: Host> Port<R, H> {
     pub fn new(registers: R, number: u8, host: H) -> Self {
-        Self { registers, base: end(number) - PORT_BYTES, number, host }
+        Self { registers, base: end(number) - PORT_BYTES, number, host, was_reset: false }
     }
 
     pub fn read(&self, register: usize) -> u32 {
@@ -202,7 +204,7 @@ impl<R: Registers, H: Host> Port<R, H> {
 
     /// Stops the port, whatever the firmware left it doing, and gives it `memory`,
     /// a page; whatever is plugged in is then ready, and has said what it is.
-    pub fn prepare(&self, memory: &Dma) -> Result<(), Failure> {
+    pub fn prepare(&mut self, memory: &Dma) -> Result<(), Failure> {
         self.write(IE, 0);
         if !self.stop() {
             self.reset_link();
@@ -246,12 +248,13 @@ impl<R: Registers, H: Host> Port<R, H> {
     }
 
     /// Resets the device by the link (AHCI 10.4.2); whether it is ready again.
-    fn reset(&self) -> bool {
+    fn reset(&mut self) -> bool {
         self.reset_link();
         self.wait(SPIN_UP_MS, || self.is_ready())
     }
 
-    fn reset_link(&self) {
+    fn reset_link(&mut self) {
+        self.was_reset = true;
         let control = self.read(SCTL) & !0xF;
         self.write(SCTL, control | 1);
         self.wait(RESET_MS, || false);
@@ -264,7 +267,7 @@ impl<R: Registers, H: Host> Port<R, H> {
     /// for its end; how many passed, all of them but for a packet. After a
     /// [`Trouble::Lost`], the port is told to stop, and takes no other command
     /// before [`Self::prepare`].
-    pub fn run(&self, command: &Command, memory: &Dma, buffer: &Dma) -> Result<usize, Trouble> {
+    pub fn run(&mut self, command: &Command, memory: &Dma, buffer: &Dma) -> Result<usize, Trouble> {
         assert!(command.bytes <= buffer.bytes && command.bytes.is_multiple_of(2));
         memory.zero(TABLE, TABLE_END - TABLE);
         let frame = command.request.frame();
@@ -319,7 +322,7 @@ impl<R: Registers, H: Host> Port<R, H> {
     }
 
     /// Makes the port ready for a command after one that failed (AHCI 6.2.2.1).
-    fn recover(&self) -> bool {
+    fn recover(&mut self) -> bool {
         if !self.stop_commands() {
             return false;
         }

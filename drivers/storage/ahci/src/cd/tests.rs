@@ -92,8 +92,7 @@ fn a_refusal_is_explained_at_once() {
     assert!(is_sector(&out, 7));
 }
 
-/// The reset takes the reason of the refusal away; what the drive says instead makes
-/// Io verify the disc.
+/// The reset takes away the reason of the refusal, and what else the drive had to say.
 #[test]
 fn a_drive_that_had_to_be_reset_says_that_its_disc_may_have_changed() {
     let (drive, fake) = drive();
@@ -101,6 +100,7 @@ fn a_drive_that_had_to_be_reset_says_that_its_disc_may_have_changed() {
     let mut out = [0; SECTOR_BYTES];
     assert_eq!(meaning(drive.read(5, &mut out).unwrap_err()), Meaning::MayHaveChanged);
     assert_eq!(fake.0.resets.load(Ordering::Relaxed), 1);
+    drive.read(5, &mut out).unwrap();
     fake.fail(&[Fault::Refuses(false)]);
     assert_eq!(meaning(drive.read(5, &mut out).unwrap_err()), Meaning::Other, "the sector cannot be read");
 }
@@ -116,12 +116,22 @@ fn an_answer_that_is_not_whole_is_not_given() {
     fake.drive().attention(0x28);
     fake.fail(&[Fault::Refuses(false), Fault::PassesHalf]);
     assert_eq!(failure(drive.ready().unwrap_err()), "a refusal without a reason");
-    // The link failed once: the command is given again.
-    let (drive, fake) = self::drive();
+}
+
+/// What the drive had to say may have been in the answer that was lost.
+#[test]
+fn a_link_that_failed_makes_the_disc_doubtful() {
+    let (drive, fake) = drive();
+    let mut out = [0; SECTOR_BYTES];
     fake.fail(&[Fault::LinkFails]);
+    assert_eq!(meaning(drive.read(5, &mut out).unwrap_err()), Meaning::MayHaveChanged);
+    assert_eq!(opcodes(&fake), [0x28, 0x28], "given once more");
     drive.read(5, &mut out).unwrap();
-    assert!(is_sector(&out[..SECTOR_BYTES], 5));
-    assert_eq!(opcodes(&fake), [0x28, 0x28]);
+    assert!(is_sector(&out, 5));
+    fake.fail(&[Fault::LinkFails; 2]);
+    assert_eq!(failure(drive.read(5, &mut out).unwrap_err()), "the transfer failed");
+    assert_eq!(meaning(drive.ready().unwrap_err()), Meaning::MayHaveChanged);
+    drive.ready().unwrap();
 }
 
 #[test]
@@ -144,9 +154,12 @@ fn a_drive_that_was_silent_comes_back_with_the_next_command() {
         let (drive, fake) = drive();
         let mut out = [0; SECTOR_BYTES];
         fake.fail(&[fault]);
+        // The disc changes, and the reset makes the drive forget it.
+        fake.drive().attention(0x28);
         assert_eq!(failure(drive.read(5, &mut out).unwrap_err()), "it stopped answering");
         assert_eq!(meaning(drive.read(5, &mut out).unwrap_err()), Meaning::MayHaveChanged, "{fault:?}");
         assert!(fake.0.resets.load(Ordering::Relaxed) >= 1);
+        assert!(is_sector(&out, 0), "nothing of a disc that may be another one");
         drive.read(5, &mut out).unwrap();
         assert!(is_sector(&out, 5));
     }
@@ -181,6 +194,7 @@ fn a_drive_that_was_unplugged_is_not_waited_for() {
     assert_eq!(fake.clock(), before);
     // Back in its port, it is taken again.
     fake.set_port(SSTS, 0x133);
+    assert_eq!(meaning(drive.ready().unwrap_err()), Meaning::MayHaveChanged);
     drive.ready().unwrap();
 }
 

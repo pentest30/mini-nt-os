@@ -12,6 +12,9 @@ pub(crate) struct Engine<R, H> {
     memory: Dma,
     pub buffer: Dma,
     state: State,
+    /// An answer was lost, or the device reset, since this was last set back to
+    /// `false`: what the device had to say then, it may not say again.
+    pub in_doubt: bool,
 }
 
 /// Whether the device takes commands.
@@ -30,7 +33,7 @@ impl<R: Registers, H: Host> Engine<R, H> {
     pub fn start(port: Port<R, H>, memory: Dma, order: usize) -> Result<Self, Failure> {
         let buffer = port.host.memory(order).ok_or("no memory for its sectors")?;
         port.start();
-        Ok(Self { port, memory, buffer, state: State::Running })
+        Ok(Self { port, memory, buffer, state: State::Running, in_doubt: false })
     }
 
     /// Whether the device still takes commands. Of one that is lost, the port may not
@@ -66,13 +69,17 @@ impl<R: Registers, H: Host> Engine<R, H> {
     /// given once more.
     pub fn run(&mut self, command: &Command) -> Result<usize, Trouble> {
         self.check().map_err(Trouble::Lost)?;
+        self.port.was_reset = false;
         let mut result = self.port.run(command, &self.memory, &self.buffer);
         if let Err(Trouble::Link(_)) = result {
+            self.in_doubt = true;
             result = self.port.run(command, &self.memory, &self.buffer);
         }
         if let Err(Trouble::Lost(failure)) = result {
             self.state = State::Lost(failure);
+            self.in_doubt = true;
         }
+        self.in_doubt |= self.port.was_reset;
         result
     }
 }

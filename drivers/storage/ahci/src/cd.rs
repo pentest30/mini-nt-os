@@ -10,12 +10,14 @@
 //! controller may only know the first block (5.6.3). The short ones, of a block,
 //! come by PIO, which every drive has.
 //!
-//! A drive that stops answering, as before a scratched disc, is reset at the next
-//! command ([`Engine::revive`]): the drive then says that its disc may have changed,
-//! and Io verifies it (`io_manager::optical`).
+//! A drive that stops answering, as before a scratched disc, is taken again at the
+//! next command ([`Engine::revive`]). A drive says once that its disc has changed: a
+//! reset may make it forget, and an answer that was lost may have said it. The driver
+//! then says it in its place ([`Engine::in_doubt`]), and Io verifies the disc
+//! (`io_manager::optical`).
 
 use alloc::string::String;
-use core::fmt;
+use core::{fmt, mem};
 
 use hal::disk::{Failure, Host, SECTOR_BYTES as BLOCK};
 use hal::mmio::Registers;
@@ -42,6 +44,10 @@ const _: () = assert!(4096 << BUFFER_ORDER == MOST_SECTORS * SECTOR_BYTES);
 /// be told, that they come from it (DMADIR, ATA/ATAPI-7 volume 1, 6.25.4).
 pub(crate) const BY_DMA: u8 = 1;
 pub(crate) const FROM_THE_DRIVE: u8 = 1 << 2;
+
+/// What a drive says of a reset (MMC-6 table F.1), or the driver in its place: the
+/// disc is to be verified.
+const MAY_HAVE_CHANGED: Sense = Sense { key: 6, code: 0x29, qualifier: 0 };
 
 /// How long a drive may take to answer, as for `hal::ata::PacketDrive`.
 const ANSWER_MS: u64 = 10_000;
@@ -82,8 +88,24 @@ impl<R: Registers, H: Host> Engine<R, H> {
         self.run(&Command { request: Request::Packet { packet, features }, bytes, milliseconds: ANSWER_MS })
     }
 
-    /// Why the drive refused the command that it was just given. A refusal after
-    /// which the port had to reset the drive has the reason of the reset.
+    /// Asks `command` of the drive, whose answer goes to `out`, but if the disc is in
+    /// doubt after it; `by_dma`: the features of a PACKET that reads sectors.
+    fn ask(&mut self, command: optical::Command, by_dma: u8, out: &mut [u8]) -> Result<(), Refusal> {
+        let features = if matches!(command, optical::Command::Read { .. }) { by_dma } else { 0 };
+        match self.exchange(command.packet(), out.len(), features) {
+            Err(Trouble::Link(failure) | Trouble::Lost(failure)) => Err(Refusal::Failed(failure)),
+            // Whatever it says, its caller has the disc verified first.
+            _ if self.in_doubt => Ok(()),
+            Ok(came) if came == out.len() => {
+                self.buffer.copy_out(0, out);
+                Ok(())
+            }
+            Ok(came) => Err(Refusal::Failed(Failure { what: "a short answer", status: came as u32 })),
+            Err(Trouble::Refused(_)) => Err(self.reason()),
+        }
+    }
+
+    /// Why the drive refused the command that it was just given.
     fn reason(&mut self) -> Refusal {
         let mut data = [0; SENSE_BYTES];
         match self.exchange(REQUEST_SENSE, data.len(), 0) {
@@ -110,15 +132,11 @@ impl<R: Registers + Send + Sync, H: Host> OpticalDrive for CdDrive<R, H> {
         }
         let mut engine = self.engine.lock();
         engine.revive(PACKET_DEVICE).map_err(Refusal::Failed)?;
-        let features = if matches!(command, optical::Command::Read { .. }) { self.by_dma } else { 0 };
-        match engine.exchange(command.packet(), out.len(), features) {
-            Ok(came) if came == out.len() => {
-                engine.buffer.copy_out(0, out);
-                Ok(())
-            }
-            Ok(came) => Err(Refusal::Failed(Failure { what: "a short answer", status: came as u32 })),
-            Err(Trouble::Refused(_)) => Err(engine.reason()),
-            Err(trouble) => Err(Refusal::Failed(trouble.failure())),
+        let result = if engine.in_doubt { Ok(()) } else { engine.ask(command, self.by_dma, out) };
+        match result {
+            Err(Refusal::Failed(_)) => result,
+            _ if mem::take(&mut engine.in_doubt) => Err(Refusal::Sense(MAY_HAVE_CHANGED)),
+            _ => result,
         }
     }
 }
