@@ -1,0 +1,36 @@
+# Waits until a time of day (tests/native/abstime1.c, MinGW, linked to
+# ReactOS's kernel32): ABSTIME1.EXE takes the place of winlogon.exe. The
+# timeout of a system service is negative for a delay from now, positive for
+# a system time (100 ns since 1601). The kernel took such a time for one
+# counted from its start (ke::timer::interrupt_due_time converts it now): the
+# wait never ended.
+# Each service that waits is called until a time 200 ms ahead, which must end
+# it once the system time is there, one second after it at most, then until
+# an hour ago, which must end it at once. The waits run together, a thread for
+# each; those that have not ended after 3 s are given up, and the log names
+# every service that fails.
+features = test-smss
+requires = userland, native
+initial-command = ABSTIME1.EXE
+cpus     = default
+timeout  = 180
+
+expect = [abs-time] started
+expect = [abs-time] NtDelayExecution until a time to come: on time
+expect = [abs-time] NtDelayExecution until an hour ago: on time
+expect = [abs-time] NtWaitForSingleObject until a time to come: on time
+expect = [abs-time] NtWaitForSingleObject until an hour ago: on time
+expect = [abs-time] NtWaitForMultipleObjects until a time to come: on time
+expect = [abs-time] NtWaitForMultipleObjects until an hour ago: on time
+expect = [abs-time] NtRemoveIoCompletion until a time to come: on time
+expect = [abs-time] NtRemoveIoCompletion until an hour ago: on time
+expect = [abs-time] NtWaitForKeyedEvent until a time to come: on time
+expect = [abs-time] NtWaitForKeyedEvent until an hour ago: on time
+expect = [abs-time] NtReplyWaitReceivePortEx until a time to come: on time
+expect = [abs-time] NtReplyWaitReceivePortEx until an hour ago: on time
+expect = [abs-time] FSCTL_PIPE_WAIT until a time to come: on time
+expect = [abs-time] FSCTL_PIPE_WAIT until an hour ago: on time
+expect = [abs-time] done
+
+forbid = *** STOP:
+forbid = [abs-time] FAIL

@@ -23,7 +23,7 @@ use crate::timer::{
 
 struct Sim;
 
-/// Heure système simulée (format NT, unités de 100 ns).
+/// Heure système simulée au début d'un test (format NT, unités de 100 ns).
 const NOW: i64 = 1_000_000;
 
 type Action = Box<dyn FnOnce()>;
@@ -35,6 +35,8 @@ std::thread_local! {
     /// Threads rendus prêts, avec le relèvement de leur réveil.
     static READIED: RefCell<Vec<(*mut KThread, u8)>> = const { RefCell::new(Vec::new()) };
     static TABLE: Cell<*const TimerTable> = const { Cell::new(ptr::null()) };
+    /// L'heure à laquelle un timer s'arme : [`NOW`], qu'un test avance.
+    static CLOCK: Cell<i64> = const { Cell::new(NOW) };
     /// L'interruption APC est demandée.
     static APC_PENDING: Cell<bool> = const { Cell::new(false) };
     /// Les fois où le thread courant a cédé le reste de son quantum.
@@ -65,25 +67,26 @@ unsafe impl Platform for Sim {
         READIED.with_borrow_mut(|r| r.push((thread, increment)));
     }
 
-    unsafe fn swap_thread(old_irql: Irql) -> NtStatus {
+    unsafe fn swap_thread() {
         let me = CURRENT.get();
-        // SAFETY: verrou tenu par l'appelant, pris depuis `old_irql`.
-        unsafe { DISPATCHER_LOCK.release::<Sim>(old_irql) };
+        // SAFETY: verrou tenu par l'appelant, pris depuis `wait_irql`.
+        unsafe { DISPATCHER_LOCK.release::<Sim>((*me).wait_irql) };
         let action = ACTIONS
             .with_borrow_mut(|a| a.pop_front())
             .expect("the thread blocks and no other thread can run: deadlock");
         action();
         CURRENT.set(me);
+        // Repris à DISPATCH_LEVEL, comme par une commutation.
+        Sim::raise_irql(Irql::Dispatch);
         // SAFETY: `me` est un thread du test, valide.
         unsafe {
             assert_ne!((*me).state, ThreadState::Waiting, "lost wake-up: still waiting once the others ran");
             (*me).state = ThreadState::Running;
-            // Repris avec des APC noyau en attente : ils sont livrés, à l'IRQL
-            // de l'attente (`ke::sched`).
+            // Repris avec des APC noyau en attente : ils sont livrés quand
+            // l'appelant redescend sous APC_LEVEL (`ke::sched`).
             if (*me).kernel_apc_pending {
                 Sim::request_apc_interrupt();
             }
-            (*me).wait_status
         }
     }
 
@@ -94,7 +97,7 @@ unsafe impl Platform for Sim {
     }
 
     unsafe fn insert_timer(timer: *mut KTimer, due_time: i64) -> bool {
-        let now = NOW as u64;
+        let now = CLOCK.get() as u64;
         // SAFETY: verrou tenu, `timer` valide (contrat du trait).
         unsafe { table().insert(timer, deadline(due_time, now, now), || now) }
     }
@@ -205,6 +208,7 @@ fn setup() -> *mut KThread {
     APC_PENDING.set(false);
     REMOTE.with_borrow_mut(Vec::clear);
     YIELDS.set(0);
+    CLOCK.set(NOW);
     TABLE.set(Box::leak(Box::new(TimerTable::new())));
     IRQL.set(Irql::Passive);
     let t = new_thread();
@@ -1069,6 +1073,109 @@ fn a_kernel_apc_interrupts_a_passive_level_wait_runs_in_the_waiter_then_the_wait
     assert_eq!(ran_list(), [Ran::Kernel(1, Irql::Apc), Ran::Normal(1, Irql::Passive)]);
     assert!(RAN.with_borrow(|r| r.iter().all(|&(_, thread)| thread == waiter)), "in the waiter's context");
     assert_eq!(increments(), [2, EVENT_INCREMENT], "woken for the APC with its increment, then by the event");
+    finish();
+}
+
+/// A normal routine that waits for the object of its context.
+fn wait_for_it(context: *mut c_void, argument1: *mut c_void, argument2: *mut c_void) {
+    on_normal(context, argument1, argument2);
+    assert_eq!(wait_one(context.cast(), None), STATUS_WAIT_0, "what the APC waits for");
+}
+
+/// An APC that waits for `obj`, as a suspension does until the thread is
+/// resumed.
+fn waiting_apc(thread: *mut KThread, obj: *mut DispatcherHeader) -> *mut KApc {
+    let normal = Some(NormalRoutine::Kernel(wait_for_it));
+    Box::leak(Box::new(KApc::new(thread, on_kernel, None, normal, ProcessorMode::Kernel, obj.cast())))
+}
+
+#[test]
+fn a_wait_ended_before_an_apc_that_waits_keeps_its_result() {
+    let waiter = apc_setup();
+    let other = new_thread();
+    let (one, all) = (event(ObjectType::SynchronizationEvent, false), event(ObjectType::NotificationEvent, false));
+    let resumed = semaphore(0, 1);
+    let suspension = waiting_apc(waiter, hdr(resumed));
+    then(move || {
+        run_as(other);
+        set(all);
+        assert!(queue(suspension, 1), "woken by the event, then suspended before it runs");
+    });
+    // SAFETY: the test's semaphore.
+    then(move || unsafe {
+        ke_release_semaphore::<Sim>(resumed, 0, 1).expect("one release");
+    });
+    let status = wait_many(&[hdr(one), hdr(all)], WaitType::WaitAny);
+    assert_eq!(status, NtStatus::wait(1), "the event that ended the wait, not what the APC waited for");
+    assert_eq!(ran_list(), [Ran::Kernel(1, Irql::Apc), Ran::Normal(1, Irql::Passive)]);
+    finish();
+}
+
+#[test]
+fn a_wait_interrupted_by_an_apc_that_waits_goes_on_after_it() {
+    let waiter = apc_setup();
+    let other = new_thread();
+    let (one, all) = (event(ObjectType::SynchronizationEvent, false), event(ObjectType::NotificationEvent, false));
+    let resumed = semaphore(0, 1);
+    let suspension = waiting_apc(waiter, hdr(resumed));
+    then(move || {
+        run_as(other);
+        assert!(queue(suspension, 1), "suspended while it waits");
+    });
+    // SAFETY: the test's semaphore.
+    then(move || unsafe {
+        ke_release_semaphore::<Sim>(resumed, 0, 1).expect("one release");
+    });
+    then(move || set(all));
+    let status = wait_many(&[hdr(one), hdr(all)], WaitType::WaitAny);
+    assert_eq!(status, NtStatus::wait(1), "resumed, it waits for its events again");
+    finish();
+}
+
+#[test]
+fn a_wait_interrupted_by_an_apc_keeps_its_deadline() {
+    let waiter = apc_setup();
+    let other = new_thread();
+    let e = event(ObjectType::SynchronizationEvent, false);
+    let resumed = semaphore(0, 1);
+    let suspension = waiting_apc(waiter, hdr(resumed));
+    then(move || {
+        run_as(other);
+        assert!(queue(suspension, 1), "suspended while it waits");
+    });
+    then(move || {
+        CLOCK.set(NOW + 300);
+        // SAFETY: the test's semaphore.
+        unsafe { ke_release_semaphore::<Sim>(resumed, 0, 1).expect("one release") };
+    });
+    then(move || {
+        // SAFETY: the test's thread, waiting.
+        let due = unsafe { (*waiter).timer.due_time };
+        assert_eq!(due, NOW as u64 + 500, "the time it was suspended counts");
+        expire_at(NOW + 500);
+    });
+    assert_eq!(wait_one(hdr(e), Some(-500)), STATUS_TIMEOUT);
+    finish();
+}
+
+#[test]
+fn a_wait_whose_deadline_passes_during_an_apc_times_out_after_it() {
+    let waiter = apc_setup();
+    let other = new_thread();
+    let e = event(ObjectType::SynchronizationEvent, false);
+    let resumed = semaphore(0, 1);
+    let suspension = waiting_apc(waiter, hdr(resumed));
+    then(move || {
+        run_as(other);
+        assert!(queue(suspension, 1), "suspended while it waits");
+    });
+    then(move || {
+        CLOCK.set(NOW + 700);
+        // SAFETY: the test's semaphore.
+        unsafe { ke_release_semaphore::<Sim>(resumed, 0, 1).expect("one release") };
+    });
+    assert_eq!(wait_one(hdr(e), Some(-500)), STATUS_TIMEOUT);
+    assert!(no_waiter(hdr(e)), "out of the event's list");
     finish();
 }
 

@@ -82,7 +82,33 @@ fn each_interface_tells_what_it_is() {
     assert_eq!(&loopback[92..], b"Loopback\0");
 
     assert_eq!(told(&*tcp, (AT_ENTITY, 1), MIB_STATS_ID), [0, 0, 0, 0, 1, 0, 0, 0]);
-    assert_eq!(told(&*tcp, (AT_ENTITY, 1), IP_MIB_ARPTABLE_ENTRY_ID), [], "no neighbour is told");
+    assert_eq!(told(&*tcp, (AT_ENTITY, 1), IP_MIB_ARPTABLE_ENTRY_ID), [], "nobody was heard");
+}
+
+#[test]
+fn the_card_tells_the_neighbours_that_it_heard() {
+    let ([one, two], _) = cabled();
+    let to = std::net::SocketAddrV4::new(MACHINES[1], 7);
+    one.with_stack(|stack| {
+        let port = stack.open_udp(None, 7000, 1000).unwrap();
+        let from = std::net::SocketAddrV4::new(MACHINES[0], 7000);
+        stack.send_udp(&port, from, to, b"who are you".to_vec(), NOW.get()).unwrap();
+    });
+    for _ in 0..4 {
+        for sockets in [&one, &two] {
+            sockets.with_stack(|stack| stack.poll(NOW.get()));
+        }
+    }
+    let tcp = Tcp { sockets: one, card: CARD }.create("").unwrap();
+    let neighbour = NeighbourEntry {
+        index: 1,
+        station_length: 6,
+        station: [0x52, 0x54, 0, 0, 0, 1, 0, 0],
+        address: MACHINES[1].octets(),
+        kind: MIB_IPNET_TYPE_DYNAMIC,
+    };
+    assert_eq!(told(&*tcp, (AT_ENTITY, 1), IP_MIB_ARPTABLE_ENTRY_ID), neighbour.as_bytes());
+    assert_eq!(told(&*tcp, (AT_ENTITY, 0), IP_MIB_ARPTABLE_ENTRY_ID), [], "the loopback has no station");
 }
 
 #[test]

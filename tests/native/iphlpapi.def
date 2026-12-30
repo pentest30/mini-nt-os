@@ -11,3 +11,4 @@ GetAdaptersInfo@8
 GetBestInterface@8
 GetIfTable@12
 GetIpForwardTable@12
+GetIpNetTable@12

@@ -66,7 +66,6 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use abi::fpu::FxSaveArea;
-use abi::ntstatus::NtStatus;
 use hal::irql::Irql;
 
 use crate::dispatcher::{ki_thread_exit, DispatcherHeader, KThread, KTimer, Platform, ThreadState, DISPATCHER_LOCK};
@@ -1243,7 +1242,7 @@ pub struct KePlatform;
 
 // SAFETY: chaque méthode respecte le contrat du trait : `ready_thread` met le
 // thread en file, `swap_thread` relâche le verrou et ne revient qu'au thread
-// repris, à son IRQL ; les timers sont ceux de `ke::timer`, qui tient
+// repris, à DISPATCH_LEVEL ; les timers sont ceux de `ke::timer`, qui tient
 // `header.inserted`.
 unsafe impl Platform for KePlatform {
     fn current_thread() -> *mut KThread {
@@ -1261,7 +1260,7 @@ unsafe impl Platform for KePlatform {
         }
     }
 
-    unsafe fn swap_thread(old_irql: Irql) -> NtStatus {
+    unsafe fn swap_thread() {
         let old = current_thread();
         // SAFETY: verrou tenu (contrat du trait) ; le thread courant attend, il
         // n'est donc dans aucune file : le suivant est un autre thread.
@@ -1269,10 +1268,6 @@ unsafe impl Platform for KePlatform {
             let next = (*sched()).select_next(this_cpu());
             switch_to(old, next);
         }
-        hal::irql::lower(old_irql);
-        // SAFETY: le thread repris est valide ; son statut a été fixé par qui l'a
-        // réveillé.
-        unsafe { (*old).tcb.wait_status }
     }
 
     unsafe fn yield_execution(old_irql: Irql) {
