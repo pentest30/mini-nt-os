@@ -1,5 +1,12 @@
 # Notes de passation
 
+- **Le clic droit de l'explorateur vise le bon fichier** (`claude/position-message`, M9, `win32k`, `ntoskrnl`, `abi` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 58). Il sélectionnait tous les fichiers, et son menu s'ouvrait
+  dans le coin de l'écran : GetMessagePos rendait 0.
+  - **Fait** : GetMessagePos et GetMessageTime ; la place du curseur dans les messages postés, les touches et WM_TIMER.
+  - **Vérifié** le 2026-12-30 : `listview` (AMD, Intel ; échoue sur le noyau d'avant) ; à la main dans VirtualBox, un clic
+    droit sur un dossier puis sur un fichier de `C:\` : un seul est choisi, et le menu est sous la souris.
+
 - **Firefox 52.9, le dernier pour XP, s'utilise** (`claude/m9-firefox-52`, M9, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étapes 53 à 57). Il ouvre les sites `https` d'aujourd'hui, que
   Firefox 3.6 ne peut plus joindre.
