@@ -236,7 +236,8 @@ impl Stack {
         }
     }
 
-    /// Changes the gateway only, or takes it away.
+    /// Changes the gateway only, or takes it away. A new one is asked for at once:
+    /// the first connection does not wait for its answer.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL.
@@ -247,6 +248,9 @@ impl Stack {
             return Err(AddressError::Gateway);
         }
         self.route_by(gateway);
+        if let (Some((network, _)), Some(gateway)) = (self.network, gateway) {
+            self.wire.call(network.address(), gateway);
+        }
         Ok(())
     }
 
@@ -277,6 +281,15 @@ impl Stack {
     /// PASSIVE_LEVEL.
     pub fn gateway(&self) -> Option<Ipv4Addr> {
         self.network?.1
+    }
+
+    /// The machines of the card's network that told Mino their Ethernet address
+    /// since it has its own, the last heard at the end; those of long ago too.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn neighbours(&self) -> impl Iterator<Item = (Ipv4Addr, MacAddress)> + '_ {
+        self.wire.heard().filter(|&(address, _)| self.network.is_some_and(|(network, _)| is_of(network, address)))
     }
 
     /// The card, or `None` without one.

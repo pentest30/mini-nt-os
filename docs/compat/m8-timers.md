@@ -495,6 +495,34 @@ nouveau test hôte échoue sur au moins un d'eux. La simulation de `ke::timer` r
 virtuel : le repos, une boucle de Sleep(1), sept dormeurs désaccordés (jamais plus de 1 001 interruptions en une
 seconde), un timer périodique sans dérive.
 
+## Attendre jusqu'à une heure (M9, le 2026-12-30)
+
+Le délai d'un service est négatif quand il part de maintenant, positif quand c'est une heure système (en 100 ns depuis
+1601, ce que rend NtQuerySystemTime). Une attente jusqu'à une heure ne finissait jamais. Le défaut a été vu en lisant le
+code, pas dans un programme : `kernel32` ne donne que des délais relatifs, il faut appeler `ntdll`.
+
+**La cause.** Ke compte en temps d'interruption, depuis le démarrage. Il recevait l'heure du programme telle quelle, et
+l'aurait atteinte après quatre siècles de marche.
+
+**Le correctif.** Le service convertit l'heure en lisant le délai (`ke::timer::interrupt_due_time`) : il lui retire l'heure
+du démarrage. À l'intérieur de Ke, une échéance absolue reste un temps d'interruption : Ke peut relancer, avec l'échéance
+qu'il a déjà, une attente qu'un APC noyau a interrompue. Convertie plus bas, cette échéance le serait deux fois.
+
+| Service | Où le délai est lu |
+|---|---|
+| NtDelayExecution, NtWaitForSingleObject, NtWaitForMultipleObjects | `sys::wait` |
+| NtRemoveIoCompletion, NtWaitForKeyedEvent, NtReleaseKeyedEvent, NtReplyWaitReceivePortEx | `sys::wait::capture_timeout` |
+| FSCTL_PIPE_WAIT (WaitNamedPipe) | `sys::pipe` |
+
+Deux délais restent tels quels. Celui par défaut d'un tube (NtCreateNamedPipeFile) n'est admis que relatif. Celui de
+`select` (AFD), positif, vaut « sans fin » : `msafd` n'en donne pas d'autre que le plus grand.
+
+**Vérifié.** Trois tests unitaires de `ke::timer`, et le scénario `absolute-timeout` (`tests/native/abstime1.c`). Sept
+services y attendent, quatorze attentes en même temps : jusqu'à une heure à venir, 200 ms plus tard, et jusqu'à une heure
+passée, qui doit rendre la main tout de suite. NtReleaseKeyedEvent n'y est pas ; il lit son délai par le même code que
+NtWaitForKeyedEvent. Sur le noyau d'avant, aucune des quatorze attentes n'est finie après 3 s. Sur le noyau corrigé, les
+quatorze finissent, 10 ms au plus après leur heure (QEMU sous TCG).
+
 ## Écarts avec XP
 
 - Les timers ont une résolution d'une milliseconde pour tous les processus, dès le démarrage (ADR-028). Sous XP, ils
@@ -505,6 +533,9 @@ seconde), un timer périodique sans dérive.
   15,6 ms), même à 1 ms.
 - NtSetTimerResolution ne change rien à l'horloge : il rend la résolution courante et tient l'état du processus
   (`STATUS_TIMER_RESOLUTION_NOT_SET`, que vérifie l'apitest `TimerResolution` de ReactOS).
+- Une attente jusqu'à une heure se juge au TSC. NtQuerySystemTime, lui, donne l'heure de la dernière interruption, qui a
+  jusqu'à 10 ms : une attente jusqu'à une heure que le TSC a passée finit tout de suite, alors que ce service rend encore
+  un peu moins.
 
 ## Pas encore
 
@@ -512,3 +543,4 @@ seconde), un timer périodique sans dérive.
   la demande n'a été mesurée que sur Quake, un run à un processeur et un à quatre.
 - Un programme qui dort une milliseconde en boucle demande encore près de 1 000 interruptions par seconde. VirtualBox
   peut prendre du retard avec lui.
+- NtSetSystemTime n'existe pas. Quand il changera l'heure, les attentes en cours jusqu'à une heure devront suivre.

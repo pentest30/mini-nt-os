@@ -449,10 +449,7 @@ fn reply_wait_receive(handle: u32, context: u32, reply: u32, receive: u32, timeo
     if context != 0 {
         ke::usermem::probe_for_write(u64::from(context), 4, 4)?;
     }
-    let timeout = match timeout {
-        0 => None,
-        at => Some(UserPtr::<i64>::new(at).read()?),
-    };
+    let timeout = super::wait::capture_timeout(timeout)?;
     let port = reference_port(handle, AccessMask::NONE)?;
     if reply != 0 {
         reply_with(&port, reply)?;
