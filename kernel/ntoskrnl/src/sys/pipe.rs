@@ -263,7 +263,8 @@ fn fs_control_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
             let name = alloc::string::String::from_utf16(&wait.name_units(&captured).collect::<Vec<u16>>())
                 .map_err(|_| STATUS_INVALID_PARAMETER)?;
             let request = call.request();
-            let status = match call.file.wait(&name, wait.timeout, &request)? {
+            let timeout = wait.timeout.map(super::wait::due_time_of);
+            let status = match call.file.wait(&name, timeout, &request)? {
                 Wait::Ready => STATUS_SUCCESS,
                 // Waited here, whatever the file's mode (see the module).
                 Wait::Pending(due) => {

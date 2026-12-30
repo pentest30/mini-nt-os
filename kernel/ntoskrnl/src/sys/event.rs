@@ -140,10 +140,7 @@ fn meet(arguments: &[u32], releasing: bool) -> NtStatus {
         if key & 1 != 0 {
             return Err(abi::ntstatus::STATUS_INVALID_PARAMETER_1);
         }
-        let timeout = match timeout {
-            0 => None,
-            at => Some(UserPtr::<i64>::new(at).read()?),
-        };
+        let timeout = super::wait::capture_timeout(timeout)?;
         let event = match handle {
             0 => ex::keyed_event::global(),
             _ => {

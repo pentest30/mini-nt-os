@@ -7,8 +7,13 @@
 //! the interface that a route names. The loopback has 0, for the DHCP service takes
 //! the context 0 of an address for none.
 //!
-//! **What is said and what is.** The neighbours are told as none: `smoltcp` keeps
-//! them to itself. The counters of IP are at 0.
+//! **What is said and what is.** The counters of IP are at 0.
+//!
+//! **The neighbours** (GetIpNetTable, `arp -a`) are those that the card heard,
+//! told as long as it keeps its address (`net::Stack::neighbours`). ReactOS's
+//! `iphlpapi` reads 24 bytes too far when there is none, which can end a program
+//! (`docs/compat/m9-reseau.md`): a card with a gateway has one at once, unless it
+//! is not there.
 //!
 //! Pas encore : d'autres routes que celle de la passerelle, les tables de
 //! connexions (`netstat`), SendARP (`\Device\Ip`).
@@ -76,7 +81,9 @@ impl Interfaces<'_> {
             (INFO_CLASS_PROTOCOL, INFO_TYPE_PROVIDER, id, entity) => match (entity, id) {
                 (IF_ENTITY, MIB_STATS_ID) => self.state(index),
                 (AT_ENTITY, MIB_STATS_ID) => [0, index].iter().flat_map(|word| word.to_le_bytes()).collect(),
-                (AT_ENTITY, IP_MIB_ARPTABLE_ENTRY_ID) => Vec::new(),
+                (AT_ENTITY, IP_MIB_ARPTABLE_ENTRY_ID) => {
+                    self.neighbours(index).flat_map(|neighbour| neighbour.as_bytes().to_vec()).collect()
+                }
                 (CL_NL_ENTITY, MIB_STATS_ID) => self.statistics(index).as_bytes().to_vec(),
                 (CL_NL_ENTITY, IP_MIB_ADDRTABLE_ENTRY_ID) => self.address(index).as_bytes().to_vec(),
                 (CL_NL_ENTITY, IP_MIB_ARPTABLE_ENTRY_ID) => {
@@ -161,6 +168,22 @@ impl Interfaces<'_> {
             context: index as u16,
             reserved: 0,
         }
+    }
+
+    /// The neighbours of an interface: the loopback has none.
+    fn neighbours(&self, index: u32) -> impl Iterator<Item = NeighbourEntry> + '_ {
+        let heard = (index == CARD).then(|| self.stack.neighbours()).into_iter().flatten();
+        heard.map(move |(address, station)| {
+            let mut entry = NeighbourEntry {
+                index,
+                station_length: station.len() as u32,
+                address: address.octets(),
+                kind: MIB_IPNET_TYPE_DYNAMIC,
+                ..Default::default()
+            };
+            entry.station[..station.len()].copy_from_slice(&station);
+            entry
+        })
     }
 
     /// The network of an interface, then what goes by the gateway.

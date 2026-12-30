@@ -574,10 +574,37 @@ que font `ipconfig` et le service DHCP (scénario `iphlpapi`, AMD et Intel, quat
   peut le mettre à 0 et donner une adresse fixe.
 
 **Écarts et limites.**
-- Les voisins (GetIpNetTable) sont dits absents, et les compteurs d'IP nuls : `smoltcp` ne les donne pas.
+- Les compteurs d'IP sont nuls : `smoltcp` ne les donne pas. Les voisins, d'abord dits absents, le sont depuis le
+  2026-12-29 ([plus bas](#les-voisins-de-la-carte-2026-12-29)).
 - `\Device\Ip` n'existe pas : SendARP échoue. Le client DHCP s'en sert pour savoir si une adresse 169.254.x.y est prise, et
   la croit alors libre.
 - `netstat` ne liste pas encore les connexions.
+
+### Les voisins de la carte (2026-12-29)
+
+Firefox 52.9 mourait parfois en démarrant (une fois en dix démarrages, dans VirtualBox) d'une lecture hors de sa mémoire, dans la
+GetIpNetTable d'`iphlpapi`. Il y cherche l'adresse Ethernet de la passerelle, pour reconnaître un réseau.
+
+**La cause a deux moitiés.**
+- `iphlpapi` prend un bloc de 4 octets quand personne n'est dans la table, puis en recopie toujours 28 (`sizeof` d'une
+  table d'une entrée). Il lit donc 24 octets de trop, ce qui ne se voit que si le bloc est au bord du tas.
+- Mino disait toujours cette table vide : chaque appel lisait trop loin.
+
+**Fait.** Mino garde les machines qui lui ont dit où elles sont par ARP, les 32 dernières (`net::Stack::neighbours`), et les
+donne à `iphlpapi`. La liste se vide quand la carte change d'adresse. La passerelle est demandée dès qu'elle est donnée : elle est
+dans la table avant la première connexion, comme sur un PC où l'on vient de s'en servir.
+
+**Reste.**
+- Une table vraiment vide mène encore au défaut d'`iphlpapi` : une carte sans adresse, sans passerelle, ou dont la passerelle se
+  tait. Le noyau n'y peut rien. Corriger la DLL demande d'abord un ticket chez ReactOS (ADR-032).
+- `iphlpapi` compte les voisins, puis les relit. Un voisin entendu entre les deux déborde son bloc de 24 octets. Son code a ce
+  défaut avec tout noyau ; il y faut une machine nouvelle dans cet instant, et l'ancienne table vide le cachait.
+- Une machine éteinte depuis reste dite, jusqu'à ce que 32 autres la remplacent ou que l'adresse change.
+
+**Vérifié.** Quatre tests unitaires, et le scénario `iphlpapi` : la passerelle et le serveur d'écho, avec leurs stations (AMD,
+Intel). Firefox a démarré 26 fois sans s'arrêter, avec aussi le correctif des attentes suspendues
+([`m5-csrss.md`](m5-csrss.md)), qui était la première cause de ses arrêts. Celui-ci était rare, vu une seule fois : ces
+démarrages ne suffisent pas, seuls, à prouver qu'il a disparu.
 
 ## Étape 5, deuxième pas — L'adresse vient de DHCP (2026-12-27)
 

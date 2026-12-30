@@ -19,8 +19,10 @@
 //! Le temps est l'interrupt time, en 100 ns depuis le démarrage : celui de la
 //! dernière interruption (`hal::timer::interrupt_time`, jusqu'à 10 ms plus tôt)
 //! pour ce qui est échu, l'heure exacte (`hal::timer::precise_time`) pour
-//! calculer une échéance. Les échéances suivent le format NT : négatives,
-//! relatives ; positives, heure système absolue ([`deadline`]).
+//! calculer une échéance. Les échéances suivent le format NT, mais dans ce
+//! temps : négatives, relatives ; positives, un interrupt time ([`deadline`]).
+//! Un programme donne, lui, une heure système : le service la convertit en
+//! lisant son délai ([`interrupt_due_time`]).
 
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
@@ -44,14 +46,34 @@ pub const TIMER_TABLE_SIZE: usize = 512;
 const SLOTS: u64 = TIMER_TABLE_SIZE as u64;
 
 /// Échéance en interrupt time d'un `due_time` au format NT. Négatif : relatif
-/// à `interrupt_now`. Positif : heure système absolue, ramenée par `system_now`,
-/// l'heure système au même instant. Une échéance passée vaut `interrupt_now`.
+/// à `interrupt_now`. Positif : une heure absolue, ramenée par `system_now`,
+/// l'heure de la même horloge au même instant (celle de Ke est l'interrupt
+/// time, [`ki_insert_timer`]). Une échéance passée vaut `interrupt_now`.
 pub fn deadline(due_time: i64, interrupt_now: u64, system_now: u64) -> u64 {
     if due_time < 0 {
         interrupt_now.saturating_add(due_time.unsigned_abs())
     } else {
         interrupt_now.saturating_add((due_time as u64).saturating_sub(system_now))
     }
+}
+
+/// Le délai qu'un programme donne à un service (format NT), dans le temps de
+/// Ke. Une heure système (positive, en 100 ns depuis 1601) devient l'interrupt
+/// time du même instant ; `boot_time` est l'heure système à l'interrupt time 0
+/// (`hal::rtc::boot_time`). Une heure d'avant le démarrage devient 1, déjà
+/// passé : 0, un délai nul, céderait le processeur (Sleep(0)). Un délai relatif
+/// ou nul ne change pas.
+///
+/// À faire une seule fois, à l'entrée du service : Ke relance une attente avec
+/// l'échéance qu'il a déjà.
+///
+/// # IRQL
+/// Tout niveau.
+pub fn interrupt_due_time(due_time: i64, boot_time: u64) -> i64 {
+    if due_time <= 0 {
+        return due_time;
+    }
+    due_time.saturating_sub_unsigned(boot_time).max(1)
 }
 
 /// Roue de timers. Les listes sont protégées par le verrou dispatcher ; la
@@ -376,9 +398,8 @@ fn ki_timer_expiration_dpc<P: Platform>(_: *const KDpc, _: *mut c_void, _: *mut 
 /// `Platform::insert_timer` du noyau : arme `timer` dans la roue du noyau, et
 /// l'horloge de nouveau si elle devait interrompre trop tard pour lui. Une
 /// échéance relative part de l'heure exacte, pas de la dernière interruption :
-/// jusqu'à 10 ms plus tôt, elle finirait une attente trop tôt.
-/// L'heure système vaut l'interrupt time tant que l'horloge temps réel n'est pas
-/// lue (`hal::timer` écrit la même valeur dans KUSER_SHARED_DATA.SystemTime).
+/// jusqu'à 10 ms plus tôt, elle finirait une attente trop tôt. Une échéance
+/// absolue est un interrupt time, pas une heure système.
 ///
 /// # Safety
 /// Comme `Platform::insert_timer`.
@@ -443,7 +464,8 @@ pub unsafe fn ke_initialize_timer(timer: *mut KTimer, kind: ObjectType) {
     }
 }
 
-/// KeSetTimerEx : arme `timer` pour `due_time` (format NT), puis toutes les
+/// KeSetTimerEx : arme `timer` pour `due_time` (comme
+/// [`Platform::insert_timer`] : absolu, un interrupt time), puis toutes les
 /// `period_ms` millisecondes si ce n'est pas 0. À chaque échéance, le timer est
 /// signalé et `dpc` (s'il n'est pas nul) est inséré. Retourne `true` si le
 /// timer était déjà armé : il est réarmé.
@@ -559,6 +581,39 @@ mod tests {
         assert_eq!(deadline((system_t0 + 7 * MS) as i64, T0, system_t0), T0 + 7 * MS);
         assert_eq!(deadline((system_t0 - 1) as i64, T0, system_t0), T0, "absolute, already past");
         assert_eq!(deadline(i64::MIN, T0, system_t0), T0 + (1 << 63), "no overflow");
+    }
+
+    /// L'heure système au démarrage : le 2 novembre 2026, 12:34:56.
+    const BOOT_TIME: u64 = 134_380_964_960_000_000;
+
+    #[test]
+    fn a_relative_delay_of_a_program_is_kept() {
+        for due_time in [0, -1, -5 * MS as i64, i64::MIN] {
+            assert_eq!(interrupt_due_time(due_time, BOOT_TIME), due_time);
+        }
+    }
+
+    #[test]
+    fn a_system_time_to_come_ends_a_wait_when_it_is_there() {
+        let (table, t) = (table(), timer());
+        let due_time = interrupt_due_time((BOOT_TIME + T0 + 7 * MS) as i64, BOOT_TIME);
+        assert!(insert(table, t, deadline(due_time, T0, T0), T0));
+        assert!(expire(table, T0 + 7 * MS - 1).is_empty(), "too early");
+        assert_eq!(expire(table, T0 + 7 * MS), [t]);
+        // Ke starts over a wait that an APC interrupted: the same end.
+        assert_eq!(deadline(due_time, T0 + 3 * MS, T0 + 3 * MS), T0 + 7 * MS);
+        assert!(interrupt_due_time(i64::MAX, BOOT_TIME) > (T0 as i64), "the end of time, no overflow");
+    }
+
+    #[test]
+    fn a_system_time_already_past_ends_a_wait_at_once() {
+        // Now, just before, the start of the system, long before it.
+        for past in [BOOT_TIME + T0, BOOT_TIME + T0 - 1, BOOT_TIME, BOOT_TIME - 3_600 * 1_000 * MS, 1] {
+            let (table, t) = (table(), timer());
+            let due_time = interrupt_due_time(past as i64, BOOT_TIME);
+            assert!(!insert(table, t, deadline(due_time, T0, T0), T0), "{past}: armed");
+            assert!(due_time > 0, "{past}: 0 is Sleep(0), which gives the processor up, not a time");
+        }
     }
 
     #[test]
