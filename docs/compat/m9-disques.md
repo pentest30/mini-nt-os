@@ -46,8 +46,8 @@ noyau).
 
 - **Le contrôleur** est pris au firmware (BOHC : 25 ms, et 2 s de plus s'il dit travailler), sans interruption. Chaque port est
   arrêté, reçoit sa mémoire, et n'est réinitialisé que si son disque n'est pas prêt.
-- **Un disque refusé** : pas de commandes de 48 bits, des secteurs logiques qui n'ont pas 512 octets, un lecteur de CD. Le
-  journal dit pourquoi.
+- **Un disque refusé** : pas de commandes de 48 bits, des secteurs logiques qui n'ont pas 512 octets. Le journal dit
+  pourquoi. Un lecteur de CD a son propre chemin, qui n'écrit rien ([`m9-cd.md`](m9-cd.md)).
 - **Une erreur** : le port repart, et la commande échoue. Si c'est le lien qui a failli, elle est redonnée une fois.
 - **Un disque muet** : 10 s pour une lecture ou une écriture, 30 s pour vider le cache. Son port est alors arrêté pour de bon,
   et chaque demande suivante échoue aussitôt. S'il ne s'arrête pas, il peut encore finir la commande qu'il a : sa mémoire ne
@@ -66,7 +66,7 @@ noyau).
 **Pas vérifié** : un vrai contrôleur. QEMU ne montre ni un firmware qui tient le contrôleur, ni un disque qui met du temps à
 tourner, ni un lien qui faillit : seuls les tests d'hôte les simulent.
 
-**Ce qui manque** : un disque branché après le démarrage, un lecteur de CD, un multiplicateur de ports, un contrôleur en mode
+**Ce qui manque** : un disque branché après le démarrage, un multiplicateur de ports, un contrôleur en mode
 RAID (la classe PCI 01:04, le réglage « RAID » ou « RST » de certains BIOS), les secteurs logiques de 4 Kio.
 
 ## Étape 2 — NVMe (2026-12-28)

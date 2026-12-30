@@ -1,19 +1,22 @@
-//! AHCI, the controller of the SATA disks of a PC (M9, `docs/compat/m9-disques.md`),
-//! written from two public specifications: "Serial ATA Advanced Host Controller
-//! Interface", revision 1.3.1 (cited as AHCI), and "ATA/ATAPI Command Set"
-//! (cited as ACS).
+//! AHCI, the controller of the SATA disks and CD drives of a PC (M9,
+//! `docs/compat/m9-disques.md`, `docs/compat/m9-cd.md`), written from public
+//! specifications: "Serial ATA Advanced Host Controller Interface", revision 1.3.1
+//! (cited as AHCI), "ATA/ATAPI Command Set" (cited as ACS), and ATA/ATAPI-6 for
+//! the CD drives.
 //!
-//! [`bring_up`] takes the controller from the firmware and gives the disk of
-//! each port, a [`hal::disk::Drive`]. A disk has one command at a time, in the
-//! slot 0 of its port, whose sectors pass through a buffer under 4 GiB; the
-//! driver waits for its end by looking at the port. No interrupt.
+//! [`bring_up`] takes the controller from the firmware and gives what is plugged
+//! into each port: a disk, a [`hal::disk::Drive`], or a CD drive, a
+//! [`hal::optical::OpticalDrive`]. Each has one command at a time, in the slot 0 of
+//! its port, whose bytes pass through a buffer under 4 GiB; the driver waits for its
+//! end by looking at the port. No interrupt.
 //!
-//! The commands are a closed list ([`disk`]): IDENTIFY DEVICE, READ DMA EXT,
-//! WRITE DMA EXT and FLUSH CACHE. Nothing here formats, erases or configures a
-//! disk.
+//! The commands are closed lists. For a disk ([`disk`]): IDENTIFY DEVICE, READ DMA
+//! EXT, WRITE DMA EXT and FLUSH CACHE. For a CD drive ([`cd`]): IDENTIFY PACKET
+//! DEVICE and packets that only read. Nothing here formats, erases, burns or
+//! configures.
 //!
-//! Not yet: CD drives, port multipliers, a disk plugged in after the start, a
-//! disk of 4096-byte logical sectors.
+//! Not yet: port multipliers, a device plugged in after the start, a disk of
+//! 4096-byte logical sectors, a CD drive without DMA.
 
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -22,18 +25,22 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use hal::disk::{wait_for, Failure, Host};
+use hal::disk::{wait_for, Failure, Host, BUFFER_ORDER};
 use hal::mmio::Registers;
 use hal::pci::Function;
 
+pub mod cd;
 pub mod disk;
+mod engine;
 mod identity;
 mod port;
 
 #[cfg(test)]
 mod fake;
 
+use cd::CdDrive;
 use disk::Disk;
+use engine::Engine;
 use port::Port;
 
 /// The registers of the controller (AHCI 3.1).
@@ -59,8 +66,14 @@ const FIRMWARE_BUSY: u32 = 1 << 4;
 const HANDOFF_MS: u64 = 25;
 const FIRMWARE_WORK_MS: u64 = 2_000;
 
-/// The disk of a port, or why what is there is left alone.
-pub type Found<R, H> = (u8, Result<Disk<R, H>, Failure>);
+/// What is plugged into a port.
+pub enum Device<R, H> {
+    Disk(Disk<R, H>),
+    CdDrive(CdDrive<R, H>),
+}
+
+/// The device of a port, or why what is there is left alone.
+pub type Found<R, H> = (u8, Result<Device<R, H>, Failure>);
 
 /// Takes the controller at `place`, whose registers are the `bytes` bytes of
 /// `registers`, and gives what is plugged into its ports.
@@ -87,9 +100,22 @@ pub fn bring_up<R: Registers + Copy, H: Host>(
     let ports = (0..32).filter(|&number| implemented & 1 << number != 0 && port::end(number) <= bytes);
     let found = ports.filter_map(|number| {
         let port = Port::new(registers, number, host);
-        port.is_plugged(staggered).then(|| (number, Disk::start(port, place)))
+        port.is_plugged(staggered).then(|| (number, start(port, place)))
     });
     Ok(found.collect())
+}
+
+/// Makes `port`, of a controller at `place`, ready, and asks its device what it is.
+fn start<R: Registers, H: Host>(port: Port<R, H>, place: Function) -> Result<Device<R, H>, Failure> {
+    let memory = port.host.memory(0).ok_or("no memory for its commands")?;
+    port.prepare(&memory)?;
+    match port.signature() {
+        disk::DISK => Disk::identify(Engine::start(port, memory, BUFFER_ORDER)?, place).map(Device::Disk),
+        cd::PACKET_DEVICE => {
+            CdDrive::identify(Engine::start(port, memory, cd::BUFFER_ORDER)?, place).map(Device::CdDrive)
+        }
+        status => Err(Failure { what: "not a disk", status }),
+    }
 }
 
 /// A firmware that holds the controller lets go when asked (AHCI 10.6.3), or

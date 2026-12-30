@@ -10258,15 +10258,15 @@ fn loader_demo(hhdm_offset: u64) -> (u32, u32) {
 
 #[allow(dead_code)]
 /// The boot volumes (`io_manager::mount_boot_volumes`): the boot RAM disk,
-/// and the system disk if there is one, ATA or among `drives`, which `\??\C:`
+/// and the system disk if there is one, ATA or among those of `found`, which `\??\C:`
 /// and `\SystemRoot` then lead to; and the named pipe file system
-/// (`\Device\NamedPipe`).
-fn mount_boot_volumes(drives: &[&'static dyn hal::disk::Drive]) {
+/// (`\Device\NamedPipe`); then the CD drives.
+fn mount_boot_volumes(found: storage::Found) {
     match io_manager::mount_named_pipes() {
         Ok(()) => log::info!("[boot] Io: {} (NPFS)", io_manager::npfs::DEVICE_NAME),
         Err(status) => log::error!("[boot] Io: {} refused: {status}", io_manager::npfs::DEVICE_NAME),
     }
-    let volumes = match io_manager::mount_boot_volumes(drives) {
+    let volumes = match io_manager::mount_boot_volumes(&found.disks) {
         Ok(volumes) => volumes,
         Err(status) => return log::error!("[boot] Io: the boot volume refused: {status}"),
     };
@@ -10308,20 +10308,22 @@ fn mount_boot_volumes(drives: &[&'static dyn hal::disk::Drive]) {
         Some(system) => log::info!("[boot] Io: \\GLOBAL??\\C: -> {system}, \\SystemRoot -> {system}\\WINDOWS"),
         None => log::info!("[boot] Io: no boot RAM disk nor system disk, no system volume"),
     }
-    name_cd_drives();
+    name_cd_drives(found.cd_drives);
 }
 
-/// The CD drives of the legacy IDE channels, with a disc or without
-/// (`io_manager::optical`), after the volumes that take `C:` and `D:`.
-fn name_cd_drives() {
+/// The CD drives of the legacy IDE channels, then those of the SATA ports, `sata`,
+/// with a disc or without (`io_manager::optical`), after the volumes that take `C:`
+/// and `D:`.
+fn name_cd_drives(sata: alloc::vec::Vec<alloc::boxed::Box<dyn hal::optical::OpticalDrive>>) {
     use hal::ata::{AtaDrive, PacketDrive, PRIMARY, SECONDARY};
     let places = [(PRIMARY, false), (PRIMARY, true), (SECONDARY, false), (SECONDARY, true)];
-    let found: alloc::vec::Vec<PacketDrive> =
-        places.into_iter().filter_map(|(channel, slave)| PacketDrive::probe(AtaDrive::new(channel, slave))).collect();
-    let drives = found.iter().map(|&drive| alloc::boxed::Box::new(drive) as _);
+    let ide = places.into_iter().filter_map(|(channel, slave)| PacketDrive::probe(AtaDrive::new(channel, slave)));
+    let ide = ide.map(|drive| alloc::boxed::Box::new(drive) as alloc::boxed::Box<dyn hal::optical::OpticalDrive>);
+    let drives: alloc::vec::Vec<_> = ide.chain(sata).collect();
+    let places: alloc::vec::Vec<_> = drives.iter().map(alloc::string::ToString::to_string).collect();
     match io_manager::optical::name_drives(drives) {
         Ok(named) => {
-            for (drive, name) in found.iter().zip(named) {
+            for (drive, name) in places.iter().zip(named) {
                 match name.letter {
                     Some(letter) => log::info!("[boot] Io: CD drive {} ({drive}), {letter}:", name.device),
                     None => log::warn!("[boot] Io: CD drive {} ({drive}), no letter left", name.device),

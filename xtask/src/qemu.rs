@@ -221,13 +221,14 @@ pub enum Vga {
     Vmware,
 }
 
-/// What the hard disks of a scenario are plugged into (`disk-bus =`).
+/// What the hard disks of a scenario are plugged into (`disk-bus =`), or its CD drive
+/// (`cd =`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DiskBus {
     /// The IDE controller of QEMU's PC: ATA disks.
     #[default]
     Ide,
-    /// QEMU's `ich9-ahci`: SATA disks.
+    /// QEMU's `ich9-ahci`: SATA disks, and a SATA CD drive.
     Ahci,
     /// QEMU's `nvme`: each disk has a controller of its own.
     Nvme,
@@ -384,9 +385,18 @@ pub struct Machine {
     /// An 8042 with its PS/2 keyboard and mouse, as QEMU's PC has.
     pub ps2: bool,
     pub usb: Vec<Usb>,
-    /// A CD drive and the image of the disc in it: the slave of the secondary
-    /// IDE channel, beside a system disk; `cd` for the monitor.
-    pub cd: Option<PathBuf>,
+    /// A CD drive, `cd` for the monitor.
+    pub cd: Option<CdDrive>,
+}
+
+/// A CD drive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CdDrive {
+    /// The image of the disc in it.
+    pub disc: PathBuf,
+    /// What it is plugged into: the slave of the secondary IDE channel, beside a
+    /// system disk, or the port of the AHCI controller after those of the disks.
+    pub bus: DiskBus,
 }
 
 /// The network card of the guest: QEMU's Intel 82540EM (`-device e1000`) on
@@ -444,8 +454,9 @@ impl Machine {
         // ESP. (The vvfat stays FAT16: a FAT32 volume this small is invalid
         // and the firmware refuses it; the installer's boot-file copy skips
         // it and the image boot carries its own FAT32 ESP.)
-        let disks = self.boot_disk.iter().chain(&self.system_disk);
-        if let Some(controller) = self.disk_bus.controller().filter(|_| disks.count() != 0) {
+        let disks = self.boot_disk.iter().chain(&self.system_disk).map(|_| self.disk_bus);
+        let mut buses = disks.chain(self.cd.iter().map(|cd| cd.bus));
+        if let Some(controller) = buses.find_map(DiskBus::controller) {
             cmd.args(["-device", controller]);
         }
         if let Some(image) = &self.boot_disk {
@@ -469,9 +480,10 @@ impl Machine {
             }
             (None, None) => {}
         }
-        if let Some(disc) = &self.cd {
-            cmd.arg("-drive").arg(drive("if=none,id=cd,media=cdrom,readonly=on,format=raw", disc, ""));
-            cmd.args(["-device", "ide-cd,drive=cd,bus=ide.1,unit=1"]);
+        if let Some(cd) = &self.cd {
+            cmd.arg("-drive").arg(drive("if=none,id=cd,media=cdrom,readonly=on,format=raw", &cd.disc, ""));
+            let place = if cd.bus == DiskBus::Ahci { "bus=ahci.2" } else { "bus=ide.1,unit=1" };
+            cmd.args(["-device", &format!("ide-cd,drive=cd,{place}")]);
         }
         match &self.sound {
             Some(SoundCard::Output(wav)) => {
@@ -925,8 +937,8 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 #[cfg(test)]
 mod tests {
     use super::{
-        accelerator, check_ramdisk, outside_end, parse_smp, whpx_failures, Board, CoreClass, Cpu, DiskBus, Firmware,
-        Machine, Network, Options, Usb, Vga,
+        accelerator, check_ramdisk, outside_end, parse_smp, whpx_failures, Board, CdDrive, CoreClass, Cpu, DiskBus,
+        Firmware, Machine, Network, Options, Usb, Vga,
     };
     use std::path::PathBuf;
 
@@ -1020,6 +1032,27 @@ mod tests {
         assert_eq!(devices(DiskBus::Nvme), ["nvme,drive=boot,serial=mino0", "nvme,drive=system,serial=mino1"]);
         let none = arguments_for(None, |machine| machine.disk_bus = DiskBus::Ahci);
         assert!(!none.iter().any(|arg| arg.contains("ahci")), "no disk, no controller: {none:?}");
+    }
+
+    #[test]
+    fn a_cd_drive_shares_the_controller_of_the_disks() {
+        let devices = |bus: DiskBus, disks: Option<DiskBus>| {
+            let arguments = arguments_for(None, |machine| {
+                machine.cd = Some(CdDrive { disc: PathBuf::from("cd1.iso"), bus });
+                if let Some(bus) = disks {
+                    machine.disk_bus = bus;
+                    machine.boot_disk = Some(PathBuf::from("boot.img"));
+                }
+            });
+            let devices = arguments.windows(2).filter(|pair| pair[0] == "-device").map(|pair| pair[1].clone());
+            devices.collect::<Vec<_>>()
+        };
+        let (sata, disk) = ("ide-cd,drive=cd,bus=ahci.2", "ide-hd,drive=boot,bus=ahci.0");
+        assert_eq!(devices(DiskBus::Ide, None), ["ide-cd,drive=cd,bus=ide.1,unit=1"]);
+        assert_eq!(devices(DiskBus::Ahci, None), ["ich9-ahci,id=ahci", sata]);
+        assert_eq!(devices(DiskBus::Ahci, Some(DiskBus::Ahci)), ["ich9-ahci,id=ahci", disk, sata]);
+        let nvme = ["ich9-ahci,id=ahci", "nvme,drive=boot,serial=mino0", sata];
+        assert_eq!(devices(DiskBus::Ahci, Some(DiskBus::Nvme)), nvme);
     }
 
     #[test]

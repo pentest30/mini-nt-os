@@ -1,4 +1,4 @@
-//! The discs of the CD drive of a scenario (`cd = 1`, M9,
+//! The discs of the CD drive of a scenario (`cd =`, M9,
 //! `docs/compat/m9-cd.md`): two images made by the library that also reads them
 //! in the kernel (`libs/iso9660`, its `builder`), in the directory of the run.
 //! `docs/compat/m9-cd.md` says how a disc made by others was checked.
