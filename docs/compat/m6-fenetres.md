@@ -2724,7 +2724,8 @@ ignore la touche dont ToUnicodeEx donne un caractère : un programme a un seul C
 
 Le scénario `edit-keys` (`tests/native/editkey1.c`) tape dans un champ de saisie « abc », Maj+Début, Ctrl+C, Fin, Ctrl+V,
 puis Ctrl+X, Ctrl+Z, et Ctrl+X et Ctrl+V avec Verr. maj ; il relit le texte à chaque pas. Le scénario `cmd` compte les
-CTRL_C_EVENT d'un Ctrl+C tapé pendant une lecture de ligne, et vérifie que la ligne commencée est perdue.
+CTRL_C_EVENT d'un Ctrl+C tapé pendant une lecture de ligne, et vérifie que la ligne commencée est perdue. Il passait déjà :
+la console traitait la touche, faute de caractère. Il garde contre un Ctrl+C compté deux fois.
 
 Le contrôle Edit de ReactOS n'a pas de Ctrl+A : il l'ignore. NtUserMapVirtualKeyEx et
 NtUserVkKeyScanEx manquent encore.
