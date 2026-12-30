@@ -2653,3 +2653,22 @@ et un pinceau à motif, et le fond d'une classe de fenêtres, n'en prennent que 
 
 Le scénario `bitmap` peint un F, qui ne ressemble à aucun de ses reflets, avec un pinceau décalé dont le bitmap est déjà
 supprimé, et compare chaque pixel : dans une DIB section, puis en lot sur la fenêtre.
+## Étape 58 : la place du dernier message (GetMessagePos), et le clic droit de l'explorateur
+
+Signalé par le mainteneur le 2026-12-30 : dans l'explorateur, un clic droit sur un fichier sélectionnait tous les
+fichiers, et le menu s'ouvrait dans le coin de l'écran. Les deux ont la même cause. Au relâchement du bouton, la vue liste
+de `comctl32` s'envoie WM_CONTEXTMENU avec GetMessagePos pour place (LISTVIEW_RButtonDown), et Mino, qui n'avait pas ce
+service (NtUserCallNoParam 9), rendait 0 :
+
+- `shell32` ouvre son menu à la place reçue, (0, 0) ;
+- il cherche d'abord le fichier qui s'y trouve (CDefView::OnContextMenu). Le point est au-dessus de la liste, et
+  `LVHT_ABOVE` a la valeur de `LVHT_ONITEMSTATEICON` : `shell32` croit tenir un fichier, le numéro -1, et -1 veut dire
+  « tous » quand il le sélectionne.
+
+Un message que PeekMessage ou GetMessage donne laisse maintenant sa place et sa date dans la file du thread
+(`queue::QueueState::note_last`, `ptLast` et `timeLast` de ReactOS), que rendent GetMessagePos et GetMessageTime. WM_PAINT
+et WM_QUIT n'en ont pas : celles d'avant restent. Un message posté, une touche et WM_TIMER ont la place du curseur dans
+leur MSG ; ils y avaient (0, 0).
+
+Le scénario `listview` fait un vrai clic droit sur le deuxième fichier d'une vue liste : il est seul sélectionné, et
+WM_CONTEXTMENU est à la place du curseur. Il compare aussi GetMessagePos et GetMessageTime à chaque message sorti.
