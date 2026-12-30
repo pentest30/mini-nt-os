@@ -635,6 +635,11 @@ pub const HSHELL_RUDEAPPACTIVATED: u32 = 0x8004;
 pub const HWNDLOCK_ROUTINE_SETFOREGROUNDWINDOW: u32 = 0x5B;
 
 /// SPI_*: the actions of SystemParametersInfo that win32k answers.
+/// SPI_SETDESKWALLPAPER: the wallpaper is the bitmap file that `pvParam`
+/// names (a UNICODE_STRING for win32k; an empty name: no wallpaper).
+pub const SPI_SETDESKWALLPAPER: u32 = 0x0014;
+/// SPI_GETDESKWALLPAPER: writes that name in `pvParam`, `uiParam` characters.
+pub const SPI_GETDESKWALLPAPER: u32 = 0x0073;
 /// SPI_GETICONTITLELOGFONT: the font of the icon titles (`pvParam` a
 /// LOGFONTW of `uiParam` bytes), the ListView's default font.
 pub const SPI_GETICONTITLELOGFONT: u32 = 0x001F;

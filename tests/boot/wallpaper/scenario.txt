@@ -1,0 +1,40 @@
+# The wallpaper (SystemParametersInfo(SPI_SETDESKWALLPAPER), PaintDesktop;
+# wallppr1.c, MinGW, linked to ReactOS's user32 and gdi32): WALLPPR1.EXE
+# takes the place of winlogon.exe, writes a bitmap file of 8 x 4 pixels, all
+# of different colours, and makes it the wallpaper as desk.cpl does; the
+# kernel reads the file (win32k::wallpaper, sys::sysparams). After each step,
+# the screen's own pixels (GetPixel):
+# 1. no wallpaper at first;
+# 2. centred, 3. tiled, 4. stretched, 5. fitted, 6. filled, by TileWallpaper
+#    and WallpaperStyle of HKCU\Control Panel\Desktop;
+# 7. SPI_GETDESKWALLPAPER, and `Wallpaper` in the registry;
+# 8. a file that is missing (ERROR_FILE_NOT_FOUND), is not a bitmap or is
+#    cut short: FALSE, the wallpaper before it kept;
+# 9. PaintDesktop, as explorer paints its desktop;
+# 10. an empty name: the desktop's colour again.
+# The panel itself, the desktop of explorer and a restart: the scenario
+# `desktop-wallpaper`.
+features = test-smss
+requires = userland, native
+initial-command = WALLPPR1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [wallpaper] ready: a screen of
+expect = its desktop dc7e5a
+expect = [wallpaper] step 1: 1, no name 1
+expect = win32k: the wallpaper C:\WINDOWS\WALL1.BMP, 8x4, Center
+expect = [wallpaper] step 2: centred 1, the pixels 1
+expect = [wallpaper] step 3: tiled 1, the pixels 1
+expect = [wallpaper] step 4: stretched 1, the pixels 1
+expect = [wallpaper] step 5: fitted 1, the pixels 1
+expect = [wallpaper] step 6: filled 1, the pixels 1
+expect = [wallpaper] step 7: 1, the name 1, cut 1, in the registry 1
+expect = [wallpaper] step 8: missing 0 (2), not a bitmap 0 (
+expect = , kept 1
+expect = [wallpaper] step 9: PaintDesktop 1, the pixels 1
+expect = [wallpaper] step 10: 1, no name 1, none in the registry 1, the desktop's colour 1
+expect = [wallpaper] done
+
+forbid = *** STOP:
+forbid = NtUserSystemParametersInfo class
