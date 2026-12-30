@@ -103,6 +103,17 @@ pub fn init_menu_font(logfont: LogFontW32) -> Result<(), NtStatus> {
     Ok(())
 }
 
+/// La police des menus devient `logfont`, sous le même handle ; rien avant
+/// [`init_menu_font`].
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn set_menu_font(logfont: LogFontW32) {
+    if menu_font() != 0 {
+        handles::replace(menu_font(), Object::Font(Arc::new(FontObject { logfont })));
+    }
+}
+
 /// Le handle de la police des menus (`ghMenuFont`) ; 0 avant
 /// [`init_menu_font`].
 ///

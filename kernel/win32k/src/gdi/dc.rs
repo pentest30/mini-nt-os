@@ -47,7 +47,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::gdi::dirty::{DC_BRUSH_DIRTY, DC_DIBSECTION, DC_PEN_DIRTY, DIRTY_FILL, DIRTY_LINE};
 use abi::gdi::{
-    objt, rgn, stock, BrushAttr32, DcAttr32, RgnAttr32, ATTR_RGN_VALID, ERROR, LO_BITMAP_TYPE, LO_DC_TYPE, SIMPLEREGION,
+    objt, rgn, stock, BrushAttr32, DcAttr32, RgnAttr32, ATTR_RGN_VALID, ERROR, GDI_HANDLE_STOCK_MASK, LO_BITMAP_TYPE,
+    LO_DC_TYPE, SIMPLEREGION,
 };
 use abi::ntstatus::{NtStatus, STATUS_INVALID_PARAMETER, STATUS_UNSUCCESSFUL};
 use abi::user::Rect32;
@@ -822,7 +823,9 @@ pub fn fill_brush(dc: &Dc, attr: u32, hbrush: Option<u32>, restore: bool) -> Res
             write_attr(attr, clean, kept)?;
         }
     }
-    Ok(dc.state().fill.map(|(_, brush)| brush))
+    // A brush of the system changes under its handle (SetSysColors).
+    let now = |handle: u32| (handle & GDI_HANDLE_STOCK_MASK != 0).then(|| resolve_brush(handle)).flatten();
+    Ok(dc.state().fill.map(|(handle, brush)| now(handle).unwrap_or(brush)))
 }
 
 /// Les attributs de texte du DC (`crForegroundClr`, `crBackgroundClr`,

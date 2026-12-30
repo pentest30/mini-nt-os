@@ -1,0 +1,34 @@
+# The wait for the screen saver (SystemParametersInfo, GetLastInputInfo;
+# scrsave1.c, MinGW, linked to ReactOS's user32): SCRSAVE1.EXE takes the place
+# of winlogon.exe, with a desktop for its SAS window and another for the user
+# (win32k::screensaver, sys::screensaver):
+# 1. a delay of 2 seconds, on; the logon process reads "off";
+# 2. the active window gets SC_SCREENSAVE, once, and keeps it for itself;
+# 3. after a key, asked again, it leaves it to DefWindowProc, which tells the
+#    SAS window (LN_START_SCREENSAVE);
+# 4. off: nobody is asked.
+# The panel, winlogon and a real screen saver: the scenario
+# `desktop-screensaver`.
+features = test-smss
+requires = userland, native
+initial-command = SCRSAVE1.EXE
+cpus     = default, intel
+timeout  = 180
+
+expect = [screen-saver] step 1: 1, set 1, 2 s, to the logon process 0, secure 1, running 0
+expect = [screen-saver] step 2: asked 1, winlogon told 0
+keys = [screen-saver] type a key => a
+expect = [screen-saver] step 3: the last input moved 1, asked 2, winlogon told 1
+keys = [screen-saver] type another key => b
+expect = [screen-saver] step 4: the last input moved 1, asked 0, winlogon told 0
+expect = [screen-saver] done
+
+forbid = *** STOP:
+# SPI_*SCREENSAVE*; 0x5a (the default keyboard layout) is not of them.
+forbid = NtUserSystemParametersInfo class 0xe is
+forbid = NtUserSystemParametersInfo class 0xf is
+forbid = NtUserSystemParametersInfo class 0x10 is
+forbid = NtUserSystemParametersInfo class 0x11 is
+forbid = NtUserSystemParametersInfo class 0x72 is
+forbid = NtUserSystemParametersInfo class 0x76 is
+forbid = NtUserSystemParametersInfo class 0x77 is

@@ -203,6 +203,16 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         "control.exe",
         "rundll32.exe",
         "desk.cpl",
+        // The screen savers, which the panel lists by looking for *.scr in
+        // system32, and winlogon starts. ReactOS's others draw by OpenGL
+        // (3dtext, butterflies, cylfrac, ssstars): opengl32 and glu32 would
+        // come with them.
+        "blankscr.scr",
+        "circles.scr",
+        "logon.scr",
+        "matrix.scr",
+        "mazescr.scr",
+        "starfield.scr",
         // The folder « Network Connections », which minoinit registers.
         "netshell.dll",
     ]
@@ -421,7 +431,8 @@ pub fn import_closure(
     files: &[String],
     imports_of: impl Fn(&str) -> Option<Vec<String>>,
 ) -> (Vec<String>, Vec<String>) {
-    let is_image = |file: &str| [".exe", ".dll", ".cpl", ".drv"].iter().any(|extension| file.ends_with(extension));
+    let is_image =
+        |file: &str| [".exe", ".dll", ".cpl", ".drv", ".scr"].iter().any(|extension| file.ends_with(extension));
     let mut known: std::collections::BTreeSet<String> = files.iter().map(|file| file.to_ascii_lowercase()).collect();
     let mut pending: Vec<String> = files.iter().filter(|file| is_image(file)).cloned().collect();
     let (mut added, mut missing) = (Vec::new(), Vec::new());
@@ -636,6 +647,18 @@ mod closure_tests {
         };
         let (added, missing) = import_closure(&["wdmaud.drv".to_string()], imports);
         assert_eq!(added, ["ksuser.dll"]);
+        assert!(missing.is_empty());
+    }
+
+    #[test]
+    fn a_screen_saver_is_followed() {
+        // Only winlogon and the Display panel start one, by its name.
+        let imports = |file: &str| match file {
+            "mazescr.scr" => Some(vec!["comctl32.dll".to_string()]),
+            _ => Some(Vec::new()),
+        };
+        let (added, missing) = import_closure(&["mazescr.scr".to_string()], imports);
+        assert_eq!(added, ["comctl32.dll"]);
         assert!(missing.is_empty());
     }
 

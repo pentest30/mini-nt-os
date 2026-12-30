@@ -76,6 +76,7 @@ GetFocus@0
 GetGuiResources@8
 GetIconInfo@8
 GetKeyboardState@4
+GetLastInputInfo@4
 GetKeyState@4
 GetKeyNameTextW@12
 GetMenu@4
@@ -159,6 +160,7 @@ SetCaretBlinkTime@4
 SetCaretPos@8
 SetCursor@4
 SetFocus@4
+SetLogonNotifyWindow@4
 SetMenu@8
 SetMenuContextHelpId@8
 SetMenuDefaultItem@12
@@ -166,6 +168,7 @@ SetMenuInfo@8
 SetProcessWindowStation@4
 SetScrollInfo@16
 SetScrollPos@16
+SetSysColors@12
 SetSystemTimer@16
 SetThreadDesktop@4
 SetTimer@16

@@ -1,0 +1,31 @@
+# Ctrl and a letter in an edit control of user32 (docs/compat/m6-fenetres.md,
+# step 61): EDITKEY1.EXE (tests/native/editkey1.c) takes the place of
+# winlogon.exe and gives the keyboard to an EDIT control. No accelerator is
+# there to act for it: the control copies, pastes, cuts and undoes on the
+# control characters (WM_CHAR 3, 0x16, 0x18, 0x1A) that the layout's tables
+# do not have and win32k makes (kbdtables::Tables::translate_char). QEMU
+# types "abc", Shift+Home, Ctrl+C, End, Ctrl+V: "abcabc", a single paste;
+# Shift+Home, Ctrl+X: nothing left; Ctrl+Z: back; then Ctrl+X and Ctrl+V
+# while Caps Lock is on. F2 makes the program say what the control holds.
+# ReactOS's EDIT has no Ctrl+A: the selection is Shift+Home.
+features = test-smss
+requires = userland, native
+initial-command = EDITKEY1.EXE
+cpus     = default, intel
+timeout  = 120
+
+keys = [editkey] waiting => "abc" shift-home ctrl-c end ctrl-v f2 shift-home ctrl-x f2 ctrl-z f2
+keys = [editkey] Ctrl+Z: => end shift-home caps_lock ctrl-x ctrl-v caps_lock f2
+
+expect = [editkey] the edit control has the keyboard
+expect = [editkey] char 03 002e0001
+expect = [editkey] char 16 002f0001
+expect = [editkey] Ctrl+C, End, Ctrl+V: "abcabc"
+expect = [editkey] char 18 002d0001
+expect = [editkey] Ctrl+X: ""
+expect = [editkey] char 1a 002c0001
+expect = [editkey] Ctrl+Z: "abcabc"
+expect = [editkey] Ctrl+X, Ctrl+V with Caps Lock: "abcabc"
+expect = [editkey] done
+forbid = *** STOP:
+forbid = [editkey] FAILED
