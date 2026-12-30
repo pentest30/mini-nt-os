@@ -1413,7 +1413,7 @@ fn paint_desktop(window: &Window, rect: Rect) {
     let plan = crate::wallpaper::plan((bounds.right - bounds.left, bounds.bottom - bounds.top), (0, 0), &region);
     let painted = crate::display::draw(|screen| {
         for &part in plan.as_ref().map_or(&region, |plan| &plan.background).rects() {
-            screen.fill_rect(part, crate::gdi::syscolor::BACKGROUND);
+            screen.fill_rect(part, crate::paint::system_color(abi::user::color::BACKGROUND));
         }
         if let Some(plan) = &plan {
             plan.draw(screen);

@@ -136,6 +136,19 @@ pub fn sys_color_brush(index: usize) -> u32 {
     SYSTEM.get().and_then(|brushes| brushes.get(index).copied()).unwrap_or(0)
 }
 
+/// Le pinceau de la couleur du système `index` devient plein de `color`
+/// (IntGdiSetSolidBrushColor) : son handle, que `user32` a donné aux
+/// programmes, reste. Rien avant [`init`] ni hors de la table.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn recolor_system_brush(index: usize, color: ColorRef) {
+    let handle = sys_color_brush(index);
+    if handle != 0 {
+        handles::replace(handle, Object::Brush(Arc::new(Brush::solid(color))));
+    }
+}
+
 /// Le pinceau gris (`hbrGray`, [`GRAY_PATTERN`]), public ; 0 avant
 /// [`init`].
 ///

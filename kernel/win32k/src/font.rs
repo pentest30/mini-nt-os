@@ -58,21 +58,47 @@ impl FaceInfo {
     }
 }
 
-/// Une police que le cadre des fenêtres demande par sa famille et sa
-/// graisse.
+/// Une police que le cadre des fenêtres et les menus demandent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Named {
-    pub family: &'static str,
-    pub weight: u16,
+pub enum Named {
+    /// Une famille et une graisse, quel que soit le profil.
+    Family(&'static str, u16),
+    /// La police des titres (lfCaptionFont du profil).
+    Caption,
+    /// Celle des titres des petites fenêtres (lfSmCaptionFont).
+    SmallCaption,
+    /// Celle des menus (lfMenuFont).
+    Menu,
+    /// Celle de l'item par défaut d'un menu : la même en gras.
+    MenuDefault,
 }
 
-/// Tahoma : les titres des petites fenêtres (lfSmCaptionFont), les menus, les
-/// messages.
-pub const TAHOMA: Named = Named { family: "Tahoma", weight: 400 };
-/// Tahoma gras : les titres (lfCaptionFont).
-pub const TAHOMA_BOLD: Named = Named { family: "Tahoma", weight: 700 };
 /// Marlett : les symboles des boutons du titre.
-pub const MARLETT: Named = Named { family: "Marlett", weight: 400 };
+pub const MARLETT: Named = Named::Family("Marlett", 400);
+
+/// La hauteur de LOGFONT à donner avec une police du profil ([`Named`]) : la
+/// sienne.
+pub const ITS_OWN_HEIGHT: i32 = 0;
+
+impl Named {
+    /// La police du profil que `self` désigne dans les paramètres
+    /// `parameters` ; `None` pour une famille.
+    fn of_profile(self, parameters: &crate::metrics::Parameters) -> Option<abi::gdi::LogFontW32> {
+        /// FW_BOLD − FW_NORMAL, et FW_HEAVY (MenuInit : ghMenuFontBold).
+        const BOLDER: i32 = 300;
+        const HEAVY: i32 = 900;
+        match self {
+            Self::Family(..) => None,
+            Self::Caption => Some(parameters.caption_font),
+            Self::SmallCaption => Some(parameters.sm_caption_font),
+            Self::Menu => Some(parameters.menu_font),
+            Self::MenuDefault => {
+                let font = parameters.menu_font;
+                Some(abi::gdi::LogFontW32 { weight: font.weight.saturating_add(BOLDER).min(HEAVY), ..font })
+            }
+        }
+    }
+}
 
 /// Le rendu d'un glyphe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -214,12 +240,17 @@ pub fn find(family: &str, weight: u16, italic: bool) -> Option<Face> {
         .map(|(at, _)| Face(at as u16))
 }
 
-/// La police `named`, si elle est installée.
+/// La police installée que `named` désigne et sa hauteur de LOGFONT :
+/// `height` pour une famille ; la sienne pour une police du profil, qui suit
+/// la correspondance d'un LOGFONT (`crate::gdi::fontobj::realize`).
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.
-pub fn named(named: Named) -> Option<Face> {
-    find(named.family, named.weight, false)
+pub fn named(named: Named, height: i32) -> Option<(Face, i32)> {
+    match named {
+        Named::Family(family, weight) => Some((find(family, weight, false)?, height)),
+        profile => crate::gdi::fontobj::realize(&profile.of_profile(&crate::metrics::parameters())?),
+    }
 }
 
 /// Les substituts de `FontSubstitutes` deviennent `substitutes` (un nom, et le
@@ -637,7 +668,8 @@ pub fn font_data(face: Face, tag: u32) -> Option<(Arc<[u8]>, core::ops::Range<us
     Some((data, range))
 }
 
-/// [`text_run`] dans la police `named` ; `None` si elle n'est pas installée.
+/// [`text_run`] dans la police `named` ([`self::named`]) ; `None` si elle n'est
+/// pas installée.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL (rend et alloue).
@@ -648,7 +680,8 @@ pub fn text_run_named(
     max_width: Option<i32>,
     quality: Quality,
 ) -> Option<TextRun> {
-    text_run(self::named(named)?, height, text, max_width, quality)
+    let (face, height) = self::named(named, height)?;
+    text_run(face, height, text, max_width, quality)
 }
 
 #[cfg(test)]
@@ -693,13 +726,13 @@ pub(crate) mod tests {
         if !install_reactos_fonts() {
             return;
         }
-        let run = text_run_named(TAHOMA_BOLD, -11, &units("Mino"), None, Quality::Antialiased).unwrap();
+        let run = text_run_named(Named::Caption, ITS_OWN_HEIGHT, &units("Mino"), None, Quality::Antialiased).unwrap();
         assert_eq!((run.metrics.ascent, run.metrics.descent), (11, 2));
         assert_eq!(run.glyphs.len(), 4);
         assert!(run.glyphs.windows(2).all(|pair| pair[0].x < pair[1].x), "left to right");
         assert!((20..40).contains(&run.width), "Mino is {} pixels wide", run.width);
         assert!(!run.truncated);
-        let spaced = text_run_named(TAHOMA_BOLD, -11, &units("M o"), None, Quality::Antialiased).unwrap();
+        let spaced = text_run_named(Named::Caption, ITS_OWN_HEIGHT, &units("M o"), None, Quality::Antialiased).unwrap();
         assert_eq!(spaced.glyphs.len(), 2, "a space has no glyph, only an advance");
     }
 
@@ -709,10 +742,11 @@ pub(crate) mod tests {
             return;
         }
         let text = units("A rather long caption for a narrow window");
-        let full = text_run_named(TAHOMA_BOLD, -11, &text, None, Quality::Antialiased).unwrap();
-        let cut = text_run_named(TAHOMA_BOLD, -11, &text, Some(60), Quality::Antialiased).unwrap();
+        let full = text_run_named(Named::Caption, ITS_OWN_HEIGHT, &text, None, Quality::Antialiased).unwrap();
+        let cut = text_run_named(Named::Caption, ITS_OWN_HEIGHT, &text, Some(60), Quality::Antialiased).unwrap();
         assert!(cut.truncated && cut.width <= 60 && cut.width < full.width, "{} of {}", cut.width, full.width);
-        let fits = text_run_named(TAHOMA_BOLD, -11, &text, Some(full.width), Quality::Antialiased).unwrap();
+        let fits =
+            text_run_named(Named::Caption, ITS_OWN_HEIGHT, &text, Some(full.width), Quality::Antialiased).unwrap();
         assert!(!fits.truncated, "exactly as wide fits");
     }
 
@@ -750,7 +784,7 @@ pub(crate) mod tests {
         assert_eq!(file(find("Courier New", 400, false)).as_deref(), Some("cour.ttf"), "the upright one");
         assert_eq!(file(find("VGA", 400, false)).as_deref(), Some("univga16.ttf"), "its family, not its file");
         assert_eq!(find("Arial", 400, false), None, "not installed");
-        assert_eq!(file(named(MARLETT)).as_deref(), Some("marlett.ttf"));
+        assert_eq!(file(named(MARLETT, 12).map(|(face, _)| face)).as_deref(), Some("marlett.ttf"));
         let reinstalled = install(
             "Tahoma.TTF",
             Arc::from(

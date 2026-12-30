@@ -1,0 +1,58 @@
+# The colours, the sizes and the fonts of the system (SetSysColors,
+# SystemParametersInfo, UpdatePerUserSystemParameters; syscolr1.c, MinGW,
+# linked to ReactOS's user32 and gdi32): SYSCOLR1.EXE takes the place of
+# winlogon.exe, shows a window and does what the Appearance page of desk.cpl
+# does (win32k::gdi::syscolor, win32k::metrics, sys::appearance):
+# 1. the sizes of the profile (WindowMetrics of the published hive: a caption
+#    of 18 pixels, icons every 75);
+# 2. four colours: GetSysColor, the same brushes, which paint them;
+# 3. WM_SYSCOLORCHANGE, and the screen: the desktop, the caption, the window;
+# 4. a caption of 30 pixels: SM_CYCAPTION, the client area 12 pixels lower,
+#    WM_SETTINGCHANGE, the registry (-450 twentieths of a point);
+# 5. the profile read again;
+# 6. the grid and the font of the icons;
+# 7. the effects, kept in UserPreferencesMask;
+# 8. what cannot be read is refused and changes nothing.
+# The panel itself, the desktop of explorer and a restart: the scenario
+# `desktop-appearance`.
+features = test-smss
+requires = userland, native
+initial-command = SYSCOLR1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [system-colors] step 1: 1 1, a caption of 18, icons every 75 pixels
+expect = [system-colors] step 2: 1, the colours and the handles 1, the brushes 1
+expect = [system-colors] step 3: WM_SYSCOLORCHANGE 1, the desktop 305020, the caption 208040, the client a0d0f0
+expect = [system-colors] step 4: 1, SM_CYCAPTION 31, read 30 and -20, the client area 12 lower, told 1 (2a)
+expect = [system-colors] step 4: in the registry 1, painted 1
+expect = [system-colors] step 5: 1, still 30 and -20
+expect = [system-colors] step 6: 1 1, icons every 90 (90), their font -13, told 2 (2e)
+expect = [system-colors] step 7: 1 1, flat menus 0 then 1, gradients 1, dragged whole 0, smooth 1, mask 80020010
+expect = [system-colors] step 8: 0 (998), 0 (998), kept 1, no colour 1
+expect = [system-colors] done
+
+# RGB, where the COLORREFs above are BGR: the desktop, then the window's
+# client area and its caption, 30 pixels high.
+screen = 20 20 205030
+screen = 300 250 F0D0A0
+screen = 300 130 408020
+screen-wait = 30
+
+forbid = *** STOP:
+# What the page asks; 0x5a (the default keyboard layout) is not of it.
+forbid = NtUserSystemParametersInfo class 0x22 is
+forbid = NtUserSystemParametersInfo class 0x25 is
+forbid = NtUserSystemParametersInfo class 0x26 is
+forbid = NtUserSystemParametersInfo class 0x29 is
+forbid = NtUserSystemParametersInfo class 0x2a is
+forbid = NtUserSystemParametersInfo class 0x2d is
+forbid = NtUserSystemParametersInfo class 0x2e is
+forbid = NtUserSystemParametersInfo class 0x4a is
+forbid = NtUserSystemParametersInfo class 0x4b is
+forbid = NtUserSystemParametersInfo class 0x100
+forbid = NtUserSystemParametersInfo class 0x101
+forbid = NtUserSystemParametersInfo class 0x102
+forbid = NtUserSystemParametersInfo class 0x103
+forbid = NtUserSystemParametersInfo class 0x200a is
+forbid = NtUserSystemParametersInfo class 0x200b is

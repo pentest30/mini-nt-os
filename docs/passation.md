@@ -1,5 +1,17 @@
 # Notes de passation
 
+- **Les couleurs du panneau Affichage changent tout l'écran** (`claude/couleurs-apparence`, M6, `win32k`, `ntoskrnl`, `abi`,
+  `xtask` ;
+  [`compat/m6-affichage.md`](compat/m6-affichage.md#les-couleurs-les-tailles-et-les-polices)). L'onglet Appearance ne
+  faisait rien.
+  - **Fait** : une combinaison choisie recolore aussitôt le bureau, les fenêtres et la barre des tâches, et revient après un
+    redémarrage. Les tailles et les polices des titres, des menus et des icônes suivent aussi. Le noyau lit le profil de
+    l'utilisateur à l'ouverture de sa session.
+  - **Vérifié** le 2026-12-30 (Intel, WHPX) : `system-colors` (couleurs, pinceaux, tailles, registre, pixels) et
+    `desktop-appearance` (le vrai panneau, au clavier, puis une coupure de courant après laquelle plus rien n'est tapé).
+  - **À savoir** : dans une session, la barre de titre a la taille du profil de ReactOS, 18 pixels au lieu de 19.
+  - **Pas fait** : les effets (fondu des menus, ombres, lissage) sont gardés et relus, sans rien changer au dessin.
+
 - **Ctrl et une lettre n'écrivent plus de caractère étrange dans Firefox 3.6** (`claude/clavier-disposition`, M9, `win32k`,
   `ntoskrnl`, `abi` ; [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 59). GetKeyboardLayout rendait 0.
   - **Fait** : chaque thread GUI a une disposition dès sa conversion ; GetKeyboardLayout, d'un autre thread aussi.
@@ -18,7 +30,7 @@
   - **À savoir** : le panneau écrit un BMP de 6 Mio dans le profil. Un `C:` sans cette place, le disque RAM seul, garde son
     fond sans rien dire.
   - **Pas fait** : les BMP compressés (RLE).
-  - **Ensuite** : les couleurs et l'apparence, l'écran de veille, puis les thèmes.
+  - **Ensuite** : l'écran de veille, puis les thèmes.
 - **Les pinceaux à motif se peignent** (`claude/pinceaux-a-motif`, M9, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 60). Le fond des barres de défilement de Firefox 52 était noir.
   - **Fait** : CreatePatternBrush d'un bitmap monochrome de 8 × 8 pixels ; SetBrushOrgEx, en lot et par NtGdiSetBrushOrg.

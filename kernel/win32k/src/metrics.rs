@@ -4,21 +4,35 @@
 //!
 //! Comme InitMetrics de ReactOS (`metric.c`, comme spécification), d'après
 //! la taille de l'écran (640 × 480 sans pilote d'affichage, comme ReactOS
-//! sans MDEV) et les paramètres du système (`sysparams.c`) : la ruche de
-//! l'utilisateur (`Control Panel\Desktop\WindowMetrics`) n'est pas chargée,
-//! ce sont donc leurs valeurs par défaut ([`Parameters::DEFAULT`]). Écrites
-//! à NtUserInitialize ([`write()`]), comme InitVideo et CreateSysColorObjects.
+//! sans MDEV) et les paramètres du système (`sysparams.c`,
+//! [`parameters`]) : ceux par défaut ([`Parameters::DEFAULT`]), puis ceux du
+//! profil de l'utilisateur au logon ([`set_parameters`], que lit
+//! `ntoskrnl::sys::sysparams`), puis ce que le panneau Affichage y change
+//! ([`set_non_client_metrics`], [`set_icon_metrics`]). Écrites à
+//! NtUserInitialize ([`write()`]), comme InitVideo et CreateSysColorObjects.
 //!
-//! Pas encore : les pinceaux système (`ahbrSystem`, GDI), les polices
-//! (`tmSysFont`), le reste de `PERUSERSERVERINFO`.
+//! Les couleurs en vigueur sont dans `crate::gdi::syscolor` ;
+//! [`SYSTEM_COLORS`] sont celles du démarrage.
+//!
+//! Pas encore : les tailles tirées des polices (`tmSysFont`, les coches d'un
+//! menu : celles de Tahoma 8 points, comme ReactOS), le reste de
+//! `PERUSERSERVERINFO`.
 
 use core::mem::{offset_of, size_of};
 
+use abi::gdi::LogFontW32;
 use abi::ntstatus::{NtStatus, STATUS_UNSUCCESSFUL};
-use abi::user::{sm, ServerInfo32, NUM_SYSCOLORS, SM_CMETRICS};
+use abi::user::{
+    sm, IconMetricsW32, NonClientMetricsW32, ServerInfo32, NUM_SYSCOLORS, SM_CMETRICS, UPM_GRADIENTCAPTIONS,
+    UPM_UIEFFECTS,
+};
 
-/// Les paramètres du système dont les métriques découlent (SPIVALUES :
-/// NONCLIENTMETRICS, MINIMIZEDMETRICS, ICONMETRICS, souris, polices).
+/// Les paramètres du système (SPIVALUES) : ceux dont les métriques découlent
+/// (NONCLIENTMETRICS, MINIMIZEDMETRICS, ICONMETRICS, souris), les polices, et
+/// les effets que le panneau Affichage lit et change. Ces derniers sont
+/// gardés sans rien changer au dessin : les polices sont toujours lissées
+/// (ADR-013), une fenêtre se déplace avec son contenu, les menus sont en
+/// relief et sans animation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Parameters {
     pub border_width: i32,
@@ -45,6 +59,22 @@ pub struct Parameters {
     /// côtés et du haut et du bas d'un rectangle de focus.
     pub focus_border_width: u32,
     pub focus_border_height: u32,
+    /// Les polices du titre d'une fenêtre, de celui d'une petite, des menus,
+    /// d'une barre d'état, des messages (NONCLIENTMETRICS), des titres
+    /// d'icônes (ICONMETRICS).
+    pub caption_font: LogFontW32,
+    pub sm_caption_font: LogFontW32,
+    pub menu_font: LogFontW32,
+    pub status_font: LogFontW32,
+    pub message_font: LogFontW32,
+    pub icon_font: LogFontW32,
+    /// Le titre d'une icône va à la ligne.
+    pub icon_title_wrap: i32,
+    /// `UserPreferencesMask` (`UPM_*`, `abi::user::preference_of`).
+    pub preferences: u32,
+    pub drag_full_windows: i32,
+    pub font_smoothing: bool,
+    pub font_smoothing_type: u32,
 }
 
 impl Parameters {
@@ -77,39 +107,118 @@ impl Parameters {
         menu_font_external_leading: 2,
         focus_border_width: 1,
         focus_border_height: 1,
+        caption_font: system_font(700),
+        sm_caption_font: system_font(400),
+        menu_font: system_font(400),
+        status_font: system_font(400),
+        message_font: system_font(400),
+        icon_font: system_font(400),
+        icon_title_wrap: 1,
+        preferences: UPM_UIEFFECTS | UPM_GRADIENTCAPTIONS,
+        drag_full_windows: 1,
+        font_smoothing: true,
+        font_smoothing_type: 1,
     };
+
+    /// SpiFixupValues : ce qu'un profil ou un programme ne peut pas donner
+    /// plus petit.
+    fn fixed_up(mut self) -> Self {
+        self.caption_width = self.caption_width.max(8);
+        self.border_width = self.border_width.max(1);
+        self.scroll_width = self.scroll_width.max(8);
+        self.scroll_height = self.scroll_height.max(8);
+        self
+    }
 }
 
 /// Une police du système : Tahoma de 8 points (-11 à 96 PPP), de graisse
 /// `weight`.
-pub fn system_font(weight: i32) -> abi::gdi::LogFontW32 {
-    let mut font = abi::gdi::LogFontW32 { height: -11, weight, ..abi::gdi::LogFontW32::default() };
-    for (unit, c) in font.face_name.iter_mut().zip("Tahoma".encode_utf16()) {
-        *unit = c;
+pub const fn system_font(weight: i32) -> LogFontW32 {
+    let mut face_name = [0; abi::gdi::LF_FACESIZE];
+    let name = b"Tahoma";
+    let mut at = 0;
+    while at < name.len() {
+        face_name[at] = name[at] as u16;
+        at += 1;
     }
-    font
+    LogFontW32 {
+        height: -11,
+        width: 0,
+        escapement: 0,
+        orientation: 0,
+        weight,
+        italic: 0,
+        underline: 0,
+        strike_out: 0,
+        char_set: 0,
+        out_precision: 0,
+        clip_precision: 0,
+        quality: 0,
+        pitch_and_family: 0,
+        face_name,
+    }
 }
 
-/// SPI_GETNONCLIENTMETRICS : les tailles de `p` et les polices du système
-/// (SpiUpdatePerUserSystemParameters : la barre de titre en gras, les
-/// autres en normal).
-pub fn non_client_metrics(p: &Parameters) -> abi::user::NonClientMetricsW32 {
-    abi::user::NonClientMetricsW32 {
-        cb_size: size_of::<abi::user::NonClientMetricsW32>() as u32,
+/// REG2METRIC : une taille du registre (`WindowMetrics`), en pixels si elle
+/// est positive, en vingtièmes de point si elle est négative (à 96 PPP).
+pub fn from_registry(value: i32) -> i32 {
+    if value > 0 {
+        value
+    } else {
+        ((i64::from(value).abs() * 96 + 720) / 1440) as i32
+    }
+}
+
+/// `_wtoi` : l'entier par lequel `text` commence, après des blancs ; 0 sans
+/// chiffre ; borné à un INT.
+pub fn leading_integer(text: &str) -> i32 {
+    let text = text.trim_start();
+    let (negative, digits) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let value = digits
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .fold(0i64, |value, digit| (value * 10 + i64::from(digit - b'0')).min(1 << 32));
+    (if negative { -value } else { value }).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+/// METRIC2REG : une taille en pixels, comme le registre la garde.
+pub fn to_registry(pixels: i32) -> i32 {
+    pixels.saturating_mul(-15)
+}
+
+/// SPI_GETICONMETRICS : la grille des icônes et la police de leurs titres.
+pub fn icon_metrics(p: &Parameters) -> IconMetricsW32 {
+    IconMetricsW32 {
+        cb_size: size_of::<IconMetricsW32>() as u32,
+        horizontal_spacing: p.icon_horizontal_spacing,
+        vertical_spacing: p.icon_vertical_spacing,
+        title_wrap: p.icon_title_wrap,
+        font: p.icon_font,
+    }
+}
+
+/// SPI_GETNONCLIENTMETRICS : les tailles et les polices de `p`.
+pub fn non_client_metrics(p: &Parameters) -> NonClientMetricsW32 {
+    NonClientMetricsW32 {
+        cb_size: size_of::<NonClientMetricsW32>() as u32,
         border_width: p.border_width,
         scroll_width: p.scroll_width,
         scroll_height: p.scroll_height,
         caption_width: p.caption_width,
         caption_height: p.caption_height,
-        caption_font: system_font(700),
+        caption_font: p.caption_font,
         sm_caption_width: p.sm_caption_width,
         sm_caption_height: p.sm_caption_height,
-        sm_caption_font: system_font(400),
+        sm_caption_font: p.sm_caption_font,
         menu_width: p.menu_width,
         menu_height: p.menu_height,
-        menu_font: system_font(400),
-        status_font: system_font(400),
-        message_font: system_font(400),
+        menu_font: p.menu_font,
+        status_font: p.status_font,
+        message_font: p.message_font,
     }
 }
 
@@ -190,9 +299,11 @@ pub fn system_metrics(width: i32, height: i32, p: &Parameters) -> [i32; SM_CMETR
     m
 }
 
-/// Les couleurs système par défaut de ReactOS (`SysColors`,
-/// `win32ss/gdi/ntgdi/stockobj.c`), `COLOR_SCROLLBAR` à `COLOR_MENUBAR`, en
-/// COLORREF (0x00BBGGRR).
+/// Les couleurs système au démarrage, celles par défaut de ReactOS
+/// (`SysColors`, `win32ss/gdi/ntgdi/stockobj.c`) sauf le fond du bureau, le
+/// bleu clair de l'écran d'accueil de Mino : `COLOR_SCROLLBAR` à
+/// `COLOR_MENUBAR`, en COLORREF (0x00BBGGRR). Celles en vigueur :
+/// `crate::gdi::syscolor`.
 pub const SYSTEM_COLORS: [u32; NUM_SYSCOLORS] = [
     rgb(212, 208, 200), // COLOR_SCROLLBAR
     rgb(90, 126, 220),  // COLOR_BACKGROUND
@@ -232,8 +343,8 @@ const fn rgb(r: u8, g: u8, b: u8) -> u32 {
     r as u32 | (g as u32) << 8 | (b as u32) << 16
 }
 
-/// Les paramètres en vigueur (`gspv`) : ceux par défaut, puis ce que
-/// SystemParametersInfo y change (MINIMIZEDMETRICS).
+/// Les paramètres en vigueur (`gspv`) : ceux par défaut, puis ceux du profil,
+/// puis ce que SystemParametersInfo y change.
 static PARAMETERS: hal::sync::KSpinLock<Parameters> = hal::sync::KSpinLock::new(Parameters::DEFAULT);
 
 /// Les paramètres en vigueur.
@@ -242,6 +353,71 @@ static PARAMETERS: hal::sync::KSpinLock<Parameters> = hal::sync::KSpinLock::new(
 /// <= DISPATCH_LEVEL.
 pub fn parameters() -> Parameters {
     *PARAMETERS.lock()
+}
+
+/// Les paramètres en vigueur passent par `change`, puis SpiFixupValues ; les
+/// métriques qui en découlent sont réécrites, si elles l'ont déjà été, et la
+/// police des menus prend celle des paramètres.
+///
+/// # Errors
+/// Celles de l'écriture du `SERVERINFO`.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sous le verrou de USER.
+pub fn set_parameters(change: impl FnOnce(&mut Parameters)) -> Result<(), NtStatus> {
+    let mut parameters = parameters();
+    change(&mut parameters);
+    let parameters = parameters.fixed_up();
+    *PARAMETERS.lock() = parameters;
+    crate::gdi::fontobj::set_menu_font(parameters.menu_font);
+    if METRICS.lock().is_none() {
+        return Ok(());
+    }
+    write_screen(get(sm::CXSCREEN), get(sm::CYSCREEN))
+}
+
+/// SPI_SETNONCLIENTMETRICS : les tailles et les polices des cadres, des
+/// titres, des menus et des barres de défilement. Les fenêtres gardent leur
+/// cadre jusqu'à `crate::winpos::frames_changed`.
+///
+/// # Errors
+/// Celles de [`set_parameters`].
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sous le verrou de USER.
+pub fn set_non_client_metrics(metrics: &NonClientMetricsW32) -> Result<(), NtStatus> {
+    set_parameters(|p| {
+        p.border_width = metrics.border_width;
+        p.scroll_width = metrics.scroll_width;
+        p.scroll_height = metrics.scroll_height;
+        p.caption_width = metrics.caption_width;
+        p.caption_height = metrics.caption_height;
+        p.caption_font = metrics.caption_font;
+        p.sm_caption_width = metrics.sm_caption_width;
+        p.sm_caption_height = metrics.sm_caption_height;
+        p.sm_caption_font = metrics.sm_caption_font;
+        p.menu_width = metrics.menu_width;
+        p.menu_height = metrics.menu_height;
+        p.menu_font = metrics.menu_font;
+        p.status_font = metrics.status_font;
+        p.message_font = metrics.message_font;
+    })
+}
+
+/// SPI_SETICONMETRICS : la grille des icônes et la police de leurs titres.
+///
+/// # Errors
+/// Celles de [`set_parameters`].
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sous le verrou de USER.
+pub fn set_icon_metrics(metrics: &IconMetricsW32) -> Result<(), NtStatus> {
+    set_parameters(|p| {
+        p.icon_horizontal_spacing = metrics.horizontal_spacing;
+        p.icon_vertical_spacing = metrics.vertical_spacing;
+        p.icon_title_wrap = metrics.title_wrap;
+        p.icon_font = metrics.font;
+    })
 }
 
 /// SPI_SETMINIMIZEDMETRICS : la largeur d'une fenêtre réduite, les écarts
@@ -256,17 +432,12 @@ pub fn parameters() -> Parameters {
 /// # IRQL
 /// PASSIVE_LEVEL.
 pub fn set_minimized_metrics(width: i32, horizontal_gap: i32, vertical_gap: i32, arrange: i32) -> Result<(), NtStatus> {
-    {
-        let mut parameters = PARAMETERS.lock();
-        parameters.minimized_width = width.max(0);
-        parameters.minimized_horizontal_gap = horizontal_gap.max(0);
-        parameters.minimized_vertical_gap = vertical_gap.max(0);
-        parameters.minimized_arrange = arrange & 0xF;
-    }
-    if METRICS.lock().is_none() {
-        return Ok(());
-    }
-    write_screen(get(sm::CXSCREEN), get(sm::CYSCREEN))
+    set_parameters(|p| {
+        p.minimized_width = width.max(0);
+        p.minimized_horizontal_gap = horizontal_gap.max(0);
+        p.minimized_vertical_gap = vertical_gap.max(0);
+        p.minimized_arrange = arrange & 0xF;
+    })
 }
 
 /// Les métriques en vigueur, une fois écrites (pour les calculs de
@@ -296,10 +467,7 @@ pub fn write() -> Result<(), NtStatus> {
     let mode = crate::display::mode();
     let (width, height) = mode.map_or((640, 480), |mode| (mode.width as i32, mode.height as i32));
     write_screen(width, height)?;
-    let section = crate::shared::section().ok_or(STATUS_UNSUCCESSFUL)?;
-    let at = |field: usize| u64::from(crate::shared::SERVER_INFO) + field as u64;
-    let colors: alloc::vec::Vec<u8> = SYSTEM_COLORS.iter().flat_map(|color| color.to_le_bytes()).collect();
-    section.write_kernel(at(offset_of!(ServerInfo32, argb_system)), &colors)?;
+    crate::gdi::syscolor::publish()?;
     const _: () = assert!(size_of::<ServerInfo32>() <= 4096, "SERVERINFO fits in its page");
     // co_IntInitializeDesktopGraphics attaches the monitor of the display.
     if mode.is_some() {
@@ -331,6 +499,7 @@ pub fn write_screen(width: i32, height: i32) -> Result<(), NtStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::string::String;
 
     #[test]
     fn the_metrics_of_a_1280_by_800_screen() {
@@ -355,9 +524,37 @@ mod tests {
 
     #[test]
     fn the_desktop_background_is_its_system_colour() {
-        let background = SYSTEM_COLORS[1];
-        assert_eq!(background, 0x00DC_7E5A, "RGB(90, 126, 220)");
-        let gdi = crate::gdi::syscolor::BACKGROUND;
-        assert_eq!(background, gdi.0, "GDI's desktop background");
+        assert_eq!(SYSTEM_COLORS[abi::user::color::BACKGROUND], 0x00DC_7E5A, "RGB(90, 126, 220)");
+    }
+
+    #[test]
+    fn the_sizes_of_the_registry_are_pixels_or_twips() {
+        assert_eq!([18, 1, 75].map(from_registry), [18, 1, 75], "the published hive: pixels");
+        assert_eq!([-270, -285, -15, 0].map(from_registry), [18, 19, 1, 0], "twips");
+        assert_eq!([18, 19, 75].map(to_registry), [-270, -285, -1125]);
+        assert!((0..500).all(|pixels| from_registry(to_registry(pixels)) == pixels));
+        assert_eq!(from_registry(i32::MIN), 143_165_577, "no overflow");
+    }
+
+    #[test]
+    fn the_integers_of_the_registry_are_read_like_wtoi() {
+        assert_eq!(["18", "-270", " +7px", "", "x1", "2.5"].map(leading_integer), [18, -270, 7, 0, 0, 2]);
+        assert_eq!(["99999999999999999999", "-3000000000"].map(leading_integer), [i32::MAX, i32::MIN]);
+    }
+
+    #[test]
+    fn the_sizes_a_program_gives_have_a_floor() {
+        let p = Parameters { caption_width: 0, border_width: -3, scroll_width: 7, ..Parameters::DEFAULT }.fixed_up();
+        assert_eq!((p.caption_width, p.border_width, p.scroll_width, p.scroll_height), (8, 1, 8, 16));
+    }
+
+    #[test]
+    fn the_metrics_of_the_windows_are_the_parameters() {
+        let p = Parameters { caption_height: 25, menu_font: system_font(900), ..Parameters::DEFAULT };
+        let metrics = non_client_metrics(&p);
+        assert_eq!((metrics.cb_size, metrics.caption_height, metrics.menu_font.weight), (500, 25, 900));
+        assert_eq!(system_metrics(1280, 800, &p)[sm::CYCAPTION], 26);
+        assert_eq!(icon_metrics(&p).cb_size, 108);
+        assert_eq!(String::from_utf16_lossy(p.caption_font.face()), "Tahoma");
     }
 }

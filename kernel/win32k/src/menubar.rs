@@ -28,15 +28,21 @@ use alloc::vec::Vec;
 use abi::menu::{mf, mfs, mft};
 use abi::user::{color, sm, WS_CHILD, WS_POPUP};
 
-use crate::font::{Quality, TAHOMA, TAHOMA_BOLD};
+use crate::font::{Named, Quality, ITS_OWN_HEIGHT};
 use crate::gdi::dib::{ColorRef, Rect};
 use crate::gdi::draw::{draw_edge, Op, BDR_SUNKENOUTER, BF_RECT};
 use crate::menu::Item;
 use crate::nonclient::Layout;
 use crate::window::Window;
 
-/// La hauteur de LOGFONT de la police des menus (Tahoma 8 points).
-pub const MENU_FONT_HEIGHT: i32 = -11;
+/// La police d'un item : en gras (`bold`) pour l'item par défaut.
+fn face(bold: bool) -> Named {
+    if bold {
+        Named::MenuDefault
+    } else {
+        Named::Menu
+    }
+}
 
 /// L'alphabet dont la largeur moyenne fait MenuCharSize (IntGetCharDimensions).
 const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -208,8 +214,8 @@ pub(crate) fn text_ops(
     layout: Layout,
     ops: &mut Vec<Op>,
 ) -> bool {
-    let face = if bold { TAHOMA_BOLD } else { TAHOMA };
-    let Some(run) = layout(face, MENU_FONT_HEIGHT, text, None, Quality::Antialiased) else { return false };
+    let face = face(bold);
+    let Some(run) = layout(face, ITS_OWN_HEIGHT, text, None, Quality::Antialiased) else { return false };
     let x = match align {
         Align::Left => rect.left,
         Align::Center => rect.left + (rect.right - rect.left - run.width) / 2,
@@ -222,7 +228,7 @@ pub(crate) fn text_ops(
         ops.push(Op::Glyph { at, bitmap: glyph.bitmap.clone(), color, clip: rect });
     }
     if let Some(at) = underline {
-        let width_to = |end: usize| layout(face, MENU_FONT_HEIGHT, &text[..end], None, Quality::Antialiased);
+        let width_to = |end: usize| layout(face, ITS_OWN_HEIGHT, &text[..end], None, Quality::Antialiased);
         if let (Some(before), Some(through)) = (width_to(at), width_to(at + 1)) {
             let line = Rect::new(x + before.width, baseline + 1, x + through.width - 1, baseline + 2);
             let line = line.intersect(&rect);
@@ -279,14 +285,13 @@ pub fn bar_ops(bar: &Bar, c: &impl Fn(usize) -> ColorRef, layout: Layout, ops: &
     painted
 }
 
-/// La police des menus du système : Tahoma, ou rien sans elle (une barre
+/// La police des menus du système, ou rien sans elle (une barre
 /// de SM_CYMENU, des textes sans largeur).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL (les polices).
 fn system_measure(text: &[u16], bold: bool) -> (i32, i32) {
-    let face = if bold { TAHOMA_BOLD } else { TAHOMA };
-    crate::font::text_run_named(face, MENU_FONT_HEIGHT, text, None, Quality::Antialiased)
+    crate::font::text_run_named(face(bold), ITS_OWN_HEIGHT, text, None, Quality::Antialiased)
         .map_or((0, 0), |run| (run.width, run.metrics.height()))
 }
 
