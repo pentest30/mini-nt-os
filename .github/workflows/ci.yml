@@ -16,10 +16,21 @@
 # has, nor left out with its reason (xtask/src/ci.rs).
 name: CI
 
+# One run per version: a pull request's branch is tested by the pull request
+# alone, not by its push too, and `main` by each push (each merge). A branch
+# without a pull request is tested on demand (workflow_dispatch).
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+# A new version of a pull request cancels the run of the one before, and so
+# does its end (ci-closed.yml, the same group). Any other run is alone in its
+# group: every commit of `main` is tested to the end.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
