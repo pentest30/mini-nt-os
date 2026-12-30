@@ -20,7 +20,8 @@
  *    nothing; no colour at all is no error;
  * 9. a higher caption while another thread, which has a window, does not read
  *    its messages: the call does not wait for it, and the frame of its window
- *    follows when it reads them again.
+ *    follows when it reads them again. Both windows are painted again, though
+ *    nothing else asks for it.
  * Each result goes to the debug port (DbgPrint), where the scenario looks
  * for it.
  *
@@ -140,6 +141,7 @@ __declspec(dllimport) BOOL __stdcall RegisterLogonProcess(DWORD process, BOOL lo
 __declspec(dllimport) BOOL __stdcall SetProcessWindowStation(HANDLE station);
 __declspec(dllimport) BOOL __stdcall SetSysColors(int count, const int *elements, const DWORD *values);
 __declspec(dllimport) BOOL __stdcall SetThreadDesktop(HANDLE desktop);
+__declspec(dllimport) BOOL __stdcall ShowWindow(HANDLE window, int command);
 __declspec(dllimport) BOOL __stdcall SwitchDesktop(HANDLE desktop);
 __declspec(dllimport) BOOL __stdcall SystemParametersInfoW(UINT action, UINT param, void *pv, UINT win_ini);
 
@@ -159,6 +161,8 @@ typedef BOOL(__stdcall *UPDATE_PER_USER)(DWORD reserved, BOOL enable);
 #define X 100
 #define Y 100
 #define W 400
+#define ITS_X (X + W + 50)
+#define SW_SHOWNOACTIVATE 4
 #define H 200
 
 static HANDLE screen, desktop;
@@ -212,7 +216,8 @@ static HANDLE its_window, created, released, followed;
 static DWORD __stdcall busy_thread(void *name)
 {
     SetThreadDesktop(desktop);
-    its_window = CreateWindowExW(0, name, L"Busy", WS_OVERLAPPEDWINDOW | WS_VISIBLE, X + W + 50, Y, W, H, 0, 0, 0, 0);
+    its_window = CreateWindowExW(0, name, L"Busy", WS_OVERLAPPEDWINDOW, ITS_X, Y, W, H, 0, 0, 0, 0);
+    ShowWindow(its_window, SW_SHOWNOACTIVATE);
     pump();
     SetEvent(created);
     WaitForSingleObject(released, 60000);
@@ -220,6 +225,12 @@ static DWORD __stdcall busy_thread(void *name)
     SetEvent(followed);
     Sleep(0xFFFFFFFF);
     return 0;
+}
+
+/* The caption of 40 pixels is painted down to its last lines. */
+static BOOL whole_caption(int x)
+{
+    return GetPixel(screen, x + W / 2, Y + 40) == GetPixel(screen, x + W / 2, Y + 10);
 }
 
 static BOOL same_text(const WCHAR *left, const WCHAR *right)
@@ -371,8 +382,10 @@ void __stdcall GuiStartup(void)
     still = before - client_height(its_window);
     SetEvent(released);
     got = WaitForSingleObject(followed, 30000) == 0;
+    pump();
     DbgPrint("[system-colors] step 9: a busy thread %d, the call back %d, its client area %d lower, then %d %d lower\n",
              same, set, still, got, before - client_height(its_window));
+    DbgPrint("[system-colors] step 9: painted again: mine %d, its own %d\n", whole_caption(X), whole_caption(ITS_X));
 
     pump();
     DbgPrint("[system-colors] done\n");
