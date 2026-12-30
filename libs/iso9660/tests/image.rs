@@ -220,7 +220,8 @@ fn an_entry_is_found_again_by_its_record() {
     for entry in disc.read_directory(&image, disc.root()).unwrap() {
         assert_eq!(disc.entry_at(&image, entry.record), Ok(entry));
     }
-    for record in [0, 19 * u64::from(S), u64::MAX, u64::from(image.sectors()) * u64::from(S)] {
+    let past_the_end = u64::from(image.sectors()) * u64::from(S);
+    for record in [0, 19 * u64::from(S), past_the_end, u64::MAX - u64::from(S), u64::MAX - 1, u64::MAX] {
         assert!(disc.entry_at(&image, record).is_err(), "{record}");
     }
 }
