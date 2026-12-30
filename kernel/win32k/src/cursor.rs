@@ -487,9 +487,11 @@ fn bitmap_pixels(handle: u32, width: u32, height: u32) -> Option<Vec<u32>> {
     if w < width || h < height {
         return None;
     }
-    let all = surface.raw_pixels()?;
-    // Les `width` premières colonnes des `height` premières lignes.
-    Some((0..height as usize).flat_map(|y| all[y * w as usize..y * w as usize + width as usize].to_vec()).collect())
+    // The first `width` columns of the first `height` rows, and no more: the
+    // program chooses the size of its bitmap.
+    let area = Rect::new(0, 0, width as i32, height as i32);
+    let mut pixels = crate::gdi::tiles::pixels(crate::gdi::tiles::count(area))?;
+    surface.read(area, &mut pixels).then_some(pixels)
 }
 
 /// IntSetCursorData : le curseur `handle` reçoit ce que `user32` a fait
@@ -880,7 +882,7 @@ pub fn draw_icon_ex(
     let (ox, oy) = crate::gdi::dc::logical_origin(&state, None);
     let rect = Rect::new(x + ox, y + oy, x + ox + width, y + oy + height);
     let clip: Vec<Rect> = state.rao().rects().to_vec();
-    state.draw(|surface| {
+    state.draw_in(rect, |surface| {
         for &visible in &clip {
             draw_shape(surface, &shape, rect, visible, flags);
         }

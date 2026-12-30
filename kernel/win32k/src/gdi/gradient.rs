@@ -111,7 +111,7 @@ pub fn fill_rects(hdc: u32, vertices: &[Vertex], mesh: &[(u32, u32)], vertical: 
             rect.bottom.saturating_add(dy),
         );
         // One rectangle at a time: the surface is not held for all of them.
-        state.draw(|surface| {
+        state.draw_in(gradient.rect, |surface| {
             for part in &parts {
                 gradient.paint(surface, part);
             }

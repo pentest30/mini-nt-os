@@ -5,7 +5,7 @@
 //! icône (CURSORICON_GetCursorDataFromBMI : la ressource dans un bitmap
 //! compatible, son masque dans un bitmap monochrome).
 //!
-//! La DIB est lue en couleurs ([`Dib::decode`]) : un en-tête BITMAPINFOHEADER
+//! La DIB est lue en couleurs ([`Dib::pixel`]) : un en-tête BITMAPINFOHEADER
 //! (ou plus long : V4, V5) ou BITMAPCOREHEADER, 1, 4 ou 8 bits par pixel avec
 //! leur table (RGBQUAD, ou RGBTRIPLE après un BITMAPCOREHEADER), 16 bits
 //! (5-5-5), 24 ou 32 bits, sans compression ou, en 16 et 32 bits, avec les
@@ -21,9 +21,12 @@
 //! Le point de la source se compte depuis le coin en haut à gauche de
 //! l'image, quel que soit le sens de ses lignes.
 //!
-//! Le chemin direct : une DIB de 32 bits sans compression (ou avec les
-//! masques de BI_RGB) reste telle que l'appelant l'a donnée
-//! ([`Dib::from_bits`]), et, peinte 1:1 sur une surface qui n'est pas
+//! La DIB reste telle que l'appelant l'a donnée ([`Dib::from_bits`]) : chaque
+//! pixel se décode quand on le peint. Une DIB d'un bit par pixel tient
+//! trente-deux fois plus de pixels que ses octets n'en prendraient décodés.
+//!
+//! Le chemin direct : d'une DIB de 32 bits sans compression (ou avec les
+//! masques de BI_RGB), peinte 1:1 sur une surface qui n'est pas
 //! monochrome, chaque ligne de la destination prend une suite de ses mots
 //! (EngCopyBits : [`Bitmap::copy_bgra_row`]), sans division ni décodage par
 //! pixel. C'est la copie que fait le SwapBuffers de l'ICD Mesa à chaque
@@ -46,7 +49,8 @@
 //! les masques d'une DIB section de 16 bits, 5-6-5 pour un autre bitmap), de
 //! 24 bits (BGR) ou de 32 bits (l'octet haut tel que le bitmap le garde :
 //! l'alpha d'une DIB section), comptées depuis le bas du bitmap
-//! ([`scan_window`], [`encode_lines`]). C'est ce que la liste d'images de
+//! ([`scan_window`], [`encode_pixels`]). Seules les lignes demandées se
+//! lisent, une à une ([`DibLines`]). C'est ce que la liste d'images de
 //! `comctl32` lit des copies des bitmaps d'une icône (ImageList_ReplaceIcon,
 //! add_with_alpha), et la table qu'elle demande pour une liste ILC_COLOR4 ou
 //! ILC_COLOR8.
@@ -66,14 +70,18 @@
 //! transformés ; la conversion vers le monochrome se fait couleur par
 //! couleur, sans la couleur de fond du DC.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::gdi::{BitmapInfoHeader32, BI_BITFIELDS, BI_RGB, DIB_RGB_COLORS};
+use abi::ntstatus::{NtStatus, STATUS_NO_MEMORY};
 use abi::winerror::{ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER};
 
 use super::dc;
 use super::dib::{Bitmap, ColorRef, Rect};
+use super::surface::Surface;
+use super::tiles;
 
 /// La taille d'un BITMAPCOREHEADER.
 const CORE_HEADER_SIZE: u32 = 12;
@@ -183,25 +191,14 @@ impl DibFormat {
     }
 }
 
-/// Une DIB lue : ses pixels, depuis la ligne du haut.
+/// Une DIB, telle que l'appelant l'a donnée ; ses pixels se comptent depuis la
+/// ligne du haut.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dib {
     pub width: u32,
     pub height: u32,
-    pixels: Pixels,
-}
-
-/// Les pixels d'une [`Dib`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Pixels {
-    /// En couleurs, la ligne du haut d'abord ([`Dib::decode`]), avec l'alpha
-    /// de chaque pixel d'une DIB de 32 bits (BI_RGB, ou les masques de
-    /// BI_RGB) ; `alpha` vide sinon.
-    Colors { colors: Vec<ColorRef>, alpha: Vec<u8> },
-    /// Une DIB de 32 bits ([`is_bgra`]) telle que l'appelant l'a donnée
-    /// ([`Dib::from_bits`]) : ses lignes de mots BGRA, celle du bas d'abord
-    /// si `bottom_up`.
-    Bgra { bytes: Vec<u8>, bottom_up: bool },
+    format: DibFormat,
+    bytes: Vec<u8>,
 }
 
 /// Une DIB de 32 bits sans compression, ou avec les masques de BI_RGB : ses
@@ -211,119 +208,79 @@ fn is_bgra(format: &DibFormat) -> bool {
 }
 
 impl Dib {
-    /// Les pixels de `format` dans `bits`, sans les lire pour une DIB de 32
-    /// bits sans compression (ou avec les masques de BI_RGB) : `bits` gardé
-    /// tel quel, que StretchDIBits copie par lignes ([`Dib::bgra_line`]) ;
-    /// les autres lus en couleurs ([`Dib::decode`]). `None` comme `decode`.
+    /// Les pixels de `format` dans `bits`, gardés tels quels ; `None` si
+    /// `bits` ne tient pas ses lignes.
     pub fn from_bits(format: &DibFormat, bits: Vec<u8>) -> Option<Self> {
-        if !is_bgra(format) {
-            return Self::decode(format, &bits);
-        }
         if bits.len() < format.bits_size() {
             return None;
         }
-        let pixels = Pixels::Bgra { bytes: bits, bottom_up: format.bottom_up };
-        Some(Self { width: format.width, height: format.height, pixels })
+        Some(Self { width: format.width, height: format.height, format: format.clone(), bytes: bits })
     }
 
-    /// Les pixels de `format` dans `bits`, lus en couleurs (noir pour un index
-    /// qui sort de sa table) ; `None` si `bits` ne tient pas ses lignes.
-    pub fn decode(format: &DibFormat, bits: &[u8]) -> Option<Self> {
-        let (width, height, stride) = (format.width as usize, format.height as usize, format.stride());
-        if bits.len() < format.bits_size() {
-            return None;
-        }
-        let mut pixels = Vec::with_capacity(width * height);
-        let with_alpha = is_bgra(format);
-        let mut alpha = Vec::with_capacity(if with_alpha { width * height } else { 0 });
-        for y in 0..height {
-            let line = if format.bottom_up { height - 1 - y } else { y };
-            let row = &bits[line * stride..line * stride + stride];
-            if with_alpha {
-                alpha.extend((0..width).map(|x| row[4 * x + 3]));
-            }
-            for x in 0..width {
-                let color = match format.bit_count {
-                    1 | 4 | 8 => {
-                        let depth = usize::from(format.bit_count);
-                        let bit = x * depth;
-                        let index = (row[bit / 8] >> (8 - depth - bit % 8)) & ((1u16 << depth) - 1) as u8;
-                        // Black past a table shorter than the indices.
-                        format.palette.get(usize::from(index)).copied().unwrap_or(ColorRef::rgb(0, 0, 0))
-                    }
-                    16 | 32 if format.masks.is_some() => {
-                        let [red, green, blue] = format.masks.unwrap_or_default();
-                        let pixel = if format.bit_count == 16 {
-                            u32::from(u16::from_le_bytes([row[2 * x], row[2 * x + 1]]))
-                        } else {
-                            u32::from_le_bytes([row[4 * x], row[4 * x + 1], row[4 * x + 2], row[4 * x + 3]])
-                        };
-                        ColorRef::rgb(channel(pixel, red), channel(pixel, green), channel(pixel, blue))
-                    }
-                    16 => {
-                        let word = u16::from_le_bytes([row[2 * x], row[2 * x + 1]]);
-                        let five = |shift: u16| {
-                            let value = ((word >> shift) & 0x1F) as u8;
-                            (value << 3) | (value >> 2)
-                        };
-                        ColorRef::rgb(five(10), five(5), five(0))
-                    }
-                    24 => ColorRef::rgb(row[3 * x + 2], row[3 * x + 1], row[3 * x]),
-                    _ => ColorRef::rgb(row[4 * x + 2], row[4 * x + 1], row[4 * x]),
-                };
-                pixels.push(color);
-            }
-        }
-        let pixels = Pixels::Colors { colors: pixels, alpha };
-        Some(Self { width: format.width, height: format.height, pixels })
-    }
-
-    /// Les 4 octets (BGRA) du pixel en (`x`, `y`) d'une DIB gardée telle
-    /// quelle ; `None` hors d'elle, ou pour une DIB lue en couleurs.
-    fn bgra(&self, x: u32, y: u32) -> Option<&[u8]> {
-        if x >= self.width {
-            return None;
-        }
-        let at = 4 * x as usize;
-        self.bgra_line(y).map(|line| &line[at..at + 4])
-    }
-
-    /// Les octets de la ligne `y` (depuis le haut) d'une DIB gardée telle
-    /// quelle ([`Dib::from_bits`]) : `width` mots BGRA ; `None` hors d'elle,
-    /// ou pour une DIB lue en couleurs.
-    pub fn bgra_line(&self, y: u32) -> Option<&[u8]> {
-        let Pixels::Bgra { bytes, bottom_up } = &self.pixels else { return None };
+    /// Les octets de la ligne `y`, depuis le haut ; `None` hors de la DIB.
+    fn line(&self, y: u32) -> Option<&[u8]> {
         if y >= self.height {
             return None;
         }
-        let line = if *bottom_up { self.height - 1 - y } else { y };
-        let stride = 4 * self.width as usize;
-        Some(&bytes[line as usize * stride..][..stride])
+        let line = if self.format.bottom_up { self.height - 1 - y } else { y };
+        let stride = self.format.stride();
+        self.bytes.get(line as usize * stride..)?.get(..stride)
+    }
+
+    /// Les octets de la ligne `y` (depuis le haut) d'une DIB de 32 bits sans
+    /// compression (ou avec les masques de BI_RGB), que StretchDIBits copie
+    /// par lignes : `width` mots BGRA ; `None` hors d'elle, ou pour une autre.
+    pub fn bgra_line(&self, y: u32) -> Option<&[u8]> {
+        if is_bgra(&self.format) {
+            self.line(y)
+        } else {
+            None
+        }
     }
 
     /// L'alpha du pixel en (`x`, `y`) ; 0 sans alpha, ou hors de la DIB.
     pub fn alpha(&self, x: u32, y: u32) -> u8 {
-        if x >= self.width || y >= self.height {
+        if x >= self.width {
             return 0;
         }
-        match &self.pixels {
-            Pixels::Colors { alpha, .. } => {
-                let at = y as usize * self.width as usize + x as usize;
-                alpha.get(at).copied().unwrap_or(0)
-            }
-            Pixels::Bgra { .. } => self.bgra(x, y).map_or(0, |bytes| bytes[3]),
-        }
+        self.bgra_line(y).map_or(0, |line| line[4 * x as usize + 3])
     }
 
-    /// Le pixel en (`x`, `y`), depuis le coin en haut à gauche.
+    /// La couleur du pixel en (`x`, `y`), depuis le coin en haut à gauche
+    /// (noir pour un index qui sort de sa table) ; `None` hors de la DIB.
     pub fn pixel(&self, x: u32, y: u32) -> Option<ColorRef> {
-        if x >= self.width || y >= self.height {
+        if x >= self.width {
             return None;
         }
-        match &self.pixels {
-            Pixels::Colors { colors, .. } => Some(colors[y as usize * self.width as usize + x as usize]),
-            Pixels::Bgra { .. } => self.bgra(x, y).map(|bytes| ColorRef::rgb(bytes[2], bytes[1], bytes[0])),
-        }
+        let (row, x, format) = (self.line(y)?, x as usize, &self.format);
+        Some(match format.bit_count {
+            1 | 4 | 8 => {
+                let depth = usize::from(format.bit_count);
+                let bit = x * depth;
+                let index = (row[bit / 8] >> (8 - depth - bit % 8)) & ((1u16 << depth) - 1) as u8;
+                // Black past a table shorter than the indices.
+                format.palette.get(usize::from(index)).copied().unwrap_or(ColorRef::rgb(0, 0, 0))
+            }
+            16 | 32 if format.masks.is_some() => {
+                let [red, green, blue] = format.masks.unwrap_or_default();
+                let pixel = if format.bit_count == 16 {
+                    u32::from(u16::from_le_bytes([row[2 * x], row[2 * x + 1]]))
+                } else {
+                    u32::from_le_bytes([row[4 * x], row[4 * x + 1], row[4 * x + 2], row[4 * x + 3]])
+                };
+                ColorRef::rgb(channel(pixel, red), channel(pixel, green), channel(pixel, blue))
+            }
+            16 => {
+                let word = u16::from_le_bytes([row[2 * x], row[2 * x + 1]]);
+                let five = |shift: u16| {
+                    let value = ((word >> shift) & 0x1F) as u8;
+                    (value << 3) | (value >> 2)
+                };
+                ColorRef::rgb(five(10), five(5), five(0))
+            }
+            24 => ColorRef::rgb(row[3 * x + 2], row[3 * x + 1], row[3 * x]),
+            _ => ColorRef::rgb(row[4 * x + 2], row[4 * x + 1], row[4 * x]),
+        })
     }
 }
 
@@ -406,7 +363,7 @@ fn paint_on(
     let rect = Rect::new(left, top, left.saturating_add(width), top.saturating_add(height));
     let clip: Vec<Rect> = state.rao().rects().iter().map(|visible| visible.intersect(&rect)).collect();
     let placement = Placement { dst: (left, top, width, height), src, monochrome, keep_alpha };
-    state.draw(|surface| paint(surface, &clip, &placement, dib));
+    state.draw_in(rect, |surface| paint(surface, &clip, &placement, dib));
 }
 
 /// Où et comment peindre une DIB : le rectangle de la destination (son coin
@@ -453,7 +410,7 @@ fn paint_stretched(surface: &mut Bitmap<'_>, clip: &[Rect], placement: &Placemen
 }
 
 /// Le chemin direct, celui du SwapBuffers de l'ICD à chaque trame : une DIB
-/// gardée telle quelle ([`Dib::from_bits`] : 32 bits, BI_RGB), 1:1, sur une
+/// de 32 bits en BI_RGB ([`Dib::bgra_line`]), 1:1, sur une
 /// surface qui n'est pas monochrome. Chaque ligne de la destination prend
 /// une suite de mots de la ligne de la source ([`Bitmap::copy_bgra_row`]) :
 /// les pixels de [`paint_stretched`], sans division ni décodage par pixel.
@@ -461,8 +418,7 @@ fn paint_stretched(surface: &mut Bitmap<'_>, clip: &[Rect], placement: &Placemen
 fn paint_direct(surface: &mut Bitmap<'_>, clip: &[Rect], placement: &Placement, dib: &Dib) -> bool {
     let (left, top, width, height) = placement.dst;
     let (x_src, y_src, width_src, height_src) = placement.src;
-    if placement.monochrome || width != width_src || height != height_src || !matches!(dib.pixels, Pixels::Bgra { .. })
-    {
+    if placement.monochrome || width != width_src || height != height_src || !is_bgra(&dib.format) {
         return false;
     }
     // With the same extents, `source_of` is a shift: the destination's
@@ -650,7 +606,7 @@ pub fn create_dibitmap(
     (width, height): (i32, i32),
     init: u32,
     info: Option<&[u8]>,
-    bits: Option<&[u8]>,
+    bits: Option<Vec<u8>>,
     usage: u32,
 ) -> Result<u32, u32> {
     let dc_monochrome = match hdc {
@@ -668,6 +624,12 @@ pub fn create_dibitmap(
     };
     let (width, height) = (u32::try_from(width).map_err(|_| ERROR_INVALID_PARAMETER)?, height.unsigned_abs());
     let monochrome = dibitmap_is_monochrome(format.as_ref(), init, usage, dc_monochrome);
+    let dib = match (&format, bits) {
+        (Some(format), Some(bits)) if init & CBM_INIT != 0 => {
+            Some(Dib::from_bits(format, bits).ok_or(ERROR_INVALID_PARAMETER)?)
+        }
+        _ => None,
+    };
     let handle = super::surface::create_from_bits(width, height, 1, if monochrome { 1 } else { 32 }, None).map_err(
         |status| {
             if status == abi::ntstatus::STATUS_INVALID_PARAMETER {
@@ -677,24 +639,13 @@ pub fn create_dibitmap(
             }
         },
     )?;
-    if let (Some(format), Some(bits), true) = (&format, bits, init & CBM_INIT != 0) {
-        let dib = Dib::decode(format, bits).ok_or(ERROR_INVALID_PARAMETER)?;
-        if let Some(surface) = super::surface::lock(handle, dc::current_pid()) {
-            surface.draw(|bitmap| {
-                let layout = bitmap.layout();
-                for y in 0..height.min(dib.height) {
-                    for x in 0..width.min(dib.width) {
-                        let Some(color) = dib.pixel(x, y) else { continue };
-                        let value = if monochrome {
-                            layout.pixel(to_monochrome(color))
-                        } else {
-                            layout.pixel(color) | (u32::from(dib.alpha(x, y)) << 24)
-                        };
-                        bitmap.set_pixel(x, y, value);
-                    }
-                }
-            });
-        }
+    if let (Some(dib), Some(surface)) = (dib, super::surface::lock(handle, dc::current_pid())) {
+        let whole = (0, 0, dib.width as i32, dib.height as i32);
+        let placement = Placement { dst: whole, src: whole, monochrome, keep_alpha: !monochrome };
+        surface.draw(|bitmap| {
+            let clip = [bitmap.bounds().intersect(&Rect::new(0, 0, whole.2, whole.3))];
+            paint(bitmap, &clip, &placement, &dib);
+        });
     }
     Ok(handle)
 }
@@ -780,64 +731,132 @@ pub fn scan_window(bitmap_height: u32, dib_height: u32, start: u32, lines: u32) 
     Some((i64::from(bitmap_height) - i64::from(start) - i64::from(lines), lines))
 }
 
-/// Les octets de `lines` lignes, à partir de la ligne `top` (depuis le haut)
-/// d'un bitmap de `width` × `height` pixels de 32 bits (`pixels`, la ligne du
-/// haut d'abord), en DIB de `dib_width` pixels de `bit_count` bits (1, 4, 8,
-/// 16, 24 ou 32 : [`encodes`]), la ligne du bas d'abord sauf `top_down`. Hors
-/// du bitmap, des zéros. En 1, 4 et 8 bits, l'index de la couleur la plus
-/// proche dans `palette`, la table que GetDIBits rend (celle d'une DIB
-/// section indexée, sinon celle par défaut) : EXLATEOBJ_iXlateRGBtoPal de
-/// ReactOS, dont la palette d'une DIB n'est pas monochrome ; en 16 bits, les
-/// composantes sous `masks` (rouge, vert, bleu).
-pub fn encode_lines(
-    pixels: &[u32],
-    (width, height): (u32, u32),
-    top: i64,
-    lines: u32,
-    (dib_width, bit_count, palette, masks): (u32, u16, &[ColorRef], [u32; 3]),
-    top_down: bool,
-) -> Vec<u8> {
-    let stride = dib_stride(dib_width, bit_count);
-    let mut bytes = alloc::vec![0u8; stride * lines as usize];
-    let layout = super::dib::PixelLayout::Bgrx;
-    for line in 0..lines as usize {
-        let row = if top_down { line } else { lines as usize - 1 - line };
-        let y = top + row as i64;
-        if y < 0 || y >= i64::from(height) {
-            continue;
-        }
-        let source = &pixels[y as usize * width as usize..][..width as usize];
-        let out = &mut bytes[line * stride..][..stride];
-        for (x, &raw) in source.iter().enumerate().take(dib_width as usize) {
-            match bit_count {
-                1 => {
-                    if super::surface::nearest_index(palette, layout.color(raw)) == 1 {
-                        out[x / 8] |= 0x80 >> (x % 8);
-                    }
+/// Ce que sont les pixels des lignes que GetDIBits rend : `width` pixels par
+/// ligne, de `bit_count` bits (1, 4, 8, 16, 24 ou 32 : [`encodes`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LineFormat {
+    width: u32,
+    bit_count: u16,
+    /// En 1, 4 et 8 bits, la table que GetDIBits rend : celle d'une DIB
+    /// section indexée, sinon celle par défaut.
+    palette: Vec<ColorRef>,
+    /// En 16 bits, les masques du rouge, du vert et du bleu.
+    masks: [u32; 3],
+}
+
+/// Écrit dans `out`, à zéro, les pixels `source` (BGRX) au format `format`, le
+/// premier au début d'un octet. En 1, 4 et 8 bits, l'index de la couleur la
+/// plus proche dans la table : EXLATEOBJ_iXlateRGBtoPal de ReactOS, dont la
+/// palette d'une DIB n'est pas monochrome.
+fn encode_pixels(source: &[u32], format: &LineFormat, out: &mut [u8]) {
+    let index = |raw: u32| super::surface::nearest_index(&format.palette, super::dib::PixelLayout::Bgrx.color(raw));
+    for (x, &raw) in source.iter().enumerate() {
+        match format.bit_count {
+            1 => {
+                if index(raw) == 1 {
+                    out[x / 8] |= 0x80 >> (x % 8);
                 }
-                4 => {
-                    let index = super::surface::nearest_index(palette, layout.color(raw));
-                    out[x / 2] |= if x % 2 == 0 { index << 4 } else { index & 0x0F };
-                }
-                8 => out[x] = super::surface::nearest_index(palette, layout.color(raw)),
-                16 => out[2 * x..2 * x + 2].copy_from_slice(&super::surface::pack_rgb16(raw, masks).to_le_bytes()),
-                24 => out[3 * x..3 * x + 3].copy_from_slice(&raw.to_le_bytes()[..3]),
-                _ => out[4 * x..4 * x + 4].copy_from_slice(&raw.to_le_bytes()),
             }
+            4 => out[x / 2] |= if x % 2 == 0 { index(raw) << 4 } else { index(raw) & 0x0F },
+            8 => out[x] = index(raw),
+            16 => out[2 * x..][..2].copy_from_slice(&super::surface::pack_rgb16(raw, format.masks).to_le_bytes()),
+            24 => out[3 * x..][..3].copy_from_slice(&raw.to_le_bytes()[..3]),
+            _ => out[4 * x..][..4].copy_from_slice(&raw.to_le_bytes()),
         }
     }
-    bytes
+}
+
+/// Les lignes que GetDIBits rend, à écrire chez l'appelant
+/// ([`write`](Self::write)) : rien n'en est lu avant.
+#[derive(Debug)]
+pub struct DibLines {
+    surface: Arc<Surface>,
+    window: Window,
+    format: LineFormat,
+}
+
+/// Les lignes du bitmap que prend une DIB ([`scan_window`]).
+#[derive(Clone, Copy, Debug)]
+struct Window {
+    /// La première, depuis le haut du bitmap ; négative au-dessus de lui.
+    top: i64,
+    count: u32,
+    /// La DIB les range du haut vers le bas.
+    top_down: bool,
+}
+
+impl DibLines {
+    /// Les octets qu'elles prennent chez l'appelant.
+    pub fn size(&self) -> u64 {
+        // Less than 2^33 bytes a line, 2^31 lines at most: 64 bits hold it.
+        dib_stride(self.format.width, self.format.bit_count) as u64 * u64::from(self.window.count)
+    }
+
+    /// Donne leurs octets à `put`, morceau par morceau, chacun avec sa place
+    /// depuis le début des lignes. Le verrou du bitmap ne se tient que le temps
+    /// d'en lire une ligne au plus, jamais pendant `put`.
+    ///
+    /// # Errors
+    /// La première erreur de `put`, où l'écriture s'arrête ;
+    /// `STATUS_NO_MEMORY` quand la mémoire manque.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL, sans rien tenir.
+    pub fn write(&self, put: impl FnMut(u64, &[u8]) -> Result<(), NtStatus>) -> Result<(), NtStatus> {
+        write_lines(self.surface.size(), &self.window, &self.format, |area, out| self.surface.read(area, out), put)
+    }
+}
+
+/// [`DibLines::write`], d'un bitmap de `size` pixels dont `read` lit une
+/// partie : la ligne du bas de `window` d'abord, sauf `top_down` ; des zéros
+/// hors du bitmap.
+fn write_lines(
+    (width, height): (u32, u32),
+    window: &Window,
+    format: &LineFormat,
+    mut read: impl FnMut(Rect, &mut [u32]) -> bool,
+    mut put: impl FnMut(u64, &[u8]) -> Result<(), NtStatus>,
+) -> Result<(), NtStatus> {
+    let bits = usize::from(format.bit_count);
+    let stride = dib_stride(format.width, format.bit_count);
+    // A row goes by pieces of a multiple of 32 pixels: whole words at any
+    // depth, whatever the width that the caller gives.
+    let mut pixels = tiles::scratch((format.width as usize).next_multiple_of(32)).ok_or(STATUS_NO_MEMORY)?;
+    let piece = pixels.len() / 32 * 32;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(piece * bits / 8).map_err(|_| STATUS_NO_MEMORY)?;
+    for line in 0..window.count {
+        let row = if window.top_down { line } else { window.count - 1 - line };
+        let y = window.top + i64::from(row);
+        let inside = (0..i64::from(height)).contains(&y);
+        let start = u64::from(line) * stride as u64;
+        for at in (0..stride).step_by(piece * bits / 8) {
+            let left = at * 8 / bits;
+            let right = (left + piece).min(format.width as usize).min(width as usize);
+            bytes.clear();
+            bytes.resize((stride - at).min(piece * bits / 8), 0);
+            if inside && left < right {
+                let source = &mut pixels[..right - left];
+                if !read(Rect::new(left as i32, y as i32, right as i32, y as i32 + 1), source) {
+                    return Err(STATUS_NO_MEMORY);
+                }
+                encode_pixels(source, format, &mut bytes);
+            }
+            put(start + at as u64, &bytes)?;
+        }
+    }
+    Ok(())
 }
 
 /// Ce que GetDIBits rend : le nombre de lignes, l'en-tête rempli, ce qui le
 /// suit (la table de deux couleurs d'une DIB de 1 bit, les masques de
-/// BI_BITFIELDS), et les lignes si l'appelant en veut.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// BI_BITFIELDS), et les lignes à écrire si l'appelant en veut.
+#[derive(Debug)]
 pub struct DibBits {
     pub lines: u32,
     pub header: BitmapInfoHeader32,
     pub after_header: Vec<u8>,
-    pub bits: Option<Vec<u8>>,
+    pub bits: Option<DibLines>,
 }
 
 static GET_DEPTH_REPORTED: AtomicBool = AtomicBool::new(false);
@@ -938,7 +957,8 @@ pub fn get_dibits(
         _ => Vec::new(),
     };
     let dib_height = header.height.unsigned_abs();
-    header.size_image = (dib_stride(header.width as u32, header.bit_count) * dib_height as usize) as u32;
+    let size = dib_stride(header.width as u32, header.bit_count) as u64 * u64::from(dib_height);
+    header.size_image = size as u32;
     if !want_bits || lines == 0 {
         return Ok(DibBits { lines, header, after_header, bits: None });
     }
@@ -946,10 +966,12 @@ pub fn get_dibits(
         // As ReactOS: a start past the DIB copies nothing and gives 1.
         return Ok(DibBits { lines: 1, header, after_header, bits: None });
     };
-    let Some(pixels) = surface.raw_pixels() else { return Err(0) };
-    let format = (header.width as u32, header.bit_count, &palette[..], masks);
-    let bits = encode_lines(&pixels, (width, height), top, count, format, header.height < 0);
-    Ok(DibBits { lines: count, header, after_header, bits: Some(bits) })
+    if !surface.has_pixels() {
+        return Err(0);
+    }
+    let format = LineFormat { width: header.width as u32, bit_count: header.bit_count, palette, masks };
+    let window = Window { top, count, top_down: header.height < 0 };
+    Ok(DibBits { lines: count, header, after_header, bits: Some(DibLines { surface, window, format }) })
 }
 
 fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
@@ -964,6 +986,86 @@ fn read_u16(bytes: &[u8], at: usize) -> Option<u16> {
 mod tests {
     use super::super::dib::PixelLayout;
     use super::*;
+
+    /// [`Dib::from_bits`], d'une copie de `bits`.
+    fn read(format: &DibFormat, bits: &[u8]) -> Option<Dib> {
+        Dib::from_bits(format, bits.to_vec())
+    }
+
+    /// Les octets de `lines` lignes, à partir de `top`, d'un bitmap de `size`
+    /// pixels ([`write_lines`]) : `width` pixels par ligne au format donné.
+    fn encode_lines(
+        pixels: &[u32],
+        size: (u32, u32),
+        top: i64,
+        lines: u32,
+        (width, bit_count, palette, masks): (u32, u16, &[ColorRef], [u32; 3]),
+        top_down: bool,
+    ) -> Vec<u8> {
+        let format = LineFormat { width, bit_count, palette: palette.to_vec(), masks };
+        let window = Window { top, count: lines, top_down };
+        let mut bytes = Vec::new();
+        let source = |area: Rect, out: &mut [u32]| {
+            assert_eq!(area.bottom, area.top + 1, "a line at a time");
+            let row = area.top as usize * size.0 as usize;
+            out.copy_from_slice(&pixels[row + area.left as usize..row + area.right as usize]);
+            true
+        };
+        let put = |at: u64, piece: &[u8]| {
+            assert_eq!(at, bytes.len() as u64, "one piece after the other");
+            bytes.extend_from_slice(piece);
+            Ok(())
+        };
+        write_lines(size, &window, &format, source, put).expect("written");
+        assert_eq!(bytes.len(), dib_stride(width, bit_count) * lines as usize);
+        bytes
+    }
+
+    #[test]
+    fn a_line_longer_than_a_tile_goes_by_pieces() {
+        // A line of a tile and a half, its pixels black but one in 7.
+        let width = tiles::TILE_PIXELS as u32 * 3 / 2 + 5;
+        let color = |x: u32| if x.is_multiple_of(7) { 0x00FF_FFFF } else { 0 };
+        let pixels: Vec<u32> = (0..width).map(color).collect();
+        let vga = default_palette(4);
+        let long = encode_lines(&pixels, (width, 1), 0, 1, (width, 1, &default_palette(1), [0; 3]), true);
+        let bit = |bytes: &[u8], x: u32| bytes[x as usize / 8] >> (7 - x % 8) & 1;
+        assert!((0..width).all(|x| bit(&long, x) == u8::from(x.is_multiple_of(7))), "1 bit");
+        let long = encode_lines(&pixels, (width, 1), 0, 1, (width, 4, &vga, [0; 3]), true);
+        let nibble = |x: u32| long[x as usize / 2] >> (4 * (1 - x % 2)) & 0xF;
+        assert!((0..width).all(|x| nibble(x) == if x.is_multiple_of(7) { 15 } else { 0 }), "4 bits");
+        let long = encode_lines(&pixels, (width, 1), 0, 1, (width, 24, &[], [0; 3]), true);
+        assert!((0..width as usize).all(|x| long[3 * x] == color(x as u32) as u8), "24 bits");
+    }
+
+    #[test]
+    fn only_the_lines_asked_for_are_read() {
+        // Two lines from line 5 of a bitmap of 40 000 x 60 000 of one bit.
+        let format = LineFormat { width: 40_000, bit_count: 32, palette: Vec::new(), masks: [0; 3] };
+        let window = Window { top: 5, count: 2, top_down: false };
+        let mut read = Vec::new();
+        let source = |area: Rect, out: &mut [u32]| {
+            assert_eq!((out.len(), out.len() <= tiles::TILE_PIXELS), (area.width(), true));
+            read.push((area.top, area.left, area.right));
+            true
+        };
+        let mut written = 0;
+        let put = |at: u64, bytes: &[u8]| {
+            assert_eq!(at, written);
+            written += bytes.len() as u64;
+            Ok(())
+        };
+        write_lines((40_000, 60_000), &window, &format, source, put).expect("written");
+        let half = tiles::TILE_PIXELS as i32;
+        assert_eq!(read, [(6, 0, half), (6, half, 40_000), (5, 0, half), (5, half, 40_000)], "the bottom one first");
+        assert_eq!(written, 2 * 40_000 * 4);
+        // The first error ends it: the caller's memory is not there.
+        let failed = write_lines((40_000, 60_000), &window, &format, |_, _| true, |_, _| Err(NtStatus(0xC000_0005)));
+        assert_eq!(failed, Err(NtStatus(0xC000_0005)));
+        // A bitmap that cannot be read says so.
+        let failed = write_lines((40_000, 60_000), &window, &format, |_, _| false, |_, _| Ok(()));
+        assert_eq!(failed, Err(STATUS_NO_MEMORY));
+    }
 
     /// Un BITMAPINFOHEADER de `width` × `height`, `bit_count` bits, suivi de
     /// la table `palette` (RGBQUAD).
@@ -993,11 +1095,11 @@ mod tests {
         assert_eq!((format.width, format.height, format.bottom_up, format.stride()), (3, 2, true, 4));
         // The bottom line first in memory: 1 0 1, then the top one: 0 1 0.
         let bits = [0b1010_0000, 0, 0, 0, 0b0100_0000, 0, 0, 0];
-        let dib = Dib::decode(&format, &bits).expect("enough bits");
+        let dib = read(&format, &bits).expect("enough bits");
         assert_eq!([dib.pixel(0, 0), dib.pixel(1, 0), dib.pixel(2, 0)], [Some(BLACK), Some(WHITE), Some(BLACK)]);
         assert_eq!([dib.pixel(0, 1), dib.pixel(1, 1), dib.pixel(2, 1)], [Some(WHITE), Some(BLACK), Some(WHITE)]);
         assert_eq!(dib.pixel(3, 0), None);
-        assert_eq!(Dib::decode(&format, &bits[..7]), None, "a line short");
+        assert_eq!(read(&format, &bits[..7]), None, "a line short");
     }
 
     #[test]
@@ -1005,22 +1107,19 @@ mod tests {
         let red = ColorRef::rgb(255, 0, 0);
         let format = DibFormat::parse(&info(2, -1, 4, &[BLACK, red]), DIB_RGB_COLORS).expect("valid");
         assert!(!format.bottom_up);
-        assert_eq!(Dib::decode(&format, &[0x10, 0, 0, 0]).and_then(|dib| dib.pixel(0, 0)), Some(red));
+        assert_eq!(read(&format, &[0x10, 0, 0, 0]).and_then(|dib| dib.pixel(0, 0)), Some(red));
         let format = DibFormat::parse(&info(2, -1, 4, &[BLACK, red]), DIB_RGB_COLORS).expect("valid");
-        let past = Dib::decode(&format, &[0x21, 0, 0, 0]).expect("a table shorter than the indices");
+        let past = read(&format, &[0x21, 0, 0, 0]).expect("a table shorter than the indices");
         assert_eq!((past.pixel(0, 0), past.pixel(1, 0)), (Some(BLACK), Some(red)), "black past the table");
         let format = DibFormat::parse(&info(1, 1, 24, &[]), DIB_RGB_COLORS).expect("valid");
         assert_eq!(
-            Dib::decode(&format, &[0x30, 0x20, 0x10, 0]).and_then(|dib| dib.pixel(0, 0)),
+            read(&format, &[0x30, 0x20, 0x10, 0]).and_then(|dib| dib.pixel(0, 0)),
             Some(ColorRef::rgb(0x10, 0x20, 0x30))
         );
         let format = DibFormat::parse(&info(1, 1, 32, &[]), DIB_RGB_COLORS).expect("valid");
-        assert_eq!(
-            Dib::decode(&format, &[1, 2, 3, 0xFF]).and_then(|dib| dib.pixel(0, 0)),
-            Some(ColorRef::rgb(3, 2, 1))
-        );
+        assert_eq!(read(&format, &[1, 2, 3, 0xFF]).and_then(|dib| dib.pixel(0, 0)), Some(ColorRef::rgb(3, 2, 1)));
         let format = DibFormat::parse(&info(1, 1, 16, &[]), DIB_RGB_COLORS).expect("valid");
-        assert_eq!(Dib::decode(&format, &[0x00, 0x7C, 0, 0]).and_then(|dib| dib.pixel(0, 0)), Some(red), "5-5-5");
+        assert_eq!(read(&format, &[0x00, 0x7C, 0, 0]).and_then(|dib| dib.pixel(0, 0)), Some(red), "5-5-5");
         let gray: Vec<ColorRef> = (0..=255).map(|level| ColorRef::rgb(level, level, level)).collect();
         let mut full = info(1, 1, 8, &gray);
         full[32..36].copy_from_slice(&0u32.to_le_bytes()); // biClrUsed 0: the full table.
@@ -1055,7 +1154,7 @@ mod tests {
         let format = DibFormat::parse(&v4, DIB_RGB_COLORS).expect("a V4 header with its masks");
         assert_eq!(format.masks, Some([0x00FF_0000, 0x0000_FF00, 0x0000_00FF]));
         assert_eq!(
-            Dib::decode(&format, &[0x30, 0x20, 0x10, 0x80]).and_then(|dib| dib.pixel(0, 0)),
+            read(&format, &[0x30, 0x20, 0x10, 0x80]).and_then(|dib| dib.pixel(0, 0)),
             Some(ColorRef::rgb(0x10, 0x20, 0x30))
         );
         // A BITMAPINFOHEADER followed by 5-6-5 masks, 16 bits.
@@ -1065,7 +1164,7 @@ mod tests {
             rgb565.extend_from_slice(&mask.to_le_bytes());
         }
         let format = DibFormat::parse(&rgb565, DIB_RGB_COLORS).expect("three masks after the header");
-        let green = Dib::decode(&format, &[0xE0, 0x07, 0, 0]).and_then(|dib| dib.pixel(0, 0));
+        let green = read(&format, &[0xE0, 0x07, 0, 0]).and_then(|dib| dib.pixel(0, 0));
         assert_eq!(green, Some(ColorRef::rgb(0, 255, 0)), "six bits of green");
         assert_eq!(DibFormat::parse(&rgb565[..48], DIB_RGB_COLORS), Err(ERROR_INVALID_PARAMETER), "a mask short");
         let mut indexed = info(1, 1, 8, &[BLACK]);
@@ -1171,11 +1270,11 @@ mod tests {
     #[test]
     fn a_dib_of_32_bits_keeps_its_alpha() {
         let format = DibFormat::parse(&info(2, -1, 32, &[]), DIB_RGB_COLORS).expect("valid");
-        let dib = Dib::decode(&format, &[1, 2, 3, 0x80, 4, 5, 6, 0xFF]).expect("one line");
+        let dib = read(&format, &[1, 2, 3, 0x80, 4, 5, 6, 0xFF]).expect("one line");
         assert_eq!((dib.alpha(0, 0), dib.alpha(1, 0)), (0x80, 0xFF));
         assert_eq!(dib.pixel(0, 0), Some(ColorRef::rgb(3, 2, 1)));
         let format = DibFormat::parse(&info(1, 1, 24, &[]), DIB_RGB_COLORS).expect("valid");
-        assert_eq!(Dib::decode(&format, &[1, 2, 3, 0]).map(|dib| dib.alpha(0, 0)), Some(0), "24 bits: no alpha");
+        assert_eq!(read(&format, &[1, 2, 3, 0]).map(|dib| dib.alpha(0, 0)), Some(0), "24 bits: no alpha");
     }
 
     /// Une DIB de 32 bits de `width` × |`height`| pixels, tous différents,
@@ -1195,18 +1294,22 @@ mod tests {
     }
 
     #[test]
-    fn a_dib_of_32_bits_kept_as_given_reads_as_decoded() {
+    fn only_a_dib_of_32_bits_without_masks_gives_its_words() {
         for (height, bitfields) in [(-5, false), (5, false), (5, true)] {
             let (format, bits) = bgra_dib(7, height, bitfields);
-            let decoded = Dib::decode(&format, &bits).expect("enough bits");
-            let kept = Dib::from_bits(&format, bits.clone()).expect("enough bits");
-            assert!(kept.bgra_line(0).is_some() && decoded.bgra_line(0).is_none());
-            for y in 0..6 {
-                for x in 0..8 {
-                    assert_eq!(kept.pixel(x, y), decoded.pixel(x, y), "({x}, {y}) of a DIB of height {height}");
-                    assert_eq!(kept.alpha(x, y), decoded.alpha(x, y), "the alpha of ({x}, {y})");
+            let dib = read(&format, &bits).expect("enough bits");
+            for y in 0..5 {
+                // The bottom line first in memory, unless the height is negative.
+                let line = if height < 0 { y } else { 4 - y } as usize * 28;
+                assert_eq!(dib.bgra_line(y), Some(&bits[line..line + 28]), "line {y} of a DIB of height {height}");
+                for x in 0..7 {
+                    let p = &bits[line + 4 * x as usize..][..4];
+                    assert_eq!(dib.pixel(x, y), Some(ColorRef::rgb(p[2], p[1], p[0])), "({x}, {y})");
+                    assert_eq!(dib.alpha(x, y), p[3], "the alpha of ({x}, {y})");
                 }
             }
+            assert_eq!((dib.bgra_line(5), dib.pixel(0, 5), dib.pixel(7, 0)), (None, None, None), "outside");
+            assert_eq!((dib.alpha(0, 5), dib.alpha(7, 0)), (0, 0));
             assert_eq!(Dib::from_bits(&format, bits[..bits.len() - 1].to_vec()), None, "a byte short");
         }
         // Another depth is read in colours.
@@ -1215,7 +1318,7 @@ mod tests {
         assert_eq!((dib.pixel(0, 0), dib.bgra_line(0)), (Some(ColorRef::rgb(0x10, 0x20, 0x30)), None));
     }
 
-    /// `dib` (kept as given) and its decoded copy painted by each path on a
+    /// The DIB `bits` painted by each path on a
     /// surface of `size` pixels (`stride` a line) filled with a pattern;
     /// gives what each left, the stretched path's first.
     fn paint_both(
@@ -1224,8 +1327,7 @@ mod tests {
         placement: &Placement,
         (format, bits): &(DibFormat, Vec<u8>),
     ) -> (Vec<u32>, Vec<u32>) {
-        let decoded = Dib::decode(format, bits).expect("enough bits");
-        let kept = Dib::from_bits(format, bits.clone()).expect("enough bits");
+        let dib = read(format, bits).expect("enough bits");
         let length = (stride * size.1) as usize;
         let pattern: Vec<u32> = (0..length as u32).map(|at| 0x5A00_0000 | at).collect();
         let mut stretched = pattern.clone();
@@ -1238,8 +1340,8 @@ mod tests {
                 bitmap
             }
         };
-        paint_stretched(&mut surface(&mut stretched), clip, placement, &decoded);
-        assert!(paint_direct(&mut surface(&mut direct), clip, placement, &kept), "the direct path: {placement:?}");
+        paint_stretched(&mut surface(&mut stretched), clip, placement, &dib);
+        assert!(paint_direct(&mut surface(&mut direct), clip, placement, &dib), "the direct path: {placement:?}");
         (stretched, direct)
     }
 
@@ -1308,8 +1410,9 @@ mod tests {
     #[test]
     fn the_direct_path_declines_what_it_does_not_copy() {
         let (format, bits) = bgra_dib(4, -4, false);
-        let kept = Dib::from_bits(&format, bits.clone()).expect("enough bits");
-        let decoded = Dib::decode(&format, &bits).expect("enough bits");
+        let kept = read(&format, &bits).expect("enough bits");
+        let format = DibFormat::parse(&info(4, -4, 24, &[]), DIB_RGB_COLORS).expect("valid");
+        let decoded = read(&format, &[0x55; 48]).expect("enough bits");
         let one_to_one = Placement { dst: (0, 0, 4, 4), src: (0, 0, 4, 4), monochrome: false, keep_alpha: false };
         let all = [Rect::new(0, 0, 4, 4)];
         let mut pixels = alloc::vec![0u32; 16];

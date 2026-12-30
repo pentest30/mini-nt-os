@@ -106,7 +106,8 @@ pub fn poly_poly_draw(hdc: u32, points: &[(i32, i32)], counts: &[usize], functio
         None => Vec::new(),
     };
     let rop3 = rop3_of_rop2(rop2);
-    state.draw(|surface| {
+    let area = Rect::around(figures.iter().flatten().copied(), pen.width).intersect(&rao.bounds());
+    state.draw_in(area, |surface| {
         for span in &spans {
             for part in &parts {
                 let area = part.intersect(span);

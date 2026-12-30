@@ -907,7 +907,8 @@ pub fn draw_caption(window: Option<&Window>, hdc: u32, rect: Rect, flags: u32) -
     let state = dc.state();
     let origin = crate::gdi::dc::logical_origin(&state, None);
     let clip = state.rao();
-    state.draw(|surface| crate::gdi::draw::paint(surface, &ops, origin, &clip));
+    let area = clip.bounds().intersect(&crate::gdi::draw::reach(&ops, origin));
+    state.draw_in(area, |surface| crate::gdi::draw::paint(surface, &ops, origin, &clip));
     Ok(true)
 }
 
