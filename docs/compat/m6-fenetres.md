@@ -2693,26 +2693,6 @@ leur MSG ; ils y avaient (0, 0).
 Le scénario `listview` fait un vrai clic droit sur le deuxième fichier d'une vue liste : il est seul sélectionné, et
 WM_CONTEXTMENU est à la place du curseur. Il compare aussi GetMessagePos et GetMessageTime à chaque message sorti.
 
-## Étape 61 : l'aperçu du panneau Affichage (GradientFill, DC_PEN) et les ellipses
-
-Vu à la main le 2026-12-30, en essayant le panneau Affichage ([`m6-affichage.md`](m6-affichage.md)). L'aperçu de l'onglet
-Appearance montrait ses fenêtres sans dégradé dans leurs titres et sans bords. L'écran de veille « Circles » restait noir.
-Trois dessins de GDI manquaient :
-
-- **GradientFill** (NtGdiGradientFill, `win32k::gdi::gradient`) : des rectangles dont la couleur va d'un sommet à l'autre, de
-  gauche à droite ou de haut en bas. La couleur suit son sommet, même quand le rectangle est donné de droite à gauche ; le
-  noyau de ReactOS part toujours du premier (un écart voulu : Windows 11, mesuré, suit le sommet). Au plus 8 192 sommets et 4 096
-  rectangles par appel : ReactOS n'a pas de limite, mais win32k est tenu jusqu'au dernier.
-- **DC_PEN** (`pen::STOCK_PENS`) : le stylo du système qui prend la couleur du DC. SetDCPenColor l'écrit dans les attributs du
-  DC sans appeler le noyau ; `dc::line_pen` l'y lit à chaque trait. GetStockObject rendait 0, et les traits se faisaient avec
-  le stylo d'avant.
-- **Ellipse** (NtGdiEllipse, `win32k::gdi::ellipse`) : la forme se calcule ligne par ligne, en entiers. Le contour prend le
-  stylo, le dedans le pinceau, et aucun pixel n'est peint deux fois (R2_NOT s'inverserait deux fois).
-
-**Limites.** Les triangles de GradientFill sont refusés (`ERROR_CALL_NOT_IMPLEMENTED`, journalisé une fois). Le contour
-pointillé d'une ellipse se dessine plein. Arc, Pie, Chord, RoundRect et `DC_BRUSH` manquent encore.
-
-Le scénario `polygons` relit les pixels de chacun dans une DIB section.
 ## Étape 61 : Ctrl et une lettre donnent leur caractère de contrôle (Ctrl+C et Ctrl+V dans un champ de saisie)
 
 Vu le 2026-12-30 dans « Create New Task » du gestionnaire des tâches : Ctrl+C puis Ctrl+V n'y collaient rien, quand
@@ -2811,3 +2791,23 @@ bitmap, donc `DISPATCH_LEVEL`, se tenait pendant tout ce temps ; il se rend main
 
 Le scénario `bitmap-big` fait ces appels l'un après l'autre, puis copie sur lui-même un bitmap plus grand qu'une tuile.
 Après chaque étape, il dessine dans un petit bitmap et le relit.
+## Étape 62 : l'aperçu du panneau Affichage (GradientFill, DC_PEN) et les ellipses
+
+Vu à la main le 2026-12-30, en essayant le panneau Affichage ([`m6-affichage.md`](m6-affichage.md)). L'aperçu de l'onglet
+Appearance montrait ses fenêtres sans dégradé dans leurs titres et sans bords. L'écran de veille « Circles » restait noir.
+Trois dessins de GDI manquaient :
+
+- **GradientFill** (NtGdiGradientFill, `win32k::gdi::gradient`) : des rectangles dont la couleur va d'un sommet à l'autre, de
+  gauche à droite ou de haut en bas. La couleur suit son sommet, même quand le rectangle est donné de droite à gauche ; le
+  noyau de ReactOS part toujours du premier (un écart voulu : Windows 11, mesuré, suit le sommet). Au plus 8 192 sommets et 4 096
+  rectangles par appel : ReactOS n'a pas de limite, mais win32k est tenu jusqu'au dernier.
+- **DC_PEN** (`pen::STOCK_PENS`) : le stylo du système qui prend la couleur du DC. SetDCPenColor l'écrit dans les attributs du
+  DC sans appeler le noyau ; `dc::line_pen` l'y lit à chaque trait. GetStockObject rendait 0, et les traits se faisaient avec
+  le stylo d'avant.
+- **Ellipse** (NtGdiEllipse, `win32k::gdi::ellipse`) : la forme se calcule ligne par ligne, en entiers. Le contour prend le
+  stylo, le dedans le pinceau, et aucun pixel n'est peint deux fois (R2_NOT s'inverserait deux fois).
+
+**Limites.** Les triangles de GradientFill sont refusés (`ERROR_CALL_NOT_IMPLEMENTED`, journalisé une fois). Le contour
+pointillé d'une ellipse se dessine plein. Arc, Pie, Chord, RoundRect et `DC_BRUSH` manquent encore.
+
+Le scénario `polygons` relit les pixels de chacun dans une DIB section.

@@ -17,7 +17,12 @@
  * 6. the grid of the icons and their font;
  * 7. the effects: the flat menus, the dragged windows, the smoothed fonts;
  * 8. what is refused: arrays and records that cannot be read, which change
- *    nothing; no colour at all is no error.
+ *    nothing; no colour at all is no error;
+ * 9. a colour and a higher caption, announced as the Apply button does, while
+ *    another thread, which has a window, does not read its messages for up to a
+ *    minute: the calls are back within ten seconds, and the frame of its window
+ *    follows when it reads them again. Both windows are painted again, though
+ *    nothing else asks for it.
  * Each result goes to the debug port (DbgPrint), where the scenario looks
  * for it.
  *
@@ -50,6 +55,7 @@ typedef unsigned char BYTE;
 #define COLOR_BACKGROUND 1
 #define COLOR_ACTIVECAPTION 2
 #define COLOR_WINDOW 5
+#define COLOR_APPWORKSPACE 12
 #define COLOR_GRADIENTACTIVECAPTION 27
 #define SM_CYCAPTION 4
 #define SM_CXICONSPACING 38
@@ -109,6 +115,12 @@ __declspec(dllimport) HANDLE __stdcall GetModuleHandleW(const WCHAR *name);
 __declspec(dllimport) void *__stdcall GetProcAddress(HANDLE module, const char *name);
 __declspec(dllimport) HANDLE __stdcall LoadLibraryW(const WCHAR *name);
 __declspec(dllimport) void __stdcall Sleep(DWORD milliseconds);
+__declspec(dllimport) DWORD __stdcall GetTickCount(void);
+__declspec(dllimport) HANDLE __stdcall CreateThread(void *security, DWORD stack, DWORD(__stdcall *start)(void *),
+                                                    void *param, DWORD flags, DWORD *id);
+__declspec(dllimport) HANDLE __stdcall CreateEventW(void *security, BOOL manual, BOOL set, const WCHAR *name);
+__declspec(dllimport) BOOL __stdcall SetEvent(HANDLE event);
+__declspec(dllimport) DWORD __stdcall WaitForSingleObject(HANDLE object, DWORD milliseconds);
 
 __declspec(dllimport) HANDLE __stdcall CreateDesktopW(const WCHAR *name, const WCHAR *device, void *mode, DWORD flags,
                                                       DWORD access, void *attributes);
@@ -132,6 +144,7 @@ __declspec(dllimport) BOOL __stdcall RegisterLogonProcess(DWORD process, BOOL lo
 __declspec(dllimport) BOOL __stdcall SetProcessWindowStation(HANDLE station);
 __declspec(dllimport) BOOL __stdcall SetSysColors(int count, const int *elements, const DWORD *values);
 __declspec(dllimport) BOOL __stdcall SetThreadDesktop(HANDLE desktop);
+__declspec(dllimport) BOOL __stdcall ShowWindow(HANDLE window, int command);
 __declspec(dllimport) BOOL __stdcall SwitchDesktop(HANDLE desktop);
 __declspec(dllimport) BOOL __stdcall SystemParametersInfoW(UINT action, UINT param, void *pv, UINT win_ini);
 
@@ -151,9 +164,11 @@ typedef BOOL(__stdcall *UPDATE_PER_USER)(DWORD reserved, BOOL enable);
 #define X 100
 #define Y 100
 #define W 400
+#define ITS_X (X + W + 50)
+#define SW_SHOWNOACTIVATE 4
 #define H 200
 
-static HANDLE screen;
+static HANDLE screen, desktop;
 static int colour_changes, setting_changes;
 static DWORD last_setting;
 
@@ -171,7 +186,7 @@ static LONG __stdcall window_procedure(HANDLE window, UINT message, DWORD wparam
 /* Like winlogon: the logon process, WinSta0, a desktop, on it. */
 static BOOL take_a_desktop(void)
 {
-    HANDLE station, desktop;
+    HANDLE station;
 
     if (!RegisterLogonProcess(GetCurrentProcessId(), 1))
         return 0;
@@ -198,6 +213,29 @@ static int client_height(HANDLE window)
     return rect.bottom;
 }
 
+/* A thread with a window, which reads no message until `released`. */
+static HANDLE its_window, created, released, followed;
+
+static DWORD __stdcall busy_thread(void *name)
+{
+    SetThreadDesktop(desktop);
+    its_window = CreateWindowExW(0, name, L"Busy", WS_OVERLAPPEDWINDOW, ITS_X, Y, W, H, 0, 0, 0, 0);
+    ShowWindow(its_window, SW_SHOWNOACTIVATE);
+    pump();
+    SetEvent(created);
+    WaitForSingleObject(released, 60000);
+    pump();
+    SetEvent(followed);
+    Sleep(0xFFFFFFFF);
+    return 0;
+}
+
+/* The caption of 40 pixels is painted down to its last lines. */
+static BOOL whole_caption(int x)
+{
+    return GetPixel(screen, x + W / 2, Y + 40) == GetPixel(screen, x + W / 2, Y + 10);
+}
+
 static BOOL same_text(const WCHAR *left, const WCHAR *right)
 {
     while (*left && *left == *right)
@@ -219,9 +257,9 @@ void __stdcall GuiStartup(void)
     REG_QUERY_VALUE query_value;
     UPDATE_PER_USER update_per_user;
     RECT all = {0, 0, 8, 8};
-    DWORD size, type, mask, error_colours, error_metrics;
+    DWORD size, type, mask, error_colours, error_metrics, ticks;
     BOOL set, got, same = 1, painted = 1, flat, flat_before, drag, smooth, gradient;
-    int i, before, mine;
+    int i, before, still, mine;
 
     if (!take_a_desktop()) {
         DbgPrint("[system-colors] no desktop: %lu\n", GetLastError());
@@ -334,6 +372,30 @@ void __stdcall GuiStartup(void)
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof read, &read, 0);
     DbgPrint("[system-colors] step 8: %d (%lu), %d (%lu), kept %d, no colour %d\n", set, error_colours, got,
              error_metrics, same && read.caption_height == 30, SetSysColors(0, 0, 0));
+
+    /* 9. Another thread is busy. */
+    created = CreateEventW(0, 0, 0, 0);
+    released = CreateEventW(0, 0, 0, 0);
+    followed = CreateEventW(0, 0, 0, 0);
+    CreateThread(0, 0, busy_thread, (void *)class.name, 0, 0);
+    same = WaitForSingleObject(created, 30000) == 0 && its_window;
+    before = client_height(its_window);
+    metrics.caption_height = 40;
+    mine = COLOR_APPWORKSPACE;
+    ticks = GetTickCount();
+    set = SetSysColors(1, &mine, values)
+        && SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof metrics, &metrics, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    ticks = GetTickCount() - ticks;
+    if (ticks >= 10000)
+        DbgPrint("[system-colors] step 9: the calls took %lu ms\n", ticks);
+    set = set && ticks < 10000;
+    still = before - client_height(its_window);
+    SetEvent(released);
+    got = WaitForSingleObject(followed, 30000) == 0;
+    pump();
+    DbgPrint("[system-colors] step 9: a busy thread %d, the calls back %d, its client area %d lower, then %d %d lower\n",
+             same, set, still, got, before - client_height(its_window));
+    DbgPrint("[system-colors] step 9: painted again: mine %d, its own %d\n", whole_caption(X), whole_caption(ITS_X));
 
     pump();
     DbgPrint("[system-colors] done\n");
