@@ -14,7 +14,7 @@ use super::locale::{user_key, DESKTOP_KEY, REG_SZ};
 
 /// SPIF_UPDATEINIFILE : le changement va aussi dans le profil de
 /// l'utilisateur.
-const SPIF_UPDATEINIFILE: u32 = 0x0001;
+pub(super) const SPIF_UPDATEINIFILE: u32 = 0x0001;
 
 /// SPIF_SENDCHANGE : SystemParametersInfo annonce le changement
 /// (WM_SETTINGCHANGE aux fenêtres de premier niveau).
@@ -35,7 +35,7 @@ static UNSUPPORTED_SPI_ACTIONS: super::ClassReport = super::ClassReport::new("Nt
 /// Écrit en `pv` les `bytes` d'une structure que l'appelant dit faire `size`
 /// octets (`uiParam`, 0 : pas dit) et dont il a rempli le `cbSize`
 /// (`with_cb_size`) ; FALSE et `ERROR_INVALID_PARAMETER` sinon.
-fn give_parameter(pv: u32, size: u32, bytes: &[u8], with_cb_size: bool) -> NtStatus {
+pub(super) fn give_parameter(pv: u32, size: u32, bytes: &[u8], with_cb_size: bool) -> NtStatus {
     let fail = || {
         let _ = win32k::set_last_error(abi::winerror::ERROR_INVALID_PARAMETER);
         NtStatus(0)
@@ -86,7 +86,7 @@ fn give_non_client_metrics(pv: u32, size: u32, bytes: &[u8]) -> NtStatus {
 
 /// Annonce le changement de l'action `action` à chaque fenêtre de premier
 /// niveau (WM_SETTINGCHANGE), si l'appelant le demande (`win_ini`).
-fn announce(action: u32, win_ini: u32) {
+pub(super) fn announce(action: u32, win_ini: u32) {
     if win_ini & SPIF_SENDCHANGE != 0 {
         if let Ok(thread) = win32k::convert_current_thread() {
             win32k::sent::broadcast(&thread, WM_SETTINGCHANGE, action, 0, SETTING_CHANGE_TIMEOUT_MS);
@@ -184,8 +184,6 @@ fn load_picture(path: &str) -> Result<win32k::wallpaper::Picture, NtStatus> {
 ///   octets ; `win32k::metrics::set_minimized_metrics`) ; `explorer` y
 ///   demande `ARW_HIDE` : réduites, ses fenêtres sortent de l'écran, sa
 ///   barre des tâches les montre ;
-/// - SPI_GETICONTITLELOGFONT : la police des titres d'icônes, Tahoma de 8
-///   points, la police par défaut d'une ListView ;
 /// - SPI_GETFOCUSBORDERWIDTH, SPI_GETFOCUSBORDERHEIGHT : l'épaisseur d'un
 ///   rectangle de focus (un UINT en `pvParam`, `uiParam` ignoré), que
 ///   DrawFocusRect lit avant ses quatre PatBlt ;
@@ -203,7 +201,10 @@ fn load_picture(path: &str) -> Result<win32k::wallpaper::Picture, NtStatus> {
 ///   du shell s'y redimensionne. Son `lParam` est nul (MSDN le permet) ;
 ///   ReactOS passe « Control Panel\Desktop » ;
 /// - SPI_GETDESKWALLPAPER, SPI_SETDESKWALLPAPER : le papier peint
-///   ([`give_desk_wallpaper`], [`set_desk_wallpaper`]).
+///   ([`give_desk_wallpaper`], [`set_desk_wallpaper`]) ;
+/// - les tailles, les polices et les effets
+///   ([`super::appearance::parameters_action`]), l'écran de veille
+///   ([`super::screensaver::parameters_action`]).
 ///
 /// FALSE et `ERROR_INVALID_PARAMETER` pour une taille fausse. Une autre
 /// action est journalisée une fois et rend FALSE
@@ -212,7 +213,7 @@ pub(super) fn nt_user_system_parameters_info(arguments: &[u32]) -> NtStatus {
     let [action, param, pv, win_ini] = arguments[..4] else { unreachable!("4 arguments") };
     match action {
         abi::user::SPI_GETNONCLIENTMETRICS => {
-            let metrics = win32k::metrics::non_client_metrics(&win32k::metrics::Parameters::DEFAULT);
+            let metrics = win32k::metrics::non_client_metrics(&win32k::metrics::parameters());
             give_non_client_metrics(pv, param, metrics.as_bytes())
         }
         abi::user::SPI_GETMINIMIZEDMETRICS => {
@@ -242,11 +243,8 @@ pub(super) fn nt_user_system_parameters_info(arguments: &[u32]) -> NtStatus {
             let _ = ke::usermem::copy_to_user(u64::from(pv), &20u32.to_le_bytes());
             NtStatus(u32::from(win32k::metrics::set_minimized_metrics(field(1), field(2), field(3), field(4)).is_ok()))
         }
-        abi::user::SPI_GETICONTITLELOGFONT => {
-            give_parameter(pv, param, win32k::metrics::system_font(400).as_bytes(), false)
-        }
         abi::user::SPI_GETFOCUSBORDERWIDTH | abi::user::SPI_GETFOCUSBORDERHEIGHT => {
-            let parameters = &win32k::metrics::Parameters::DEFAULT;
+            let parameters = win32k::metrics::parameters();
             let value = if action == abi::user::SPI_GETFOCUSBORDERWIDTH {
                 parameters.focus_border_width
             } else {
@@ -291,10 +289,12 @@ pub(super) fn nt_user_system_parameters_info(arguments: &[u32]) -> NtStatus {
                 NtStatus(0)
             }
         },
-        _ => {
-            UNSUPPORTED_SPI_ACTIONS.report(action);
-            let _ = win32k::set_last_error(ERROR_CALL_NOT_IMPLEMENTED);
-            NtStatus(0)
-        }
+        _ => super::appearance::parameters_action(action, param, pv, win_ini)
+            .or_else(|| super::screensaver::parameters_action(action, param, pv, win_ini))
+            .unwrap_or_else(|| {
+                UNSUPPORTED_SPI_ACTIONS.report(action);
+                let _ = win32k::set_last_error(ERROR_CALL_NOT_IMPLEMENTED);
+                NtStatus(0)
+            }),
     }
 }
