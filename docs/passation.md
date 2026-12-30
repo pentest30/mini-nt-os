@@ -1,7 +1,14 @@
 # Notes de passation
 
+- **Un programme figé ne bloque plus « Apply » du panneau Affichage** (`claude/panneau-affichage-suite`, M6, `win32k`,
+  `ntoskrnl` ; [`compat/m6-affichage.md`](compat/m6-affichage.md#les-couleurs-les-tailles-et-les-polices)). Deux remarques de
+  la revue de la PR 389, traitées après sa fusion.
+  - **Fait** : la fenêtre d'un autre thread refait son cadre elle-même, quand il lit sa file, et se repeint. Un premier effet
+    enregistré ne coupe plus les autres à la session suivante.
+  - **Vérifié** le 2026-12-30 (Intel, WHPX) : `system-colors`, avec un thread qui ne lit plus ses messages, et
+    `desktop-appearance`.
 - **L'aperçu du panneau Affichage est complet** (`claude/apercu-apparence`, M6, `win32k`, `ntoskrnl`, `abi` ;
-  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 61). L'onglet Appearance montrait ses fenêtres sans dégradé ni
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 62). L'onglet Appearance montrait ses fenêtres sans dégradé ni
   bords, et l'écran de veille « Circles » restait noir.
   - **Fait** : GradientFill (des rectangles), le stylo `DC_PEN` et sa couleur, Ellipse.
   - **Vérifié** le 2026-12-30 (Intel, WHPX) : `polygons`, qui relit les pixels de chaque dessin.
@@ -24,8 +31,7 @@
   - **Vérifié** le 2026-12-30 (Intel, WHPX) : `screen-saver` et `desktop-screensaver` (le vrai panneau, au clavier, puis
     une coupure de courant après laquelle plus rien n'est tapé) ; à la main, l'aperçu en petit et en grand.
   - **À savoir** : `winlogon` lit toujours « éteint ». Il a son propre décompte, et lancerait un second écran de veille.
-  - **Pas fait** : le mot de passe au retour, que le `msgina` de ReactOS ne demande jamais. L'écran de veille « Circles » reste
-    noir : il manque NtGdiEllipse.
+  - **Pas fait** : le mot de passe au retour, que le `msgina` de ReactOS ne demande jamais.
   - **Ensuite** : les thèmes visuels, étudiés et pas écrits
     ([ce qu'il faut](compat/m6-affichage.md#les-thèmes-visuels--ce-quil-faut)). Le mainteneur décide.
 

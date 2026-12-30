@@ -109,8 +109,9 @@ redonne les 31 couleurs, une à une. Un profil neuf n'en a aucune : le bureau ga
 - **Une couleur du système ne change pas de pinceau.** Les programmes gardent le handle que GetSysColorBrush leur a donné :
   le noyau remplace l'objet derrière ce handle.
 - **Les titres, les menus et les barres d'état** prennent les polices du profil. Une taille de titre qui change refait le
-  cadre de chaque fenêtre (SWP_FRAMECHANGED) et la repeint (ReactOS y laisse l'ancien titre). Celle d'un autre thread le refait elle-même, quand il lit sa file
-  (`queue::QueueEvent::FrameChanged`) : ReactOS l'attend, et un programme qui ne répond plus y bloque « Apply ».
+  cadre de chaque fenêtre (SWP_FRAMECHANGED) et la repeint (ReactOS y laisse l'ancien titre). Celle d'un autre thread le
+  refait elle-même, quand il lit sa file (`queue::QueueEvent::FrameChanged`) : ReactOS l'attend, et un programme qui ne
+  répond plus y bloque « Apply ».
 - **Un premier effet enregistré garde les autres.** Sans `UserPreferencesMask` dans le profil, le noyau part du masque par
   défaut ; ReactOS part de 0, et un seul réglage éteint tous les autres à la session suivante.
 - **`userinit` redonne des couleurs déjà en place** : rien n'est repeint quand rien ne change.
@@ -132,8 +133,6 @@ titre de 18 pixels au lieu de 19, et des icônes tous les 75 pixels au lieu de 6
 
 - Les effets (animation et fondu des menus, ombres, contenu pendant un déplacement, lissage des polices, lettres
   soulignées) : le choix est gardé et relu, mais Mino dessine comme avant.
-- L'aperçu en petit de l'onglet n'a ni les dégradés des titres (NtGdiGradientFill), ni les bords des fenêtres et du bouton
-  (`DC_PEN`, un stylo du système que Mino ne crée pas).
 
 ## L'écran de veille
 
@@ -181,7 +180,6 @@ disques qui portent tout l'arbre de ReactOS (`cargo xtask image --apps`).
 
 - **Le mot de passe au retour** (« Ask for password on resume ») : la case est gardée, sans effet. Le `msgina` de ReactOS ne
   verrouille jamais la session à la fin d'un écran de veille (WlxScreenSaverNotify), un manque de ReactOS.
-- L'écran de veille « Circles » reste noir : il dessine par Ellipse, que Mino n'a pas (NtGdiEllipse).
 - Le bouton « Power... » ouvre la gestion d'énergie, que Mino n'a pas.
 
 ## Les thèmes visuels : ce qu'il faut
@@ -194,7 +192,7 @@ lisent et les dessinent sans le noyau (`GdiDrawStream` est fait dans `gdi32`). I
 |---|---|---|
 | Les crochets d'`uxtheme` dans chaque programme : NtUserRegisterUserApiHook, NtUserUnregisterUserApiHook, le drapeau `SRVINFO_APIHOOK`, le rappel ClientLoadLibrary de `user32`, l'ordre de charger ou de rendre la DLL envoyé aux threads | `win32k`, `ntoskrnl` | moyen |
 | Les fenêtres qui ne sont pas des rectangles : NtUserSetWindowRgn avec une région. Un thème arrondit ainsi les coins de chaque titre, et `explorer` ses menus. Les régions visibles, le dessin et le clic doivent en tenir compte | `win32k` | le plus gros |
-| NtGdiExtCreateRegion, NtUserTrackMouseEvent (le bouton du titre qui s'éclaire sous la souris), NtGdiGradientFill | `win32k` | petit |
+| NtGdiExtCreateRegion, NtUserTrackMouseEvent (le bouton du titre qui s'éclaire sous la souris) | `win32k` | petit |
 | Le service Themes (`shsvcs.dll`, chargé aussi par `winlogon`) et les fichiers des thèmes | `xtask`, `mkhive` | petit |
 
 Les régions servent aussi sans thème : un programme à la fenêtre ronde ou découpée se montre aujourd'hui en rectangle.
