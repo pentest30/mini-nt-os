@@ -6,9 +6,9 @@
   changent aussitôt, et le thème est là après un redémarrage.
   - **Fait** : le crochet d'API de USER, par lequel `uxtheme` dessine dans chaque programme ; TrackMouseEvent, UnregisterClass,
     GetDIBColorTable, ExcludeClipRect, les pinceaux de tout bitmap.
-  - **À trancher par le mainteneur** : [ADR-037](03-decisions.md#adr-037--thèmes-visuels--le-crochet-duxtheme-est-enregistré-par-une-dll-de-mino-que-winlogon-charge-au-démarrage),
-    proposée. Une petite DLL de Mino, `MINOTHEM.DLL`, enregistre `uxtheme` à la place du service Themes, que le `user32` de
-    ReactOS refuse sous la version d'XP. Aucun binaire de ReactOS n'est modifié.
+  - **Décidé** : [ADR-037](03-decisions.md#adr-037--thèmes-visuels--le-crochet-duxtheme-est-enregistré-par-une-dll-de-mino-que-winlogon-charge-au-démarrage),
+    acceptée par le mainteneur le 2026-12-30. Une petite DLL de Mino, `MINOTHEM.DLL`, enregistre `uxtheme` à la place du
+    service Themes, que le `user32` de ReactOS refuse sous la version d'XP. Aucun binaire de ReactOS n'est modifié.
   - **Vérifié** le 2026-12-30 : `visual-styles`, `track-mouse`, `desktop-theme` (nouveaux), `bitmap`,
     `class-null-instance`, `desktop-appearance`, `callwndproc`, `caption`, `cbt-hook`, `close-button` et `cursor` (Intel, WHPX) ;
     les tests hôte de `win32k`, `abi` et `xtask` ; à la main, les quatre thèmes l'un après l'autre dans une même session, le

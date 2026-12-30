@@ -540,7 +540,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `desktop-screensaver` (le panneau, une minute, une coupure de courant, et l'écran de veille revient).
   Ses thèmes visuels, les quatre de ReactOS : `uxtheme` dessine les fenêtres dans chaque programme, par le crochet d'API de
   USER (`win32k::apihook`). `MINOTHEM.DLL` (`tests/native/minotheme.c`), que `winlogon` charge au démarrage, l'enregistre à la
-  place du service Themes (ADR-037 proposée : `uxtheme` prend sous 5.1 une forme de RegisterUserApiHook que le `user32` de
+  place du service Themes (ADR-037 acceptée : `uxtheme` prend sous 5.1 une forme de RegisterUserApiHook que le `user32` de
   ReactOS n'a pas) ; les thèmes et `comctl32` 5.82 et 6 (`winsxs`) sur les disques du bureau ; scénarios `visual-styles`
   (`tests/native/theme1.c`) et `desktop-theme` (le vrai panneau, une coupure de courant, le thème encore là).
   M6, étape 60 : les pinceaux d'un motif monochrome de 8 × 8 pixels (`brush::pattern_of`, lu à la création) et leur origine

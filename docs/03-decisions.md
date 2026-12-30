@@ -51,7 +51,7 @@ renumérote la sienne.
 | 034 | La fin d'un thread est livrée à son retour en mode utilisateur : un service en cours rend toujours la main | Proposée (scénario `thread-kill`) |
 | 035 | Réseau : la pile TCP/IP est `smoltcp`, dans le noyau, derrière une crate de Mino | Acceptée |
 | 036 | Disques AHCI et NVMe : Mino n'écrit que dans la partition GPT qui porte son nom, tout le reste est en lecture seule | Acceptée |
-| 037 | Thèmes visuels : le crochet d'`uxtheme` est enregistré par une DLL de Mino, que `winlogon` charge au démarrage | **Proposée** (scénarios `visual-styles` et `desktop-theme`) |
+| 037 | Thèmes visuels : le crochet d'`uxtheme` est enregistré par une DLL de Mino, que `winlogon` charge au démarrage | Acceptée |
 
 ---
 
@@ -1601,7 +1601,8 @@ le même avant et après. Un essai sur un vrai PC est au mainteneur.
 
 ## ADR-037 — Thèmes visuels : le crochet d'`uxtheme` est enregistré par une DLL de Mino, que `winlogon` charge au démarrage
 
-**Statut.** Proposée le 2026-12-30.
+**Statut.** Acceptée par le mainteneur le 2026-12-30 (« J'accepte l'ADR »), le jour de sa proposition. Les scénarios
+`visual-styles` et `desktop-theme` la vérifient sous QEMU.
 
 **Contexte.** ReactOS dessine ses thèmes visuels par `uxtheme.dll`. Pour prendre la place du cadre que peint le noyau, cette DLL
 doit entrer dans chaque programme qui a des fenêtres : un processus l'enregistre une fois par RegisterUserApiHook, et `user32`
