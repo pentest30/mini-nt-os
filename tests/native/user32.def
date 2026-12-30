@@ -5,6 +5,7 @@
 LIBRARY user32.dll
 EXPORTS
 GetClassNameW@12
+GetKeyboardLayout@4
 MessageBoxW@16
 GetClassNameA@12
 AdjustWindowRectEx@16

@@ -198,8 +198,10 @@ pub(super) fn nt_user_wait_message(_arguments: &[u32]) -> NtStatus {
 /// `ONEPARAM_ROUTINE_WINDOWFROMDC` : la fenêtre d'un DC du cache (0 sinon,
 /// `win32k::dce::window_from_dc`) ;
 /// `ONEPARAM_ROUTINE_ENUMCLIPBOARDFORMATS` : EnumClipboardFormats, le
-/// format qui suit `Param` (`super::clipboard::enum_clipboard_formats`). Une
-/// autre rend 0 et `ERROR_CALL_NOT_IMPLEMENTED`, journalisée une fois.
+/// format qui suit `Param` (`super::clipboard::enum_clipboard_formats`) ;
+/// `ONEPARAM_ROUTINE_GETKEYBOARDLAYOUT` : GetKeyboardLayout, le HKL du
+/// thread `Param` (`win32k::keyboard::thread_layout`). Une autre rend 0 et
+/// `ERROR_CALL_NOT_IMPLEMENTED`, journalisée une fois.
 pub(super) fn nt_user_call_one_param(arguments: &[u32]) -> NtStatus {
     let (param, routine) = (arguments[0], arguments[1]);
     match routine {
@@ -219,6 +221,7 @@ pub(super) fn nt_user_call_one_param(arguments: &[u32]) -> NtStatus {
             NtStatus(queue::status(&current(), flags))
         }
         abi::user::ONEPARAM_ROUTINE_GETINPUTEVENT => NtStatus(queue::input_event(&current(), param)),
+        abi::user::ONEPARAM_ROUTINE_GETKEYBOARDLAYOUT => NtStatus(win32k::keyboard::thread_layout(&current(), param)),
         abi::user::ONEPARAM_ROUTINE_ENUMCLIPBOARDFORMATS => super::clipboard::enum_clipboard_formats(param),
         abi::user::ONEPARAM_ROUTINE_WINDOWFROMDC => NtStatus(win32k::dce::window_from_dc(param)),
         abi::user::ONEPARAM_ROUTINE_BEGINDEFERWNDPOS => match win32k::deferpos::begin(param as i32) {

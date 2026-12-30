@@ -1608,6 +1608,9 @@ pub const ONEPARAM_ROUTINE_GETQUEUESTATUS: u32 = 0x2B;
 /// MsgWaitForMultipleObjects (NtUserxMsqSetWakeMask; the parameter is
 /// MAKELONG(wake mask, MWMO_* flags)).
 pub const ONEPARAM_ROUTINE_GETINPUTEVENT: u32 = 0x27;
+/// ONEPARAM_ROUTINE_GETKEYBOARDLAYOUT: GetKeyboardLayout, of the thread whose
+/// ID is the parameter (0: the caller).
+pub const ONEPARAM_ROUTINE_GETKEYBOARDLAYOUT: u32 = 0x28;
 /// MWMO_INPUTAVAILABLE: MsgWaitForMultipleObjectsEx also returns for input
 /// already in the queue (its wake bits), not only for new input.
 pub const MWMO_INPUTAVAILABLE: u16 = 0x0004;

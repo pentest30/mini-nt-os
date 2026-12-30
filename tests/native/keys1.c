@@ -13,8 +13,10 @@
  * (GetKeyNameTextW); then it takes the keyboard from its
  * window (SetFocus(NULL)): the next key is a system key (WM_SYSKEYDOWN)
  * for the active window, after which it gives the keyboard back and ends
- * with EXIT_STATUS. Each result goes to the debug port (DbgPrint), where
- * the scenario looks for it.
+ * with EXIT_STATUS. Before its window, a second thread, which loads no
+ * layout, asks for its own (GetKeyboardLayout), as Firefox 3.6 does to
+ * build its key tables. Each result goes to the debug port (DbgPrint),
+ * where the scenario looks for it.
  *
  * Built by `cargo xtask` (xtask/src/native.rs) without a C runtime:
  * -nostdlib, entry point GuiStartup.
@@ -109,10 +111,16 @@ typedef struct {
 
 __declspec(dllimport) unsigned long __cdecl DbgPrint(const char *format, ...);
 
+__declspec(dllimport) BOOL __stdcall CloseHandle(HANDLE object);
+__declspec(dllimport) HANDLE __stdcall CreateEventW(void *attributes, BOOL manual, BOOL state, const WCHAR *name);
+__declspec(dllimport) HANDLE __stdcall CreateThread(void *attributes, DWORD stack, DWORD(__stdcall *start)(void *),
+                                                    void *parameter, DWORD flags, DWORD *id);
 __declspec(dllimport) void __stdcall ExitProcess(UINT code);
 __declspec(dllimport) DWORD __stdcall GetCurrentProcessId(void);
 __declspec(dllimport) HINSTANCE __stdcall GetModuleHandleW(const WCHAR *name);
 __declspec(dllimport) DWORD __stdcall GetLastError(void);
+__declspec(dllimport) BOOL __stdcall SetEvent(HANDLE event);
+__declspec(dllimport) DWORD __stdcall WaitForSingleObject(HANDLE object, DWORD milliseconds);
 
 __declspec(dllimport) HDESK __stdcall CreateDesktopW(const WCHAR *name, const WCHAR *device, void *mode, DWORD flags,
                                                      DWORD access, void *attributes);
@@ -126,6 +134,7 @@ __declspec(dllimport) HDC __stdcall BeginPaint(HWND window, PAINTSTRUCT *paint);
 __declspec(dllimport) BOOL __stdcall EndPaint(HWND window, const PAINTSTRUCT *paint);
 __declspec(dllimport) LRESULT __stdcall DispatchMessageW(const MSG *message);
 __declspec(dllimport) SHORT __stdcall GetAsyncKeyState(int key);
+__declspec(dllimport) HKL __stdcall GetKeyboardLayout(DWORD thread);
 __declspec(dllimport) BOOL __stdcall GetKeyboardState(BYTE *state);
 __declspec(dllimport) int __stdcall GetKeyNameTextW(LONG l, WCHAR *buffer, int size);
 __declspec(dllimport) SHORT __stdcall GetKeyState(int key);
@@ -227,6 +236,54 @@ static void report(void)
     key_name("60", 0x00600000, 16);
 }
 
+/* What a thread that loaded no layout has: the layout of its first call to
+   win32k, in GetKeyboardLayout and in its TEB (the CLIENTINFO at 0x6CC: hKL
+   at 0x64, CodePage at 0x68), from the start. */
+static HKL seen_layout, seen_client_layout;
+static unsigned short seen_code_page;
+static HANDLE seen, leave;
+
+static DWORD __stdcall other_thread(void *parameter)
+{
+    BYTE *teb;
+
+    (void)parameter;
+    __asm__("movl %%fs:0x18, %0" : "=r"(teb));
+    seen_layout = GetKeyboardLayout(0);
+    seen_client_layout = *(HKL *)(teb + 0x6CC + 0x64);
+    seen_code_page = *(unsigned short *)(teb + 0x6CC + 0x68);
+    SetEvent(seen);
+    WaitForSingleObject(leave, 10000);
+    return 0;
+}
+
+/* GetKeyboardLayout against `layout`, the one the program activated: its
+   own, that of another thread, asked there then from here, and that of a
+   thread that does not exist (no thread has an odd ID). */
+static void ask_layouts(HKL layout)
+{
+    HANDLE thread;
+    DWORD id = 0;
+    HKL from_here;
+
+    seen = CreateEventW(0, 1, 0, 0);
+    leave = CreateEventW(0, 1, 0, 0);
+    thread = CreateThread(0, 0, other_thread, 0, 0, &id);
+    if (!thread || WaitForSingleObject(seen, 10000)) {
+        DbgPrint("[keys] the other thread did not answer\n");
+        return;
+    }
+    from_here = GetKeyboardLayout(id);
+    DbgPrint("[keys] GetKeyboardLayout: this thread's %s; another thread's %s there, %s from here, %s in its TEB, "
+             "code page %u; no thread's %p\n",
+             GetKeyboardLayout(0) == layout ? "yes" : "NO", seen_layout == layout ? "yes" : "NO",
+             from_here == layout ? "yes" : "NO", seen_client_layout == layout ? "yes" : "NO", seen_code_page,
+             GetKeyboardLayout(GetCurrentProcessId()));
+    SetEvent(leave);
+    WaitForSingleObject(thread, 10000);
+    CloseHandle(thread);
+}
+
 static LRESULT __stdcall keys_procedure(HWND window, UINT message, WPARAM w, LPARAM l)
 {
     PAINTSTRUCT paint;
@@ -293,6 +350,7 @@ DWORD __stdcall GuiStartup(void)
         ExitProcess(1);
     layout = LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE);
     DbgPrint("[keys] LoadKeyboardLayoutW: %s\n", layout ? "loaded" : "none");
+    ask_layouts(layout);
     memset(&class_info, 0, sizeof class_info);
     class_info.cbSize = sizeof class_info;
     class_info.lpfnWndProc = keys_procedure;
