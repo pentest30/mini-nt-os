@@ -44,7 +44,7 @@
   - **À savoir** : `winlogon` lit toujours « éteint ». Il a son propre décompte, et lancerait un second écran de veille.
   - **Pas fait** : le mot de passe au retour, que le `msgina` de ReactOS ne demande jamais.
   - **Ensuite** : les thèmes visuels, étudiés et pas écrits
-    ([ce qu'il faut](compat/m6-affichage.md#les-thèmes-visuels--ce-quil-faut)). Le mainteneur décide.
+    ([ce qu'il faut](compat/m6-affichage.md#les-thèmes-visuels)). Le mainteneur décide.
 
 - **Un PC chargé n'arrête plus le démarrage sur l'auto-test du quantum** (`claude/dreamy-euclid-342b73`, M9, `ke`, `ntoskrnl`,
   `hal` ;
