@@ -227,6 +227,7 @@ __declspec(dllimport) HBITMAP __stdcall CreateBitmap(int width, int height, UINT
 __declspec(dllimport) HBITMAP __stdcall CreateCompatibleBitmap(HDC dc, int width, int height);
 __declspec(dllimport) HGDIOBJ __stdcall GetStockObject(int index);
 __declspec(dllimport) BOOL __stdcall PatBlt(HDC dc, int x, int y, int width, int height, DWORD rop);
+__declspec(dllimport) UINT __stdcall GetDIBColorTable(HDC dc, UINT start, UINT count, DWORD *colours);
 __declspec(dllimport) int __stdcall GetDIBits(HDC dc, HBITMAP bitmap, UINT start, UINT lines, void *bits, BITMAPINFO *info,
                                               UINT usage);
 __declspec(dllimport) COLORREF __stdcall GetNearestColor(HDC dc, COLORREF color);
@@ -241,6 +242,9 @@ __declspec(dllimport) HBITMAP __stdcall CreateDIBitmap(HDC dc, const BITMAPINFOH
 __declspec(dllimport) BOOL __stdcall GdiAlphaBlend(HDC dest, int x, int y, int width, int height, HDC source,
                                                    int x_source, int y_source, int width_source, int height_source,
                                                    BLENDFUNCTION blend);
+__declspec(dllimport) BOOL __stdcall GdiTransparentBlt(HDC dest, int x, int y, int width, int height, HDC source,
+                                                       int x_source, int y_source, int source_width,
+                                                       int source_height, UINT transparent);
 __declspec(dllimport) int __stdcall IntersectClipRect(HDC dc, int left, int top, int right, int bottom);
 __declspec(dllimport) COLORREF __stdcall SetBkColor(HDC dc, COLORREF color);
 __declspec(dllimport) BOOL __stdcall SetBrushOrgEx(HDC dc, int x, int y, POINT *old);
@@ -696,6 +700,8 @@ typedef struct {
    text colour, white its background colour); a DIB section of 4 bits
    (indices in its table, the nearest colour; GetObject; GetDIBits of 4
    bits: its own table, the VGA table of a bitmap without one);
+   GetDIBColorTable, by which gdi32's CreateCompatibleBitmap gives the copy
+   of a DIB section its colours (a theme's status bar came out red);
    CreateDIBitmap keeping the alpha of a DIB of 32 bits; GdiAlphaBlend with
    the alpha of each pixel (premultiplied). */
 static void check_mono_indexed_alpha(void)
@@ -704,7 +710,7 @@ static void check_mono_indexed_alpha(void)
     DWORD *colour_bits, *source_bits, got = 0;
     BYTE *four_bits, mono_byte[4] = {0}, four_got[4] = {0};
     HBITMAP colour = dib_section(2, -1, &colour_bits), source = dib_section(2, -1, &source_bits);
-    HBITMAP mono = CreateBitmap(2, 1, 1, 1, 0), four, made;
+    HBITMAP mono = CreateBitmap(2, 1, 1, 1, 0), four, made, copy;
     HGDIOBJ old_colour, old_mono, old_four;
     HBRUSH red = CreateSolidBrush(RGB(250, 10, 0));
     BITMAPINFO16 info4;
@@ -712,6 +718,8 @@ static void check_mono_indexed_alpha(void)
     DIBSECTION section;
     BLENDFUNCTION blend = {0, 0, 255, 1};
     DWORD alpha_pixel = 0x80402010;
+    DWORD table[16] = {0}, copied[2] = {0};
+    UINT count, of_copy, of_colours;
     BOOL blended;
 
     if (!colour_dc || !mono_dc || !four_dc || !colour || !source || !mono || !red) {
@@ -754,6 +762,16 @@ static void check_mono_indexed_alpha(void)
              "red %06lx\n",
              section.dsBm.bmBitsPixel, section.dsBmih.biClrUsed, four_bits ? four_bits[0] : 0xEE, four_got[0],
              info4.bmiColors[1]);
+    count = GetDIBColorTable(four_dc, 1, 256, table);
+    copy = CreateCompatibleBitmap(four_dc, 2, 1);
+    SelectObject(four_dc, copy);
+    of_copy = GetDIBColorTable(four_dc, 1, 2, copied);
+    SelectObject(four_dc, four);
+    DeleteObject(copy);
+    of_colours = GetDIBColorTable(colour_dc, 0, 256, info4.bmiColors);
+    DbgPrint("[bitmap] GetDIBColorTable: %u from the second, %08lx %08lx %08lx; of its copy: %u, %08lx %08lx; of 32 "
+             "bits: %u\n",
+             count, table[0], table[1], table[2], of_copy, copied[0], copied[1], of_colours);
     memset(&info4, 0, sizeof info4);
     info4.bmiHeader.biSize = sizeof info4.bmiHeader;
     info4.bmiHeader.biWidth = 2;
@@ -777,6 +795,10 @@ static void check_mono_indexed_alpha(void)
     colour_bits[0] = colour_bits[1] = 0x00C8C8C8;
     blended = GdiAlphaBlend(colour_dc, 0, 0, 2, 1, mono_dc, 0, 0, 2, 1, blend);
     DbgPrint("[bitmap] GdiAlphaBlend: %d, %08lx %08lx\n", blended, colour_bits[0], colour_bits[1]);
+    /* GdiDrawStream copies the corners of an image first: 0 x 0 for a visual
+       style that has no margins, and it draws nothing more if that fails. */
+    blended = GdiTransparentBlt(colour_dc, 0, 0, 0, 0, mono_dc, 0, 0, 0, 0, 0xFF00FF);
+    DbgPrint("[bitmap] GdiTransparentBlt of nothing: %d, %08lx %08lx\n", blended, colour_bits[0], colour_bits[1]);
 
     SelectObject(colour_dc, old_colour);
     SelectObject(mono_dc, old_mono);

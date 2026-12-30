@@ -349,6 +349,16 @@ pub fn windows_of(pti: u32) -> Vec<Arc<Window>> {
     windows.into_iter().filter(|window| window.pti == pti && window.is_alive()).collect()
 }
 
+/// Une fenêtre est de la classe `class` (`cWndReferenceCount`) ; jusqu'à la fin
+/// de sa destruction ([`release`]).
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn any_of_class(class: &Arc<Class>) -> bool {
+    let windows: Vec<Arc<Window>> = WINDOWS.lock().values().filter_map(Weak::upgrade).collect();
+    windows.iter().any(|window| window.class.as_ref().is_some_and(|other| Arc::ptr_eq(other, class)))
+}
+
 /// UserGetWindowObject : la fenêtre de handle `handle`, si elle vit ; un
 /// handle de génération 0 ou `0xFFFF` vaut pour celle de son entrée.
 ///

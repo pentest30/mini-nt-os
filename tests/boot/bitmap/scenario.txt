@@ -31,9 +31,12 @@
 #   gives white) and back (black: the destination's text colour, white: its
 #   background colour); a DIB section of 4 bits (painted near red: the index
 #   of red in its table; GetObject; GetDIBits of 4 bits: its table, or the
-#   VGA one, silver before gray); CreateDIBitmap keeping the alpha;
-#   GdiAlphaBlend with each pixel's alpha (0x40 premultiplied over 0xC8 at
-#   0x80: 0xA3);
+#   VGA one, silver before gray; GetDIBColorTable, the table gdi32 copies to
+#   the bitmap CreateCompatibleBitmap makes of it: a theme's status bar was
+#   red without it); CreateDIBitmap keeping the alpha; GdiAlphaBlend with each
+#   pixel's alpha (0x40 premultiplied over 0xC8 at 0x80: 0xA3);
+#   GdiTransparentBlt of 0x0 pixels, a success that draws nothing: gdi32 gives
+#   up the whole image of a theme if it fails;
 # - CreateCompatibleBitmap of a memory DC: gdi32 makes a DIB section in a DC
 #   holding one (DC_DIBSECTION in its attributes), and asks the kernel in a
 #   DC holding a bitmap of the kernel (CreateBitmap), which is not a DIB
@@ -84,9 +87,11 @@ expect = [bitmap] GetDIBits of a monochrome bitmap: 2, colours 000000 ffffff, ro
 expect = [bitmap] StretchDIBits of 5-6-5 bit fields: 1, pixel 0000ff00
 expect = [bitmap] BitBlt to monochrome: 80; back to colours: 0000ff00 000000ff
 expect = [bitmap] a DIB section of 4 bits: 4 bits, 16 colours; painted near red: 10; GetDIBits: 10, its red ff0000
+expect = [bitmap] GetDIBColorTable: 15 from the second, 00ff0000 0000ff00 00000000; of its copy: 2, 00ff0000 0000ff00; of 32 bits: 0
 expect = [bitmap] the default table of 4 bits: c0c0c0 808080 ff0000
 expect = [bitmap] CreateDIBitmap of 32 bits: a bitmap, read back 80402010
 expect = [bitmap] GdiAlphaBlend: 1, 80a3a3a3 00c8c8c8
+expect = [bitmap] GdiTransparentBlt of nothing: 1, 80a3a3a3 00c8c8c8
 expect = [bitmap] CreateCompatibleBitmap in a DC holding a bitmap: a bitmap 24, 6x2, 32 bits; holding a DIB section: a bitmap 84, 6x2, 32 bits
 expect = [bitmap] SetDIBitsToDevice to the window: 8
 expect = [bitmap] a pattern brush on a DIB section: 1, its origin was 0,0; the pattern's corner aabbcc, wrong pixels 0 of 128

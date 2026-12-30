@@ -27,6 +27,7 @@ GdiTransparentBlt@44
 GetCharWidthI@20
 GetClipBox@8
 GetCurrentObject@8
+GetDIBColorTable@16
 GetDIBits@28
 GetDeviceCaps@8
 GetGlyphIndicesW@20

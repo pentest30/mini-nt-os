@@ -10,6 +10,10 @@
 //! d'une fenêtre qui n'est pas sous la souris est sans objet : « quittée » lui
 //! est posté aussitôt.
 //!
+//! Le fond d'écran nu n'a pas de file : c'est le thread d'entrée brute qui dit
+//! que la souris n'est plus sur aucune fenêtre ([`over_a_window`]). Dans
+//! ReactOS, un thread de `csrss` reçoit la souris pour lui.
+//!
 //! L'arrêt est une minuterie du système ([`crate::timer::set_kernel_timer`]),
 //! que relance un mouvement qui sort d'un petit carré autour du dernier point.
 //!
@@ -62,6 +66,9 @@ struct Tracking {
     hover: bool,
     area: Rect,
     time: u32,
+    /// La souris n'est sur aucune fenêtre : un message encore dans une file
+    /// date d'avant.
+    outside: bool,
 }
 
 /// Le carré de l'arrêt autour de `point`.
@@ -77,7 +84,7 @@ fn contains(area: &Rect, (x, y): (i32, i32)) -> bool {
 
 impl Tracking {
     const fn new() -> Self {
-        Self { hwnd: 0, hit: 0, leave: false, hover: false, area: Rect::new(0, 0, 0, 0), time: 0 }
+        Self { hwnd: 0, hit: 0, leave: false, hover: false, area: Rect::new(0, 0, 0, 0), time: 0, outside: false }
     }
 
     /// Hors de la zone cliente.
@@ -101,6 +108,9 @@ impl Tracking {
     /// l'endroit `hit` et au point `point` ; `is_move` : un mouvement, pas un
     /// bouton.
     fn moved(&mut self, hwnd: u32, hit: u32, point: (i32, i32), is_move: bool) -> Vec<Action> {
+        if self.outside {
+            return Vec::new();
+        }
         let crossed = self.hwnd != hwnd || self.in_frame() != (hit != HTCLIENT);
         let mut actions = if crossed { self.finish() } else { Vec::new() };
         (self.hwnd, self.hit) = (hwnd, hit);
@@ -108,6 +118,18 @@ impl Tracking {
             self.area = hover_area(point);
             actions.push(Action::Start(hwnd, self.time));
         }
+        actions
+    }
+
+    /// La souris est sur une fenêtre, ou sur aucune : celle qu'elle a quittée
+    /// l'apprend.
+    fn over_a_window(&mut self, over: bool) -> Vec<Action> {
+        self.outside = !over;
+        if over {
+            return Vec::new();
+        }
+        let actions = self.finish();
+        (self.hwnd, self.hit) = (0, HTCLIENT);
         actions
     }
 
@@ -242,6 +264,16 @@ pub fn moved(hwnd: u32, hit: u32, point: (i32, i32), is_move: bool) {
     perform(actions);
 }
 
+/// La souris est sur une fenêtre (`over`), dont la file reçoit ses messages, ou
+/// sur aucune : personne ne les reçoit, et la fenêtre suivie est quittée.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans le thread d'entrée brute ou dans un service système.
+pub fn over_a_window(over: bool) {
+    let actions = TRACKING.lock().over_a_window(over);
+    perform(actions);
+}
+
 /// TrackMouseEvent : la demande `request`.
 ///
 /// # Errors
@@ -282,7 +314,7 @@ pub fn query(thread: &ThreadInfo) -> TrackMouseEvent32 {
 pub fn forget(hwnd: u32) {
     let mut tracking = TRACKING.lock();
     if tracking.hwnd == hwnd {
-        *tracking = Tracking::new();
+        *tracking = Tracking { outside: tracking.outside, ..Tracking::new() };
     }
 }
 
@@ -315,6 +347,22 @@ mod tests {
         assert_eq!(tracking.moved(2, HTCLIENT, (90, 10), true), [Action::Post(1, WM_MOUSELEAVE)]);
         tracking.moved(1, HTCLIENT, (10, 10), true);
         assert!(tracking.moved(2, HTCLIENT, (90, 10), true).is_empty(), "to be asked again");
+    }
+
+    #[test]
+    fn the_bare_desktop_has_no_queue_but_the_window_is_left() {
+        let mut tracking = over_window_1();
+        tracking.track(&request(1, LEAVE | HOVER, 70), (10, 10));
+        assert!(tracking.over_a_window(true).is_empty(), "still over one");
+        assert_eq!(tracking.over_a_window(false), [Action::Post(1, WM_MOUSELEAVE), Action::Stop(1)]);
+        assert!(tracking.over_a_window(false).is_empty(), "once");
+        // A move from before, still in the queue of window 1, which asks again.
+        tracking.moved(1, HTCLIENT, (12, 10), true);
+        assert_eq!(tracking.track(&request(1, LEAVE, 0), (10, 10)), [Action::Post(1, WM_MOUSELEAVE)]);
+        // Back in it.
+        tracking.over_a_window(true);
+        tracking.moved(1, HTCLIENT, (12, 10), true);
+        assert!(tracking.track(&request(1, LEAVE, 0), (10, 10)).is_empty());
     }
 
     #[test]

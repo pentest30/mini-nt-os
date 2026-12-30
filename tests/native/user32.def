@@ -183,6 +183,7 @@ ShowWindow@8
 SetForegroundWindow@4
 SetWindowsHookExW@16
 UnhookWindowsHookEx@4
+UnregisterClassW@8
 WindowFromPoint@8
 SwitchDesktop@4
 SystemParametersInfoW@16

@@ -1,5 +1,5 @@
 //! Les classes de fenêtres (`win32k::class`) : NtUserRegisterClassExWOW,
-//! NtUserGetClassInfo. Comme dans win32k, un échec rend 0 et met l'erreur
+//! NtUserUnregisterClass, NtUserGetClassInfo. Comme dans win32k, un échec rend 0 et met l'erreur
 //! Win32 dans le TEB du thread.
 
 use alloc::vec::Vec;
@@ -150,6 +150,36 @@ pub(super) fn nt_user_register_class_ex_wow(arguments: &[u32]) -> NtStatus {
         Ok(registered.map(u32::from))
     };
     answer(register())
+}
+
+/// NtUserUnregisterClass(ClassNameOrAtom, hInstance, pClassMenuName) : TRUE,
+/// la classe que CreateWindowEx trouverait pour l'instance est retirée
+/// (`win32k::class::ClassLists::unregister`) ; FALSE et
+/// `ERROR_CLASS_DOES_NOT_EXIST`, ou `ERROR_CLASS_HAS_WINDOWS`.
+/// `pClassMenuName` n'est pas écrit (ReactOS non plus : `user32` donne NULL).
+///
+/// Le DrawNCPreview d'`uxtheme` enregistre sa classe à chaque aperçu d'un
+/// thème : le deuxième du panneau Affichage échouait tant qu'elle restait.
+pub(super) fn nt_user_unregister_class(arguments: &[u32]) -> NtStatus {
+    let [name, instance] = arguments[..2] else { unreachable!("3 arguments") };
+    let unregister = || -> Result<Result<u32, u32>, NtStatus> {
+        let name = UserPtr::<UnicodeString32>::new(name).read()?;
+        if name.length % 2 != 0 {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        let name = match class_name(&name)? {
+            Ok(name) => name,
+            Err(error) => return Ok(Err(error)),
+        };
+        let process = super::current_process();
+        let info = win32k::process_info(&process)?;
+        drop(process);
+        let client_module = win32k::client::client_module();
+        let class = info.classes.lock().unregister(&name, instance, client_module, win32k::window::any_of_class);
+        // The class goes here, out of the lock of the lists.
+        Ok(class.map(|_| 1))
+    };
+    answer(unregister())
 }
 
 /// NtUserGetClassInfo(hInstance, ClassName, lpWndClassEx, ppszMenuName,

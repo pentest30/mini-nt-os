@@ -450,11 +450,13 @@ pub fn process_mouse_input(data: &MouseInputData) {
 /// boutons `buttons` (MK_*) enfoncés : WM_MOUSEMOVE si le curseur a bougé
 /// (`moved_now`), puis l'appui ou le relâchement de chaque bouton de
 /// `transitions` (son indice, enfoncé) ; à la fenêtre qui a la capture,
-/// sinon à la fenêtre sous le curseur.
+/// sinon à la fenêtre sous le curseur. Sans fenêtre, sur le fond d'écran nu,
+/// celle qu'il a quittée l'apprend ([`crate::trackmouse`]).
 fn deliver((x, y): (i32, i32), buttons: u32, time: u32, moved_now: bool, transitions: &[(usize, bool)]) {
     let captured = crate::window::get(*CAPTURE.lock());
     let target =
         captured.or_else(|| crate::desktop::input_desktop().and_then(|desktop| window_at(&desktop.window, x, y)));
+    crate::trackmouse::over_a_window(target.is_some());
     if let Some(window) = &target {
         // gpqCursor: the screen shows the cursor of this window's thread.
         crate::cursor::pointer_over(window.pti);

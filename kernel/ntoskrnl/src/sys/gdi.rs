@@ -448,6 +448,30 @@ pub(super) fn nt_gdi_ext_get_object_w(arguments: &[u32]) -> NtStatus {
     }
 }
 
+/// NtGdiDoPalette(hObj, iStart, cEntries, pUnsafeEntries, iFunc, bInbound) :
+/// GetDIBColorTable, le nombre de couleurs écrites
+/// (`win32k::gdi::dibits::color_table`) ; 0 et `ERROR_INVALID_HANDLE` pour un
+/// bitmap sans table. `iStart` et `cEntries` sont des WORD. Les autres fonctions
+/// (les palettes logiques, SetDIBColorTable) : pas encore.
+pub(super) fn nt_gdi_do_palette(arguments: &[u32]) -> NtStatus {
+    let [hdc, start, count, entries, function] = arguments[..5] else { unreachable!("6 arguments") };
+    if function != abi::gdi::palette_func::GET_COLOR_TABLE {
+        static OTHER_FUNCTIONS: super::ClassReport = super::ClassReport::new("NtGdiDoPalette");
+        OTHER_FUNCTIONS.report(function);
+        return fail(abi::winerror::ERROR_CALL_NOT_IMPLEMENTED, 0);
+    }
+    if entries == 0 {
+        return NtStatus(0);
+    }
+    let Some(table) = win32k::gdi::dibits::color_table(hdc, start & 0xFFFF, count & 0xFFFF) else {
+        return fail(ERROR_INVALID_HANDLE, 0);
+    };
+    match copy_to_user(u64::from(entries), &table) {
+        Ok(()) => NtStatus((table.len() / 4) as u32),
+        Err(_) => NtStatus(0),
+    }
+}
+
 /// NtGdiSelectFont(hdc, hfont) : HFONT, l'ancienne police du DC ; NULL pour
 /// un DC qui n'est pas au processus ou un `hfont` qui n'est pas une police.
 pub(super) fn nt_gdi_select_font(arguments: &[u32]) -> NtStatus {

@@ -1,4 +1,17 @@
-# The visual styles of ReactOS.
+# The user API hook and a visual style (M6): THEME1.EXE (tests/native/theme1.c,
+# compiled by xtask with MinGW, linked to ReactOS's kernel32 and user32) takes
+# the place of winlogon.exe on the boot disk; smss starts it as its initial
+# command. `shell = explorer` puts the styles of ReactOS on that disk.
+# - RegisterUserApiHook (win32k::apihook): user32 loads uxtheme.dll into the
+#   process, which changes nothing while no style is chosen.
+# - The style Lautus, chosen as the Display panel does it: uxtheme draws the
+#   frame, and cuts the first three rows of the window, transparent in Lautus
+#   (SetWindowRgn, win32k::winrgn): the desktop, 5A7EDC, shows there. GetPixel
+#   gives BGR: dc7e5a.
+# - A second window, created under the style; the first one, no longer active,
+#   has the other caption of the style.
+# - No style, then no hook: each time the frame of the kernel, the same pixels as
+#   at the start, and no region.
 features = test-smss
 requires = userland, native
 initial-command = THEME1.EXE
@@ -6,8 +19,23 @@ shell    = explorer
 cpus     = default, intel
 timeout  = 180
 
+expect = [theme] on WinSta0\Default
+expect = [theme] classic: region 0 0,0-0,0, pixels c8d0d4 c8d0d4 ad7758 c8d0d4 ffffff
+expect = [theme] RegisterUserApiHook: 1
+expect = [theme] a second time: 0 (5)
+expect = [theme] uxtheme.dll in this process: 1
+expect = [theme] hooked: region 0 0,0-0,0, pixels c8d0d4 c8d0d4 ad7758 c8d0d4 ffffff
+expect = [theme] OpenThemeFile: 00000000, a file 1
+expect = [theme] ApplyTheme: 00000000, active 1
+expect = [theme] themed: region 2 0,3-300,200, pixels dc7e5a 1d1d1d 262626 c8d0d4 ffffff
+expect = [theme] inactive: region 2 0,3-300,200, pixels dc7e5a 3c3c3c 4e4e4e c8d0d4 ffffff
+expect = [theme] created themed: region 2 0,3-300,200, pixels dc7e5a 1d1d1d 262626 c8d0d4 ffffff
 expect = [theme] ready
-
-screen = 640 700 5A7EDC
+expect = [theme] ApplyTheme of no file: 00000000, active 0
+expect = [theme] classic again: region 0 0,0-0,0, pixels c8d0d4 c8d0d4 ad7758 c8d0d4 ffffff
+expect = [theme] UnregisterUserApiHook: 1, again 0
+expect = [theme] uxtheme.dll in this process: 0
+expect = [theme] without the hook: region 0 0,0-0,0, pixels c8d0d4 c8d0d4 ad7758 c8d0d4 ffffff
+expect = [theme] done
 
 forbid = *** STOP:

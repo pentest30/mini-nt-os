@@ -31,9 +31,10 @@
 //! `CLSMENUNAME`), le noyau en garde une copie pour charger le menu d'une
 //! fenêtre (`lpszMenuName`) ; le compte des fenêtres d'une classe
 //! (`cWndReferenceCount`) n'est pas tenu dans le `CLS` ; pas de
-//! `atomSysClass` dans le `SERVERINFO` ; pas de désenregistrement. Une
-//! procédure demandée dans l'autre jeu de caractères se donne par une
-//! procédure d'appel de la classe (`crate::callproc`, [`Class::procedure`]).
+//! `atomSysClass` dans le `SERVERINFO` ; UnregisterClass ne retire pas une
+//! classe du système ([`ClassLists::unregister`]). Une procédure demandée dans
+//! l'autre jeu de caractères se donne par une procédure d'appel de la classe
+//! (`crate::callproc`, [`Class::procedure`]).
 
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
@@ -46,7 +47,7 @@ use abi::user::{
     FNID_DESKTOP, FNID_GHOST, FNID_ICONTITLE, FNID_MENU, FNID_MESSAGEWND, FNID_SCROLLBAR, FNID_SWITCH, WC_DESKTOP,
     WC_ICONTITLE, WC_MENU, WC_SWITCH,
 };
-use abi::winerror::{dos_error, ERROR_CLASS_ALREADY_EXISTS};
+use abi::winerror::{dos_error, ERROR_CLASS_ALREADY_EXISTS, ERROR_CLASS_DOES_NOT_EXIST, ERROR_CLASS_HAS_WINDOWS};
 use hal::sync::KSpinLock;
 
 use crate::atom::{self, AtomName};
@@ -431,6 +432,34 @@ impl ClassLists {
         Ok(nv_atom)
     }
 
+    /// UserUnregisterClass : retire la classe que CreateWindowEx trouverait
+    /// ([`find`](Self::find)) ; la rend, pour que ses atomes et son `CLS`
+    /// partent hors du verrou des listes. `has_windows` dit si une fenêtre est
+    /// de cette classe.
+    ///
+    /// # Errors
+    /// L'erreur Win32 : `ERROR_CLASS_DOES_NOT_EXIST` sans classe, et pour une
+    /// classe du système ou de `user32` (« Button »), comme Windows 11 —
+    /// ReactOS la retire ; `ERROR_CLASS_HAS_WINDOWS`.
+    pub fn unregister(
+        &mut self,
+        name: &ClassName,
+        instance: u32,
+        client_module: u32,
+        has_windows: impl FnOnce(&Arc<Class>) -> bool,
+    ) -> Result<Arc<Class>, u32> {
+        let class = self
+            .find(name, instance, client_module)
+            .filter(|class| class.fnid == 0)
+            .ok_or(ERROR_CLASS_DOES_NOT_EXIST)?;
+        if has_windows(&class) {
+            return Err(ERROR_CLASS_HAS_WINDOWS);
+        }
+        self.private.retain(|other| !Arc::ptr_eq(other, &class));
+        self.public.retain(|other| !Arc::ptr_eq(other, &class));
+        Ok(class)
+    }
+
     /// UserRegisterSystemClasses : une fois par processus, les classes du
     /// système dont la procédure est dans win32k, publiques, de l'instance
     /// de `user32` (`client_module`), une fois ses procédures enregistrées.
@@ -553,6 +582,31 @@ mod tests {
         assert!(lists.register(&name("TestGlobal"), &name("TestGlobal"), global, MenuName::default(), 0, 0).is_ok());
         let again = lists.register(&name("TestGlobal"), &name("TestGlobal"), global, MenuName::default(), 0, 0);
         assert_eq!(again, Err(ERROR_CLASS_ALREADY_EXISTS), "one global class of a name");
+    }
+
+    #[test]
+    fn a_class_is_unregistered_unless_it_has_windows() {
+        let mut lists = ClassLists::default();
+        let register = |lists: &mut ClassLists, text: &str, style: u32, fnid: u32| {
+            let info = info(style, 0x40_0000);
+            lists.register(&name(text), &name(text), info, MenuName::default(), fnid, 0).expect("registered")
+        };
+        let unregister = |lists: &mut ClassLists, name: &ClassName, instance: u32, windows: bool| {
+            lists.unregister(name, instance, 0x77A0_0000, |_| windows).map(|class| class.nv_atom)
+        };
+        let atom = register(&mut lists, "TestLeaves", 0, 0);
+        let leaves = name("TestLeaves");
+        assert_eq!(unregister(&mut lists, &leaves, 0x50_0000, false), Err(ERROR_CLASS_DOES_NOT_EXIST), "not its own");
+        assert_eq!(unregister(&mut lists, &leaves, 0x40_0000, true), Err(ERROR_CLASS_HAS_WINDOWS));
+        assert_eq!(unregister(&mut lists, &leaves, 0x40_0000, false), Ok(atom));
+        assert_eq!(unregister(&mut lists, &leaves, 0x40_0000, false), Err(ERROR_CLASS_DOES_NOT_EXIST), "gone");
+        let atom = register(&mut lists, "TestLeaves", 0, 0);
+        assert_eq!(unregister(&mut lists, &ClassName::Atom(atom), 0, false), Ok(atom), "again, by its atom, of any");
+        let atom = register(&mut lists, "TestGlobalLeaves", CS_GLOBALCLASS, 0);
+        assert_eq!(unregister(&mut lists, &name("TestGlobalLeaves"), 0x50_0000, false), Ok(atom));
+        register(&mut lists, "TestControl", CS_GLOBALCLASS, FNID_BUTTON);
+        let control = unregister(&mut lists, &name("TestControl"), 0x40_0000, false);
+        assert_eq!(control, Err(ERROR_CLASS_DOES_NOT_EXIST), "user32's own stay");
     }
 
     #[test]

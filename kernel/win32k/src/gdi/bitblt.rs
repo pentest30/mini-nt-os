@@ -704,8 +704,13 @@ pub fn is_transparent(raw: u32, layout: PixelLayout, transparent: u32) -> bool {
 /// étiré ou réduit au pixel le plus proche, va au rectangle (`x`, `y`,
 /// `width`, `height`) du DC `hdc`, là où il peint, sauf ses pixels de la
 /// couleur `transparent`. `Ok(false)` pour un DC qui n'est pas au
-/// processus ; `Err(ERROR_INVALID_PARAMETER)` pour une étendue négative ou
-/// nulle, `Err(ERROR_NOT_ENOUGH_MEMORY)` si la mémoire ne tient pas la source.
+/// processus ; `Err(ERROR_INVALID_PARAMETER)` pour une étendue négative,
+/// `Err(ERROR_NOT_ENOUGH_MEMORY)` si la mémoire ne tient pas la source.
+///
+/// Une étendue nulle réussit sans rien peindre, comme dans ReactOS (Windows 11
+/// rend FALSE) : pour une image sans marges, le GdiDrawStream de `gdi32` copie
+/// d'abord des coins de 0 × 0 pixel, et ne dessine rien d'autre s'il échoue. Les
+/// titres du thème Lunar sont ainsi.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir.
@@ -717,10 +722,13 @@ pub fn transparent_blt(
     transparent: u32,
 ) -> Result<bool, u32> {
     use abi::winerror::ERROR_INVALID_PARAMETER;
-    if width <= 0 || height <= 0 || width_src <= 0 || height_src <= 0 {
+    if width < 0 || height < 0 || width_src < 0 || height_src < 0 {
         return Err(ERROR_INVALID_PARAMETER);
     }
     let (Some(dest), Some(source)) = (dc::lock(hdc), dc::lock(hdc_src)) else { return Ok(false) };
+    if width == 0 || height == 0 || width_src == 0 || height_src == 0 {
+        return Ok(true);
+    }
     let (dest_state, source_state) = (dest.state(), source.state());
     let (source_target, dest_target) = (Target::of(&source_state), Target::of(&dest_state));
     let (ox, oy) = dc::logical_origin(&dest_state, None);
