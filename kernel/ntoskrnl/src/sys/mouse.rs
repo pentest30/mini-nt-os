@@ -49,7 +49,10 @@ pub(super) fn nt_user_set_capture(arguments: &[u32]) -> NtStatus {
 
 /// NtUserCallNoParam(Routine) : `NOPARAM_ROUTINE_RELEASECAPTURE`, la
 /// capture rendue (TRUE) ; `NOPARAM_ROUTINE_DESTROY_CARET`, DestroyCaret
-/// (`win32k::caret::destroy_current`, TRUE) ; `NOPARAM_ROUTINE_CREATEMENU` et
+/// (`win32k::caret::destroy_current`, TRUE) ;
+/// `NOPARAM_ROUTINE_GETMESSAGEPOS`, GetMessagePos : la place du dernier message
+/// sorti de la file, MAKELONG(x, y) (`QueueState::last_point`) ;
+/// `NOPARAM_ROUTINE_CREATEMENU` et
 /// `NOPARAM_ROUTINE_CREATEMENUPOPUP` (`0` et `1`, les premières de l'enum
 /// de XP SP2), un menu neuf — son handle (`win32k::menu`) ;
 /// `NOPARAM_ROUTINE_MSQCLEARWAKEMASK` (IntMsqClearWakeMask, après
@@ -67,6 +70,10 @@ pub(super) fn nt_user_call_no_param(arguments: &[u32]) -> NtStatus {
         }
         abi::user::NOPARAM_ROUTINE_DESTROY_CARET => NtStatus(u32::from(win32k::caret::destroy_current())),
         abi::user::NOPARAM_ROUTINE_MSQCLEARWAKEMASK => NtStatus(1),
+        abi::user::NOPARAM_ROUTINE_GETMESSAGEPOS => {
+            let (x, y) = current().queue.with(|queue| queue.last_point).0;
+            NtStatus(win32k::mouse::make_lparam(x, y))
+        }
         0 | 1 => match win32k::menu::create(arguments[0] == 1) {
             Ok(handle) => NtStatus(handle),
             Err(error) => fail(error),
@@ -82,7 +89,8 @@ pub(super) fn nt_user_call_no_param(arguments: &[u32]) -> NtStatus {
 /// (`THREADSTATE_FOCUSWINDOW`), la fenêtre active
 /// (`THREADSTATE_ACTIVEWINDOW`) ou celle qui a la capture
 /// (`THREADSTATE_CAPTUREWINDOW`) dans la file du thread ; son curseur
-/// (`THREADSTATE_GETCURSOR` : GetCursor, `win32k::cursor`) ; les fenêtres
+/// (`THREADSTATE_GETCURSOR` : GetCursor, `win32k::cursor`) ; la date de son
+/// dernier message (`THREADSTATE_GETMESSAGETIME` : GetMessageTime) ; les fenêtres
 /// que SetTaskmanWindow et SetProgmanWindow ont données au `DESKTOPINFO` de
 /// son bureau (`THREADSTATE_TASKMANWINDOW`, `THREADSTATE_PROGMANWINDOW`). Une
 /// autre rend 0, journalisée une fois.
@@ -99,6 +107,7 @@ pub(super) fn nt_user_get_thread_state(arguments: &[u32]) -> NtStatus {
         THREADSTATE_FOCUSWINDOW => |queue: &mut win32k::queue::QueueState| queue.focus,
         THREADSTATE_ACTIVEWINDOW => |queue: &mut win32k::queue::QueueState| queue.active,
         THREADSTATE_CAPTUREWINDOW => |queue: &mut win32k::queue::QueueState| queue.capture,
+        abi::user::THREADSTATE_GETMESSAGETIME => |queue: &mut win32k::queue::QueueState| queue.last_time,
         _ => {
             UNSUPPORTED_THREAD_STATES.report(routine);
             return NtStatus(0);

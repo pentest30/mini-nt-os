@@ -17,12 +17,20 @@
 #   end then creates the header and reads back as subitem 0;
 # - painted: the header (NtGdiRectVisible lets comctl32 draw its items) with
 #   its column's edge and its bottom line, the items on the ListView's
-#   white background, the parent's COLOR_BTNFACE beside it.
+#   white background, the parent's COLOR_BTNFACE beside it;
+# - a right click on the second item, from the middle of the screen (640,
+#   400) to (135, 175): the ListView selects it alone and sends
+#   WM_CONTEXTMENU with the place GetMessagePos gives, the cursor's (0, 0
+#   before: explorer opened its menu in the corner of the screen and selected
+#   every file); GetMessagePos and GetMessageTime follow each message out of
+#   the queue, and a posted message and WM_TIMER are at the cursor.
 features = test-smss
 requires = userland, native
 initial-command = LISTVIEW1.EXE
 cpus     = default, intel
 timeout  = 120
+
+keys = [list] right-click the second item => move:-253,-113 move:-252,-112 press:2 release
 
 expect = [list] SPI_GETNONCLIENTMETRICS: 1, message font Tahoma 1, height -11, caption weight 700
 expect = [list] SPI_GETICONTITLELOGFONT: 1, Tahoma 1, height -11
@@ -36,6 +44,8 @@ expect = [list] column inserted at 0
 expect = [list] items: 3, the second smss.exe
 expect = [list] a file view: no header 1, its item count 0 (error 1400); Name inserted at 0, header present, column 0 read 1, subitem 0
 expect = [list] painted
+expect = [list] WM_CONTEXTMENU of the ListView 1 at 135,175, the cursor 135,175; selected: 1, the second 1
+expect = [list] GetMessagePos and GetMessageTime: messages seen 1, wrong 0; at the cursor: posted 1, WM_TIMER 1
 
 screen = 300 300 FFFFFF
 screen = 560 300 D4D0C8
