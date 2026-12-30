@@ -1169,7 +1169,8 @@ NtUserCallTwoParam (0x60), NtUserSetActiveWindow et NtUserSetThreadState (la fin
 
 Le banc d'essai : `tests/native/notepad1.c`, scénario `notepad` : RegisterWindowMessage (un message par nom, sans
 casse) ; GetWindowThreadProcessId de la fenêtre du Bloc-notes (le processus et le thread que CreateProcessW a
-rendus) ; Ctrl+G tapé par QEMU (« ^G » : WM_CHAR 7 par TranslateMessage, puis TranslateAccelerator) ouvre « Goto
+rendus) ; Ctrl+G tapé par QEMU (« ^G », que `windres` compile en touche virtuelle G avec Ctrl : TranslateAccelerator
+la prend à WM_KEYDOWN) ouvre « Goto
 line », Échap la ferme, et le contrôle Edit est repeint là où elle était.
 
 Tests : hôte (`accel` : touches virtuelles et modificateurs, caractères et Alt, FVIRT_TBL_END et l'ANSI, les
@@ -2633,3 +2634,39 @@ rétablit à sa taille normale : un écart voulu.
 
 Le scénario `minmax` lit les deux drapeaux dans le WM_WINDOWPOSCHANGED de SW_MINIMIZE, SW_RESTORE (depuis réduite, puis
 depuis agrandie) et SW_SHOWMAXIMIZED.
+
+## Étape 61 : Ctrl et une lettre donnent leur caractère de contrôle (Ctrl+C et Ctrl+V dans un champ de saisie)
+
+Vu le 2026-12-30 dans « Create New Task » du gestionnaire des tâches : Ctrl+C puis Ctrl+V n'y collaient rien, quand
+Ctrl+Inser puis Maj+Inser collaient. Le contrôle Edit de `user32` copie, colle, coupe et annule sur des caractères
+(WM_CHAR 3, 0x16, 0x18 et 0x1A), pas sur des touches.
+
+La plupart des dispositions n'ont pas ces caractères : le clavier américain n'a que deux colonnes pour ses lettres, sans et
+avec Maj. Sur les 86 de ReactOS, 19 ont une colonne pour Ctrl à au moins une lettre, dont la française et la belge.
+IntTranslateChar de ReactOS fait ces caractères à la fin, quand aucune table n'en a donné. `Tables::translate_char` avait
+cette règle, mais rendait « aucun caractère » dès que la ligne de la touche n'avait pas de colonne pour Ctrl. Son test
+prenait une lettre absente de la disposition d'essai, et passait.
+
+Une ligne sans caractère laisse maintenant chercher dans la table suivante, puis à la règle de Ctrl, comme chez ReactOS :
+
+| Touches | Caractère |
+|---|---|
+| Ctrl et une lettre, avec ou sans Maj, avec ou sans Verr. maj | 1 à 0x1A |
+| Ctrl, Alt et une lettre (AltGr) | celui de la disposition, sinon aucun |
+| Ctrl et une autre touche | celui de la disposition (Ctrl+[ : 0x1B, Ctrl+Entrée : 0x0A), sinon aucun (Ctrl+1) |
+| Ctrl et une lettre dont la ligne a un caractère pour Ctrl | celui de la disposition |
+
+La « table suivante » compte aussi : 29 touches de ces dispositions ont deux lignes, comme le 2 et le 6 de la hongroise.
+La dernière règle garde deux particularités de ReactOS : Ctrl et une lettre y donnent un caractère nul au clavier `kbdhe`, et
+une lettre accentuée au clavier letton (`kbdlv`). Ctrl+C n'y copie donc pas dans un champ de saisie.
+
+Un raccourci ne compte pas deux fois. TranslateAccelerator prend WM_KEYDOWN avant TranslateMessage : le Bloc-notes, dont
+les accélérateurs sont des touches virtuelles, ne reçoit pas le caractère. La console de `consrv` reçoit les deux messages, et
+ignore la touche dont ToUnicodeEx donne un caractère : un programme a un seul CTRL_C_EVENT.
+
+Le scénario `edit-keys` (`tests/native/editkey1.c`) tape dans un champ de saisie « abc », Maj+Début, Ctrl+C, Fin, Ctrl+V,
+puis Ctrl+X, Ctrl+Z, et Ctrl+X et Ctrl+V avec Verr. maj ; il relit le texte à chaque pas. Le scénario `cmd` compte les
+CTRL_C_EVENT d'un Ctrl+C tapé pendant une lecture de ligne, et vérifie que la ligne commencée est perdue.
+
+Le contrôle Edit de ReactOS n'a pas de Ctrl+A : il l'ignore. NtUserMapVirtualKeyEx et
+NtUserVkKeyScanEx manquent encore.

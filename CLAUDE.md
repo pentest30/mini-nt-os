@@ -519,6 +519,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   section partagée), que GetClassLong lit : la barre des tâches y prend l'icône d'un bouton ; scénario `icons`.
   M6, étape 57 : une fenêtre réduite, agrandie ou rétablie a `SWP_STATECHANGED` et `SWP_FRAMECHANGED` dans son
   WM_WINDOWPOSCHANGED (`winpos::STATE_CHANGED`), un écart voulu avec ReactOS ; scénario `minmax`.
+  M6, étape 61 : Ctrl et une lettre donnent leur caractère de contrôle (WM_CHAR 1 à 0x1A) quand la disposition n'en a pas
+  (`kbdtables::Tables::translate_char` : une ligne sans caractère laisse chercher plus loin) ; Ctrl+C et Ctrl+V marchent dans
+  un champ de saisie de `user32` ; scénario `edit-keys` (`tests/native/editkey1.c`).
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité
