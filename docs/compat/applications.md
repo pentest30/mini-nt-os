@@ -940,7 +940,7 @@ gardée ; jamais commitée) montre :
   sans fin (NtReadFile en attente, puis NtWaitForSingleObject).
 
 Fait comme ReactOS (`sysparams.c`, UserSystemParametersInfo : le `rcWork` du moniteur principal, SpiGet) :
-`sys::user::nt_user_system_parameters_info` rend la zone de travail de `win32k::monitor::primary`, `uiParam` ignoré,
+`sys::sysparams::nt_user_system_parameters_info` rend la zone de travail de `win32k::monitor::primary`, `uiParam` ignoré,
 FALSE pour un `pvParam` où l'on ne peut écrire.
 
 SPI_GETWORKAREA seul faisait disparaître la barre des tâches (scénario `logon`, et dans la machine dès l'arrivée

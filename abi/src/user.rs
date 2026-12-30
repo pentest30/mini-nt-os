@@ -635,6 +635,11 @@ pub const HSHELL_RUDEAPPACTIVATED: u32 = 0x8004;
 pub const HWNDLOCK_ROUTINE_SETFOREGROUNDWINDOW: u32 = 0x5B;
 
 /// SPI_*: the actions of SystemParametersInfo that win32k answers.
+/// SPI_SETDESKWALLPAPER: the wallpaper is the bitmap file that `pvParam`
+/// names (a UNICODE_STRING for win32k; an empty name: no wallpaper).
+pub const SPI_SETDESKWALLPAPER: u32 = 0x0014;
+/// SPI_GETDESKWALLPAPER: writes that name in `pvParam`, `uiParam` characters.
+pub const SPI_GETDESKWALLPAPER: u32 = 0x0073;
 /// SPI_GETICONTITLELOGFONT: the font of the icon titles (`pvParam` a
 /// LOGFONTW of `uiParam` bytes), the ListView's default font.
 pub const SPI_GETICONTITLELOGFONT: u32 = 0x001F;
@@ -1612,6 +1617,9 @@ pub const ONEPARAM_ROUTINE_GETQUEUESTATUS: u32 = 0x2B;
 /// MsgWaitForMultipleObjects (NtUserxMsqSetWakeMask; the parameter is
 /// MAKELONG(wake mask, MWMO_* flags)).
 pub const ONEPARAM_ROUTINE_GETINPUTEVENT: u32 = 0x27;
+/// ONEPARAM_ROUTINE_GETKEYBOARDLAYOUT: GetKeyboardLayout, of the thread whose
+/// ID is the parameter (0: the caller).
+pub const ONEPARAM_ROUTINE_GETKEYBOARDLAYOUT: u32 = 0x28;
 /// MWMO_INPUTAVAILABLE: MsgWaitForMultipleObjectsEx also returns for input
 /// already in the queue (its wake bits), not only for new input.
 pub const MWMO_INPUTAVAILABLE: u16 = 0x0004;

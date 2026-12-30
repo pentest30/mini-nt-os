@@ -185,6 +185,22 @@ impl<'a> Bitmap<'a> {
         }
     }
 
+    /// Les pixels de la ligne `y`, dans `columns` coupées à la surface,
+    /// prennent la valeur (BGRX) que `pixel` donne à leur rang depuis le
+    /// début de `columns`.
+    pub fn set_row(&mut self, columns: core::ops::Range<i32>, y: i32, pixel: impl Fn(usize) -> u32) {
+        let line = Rect::new(columns.start, y, columns.end, y.saturating_add(1)).intersect(&self.bounds());
+        if line.is_empty() {
+            return;
+        }
+        let (row, skipped) = (self.row(line.top as u32), (line.left - columns.start) as usize);
+        let layout = self.layout;
+        for (at, to) in self.pixels[row + line.left as usize..row + line.right as usize].iter_mut().enumerate() {
+            let value = pixel(skipped + at);
+            *to = if layout == PixelLayout::Bgrx { value } else { layout.pixel(PixelLayout::Bgrx.color(value)) };
+        }
+    }
+
     /// Une ligne d'une DIB de 32 bits sans compression (EngCopyBits, une
     /// traduction triviale) : les pixels de `bgra`, 4 octets chacun (bleu,
     /// vert, rouge, alpha), posés de (`x`, `y`) vers la droite, coupés au

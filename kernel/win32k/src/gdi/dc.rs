@@ -1274,7 +1274,8 @@ pub fn pat_blt(hdc: u32, x: i32, y: i32, width: i32, height: i32, rop: u32) -> R
     Ok(true)
 }
 
-/// Le remplissage d'IntPaintDesktop sans papier peint : sur le DC `hdc`,
+/// Le remplissage d'IntPaintDesktop sans papier peint (avec un :
+/// `crate::wallpaper::paint_dc`) : sur le DC `hdc`,
 /// sa boîte de découpage ([`clip_box`]) prend le pinceau `brush` (celui de
 /// la classe du bureau) par PATCOPY, comme NtGdiSelectBrush, NtGdiPatBlt
 /// puis le pinceau d'avant rendu : celui que le DC a choisi ne change pas.
@@ -1293,6 +1294,20 @@ pub fn fill_with_brush(hdc: u32, brush: u32) -> Result<bool, u32> {
     let rect = pat_rect(bounds.left, bounds.top, bounds.right, bounds.bottom, logical_origin(&state, None));
     paint(&state, rect, abi::gdi::rop::PATCOPY, &fill_of(&state, &brush, None));
     Ok(true)
+}
+
+/// `region` (sur la surface du DC d'état `state`) prend le pinceau `brush`,
+/// par PATCOPY, sans autre coupe : le bureau autour de son papier peint
+/// (`crate::wallpaper`). Faux pour un pinceau qui n'en est pas un.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans le processus du DC.
+pub fn fill_region(state: &DcState, region: Region, brush: u32) -> bool {
+    let Some(brush) = resolve_brush(brush) else { return false };
+    let fill = fill_of(state, &brush, None);
+    let bounds = region.bounds();
+    paint(&DcState { vis: region, clip: None, ..state.clone() }, bounds, abi::gdi::rop::PATCOPY, &fill);
+    true
 }
 
 /// Un PatBlt mis en lot (GdiBCPatBlt, `call`) sur `dc`, avec le pinceau et

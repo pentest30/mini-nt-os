@@ -79,6 +79,15 @@ pub fn set_shell_window(shell: u32, list_view: u32) -> Result<(), Option<u32>> {
     Ok(())
 }
 
+/// UserGetShellWindow : la fenêtre du shell de la station du processus
+/// courant ; `None` sans shell.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn shell_window() -> Option<Arc<Window>> {
+    window::get(current_station()?.station.with_shell(|windows| windows.shell))
+}
+
 /// UserGetShellWindow : `hwnd` est la fenêtre du shell de la station du
 /// processus courant ; SetWindowPos ne change pas son rang dans l'ordre Z.
 ///

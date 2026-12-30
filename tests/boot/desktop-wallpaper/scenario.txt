@@ -1,0 +1,58 @@
+# The wallpaper (M6), from ReactOS's desktop: winlogon opens the session,
+# userinit starts explorer (see the `logon` scenario); on its desktop, Win+R
+# opens Run, and "control desk.cpl,,0" starts the Display panel on its
+# Background page (control.exe hands it to rundll32 shell32.dll,
+# Control_RunDLL), in the top left corner of the screen. The page lists the
+# pictures of C:\WINDOWS\Web\Wallpaper; its list takes no focus from the
+# keyboard, so QEMU's mouse, brought to the corner first, clicks MIZU, a PNG
+# of 1920x1080. Then Alt+P (Placement), S (Stretch) and Enter (OK).
+#
+# The panel turns the picture into a BMP by gdiplus and windowscodecs
+# (Wallpaper1.bmp in the user's Local Settings\Application Data, 6 MiB: hence
+# the room on C:; the panel says nothing when the disk is full) and gives it
+# to SystemParametersInfo(SPI_SETDESKWALLPAPER), which loads it and keeps its
+# name in the user's profile.
+#
+# Once the lazy writer has written everything, the power goes out. The third
+# boot logs on again: userinit gives the kernel the wallpaper of the profile
+# before it starts explorer, and the screen then shows it on explorer's
+# desktop, above its taskbar.
+#
+# `interactive`: the probe waits for smss for good.
+features = test-smss, interactive, trace-lazy-writer
+requires = userland, native
+shell = explorer
+disk = system
+disk-free = 32
+boots = 3
+cpus = default, intel
+timeout = 480
+power-cut = 2 => (rundll32.exe) ended => everything written
+
+expect = of explorer.exe
+# The desktop is up once explorer watches the user's Desktop folder (see
+# `display-desktop`).
+expect = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop'
+keys = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop' => pause:15000 meta_l-r pause:6000 "control desk.cpl,,0" ret
+expect = of rundll32.exe
+keys = of rundll32.exe => pause:25000 move:-200,-127 move:-200,-127 move:-200,-127 move:-200,-127 move:-200,-127 move:-200,-127 move:-200,-127 move:60,100 move:0,100 move:0,83 press:1 release pause:5000 alt-p s ret
+expect = Application Data\Wallpaper1.bmp, 1920x1080, Stretch
+expect = (rundll32.exe) ended
+expect-last = Application Data\Wallpaper1.bmp, 1920x1080, Stretch => ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop'
+
+# Mizu.png, stretched to 1280x800; the last one: the taskbar's face.
+screen = 640 50 10468A
+screen = 640 400 0E3F79
+screen = 1000 300 0F417E
+screen = 200 600 F4F4F4
+screen = 960 650 FFFFFF
+screen = 700 760 0D3868
+screen = 640 790 D4D0C8
+screen-wait = 60
+
+forbid = *** STOP:
+forbid = cannot be loaded
+forbid = of explorer.exe (NtStatus
+forbid = (explorer.exe) ended
+forbid = [lazy writer] the hives not written back
+forbid = [lazy writer] the mounted volumes not written back

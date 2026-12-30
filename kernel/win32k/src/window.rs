@@ -1400,18 +1400,23 @@ fn desktop_window_proc(window: &Window, message: u32, _wparam: u32, _lparam: u32
     }
 }
 
-/// IntPaintDesktop : le fond du bureau, de la couleur système
-/// `COLOR_BACKGROUND`, dans `rect` hors de ses fenêtres filles (journalisé :
-/// c'est rare).
+/// IntPaintDesktop : le papier peint (`crate::wallpaper`) et, autour ou sans
+/// lui, la couleur système `COLOR_BACKGROUND`, dans `rect` hors des fenêtres
+/// filles du bureau (journalisé : c'est rare).
 fn paint_desktop(window: &Window, rect: Rect) {
     // Where no child is (WS_CLIPCHILDREN, as the DC of BeginPaint): a window
     // of another thread that has painted itself in the meantime stays (the
     // taskbar of explorer, moved on WM_DISPLAYCHANGE, was painted over).
     let mut region = crate::paint::visible_region(window, true, true, false);
     region.intersect_rect(rect);
+    let bounds = window.state().window;
+    let plan = crate::wallpaper::plan((bounds.right - bounds.left, bounds.bottom - bounds.top), (0, 0), &region);
     let painted = crate::display::draw(|screen| {
-        for &part in region.rects() {
+        for &part in plan.as_ref().map_or(&region, |plan| &plan.background).rects() {
             screen.fill_rect(part, crate::gdi::syscolor::BACKGROUND);
+        }
+        if let Some(plan) = &plan {
+            plan.draw(screen);
         }
     });
     if painted {
