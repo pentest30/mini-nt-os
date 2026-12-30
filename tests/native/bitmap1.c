@@ -14,8 +14,9 @@
  * CreateCompatibleBitmap of a memory DC holding a bitmap of the kernel or a
  * DIB section (check_compatible_bitmaps); SetDIBitsToDevice to the window,
  * as the SwapBuffers of opengl32's software renderer calls it
- * (set_to_the_window), and to a memory DC (check_set_dibits_to_device). Each
- * result goes to the debug port (DbgPrint), where the scenario looks for it,
+ * (set_to_the_window), and to a memory DC (check_set_dibits_to_device);
+ * brushes of a monochrome pattern, as Firefox paints the track of its scroll
+ * bars (check_pattern_brushes). Each result goes to the debug port (DbgPrint), where the scenario looks for it,
  * and the drawing to the screen, where it checks pixels; the program ends
  * with EXIT_STATUS.
  *
@@ -167,6 +168,7 @@ typedef struct {
 #define MEM_FREE 0x10000
 #define MEM_MAPPED 0x40000
 #define SRCCOPY 0x00CC0020
+#define BLACKNESS 0x00000042
 #define PATCOPY 0x00F00021
 #define RGB(r, g, b) ((COLORREF)((r) | ((g) << 8) | ((b) << 16)))
 #define EXIT_STATUS 0x600D
@@ -212,6 +214,7 @@ __declspec(dllimport) BOOL __stdcall BitBlt(HDC dest, int x, int y, int width, i
 __declspec(dllimport) HDC __stdcall CreateCompatibleDC(HDC dc);
 __declspec(dllimport) HBITMAP __stdcall CreateDIBSection(HDC dc, const BITMAPINFO *info, UINT usage, void **bits,
                                                          HANDLE section, DWORD offset);
+__declspec(dllimport) HBRUSH __stdcall CreatePatternBrush(HBITMAP bitmap);
 __declspec(dllimport) HBRUSH __stdcall CreateSolidBrush(COLORREF color);
 __declspec(dllimport) BOOL __stdcall DeleteDC(HDC dc);
 __declspec(dllimport) BOOL __stdcall DeleteObject(HGDIOBJ object);
@@ -239,6 +242,7 @@ __declspec(dllimport) BOOL __stdcall GdiAlphaBlend(HDC dest, int x, int y, int w
                                                    BLENDFUNCTION blend);
 __declspec(dllimport) int __stdcall IntersectClipRect(HDC dc, int left, int top, int right, int bottom);
 __declspec(dllimport) COLORREF __stdcall SetBkColor(HDC dc, COLORREF color);
+__declspec(dllimport) BOOL __stdcall SetBrushOrgEx(HDC dc, int x, int y, POINT *old);
 __declspec(dllimport) int __stdcall SetDIBits(HDC dc, HBITMAP bitmap, UINT start, UINT lines, const void *bits,
                                               const BITMAPINFO *info, UINT usage);
 __declspec(dllimport) int __stdcall SetDIBitsToDevice(HDC dc, int x, int y, DWORD width, DWORD height, int x_source,
@@ -387,6 +391,73 @@ static void set_to_the_window(HDC dc)
     DbgPrint("[bitmap] SetDIBitsToDevice to the window: %d\n", lines);
 }
 
+/* A pattern no turn nor mirror leaves the same: an F, and a dot in the
+   bottom right corner. A row is a WORD, its first byte on the left. */
+static const WORD PATTERN[8] = {0xF0, 0x80, 0xE0, 0x80, 0x80, 0x00, 0x00, 0x01};
+
+#define PATTERN_ZERO RGB(0x11, 0x22, 0x33)
+#define PATTERN_ONE RGB(0xAA, 0xBB, 0xCC)
+
+/* Paints WIDTH x HEIGHT pixels of `dc` from (`x`, `y`) with a brush of
+   PATTERN whose origin is (`x` + 3, `y` + 1), as Firefox does the track of a
+   scroll bar: the bitmap goes before the paint, the brush right after it,
+   the origin comes back. `old` gets the origin SetBrushOrgEx gives. */
+static BOOL paint_pattern(HDC dc, int x, int y, POINT *old)
+{
+    HBITMAP bitmap = CreateBitmap(8, 8, 1, 1, PATTERN);
+    HBRUSH brush = CreatePatternBrush(bitmap);
+    COLORREF text = SetTextColor(dc, PATTERN_ZERO), background = SetBkColor(dc, PATTERN_ONE);
+    HGDIOBJ previous;
+    BOOL done;
+
+    DeleteObject(bitmap);
+    old->x = old->y = -1;
+    done = SetBrushOrgEx(dc, x + 3, y + 1, old);
+    previous = SelectObject(dc, brush);
+    done = PatBlt(dc, x, y, WIDTH, HEIGHT, PATCOPY) && done;
+    SelectObject(dc, previous);
+    done = SetBrushOrgEx(dc, old->x, old->y, 0) && done;
+    SetTextColor(dc, text);
+    SetBkColor(dc, background);
+    return DeleteObject(brush) && done;
+}
+
+/* The pixels of `bits` that are not paint_pattern's: a bit at 0 is the text's
+   colour, a bit at 1 the background's. */
+static int wrong_pixels(const DWORD *bits)
+{
+    int x, y, wrong = 0;
+
+    for (y = 0; y < HEIGHT; y++)
+        for (x = 0; x < WIDTH; x++) {
+            int one = PATTERN[(y - 1) & 7] >> (7 - ((x - 3) & 7)) & 1;
+            if (bits[y * WIDTH + x] != (one ? 0xAABBCCu : 0x112233u))
+                wrong++;
+        }
+    return wrong;
+}
+
+/* On the DIB section `memory` holds, whose pixels are `bits`, where the kernel
+   paints at once; on the window, where gdi32 puts it all in one batch, which
+   the BitBlt back into the DIB section ends. */
+static void check_pattern_brushes(HDC dc, HDC memory, const DWORD *bits)
+{
+    POINT old;
+    BOOL done = paint_pattern(memory, 0, 0, &old);
+    DWORD corner = bits[WIDTH + 3];
+    int wrong = wrong_pixels(bits);
+
+    DbgPrint("[bitmap] a pattern brush on a DIB section: %d, its origin was %ld,%ld; the pattern's corner %06lx, "
+             "wrong pixels %d of %d\n",
+             done, old.x, old.y, corner, wrong, WIDTH * HEIGHT);
+    PatBlt(memory, 0, 0, WIDTH, HEIGHT, BLACKNESS);
+    done = paint_pattern(dc, 140, 10, &old);
+    BitBlt(memory, 0, 0, WIDTH, HEIGHT, dc, 140, 10, SRCCOPY);
+    DbgPrint("[bitmap] a pattern brush on the window: %d, its origin was %ld,%ld; wrong pixels %d\n", done, old.x,
+             old.y, wrong_pixels(bits));
+    DbgPrint("[bitmap] CreatePatternBrush of no bitmap: %s\n", CreatePatternBrush(0) ? "a brush" : "none");
+}
+
 /* Draws into a DIB section, reads it back, copies it to the window, within
    the window, and from the window into a second one. */
 static void draw_bitmaps(HWND window, HDC dc)
@@ -438,6 +509,7 @@ static void draw_bitmaps(HWND window, HDC dc)
     DbgPrint("[bitmap] SelectObject again: the old bitmap is %s; DeleteObject of the selected one: %d\n",
              previous == bitmap ? "the first DIB" : "WRONG", done);
     set_to_the_window(dc);
+    check_pattern_brushes(dc, memory, copy_bits);
     check_bottom_up(memory, brush);
     SelectObject(memory, old);
     deleted[0] = DeleteObject(copy);

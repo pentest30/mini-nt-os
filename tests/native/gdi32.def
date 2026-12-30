@@ -86,3 +86,5 @@ ModifyWorldTransform@12
 GetWorldTransform@8
 GetGlyphOutlineW@28
 OffsetRgn@12
+CreatePatternBrush@4
+SetBrushOrgEx@16

@@ -16,16 +16,20 @@
 //!
 //! Un client crée ses pinceaux pleins (CreateSolidBrush, [`create_solid`]) :
 //! à lui, avec leurs attributs (`BRUSH_ATTR`) chez lui ; `gdi32` met alors
-//! leur suppression en lot.
+//! leur suppression en lot. Ceux à motif aussi (CreatePatternBrush,
+//! [`create_pattern`]) : le motif d'un bitmap monochrome de 8 × 8 pixels est
+//! lu à la création, et se peint comme le pinceau gris (Firefox y fait le fond
+//! de ses barres de défilement).
 //!
-//! Pas encore : les pinceaux hachurés, le motif du bitmap d'un pinceau à
-//! motif d'un client (sa couleur de repli le peint), le pinceau du DC
+//! Pas encore : les pinceaux hachurés, le motif d'un bitmap en couleurs ou
+//! d'une autre taille (journalisé une fois, peint en noir), le pinceau du DC
 //! (`DC_BRUSH`), le cache de pinceaux du PEB, les autres objets de stock
 //! (palette, `DC_PEN`), un changement des couleurs du système (SetSysColors).
 //! Les stylos de stock sont créés avec eux (`super::pen::STOCK_PENS`).
 
 use alloc::sync::Arc;
 use core::mem::offset_of;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::gdi::{objt, stock, BrushAttr32, LO_BRUSH_TYPE};
 use abi::ntstatus::{NtStatus, STATUS_INVALID_PARAMETER, STATUS_UNSUCCESSFUL};
@@ -53,10 +57,10 @@ pub struct Brush {
     /// BS_NULL (`BR_IS_NULL`).
     pub null: bool,
     /// BS_PATTERN : le handle du bitmap dont le motif vient ; 0 pour un
-    /// pinceau sans motif. Le dessin de ce motif à venir : sa couleur de
-    /// repli (`color`) sert en attendant.
+    /// pinceau sans motif. Sans `mono`, sa couleur de repli (`color`) sert en
+    /// attendant.
     pub pattern: u32,
-    /// Un motif monochrome que le noyau tient lui-même (le pinceau gris) ;
+    /// Un motif monochrome (celui du pinceau gris, ou du bitmap `pattern`) ;
     /// il se peint à la place de `color`.
     pub mono: Option<MonoPattern>,
 }
@@ -67,15 +71,30 @@ impl Brush {
         Self { color, null: false, pattern: 0, mono: None }
     }
 
-    /// Un pinceau à motif, du bitmap GDI `bitmap`.
-    pub const fn pattern(bitmap: u32) -> Self {
-        Self { color: ColorRef(0), null: false, pattern: bitmap, mono: None }
+    /// Un pinceau à motif, du bitmap GDI `bitmap`, dont le motif monochrome
+    /// est `mono` ([`pattern_of`]).
+    pub const fn pattern(bitmap: u32, mono: Option<MonoPattern>) -> Self {
+        Self { color: ColorRef(0), null: false, pattern: bitmap, mono }
     }
 
     /// Un pinceau du motif monochrome `rows`.
     pub const fn mono(rows: MonoPattern) -> Self {
         Self { color: ColorRef(0), null: false, pattern: 0, mono: Some(rows) }
     }
+}
+
+/// Le motif des pixels de 32 bits `pixels` (de la ligne du haut à celle du
+/// bas) d'un bitmap monochrome de `size` pixels : un pixel blanc y est un bit à
+/// 1 ; `None` s'il n'a pas 8 × 8 pixels.
+pub fn pattern_of(size: (u32, u32), pixels: &[u32]) -> Option<MonoPattern> {
+    if size != (8, 8) || pixels.len() != 64 {
+        return None;
+    }
+    let mut rows = [0; 8];
+    for (row, line) in rows.iter_mut().zip(pixels.chunks_exact(8)) {
+        *row = line.iter().fold(0, |bits, pixel| bits << 1 | u8::from(pixel & 0x00FF_FFFF != 0));
+    }
+    Some(rows)
 }
 
 /// Les pinceaux de stock, de WHITE_BRUSH à NULL_BRUSH (CreateStockObjects).
@@ -190,27 +209,52 @@ pub fn create_solid(color: u32) -> Result<u32, NtStatus> {
 }
 
 /// `CreatePatternBrush` : un pinceau à motif, du bitmap GDI `hbmp` ; rend
-/// son handle GDI, au processus courant. Le motif se peint quand la tranche
-/// dessin l'écrit ; le pinceau, lui, existe et se choisit.
+/// son handle GDI, au processus courant. Le motif est celui qu'a le bitmap
+/// maintenant (NtGdiCreatePatternBrushInternal le copie) : un programme le
+/// supprime souvent avant de peindre. Un motif que Mino ne peint pas encore
+/// ([`pattern_of`]) est journalisé une fois.
 ///
 /// # Errors
-/// `STATUS_INVALID_PARAMETER` sans bitmap ; `STATUS_NO_MEMORY` sans place
-/// pour ses attributs.
+/// `STATUS_INVALID_PARAMETER` sans bitmap du processus ; `STATUS_NO_MEMORY`
+/// sans place pour ses attributs.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, sans rien tenir.
 pub fn create_pattern(hbmp: u32) -> Result<u32, NtStatus> {
-    use super::dc::{allocate_attr, free_attr, AttrKind};
-    if hbmp == 0 {
-        return Err(STATUS_INVALID_PARAMETER);
+    use super::dc::{allocate_attr, current_pid, free_attr, AttrKind};
+    static REPORTED: AtomicBool = AtomicBool::new(false);
+    let bitmap = super::surface::lock(hbmp, current_pid()).ok_or(STATUS_INVALID_PARAMETER)?;
+    let pixels = if bitmap.is_monochrome() { bitmap.raw_pixels() } else { None };
+    let mono = pixels.and_then(|pixels| pattern_of(bitmap.size(), &pixels));
+    if mono.is_none() && !REPORTED.swap(true, Ordering::Relaxed) {
+        let ((width, height), bits) = (bitmap.size(), bitmap.bit_count());
+        log::warn!("win32k: a brush of a {width}x{height} bitmap of {bits} bits: its pattern is not painted yet");
     }
     let (pid, attr) = allocate_attr(AttrKind::Brush)?;
     let attrs = BrushAttr32 { attr_flags: 0, color: 0 };
-    let brush = Object::Brush(Arc::new(Brush::pattern(hbmp)));
+    let brush = Object::Brush(Arc::new(Brush::pattern(hbmp, mono)));
     let inserted = ke::usermem::copy_to_user(u64::from(attr), attrs.as_bytes())
         .and_then(|()| handles::insert_with_user_data(brush, LO_BRUSH_TYPE, objt::BRUSH, pid, attr));
     if inserted.is_err() {
         free_attr(AttrKind::Brush, attr);
     }
     inserted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pattern_is_read_from_a_monochrome_bitmap_its_left_pixel_first() {
+        // An F, and a dot in the bottom right corner.
+        let rows: MonoPattern = [0xF0, 0x80, 0xE0, 0x80, 0x80, 0, 0, 0x01];
+        let pixels: alloc::vec::Vec<u32> = rows
+            .iter()
+            .flat_map(|row| (0..8).map(move |x| if row >> (7 - x) & 1 == 1 { 0x00FF_FFFF } else { 0 }))
+            .collect();
+        assert_eq!(pattern_of((8, 8), &pixels), Some(rows));
+        assert_eq!(pattern_of((4, 16), &pixels), None, "another size");
+        assert_eq!(pattern_of((8, 8), &pixels[..63]), None, "its pixels missing");
+    }
 }
