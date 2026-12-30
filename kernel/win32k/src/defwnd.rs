@@ -32,7 +32,8 @@
 //!   (`crate::paint::set_frame_active`, NC_HandleNCActivate ; pas de
 //!   peinture pour un `lParam` de -1) ; rend TRUE ;
 //! - WM_SYSCOMMAND ([`crate::sizemove::sys_command`]) : SC_MOVE, SC_SIZE,
-//!   SC_CLOSE (WM_CLOSE), SC_MINIMIZE, SC_MAXIMIZE, SC_RESTORE ;
+//!   SC_CLOSE (WM_CLOSE), SC_MINIMIZE, SC_MAXIMIZE, SC_RESTORE,
+//!   SC_SCREENSAVE ([`crate::screensaver::start`]) ;
 //! - WM_SETCURSOR ([`crate::cursor::def_set_cursor`]) : le curseur de la
 //!   classe dans la zone cliente, une flèche double sur un bord, la flèche
 //!   ailleurs ;
@@ -714,7 +715,7 @@ pub fn end_session_messages(
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.
-fn post_sys_command(window: &Window, command: u32) {
+pub(crate) fn post_sys_command(window: &Window, command: u32) {
     if let Some(thread) = crate::gui::thread_info_of(window.pti) {
         let message = abi::user::Msg32 {
             hwnd: window.handle,

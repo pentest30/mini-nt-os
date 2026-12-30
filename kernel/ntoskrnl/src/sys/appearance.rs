@@ -70,12 +70,17 @@ fn store(key: &str, name: &str, data_type: u32, data: Vec<u8>) {
     }
 }
 
+/// Une chaîne du profil, jusqu'à son premier NUL ; `None` sans la valeur.
+pub(super) fn read_text(key: &str, name: &str) -> Option<String> {
+    let (_, data) = read(key, name).filter(|(data_type, _)| *data_type == REG_SZ)?;
+    let units = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&unit| unit != 0);
+    Some(String::from_utf16_lossy(&units.collect::<Vec<u16>>()))
+}
+
 /// SpiLoadInt : un entier décimal, dans une chaîne (`_wtoi` : 0 sans
 /// chiffre) ; `None` sans la valeur.
 pub(super) fn read_int(key: &str, name: &str) -> Option<i32> {
-    let (_, data) = read(key, name).filter(|(data_type, _)| *data_type == REG_SZ)?;
-    let units = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&unit| unit != 0);
-    Some(win32k::metrics::leading_integer(&String::from_utf16_lossy(&units.collect::<Vec<u16>>())))
+    read_text(key, name).map(|text| win32k::metrics::leading_integer(&text))
 }
 
 /// SpiStoreSzInt : l'entier `value` dans une chaîne.
@@ -98,13 +103,14 @@ fn read_font(name: &str) -> Option<LogFontW32> {
 /// NtUserUpdatePerUserSystemParameters(dwReserved, bEnable) : BOOL.
 /// `winlogon` l'appelle au logon, sous le jeton de l'utilisateur : les
 /// paramètres du système sont relus de son profil, et les métriques suivent
-/// (SpiUpdatePerUserSystemParameters). Une valeur absente laisse celle par
-/// défaut.
+/// (SpiUpdatePerUserSystemParameters), et les réglages de l'écran de veille
+/// ([`super::screensaver::load`]). Une valeur absente laisse celle par défaut.
 ///
 /// Écart avec ReactOS : les réglages de la souris et du clavier ne sont pas
 /// relus. `bEnable` (le texte de version sur le bureau) est sans effet.
 pub(super) fn nt_user_update_per_user_parameters(arguments: &[u32]) -> NtStatus {
     let [_, _] = arguments[..2] else { unreachable!("2 arguments") };
+    super::screensaver::load();
     let default = Parameters::DEFAULT;
     let sizes: Vec<_> =
         WINDOW_SIZES.iter().chain(&ICON_SIZES).map(|&(name, field)| (field, read_int(METRICS_KEY, name))).collect();

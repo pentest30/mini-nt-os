@@ -397,6 +397,7 @@ pub fn process_exit(process: &Arc<Object<EProcess>>) {
     let dcs = crate::dce::free_process_dcs(pid);
     let gdi = crate::gdi::cleanup_process(pid);
     info.release();
+    crate::screensaver::process_ended(pid);
     if windows != 0 || menus != 0 || cursors != 0 || accelerators != 0 || dcs != 0 || gdi != 0 {
         log::info!(
             "win32k: process {pid} ({}) ended: {windows} windows, {menus} menus, {cursors} cursors, {accelerators} accelerator tables, {dcs} cache DCs, {gdi} GDI objects given back",

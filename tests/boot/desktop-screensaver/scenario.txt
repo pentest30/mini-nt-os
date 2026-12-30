@@ -1,0 +1,60 @@
+# The screen saver (M6), from ReactOS's desktop: winlogon opens the session,
+# userinit starts explorer (see the `logon` scenario); on its desktop, Win+R
+# opens Run, and "control desk.cpl,,1" starts the Display panel on its
+# Screensaver page (control.exe hands it to rundll32 shell32.dll,
+# Control_RunDLL). Alt+S goes to the list of the *.scr files of system32, B to
+# "Blank screen", Alt+W to the delay, 1 is one minute, and Enter is OK.
+#
+# The panel writes the program in the user's profile (SCRNSAVE.EXE) and gives
+# the rest to SystemParametersInfo (SPI_SETSCREENSAVEACTIVE,
+# SPI_SETSCREENSAVETIMEOUT). After a minute without input, the raw input
+# thread asks the active window (SC_SCREENSAVE), then winlogon
+# (LN_START_SCREENSAVE), which starts the program under the user's token
+# (win32k::screensaver). A key ends it.
+#
+# The power then goes out: the lazy writer had written everything. The third
+# boot logs on again, nobody touches the keyboard, and the screen saver comes
+# back: the whole screen is black, the taskbar too.
+#
+# `interactive`: the probe waits for smss for good.
+features = test-smss, interactive, trace-lazy-writer
+requires = userland, native
+shell = explorer
+disk = system
+boots = 3
+cpus = default, intel
+timeout = 600
+power-cut = 2 => (rundll32.exe) ended => everything written => the screen saver ends
+
+expect = of explorer.exe
+# The desktop is up once explorer watches the user's Desktop folder (see
+# `display-desktop`).
+expect = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop'
+keys = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop' => pause:15000 meta_l-r pause:6000 "control desk.cpl,,1" ret
+expect = of rundll32.exe
+keys = of rundll32.exe => pause:25000 alt-s b pause:3000 alt-w 1 ret
+expect = (rundll32.exe) ended
+expect = the screen saver, after 60 s without input
+expect = the screen saver runs
+keys = the screen saver runs => pause:8000 spc
+expect = the screen saver ends
+expect-last = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop' => the screen saver, after 60 s without input => the screen saver runs
+
+screen = 640 400 000000
+screen = 100 100 000000
+screen = 640 790 000000
+screen-wait = 60
+
+forbid = *** STOP:
+# SPI_*SCREENSAVE*; 0x5a (the default keyboard layout) is not of them.
+forbid = NtUserSystemParametersInfo class 0xe is
+forbid = NtUserSystemParametersInfo class 0xf is
+forbid = NtUserSystemParametersInfo class 0x10 is
+forbid = NtUserSystemParametersInfo class 0x11 is
+forbid = NtUserSystemParametersInfo class 0x72 is
+forbid = NtUserSystemParametersInfo class 0x76 is
+forbid = NtUserSystemParametersInfo class 0x77 is
+forbid = of explorer.exe (NtStatus
+forbid = (explorer.exe) ended
+forbid = [lazy writer] the hives not written back
+forbid = [lazy writer] the mounted volumes not written back

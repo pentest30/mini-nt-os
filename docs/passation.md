@@ -1,5 +1,18 @@
 # Notes de passation
 
+- **L'écran de veille vient tout seul** (`claude/ecran-de-veille`, M6, `win32k`, `ntoskrnl`, `xtask`, `abi` ;
+  [`compat/m6-affichage.md`](compat/m6-affichage.md#lécran-de-veille)). Le panneau Affichage le proposait, sans effet.
+  - **Fait** : la liste, l'aperçu dans le panneau et en grand, le délai. Le délai passé sans touche ni souris, `winlogon`
+    lance le programme choisi ; une touche le finit. Le choix revient après un redémarrage. Six économiseurs de ReactOS
+    sont sur le disque.
+  - **Vérifié** le 2026-12-30 (Intel, WHPX) : `screen-saver` et `desktop-screensaver` (le vrai panneau, au clavier, puis
+    une coupure de courant après laquelle plus rien n'est tapé) ; à la main, l'aperçu en petit et en grand.
+  - **À savoir** : `winlogon` lit toujours « éteint ». Il a son propre décompte, et lancerait un second écran de veille.
+  - **Pas fait** : le mot de passe au retour, que le `msgina` de ReactOS ne demande jamais. L'écran de veille « Circles » reste
+    noir : il manque NtGdiEllipse.
+  - **Ensuite** : les thèmes visuels, étudiés et pas écrits
+    ([ce qu'il faut](compat/m6-affichage.md#les-thèmes-visuels--ce-quil-faut)). Le mainteneur décide.
+
 - **Un PC chargé n'arrête plus le démarrage sur l'auto-test du quantum** (`claude/dreamy-euclid-342b73`, M9, `ke`, `ntoskrnl`,
   `hal` ;
   [`compat/m8-timers.md`](compat/m8-timers.md#plusieurs-interruptions-pour-une-seule-imputation-du-quantum-m9-le-2026-12-30)).
@@ -44,7 +57,6 @@
   - **À savoir** : le panneau écrit un BMP de 6 Mio dans le profil. Un `C:` sans cette place, le disque RAM seul, garde son
     fond sans rien dire.
   - **Pas fait** : les BMP compressés (RLE).
-  - **Ensuite** : l'écran de veille, puis les thèmes.
 - **Les pinceaux à motif se peignent** (`claude/pinceaux-a-motif`, M9, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 60). Le fond des barres de défilement de Firefox 52 était noir.
   - **Fait** : CreatePatternBrush d'un bitmap monochrome de 8 × 8 pixels ; SetBrushOrgEx, en lot et par NtGdiSetBrushOrg.
