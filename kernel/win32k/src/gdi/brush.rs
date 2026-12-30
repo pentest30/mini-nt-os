@@ -28,6 +28,7 @@
 //! Les stylos de stock sont créés avec eux (`super::pen::STOCK_PENS`).
 
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::mem::offset_of;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -83,13 +84,16 @@ impl Brush {
     }
 }
 
-/// Le motif des pixels de 32 bits `pixels` (de la ligne du haut à celle du
-/// bas) d'un bitmap monochrome de `size` pixels : un pixel blanc y est un bit à
-/// 1 ; `None` s'il n'a pas 8 × 8 pixels.
-pub fn pattern_of(size: (u32, u32), pixels: &[u32]) -> Option<MonoPattern> {
-    if size != (8, 8) || pixels.len() != 64 {
+/// Le motif d'un bitmap monochrome de `size` pixels : un pixel blanc y est un
+/// bit à 1 ; `None` s'il n'a pas 8 × 8 pixels. `pixels` lit ses pixels de 32
+/// bits, de la ligne du haut à celle du bas ; il n'est appelé que pour un
+/// bitmap de cette taille : le programme choisit celle du bitmap, et en lire un
+/// grand prendrait de la mémoire du noyau pour rien.
+pub fn pattern_of(size: (u32, u32), pixels: impl FnOnce() -> Option<Vec<u32>>) -> Option<MonoPattern> {
+    if size != (8, 8) {
         return None;
     }
+    let pixels = pixels().filter(|pixels| pixels.len() == 64)?;
     let mut rows = [0; 8];
     for (row, line) in rows.iter_mut().zip(pixels.chunks_exact(8)) {
         *row = line.iter().fold(0, |bits, pixel| bits << 1 | u8::from(pixel & 0x00FF_FFFF != 0));
@@ -224,8 +228,7 @@ pub fn create_pattern(hbmp: u32) -> Result<u32, NtStatus> {
     use super::dc::{allocate_attr, current_pid, free_attr, AttrKind};
     static REPORTED: AtomicBool = AtomicBool::new(false);
     let bitmap = super::surface::lock(hbmp, current_pid()).ok_or(STATUS_INVALID_PARAMETER)?;
-    let pixels = if bitmap.is_monochrome() { bitmap.raw_pixels() } else { None };
-    let mono = pixels.and_then(|pixels| pattern_of(bitmap.size(), &pixels));
+    let mono = if bitmap.is_monochrome() { pattern_of(bitmap.size(), || bitmap.raw_pixels()) } else { None };
     if mono.is_none() && !REPORTED.swap(true, Ordering::Relaxed) {
         let ((width, height), bits) = (bitmap.size(), bitmap.bit_count());
         log::warn!("win32k: a brush of a {width}x{height} bitmap of {bits} bits: its pattern is not painted yet");
@@ -249,12 +252,19 @@ mod tests {
     fn a_pattern_is_read_from_a_monochrome_bitmap_its_left_pixel_first() {
         // An F, and a dot in the bottom right corner.
         let rows: MonoPattern = [0xF0, 0x80, 0xE0, 0x80, 0x80, 0, 0, 0x01];
-        let pixels: alloc::vec::Vec<u32> = rows
+        let pixels: Vec<u32> = rows
             .iter()
             .flat_map(|row| (0..8).map(move |x| if row >> (7 - x) & 1 == 1 { 0x00FF_FFFF } else { 0 }))
             .collect();
-        assert_eq!(pattern_of((8, 8), &pixels), Some(rows));
-        assert_eq!(pattern_of((4, 16), &pixels), None, "another size");
-        assert_eq!(pattern_of((8, 8), &pixels[..63]), None, "its pixels missing");
+        assert_eq!(pattern_of((8, 8), || Some(pixels.clone())), Some(rows));
+        assert_eq!(pattern_of((8, 8), || Some(pixels[..63].to_vec())), None, "its pixels missing");
+        assert_eq!(pattern_of((8, 8), || None), None, "no pixels at all");
+    }
+
+    #[test]
+    fn the_pixels_of_a_bitmap_of_another_size_are_not_read() {
+        for size in [(4, 16), (16, 4), (4096, 4096)] {
+            assert_eq!(pattern_of(size, || panic!("{size:?}: read for nothing")), None);
+        }
     }
 }
