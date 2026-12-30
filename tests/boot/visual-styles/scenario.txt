@@ -1,0 +1,13 @@
+# The visual styles of ReactOS.
+features = test-smss
+requires = userland, native
+initial-command = THEME1.EXE
+shell    = explorer
+cpus     = default, intel
+timeout  = 180
+
+expect = [theme] ready
+
+screen = 640 700 5A7EDC
+
+forbid = *** STOP:

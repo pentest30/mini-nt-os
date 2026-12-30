@@ -1,0 +1,25 @@
+# The visual styles of ReactOS (M6), from its desktop.
+features = test-smss, interactive, trace-lazy-writer
+requires = userland, native
+shell = explorer
+disk = system
+boots = 3
+cpus = default, intel
+timeout = 480
+power-cut = 2 => (rundll32.exe) ended => everything written
+
+expect = [minotheme] uxtheme is the user API hook
+expect = of explorer.exe
+expect = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop'
+keys = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop' => pause:15000 meta_l-r pause:6000 "control desk.cpl,,2" ret
+expect = of rundll32.exe
+keys = of rundll32.exe => pause:25000 alt-v l pause:4000 ret
+expect = (rundll32.exe) ended
+expect-last = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop'
+
+screen = 640 790 123456
+screen-wait = 25
+
+forbid = *** STOP:
+forbid = of explorer.exe (NtStatus
+forbid = (explorer.exe) ended

@@ -254,3 +254,6 @@ ShowWindowAsync@8
 wsprintfA
 GetWindowRgn@8
 GetWindowRgnBox@8
+RegisterUserApiHook@4
+TrackMouseEvent@4
+UnregisterUserApiHook@0

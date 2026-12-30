@@ -1,0 +1,55 @@
+# TrackMouseEvent (M6): TRACKMS1.EXE (tests/native/trackms1.c, compiled by
+# xtask with MinGW, linked to ReactOS's kernel32 and user32) takes the place of
+# winlogon.exe on the boot disk; smss starts it as its initial command. A window
+# learns that the mouse stopped in it or left it, in its client area and in its
+# frame (win32k::trackmouse). The answers without the mouse are those measured on
+# Windows 11 (2026-12-30).
+features = test-smss
+requires = userland, native
+initial-command = TRACKMS1.EXE
+cpus     = default, intel
+timeout  = 120
+
+# The mouse starts at 640, 400; the window is 200 x 200 at 100, 100.
+keys = [track] move into the client area => move:-220,-100 move:-220,-100
+keys = [track] move inside => move:30,20
+keys = [track] move away => move:150,100
+keys = [track] move onto the caption => move:-190,-108 move:10,-100
+keys = [track] move down into the client area => move:0,60
+keys = [track] move away again => move:200,100
+
+expect = [track] on WinSta0\Default
+expect = [track] size 0: 0 (87)
+expect = [track] a larger size: 0 (87)
+expect = [track] an unknown flag: 0 (1004)
+expect = [track] a query with it: 0 (1004)
+expect = [track] no window: 0 (1400)
+expect = [track] another handle: 0 (1400)
+expect = [track] an address nobody has: 0
+expect = [track] query before anything: 1, size 16, flags 0, the window 0, time 0
+expect = [track] leave, the mouse away: 1 (0)
+expect = [track] its messages: 0 0 0 1
+expect = [track] leave the frame, the mouse away: 1 (0)
+expect = [track] its messages: 0 0 1 0
+expect = [track] hover, the mouse away: 1 (0)
+expect = [track] cancel, the mouse away: 1 (0)
+expect = [track] their messages: 0 0 0 0
+expect = [track] leave and hover: 1
+expect = [track] query while it waits: 1, size 16, flags 3, the window 1, time 200
+expect = [track] it hovers at 200, 200, buttons 0
+expect = [track] hovered once: 0 1 0 0
+expect = [track] query after the hover: 1, size 16, flags 2, the window 1, time 0
+expect = [track] inside: 0 0 0 0
+expect = [track] left once: 0 0 0 1
+expect = [track] query once left: 1, size 16, flags 0, the window 0, time 0
+expect = [track] leave and hover, the frame: 1
+expect = [track] query on the caption: 1, size 16, flags 13, the window 1, time 400
+expect = [track] it hovers at 200, 112, hit test 2
+expect = [track] the frame left: 1 0 1 0
+expect = [track] leave: 1
+expect = [track] cancelled: 1
+expect = [track] query once cancelled: 1, size 16, flags 0, the window 0, time 0
+expect = [track] nobody asked: 0 0 0 0
+expect = [track] done
+
+forbid = *** STOP:

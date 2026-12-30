@@ -16,9 +16,10 @@
  * as the SwapBuffers of opengl32's software renderer calls it
  * (set_to_the_window), and to a memory DC (check_set_dibits_to_device);
  * brushes of a monochrome pattern, as Firefox paints the track of its scroll
- * bars (check_pattern_brushes). Each result goes to the debug port (DbgPrint), where the scenario looks for it,
- * and the drawing to the screen, where it checks pixels; the program ends
- * with EXIT_STATUS.
+ * bars (check_pattern_brushes); brushes of a colour bitmap, as uxtheme paints
+ * the pages of a themed dialog (check_tile_brushes). Each result goes to the
+ * debug port (DbgPrint), where the scenario looks for it, and the drawing to
+ * the screen, where it checks pixels; the program ends with EXIT_STATUS.
  *
  * Built by `cargo xtask` (xtask/src/native.rs) without a C runtime:
  * -nostdlib, entry point GuiStartup.
@@ -458,6 +459,67 @@ static void check_pattern_brushes(HDC dc, HDC memory, const DWORD *bits)
     DbgPrint("[bitmap] CreatePatternBrush of no bitmap: %s\n", CreatePatternBrush(0) ? "a brush" : "none");
 }
 
+/* WIDTH x HEIGHT pixels of `dc` from (`x`, `y`) painted with a brush of
+   `bitmap`, whose origin is (`x` + 3, `y` + 1); both are deleted. */
+static BOOL paint_tile(HDC dc, int x, int y, HBITMAP bitmap)
+{
+    HBRUSH brush = CreatePatternBrush(bitmap);
+    HGDIOBJ previous;
+    POINT old;
+    BOOL done;
+
+    DeleteObject(bitmap);
+    done = brush && SetBrushOrgEx(dc, x + 3, y + 1, &old);
+    previous = SelectObject(dc, brush);
+    done = PatBlt(dc, x, y, WIDTH, HEIGHT, PATCOPY) && done;
+    SelectObject(dc, previous);
+    done = SetBrushOrgEx(dc, old.x, old.y, 0) && done;
+    return DeleteObject(brush) && done;
+}
+
+/* 5 x 3 pixels, each of its own colour. */
+#define TILE_PIXEL(x, y) (0x00102030u * ((y) * 5 + (x) + 1))
+
+static int wrong_tile_pixels(const DWORD *bits)
+{
+    int x, y, wrong = 0;
+
+    for (y = 0; y < HEIGHT; y++)
+        for (x = 0; x < WIDTH; x++)
+            if (bits[y * WIDTH + x] != TILE_PIXEL((x + 2) % 5, (y + 2) % 3))
+                wrong++;
+    return wrong;
+}
+
+/* A brush of a colour bitmap that is not 8 x 8, on a DIB section and on the
+   window; one of a monochrome bitmap of 16 x 1, its left half white, in the
+   colours of the DC. */
+static void check_tile_brushes(HDC dc, HDC memory, const DWORD *bits)
+{
+    static const WORD halves[1] = {0x00FF};
+    COLORREF text, background;
+    DWORD tile[15];
+    int i, wrong;
+    BOOL done;
+
+    for (i = 0; i < 15; i++)
+        tile[i] = TILE_PIXEL(i % 5, i / 5);
+    done = paint_tile(memory, 0, 0, CreateBitmap(5, 3, 1, 32, tile));
+    wrong = wrong_tile_pixels(bits);
+    DbgPrint("[bitmap] a brush of a 5x3 colour bitmap on a DIB section: %d, wrong pixels %d\n", done, wrong);
+    PatBlt(memory, 0, 0, WIDTH, HEIGHT, BLACKNESS);
+    done = paint_tile(dc, 140, 10, CreateBitmap(5, 3, 1, 32, tile));
+    BitBlt(memory, 0, 0, WIDTH, HEIGHT, dc, 140, 10, SRCCOPY);
+    DbgPrint("[bitmap] the same on the window: %d, wrong pixels %d\n", done, wrong_tile_pixels(bits));
+    text = SetTextColor(memory, PATTERN_ZERO);
+    background = SetBkColor(memory, PATTERN_ONE);
+    done = paint_tile(memory, 0, 0, CreateBitmap(16, 1, 1, 1, halves));
+    SetTextColor(memory, text);
+    SetBkColor(memory, background);
+    DbgPrint("[bitmap] a brush of a 16x1 monochrome bitmap: %d, %06lx %06lx %06lx %06lx\n", done, bits[2], bits[3],
+             bits[10], bits[11]);
+}
+
 /* Draws into a DIB section, reads it back, copies it to the window, within
    the window, and from the window into a second one. */
 static void draw_bitmaps(HWND window, HDC dc)
@@ -510,6 +572,7 @@ static void draw_bitmaps(HWND window, HDC dc)
              previous == bitmap ? "the first DIB" : "WRONG", done);
     set_to_the_window(dc);
     check_pattern_brushes(dc, memory, copy_bits);
+    check_tile_brushes(dc, memory, copy_bits);
     check_bottom_up(memory, brush);
     SelectObject(memory, old);
     deleted[0] = DeleteObject(copy);
