@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 137 | 296 |
-| win32k | 247 | 737 |
+| win32k | 254 | 737 |
 
 ## ntoskrnl
 
@@ -442,7 +442,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x107b` | `NtGdiDescribePixelFormat` | 4 | ✅ |
 | `0x107c` | `NtGdiGetPerBandInfo` | 2 |  |
 | `0x107d` | `NtGdiDoBanding` | 4 |  |
-| `0x107e` | `NtGdiDoPalette` | 6 |  |
+| `0x107e` | `NtGdiDoPalette` | 6 | ✅ |
 | `0x107f` | `NtGdiDrawEscape` | 4 |  |
 | `0x1080` | `NtGdiEllipse` | 5 | ✅ |
 | `0x1081` | `NtGdiEnableEudc` | 1 |  |
@@ -455,7 +455,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x1088` | `NtGdiEnumObjects` | 4 |  |
 | `0x1089` | `NtGdiEqualRgn` | 2 |  |
 | `0x108a` | `NtGdiEudcLoadUnloadLink` | 7 |  |
-| `0x108b` | `NtGdiExcludeClipRect` | 5 |  |
+| `0x108b` | `NtGdiExcludeClipRect` | 5 | ✅ |
 | `0x108c` | `NtGdiExtCreatePen` | 11 | ✅ |
 | `0x108d` | `NtGdiExtCreateRegion` | 3 | ✅ |
 | `0x108e` | `NtGdiExtEscape` | 8 | ✅ |
@@ -803,7 +803,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x11e4` | `NtUserRealWaitMessageEx` | 2 |  |
 | `0x11e5` | `NtUserRedrawWindow` | 4 | ✅ |
 | `0x11e6` | `NtUserRegisterClassExWOW` | 7 | ✅ |
-| `0x11e7` | `NtUserRegisterUserApiHook` | 4 |  |
+| `0x11e7` | `NtUserRegisterUserApiHook` | 4 | ✅ |
 | `0x11e8` | `NtUserRegisterHotKey` | 4 | ✅ |
 | `0x11e9` | `NtUserRegisterRawInputDevices` | 3 |  |
 | `0x11ea` | `NtUserRegisterTasklist` | 1 |  |
@@ -876,18 +876,18 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x122d` | `NtUserThunkedMenuInfo` | 2 | ✅ |
 | `0x122e` | `NtUserThunkedMenuItemInfo` | 6 | ✅ |
 | `0x122f` | `NtUserToUnicodeEx` | 7 | ✅ |
-| `0x1230` | `NtUserTrackMouseEvent` | 1 |  |
+| `0x1230` | `NtUserTrackMouseEvent` | 1 | ✅ |
 | `0x1231` | `NtUserTrackPopupMenuEx` | 6 | ✅ |
 | `0x1232` | `NtUserCalcMenuBar` | 5 |  |
-| `0x1233` | `NtUserPaintMenuBar` | 6 |  |
+| `0x1233` | `NtUserPaintMenuBar` | 6 | ✅ |
 | `0x1234` | `NtUserTranslateAccelerator` | 3 | ✅ |
 | `0x1235` | `NtUserTranslateMessage` | 2 | ✅ |
 | `0x1236` | `NtUserUnhookWindowsHookEx` | 1 | ✅ |
 | `0x1237` | `NtUserUnhookWinEvent` | 1 |  |
 | `0x1238` | `NtUserUnloadKeyboardLayout` | 1 |  |
 | `0x1239` | `NtUserUnlockWindowStation` | 1 |  |
-| `0x123a` | `NtUserUnregisterClass` | 3 |  |
-| `0x123b` | `NtUserUnregisterUserApiHook` | 0 |  |
+| `0x123a` | `NtUserUnregisterClass` | 3 | ✅ |
+| `0x123b` | `NtUserUnregisterUserApiHook` | 0 | ✅ |
 | `0x123c` | `NtUserUnregisterHotKey` | 2 | ✅ |
 | `0x123d` | `NtUserUpdateInputContext` | 3 |  |
 | `0x123e` | `NtUserUpdateInstance` | 3 |  |

@@ -51,6 +51,7 @@ renumérote la sienne.
 | 034 | La fin d'un thread est livrée à son retour en mode utilisateur : un service en cours rend toujours la main | Proposée (scénario `thread-kill`) |
 | 035 | Réseau : la pile TCP/IP est `smoltcp`, dans le noyau, derrière une crate de Mino | Acceptée |
 | 036 | Disques AHCI et NVMe : Mino n'écrit que dans la partition GPT qui porte son nom, tout le reste est en lecture seule | Acceptée |
+| 037 | Thèmes visuels : le crochet d'`uxtheme` est enregistré par une DLL de Mino, que `winlogon` charge au démarrage | **Proposée** (scénarios `visual-styles` et `desktop-theme`) |
 
 ---
 
@@ -1595,3 +1596,44 @@ en sont. Le GPT donne à chaque partition un nom ; celles de Mino s'appellent «
 **À valider.** `ahci-system` et `nvme-system` : Mino démarre d'un tel disque, y écrit, et `fsck.vfat` trouve le volume sain.
 `foreign-disk-ahci` et `foreign-disk-nvme` : le SHA-256 d'un disque étranger, qui porte un volume FAT32 avec un `\WINDOWS`, est
 le même avant et après. Un essai sur un vrai PC est au mainteneur.
+
+---
+
+## ADR-037 — Thèmes visuels : le crochet d'`uxtheme` est enregistré par une DLL de Mino, que `winlogon` charge au démarrage
+
+**Statut.** Proposée le 2026-12-30.
+
+**Contexte.** ReactOS dessine ses thèmes visuels par `uxtheme.dll`. Pour prendre la place du cadre que peint le noyau, cette DLL
+doit entrer dans chaque programme qui a des fenêtres : un processus l'enregistre une fois par RegisterUserApiHook, et `user32`
+la charge partout. Dans ReactOS, ce processus est le service Themes (`shsvcs.dll`), par ThemeHooksInstall d'`uxtheme`.
+
+RegisterUserApiHook a deux formes. Celle d'XP (5.1) prend une DLL et une fonction ; celle de Server 2003 (5.2) prend une
+structure, USERAPIHOOKINFO. ThemeHooksInstall lit la version du système et choisit la forme. Le `user32` de ReactOS, lui, n'a
+que celle de 5.2. Sous la version 5.1, celle que Mino affiche (ADR-003), le service appelle donc `user32` d'une façon qu'il
+refuse. Le crochet n'est jamais posé, et aucun thème ne s'affiche, sans message. C'est un défaut de ReactOS, qui ne se voit pas
+chez lui : il affiche 5.2.
+
+**Décision.**
+- Mino pose le crochet lui-même, par une petite DLL à lui, `MINOTHEM.DLL` (`tests/native/minotheme.c`), qui fait le seul
+  appel qu'attend `user32` : RegisterUserApiHook avec `uxtheme.dll` et `ThemeInitApiHook`.
+- `winlogon` la charge au démarrage comme un *notification package*, le mécanisme public de `Winlogon\Notify`, écrit dans
+  `tools/mkhive/mino.inf`. Le crochet appartient à `winlogon`, qui vit autant que le système.
+- Le service Themes n'est pas installé : il ne ferait rien de plus.
+- Aucun binaire de ReactOS n'est modifié. Le noyau sert NtUserRegisterUserApiHook tel que `user32` l'appelle.
+
+**Conséquences.**
+- ✅ Les quatre thèmes de ReactOS se choisissent dans son panneau Affichage, et reviennent au démarrage suivant.
+- ✅ Sans thème choisi, `uxtheme` rend chaque appel à `user32` : les fenêtres gardent leur cadre classique.
+- ❌ Une DLL de plus à Mino dans l'espace utilisateur, après `minoinit.exe` (ADR-023).
+- ❌ Un programme qui veut poser son propre crochet est refusé : la place est prise, comme dans XP avec les thèmes.
+- ⚠️ `uxtheme.dll` entre dans chaque programme qui a des fenêtres, thème ou non : un défaut de cette DLL les touche tous.
+- ⚠️ Un programme qui cherche le service Themes ne le trouve pas.
+
+**Alternatives écartées.**
+- *Corriger `uxtheme` sur une copie (ADR-032)* : sa deuxième condition n'est pas remplie, puisqu'une DLL de Mino suffit.
+- *Afficher la version 5.2* : l'ADR-003 l'exclut, et des programmes la lisent.
+- *Accepter les deux formes dans le noyau* : `user32` refuse avant de l'appeler.
+- *Le service Themes, avec une DLL de Mino à la place de `shsvcs`* : un service, son démarrage et son arrêt pour un appel.
+
+**À valider.** `visual-styles` : le crochet posé, un thème appliqué, la fenêtre découpée, puis tout rendu. `desktop-theme` : un
+thème choisi dans le vrai panneau, vu sur le bureau d'`explorer`, et encore là après une coupure de courant.

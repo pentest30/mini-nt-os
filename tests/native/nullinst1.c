@@ -11,7 +11,12 @@
  * UI of msiexec (the 7-Zip MSI opened from explorer) showed nothing.
  * 1. RegisterClassW with a NULL instance, CreateWindowW with a NULL instance:
  *    the window exists, of that class, and its procedure got WM_CREATE;
- * 2. CreateWindowW with another program's instance does not find it.
+ * 2. CreateWindowW with another program's instance does not find it;
+ * 3. UnregisterClassW refuses a class that has a window, one of another
+ *    instance, and user32's own Button (as Windows 11 does);
+ * 4. its window destroyed, the class goes: no window can be made of it. It
+ *    registers again, and goes by its atom. uxtheme registers a class for each
+ *    preview of a theme in the Display panel, and the second one failed.
  * Each result goes to the debug port (DbgPrint), where the scenario looks
  * for it.
  *
@@ -72,12 +77,14 @@ __declspec(dllimport) HWND __stdcall CreateWindowExW(DWORD ex_style, const WCHAR
 __declspec(dllimport) HWINSTA __stdcall CreateWindowStationW(const WCHAR *name, DWORD flags, DWORD access,
                                                              void *attributes);
 __declspec(dllimport) LRESULT __stdcall DefWindowProcW(HWND window, UINT message, WPARAM w, LPARAM l);
+__declspec(dllimport) BOOL __stdcall DestroyWindow(HWND window);
 __declspec(dllimport) int __stdcall GetClassNameW(HWND window, WCHAR *name, int count);
 __declspec(dllimport) ATOM __stdcall RegisterClassW(const WNDCLASSW *info);
 __declspec(dllimport) BOOL __stdcall RegisterLogonProcess(DWORD process, BOOL logon);
 __declspec(dllimport) BOOL __stdcall SetProcessWindowStation(HWINSTA station);
 __declspec(dllimport) BOOL __stdcall SetThreadDesktop(HDESK desktop);
 __declspec(dllimport) BOOL __stdcall SwitchDesktop(HDESK desktop);
+__declspec(dllimport) BOOL __stdcall UnregisterClassW(const WCHAR *name, HINSTANCE instance);
 
 void *memset(void *destination, int value, unsigned int count)
 {
@@ -121,13 +128,23 @@ static int same_wide(const WCHAR *a, const WCHAR *b)
     return *a == *b;
 }
 
+/* UnregisterClassW: 0, or the error that refused it. */
+static DWORD unregister(const WCHAR *name, HINSTANCE instance)
+{
+    SetLastError(0);
+    if (UnregisterClassW(name, instance))
+        return 0;
+    return GetLastError();
+}
+
 DWORD __stdcall GuiStartup(void)
 {
     WNDCLASSW info;
     HWND window, elsewhere;
     WCHAR class_name[64];
     int named;
-    DWORD error;
+    DWORD error, busy, foreign, button;
+    ATOM atom;
 
     if (!take_a_desktop())
         ExitProcess(1);
@@ -155,6 +172,25 @@ DWORD __stdcall GuiStartup(void)
                                 (HINSTANCE)0x00500000, 0);
     error = GetLastError();
     DbgPrint("[nullinst] step 2: another instance: the window %d, error %lu\n", elsewhere != 0, error);
+
+    /* 3. What UnregisterClass refuses. */
+    busy = unregister(L"MinoNullInstance", 0);
+    foreign = unregister(L"MinoNullInstance", (HINSTANCE)0x00500000);
+    button = unregister(L"Button", 0);
+    DbgPrint("[nullinst] step 3: UnregisterClass with a window: %lu; of another instance: %lu; of Button: %lu\n", busy,
+             foreign, button);
+
+    /* 4. Its window gone, so does the class, then again by its atom. */
+    DestroyWindow(window);
+    busy = unregister(L"MinoNullInstance", 0);
+    SetLastError(0);
+    elsewhere = CreateWindowExW(0, L"MinoNullInstance", L"G", WS_OVERLAPPED, 0, 0, 10, 10, 0, 0, 0, 0);
+    error = GetLastError();
+    atom = RegisterClassW(&info);
+    foreign = unregister((const WCHAR *)(unsigned long)atom, 0);
+    DbgPrint("[nullinst] step 4: its window destroyed: %lu; a window of it then: %d, error %lu; registered again: %d; "
+             "by its atom: %lu\n",
+             busy, elsewhere != 0, error, atom != 0, foreign);
     DbgPrint("[nullinst] done\n");
     ExitProcess(0);
     return 0;

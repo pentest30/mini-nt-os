@@ -36,6 +36,8 @@ enum Toolchain {
     MinGwWin32,
     /// MinGW, CONSOLE subsystem.
     MinGwConsole,
+    /// MinGW, a DLL of the WINDOWS subsystem, without an entry point.
+    MinGwDll,
     ClangMsvc,
 }
 
@@ -63,6 +65,8 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["scrollx1.c"], "SCROLLX1.EXE", Toolchain::MinGwWin32),
     (&["layered1.c"], "LAYERED1.EXE", Toolchain::MinGwWin32),
     (&["winrgn1.c"], "WINRGN1.EXE", Toolchain::MinGwWin32),
+    (&["theme1.c"], "THEME1.EXE", Toolchain::MinGwWin32),
+    (&["trackms1.c"], "TRACKMS1.EXE", Toolchain::MinGwWin32),
     (&["minmax1.c"], "MINMAX1.EXE", Toolchain::MinGwWin32),
     (&["sysmenu1.c"], "SYSMENU1.EXE", Toolchain::MinGwWin32),
     (&["kbdmove1.c"], "KBDMOVE1.EXE", Toolchain::MinGwWin32),
@@ -193,12 +197,15 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["svga1.c"], "SVGA1.EXE", Toolchain::MinGwWin32),
     (&["gl1.c"], "GL1.EXE", Toolchain::MinGwWin32),
     (&["minoinit.c"], "MINOINIT.EXE", Toolchain::MinGwWin32),
+    (&["minotheme.c"], "MINOTHEM.DLL", Toolchain::MinGwDll),
 ];
 
 /// The programs of the system, not of a test: on the boot disk in
 /// `WINDOWS/SYSTEM32`, where the hives name them. MINOINIT.EXE ends the
-/// installation at the first boot (`SYSTEM\Setup\CmdLine`, ADR-023).
-const SYSTEM_PROGRAMS: &[&str] = &["MINOINIT.EXE"];
+/// installation at the first boot (`SYSTEM\Setup\CmdLine`, ADR-023);
+/// winlogon.exe loads MINOTHEM.DLL at each boot, which turns the visual styles
+/// on (`Winlogon\Notify`, ADR-037).
+const SYSTEM_PROGRAMS: &[&str] = &["MINOINIT.EXE", "MINOTHEM.DLL"];
 
 /// The DLLs of the import libraries (`tests/native/NAME.def`): ntdll for
 /// every program, kernel32, user32 and gdi32 for the Win32 ones; d3d9 for
@@ -235,6 +242,10 @@ const GCC_WIN32_FLAGS: &[&str] = &["-Wl,--subsystem,windows:5.1", "-Wl,-e,_GuiSt
 /// CONSOLE subsystem of XP (5.1): entered at `ConsoleStartup()`, like
 /// `GuiStartup`.
 const GCC_CONSOLE_FLAGS: &[&str] = &["-Wl,--subsystem,console:5.1", "-Wl,-e,_ConsoleStartup@0"];
+
+/// A DLL of XP (5.1) without an entry point, whose stdcall functions are
+/// exported undecorated.
+const GCC_DLL_FLAGS: &[&str] = &["-shared", "-Wl,--subsystem,windows:5.1", "-Wl,-e,0", "-Wl,--kill-at"];
 
 /// clang: frame-based SEH, a faulting instruction counting as an exception
 /// in a `__try` block (`-fasync-exceptions`).
@@ -292,10 +303,11 @@ pub fn build(ws: &Workspace) -> Result<Option<Vec<String>>> {
     for &(program_sources, name, toolchain) in PROGRAMS {
         let image = out.join(name);
         match toolchain {
-            Toolchain::MinGw | Toolchain::MinGwWin32 | Toolchain::MinGwConsole => {
+            Toolchain::MinGw | Toolchain::MinGwWin32 | Toolchain::MinGwConsole | Toolchain::MinGwDll => {
                 let (subsystem, libraries) = match toolchain {
                     Toolchain::MinGw => (GCC_NATIVE_FLAGS, &gnu_libraries[..1]),
                     Toolchain::MinGwConsole => (GCC_CONSOLE_FLAGS, &gnu_libraries[..]),
+                    Toolchain::MinGwDll => (GCC_DLL_FLAGS, &gnu_libraries[..]),
                     _ => (GCC_WIN32_FLAGS, &gnu_libraries[..]),
                 };
                 let mut gcc = Command::new("i686-w64-mingw32-gcc");
@@ -365,6 +377,29 @@ mod tests {
         let program = command.rsplit('\\').next().unwrap().to_ascii_uppercase();
         assert!(SYSTEM_PROGRAMS.contains(&program.as_str()), "{command} is not a system program");
         assert!(PROGRAMS.iter().any(|&(_, name, _)| name == program), "{program} is not built");
+    }
+
+    #[test]
+    fn the_notification_package_of_the_hive_layer_is_a_system_program() {
+        let layer = mkhive::parse(mkhive::MINO_LAYER).unwrap();
+        let value = |wanted: &str| {
+            let entry = layer.add.iter().find_map(|entry| match &entry.action {
+                mkhive::Action::Set { name, data, .. }
+                    if entry.path.ends_with("Winlogon\\Notify\\minotheme") && name == wanted =>
+                {
+                    Some(data)
+                }
+                _ => None,
+            });
+            let data = entry.unwrap_or_else(|| panic!("mino.inf sets no {wanted}"));
+            let units: Vec<u16> = data.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+            String::from_utf16(&units).unwrap().trim_end_matches('\0').to_string()
+        };
+        let library = value("DllName").to_ascii_uppercase();
+        assert!(SYSTEM_PROGRAMS.contains(&library.as_str()), "{library} is not on the disk");
+        let sources = PROGRAMS.iter().find(|&&(_, name, _)| name == library).unwrap().0;
+        let source = std::fs::read_to_string(format!("../tests/native/{}", sources[0])).unwrap();
+        assert!(source.contains(&format!("__stdcall {}(void *", value("Startup"))), "it does not export it");
     }
 
     #[test]

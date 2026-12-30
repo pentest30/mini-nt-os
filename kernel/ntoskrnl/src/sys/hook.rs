@@ -117,6 +117,31 @@ pub(super) fn nt_user_set_windows_hook_ex(arguments: &[u32]) -> NtStatus {
     set_hook(Request { module, module_name, thread_id, id: id as i32, proc_, ansi: ansi != 0 })
 }
 
+/// NtUserRegisterUserApiHook(m_dllname1, m_funname1, dwUnknown3,
+/// dwUnknown4) : RegisterUserApiHook (`win32k::apihook::register`) : TRUE, la
+/// DLL de ce nom entrera dans chaque processus qui a des fenêtres. FALSE et
+/// l'erreur sinon (un nom illisible, un crochet déjà enregistré).
+pub(super) fn nt_user_register_user_api_hook(arguments: &[u32]) -> NtStatus {
+    let [library, function] = arguments[..2] else { unreachable!("4 arguments") };
+    let names = super::object::capture_unicode_string(library)
+        .and_then(|library| Ok((library, super::object::capture_unicode_string(function)?)));
+    let (library, function) = match names {
+        Ok(names) => names,
+        Err(status) => return fail(dos_error(status)),
+    };
+    match win32k::apihook::register(&current(), &library, &function) {
+        Ok(()) => NtStatus(1),
+        Err(error) => fail(error),
+    }
+}
+
+/// NtUserUnregisterUserApiHook() : UnregisterUserApiHook
+/// (`win32k::apihook::unregister`) : TRUE si le processus avait enregistré le
+/// crochet.
+pub(super) fn nt_user_unregister_user_api_hook(_arguments: &[u32]) -> NtStatus {
+    NtStatus(u32::from(win32k::apihook::unregister(&current())))
+}
+
 /// NtUserSetWindowsHookAW(idHook, lpfn, Ansi) : SetWindowsHook, l'ancienne
 /// forme : un crochet du thread courant, sans module.
 pub(super) fn nt_user_set_windows_hook_aw(arguments: &[u32]) -> NtStatus {

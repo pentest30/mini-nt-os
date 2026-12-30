@@ -139,6 +139,25 @@ pub const USER32_CALLBACK_GETCHARSETINFO: u32 = 9;
 /// the argument a LOADMENU_CALLBACK_ARGUMENTS (the module, an identifier,
 /// or 0 and the name from offset 8), the result the menu's handle.
 pub const USER32_CALLBACK_LOADMENU: u32 = 6;
+/// USER32_CALLBACK_CLIENTLOADLIBRARY: `user32` loads the module of a hook in
+/// the process (User32CallClientLoadLibraryFromKernel), or unloads it.
+pub const USER32_CALLBACK_CLIENTLOADLIBRARY: u32 = 8;
+
+/// CLIENT_LOAD_LIBRARY_ARGUMENTS, the argument of
+/// [`USER32_CALLBACK_CLIENTLOADLIBRARY`], followed by the characters of its
+/// two strings: their `buffer` is an offset from the argument (0: none). It
+/// gives back a BOOL.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClientLoadLibraryArguments32 {
+    pub library_name: crate::peb32::UnicodeString32,
+    pub init_func_name: crate::peb32::UnicodeString32,
+    pub unload: u32,
+    /// The user API hook (`InitUserApiHook`), not a hook's module.
+    pub api_hook: u32,
+}
+const _: () = assert!(size_of::<ClientLoadLibraryArguments32>() == 24);
+const _: () = assert!(offset_of!(ClientLoadLibraryArguments32, unload) == 16);
 /// ANSI_CHARSET.
 pub const ANSI_CHARSET: u32 = 0;
 /// FS_LATIN1: the font signature of code page 1252.
@@ -350,6 +369,11 @@ pub const FNID_NUMSERVERPROC: usize = 7;
 /// SRVINFO_IMM32 (`SERVERINFO.dwSRVIFlags`): input method editors are on;
 /// `user32` then loads `imm32`.
 pub const SRVINFO_IMM32: u32 = 0x0004;
+/// SRVINFO_APIHOOK: a user API hook is registered (`uxtheme`, the visual
+/// styles): `user32` asks for its module in each process that draws
+/// (NOPARAM_ROUTINE_LOADUSERAPIHOOK), and a caption is painted again by
+/// WM_NCUAHDRAWCAPTION.
+pub const SRVINFO_APIHOOK: u32 = 0x0010;
 
 /// CI_INITTHREAD (`CLIENTINFO.CI_flags`): `user32` has set the thread up.
 pub const CI_INITTHREAD: u32 = 0x0008;
@@ -576,6 +600,8 @@ pub const DC_TEXT: u32 = 0x0000_0008;
 pub const DC_INBUTTON: u32 = 0x0000_0010;
 pub const DC_GRADIENT: u32 = 0x0000_0020;
 pub const DC_NOVISIBLE: u32 = 0x0000_0800;
+/// DC_BUTTONS: the caption's buttons.
+pub const DC_BUTTONS: u32 = 0x0000_1000;
 pub const DC_DRAWCAPTIONMD: u32 = 0x1000_0000;
 /// RDW_*: what RedrawWindow does. RDW_CLIPCHILDREN and RDW_NOUPDATEDIRTY are
 /// win32k's own.
@@ -1515,6 +1541,39 @@ pub const WM_MOUSELAST: u32 = 0x020A;
 /// less this offset.
 pub const WM_NCMOUSEMOVE: u32 = 0x00A0;
 pub const WM_NC_MOUSE_OFFSET: u32 = WM_MOUSEMOVE - WM_NCMOUSEMOVE;
+/// WM_NCUAHDRAWCAPTION: the caption is to be painted again, `wParam` the
+/// `DC_*` flags (sent while a user API hook is registered, so that it paints
+/// its own).
+pub const WM_NCUAHDRAWCAPTION: u32 = 0x00AE;
+/// What TrackMouseEvent asks for.
+pub const WM_NCMOUSEHOVER: u32 = 0x02A0;
+pub const WM_MOUSEHOVER: u32 = 0x02A1;
+pub const WM_NCMOUSELEAVE: u32 = 0x02A2;
+pub const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// TME_*: `TRACKMOUSEEVENT.dwFlags`.
+pub mod tme {
+    pub const HOVER: u32 = 0x0000_0001;
+    pub const LEAVE: u32 = 0x0000_0002;
+    pub const NONCLIENT: u32 = 0x0000_0010;
+    pub const QUERY: u32 = 0x4000_0000;
+    pub const CANCEL: u32 = 0x8000_0000;
+}
+/// HOVER_DEFAULT: the system's hover time (SPI_GETMOUSEHOVERTIME).
+pub const HOVER_DEFAULT: u32 = 0xFFFF_FFFF;
+
+/// TRACKMOUSEEVENT.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrackMouseEvent32 {
+    pub size: u32,
+    /// `TME_*`.
+    pub flags: u32,
+    pub hwnd: u32,
+    /// Milliseconds.
+    pub hover_time: u32,
+}
+const _: () = assert!(size_of::<TrackMouseEvent32>() == 16);
 /// MK_*: the buttons and keys down, in `wParam`.
 pub const MK_LBUTTON: u32 = 0x0001;
 pub const MK_RBUTTON: u32 = 0x0002;
@@ -1611,6 +1670,9 @@ pub const NOPARAM_ROUTINE_DESTROY_CARET: u32 = 0x05;
 /// NOPARAM_ROUTINE_MSQCLEARWAKEMASK: after MsgWaitForMultipleObjects
 /// (NtUserxMsqClearWakeMask, XP's order of the enum).
 pub const NOPARAM_ROUTINE_MSQCLEARWAKEMASK: u32 = 0x03;
+/// NOPARAM_ROUTINE_LOADUSERAPIHOOK: `user32` asks for the module of the user
+/// API hook (LoadUserApiHook; XP's order of the enum, the last one).
+pub const NOPARAM_ROUTINE_LOADUSERAPIHOOK: u32 = 0x1D;
 /// ONEPARAM_ROUTINE_SETCARETBLINKTIME: SetCaretBlinkTime.
 pub const ONEPARAM_ROUTINE_SETCARETBLINKTIME: u32 = 0x3B;
 /// TWOPARAM_ROUTINE_SETCARETPOS: SetCaretPos.
@@ -3125,7 +3187,9 @@ as_bytes!(
     CbtCreateWnd32,
     CbtCreateWndExtra32,
     GetClipbData32,
-    SetClipbData32
+    SetClipbData32,
+    ClientLoadLibraryArguments32,
+    TrackMouseEvent32
 );
 
 #[cfg(test)]

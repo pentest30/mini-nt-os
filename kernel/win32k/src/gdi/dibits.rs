@@ -681,6 +681,41 @@ const STATIC_COLORS: [(u8, u8, u8); 20] = [
     (0xFF, 0xFF, 0xFF),
 ];
 
+/// GetDIBColorTable (GreGetSetColorTable) : les couleurs `start` à `start` +
+/// `count` du bitmap choisi dans le DC `hdc`, en RGBQUAD (B, G, R, 0). Une DIB
+/// section de 1, 4 ou 8 bits a les couleurs que son en-tête donnait, puis du
+/// noir ; un bitmap monochrome, noir et blanc ; `None` pour tout autre bitmap,
+/// l'écran, ou un DC qui n'est pas au processus. Comme Windows 11.
+///
+/// `gdi32` recopie par là la table d'une DIB section (CreateCompatibleBitmap) :
+/// un thème y fait l'image de ses contrôles.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans un service système, sans rien tenir.
+pub fn color_table(hdc: u32, start: u32, count: u32) -> Option<Vec<u8>> {
+    let dc = dc::lock(hdc)?;
+    let state = dc.state();
+    let surface = &state.bitmap.as_ref()?.surface;
+    let table = match surface.format() {
+        super::surface::Format::Indexed { palette, .. } => palette.clone(),
+        _ if surface.is_monochrome() => default_palette(1),
+        _ => return None,
+    };
+    Some(color_table_part(&table, surface.bit_count(), start, count))
+}
+
+/// Les couleurs `start` à `start` + `count` de `table`, celle d'un bitmap de
+/// `bit_count` bits (1, 4 ou 8), en RGBQUAD.
+fn color_table_part(table: &[ColorRef], bit_count: u16, start: u32, count: u32) -> Vec<u8> {
+    let end = start.saturating_add(count).min(1 << bit_count);
+    (start..end)
+        .flat_map(|index| {
+            let (r, g, b) = table.get(index as usize).map_or((0, 0, 0), |color| color.components());
+            [b, g, r, 0]
+        })
+        .collect()
+}
+
 /// La table par défaut d'une DIB de `bit_count` bits que GetDIBits rend d'un
 /// bitmap qui n'en a pas (GreGetDIBitsInternal) : noir et blanc en 1 bit ;
 /// les 16 couleurs de la VGA en 4 bits (les 8 premières couleurs fixes, puis
@@ -986,6 +1021,16 @@ fn read_u16(bytes: &[u8], at: usize) -> Option<u16> {
 mod tests {
     use super::super::dib::PixelLayout;
     use super::*;
+
+    #[test]
+    fn a_colour_table_has_every_index_of_its_depth() {
+        let table = [ColorRef::rgb(1, 2, 3), ColorRef::rgb(4, 5, 6), ColorRef::rgb(7, 8, 9)];
+        assert_eq!(color_table_part(&table, 4, 1, 3), [6, 5, 4, 0, 9, 8, 7, 0, 0, 0, 0, 0], "black after its colours");
+        assert_eq!(color_table_part(&table, 4, 0, 256).len(), 16 * 4);
+        assert_eq!(color_table_part(&table, 8, 254, 10).len(), 2 * 4);
+        assert_eq!(color_table_part(&table, 1, 2, 1), [], "past the last");
+        assert_eq!(color_table_part(&table, 8, u32::MAX, u32::MAX), []);
+    }
 
     /// [`Dib::from_bits`], d'une copie de `bits`.
     fn read(format: &DibFormat, bits: &[u8]) -> Option<Dib> {

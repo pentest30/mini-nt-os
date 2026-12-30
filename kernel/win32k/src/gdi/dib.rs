@@ -20,7 +20,10 @@
 //! par ligne.
 //!
 //! Pas encore : les autres profondeurs (1, 4, 8, 16, 24 bits), StretchBlt,
-//! les motifs, l'alpha, les lignes.
+//! le motif d'un pinceau dans un BitBlt, l'alpha, les lignes.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 /// COLORREF : une couleur, `0x00BBGGRR`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,6 +151,21 @@ pub struct MonoFill {
     pub one: ColorRef,
     /// Le pixel de la surface où tombe le coin du motif (l'origine du
     /// pinceau : celle du DC, plus SetBrushOrgEx).
+    pub origin: (i32, i32),
+}
+
+/// Un motif de toute taille posé sur une surface, pour
+/// [`Bitmap::pat_blt_tile`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TileFill {
+    /// Sa largeur et sa hauteur, aucune nulle.
+    pub size: (u32, u32),
+    /// Ses pixels (BGRX), de la ligne du haut à celle du bas.
+    pub pixels: Arc<Vec<u32>>,
+    /// Un motif monochrome : la couleur de ses pixels noirs et celle des
+    /// autres. `None` : ses pixels ont leur couleur.
+    pub colors: Option<(ColorRef, ColorRef)>,
+    /// Le pixel de la surface où tombe son coin, comme [`MonoFill::origin`].
     pub origin: (i32, i32),
 }
 
@@ -479,6 +497,35 @@ impl<'a> Bitmap<'a> {
                 let pixel = &mut self.pixels[first + (x - rect.left) as usize];
                 // The unused byte stays zero.
                 *pixel = rop3_without_source(rop3, colors[usize::from(bit)], *pixel) & 0x00FF_FFFF;
+            }
+        }
+    }
+
+    /// PatBlt avec un motif de toute taille : `rect`, coupé aux bords de la
+    /// surface, prend `fill`, répété depuis son origine, par le ROP3 `rop3`
+    /// ([`rop3_without_source`]).
+    pub fn pat_blt_tile(&mut self, rect: Rect, fill: &TileFill, rop3: u8) {
+        let rect = rect.intersect(&self.bounds());
+        let (width, height) = (fill.size.0 as usize, fill.size.1 as usize);
+        if rect.is_empty() || width == 0 || fill.pixels.len() != width * height {
+            return;
+        }
+        let phase = |at: i32, origin: i32, size: usize| (i64::from(at) - i64::from(origin)).rem_euclid(size as i64);
+        let colors = fill.colors.map(|(zero, one)| [self.layout.pixel(zero), self.layout.pixel(one)]);
+        let first = phase(rect.left, fill.origin.0, width) as usize;
+        for y in rect.top..rect.bottom {
+            let line = phase(y, fill.origin.1, height) as usize * width;
+            let from = fill.pixels[line..line + width].iter().cycle().skip(first);
+            let row = self.at(rect.left as u32, y as u32);
+            let to = row..row + rect.width();
+            for (at, &pixel) in to.zip(from) {
+                let pattern = match colors {
+                    Some(colors) => colors[usize::from(pixel & 0x00FF_FFFF != 0)],
+                    None => self.converted(pixel, PixelLayout::Bgrx),
+                };
+                let pixel = &mut self.pixels[at];
+                // The unused byte stays zero.
+                *pixel = rop3_without_source(rop3, pattern, *pixel) & 0x00FF_FFFF;
             }
         }
     }
@@ -1064,6 +1111,27 @@ mod tests {
     }
 
     #[test]
+    fn a_tile_repeats_from_the_brush_origin_in_its_colours_or_in_those_of_the_dc() {
+        let mut pixels = [0x0012_3456u32; 8 * 3];
+        let mut bitmap = Bitmap::new(&mut pixels, 8, 3, 8, PixelLayout::Rgbx).unwrap();
+        // 3 x 2: red, green, blue; white, black, white.
+        let motif = [0xFFFF_0000, 0x0000_FF00, 0x0000_00FF, 0x00FF_FFFF, 0, 0x00FF_FFFF];
+        let fill = TileFill { size: (3, 2), pixels: Arc::new(motif.to_vec()), colors: None, origin: (1, -1) };
+        let row =
+            |bitmap: &Bitmap<'_>, y: u32| -> [u32; 8] { core::array::from_fn(|x| bitmap.pixel(x as u32, y).unwrap()) };
+        bitmap.pat_blt_tile(Rect::new(-5, 1, 6, 9), &fill, PATCOPY);
+        let (red, green, blue, kept) = (0xFF, 0xFF00, 0x00FF_0000, 0x0012_3456);
+        assert_eq!(row(&bitmap, 0), [kept; 8], "above the rectangle");
+        assert_eq!(row(&bitmap, 1), [blue, red, green, blue, red, green, kept, kept], "red falls on x = 1");
+        assert_eq!(row(&bitmap, 2)[..4], [0x00FF_FFFF, 0x00FF_FFFF, 0, 0x00FF_FFFF], "its second row");
+        let colors = Some((ColorRef::rgb(1, 0, 0), ColorRef::rgb(2, 0, 0)));
+        bitmap.pat_blt_tile(Rect::new(0, 2, 3, 3), &TileFill { colors, ..fill.clone() }, PATCOPY);
+        assert_eq!(row(&bitmap, 2)[..3], [2, 2, 1], "a monochrome one: the text's colour for black");
+        bitmap.pat_blt_tile(Rect::new(6, 1, 8, 2), &TileFill { origin: (i32::MIN, i32::MAX), ..fill }, 0x5A);
+        assert_ne!(row(&bitmap, 1)[6..], [kept; 2], "PATINVERT, an origin far away");
+    }
+
+    #[test]
     fn the_rows_of_a_bottom_up_dib_go_up_from_the_last() {
         let mut pixels = [0u32; 3 * 2];
         let mut bitmap = Bitmap::new(&mut pixels, 3, 2, 3, PixelLayout::Bgrx).unwrap().bottom_up();
@@ -1213,6 +1281,8 @@ mod tests {
         let clip = [Rect::new(1, 1, 30, 9), Rect::new(3, 9, 25, 20)];
         let fill =
             MonoFill { rows: [0x81, 0x42, 0x24, 0x18, 0xF0, 0x0F, 0xAA, 0x55], zero: red, one: gray, origin: (3, -2) };
+        let motif = Arc::new((0..5 * 3).map(|at| at * 0x0011_2305).collect());
+        let motif = TileFill { size: (5, 3), pixels: motif, colors: None, origin: (4, -7) };
         let coverage: alloc::vec::Vec<u8> = (0..12 * 9).map(|at| (at * 7) as u8).collect();
         let row: alloc::vec::Vec<u8> = (0..4 * 20).map(|at| at as u8).collect();
         let mut source: alloc::vec::Vec<u32> = (0..15 * 11).map(|at| at * 0x0102_0304).collect();
@@ -1225,6 +1295,7 @@ mod tests {
                 surface.pat_blt(Rect::new(-5, 4, 40, 8), red, 0x5A);
                 surface.pat_blt_mono(Rect::new(6, 6, 28, 40), &fill, 0x5A);
                 surface.blend_coverage((4, 10), 12, &coverage, red, Rect::new(0, 0, 14, 17));
+                surface.pat_blt_tile(Rect::new(13, 9, 30, 21), &motif, 0x5A);
                 surface.copy_bgra_row((9, 13), &row, true);
                 surface.copy_bgra_row((9, 14), &row, false);
                 surface.set_row(-3..29, 18, |at| at as u32 * 0x0301);

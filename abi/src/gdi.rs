@@ -614,6 +614,16 @@ pub struct GlyphMetrics32 {
 }
 
 /// POLYFUNCTYPE: what NtGdiPolyPolyDraw draws (`ntgdityp.h`).
+/// The functions of NtGdiDoPalette (`GDIPALFUNC` of ReactOS).
+pub mod palette_func {
+    pub const ANIMATE: u32 = 0;
+    pub const SET_ENTRIES: u32 = 1;
+    pub const GET_ENTRIES: u32 = 2;
+    pub const GET_SYSTEM_ENTRIES: u32 = 3;
+    pub const SET_COLOR_TABLE: u32 = 4;
+    pub const GET_COLOR_TABLE: u32 = 5;
+}
+
 pub mod poly_func {
     /// Polygon, PolyPolygon: filled with the brush, outlined with the pen.
     pub const POLY_POLYGON: u32 = 1;

@@ -10,7 +10,7 @@ change la résolution depuis l'étape 44 de [`m6-fenetres.md`](m6-fenetres.md). 
 | Background (papier peint) | fait ([ci-dessous](#le-papier-peint)) |
 | Appearance (couleurs, tailles, polices) | fait ([ci-dessous](#les-couleurs-les-tailles-et-les-polices)) ; les effets sont gardés, pas dessinés |
 | Screensaver (écran de veille) | fait ([ci-dessous](#lécran-de-veille)) ; pas le mot de passe au retour |
-| Appearance, les thèmes visuels | étudié, pas écrit ([ci-dessous](#les-thèmes-visuels--ce-quil-faut)) |
+| Appearance, les thèmes visuels | fait ([ci-dessous](#les-thèmes-visuels)) : les quatre thèmes de ReactOS |
 
 Les images et les thèmes viennent de ReactOS, ou sont faits par nous. Rien ne vient de Microsoft.
 
@@ -185,19 +185,74 @@ disques qui portent tout l'arbre de ReactOS (`cargo xtask image --apps`).
   verrouille jamais la session à la fin d'un écran de veille (WlxScreenSaverNotify), un manque de ReactOS.
 - Le bouton « Power... » ouvre la gestion d'énergie, que Mino n'a pas.
 
-## Les thèmes visuels : ce qu'il faut
+## Les thèmes visuels
 
-Étudié le 2026-12-30. Les régions des fenêtres sont faites ([`m6-fenetres.md`](m6-fenetres.md), étape 63) ; les crochets et
-le disque restent à faire. ReactOS 0.4.16 apporte quatre thèmes à lui (`Resources\Themes` : Lautus, Lunar,
-Mizu, Modern ; 1 à 3 Mio chacun), que l'onglet Appearance liste à côté de « Classic Theme ». `uxtheme` et `gdi32` les
-lisent et les dessinent sans le noyau (`GdiDrawStream` est fait dans `gdi32`). Il manque :
+ReactOS 0.4.16 apporte quatre thèmes à lui : Lautus, Lunar, Mizu et Modern. L'onglet Appearance les liste sous « Visual
+Style », à côté de « Classic Theme ». Le thème choisi se voit sur les titres, les boutons, la barre des tâches et le menu
+Démarrer, et il est encore là après un redémarrage.
 
-| Quoi | Où | Taille |
-|---|---|---|
-| Les crochets d'`uxtheme` dans chaque programme : NtUserRegisterUserApiHook, NtUserUnregisterUserApiHook, le drapeau `SRVINFO_APIHOOK`, le rappel ClientLoadLibrary de `user32`, l'ordre de charger ou de rendre la DLL envoyé aux threads | `win32k`, `ntoskrnl` | moyen |
-| Les fenêtres qui ne sont pas des rectangles : NtUserSetWindowRgn avec une région. Un thème arrondit ainsi les coins de chaque titre, et `explorer` ses menus. Les régions visibles, le dessin et le clic doivent en tenir compte | `win32k` | le plus gros |
-| NtGdiExtCreateRegion, NtUserTrackMouseEvent (le bouton du titre qui s'éclaire sous la souris) | `win32k` | petit |
-| Le service Themes (`shsvcs.dll`, chargé aussi par `winlogon`) et les fichiers des thèmes | `xtask`, `mkhive` | petit |
+### Qui dessine
 
-Les régions servent aussi sans thème : un programme à la fenêtre ronde ou découpée se montre aujourd'hui en rectangle.
-Une PR pour les régions, une pour les crochets et le disque.
+`uxtheme.dll` lit le thème et dessine tout, sans le noyau. Le noyau l'aide à prendre la place du cadre qu'il peint :
+
+1. Au démarrage, `winlogon` charge `MINOTHEM.DLL`, qui enregistre `uxtheme` comme **crochet d'API** (RegisterUserApiHook).
+   C'est une DLL de Mino ; la raison est ci-dessous.
+2. Chaque programme qui a des fenêtres charge alors `uxtheme`, qui remplace des fonctions de `user32` : DefWindowProc,
+   DrawFrameControl, les barres de défilement.
+3. « Apply » écrit le thème dans le profil (`HKCU\…\ThemeManager`), l'annonce à toutes les fenêtres (WM_THEMECHANGED), puis
+   change les couleurs et les tailles. Chaque fenêtre refait son cadre, et le thème y découpe ses coins.
+4. À l'ouverture de session, `uxtheme` relit le profil dans chaque programme.
+
+Sans thème choisi, `uxtheme` rend chaque appel à `user32` : les fenêtres gardent leur cadre classique.
+
+### Pourquoi une DLL de Mino
+
+Dans ReactOS, c'est le service Themes qui pose le crochet. RegisterUserApiHook a deux formes : celle d'XP (5.1) et celle de
+Server 2003 (5.2). `uxtheme` choisit d'après la version du système, mais le `user32` de ReactOS n'a que la seconde. Mino
+affiche 5.1 (ADR-003) : l'appel échoue, sans message, et aucun thème ne s'affiche. ReactOS affiche 5.2 et ne le voit pas.
+`MINOTHEM.DLL` (`tests/native/minotheme.c`) fait donc l'appel attendu, et rien d'autre
+([ADR-037](../03-decisions.md#adr-037--thèmes-visuels--le-crochet-duxtheme-est-enregistré-par-une-dll-de-mino-que-winlogon-charge-au-démarrage)).
+
+### Le noyau
+
+| Quoi | Où |
+|---|---|
+| Le crochet : qui l'a posé, `SRVINFO_APIHOOK`, la DLL chargée dans chaque programme | `win32k::apihook` |
+| Le titre demandé à la fenêtre au lieu d'être peint (WM_NCUAHDRAWCAPTION) | `win32k::paint::repaint_caption` |
+| La barre de menus, que `uxtheme` fait dessiner par le noyau (NtUserPaintMenuBar) | `win32k::menubar::paint_into` |
+| Le bouton qui s'éclaire sous la souris et s'éteint quand elle part (TrackMouseEvent) | `win32k::trackmouse` |
+| Les pinceaux de tout bitmap : le fond des pages d'un dialogue | `win32k::gdi::brush` |
+| ExcludeClipRect : un contrôle peint son bord sans toucher à son contenu | `win32k::gdi::dc::exclude_clip_rect` |
+| La classe de fenêtre que l'aperçu du panneau crée et retire à chaque thème (UnregisterClass) | `win32k::class` |
+| La table des couleurs d'une image de 8 bits (GetDIBColorTable) | `win32k::gdi::dibits::color_table` |
+| Les fenêtres découpées | [`m6-fenetres.md`](m6-fenetres.md), étape 63 |
+
+### Le disque
+
+- **Les thèmes** : `WINDOWS\Resources\Themes`, 1 à 3 Mio chacun. Chaque fichier porte sa licence : GPL 2.0 pour Lautus,
+  Lunar et Mizu, GPL 3.0 pour Modern. Ce sont ceux que ReactOS publie. Leurs crédits nomment des modèles : « Luna Inspirat »,
+  un thème d'amateur, pour Lautus dont Lunar et Mizu descendent, et l'allure de Windows 10 pour Modern.
+- **`comctl32` versions 5.82 et 6** (`WINDOWS\winsxs`) : la 6 a les contrôles qu'un thème dessine. Sans elle, les boutons des
+  dialogues et le bouton Démarrer restent classiques. La 5.82 va avec : un programme sans manifeste la demande dès que ce
+  répertoire existe, et avec la 6 seule, `minoinit` s'arrêtait pendant l'installation.
+- **`MINOTHEM.DLL`** et son entrée `Winlogon\Notify` (`tools/mkhive/mino.inf`).
+
+### Le vérifier
+
+- `visual-styles` (`tests/native/theme1.c`) : le crochet posé, un thème appliqué comme le fait le panneau, la fenêtre
+  découpée, une seconde fenêtre, puis le thème et le crochet retirés, avec les pixels à chaque pas.
+- `desktop-theme` : le vrai panneau, ouvert depuis le bureau par Win+R. Lautus puis Lunar y sont choisis au clavier. Le
+  courant est coupé une fois tout écrit, et Lunar est encore là au démarrage suivant.
+- `track-mouse` (`tests/native/trackms1.c`) : TrackMouseEvent, dont les réponses sont celles mesurées sur Windows 11.
+
+À la main, le 2026-12-30, dans une même session : les quatre thèmes l'un après l'autre par « Apply », leur aperçu dans le
+panneau, la barre des tâches, le menu Démarrer, le Bloc-notes, puis le retour à « Classic Theme ».
+
+### Pas encore
+
+- WM_NCUAHDRAWFRAME, que le noyau n'envoie pas : ReactOS non plus.
+- Le délai et la zone de WM_MOUSEHOVER dans le registre : 400 ms et 4 pixels, toujours.
+- Une console garde son cadre classique : `csrss` ne charge pas le crochet, dans ReactOS non plus.
+- **Un programme figé bloque « Apply »** quand on change de thème. `uxtheme` annonce le thème à chaque fenêtre par un
+  SendMessage ordinaire, qui attend la réponse (`UXTHEME_broadcast_theme_changed`). C'est un défaut de ReactOS ; le noyau
+  n'y peut rien. Les couleurs et les tailles, elles, n'attendent pas (plus haut).

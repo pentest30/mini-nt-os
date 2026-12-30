@@ -537,8 +537,12 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (GetLastInputInfo), demande à la fenêtre active (SC_SCREENSAVE), puis DefWindowProc à `winlogon`
   (LN_START_SCREENSAVE), qui lance `SCRNSAVE.EXE` ; SPI_GETSCREENSAVEACTIVE rend FALSE à `winlogon`, qui a son propre
   décompte ; six `.scr` de ReactOS sur le disque ; scénarios `screen-saver` (`tests/native/scrsave1.c`) et
-  `desktop-screensaver` (le panneau, une minute, une coupure de courant, et l'écran de veille revient). Les thèmes visuels
-  sont étudiés, pas écrits.
+  `desktop-screensaver` (le panneau, une minute, une coupure de courant, et l'écran de veille revient).
+  Ses thèmes visuels, les quatre de ReactOS : `uxtheme` dessine les fenêtres dans chaque programme, par le crochet d'API de
+  USER (`win32k::apihook`). `MINOTHEM.DLL` (`tests/native/minotheme.c`), que `winlogon` charge au démarrage, l'enregistre à la
+  place du service Themes (ADR-037 proposée : `uxtheme` prend sous 5.1 une forme de RegisterUserApiHook que le `user32` de
+  ReactOS n'a pas) ; les thèmes et `comctl32` 5.82 et 6 (`winsxs`) sur les disques du bureau ; scénarios `visual-styles`
+  (`tests/native/theme1.c`) et `desktop-theme` (le vrai panneau, une coupure de courant, le thème encore là).
   M6, étape 60 : les pinceaux d'un motif monochrome de 8 × 8 pixels (`brush::pattern_of`, lu à la création) et leur origine
   (`DcState::brush_origin` : SetBrushOrgEx, en lot) ; le fond des barres de défilement de Firefox 52 était noir ; scénario
   `bitmap`.
@@ -560,6 +564,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   suivent les régions visibles, le dessin et la souris ; `WND.hrgnClip` désigne une région publique, que `user32` lit et
   qu'aucun programme ne change ; la fenêtre garde son rang et ses filles sont coupées, comme sur Windows 11, un écart voulu
   avec ReactOS), NtGdiExtCreateRegion (`gdi::rgnobj::from_data`) ; scénario `window-region` (`tests/native/winrgn1.c`).
+  M6, étape 64 : ce qu'un thème demande à win32k : le crochet d'API, WM_NCUAHDRAWCAPTION (`paint::repaint_caption` : le noyau
+  ne peint plus un titre tant que le crochet est là), NtUserPaintMenuBar, TrackMouseEvent (`win32k::trackmouse`, aux réponses
+  de Windows 11), les pinceaux de tout bitmap (`gdi::brush::Tile`), ExcludeClipRect, GetDIBColorTable
+  (`gdi::dibits::color_table`), UnregisterClass (`class::ClassLists::unregister`, aux réponses de Windows 11) ; scénarios
+  `track-mouse` (`tests/native/trackms1.c`), `bitmap` et `class-null-instance`.
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité

@@ -493,7 +493,7 @@ pub fn activate_other(window: &Arc<Window>, excluded: Option<u32>, notify: bool)
     let ours = crate::convert_current_thread().is_ok_and(|current| current.server == window.pti);
     if was_active && notify && ours {
         let wparam = activate_wparam(WA_INACTIVE, window.state().style);
-        let _ = crate::window::send_message(window, WM_NCACTIVATE, 0, LParam::Value(0));
+        send_nc_activate(window, false);
         let _ = crate::window::send_message(window, WM_ACTIVATE, wparam, LParam::Value(0));
     }
 }
@@ -746,6 +746,17 @@ pub fn activate(window: &Arc<Window>) {
     }
 }
 
+/// WM_NCACTIVATE à `window` : son cadre se peint actif ou non (`active`).
+/// DefWindowProc le note (`WNDS_ACTIVEFRAME`), sauf si `uxtheme` prend sa place
+/// (`crate::apihook`) : il dessine le cadre sans rien dire au noyau, qui le note
+/// alors ici (GetWindowInfo le lit).
+fn send_nc_activate(window: &Arc<Window>, active: bool) {
+    let _ = crate::window::send_message(window, WM_NCACTIVATE, u32::from(active), LParam::Value(0));
+    if crate::apihook::is_active() {
+        crate::paint::set_frame_active(window, active, false);
+    }
+}
+
 /// IntActivateWindow (POSTEVENT_SAW, WM_ASYNC_SETACTIVEWINDOW), dans le
 /// thread courant `thread` : sa fenêtre `hwnd`, si elle vit encore, devient
 /// active ([`set_active_window`]) ; sans premier plan, le thread le prend.
@@ -775,7 +786,7 @@ pub fn activate_event(thread: &ThreadInfo, hwnd: u32, foreground_from: Option<u3
     if let Some(other) = foreground_from.filter(|_| foreground) {
         send_activate_app(thread, thread, true, other);
     }
-    let _ = crate::window::send_message(&window, WM_NCACTIVATE, u32::from(foreground), LParam::Value(0));
+    send_nc_activate(&window, foreground);
     if foreground {
         crate::shellhook::activated(&window);
         let flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE;
@@ -821,17 +832,17 @@ fn set_active_window(thread: &Arc<ThreadInfo>, window: &Arc<Window>, foreground_
     if previous_active == hwnd {
         announce();
         if window.state().state & WNDS_ACTIVEFRAME == 0 && foreground {
-            let _ = crate::window::send_message(window, WM_NCACTIVATE, 1, LParam::Value(0));
+            send_nc_activate(window, true);
         }
         return;
     }
     if let Some(old) = crate::window::get(previous_active) {
         let wparam = activate_wparam(WA_INACTIVE, old.state().style);
-        let _ = crate::window::send_message(&old, WM_NCACTIVATE, 0, LParam::Value(0));
+        send_nc_activate(&old, false);
         let _ = crate::window::send_message(&old, WM_ACTIVATE, wparam, LParam::Value(hwnd));
     }
     announce();
-    let _ = crate::window::send_message(window, WM_NCACTIVATE, u32::from(foreground), LParam::Value(0));
+    send_nc_activate(window, foreground);
     let wparam = activate_wparam(WA_ACTIVE, window.state().style);
     let _ = crate::window::send_message(window, WM_ACTIVATE, wparam, LParam::Value(previous_active));
     if window.state().style & WS_VISIBLE != 0 {
@@ -864,7 +875,7 @@ pub fn deactivate_thread(thread: &ThreadInfo, tid: u32) {
         let _ = crate::window::send_message(&capture, abi::menu::wm::CANCELMODE, 0, LParam::Value(0));
     }
     let wparam = activate_wparam(WA_INACTIVE, previous.state().style);
-    let _ = crate::window::send_message(&previous, WM_NCACTIVATE, 0, LParam::Value(0));
+    send_nc_activate(&previous, false);
     let _ = crate::window::send_message(&previous, WM_ACTIVATE, wparam, LParam::Value(0));
     thread.queue.with(|queue| {
         if queue.active == active {

@@ -1081,7 +1081,7 @@ pub fn enable(handle: u32, id: u32, flags: u32) -> u32 {
     });
     let Ok((before, owner)) = changed else { return u32::MAX };
     if let Some(window) = owner.and_then(crate::window::get) {
-        crate::paint::draw_caption_buttons(&window);
+        crate::paint::repaint_caption(&window, abi::user::DC_BUTTONS, || crate::paint::draw_caption_buttons(&window));
     }
     before
 }

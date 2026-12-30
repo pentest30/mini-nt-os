@@ -448,6 +448,30 @@ pub(super) fn nt_gdi_ext_get_object_w(arguments: &[u32]) -> NtStatus {
     }
 }
 
+/// NtGdiDoPalette(hObj, iStart, cEntries, pUnsafeEntries, iFunc, bInbound) :
+/// GetDIBColorTable, le nombre de couleurs écrites
+/// (`win32k::gdi::dibits::color_table`) ; 0 et `ERROR_INVALID_HANDLE` pour un
+/// bitmap sans table. `iStart` et `cEntries` sont des WORD. Les autres fonctions
+/// (les palettes logiques, SetDIBColorTable) : pas encore.
+pub(super) fn nt_gdi_do_palette(arguments: &[u32]) -> NtStatus {
+    let [hdc, start, count, entries, function] = arguments[..5] else { unreachable!("6 arguments") };
+    if function != abi::gdi::palette_func::GET_COLOR_TABLE {
+        static OTHER_FUNCTIONS: super::ClassReport = super::ClassReport::new("NtGdiDoPalette");
+        OTHER_FUNCTIONS.report(function);
+        return fail(abi::winerror::ERROR_CALL_NOT_IMPLEMENTED, 0);
+    }
+    if entries == 0 {
+        return NtStatus(0);
+    }
+    let Some(table) = win32k::gdi::dibits::color_table(hdc, start & 0xFFFF, count & 0xFFFF) else {
+        return fail(ERROR_INVALID_HANDLE, 0);
+    };
+    match copy_to_user(u64::from(entries), &table) {
+        Ok(()) => NtStatus((table.len() / 4) as u32),
+        Err(_) => NtStatus(0),
+    }
+}
+
 /// NtGdiSelectFont(hdc, hfont) : HFONT, l'ancienne police du DC ; NULL pour
 /// un DC qui n'est pas au processus ou un `hfont` qui n'est pas une police.
 pub(super) fn nt_gdi_select_font(arguments: &[u32]) -> NtStatus {
@@ -823,6 +847,20 @@ pub(super) fn nt_gdi_intersect_clip_rect(arguments: &[u32]) -> NtStatus {
     let (dx, dy) = win32k::gdi::dc::logical_offset(&dc.state());
     let rect = Rect::new(left as i32 + dx, top as i32 + dy, right as i32 + dx, bottom as i32 + dy);
     NtStatus(dc.change(|state| win32k::gdi::dc::select_clip_rect(state, Some(rect), rgn::AND)) as u32)
+}
+
+/// NtGdiExcludeClipRect(hdc, xLeft, yTop, xRight, yBottom) : la complexité de
+/// la région où le DC peint, une fois ce rectangle retiré de sa région de
+/// découpage (`win32k::gdi::dc::exclude_clip_rect`) ; ERROR et
+/// `ERROR_INVALID_HANDLE` pour un DC qui n'est pas au processus. Un contrôle à
+/// thème peint ainsi son bord sans toucher à son contenu.
+pub(super) fn nt_gdi_exclude_clip_rect(arguments: &[u32]) -> NtStatus {
+    let [hdc, left, top, right, bottom] = arguments[..5] else { unreachable!("5 arguments") };
+    let Some(dc) = win32k::gdi::dc::lock(hdc) else { return fail(ERROR_INVALID_HANDLE, ERROR as u32) };
+    // A logical rectangle: to the DC's device coordinates.
+    let (dx, dy) = win32k::gdi::dc::logical_offset(&dc.state());
+    let rect = Rect::new(left as i32 + dx, top as i32 + dy, right as i32 + dx, bottom as i32 + dy);
+    NtStatus(dc.change(|state| win32k::gdi::dc::exclude_clip_rect(state, rect)) as u32)
 }
 
 /// GetRandomRgn : CLIPRGN.

@@ -398,8 +398,8 @@ jobs:
             args: --scenario text --scenario cursor --scenario icons --scenario caret --scenario paint-desktop --scenario enum-monitors
             userland: true
             native: true
-          - name: scroll bars, scrolled and layered windows, list views, the rebar (M6)
-            args: --scenario scroll --scenario scrollex --scenario scroll-control --scenario layered-window --scenario window-region --scenario listview --scenario rebar
+          - name: scroll bars, scrolled, layered and themed windows, list views, the rebar (M6)
+            args: --scenario scroll --scenario scrollex --scenario scroll-control --scenario layered-window --scenario window-region --scenario visual-styles --scenario listview --scenario rebar
             userland: true
             native: true
           - name: a first window, dialogs, ANSI controls, the desktop's controls (M6, M7)
@@ -407,7 +407,7 @@ jobs:
             userland: true
             native: true
           - name: keyboard and mouse to the windows, the report of the threads (M5, M6)
-            args: --scenario keyboard --scenario edit-keys --scenario type-ahead --scenario mouse --scenario mouse-windows --scenario thread-report
+            args: --scenario keyboard --scenario edit-keys --scenario type-ahead --scenario mouse --scenario mouse-windows --scenario track-mouse --scenario thread-report
             userland: true
             native: true
           - name: a console, cmd.exe typed in, a batch file (M5, M7)
@@ -455,6 +455,11 @@ jobs:
             fsck: true
           - name: a colour scheme chosen in the Display panel, kept after a power cut (M6)
             args: --scenario desktop-appearance
+            userland: true
+            native: true
+            fsck: true
+          - name: a visual style chosen in the Display panel, kept after a power cut (M6)
+            args: --scenario desktop-theme
             userland: true
             native: true
             fsck: true

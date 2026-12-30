@@ -109,6 +109,15 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","DefaultUserName",0
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","DefaultDomainName",0x00000000,"MINO"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","DefaultPassword",0x00000000,""
 
+; Les thèmes visuels (ADR-037) : winlogon charge cette DLL de Mino comme
+; paquet de notification et appelle ThemeStartup à chaque démarrage ; elle
+; enregistre uxtheme, que chaque programme à fenêtres charge alors. Sur un
+; système de version 5.1, le service Themes de ReactOS n'y arrive pas
+; (tests/native/minotheme.c). DllName est un nom seul : winlogon le cherche
+; dans system32, son répertoire.
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify\minotheme","DllName",0x00000000,"minothem.dll"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify\minotheme","Startup",0x00000000,"ThemeStartup"
+
 ; Le pilote de winmm (ADR-030) : wdmaud.drv, dont mmixer parle aux filtres KS
 ; du noyau. Une seule valeur : winmm charge chaque valeur « wave », « mixer »,
 ; « midi » ou « aux » comme un pilote à part, et wdmaud.drv sert à lui seul

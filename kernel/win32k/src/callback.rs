@@ -8,6 +8,8 @@
 //!   clavier est chargée (`keyboard::load`) ;
 //! - LoadMenu ([`load_menu`]), le menu de la classe d'une fenêtre créée
 //!   sans menu (`window::create_window`) ;
+//! - ClientLoadLibrary ([`client_load_library`]), la DLL du crochet d'API
+//!   (`crate::apihook`) ;
 //! - WindowProc ([`window_proc`]), un message envoyé à une fenêtre dont la
 //!   procédure est dans le client (`window::send_message`).
 //!
@@ -115,6 +117,50 @@ pub fn load_menu(module: u32, resource: MenuResource<'_>) -> Result<u32, NtStatu
     }
 }
 
+/// CLIENT_LOAD_LIBRARY_ARGUMENTS : les deux noms, terminés par un nul, suivent
+/// la structure, qui les désigne par leur place depuis son début.
+fn client_load_library_argument(names: Option<(&[u16], &[u16])>, unload: bool) -> Vec<u8> {
+    use abi::peb32::UnicodeString32;
+    use abi::user::ClientLoadLibraryArguments32;
+    let mut text = Vec::new();
+    let mut string = |name: &[u16]| {
+        let buffer = (size_of::<ClientLoadLibraryArguments32>() + text.len()) as u32;
+        text.extend(name.iter().chain(&[0]).flat_map(|unit| unit.to_le_bytes()));
+        let length = (2 * name.len()) as u16;
+        UnicodeString32 { length, maximum_length: length + 2, buffer }
+    };
+    let none = UnicodeString32 { length: 0, maximum_length: 0, buffer: 0 };
+    let (library_name, init_func_name) = match names {
+        Some((library, function)) => (string(library), string(function)),
+        None => (none, none),
+    };
+    let head = ClientLoadLibraryArguments32 { library_name, init_func_name, unload: u32::from(unload), api_hook: 1 };
+    let mut bytes = head.as_bytes().to_vec();
+    bytes.extend(text);
+    bytes
+}
+
+/// co_IntClientLoadLibrary, pour le crochet d'API (`crate::apihook`) :
+/// `user32` charge la DLL de `names` dans le processus et appelle sa fonction
+/// d'initialisation (InitUserApiHook), ou, sans noms et avec `unload`, la
+/// décharge ; rend s'il l'a fait.
+///
+/// # Errors
+/// Celles du rappel ; `STATUS_INFO_LENGTH_MISMATCH` pour un résultat trop
+/// court.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans un service système, le verrou de USER tenu, aucun
+/// verrou tournant.
+pub fn client_load_library(names: Option<(&[u16], &[u16])>, unload: bool) -> Result<bool, NtStatus> {
+    let argument = client_load_library_argument(names, unload);
+    let output = user_mode_callback(abi::user::USER32_CALLBACK_CLIENTLOADLIBRARY, &argument, size_of::<u32>())?;
+    match output[..] {
+        [a, b, c, d, ..] => Ok(u32::from_le_bytes([a, b, c, d]) != 0),
+        _ => Err(STATUS_INFO_LENGTH_MISMATCH),
+    }
+}
+
 /// co_IntLoadDefaultCursors : `user32` charge les curseurs du système
 /// (User32SetupDefaultCursors : LoadSystemCursors, chaque curseur posé par
 /// NtUserSetSystemCursor), puis fait de la flèche le curseur du thread
@@ -204,6 +250,22 @@ pub fn window_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_names_of_a_library_to_load_follow_its_head_at_their_offsets() {
+        let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let bytes = client_load_library_argument(Some((&units("u.dll"), &units("F"))), false);
+        let word = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+        assert_eq!((word(0), word(4)), (10 | 12 << 16, 24), "the library: its lengths, its offset");
+        assert_eq!((word(8), word(12)), (2 | 4 << 16, 36), "the function");
+        assert_eq!((word(16), word(20)), (0, 1), "to load, for the API hook");
+        let text: Vec<u16> = units("u.dll\0F\0");
+        assert_eq!(bytes[24..], text.iter().flat_map(|unit| unit.to_le_bytes()).collect::<Vec<u8>>());
+        let unload = client_load_library_argument(None, true);
+        assert_eq!(unload.len(), 24);
+        assert_eq!(unload[16..], [1, 0, 0, 0, 1, 0, 0, 0]);
+        assert!(unload[..16].iter().all(|&byte| byte == 0), "no name");
+    }
 
     #[test]
     fn load_menu_takes_an_identifier_or_a_name_after_the_module() {

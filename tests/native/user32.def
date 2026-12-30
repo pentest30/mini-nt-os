@@ -183,6 +183,7 @@ ShowWindow@8
 SetForegroundWindow@4
 SetWindowsHookExW@16
 UnhookWindowsHookEx@4
+UnregisterClassW@8
 WindowFromPoint@8
 SwitchDesktop@4
 SystemParametersInfoW@16
@@ -255,3 +256,6 @@ ShowWindowAsync@8
 wsprintfA
 GetWindowRgn@8
 GetWindowRgnBox@8
+RegisterUserApiHook@4
+TrackMouseEvent@4
+UnregisterUserApiHook@0

@@ -7,7 +7,11 @@
 # (the 7-Zip MSI opened from explorer) failed every dialog ("Failed to create
 # dialog") and showed nothing.
 # 1. a NULL instance: the window, of the class, WM_CREATE received;
-# 2. another program's instance does not find the class.
+# 2. another program's instance does not find the class;
+# 3. UnregisterClass refuses a class that has a window (1412), another
+#    instance's and user32's own (1411);
+# 4. the window destroyed, the class goes, no window can be made of it, and it
+#    can register again. uxtheme's preview of a theme needs that each time.
 features = test-smss
 requires = userland, native
 initial-command = NULLINST1.EXE
@@ -16,6 +20,8 @@ timeout  = 120
 
 expect = [nullinst] step 1: a NULL instance: the window 1 (error 0), of the class 1, WM_CREATE 1
 expect = [nullinst] step 2: another instance: the window 0, error 1407
+expect = [nullinst] step 3: UnregisterClass with a window: 1412; of another instance: 1411; of Button: 1411
+expect = [nullinst] step 4: its window destroyed: 0; a window of it then: 0, error 1407; registered again: 1; by its atom: 0
 expect = [nullinst] done
 
 forbid = *** STOP:

@@ -305,13 +305,32 @@ const WINDOWS_DIR: &str = "WINDOWS";
 ///   (`WallPaperDir`): two in the public domain (CC0-1.0), Mizu under
 ///   CC-BY-SA-4.0. Their licences are in its README, which goes with them.
 ///   Those under a licence that forbids commercial use stay out.
-const SHELL_FILES: [&str; 6] = [
+///
+/// What its Appearance page needs, for the visual styles:
+/// - ReactOS's four styles, in the directory where the panel looks for them.
+///   Each carries its licence in its version resource: GPL 2.0 for Lautus,
+///   Lunar and Mizu, GPL 3.0 for Modern;
+/// - version 6 of `comctl32`, whose controls a style draws (the Start button,
+///   push buttons, edit controls), side by side with version 5.82: a program
+///   whose manifest asks for it, as explorer's and the panel's do, finds it by
+///   its manifest. Both versions go together: `comctl32` looks for the two when
+///   it starts, and with one alone, a program without a manifest registers the
+///   classes of 5.82 again and again until its stack overflows.
+const SHELL_FILES: [&str; 14] = [
     "explorer.exe",
     "system32/windowscodecs.dll",
     "Web/Wallpaper/Grass.jpg",
     "Web/Wallpaper/Polarlicht.jpg",
     "Web/Wallpaper/Mizu.png",
     "Web/Wallpaper/README.txt",
+    "Resources/Themes/Lautus/lautus.msstyles",
+    "Resources/Themes/Lunar/lunar.msstyles",
+    "Resources/Themes/Mizu/mizu.msstyles",
+    "Resources/Themes/Modern/modern.msstyles",
+    "winsxs/manifests/x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.2600.2982_none_deadbeef.manifest",
+    "winsxs/x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.2600.2982_none_deadbeef/comctl32.dll",
+    "winsxs/manifests/x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.2600.2982_none_deadbeef.manifest",
+    "winsxs/x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.2600.2982_none_deadbeef/comctl32.dll",
 ];
 
 /// The file `name` of the fetched userland's Windows directory (the parent

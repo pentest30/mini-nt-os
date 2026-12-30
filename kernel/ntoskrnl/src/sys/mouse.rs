@@ -47,11 +47,46 @@ pub(super) fn nt_user_set_capture(arguments: &[u32]) -> NtStatus {
     NtStatus(win32k::mouse::set_capture(&current(), window.as_ref()))
 }
 
+/// NtUserTrackMouseEvent(lpEventTrack) : TrackMouseEvent
+/// (`win32k::trackmouse`) ; `TME_QUERY` remplit la structure de l'appelant.
+/// FALSE et `ERROR_INVALID_PARAMETER` pour une autre taille,
+/// `ERROR_INVALID_FLAGS` pour un drapeau inconnu, l'erreur de la faute pour une
+/// structure illisible.
+pub(super) fn nt_user_track_mouse_event(arguments: &[u32]) -> NtStatus {
+    use abi::user::{tme, TrackMouseEvent32};
+    let [address] = arguments[..1] else { unreachable!("1 argument") };
+    let mut words = [0u8; size_of::<TrackMouseEvent32>()];
+    if let Err(status) = ke::usermem::copy_from_user(&mut words, u64::from(address)) {
+        return fail(dos_error(status));
+    }
+    let word = |i: usize| u32::from_le_bytes([words[4 * i], words[4 * i + 1], words[4 * i + 2], words[4 * i + 3]]);
+    let request = TrackMouseEvent32 { size: word(0), flags: word(1), hwnd: word(2), hover_time: word(3) };
+    if request.size as usize != size_of::<TrackMouseEvent32>() {
+        return fail(abi::winerror::ERROR_INVALID_PARAMETER);
+    }
+    if request.flags & !(tme::CANCEL | tme::QUERY | tme::NONCLIENT | tme::LEAVE | tme::HOVER) != 0 {
+        return fail(abi::winerror::ERROR_INVALID_FLAGS);
+    }
+    if request.flags & tme::QUERY != 0 {
+        let answer = win32k::trackmouse::query(&current());
+        return match ke::usermem::copy_to_user(u64::from(address), answer.as_bytes()) {
+            Ok(()) => NtStatus(1),
+            Err(status) => fail(dos_error(status)),
+        };
+    }
+    match win32k::trackmouse::track(&request) {
+        Ok(()) => NtStatus(1),
+        Err(error) => fail(error),
+    }
+}
+
 /// NtUserCallNoParam(Routine) : `NOPARAM_ROUTINE_RELEASECAPTURE`, la
 /// capture rendue (TRUE) ; `NOPARAM_ROUTINE_DESTROY_CARET`, DestroyCaret
 /// (`win32k::caret::destroy_current`, TRUE) ;
 /// `NOPARAM_ROUTINE_GETMESSAGEPOS`, GetMessagePos : la place du dernier message
 /// sorti de la file, MAKELONG(x, y) (`QueueState::last_point`) ;
+/// `NOPARAM_ROUTINE_LOADUSERAPIHOOK`, LoadUserApiHook : la DLL du crochet d'API
+/// chargée dans le processus (`win32k::apihook`) ;
 /// `NOPARAM_ROUTINE_CREATEMENU` et
 /// `NOPARAM_ROUTINE_CREATEMENUPOPUP` (`0` et `1`, les premières de l'enum
 /// de XP SP2), un menu neuf — son handle (`win32k::menu`) ;
@@ -74,6 +109,7 @@ pub(super) fn nt_user_call_no_param(arguments: &[u32]) -> NtStatus {
             let (x, y) = current().queue.with(|queue| queue.last_point).0;
             NtStatus(win32k::mouse::make_lparam(x, y))
         }
+        abi::user::NOPARAM_ROUTINE_LOADUSERAPIHOOK => NtStatus(u32::from(win32k::apihook::load_in_current_process())),
         0 | 1 => match win32k::menu::create(arguments[0] == 1) {
             Ok(handle) => NtStatus(handle),
             Err(error) => fail(error),
