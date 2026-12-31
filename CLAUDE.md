@@ -573,6 +573,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   de Windows 11), les pinceaux de tout bitmap (`gdi::brush::Tile`), ExcludeClipRect, GetDIBColorTable
   (`gdi::dibits::color_table`), UnregisterClass (`class::ClassLists::unregister`, aux réponses de Windows 11) ; scénarios
   `track-mouse` (`tests/native/trackms1.c`), `bitmap` et `class-null-instance`.
+  M6, étape 65 : FindWindow et FindWindowEx (`win32k::findwnd`, NtUserFindWindowEx : les enfants directs d'un parent, dans
+  l'ordre Z, aux réponses de Windows 11), par où `explorer` trouve sa barre des tâches et son bureau (« afficher le Bureau »,
+  Win+D) ; pas encore l'icône d'un programme près de l'horloge (Shell_NotifyIcon : WM_COPYDATA vers un autre processus) ;
+  scénarios `find-window` (`tests/native/findwnd1.c`) et `show-desktop` (`tests/native/showdsk1.c`).
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité

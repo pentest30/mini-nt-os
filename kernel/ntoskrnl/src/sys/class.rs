@@ -1,6 +1,7 @@
 //! Les classes de fenêtres (`win32k::class`) : NtUserRegisterClassExWOW,
-//! NtUserUnregisterClass, NtUserGetClassInfo. Comme dans win32k, un échec rend 0 et met l'erreur
-//! Win32 dans le TEB du thread.
+//! NtUserUnregisterClass, NtUserGetClassInfo ; et la recherche d'une fenêtre
+//! par sa classe (`win32k::findwnd` : NtUserFindWindowEx). Comme dans win32k,
+//! un échec rend 0 et met l'erreur Win32 dans le TEB du thread.
 
 use alloc::vec::Vec;
 use core::mem::size_of;
@@ -8,7 +9,10 @@ use core::mem::size_of;
 use abi::ntstatus::{NtStatus, STATUS_INVALID_PARAMETER};
 use abi::peb32::UnicodeString32;
 use abi::user::{ClsMenuName32, WndClassExW32, CSF_ANSIPROC, CS_GLOBALCLASS};
-use abi::winerror::{dos_error, ERROR_CLASS_DOES_NOT_EXIST, ERROR_INVALID_FLAGS, ERROR_INVALID_PARAMETER};
+use abi::winerror::{
+    dos_error, ERROR_CLASS_DOES_NOT_EXIST, ERROR_INVALID_FLAGS, ERROR_INVALID_NAME, ERROR_INVALID_PARAMETER,
+    ERROR_INVALID_WINDOW_HANDLE,
+};
 use ke::usermem::{copy_from_user, copy_to_user, probe_for_read, probe_for_write, UserPtr};
 use win32k::class::{ClassInfo, ClassName, MenuName};
 
@@ -61,7 +65,7 @@ pub(super) fn nt_user_get_class_name(arguments: &[u32]) -> NtStatus {
     let [hwnd, _real, address] = arguments[..3] else { unreachable!("3 arguments") };
     let query = || -> Result<Result<u32, u32>, NtStatus> {
         let Some(window) = win32k::window::get(hwnd) else {
-            return Ok(Err(abi::winerror::ERROR_INVALID_WINDOW_HANDLE));
+            return Ok(Err(ERROR_INVALID_WINDOW_HANDLE));
         };
         let Some(class) = &window.class else { return Ok(Err(ERROR_CLASS_DOES_NOT_EXIST)) };
         let string = UserPtr::<UnicodeString32>::new(address).read()?;
@@ -82,6 +86,43 @@ pub(super) fn nt_user_get_class_name(arguments: &[u32]) -> NtStatus {
         Ok(Ok(copied as u32))
     };
     answer(query())
+}
+
+/// NtUserFindWindowEx(hwndParent, hwndChildAfter, ucClassName, ucWindowName,
+/// dwUnknown) : la première fenêtre de cette classe et de ce titre parmi les
+/// enfants du parent, après `hwndChildAfter` (`win32k::findwnd::find`) ; 0
+/// sans elle, l'erreur du thread inchangée, comme pour une classe que
+/// personne n'a enregistrée. Un pointeur nul, ou une chaîne sans tampon :
+/// n'importe quelle classe, n'importe quel titre. `ERROR_INVALID_NAME` pour une
+/// classe au nom vide.
+///
+/// # IRQL
+/// PASSIVE_LEVEL. Ne copie que par les helpers de mémoire utilisateur.
+pub(super) fn nt_user_find_window_ex(arguments: &[u32]) -> NtStatus {
+    let [parent, after, class, title] = arguments[..4] else { unreachable!("5 arguments") };
+    let read = |at: u32| match at {
+        0 => Ok(None),
+        _ => UserPtr::<UnicodeString32>::new(at).read().map(|string| (string.buffer != 0).then_some(string)),
+    };
+    let find = || -> Result<Result<u32, u32>, NtStatus> {
+        let mut wanted = win32k::findwnd::Wanted::default();
+        if let Some(class) = read(class)? {
+            let Ok(name) = class_name(&class)? else { return Ok(Err(ERROR_INVALID_NAME)) };
+            wanted.class = Some(match name.atom() {
+                Some(atom) => atom,
+                None => return Ok(Ok(0)),
+            });
+        }
+        if let Some(title) = read(title)? {
+            wanted.title = Some(read_units(title.buffer, title.length)?);
+        }
+        let Some(desktop) = win32k::convert_current_thread()?.desktop() else {
+            return Ok(Err(ERROR_INVALID_WINDOW_HANDLE));
+        };
+        let found = win32k::findwnd::find(&desktop.desktop, parent, after, &wanted);
+        Ok(found.map(|window| window.map_or(0, |window| window.handle)))
+    };
+    answer(find())
 }
 
 /// NtUserRegisterClassExWOW(lpwcx, ClassName, ClsVersion, pClassMenuName,

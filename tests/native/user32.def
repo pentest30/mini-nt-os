@@ -259,3 +259,6 @@ GetWindowRgnBox@8
 RegisterUserApiHook@4
 TrackMouseEvent@4
 UnregisterUserApiHook@0
+FindWindowA@8
+FindWindowW@8
+FindWindowExW@16

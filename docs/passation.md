@@ -9,6 +9,15 @@
   - **Pas mesuré** : ce que fait Windows 11, dont l'essai aurait changé l'écran du mainteneur ; ReactOS sert de modèle.
   - **Pas fait** : ChangeDisplaySettings(NULL), qui rend l'écran, échoue quand le registre n'a pas de mode : un jeu qui quitte
     ainsi le plein écran sans finir reste en 640×480.
+- **« Afficher le Bureau » laisse la barre des tâches en place** (`claude/win32k-findwindow`, M9, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 65). Vu par le mainteneur le 2026-12-30 : un clic au bout de la barre la
+  réduisait à une petite barre de titre, et un second clic ne ramenait rien.
+  - **La cause** : `explorer` cherche sa barre et son bureau par FindWindow, que Mino n'avait pas.
+  - **Fait** : FindWindow et FindWindowEx, aux réponses de Windows 11.
+  - **Vérifié** le 2026-12-31 : `find-window` et `show-desktop`, qui échouent sur le noyau d'avant ; le premier passe aussi sur
+    Windows 11.
+  - **Suite** : l'icône d'un programme près de l'horloge. Shell_NotifyIcon trouve maintenant la barre, mais WM_COPYDATA ne passe
+    pas encore d'un processus à l'autre.
 - **Une démo de jeu ne fige plus Mino** (`claude/ex-minuteurs`, M9, `ex`, `ke`, `ntoskrnl`, `abi` ;
   [`compat/m8-timers.md`](compat/m8-timers.md#les-minuteurs-quon-attend-m9-le-2026-12-31)). Vu par le mainteneur le 2026-12-31. Le jeu
   se rythme avec un minuteur que Mino n'avait pas : son thread, de priorité élevée, tournait sans attendre et prenait tout le

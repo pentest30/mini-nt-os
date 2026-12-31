@@ -374,7 +374,7 @@ exécutable du jeu n'a été modifié.
 **Ce qui reste.**
 - Les vidéos ne se lisent pas : il manque une classe de DirectShow (`{E436EBB3-…}`).
 - Des services de win32k que le jeu appelle n'ont pas de handler : NtUserGetDoubleClickTime, NtUserUnregisterClass,
-  NtUserFindWindowEx.
+  NtUserFindWindowEx (les deux derniers faits depuis).
 - Le scénario `ghost-recon-gog` installe encore en mode silencieux : il s'arrête donc à la page d'accueil. Son banc
   doit conduire l'installation visible, et renommer `dbghelp.dll` avant tout départ du jeu.
 

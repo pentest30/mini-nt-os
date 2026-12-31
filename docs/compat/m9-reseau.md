@@ -743,7 +743,7 @@ autres préférences ne retirent que ce qu'il demanderait à Internet, ou à son
 - Une page qui tourne ou agrandit son texte (`-moz-transform`) le perd.
 - Sans ces préférences, le premier démarrage pose les questions de Firefox (le navigateur par défaut, les onglets à
   garder) ; le banc le termine.
-- Des services sans handler, dont rien ne souffre à l'écran : NtUserFindWindowEx, NtUserGetGUIThreadInfo,
+- Des services sans handler, dont rien ne souffre à l'écran : NtUserFindWindowEx (fait depuis), NtUserGetGUIThreadInfo,
   NtUserSetClassLong, NtUserUnregisterClass, NtUserFlashWindowEx.
 
 ## La fenêtre « Connexions réseau » (2026-12-29)

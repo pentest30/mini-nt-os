@@ -1722,7 +1722,7 @@ En chemin :
 Vus en chemin, pas faits : NtUserSetActiveWindow, EnableWindow (NtUserCallTwoParam 0x60), NtUserCallOneParam 0x20 et
 0x28, NtUserSetParent, NtUserEnumDisplayMonitors, NtGdiBeginPath, NtGdiEndPath, NtGdiPathToRegion,
 NtQueryInformationThread (classe 0x10), NtNotifyChangeDirectoryFile (« ReadDirectoryChangesW … failed »),
-NtUserFindWindowEx.
+NtUserFindWindowEx (fait depuis : étape 65).
 
 Tests : scénario `rebar` (`tests/native/rebar1.c`, AMD et Intel) : SPI_GETNONCLIENTMETRICS de 500, 504 et 503
 octets, GetComboBoxInfo d'un ComboBox de `user32` (et un `cbSize` trop petit), la police du ReBar, la place de la
@@ -2945,3 +2945,44 @@ que ReactOS laisse retirer.
 WM_NCUAHDRAWFRAME (ReactOS ne l'envoie pas non plus), SPI_SETMOUSEHOVERTIME et la taille de la zone d'arrêt, le motif d'un
 pinceau dans un BitBlt avec source, NtGdiSetLayout, les chemins de GDI (BeginPath) ; les autres fonctions de NtGdiDoPalette
 (SetDIBColorTable, les palettes logiques).
+
+## Étape 65 : chercher une fenêtre (FindWindow), et « afficher le Bureau »
+
+**Vu** par le mainteneur le 2026-12-30 : un clic au bout de la barre des tâches la réduit à une petite barre de titre, dans le
+coin de l'écran, et un second clic ne ramène rien.
+
+**La cause.** Avant de réduire les fenêtres, `explorer` cherche sa barre des tâches et son bureau par FindWindow, pour les
+laisser en place. NtUserFindWindowEx n'existait pas : il ne trouvait rien, et réduisait la barre avec le reste. Au second clic,
+il cherche s'il reste une fenêtre à réduire. Il prenait son propre bureau pour l'une d'elles, et réduisait encore au lieu de
+rétablir.
+
+**Fait.** `win32k::findwnd` et NtUserFindWindowEx (`sys::class`) : la première fenêtre d'une classe, d'un titre ou des deux,
+parmi les enfants directs d'un parent, dans l'ordre Z, après une fenêtre donnée ou depuis le début.
+
+Les réponses sont celles de Windows 11, mesurées le 2026-12-31 par le même programme que le scénario :
+
+| Appel | Réponse |
+|---|---|
+| Une fille, sans donner son parent | aucune |
+| Une fenêtre de messages, sans parent | trouvée, si aucune fenêtre de premier niveau ne convient |
+| La même, sans parent, après une fenêtre donnée | aucune |
+| Un titre vide | une fenêtre sans titre |
+| Une classe que personne n'a enregistrée | aucune, l'erreur du thread inchangée |
+| Une classe au nom vide | `ERROR_INVALID_NAME` |
+| Un parent, ou une fenêtre d'où continuer, inconnu | `ERROR_INVALID_WINDOW_HANDLE` |
+| Une fenêtre d'où continuer qui a un autre parent | aucune, l'erreur du thread inchangée |
+
+**Écarts avec ReactOS.** Sans parent, il regarde aussi les enfants de chaque fenêtre de premier niveau, et rend celle dont un
+enfant convient. Une classe que personne n'a enregistrée y est une erreur.
+
+**Vérifié.** `find-window` (`tests/native/findwnd1.c`, AMD et Intel) refait ces recherches. `show-desktop`
+(`tests/native/showdsk1.c`), dans une session d'`explorer` : Win+D réduit la fenêtre d'un programme et laisse la barre des tâches
+où elle est, Win+D de nouveau rend sa place à la fenêtre. Les deux échouent sans le service.
+
+**Pas établi.** Sans le service, `show-desktop` échoue au second Win+D, mais la barre des tâches y reste en place : elle est
+au-dessus des autres (`WS_EX_TOPMOST`), et `explorer` ne réduit pas une telle fenêtre. Sur la machine du mainteneur, elle ne
+l'était donc plus ce soir-là, et on ne sait pas pourquoi. Avec le service, il la laisse de toute façon de côté.
+
+**Pas encore.** L'icône d'un programme près de l'horloge. Shell_NotifyIcon trouve maintenant la barre des tâches, mais lui envoie
+ses données par WM_COPYDATA, et Mino ne passe pas encore à un autre processus un message qui porte un pointeur
+(`win32k::sent`).

@@ -1,0 +1,33 @@
+# M9, "show desktop" on explorer's desktop (the disk of `logon`: two boots,
+# the setup by minoinit, then the logon of Administrator). Win+R starts
+# SHOWDSK1.EXE (tests/native/showdsk1.c), which shows a window and says when
+# to press Win+D.
+#
+# Explorer finds its taskbar and its desktop by FindWindow, to leave them out
+# when it minimizes every window. win32k had no NtUserFindWindowEx: pressing
+# again did not bring the windows back, and the taskbar, when it was no longer
+# above the others, was minimized with them, a small title bar in the corner
+# of the screen.
+features = test-smss, interactive
+requires = userland, native
+shell = explorer
+disk = system
+boots = 2
+cpus = default
+timeout = 600
+
+expect = of explorer.exe
+expect = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop'
+keys = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop' => pause:8000 meta_l-r pause:6000 "C:\SHOWDSK1.EXE" ret
+keys = [showdsk] type 1 => meta_l-d
+keys = [showdsk] type 2 => meta_l-d
+
+expect = [showdsk] the taskbar: found 1
+expect = [showdsk] the desktop: found 1
+expect = [showdsk] Win+D: the window minimized 1, the taskbar minimized 0, in its place 1, the desktop minimized 0
+expect = [showdsk] Win+D again: the window back 1, in its place 1, the taskbar in its place 1
+expect = [showdsk] done
+
+forbid = *** STOP:
+forbid = of explorer.exe (NtStatus
+forbid = [apps] FAIL
