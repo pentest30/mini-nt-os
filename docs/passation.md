@@ -1,5 +1,14 @@
 # Notes de passation
 
+- **Un jeu qui dessine par petits morceaux n'attend plus la carte à chaque dessin** (`claude/icd-tampon-entier`, M8, l'ICD, `xtask`,
+  `tests/native` ; [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#les-petits-dessins-et-deux-corrections-du-pilote)). Vu par le
+  mainteneur le 2026-12-31 : une démo de jeu de course affichait une image par seconde.
+  - **La cause**, dans le pilote `svga` de Mesa, réglé pour VMware : VirtualBox attend sa carte à chaque mise à jour partielle d'un
+    tampon, que Mesa fait partielle en arrondissant sa taille ; et Mesa rendait ses tampons libres au bout de 0,1 s.
+  - **Fait** : deux modifications de plus dans `icd::svga::PATCHES`. Un petit dessin passe de 470 à 107 µs.
+  - **Vérifié** le 2026-12-31 dans VirtualBox : `D3D3.EXE`, qui mesure ces dessins et échoue avec l'ancien pilote ; la démo, de ses
+    menus à la course.
+  - **À faire sur chaque PC qui a l'ICD** : `cargo xtask icd-build` (44 minutes ici), sinon les scénarios `requires = icd` sont sautés.
 - **`installer-finish` repasse : la cible des scénarios ne débordera plus** (`claude/installeur-disque-cible`, M4, `xtask` ;
   [`compat/io-install.md`](compat/io-install.md#la-cible-des-scénarios-suit-la-limite-du-disque-ram-2026-12-31)). Le scénario échouait
   sur `main` depuis la PR 408 : le disque RAM, 2,8 Mio plus grand, va deux fois sur la cible (dans l'ESP, puis déballé), qui n'avait

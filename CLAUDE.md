@@ -1076,6 +1076,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   *Ghost Recon* par la carte (étape 5, le même jour, « *Ghost Recon* par la carte ») : ses images sont justes sans rien
   changer à Mino ; sur les cœurs rapides, 43 à 45 images par seconde contre 33 à 37 par llvmpipe, l'image la plus longue
   de 51 ms contre 108 à 128.
+  Un jeu qui dessine par petits morceaux (`DrawPrimitiveUP`) allait à une image par seconde par la carte : VirtualBox attend sa
+  carte à chaque mise à jour partielle d'un tampon, et Mesa rendait ses tampons libres au bout de 0,1 s. Corrigé dans l'ICD
+  (`icd::svga::PATCHES`) ; `D3D3.EXE` mesure ces dessins (« Les petits dessins »).
   Un défaut de VirtualBox avec Hyper-V : dans une machine à plusieurs processeurs, son horloge virtuelle s'arrête tant
   qu'un thread occupe le dernier (`docs/compat/vbox.md`). Mino l'essaie au démarrage, dans VirtualBox seulement, et
   retire ce processeur si l'horloge s'arrête (`ntoskrnl::smp::retire_the_clock_processor`, `hal::smp::retire`) : il en
