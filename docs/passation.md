@@ -7,8 +7,15 @@
     tampon, que Mesa fait partielle en arrondissant sa taille ; et Mesa rendait ses tampons libres au bout de 0,1 s.
   - **Fait** : deux modifications de plus dans `icd::svga::PATCHES`. Un petit dessin passe de 470 à 107 µs.
   - **Vérifié** le 2026-12-31 dans VirtualBox : `D3D3.EXE`, qui mesure ces dessins et échoue avec l'ancien pilote ; la démo, de ses
-    menus à la course.
+    menus à la course, qui passe de 4 à 7 images par seconde à 15 à 18.
+  - **Suite** : sans le second thread de wined3d (`csmt`), la même course va à 21 à 23 images par seconde sur un processeur. En faire
+    le réglage de Mino sur une machine à un processeur reste à décider, une fois mesuré à plusieurs.
   - **À faire sur chaque PC qui a l'ICD** : `cargo xtask icd-build` (44 minutes ici), sinon les scénarios `requires = icd` sont sautés.
+- **`cd-rom` et `cd-rom-sata` repassent** (`claude/cd1-sans-boite`, M9, `tests/native/cd1.c`). Ils échouaient sur `main` depuis la
+  boîte de message d'XP (NtRaiseHardError) : le programme lancé de l'ancien disque finit par une exception, comme prévu, et sa boîte
+  attendait une réponse que personne ne donne dans ce test.
+  - **Fait** : le programme du CD part sans boîte (`app_no_error_boxes`), comme ceux des bancs. Le noyau n'est pas en cause.
+  - **Vérifié** le 2026-12-31 : les deux scénarios, AMD et Intel.
 - **`installer-finish` repasse : la cible des scénarios ne débordera plus** (`claude/installeur-disque-cible`, M4, `xtask` ;
   [`compat/io-install.md`](compat/io-install.md#la-cible-des-scénarios-suit-la-limite-du-disque-ram-2026-12-31)). Le scénario échouait
   sur `main` depuis la PR 408 : le disque RAM, 2,8 Mio plus grand, va deux fois sur la cible (dans l'ESP, puis déballé), qui n'avait

@@ -11,6 +11,7 @@ The system boots into a ReactOs desktop (taskbar, Start menu, file explorer, Con
 <img width="1280" height="800" alt="image-1793803234557" src="https://github.com/pentest30/mini-nt-os/blob/main/mino-5ca4cab-reactos.png" />
 <img width="1280" height="800" alt="image-1793803234557" src="https://github.com/pentest30/mini-nt-os/blob/main/image-1795537363143.png" />
 <img width="1280" height="800" alt="image-1793803234557" src="https://github.com/pentest30/mini-nt-os/blob/main/image-1798145156446.png" />
+<img width="1280" height="800" alt="image-1793803234557" src="https://github.com/pentest30/mini-nt-os/blob/main/image-1798733527774.png" />
 
 
 

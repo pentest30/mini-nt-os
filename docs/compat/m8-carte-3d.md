@@ -633,8 +633,26 @@ pilote, en microsecondes par dessin :
 
 - Les trois premières lignes montrent les deux défauts. Les trois autres, que Mesa donnait déjà en entier ou que la carte n'attend
   pas, n'ont pas changé, au bruit d'un run près.
-- **La sonde échoue par la carte** si `DrawPrimitiveUP` prend plus de 200 µs, avec ou sans pause : l'ancien pilote ne passe pas.
+- **La sonde échoue par la carte** si `DrawPrimitiveUP` prend plus de 400 µs, avec ou sans pause. L'ancien pilote n'est jamais
+  descendu sous 469. Le nouveau a donné 202 et 258 (avec la pause) dans une machine démarrée par `VBoxManage startvm`, et 323 au
+  plus, sur un hôte qui compilait.
 - Un gros tampon jeté à chaque dessin reste cher : c'est sa copie, que rien n'évite.
+
+Le jeu, au même endroit avec chaque pilote, sur la même machine et le même noyau (celui de mesure), un run chacun, réglages par
+défaut :
+
+| | Ancien pilote | Corrigé |
+|---|---|---|
+| Écrans de texte, images par seconde | 1 | 4 à 7 |
+| Du lancement au film, qui vient après eux | 170 s | 50 s |
+| Menu principal, images par seconde | 12 | 23 à 25 |
+| La course, images par seconde | 4 à 7 | 15 à 18 |
+| 34 s au volant, au chrono du jeu | 13 s : au ralenti | 32 s |
+| Mises à jour partielles par image, dans la course | 170 à 260 | 8 à 10 |
+
+- Les mises à jour partielles qui restent n'ont pas été regardées une à une.
+- **Ce qui limite ensuite n'est pas corrigé ici.** wined3d dessine depuis un second thread (`csmt`), qui n'a pas de processeur à lui
+  sur une machine qui n'en a qu'un : sans lui, la même course va à 21 à 23 images par seconde, et les écrans de texte à 9 à 12.
 
 ## Pourquoi trois modes seulement
 

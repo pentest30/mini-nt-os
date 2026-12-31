@@ -51,7 +51,7 @@
 #define SMALL_FRAMES 30
 #define SMALL_PAUSES 6
 /* What the card's DrawPrimitiveUP may cost, in microseconds. */
-#define SMALL_LIMIT_US 200
+#define SMALL_LIMIT_US 400
 
 #define PATCHES_X 20
 #define PATCHES_Z 15
