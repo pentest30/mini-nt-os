@@ -385,7 +385,7 @@ une section : projetée chez lui à la connexion, chez le serveur quand il accep
 | NtCompleteConnectPort | réveille le client accepté | idem |
 | NtRequestWaitReplyPort, NtRequestPort, NtReplyPort | une requête et sa réponse, un datagramme, une réponse ; les longueurs vérifiées, un type choisi par l'appelant refusé | `smss`, `csrsrv`, `smlib` |
 | NtReplyWaitReceivePort, NtReplyWaitReceivePortEx | répondre puis recevoir, avec le contexte ; une demande de connexion arrive avec ses seules données ; un port du serveur lit la file de son port de connexion ; avec un délai pour l'Ex | `smss` (`SmpApiLoop`), `csrsrv` |
-| NtSetDefaultHardErrorPort | une fois, sous `SeTcbPrivilege` : le port des erreurs graves (rien ne l'emploie encore) | `csrsrv` |
+| NtSetDefaultHardErrorPort | une fois, sous `SeTcbPrivilege` : le port des erreurs graves (employé depuis le M9 : [`m9-erreurs-graves.md`](m9-erreurs-graves.md)) | `csrsrv` |
 | NtOpenProcess, NtOpenThread | un handle par le CLIENT_ID (ou un nom) ; `STATUS_INVALID_PARAMETER_MIX`, `STATUS_INVALID_CID` | `smss` (le processus d'un client qui se connecte) |
 | NtQuerySystemInformation(`SystemFlagsInformation`, 9) | les drapeaux globaux, aucun | `smss` (`smss.c`, son assertion) |
 

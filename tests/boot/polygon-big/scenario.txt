@@ -1,0 +1,36 @@
+# Polygons, ellipses, curves and regions of many pieces given to GDI (M6,
+# step 67): BIGPOLY1.EXE (tests/native/bigpoly1.c, Win32, linked to ReactOS's
+# kernel32, user32 and gdi32) takes the place of winlogon.exe, on a machine of
+# 256 MiB. win32k kept a filled shape and a region as one list of rectangles,
+# 16 bytes each, and a program chooses how many: a tooth that leans has one on
+# each row. 2048 points were enough for a kernel allocation that fails, which
+# stops the system (each step but the first did, alone). Each call now works by
+# pieces, or fails, and the system still draws after it ("alive").
+# See docs/compat/m6-fenetres.md.
+# `interactive`: the steps take longer than the 10 s that the probe gives a
+# program, on a busy host.
+features = test-smss, interactive
+requires = userland, native
+initial-command = BIGPOLY1.EXE
+cpus     = default, intel
+timeout  = 300
+
+expect = [bigpoly] on WinSta0\Default
+expect = [bigpoly] step 1: CreatePolygonRgn 1: complexity 3, box -32767,-32767,32765,32767, 1048528 bytes; alive 1
+expect = [bigpoly] step 2: CreatePolygonRgn 0 (error 8); alive 1
+expect = [bigpoly] step 3: Polygon 1: 8388608 white pixels, row 1: 66 66; alive 1
+expect = [bigpoly] step 4: Ellipse 1: 786 pixels in 1000, middle ffffffff, ends 1 1; alive 1
+expect = [bigpoly] step 5: CombineRgn 0 0 0 0 (errors 8 8 8 8); the region still 2: 1,1; alive 1
+expect = [bigpoly] step 6: GetRegionData 0 (error 8), complexity 3, box 5999,3000; alive 1
+expect = [bigpoly] step 7: PolyBezier 1: ffffff ffffff, beside 000000; alive 1
+expect = [bigpoly] step 8: SelectClipRgn 3, then 0 0; painted ffffff ffffff 000000; alive 1
+expect = [bigpoly] step 9: one refused 1 (error 8), alive 1; the others deleted, another 1; alive 1
+expect = [bigpoly] step 10: one SaveDC refused 1 (error 8), alive 1; restored 1; alive 1
+expect = [bigpoly] step 11: one refused 1 (error 8), alive 1; the others deleted, alive 1
+expect = [bigpoly] step 12: one refused 1 (error 8), alive 1; the others deleted, alive 1
+expect = [bigpoly] step 13: one refused 1 (-1, error 8), alive 1; the others deleted, alive 1
+expect = [bigpoly] step 14: 70 windows, one refused 1 (error 8), alive 1; the windows destroyed, alive 1
+expect = [bigpoly] step 15: one refused 1 (error 8), alive 1; the others deleted, alive 1
+expect = [bigpoly] done
+
+forbid = *** STOP:

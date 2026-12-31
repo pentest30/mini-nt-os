@@ -13,6 +13,9 @@
 //! région se réduit à un rectangle quand ses morceaux remplissent le
 //! rectangle qui les tient ([`Region::complexity`]).
 //!
+//! Le nombre de morceaux d'une combinaison peut être le produit de ceux des
+//! deux régions : ce qu'un programme fait en a [`MAX_RECTS`] au plus.
+//!
 //! Ses rectangles ne sont pas rangés : deux régions égales peuvent en avoir
 //! de différents. [`Region::bands`] en donne la forme normalisée, en bandes,
 //! celle que montre GetRegionData.
@@ -22,6 +25,11 @@ use alloc::vec::Vec;
 use abi::gdi::{rgn, COMPLEXREGION, NULLREGION, SIMPLEREGION};
 
 use super::dib::Rect;
+
+/// Le plus de rectangles d'une région qu'un programme fait, 1 Mio : assez pour
+/// un morceau par ligne sur toutes les lignes d'une région de polygones
+/// (`super::shape::REGION_LIMIT`).
+pub const MAX_RECTS: usize = 1 << 16;
 
 /// Une région : des rectangles disjoints, non vides.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -40,10 +48,18 @@ impl Region {
     }
 
     /// La région de rectangles `rects` déjà disjoints (ceux d'un polygone,
-    /// `super::polyfill::spans`) ; les vides partent.
-    pub fn from_disjoint(mut rects: Vec<Rect>) -> Self {
-        rects.retain(|rect| !rect.is_empty());
-        Self { rects }
+    /// `super::polyfill::spans`) ; les vides partent. `None` au-delà de
+    /// [`MAX_RECTS`], ou quand la mémoire manque.
+    pub fn from_disjoint(rects: impl IntoIterator<Item = Rect>) -> Option<Self> {
+        let mut kept = Vec::new();
+        for rect in rects.into_iter().filter(|rect| !rect.is_empty()) {
+            if kept.len() == MAX_RECTS {
+                return None;
+            }
+            kept.try_reserve(1).ok()?;
+            kept.push(rect);
+        }
+        Some(Self { rects: kept })
     }
 
     /// L'union de `rects`, non vides, dans n'importe quel ordre. Rangés en
@@ -105,23 +121,39 @@ impl Region {
 
     /// Elle perd sa partie dans `other`.
     pub fn subtract(&mut self, other: &Region) {
-        for &rect in &other.rects {
+        self.subtract_within(other, usize::MAX);
+    }
+
+    /// [`subtract`](Self::subtract), arrêté (faux) dès qu'elle a plus de
+    /// `limit` rectangles.
+    fn subtract_within(&mut self, other: &Region, limit: usize) -> bool {
+        other.rects.iter().all(|&rect| {
             self.subtract_rect(rect);
-        }
+            self.rects.len() <= limit
+        })
     }
 
     /// Sa partie commune avec `other` (RGN_AND).
     pub fn intersect(&self, other: &Region) -> Region {
+        self.intersect_within(other, usize::MAX).unwrap_or_default()
+    }
+
+    /// [`intersect`](Self::intersect) ; `None` si elle a plus de `limit`
+    /// rectangles.
+    fn intersect_within(&self, other: &Region, limit: usize) -> Option<Region> {
         let mut rects = Vec::new();
         for &a in &self.rects {
             for &b in &other.rects {
                 let common = a.intersect(&b);
                 if !common.is_empty() {
+                    if rects.len() == limit {
+                        return None;
+                    }
                     rects.push(common);
                 }
             }
         }
-        Region { rects }
+        Some(Region { rects })
     }
 
     /// Elle s'étend à `rect` (RGN_OR) : ses rectangles restent disjoints.
@@ -143,7 +175,9 @@ impl Region {
     /// rangés de haut en bas, puis de gauche à droite ; ceux d'une bande ont
     /// le même haut et le même bas et ne se touchent pas ; deux bandes qui se
     /// suivent sans intervalle diffèrent. Deux régions égales ont les mêmes.
-    pub fn bands(&self) -> Vec<Rect> {
+    /// `None` si elles en ont plus de [`MAX_RECTS`] : des colonnes de hauteurs
+    /// différentes se coupent chacune à la fin de toutes les autres.
+    pub fn bands(&self) -> Option<Vec<Rect>> {
         let mut waiting = self.rects.clone();
         waiting.sort_unstable_by_key(|r| r.top);
         let mut edges: Vec<i32> = waiting.iter().flat_map(|r| [r.top, r.bottom]).collect();
@@ -179,8 +213,11 @@ impl Region {
             } else if start < bands.len() {
                 last = start;
             }
+            if bands.len() > MAX_RECTS {
+                return None;
+            }
         }
-        bands
+        Some(bands)
     }
 
     /// Elle se déplace de `dx`, `dy` (sans dépasser les entiers : une région
@@ -212,9 +249,16 @@ impl Region {
 
     /// Elle s'étend à `other` (RGN_OR).
     pub fn union(&mut self, other: &Region) {
-        for &rect in &other.rects {
+        self.union_within(other, usize::MAX);
+    }
+
+    /// [`union`](Self::union), arrêtée (faux) dès qu'elle a plus de `limit`
+    /// rectangles.
+    fn union_within(&mut self, other: &Region, limit: usize) -> bool {
+        other.rects.iter().all(|&rect| {
             self.union_rect(rect);
-        }
+            self.rects.len() <= limit
+        })
     }
 
     /// REGION_Complexity : NULLREGION (vide), SIMPLEREGION (un rectangle :
@@ -234,36 +278,43 @@ impl Region {
     }
 }
 
+/// Ce qui empêche deux régions de se combiner ([`combine`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CombineError {
+    /// Un mode inconnu, ou pas de seconde région quand il la faut.
+    Invalid,
+    /// Plus de [`MAX_RECTS`] rectangles.
+    TooLarge,
+}
+
 /// IntGdiCombineRgn : `a` combinée à `b` selon `mode` (`RGN_AND` … :
-/// [`rgn`]) ; `RGN_COPY` ne lit pas `b`. `None` pour un autre mode, ou sans
-/// `b` quand il le faut.
-pub fn combine(a: &Region, b: Option<&Region>, mode: i32) -> Option<Region> {
+/// [`rgn`]) ; `RGN_COPY` ne lit pas `b`.
+///
+/// # Errors
+/// [`CombineError`].
+pub fn combine(a: &Region, b: Option<&Region>, mode: i32) -> Result<Region, CombineError> {
     if mode == rgn::COPY {
-        return Some(a.clone());
+        return Ok(a.clone());
     }
-    let b = b?;
-    match mode {
-        rgn::AND => Some(a.intersect(b)),
+    let b = b.ok_or(CombineError::Invalid)?;
+    let without = |a: &Region, b: &Region| {
+        let mut left = a.clone();
+        left.subtract_within(b, MAX_RECTS).then_some(left)
+    };
+    let combined = match mode {
+        rgn::AND => a.intersect_within(b, MAX_RECTS),
         rgn::OR => {
             let mut union = a.clone();
-            union.union(b);
-            Some(union)
+            union.union_within(b, MAX_RECTS).then_some(union)
         }
-        rgn::XOR => {
-            let mut only_a = a.clone();
-            only_a.subtract(b);
-            let mut only_b = b.clone();
-            only_b.subtract(a);
+        rgn::XOR => without(a, b).zip(without(b, a)).and_then(|(mut only_a, only_b)| {
             only_a.rects.extend(only_b.rects);
-            Some(only_a)
-        }
-        rgn::DIFF => {
-            let mut diff = a.clone();
-            diff.subtract(b);
-            Some(diff)
-        }
-        _ => None,
-    }
+            (only_a.rects.len() <= MAX_RECTS).then_some(only_a)
+        }),
+        rgn::DIFF => without(a, b),
+        _ => return Err(CombineError::Invalid),
+    };
+    combined.ok_or(CombineError::TooLarge)
 }
 
 /// Ce qui reste de `a` hors de `b`, ajouté à `out` : au plus une bande au-dessus,
@@ -363,10 +414,45 @@ mod tests {
         let diff = combine(&a, Some(&b), rgn::DIFF).unwrap();
         assert_eq!(diff.area(), 75);
         assert!(!diff.contains(7, 7) && diff.contains(2, 2) && !diff.contains(12, 12));
-        assert_eq!(combine(&a, None, rgn::COPY), Some(a.clone()), "a copy without the second");
-        assert_eq!(combine(&a, None, rgn::AND), None, "the second missing");
-        assert_eq!(combine(&a, Some(&b), 0), None);
-        assert_eq!(combine(&a, Some(&b), 6), None);
+        assert_eq!(combine(&a, None, rgn::COPY), Ok(a.clone()), "a copy without the second");
+        assert_eq!(combine(&a, None, rgn::AND), Err(CombineError::Invalid), "the second missing");
+        assert_eq!(combine(&a, Some(&b), 0), Err(CombineError::Invalid));
+        assert_eq!(combine(&a, Some(&b), 6), Err(CombineError::Invalid));
+    }
+
+    /// `count` rows and `count` columns that cross each other.
+    fn grid(count: i32) -> (Region, Region) {
+        let rows = (0..count).map(|i| Rect::new(0, 2 * i, 2 * count, 2 * i + 1));
+        let columns = (0..count).map(|i| Rect::new(2 * i, 0, 2 * i + 1, 2 * count));
+        (Region::from_disjoint(rows).unwrap(), Region::from_disjoint(columns).unwrap())
+    }
+
+    #[test]
+    fn a_combination_of_too_many_rectangles_is_refused() {
+        // Every row crosses every column: 512 x 512 pieces and more.
+        let (rows, columns) = grid(512);
+        for mode in [rgn::AND, rgn::OR, rgn::XOR, rgn::DIFF] {
+            assert_eq!(combine(&rows, Some(&columns), mode), Err(CombineError::TooLarge), "mode {mode}");
+        }
+        // The most there may be: 256 x 256.
+        let (rows, columns) = grid(256);
+        assert_eq!(combine(&rows, Some(&columns), rgn::AND).map(|common| common.rects().len()), Ok(MAX_RECTS));
+        assert_eq!(rows.intersect(&columns).rects().len(), MAX_RECTS);
+        // XOR: each side fits, not both.
+        let (rows, columns) = grid(200);
+        assert!(combine(&rows, Some(&columns), rgn::DIFF).is_ok());
+        assert_eq!(combine(&rows, Some(&columns), rgn::XOR), Err(CombineError::TooLarge));
+    }
+
+    #[test]
+    fn a_region_has_so_many_rectangles_and_no_more() {
+        let rows = |count: i32| (0..count).map(|y| Rect::new(y, y, y + 1, y + 1));
+        assert_eq!(Region::from_disjoint(rows(1 << 16)).map(|region| region.rects().len()), Some(MAX_RECTS));
+        assert_eq!(Region::from_disjoint(rows((1 << 16) + 1)), None);
+        // Each column a row shorter than the one before: one more on each row.
+        let stairs = |count: i32| Region::from_disjoint((0..count).map(|i| Rect::new(2 * i, i, 2 * i + 1, count)));
+        assert_eq!(stairs(8192).unwrap().bands(), None);
+        assert_eq!(stairs(300).unwrap().bands().map(|bands| bands.len()), Some(300 * 301 / 2));
     }
 
     #[test]
@@ -379,28 +465,28 @@ mod tests {
         other.union_rect(a);
         assert_ne!(one.rects(), other.rects(), "cut differently");
         let bands = [Rect::new(0, 0, 20, 5), Rect::new(0, 5, 30, 10), Rect::new(10, 10, 30, 15)];
-        assert_eq!(one.bands(), bands);
-        assert_eq!(other.bands(), bands);
+        assert_eq!(one.bands().unwrap(), bands);
+        assert_eq!(other.bands().unwrap(), bands);
         // A hole: two rectangles in the middle band, left to right.
         let mut ring = Region::from_rect(Rect::new(0, 0, 30, 30));
         ring.subtract_rect(Rect::new(10, 10, 20, 20));
         assert_eq!(
-            ring.bands(),
+            ring.bands().unwrap(),
             [Rect::new(0, 0, 30, 10), Rect::new(0, 10, 10, 20), Rect::new(20, 10, 30, 20), Rect::new(0, 20, 30, 30)]
         );
         // The hole filled again: one rectangle, whatever its pieces.
         ring.union_rect(Rect::new(10, 10, 20, 20));
         assert!(ring.rects().len() > 1);
-        assert_eq!(ring.bands(), [Rect::new(0, 0, 30, 30)]);
-        assert_eq!(Region::default().bands(), []);
+        assert_eq!(ring.bands().unwrap(), [Rect::new(0, 0, 30, 30)]);
+        assert_eq!(Region::default().bands().unwrap(), []);
     }
 
     #[test]
     fn bands_apart_stay_apart() {
         // The same columns with a gap between them, then just below.
         let rects = alloc::vec![Rect::new(0, 20, 5, 30), Rect::new(0, 0, 5, 10), Rect::new(0, 30, 5, 40)];
-        let region = Region::from_disjoint(rects);
-        assert_eq!(region.bands(), [Rect::new(0, 0, 5, 10), Rect::new(0, 20, 5, 40)]);
+        let region = Region::from_disjoint(rects).unwrap();
+        assert_eq!(region.bands().unwrap(), [Rect::new(0, 0, 5, 10), Rect::new(0, 20, 5, 40)]);
     }
 
     #[test]
@@ -410,7 +496,7 @@ mod tests {
         assert_eq!(region.rects(), banded, "in bands: as they are, however many");
         let mut turned = banded.to_vec();
         turned.reverse();
-        assert_eq!(Region::from_rects(turned.clone(), 4).unwrap().bands(), region.bands());
+        assert_eq!(Region::from_rects(turned.clone(), 4).unwrap().bands().unwrap(), region.bands().unwrap());
         assert!(Region::from_rects(turned, 3).is_none(), "too many");
         // The second in the first: disjoint all the same.
         let nested = Region::from_rects(alloc::vec![Rect::new(0, 0, 9, 9), Rect::new(2, 2, 4, 4)], 8).unwrap();

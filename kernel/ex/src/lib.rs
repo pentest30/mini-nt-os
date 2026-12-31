@@ -3,6 +3,7 @@
 //! - [`event`] : les événements (type `Event`), sur le KEVENT de Ke.
 //! - [`keyed_event`] : les événements à clé (type `KeyedEvent`), des
 //!   rendez-vous par clé entre deux threads d'un processus.
+//! - [`hard_error`] : les règles des erreurs graves (NtRaiseHardError).
 //! - [`semaphore`] : les sémaphores (type `Semaphore`), sur le KSEMAPHORE de
 //!   Ke.
 //! - [`mutant`] : les mutants (type `Mutant`), sur le KMUTANT de Ke.
@@ -16,6 +17,7 @@
 extern crate alloc;
 
 pub mod event;
+pub mod hard_error;
 pub mod keyed_event;
 pub mod locale;
 pub mod mutant;

@@ -8,6 +8,8 @@
 //! - [`file`]: `IO_STATUS_BLOCK`, the values and information of the file
 //!   services.
 //! - [`fpu`]: the FXSAVE area of a thread's x87/SSE state (ADR-009).
+//! - [`hard_error`]: the errors a program asks the system to show, and the
+//!   message `csrss` receives.
 //! - [`loader_block`]: loader → kernel handoff.
 //! - [`ntstatus`]: `NtStatus` and the NTSTATUS values in use.
 //! - [`object`]: access masks, generic mapping, object attributes.
@@ -37,6 +39,7 @@ pub mod exception;
 pub mod file;
 pub mod fpu;
 pub mod gdi;
+pub mod hard_error;
 pub mod kbd;
 pub mod ks;
 pub mod loader_block;

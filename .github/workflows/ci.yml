@@ -85,6 +85,7 @@ jobs:
           cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-page-fault-access-violation 2>&1 | tee -a build.log
           cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-critical-process 2>&1 | tee -a build.log
           cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-critical-thread 2>&1 | tee -a build.log
+          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-hard-error 2>&1 | tee -a build.log
           cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-smss 2>&1 | tee -a build.log
           cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-persistence 2>&1 | tee -a build.log
           if grep -E '^warning' build.log; then
@@ -199,6 +200,12 @@ jobs:
             args: --scenario critical-process
           - name: a critical thread ends, CRITICAL_OBJECT_TERMINATION (M5)
             args: --scenario critical-thread
+          - name: a hard error that ends the system, FATAL_UNHANDLED_HARD_ERROR (M9)
+            args: --scenario hard-error-stop
+          - name: the message box of a program that dies from an exception (M9, AMD + Intel)
+            args: --scenario hard-error
+            userland: true
+            native: true
           - name: threads and processes killed in their services, no memory lost (ADR-034, AMD + Intel)
             args: --scenario thread-kill
             userland: true
@@ -272,6 +279,11 @@ jobs:
             native: true
           - name: a COM local server activated by CoGetClassObject, RpcSs in the session (M8)
             args: --scenario com-local-server
+            userland: true
+            native: true
+            fsck: true
+          - name: DirectX's COM servers registered, as a game's setup needs (M8, AMD + Intel)
+            args: --scenario dxdiag
             userland: true
             native: true
             fsck: true
@@ -391,7 +403,7 @@ jobs:
             userland: true
             native: true
           - name: bitmaps of 1 to 32 bits, polygons, SaveDC and device contexts (M5, M7)
-            args: --scenario bitmap --scenario bitmap-16 --scenario bitmap-24 --scenario bitmap-big --scenario polygons --scenario save-restore-dc --scenario dc-reset
+            args: --scenario bitmap --scenario bitmap-16 --scenario bitmap-24 --scenario bitmap-big --scenario polygons --scenario polygon-big --scenario save-restore-dc --scenario dc-reset
             userland: true
             native: true
           - name: text, cursors, icons, the caret, the desktop's paint, monitors (M6, M7)

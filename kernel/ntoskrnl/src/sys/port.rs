@@ -3,8 +3,8 @@
 //! une connexion (NtAcceptConnectPort, NtCompleteConnectPort, NtListenPort),
 //! envoyer une requête et attendre sa réponse (NtRequestWaitReplyPort), un
 //! datagramme (NtRequestPort), répondre (NtReplyPort), recevoir
-//! (NtReplyWaitReceivePort, NtReplyWaitReceivePortEx) ; et donner le port
-//! des erreurs graves (NtSetDefaultHardErrorPort).
+//! (NtReplyWaitReceivePort, NtReplyWaitReceivePortEx). Le port des erreurs
+//! graves est dans [`super::hard_error`].
 //!
 //! Pas encore, journalisés une fois et rendant `STATUS_NOT_IMPLEMENTED` : la
 //! section d'un serveur (`ServerView` de NtAcceptConnectPort ; ReactOS non
@@ -51,7 +51,7 @@ fn current_client() -> ClientId32 {
 
 /// Le port que désigne `handle` dans le processus courant, avec les droits
 /// `access`.
-fn reference_port(handle: u32, access: AccessMask) -> Result<Arc<Object<Port>>, NtStatus> {
+pub(super) fn reference_port(handle: u32, access: AccessMask) -> Result<Arc<Object<Port>>, NtStatus> {
     super::current_process().handle_table.reference_as::<Port>(Handle(handle), &PORT_TYPE, access)
 }
 
@@ -482,31 +482,4 @@ pub(super) fn nt_listen_port(arguments: &[u32]) -> NtStatus {
             Err(fault) => return fault,
         }
     }
-}
-
-/// Le port par lequel le noyau envoie les erreurs graves à `csrss`
-/// (ExpDefaultErrorPort), et le PID de son processus ; fixé une fois.
-static DEFAULT_HARD_ERROR_PORT: hal::sync::Once<(Arc<Object<Port>>, u32)> = hal::sync::Once::new();
-
-/// NtSetDefaultHardErrorPort(PortHandle) : le port devient celui des erreurs
-/// graves, le processus courant celui qui les traite, une fois au démarrage
-/// (`STATUS_UNSUCCESSFUL` ensuite) ; sous `SeTcbPrivilege`
-/// (`STATUS_PRIVILEGE_NOT_HELD`). Rien ne l'emploie encore (NtRaiseHardError
-/// manque).
-pub(super) fn nt_set_default_hard_error_port(arguments: &[u32]) -> NtStatus {
-    use abi::ntstatus::{STATUS_PRIVILEGE_NOT_HELD, STATUS_UNSUCCESSFUL};
-
-    let set = || {
-        if !super::security::privilege_enabled(abi::security::SE_TCB_PRIVILEGE) {
-            return Err(STATUS_PRIVILEGE_NOT_HELD);
-        }
-        if DEFAULT_HARD_ERROR_PORT.get().is_some() {
-            return Err(STATUS_UNSUCCESSFUL);
-        }
-        let port = reference_port(arguments[0], AccessMask::NONE)?;
-        let process = super::current_process().pid();
-        DEFAULT_HARD_ERROR_PORT.call_once(|| (port, process));
-        Ok(STATUS_SUCCESS)
-    };
-    status(set())
 }

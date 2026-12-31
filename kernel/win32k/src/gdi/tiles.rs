@@ -25,6 +25,8 @@ pub const PLACE_PIXELS: usize = 0x4_0000;
 const LEAST_PIXELS: usize = 0x100;
 /// Les octets qu'une demande prend sans regarder ce qu'il reste.
 const SMALL: u64 = 0x10_0000;
+/// Les mêmes, pour ce qu'un programme garde ([`room_to_keep`]).
+const SMALL_KEPT: u64 = 0x1000;
 /// Les pages qu'une plus grande demande laisse libres (8 Mio).
 const KEPT_PAGES: u64 = 0x800;
 
@@ -81,12 +83,23 @@ pub fn tiles(rect: Rect, limit: usize, order: Order) -> impl Iterator<Item = Rec
 /// # IRQL
 /// <= DISPATCH_LEVEL.
 pub fn room_for(bytes: u64) -> bool {
-    leaves_enough(bytes, || mm::pfn::stats().free)
+    leaves_enough(bytes, SMALL, || mm::pfn::stats().free)
 }
 
-/// [`room_for`], des pages libres que `free` compte.
-fn leaves_enough(bytes: u64, free: impl FnOnce() -> u64) -> bool {
-    bytes <= SMALL || free() >= bytes.div_ceil(0x1000).saturating_add(KEPT_PAGES)
+/// [`room_for`] pour `bytes` octets du pool qu'un programme garde, en autant
+/// d'exemplaires qu'il veut (une région) : au-dessus d'une page, chacun
+/// regarde ce qu'il reste.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn room_to_keep(bytes: u64) -> bool {
+    leaves_enough(bytes, SMALL_KEPT, || mm::pfn::stats().free)
+}
+
+/// Des pages libres que `free` compte, il reste [`KEPT_PAGES`] pages une fois
+/// `bytes` octets pris ; `small` octets au plus se prennent sans compter.
+fn leaves_enough(bytes: u64, small: u64, free: impl FnOnce() -> u64) -> bool {
+    bytes <= small || free() >= bytes.div_ceil(0x1000).saturating_add(KEPT_PAGES)
 }
 
 /// `count` pixels à zéro ; `None` quand la mémoire manque ([`room_for`]).
@@ -98,10 +111,19 @@ pub fn pixels(count: usize) -> Option<Vec<u32>> {
     room_for(bytes).then(|| zeroed(count)).flatten()
 }
 
+/// Un tableau vide, avec la place de `count` éléments si le pool l'a.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn reserved<T>(count: usize) -> Option<Vec<T>> {
+    let mut items = Vec::new();
+    items.try_reserve_exact(count).ok()?;
+    Some(items)
+}
+
 /// `count` pixels à zéro, si le pool les a.
 fn zeroed(count: usize) -> Option<Vec<u32>> {
-    let mut pixels = Vec::new();
-    pixels.try_reserve_exact(count).ok()?;
+    let mut pixels = reserved(count)?;
     pixels.resize(count, 0);
     Some(pixels)
 }
@@ -183,10 +205,14 @@ mod tests {
     #[test]
     fn a_large_request_leaves_pages_to_the_others() {
         let free = |pages| move || pages;
-        assert!(leaves_enough(SMALL, || panic!("counted for a small one")));
-        assert!(leaves_enough(64 << 20, free(0x4000 + KEPT_PAGES)));
-        assert!(!leaves_enough(64 << 20, free(0x4000 + KEPT_PAGES - 1)));
-        assert!(!leaves_enough(u64::MAX, free(u64::MAX / 0x1000)));
+        assert!(leaves_enough(SMALL, SMALL, || panic!("counted for a small one")));
+        assert!(leaves_enough(64 << 20, SMALL, free(0x4000 + KEPT_PAGES)));
+        assert!(!leaves_enough(64 << 20, SMALL, free(0x4000 + KEPT_PAGES - 1)));
+        assert!(!leaves_enough(u64::MAX, SMALL, free(u64::MAX / 0x1000)));
+        // What a program keeps is counted from a page on.
+        assert!(leaves_enough(SMALL_KEPT, SMALL_KEPT, || panic!("counted for a page")));
+        assert!(leaves_enough(SMALL, SMALL_KEPT, free(0x100 + KEPT_PAGES)));
+        assert!(!leaves_enough(SMALL, SMALL_KEPT, free(0x100 + KEPT_PAGES - 1)));
     }
 
     #[test]

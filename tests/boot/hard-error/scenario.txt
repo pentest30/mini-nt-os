@@ -1,0 +1,55 @@
+# M9, the message box of a program that dies (NtRaiseHardError): HARDERR1.EXE
+# (tests/native/harderr1.c) takes the place of winlogon.exe. It raises errors
+# with hostile parameters, all refused at once, then starts a copy of itself
+# that writes at 0x10: the kernel sends the error to csrss, winsrv shows the
+# box in front of the program's window, Enter closes it and the program ends
+# with c0000005. Then the strings of an error and its answer, strings that would
+# hurt csrss, a program killed under its box, a thread that csrss does not know.
+# The kernel had no such service: programs vanished without a word
+# (docs/compat/m9-erreurs-graves.md).
+#
+# The last program is a full-screen game, 640x480, whose window is topmost as
+# those of Direct3D are, above an ordinary window: its box stays on the screen,
+# over it. The game's window, white; the left of the box's title bar, active;
+# its face; the frame of its default button.
+#
+# `interactive`: on a slow host, the last steps can take longer than the 10 s
+# that the probe gives a program after the last key.
+features = test-smss, interactive
+requires = userland, native
+initial-command = HARDERR1.EXE
+cpus     = default, intel
+timeout  = 240
+
+keys = [harderr] step 3: answer OK => ret
+keys = [harderr] step 4: two strings, answer No => n
+keys = [harderr] step 5: a string that nobody can read, answer No => n
+keys = [harderr] step 5: the longest string, answer No => n
+keys = [harderr] step 5: numbers for strings, answer No => n
+keys = [harderr] step 6: killed, answer its box => ret
+
+expect = [harderr] on WinSta0\Default
+expect = [harderr] step 1: parameters refused
+expect = [harderr] step 1: errors not wanted
+expect = [harderr] step 2: no box for SEM_NOGPFAULTERRORBOX
+expect = [harderr] step 2: a program inherits the error mode
+expect = [harderr] step 3: box "Faulty window: HARDERR1.EXE - Application Error"
+expect = referenced memory at "0x00000010"
+expect = [harderr] step 3: the program ended
+expect = [harderr] step 4: the answer came back
+expect = [harderr] step 5: csrss lives
+expect = [harderr] step 6: its box is closed
+expect = [harderr] step 7: no box for a thread that csrss does not know
+expect = [harderr] step 8: box "Faulty game: HARDERR1.EXE - Application Error"
+expect = [harderr] done, the box is up
+
+forbid = [harderr] FAIL
+forbid = [apps] FAIL
+forbid = *** STOP:
+
+screen-wait = 5
+screen-size = 640 480
+screen = 5 5 FFFFFF
+screen = 57 174 0A246A
+screen = 82 295 D4D0C8
+screen = 242 285 000000

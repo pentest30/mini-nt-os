@@ -35,7 +35,10 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ptr;
 
-use abi::lpc::{PortMessage32, LPC_CLIENT_DIED, LPC_CONNECTION_REQUEST, LPC_DATAGRAM, LPC_REPLY, LPC_REQUEST};
+use abi::lpc::{
+    PortMessage32, LPC_CLIENT_DIED, LPC_CONNECTION_REQUEST, LPC_DATAGRAM, LPC_ERROR_EVENT, LPC_EXCEPTION, LPC_REPLY,
+    LPC_REQUEST,
+};
 use abi::ntstatus::{
     NtStatus, STATUS_INVALID_PARAMETER, STATUS_INVALID_PORT_HANDLE, STATUS_LPC_REPLY_LOST,
     STATUS_PORT_CONNECTION_REFUSED, STATUS_PORT_MESSAGE_TOO_LONG, STATUS_REPLY_MESSAGE_MISMATCH, STATUS_WAIT_0,
@@ -438,18 +441,8 @@ pub fn request_wait_reply(
     mode: ProcessorMode,
 ) -> Result<Message, NtStatus> {
     let (to, message) = outgoing(port, client, header, data, LPC_REQUEST)?;
-    let waiter = Waiter::new(client, message.header.message_id, Waiting::Reply(None));
-    register(&waiter);
-    if let Err(status) = to.queue(message) {
-        finish(&waiter);
-        return Err(status);
-    }
-    let waited = waiter.wait(mode);
-    let reply = take_reply(&waiter);
-    if waited != STATUS_WAIT_0 {
-        return Err(waited);
-    }
-    reply
+    let waiter = send_and_register(&to, client, message)?;
+    wait_for_reply(&waiter, mode)
 }
 
 /// NtRequestPort, le port référencé : le thread `client` envoie par `port`
@@ -489,11 +482,76 @@ pub fn request_port(port: &Arc<Object<Port>>, client: ClientId32, kind: u16, dat
     if !(LPC_DATAGRAM..=LPC_CLIENT_DIED).contains(&kind) {
         return Err(STATUS_INVALID_PARAMETER);
     }
+    let (to, message) = outgoing(port, client, &kernel_header(&data)?, data, kind)?;
+    to.queue(message)
+}
+
+/// LpcRequestWaitReplyPort, pour le noyau : comme [`request_port`], mais le
+/// thread `client`, le thread courant, attend la réponse et la rend. La sorte
+/// est `LPC_EXCEPTION`, `LPC_DEBUG_EVENT` ou `LPC_ERROR_EVENT`, et reste telle
+/// quelle : c'est elle que `csrss` compare. Une erreur grave part ainsi
+/// (NtRaiseHardError).
+///
+/// # Errors
+/// `STATUS_INVALID_PARAMETER` pour une autre sorte ; celles de
+/// [`request_wait_reply`].
+///
+/// # IRQL
+/// PASSIVE_LEVEL. Peut attendre.
+pub fn request_port_wait_reply(
+    port: &Arc<Object<Port>>,
+    client: ClientId32,
+    kind: u16,
+    data: Vec<u8>,
+    mode: ProcessorMode,
+) -> Result<Message, NtStatus> {
+    let (to, message) = kernel_request(port, client, kind, data)?;
+    let waiter = send_and_register(&to, client, message)?;
+    wait_for_reply(&waiter, mode)
+}
+
+/// Le message de [`request_port_wait_reply`], et le port qui le reçoit.
+fn kernel_request(
+    port: &Arc<Object<Port>>,
+    client: ClientId32,
+    kind: u16,
+    data: Vec<u8>,
+) -> Result<(Arc<Object<Port>>, Message), NtStatus> {
+    if !(LPC_EXCEPTION..=LPC_ERROR_EVENT).contains(&kind) {
+        return Err(STATUS_INVALID_PARAMETER);
+    }
+    outgoing(port, client, &kernel_header(&data)?, data, kind)
+}
+
+/// L'en-tête d'un message du noyau dont les données sont `data`.
+fn kernel_header(data: &[u8]) -> Result<PortMessage32, NtStatus> {
     let data_length = u16::try_from(data.len()).map_err(|_| STATUS_PORT_MESSAGE_TOO_LONG)?;
     let total_length = data_length.checked_add(HEADER_LENGTH as u16).ok_or(STATUS_PORT_MESSAGE_TOO_LONG)?;
-    let header = PortMessage32 { data_length, total_length, ..PortMessage32::default() };
-    let (to, message) = outgoing(port, client, &header, data, kind)?;
-    to.queue(message)
+    Ok(PortMessage32 { data_length, total_length, ..PortMessage32::default() })
+}
+
+/// Met la requête `message` du thread `client` en file sur `to`, le thread
+/// inscrit d'abord parmi ceux qui attendent une réponse.
+fn send_and_register(to: &Arc<Object<Port>>, client: ClientId32, message: Message) -> Result<Arc<Waiter>, NtStatus> {
+    let waiter = Waiter::new(client, message.header.message_id, Waiting::Reply(None));
+    register(&waiter);
+    if let Err(status) = to.queue(message) {
+        finish(&waiter);
+        return Err(status);
+    }
+    Ok(waiter)
+}
+
+/// Attend la réponse à une requête envoyée par [`send_and_register`]. Une
+/// attente qui finit autrement désinscrit le thread : une réponse tardive est
+/// refusée.
+fn wait_for_reply(waiter: &Arc<Waiter>, mode: ProcessorMode) -> Result<Message, NtStatus> {
+    let waited = waiter.wait(mode);
+    let reply = take_reply(waiter);
+    if waited != STATUS_WAIT_0 {
+        return Err(waited);
+    }
+    reply
 }
 
 /// NtReplyPort, et la réponse de NtReplyWaitReceivePort : le serveur répond
@@ -694,6 +752,37 @@ mod tests {
             Err(abi::ntstatus::STATUS_PORT_DISCONNECTED),
             "a client port without its server"
         );
+    }
+
+    #[test]
+    fn the_kernel_asks_a_server_and_waits_for_its_answer() {
+        use abi::lpc::{LPC_DEBUG_EVENT, LPC_ERROR_EVENT, LPC_EXCEPTION, LPC_KERNELMODE_MESSAGE};
+        let connection = Port::create(0, 0x100, 16).expect("a port");
+        let asking = ClientId32 { unique_process: 20, unique_thread: 68 };
+        for kind in [LPC_REQUEST, LPC_CLIENT_DIED, LPC_CONNECTION_REQUEST, LPC_ERROR_EVENT | LPC_KERNELMODE_MESSAGE] {
+            let refused = request_port_wait_reply(&connection, asking, kind, alloc::vec![1], ProcessorMode::Kernel);
+            assert_eq!(refused.err(), Some(STATUS_INVALID_PARAMETER));
+        }
+        let too_long = alloc::vec![0; 0x100];
+        let refused = request_port_wait_reply(&connection, asking, LPC_ERROR_EVENT, too_long, ProcessorMode::Kernel);
+        assert_eq!(refused.err(), Some(STATUS_PORT_MESSAGE_TOO_LONG));
+        assert_eq!(connection.queued(), 0, "nothing sent");
+        // The server answers from the message it receives, as csrss does: the
+        // header sent back as it came.
+        for kind in [LPC_EXCEPTION, LPC_DEBUG_EVENT, LPC_ERROR_EVENT] {
+            let (to, message) = kernel_request(&connection, asking, kind, alloc::vec![1, 2, 3, 4]).expect("a message");
+            assert_eq!((message.header.kind, message.header.client_id), (kind, asking), "its kind as is");
+            assert_eq!((message.header.data_length, message.header.total_length), (4, 0x1C));
+            assert!(Arc::ptr_eq(&to, &connection));
+            let received = message.header;
+            let waiter = send_and_register(&to, asking, message).expect("sent");
+            assert_eq!(connection.receive(ProcessorMode::Kernel, None).expect("received").header, received);
+            assert_eq!(reply(&connection, &received, alloc::vec![9, 9, 9, 9]), Ok(()));
+            let answer = wait_for_reply(&waiter, ProcessorMode::Kernel).expect("answered");
+            assert_eq!((answer.header.kind, &answer.data[..]), (LPC_REPLY, &[9u8; 4][..]));
+            let late = reply(&connection, &received, alloc::vec![0; 4]);
+            assert_eq!(late, Err(STATUS_REPLY_MESSAGE_MISMATCH), "once: the thread went on");
+        }
     }
 
     #[test]

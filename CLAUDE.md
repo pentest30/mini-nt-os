@@ -583,6 +583,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   plus, puis données au destinataire dans un bloc de son processus, pas sur sa pile), par où Shell_NotifyIcon met l'icône d'un
   programme près de l'horloge ; les autres messages à pointeur vers un autre processus restent refusés ; scénarios `copy-data`
   (`tests/native/copydat1.c`) et `tray-icon` (`tests/native/trayico1.c`).
+  M6, étape 67 : GDI ne garde plus d'un bloc les rectangles d'un polygone, d'une ellipse ou d'une région, dont un programme
+  choisit le nombre : ceux d'un polygone se calculent à mesure (`gdi::polyfill::Spans`), Polygon, Ellipse et PolyBezier
+  dessinent par suites, une région faite par CreatePolygonRgn, CombineRgn ou ExtCreateRegion en a 65 536 au plus
+  (`gdi::region::MAX_RECTS`), et ce qu'un programme garde se demande par `tiles::room_to_keep` ; au-delà, l'appel échoue (`ERROR_NOT_ENOUGH_MEMORY`). Un programme arrêtait le système
+  avec un polygone de 2 048 points ; scénario `polygon-big` (`tests/native/bigpoly1.c`).
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité
@@ -999,6 +1004,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `stdole32.tlb` : RegisterTypeLibraries de `syssetup`, par le *registrar* d'`atl100`), que `xtask` met sur le disque
   avec `rpcss.exe` ; scénario `com-local-server` (`tests/native/comsrv1.c` : CoGetClassObject(CLSCTX_LOCAL_SERVER)
   lance le serveur, un objet créé par le proxy rend sa classe).
+  `minoinit` enregistre aussi les serveurs COM de DirectX de `syssetup.inf` (`ddraw`, `dsound`, `dinput8`, `quartz`,
+  `dxdiagn`…) et `wbemprox`, dont DxDiag a besoin : l'installeur d'un jeu lui demande la version de DirectX, et
+  refusait sans sa réponse, 9.0c ; scénarios `dxdiag` et, avec l'ICD, `dxdiag-version` (`tests/native/dxdiag1.c`).
   *Ghost Recon* depuis le CD du mainteneur, jusqu'au contrôle de SafeDisc v2 (son choix du 2026-12-12 ;
   [`docs/compat/ghost-recon.md`](docs/compat/ghost-recon.md)) : `cargo xtask fetch-ghost-recon --from DIR` vérifie
   ses fichiers (taille, SHA-256) et les copie dans `third_party/ghost-recon/`, sauf `directx8\` et `ubicom\` ;
@@ -1148,6 +1156,15 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   Windows 11, mesurées ; ne pas lire le `cdfs` de ReactOS, qui est de Microsoft. Scénario `cd-rom`
   (`tests/native/cd1.c`). Un lecteur SATA passe par `drivers/storage/ahci` (`ahci::cd::CdDrive`, PACKET, les secteurs en DMA) ;
   scénario `cd-rom-sata`. Pas encore : `\\.\D:`, les noms courts d'un disque Joliet.
+  Les erreurs graves ([`docs/compat/m9-erreurs-graves.md`](docs/compat/m9-erreurs-graves.md)) : NtRaiseHardError
+  (`ex::hard_error` : les paramètres capturés, ce que le noyau en fait ; `sys::hard_error`) envoie l'erreur d'un programme à
+  `csrss` (`lpc::request_port_wait_reply`, `LPC_ERROR_EVENT`), dont `winsrv` montre la boîte d'XP, et attend la réponse. Un thread
+  que `csrss` ne connaît pas n'en a pas : `winsrv` lirait un pointeur nul (un défaut de ReactOS) et le système s'arrêterait.
+  Une chaîne de plus de 0xFFFD octets est refusée : `winsrv` la copierait sur le tas de `csrss`. La boîte passe devant tout, un
+  jeu en plein écran compris (`win32k::shutdown::use_active_desktop`).
+  `OptionShutdownSystem`, sous deux privilèges, arrête le système (STOP 0x4C). Un banc qui lance des programmes appelle
+  `app_no_error_boxes` (`tests/native/app_probe.h`) : personne ne fermerait leur boîte. Scénarios `hard-error`
+  (`tests/native/harderr1.c`) et `hard-error-stop`.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal

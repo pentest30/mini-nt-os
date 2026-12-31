@@ -25,7 +25,8 @@ use abi::winerror::{
 };
 use ke::usermem::{copy_from_user, copy_to_user};
 use win32k::gdi::dib::{ColorRef, Rect};
-use win32k::gdi::{region, rgnobj, surface};
+use win32k::gdi::region::{self, CombineError};
+use win32k::gdi::{rgnobj, surface};
 
 /// Met l'erreur de Win32 `error` du thread et rend `value`.
 fn fail(error: u32, value: u32) -> NtStatus {
@@ -221,7 +222,7 @@ pub(super) fn nt_gdi_get_dc_dword(arguments: &[u32]) -> NtStatus {
 
 /// NtGdiSaveDC(hdc) : l'état du DC posé sur sa pile de sauvegardes
 /// (`win32k::gdi::dc::save_dc`) ; 0 et `ERROR_INVALID_HANDLE` pour un DC qui
-/// n'est pas au processus.
+/// n'est pas au processus, `ERROR_NOT_ENOUGH_MEMORY` sans place.
 pub(super) fn nt_gdi_save_dc(arguments: &[u32]) -> NtStatus {
     let [hdc] = arguments[..1] else { unreachable!("1 argument") };
     match win32k::gdi::dc::save_dc(hdc) {
@@ -876,7 +877,8 @@ const SYSRGN: u32 = 4;
 /// région demandée du DC (CLIPRGN et APIRGN : sa région de découpage, depuis
 /// son origine, faute de région de méta ; SYSRGN : sa région visible, à
 /// l'écran) ; 0 sans elle (pas de région de découpage, ni de méta) ; -1 pour
-/// un DC ou une région qui ne sont pas au processus, ou un code inconnu.
+/// un DC ou une région qui ne sont pas au processus, un code inconnu, ou sans
+/// place (`ERROR_NOT_ENOUGH_MEMORY`).
 pub(super) fn nt_gdi_get_random_rgn(arguments: &[u32]) -> NtStatus {
     let [hdc, hrgn, code] = arguments[..3] else { unreachable!("3 arguments") };
     let (Some(dc), Some(region)) = (win32k::gdi::dc::lock(hdc), rgnobj::lock_own(hrgn)) else {
@@ -889,11 +891,9 @@ pub(super) fn nt_gdi_get_random_rgn(arguments: &[u32]) -> NtStatus {
         SYSRGN => Some(state.vis),
         _ => return NtStatus(-1i32 as u32),
     };
-    match wanted {
-        Some(wanted) => {
-            region.set(wanted);
-            NtStatus(1)
-        }
+    match wanted.map(|wanted| region.set(wanted)) {
+        Some(true) => NtStatus(1),
+        Some(false) => fail(ERROR_NOT_ENOUGH_MEMORY, -1i32 as u32),
         None => NtStatus(0),
     }
 }
@@ -1007,9 +1007,10 @@ pub(super) fn nt_gdi_ext_create_region(arguments: &[u32]) -> NtStatus {
 /// NtGdiCombineRgn(hrgnDst, hrgnSrc1, hrgnSrc2, iMode) : la complexité de
 /// `hrgnDst` devenue la combinaison des deux autres (`RGN_COPY` : la copie
 /// de la première), ou ERROR : un mode inconnu, une région manquante
-/// (`ERROR_INVALID_HANDLE`), une région qui n'est pas au processus. La région
-/// d'une fenêtre, publique, se lit (GetWindowRgn de `user32`) et ne se change
-/// pas.
+/// (`ERROR_INVALID_HANDLE`), une région qui n'est pas au processus, une
+/// combinaison de trop de rectangles ou sans place (`ERROR_NOT_ENOUGH_MEMORY`,
+/// `hrgnDst` inchangée). La région d'une fenêtre, publique, se lit (GetWindowRgn de
+/// `user32`) et ne se change pas.
 pub(super) fn nt_gdi_combine_rgn(arguments: &[u32]) -> NtStatus {
     let [dst, src1, src2, mode] = arguments[..4] else { unreachable!("4 arguments") };
     let mode = mode as i32;
@@ -1024,9 +1025,15 @@ pub(super) fn nt_gdi_combine_rgn(arguments: &[u32]) -> NtStatus {
         return NtStatus(ERROR as u32);
     };
     let (first, second) = (src1.get(), src2.map(|src2| src2.get()));
-    let Some(combined) = region::combine(&first, second.as_ref(), mode) else { return NtStatus(ERROR as u32) };
+    let combined = match region::combine(&first, second.as_ref(), mode) {
+        Ok(combined) => combined,
+        Err(CombineError::Invalid) => return NtStatus(ERROR as u32),
+        Err(CombineError::TooLarge) => return fail(ERROR_NOT_ENOUGH_MEMORY, ERROR as u32),
+    };
     let complexity = combined.complexity();
-    dst.set(combined);
+    if !dst.set(combined) {
+        return fail(ERROR_NOT_ENOUGH_MEMORY, ERROR as u32);
+    }
     NtStatus(complexity as u32)
 }
 
@@ -1057,11 +1064,11 @@ pub(super) fn nt_gdi_offset_rgn(arguments: &[u32]) -> NtStatus {
 /// la région (`rgnobj::data`), écrit en `lpRgnData` s'il est donné. 0 et
 /// `ERROR_INVALID_HANDLE` pour une région qui n'est pas au processus ; 0 et
 /// `ERROR_INVALID_PARAMETER` pour un tampon trop petit, mal aligné ou qu'on
-/// ne peut écrire.
+/// ne peut écrire ; 0 et `ERROR_NOT_ENOUGH_MEMORY` pour trop de rectangles.
 pub(super) fn nt_gdi_get_region_data(arguments: &[u32]) -> NtStatus {
     let [hrgn, size, buffer] = arguments[..3] else { unreachable!("3 arguments") };
     let Some(object) = rgnobj::lock(hrgn) else { return fail(ERROR_INVALID_HANDLE, 0) };
-    let data = rgnobj::data(&object.get());
+    let Some(data) = rgnobj::data(&object.get()) else { return fail(ERROR_NOT_ENOUGH_MEMORY, 0) };
     let needed = data.len() as u32;
     if buffer != 0 && (size < needed || buffer % 4 != 0 || copy_to_user(u64::from(buffer), &data).is_err()) {
         return fail(ERROR_INVALID_PARAMETER, 0);
@@ -1094,7 +1101,8 @@ pub(super) fn nt_gdi_delete_object_app(arguments: &[u32]) -> NtStatus {
 
 /// NtGdiExtSelectClipRgn(hdc, hrgn, iMode) : la complexité de là où le DC
 /// peint, sa région de découpage changée (`win32k::gdi::dc::select_clip` ;
-/// une région qui n'est pas au processus compte comme aucune), ou ERROR.
+/// une région qui n'est pas au processus compte comme aucune), ou ERROR
+/// (`ERROR_NOT_ENOUGH_MEMORY` pour une combinaison de trop de rectangles).
 pub(super) fn nt_gdi_ext_select_clip_rgn(arguments: &[u32]) -> NtStatus {
     let [hdc, hrgn, mode] = arguments[..3] else { unreachable!("3 arguments") };
     let region = rgnobj::lock(hrgn).map(|object| object.get());
@@ -1196,7 +1204,8 @@ const MAX_POLY_POINTS: u64 = 0x4_0000;
 /// sans erreur pour un pointeur nul, aucune figure, une fonction inconnue,
 /// une mémoire illisible, aucun point ; `ERROR_INVALID_PARAMETER` pour une
 /// figure de moins de deux points ; `ERROR_NOT_ENOUGH_MEMORY` au-delà de
-/// [`MAX_POLY_FIGURES`] figures ou [`MAX_POLY_POINTS`] points.
+/// [`MAX_POLY_FIGURES`] figures ou [`MAX_POLY_POINTS`] points, pour une région
+/// de trop de rectangles, ou quand la mémoire manque.
 pub(super) fn nt_gdi_poly_poly_draw(arguments: &[u32]) -> NtStatus {
     use abi::gdi::poly_func::POLY_POLY_RGN;
     let [hdc, points, counts, count, function] = arguments[..5] else { unreachable!("5 arguments") };

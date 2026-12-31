@@ -21,6 +21,10 @@
 # 5. A: SetForegroundWindow(A1). B deactivates itself in its thread (B2:
 #    WM_NCACTIVATE, WM_ACTIVATE; WM_ACTIVATEAPP to B1 and B2; B2's
 #    WM_KILLFOCUS); A activates A1.
+# 6. A gives the foreground to B2 again. While B sleeps, A:
+#    SetForegroundWindow(A1); B, awake, takes the foreground back itself: the
+#    deactivation that waited goes too (input::activate, of the current
+#    thread), and B2 stays active and in front.
 features = test-smss
 requires = userland, native
 initial-command = ASYNCACT1.EXE
@@ -70,6 +74,10 @@ expect = [async] step 5: B1 WM_ACTIVATEAPP 0, other thread A, in thread B
 expect = [async] step 5: B2 WM_ACTIVATEAPP 0, other thread A, in thread B
 expect = [async] step 5: B2 WM_KILLFOCUS, to none, in thread B; active none, focus none
 expect = [async] step 5: foreground A1
+expect = [async] step 6: SetForegroundWindow(B2) 1
+expect = [async] step 6: while B sleeps, SetForegroundWindow(A1) 1
+expect = [async] step 6: B chose B2 itself: active B2
+expect = [async] step 6: foreground B2
 expect = [async] done
 forbid = *** STOP:
 forbid = step 2: A1
@@ -81,6 +89,7 @@ forbid = [async] step 2: B made
 forbid = [async] step 3: B made
 forbid = [async] step 4: B made
 forbid = [async] step 5: B made
+forbid = [async] step 6: B made
 forbid = B made no sleep
 forbid = step 3: B2 WM_ACTIVATE 0, other
 forbid = step 3: B2 WM_ACTIVATE 1, other
@@ -90,5 +99,9 @@ forbid = step 3: B2 WM_ACTIVATEAPP 0
 forbid = step 4: A1
 forbid = step 4: B1 WM_
 forbid = step 4: B2 WM_
+forbid = step 6: B2 WM_NCACTIVATE 0
+forbid = step 6: B2 WM_ACTIVATE 0
+forbid = step 6: B2 WM_KILLFOCUS
+forbid = step 6: B2 WM_ACTIVATEAPP 0
 forbid = B's windows missing
 forbid = B has no desktop

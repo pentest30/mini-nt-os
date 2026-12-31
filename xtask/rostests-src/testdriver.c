@@ -155,6 +155,10 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR line, int show)
     const struct test *test;
     (void)instance; (void)prev; (void)line; (void)show;
     take_a_desktop();
+    /* Un test qui finit sur une exception finit tout de suite, avec elle pour
+     * code de sortie : personne ne fermerait sa boîte d'erreur. Les fils
+     * héritent de ce mode. */
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     DbgPrint("[apitest] begin\n");
     for (test = winetest_testlist; test->name != 0; ++test) {
         total += 1;

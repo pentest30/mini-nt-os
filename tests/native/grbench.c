@@ -543,6 +543,7 @@ DWORD WINAPI GuiStartup(void)
     char line[300];
     WCHAR temp[MAX_PATH];
     BOOL session = in_session();
+    app_no_error_boxes();
     if (!session) app_desktop();
     DbgPrint(TAG "the bench starts%s\n", session ? " in the user's session" : "");
     if (GetEnvironmentVariableW(L"TEMP", temp, MAX_PATH)) DbgPrint(TAG "TEMP=%s\n", narrow(temp, line, sizeof(line)));

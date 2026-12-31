@@ -518,6 +518,9 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     if cfg!(feature = "test-critical-thread") {
         critical_object_test(true);
     }
+    if cfg!(feature = "test-hard-error") {
+        hard_error_test();
+    }
 
     // The other processors of the MADT (ADR-029), once the self-tests, tuned
     // for one processor, have run: they schedule threads from then on.
@@ -9675,21 +9678,14 @@ fn attach_stop_test_space(alloc: mm::virtual_alloc::AllocType) -> u64 {
 /// thread's end for a critical thread (features `test-critical-process`,
 /// `test-critical-thread`).
 fn critical_object_test(thread: bool) {
-    use abi::ntstatus::{NtStatus, STATUS_SUCCESS, STATUS_TIMEOUT};
+    use abi::ntstatus::STATUS_SUCCESS;
     use abi::process::{NT_CURRENT_PROCESS, NT_CURRENT_THREAD};
     use abi::services;
-    use alloc::sync::Arc;
-    use ke::dispatcher::{ke_wait_for_single_object, ProcessorMode};
-    use ke::sched::KePlatform;
-    use mm::section::Section;
-    use pe::builder::Pe32Builder;
 
-    const IMAGE_BASE: u32 = 0x40_0000;
-    const DATA: u32 = IMAGE_BASE + 0x2000;
-    const STATUS: u32 = DATA;
-    const ONE: u32 = DATA + 4;
+    const STATUS: u32 = STOP_TEST_DATA;
+    const ONE: u32 = STOP_TEST_DATA + 4;
 
-    let mut data = alloc::vec![0u8; 0x100];
+    let mut data = [0u8; 0x100];
     data[4..8].copy_from_slice(&1u32.to_le_bytes());
     let v = Arg::Value;
     let mut code = Code::new();
@@ -9700,23 +9696,48 @@ fn critical_object_test(thread: bool) {
     }
     code.store_eax(STATUS);
     code.call_args(services::NtTerminateProcess, &[v(NT_CURRENT_PROCESS), v(0x1234)]);
-    code.bytes(&[0xEB, 0xFE]);
-    let mut text = [0xCC; 0x200];
-    text[..code.0.len()].copy_from_slice(&code.0);
-    let file = Pe32Builder::new(IMAGE_BASE)
-        .entry_point(0x1000)
-        .section(".text", 0x1000, 0x200, &text, pe::SCN_CNT_CODE | pe::SCN_MEM_EXECUTE | pe::SCN_MEM_READ)
-        .section(".data", 0x2000, 0x100, &data, pe::SCN_MEM_READ | pe::SCN_MEM_WRITE)
-        .build();
-    let section = Section::create_image(Arc::from(file)).expect("image section");
-    let info = section.image().expect("an image").info;
-    let process = ps::create_process(&ps::system_process(), &section, "critical.exe", false).expect("a process");
-    let stack = ps::create_user_stack(&process, info.stack_reserve, info.stack_commit).expect("a user stack");
     if thread {
         log::info!("[smoke] a process with a critical thread terminates itself (test-critical-thread)");
     } else {
         log::info!("[smoke] a critical process terminates itself (test-critical-process)");
     }
+    let (ended, status) = run_stop_test("critical.exe", code, &data);
+    assert!(status == STATUS_SUCCESS, "BreakOnTermination: {status}");
+    panic!(
+        "the critical {} {} without stopping the system",
+        if thread { "thread's process" } else { "process" },
+        if ended { "ended" } else { "did not end" }
+    );
+}
+
+/// The data of the program that [`run_stop_test`] runs.
+const STOP_TEST_DATA: u32 = 0x40_2000;
+
+/// Runs `code`, whose data, `data`, are at [`STOP_TEST_DATA`], in a process
+/// `name` with System's token, for 3 s at most: it is expected to stop the
+/// system. If it does not, says whether the process ended, and the status it
+/// left in the first word of its data.
+fn run_stop_test(name: &str, mut code: Code, data: &[u8; 0x100]) -> (bool, abi::ntstatus::NtStatus) {
+    use alloc::sync::Arc;
+    use ke::dispatcher::{ke_wait_for_single_object, ProcessorMode};
+    use ke::sched::KePlatform;
+    use mm::section::Section;
+    use pe::builder::Pe32Builder;
+
+    const IMAGE_BASE: u32 = STOP_TEST_DATA - 0x2000;
+
+    code.bytes(&[0xEB, 0xFE]); // jmp $
+    let mut text = [0xCC; 0x200];
+    text[..code.0.len()].copy_from_slice(&code.0);
+    let file = Pe32Builder::new(IMAGE_BASE)
+        .entry_point(0x1000)
+        .section(".text", 0x1000, 0x200, &text, pe::SCN_CNT_CODE | pe::SCN_MEM_EXECUTE | pe::SCN_MEM_READ)
+        .section(".data", 0x2000, 0x100, data, pe::SCN_MEM_READ | pe::SCN_MEM_WRITE)
+        .build();
+    let section = Section::create_image(Arc::from(file)).expect("image section");
+    let info = section.image().expect("an image").info;
+    let process = ps::create_process(&ps::system_process(), &section, name, false).expect("a process");
+    let stack = ps::create_user_stack(&process, info.stack_reserve, info.stack_commit).expect("a user stack");
     ps::create_thread(&process, IMAGE_BASE + 0x1000, &stack).expect("a thread");
     // SAFETY: the object of a process held here, at PASSIVE_LEVEL.
     let waited = unsafe {
@@ -9728,13 +9749,56 @@ fn critical_object_test(thread: bool) {
         )
     };
     let mut status = [0u8; 4];
-    let _ = process.read_memory(u64::from(STATUS), &mut status);
-    let status = NtStatus(u32::from_le_bytes(status));
-    assert!(status == STATUS_SUCCESS, "BreakOnTermination: {status}");
+    let _ = process.read_memory(u64::from(STOP_TEST_DATA), &mut status);
+    (waited != abi::ntstatus::STATUS_TIMEOUT, abi::ntstatus::NtStatus(u32::from_le_bytes(status)))
+}
+
+/// A process that asks for the system to stop (NtRaiseHardError with
+/// OptionShutdownSystem), as smss does when it cannot go on, is refused
+/// without SeShutdownPrivilege, which System's token has disabled, and once it
+/// has enabled it must stop the system with FATAL_UNHANDLED_HARD_ERROR
+/// (feature `test-hard-error`). The status of the refusal is the second
+/// parameter of the error, which the STOP screen shows.
+fn hard_error_test() {
+    use abi::process::NT_CURRENT_PROCESS;
+    use abi::security::SE_SHUTDOWN_PRIVILEGE;
+    use abi::services;
+
+    const STATUS: u32 = STOP_TEST_DATA;
+    const RESPONSE: u32 = STOP_TEST_DATA + 4;
+    const TOKEN: u32 = STOP_TEST_DATA + 8;
+    const PARAMETERS: u32 = STOP_TEST_DATA + 0x10;
+    const PRIVILEGES: u32 = STOP_TEST_DATA + 0x20;
+    const STRING: u32 = STOP_TEST_DATA + 0x30;
+    const TEXT: u32 = STOP_TEST_DATA + 0x40;
+    const SHUTDOWN_SYSTEM: u32 = 6;
+
+    let mut data = [0u8; 0x100];
+    let mut put = |address: u32, words: &[u32]| {
+        for (word, place) in words.iter().zip(data[(address - STOP_TEST_DATA) as usize..].chunks_exact_mut(4)) {
+            place.copy_from_slice(&word.to_le_bytes());
+        }
+    };
+    put(PARAMETERS, &[STRING, 0]);
+    put(PRIVILEGES, &[1, SE_SHUTDOWN_PRIVILEGE, 0, 2]); // SE_PRIVILEGE_ENABLED
+    let text: alloc::vec::Vec<u8> = "Session Manager".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    put(STRING, &[text.len() as u32 | (text.len() as u32) << 16, TEXT]);
+    data[(TEXT - STOP_TEST_DATA) as usize..][..text.len()].copy_from_slice(&text);
+
+    let v = Arg::Value;
+    let raise = [v(0xC000_021A), v(2), v(1), v(PARAMETERS), v(SHUTDOWN_SYSTEM), v(RESPONSE)];
+    let mut code = Code::new();
+    code.call_args(services::NtRaiseHardError, &raise).store_eax(PARAMETERS + 4);
+    // TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY.
+    code.call_args(services::NtOpenProcessToken, &[v(NT_CURRENT_PROCESS), v(0x28), v(TOKEN)]);
+    code.call_args(services::NtAdjustPrivilegesToken, &[Arg::Memory(TOKEN), v(0), v(PRIVILEGES), v(0), v(0), v(0)]);
+    code.call_args(services::NtRaiseHardError, &raise).store_eax(STATUS);
+    code.call_args(services::NtTerminateProcess, &[v(NT_CURRENT_PROCESS), v(0)]);
+    log::info!("[smoke] a process asks for the system to stop (test-hard-error)");
+    let (ended, status) = run_stop_test("harderr.exe", code, &data);
     panic!(
-        "the critical {} {} without stopping the system",
-        if thread { "thread's process" } else { "process" },
-        if waited == STATUS_TIMEOUT { "did not end" } else { "ended" }
+        "a hard error that stops the system returned {status} to its process, which {}",
+        if ended { "ended" } else { "did not end" }
     );
 }
 

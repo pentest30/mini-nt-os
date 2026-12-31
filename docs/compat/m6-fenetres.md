@@ -2042,7 +2042,7 @@ QS_EVENT, MsqReleaseModifierKeys), ReactOS comme spécification ; `win32k::queue
 |---|---|
 | Les événements de la file (`queue::QueueEvent`, `QueueState::post_event`, `queue::post_event`) | à part des messages postés, dans l'ordre, sans bit de réveil visible de `user32` : `Activate` (POSTEVENT_SAW, WM_ASYNC_SETACTIVEWINDOW : une fenêtre du thread à activer, et le TID du thread qui perd le premier plan s'il change de thread) et `Deactivate` (POSTEVENT_DAW : le thread a perdu le premier plan, et le TID de celui qui le prend) ; le thread est réveillé |
 | Leur traitement (`queue::process_events`) | dans le thread, par PeekMessage, GetMessage (les boucles du noyau aussi : menus, déplacement) et WaitMessage, quand aucun message posté ni aucune entrée ne sort, avant WM_PAINT et WM_TIMER ; tout est ensuite regardé de nouveau ; ils ne sortent jamais |
-| L'activation (`input::activate`, co_IntSetForegroundMessageQueue) | le premier plan change tout de suite ; le thread qui le perd se désactive tout de suite si c'est le thread courant, sinon par `Deactivate` ; le thread de la fenêtre l'active tout de suite si c'est le thread courant, sinon par `Activate`, dont ses désactivations encore attendues partent (FindRemoveEventMsg DAW) ; déjà au premier plan avec cette fenêtre active, rien |
+| L'activation (`input::activate`, co_IntSetForegroundMessageQueue) | le premier plan change tout de suite ; le thread qui le perd se désactive tout de suite si c'est le thread courant, sinon par `Deactivate` ; le thread de la fenêtre l'active tout de suite si c'est le thread courant, sinon par `Activate` ; s'il regagne le premier plan, courant ou non, ses désactivations encore attendues partent (FindRemoveEventMsg DAW) ; déjà au premier plan avec cette fenêtre active, rien |
 | `Activate` (`input::activate_event`, IntActivateWindow) | la fenêtre, si elle vit, devient active (`input::set_active_window`, co_IntSetActiveWindow : les activations attendues avant la première désactivation partent, FindRemoveEventMsg SAW ; WM_ACTIVATEAPP si le premier plan vient d'un autre thread ; WM_NCACTIVATE et WM_ACTIVATE inactifs à l'ancienne fenêtre active, WM_NCACTIVATE, WM_ACTIVATE et le clavier à la nouvelle) ; sans premier plan, le thread le prend ; déjà active, WM_NCACTIVATE seul (et WM_ACTIVATEAPP), puis devant ses sœurs |
 | `Deactivate` (`input::deactivate_thread`, IntDeactivateWindow) | rien sans fenêtre active ; sinon WM_CANCELMODE à la fenêtre qui a la capture, WM_NCACTIVATE et WM_ACTIVATE inactifs (lParam 0) à la fenêtre active, qui ne l'est plus, WM_ACTIVATEAPP (FALSE, le TID qui prend le premier plan) aux fenêtres de premier niveau du thread, plus de clavier (WM_KILLFOCUS de 0), Ctrl, Alt et Maj relâchées dans l'état du clavier du thread (`input::release_modifier_keys`) |
 
@@ -2056,11 +2056,11 @@ quand la fenêtre était déjà active. Pas encore : la règle du premier plan (
 une application qui garde l'activation en refusant WM_NCACTIVATE, le mouvement de la souris refait après
 WM_CANCELMODE, AttachThreadInput (des files partagées), WM_ASYNC_SHOWWINDOW et WM_ASYNC_SETWINDOWPOS.
 
-**Défaut connu** (vu le 2026-12-28 par `shell-hooks`, pas corrigé) : un thread perd le premier plan, puis le reprend
-lui-même en activant sa fenêtre avant d'avoir lu ses messages. Sa désactivation attend encore dans sa file, et sa
-fenêtre perd le clavier au GetMessage suivant. ReactOS retire cette désactivation dans les deux cas ;
-`input::activate` ne le fait que pour la fenêtre d'un autre thread. `shell-hooks` lit donc ses messages avant l'étape
-11.
+**Défaut corrigé** (vu le 2026-12-28 par `shell-hooks`, corrigé le 2026-12-31) : un thread perdait le premier plan, puis le
+reprenait lui-même en activant sa fenêtre avant d'avoir lu ses messages. Sa désactivation attendait encore dans sa
+file, et sa fenêtre perdait le clavier au GetMessage suivant : `input::activate` ne la retirait que pour la fenêtre
+d'un autre thread. La boîte d'un programme qui s'arrête ([`m9-erreurs-graves.md`](m9-erreurs-graves.md)) en dépend : un
+thread de `csrss` ne lit sa file que pendant une boîte, et la seconde qu'il montrait n'avait pas le clavier.
 
 Le banc d'essai : `tests/native/asyncact1.c` (`ASYNCACT1.EXE`, MinGW), scénario `async-activate`, à la place de
 `winlogon.exe`. Le thread A montre A1 ; le thread B montre B1 (et sa fille BC) et B2 sans les activer. Étape 1 : A
@@ -2071,7 +2071,9 @@ passe de B1 à B2 dans son thread, sans WM_ACTIVATEAPP. Étape 3 : pendant que B
 SetForegroundWindow(A1) puis SetForegroundWindow(B2) : la désactivation de B part, B2 n'a que WM_ACTIVATEAPP et
 WM_NCACTIVATE. Étape 4 : pendant que B dort, SetForegroundWindow(B1) ; réveillé, B active B2 lui-même : l'activation
 de B1 qui attendait part. Étape 5 : SetForegroundWindow(A1) : B se désactive dans son thread (B2 : WM_NCACTIVATE,
-WM_ACTIVATE, WM_ACTIVATEAPP à B1 et B2, WM_KILLFOCUS ; ni fenêtre active ni clavier ensuite).
+WM_ACTIVATE, WM_ACTIVATEAPP à B1 et B2, WM_KILLFOCUS ; ni fenêtre active ni clavier ensuite). Étape 6 : B a de nouveau
+le premier plan ; pendant que B dort, SetForegroundWindow(A1) ; réveillé, B reprend le premier plan lui-même : la
+désactivation qui attendait part, B2 reste active et devant.
 
 Tests : hôte (`queue` : les événements à part, ceux qui partent ; `input` : Ctrl, Alt et Maj relâchées) ;
 `async-activate` sur AMD et Intel. Onze mutations le font échouer chacune : aucune désactivation postée au thread qui
@@ -3018,12 +3020,13 @@ Les réponses sont celles de Windows 11, mesurées le 2026-12-31 par le même pr
 | Le destinataire meurt dans sa procédure | SendMessageTimeout rend TRUE, et 0 comme valeur |
 | PostMessage, SendNotifyMessage | refusés, `ERROR_MESSAGE_SYNC_ONLY` |
 
-**Écart avec Windows.** Il n'a pas de borne à 64 Mio.
+**Écarts avec Windows.** Il n'a pas de borne à 64 Mio. Et quand un thread finit au milieu de sa procédure (ExitThread) sans que son
+processus finisse, Windows 11 perd les données reçues ; Mino les reprend, car le service en cours rend toujours la main (ADR-034).
 
 **Vérifié.** Les deux scénarios échouent sur le noyau d'avant et passent avec la correction, sur AMD et Intel :
 
 - `copy-data` (`tests/native/copydat1.c`) : deux processus, de 0 octet à 4 Mio, les refus, un délai passé, une fenêtre détruite,
-  un destinataire tué ; la mémoire du destinataire et du système revient.
+  un thread destinataire qui finit seul, un destinataire tué ; la mémoire du destinataire et du système revient.
 - `tray-icon` (`tests/native/trayico1.c`), dans une session d'`explorer` : l'icône paraît, change et s'en va ; un clic gauche et un
   clic droit reviennent au programme ; l'icône d'un programme tué disparaît.
 
@@ -3033,3 +3036,69 @@ Les réponses sont celles de Windows 11, mesurées le 2026-12-31 par le même pr
 - HWND_BROADCAST envoyé par un programme, par lequel `explorer` annonce une nouvelle barre des tâches (« TaskbarCreated »).
 - SetCursorPos d'un programme (NtUserCallTwoParam 0x6F) : la souris ne bouge pas. `tray-icon` ne s'en sert donc pas, QEMU amène la
   souris sur l'icône. `win32k::mouse::set_cursor_pos` existe déjà, pour déplacer une fenêtre au clavier.
+
+## Étape 67 : les polygones, les ellipses et les régions de millions de rectangles
+
+Lu dans le code après l'étape 62, puis montré par un essai : un programme ordinaire arrêtait le système avec CreatePolygonRgn
+ou Polygon. GDI tient un dessin plein et une région comme une liste de rectangles de 16 octets, et le programme en choisit le
+nombre. Une dent droite n'en fait qu'un, parce que des lignes pareilles se réunissent ; une dent qui penche en fait un par
+ligne. 512 dents penchées sur les 65 534 lignes d'une région, soit 2 048 points, en font 33 millions, 512 Mio. La liste
+grandissait sans limite, et une allocation du noyau qui échoue est un STOP (0x1E, « memory allocation of … bytes failed »).
+
+Sur le noyau d'avant, chaque appel seul dans son démarrage, à 256 Mio de mémoire :
+
+| Appel | Rectangles | |
+|---|---|---|
+| CreatePolygonRgn de 512 dents penchées | 33 millions | STOP |
+| Polygon de 64 dents en zigzag, dans une DIB section d'un bit, 1024 × 65536 (8 Mio) | 4 millions | STOP |
+| Ellipse dans une DIB section d'un bit, 32 × 1 100 000 (4 Mio) | 3,3 millions | STOP |
+| CombineRgn de 4 096 lignes et de 4 096 colonnes (64 Kio chacune) | 16 millions | STOP |
+| ExtSelectClipRgn des mêmes | 16 millions | STOP |
+| GetRegionData de 3 000 colonnes, chacune plus courte d'une ligne que la précédente | 4,5 millions | STOP |
+| PolyBezier de 17 000 longues courbes | 4 millions de segments | STOP |
+| CreatePolygonRgn d'une seule barre penchée (4 points, 1 Mio), jusqu'à 256 fois | 65 531 chacune | STOP |
+| La même région, gardée jusqu'à 256 fois par SaveDC | 65 531 chacune | STOP |
+| La même, copiée par CombineRgn (`RGN_COPY`) dans de petites régions | 65 531 chacune | STOP |
+| La même, par SelectClipRgn dans autant de DC | 65 531 chacune | STOP |
+| La même, lue par GetClipRgn dans de petites régions | 65 531 chacune | STOP |
+| 70 telles régions données à 70 fenêtres par SetWindowRgn | 65 531 chacune | STOP |
+| Deux petites régions, de 256 lignes et de 256 colonnes, croisées par ExtSelectClipRgn dans autant de DC | 65 536 chacune | STOP |
+
+Une seule barre penchée, une fois, marchait déjà et marche toujours.
+
+**Ce qui a changé.**
+
+- Les rectangles d'un polygone se calculent à mesure (`polyfill::Spans`). Ce que l'appel tient suit le nombre de points donnés,
+  et se demande d'un coup, au début, par `tiles::room_for`.
+- Polygon peint par suites de 4 096 rectangles, Ellipse par suites de 1 024 lignes, et PolyBezier trace par suites de
+  64 courbes. En dessous, un seul dessin comme avant : les pixels sont les mêmes.
+- Une région faite par CreatePolygonRgn ou CombineRgn a 65 536 rectangles au plus (`region::MAX_RECTS`, 1 Mio), la limite qu'ExtCreateRegion avait
+  déjà. Au-delà, CreatePolygonRgn, CombineRgn et ExtSelectClipRgn échouent (`ERROR_NOT_ENOUGH_MEMORY`), et la région de
+  destination ou de découpage reste ce qu'elle était. GetRegionData échoue de même quand les bandes en font plus.
+- Une région qu'un programme garde demande qu'il reste 8 Mio de pages libres après elle, dès qu'elle dépasse une page
+  (`tiles::room_to_keep`) : celles qu'on crée, celles où l'on écrit (`RegionObject::set` : CombineRgn, GetClipRgn,
+  GetUpdateRgn, ScrollDC), celle de découpage d'un DC (`dc::select_clip`, qui vérifie la combinaison et pas seulement ce qu'on
+  lui donne), SaveDC et SetWindowRgn. Ce dernier garde sa région deux fois, une pour la fenêtre et
+  une que `user32` lit : il pouvait manger la marge que la création avait laissée.
+
+**Vérifié** le 2026-12-31. `polygon-big` (`tests/native/bigpoly1.c`), `polygons`, `bitmap`, `bitmap-big`, `save-restore-dc` et
+`window-region` passent sur AMD et Intel, comme les 605 tests hôte de `win32k`. Les rectangles d'un polygone sont ceux
+d'avant : l'ancien calcul et le nouveau, comparés sur 600 000 polygones au hasard, rendent les mêmes.
+
+**Limites.**
+
+- CombineRgn compare chaque rectangle d'une région à tous ceux de l'autre : deux régions de 65 534 rectangles peuvent en
+  demander 4 milliards, pendant que win32k est tenu. C'était déjà le cas, et ce temps n'a pas été mesuré. ExtSelectClipRgn fait
+  ce calcul en tenant le verrou du DC, à `DISPATCH_LEVEL`.
+- **Un programme peut encore arrêter le système par les régions que USER garde pour ses fenêtres**, qui ne passent pas par là
+  (montré à la main sur le noyau corrigé, à 256 Mio, sans scénario). GetDC, répété une centaine de fois sans ReleaseDC sur une
+  fenêtre dont la région a 65 536 rectangles : chaque DC garde sa région visible (`win32k::dce`), STOP. InvalidateRgn de lignes
+  puis ValidateRgn de colonnes, sur une trentaine de grandes fenêtres : chacune garde sa région à repeindre (`win32k::paint`),
+  228 000 rectangles, STOP.
+- GetUpdateRgn peut donner une région de plus de 65 536 rectangles, tant que la mémoire le permet ; GetRegionData la refuse alors.
+- ScrollDC et ScrollWindowEx passent par la même vérification que GetClipRgn, mais n'ont pas été essayés mémoire pleine.
+- Un polygone de 262 144 points qui se croisent sur 65 534 lignes est long lui aussi.
+- Des milliers de petites régions, d'une page au plus, prennent encore la mémoire sans rien demander, comme les autres petits
+  objets (étape 62).
+
+Le scénario `polygon-big` fait ces appels l'un après l'autre. Après chaque étape, il dessine dans un petit bitmap et le relit.
