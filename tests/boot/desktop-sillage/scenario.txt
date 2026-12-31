@@ -42,10 +42,8 @@ screen = 700 790 113471
 screen = 74 781 38A0F1
 screen = 74 793 0C71D2
 screen = 84 776 1A4790
-# The active window's button on the taskbar, and a place that its text would
-# cover in the System font (the theme gives the font: see sillage.ini).
-screen = 240 790 1A6BC6
-screen = 138 791 1B6CC8
+# Not the panel's button on the taskbar: explorer may draw it as inactive
+# after a while.
 screen-wait = 120
 
 forbid = *** STOP:

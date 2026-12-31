@@ -10,6 +10,8 @@
   - **À savoir** : il n'est pas choisi d'office. Le mot « Start » est dans l'image du bouton : une traduction ne le changera pas.
   - **À diagnostiquer** : le Bloc-notes agrandi garde son coin au lieu d'aller en haut à gauche, avec ou sans thème ; un dossier
     s'agrandit bien. Une piste : le Bloc-notes donne sa propre place comme place agrandie (`ptMaxPosition`).
+  - **À diagnostiquer aussi** : une fois, deux minutes après « Apply », le bouton du panneau, pourtant actif, était dessiné
+    comme inactif dans la barre des tâches.
   - **Suite** : le choisir par défaut, si le mainteneur le veut, dans sa propre PR. Une douzaine de scénarios du bureau lisent des
     couleurs à l'écran et seraient à revoir.
 - **Un jeu qui meurt en plein écran rend l'écran** (`claude/quirky-roentgen-9574a8`, M6, `win32k`, `ntoskrnl` ;
