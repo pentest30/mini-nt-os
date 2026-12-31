@@ -580,6 +580,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   plus, puis données au destinataire dans un bloc de son processus, pas sur sa pile), par où Shell_NotifyIcon met l'icône d'un
   programme près de l'horloge ; les autres messages à pointeur vers un autre processus restent refusés ; scénarios `copy-data`
   (`tests/native/copydat1.c`) et `tray-icon` (`tests/native/trayico1.c`).
+  M6, étape 67 : GDI ne garde plus d'un bloc les rectangles d'un polygone, d'une ellipse ou d'une région, dont un programme
+  choisit le nombre : ceux d'un polygone se calculent à mesure (`gdi::polyfill::Spans`), Polygon, Ellipse et PolyBezier
+  dessinent par suites, une région faite par CreatePolygonRgn, CombineRgn ou ExtCreateRegion en a 65 536 au plus
+  (`gdi::region::MAX_RECTS`), et ce qu'un programme garde se demande par `tiles::room_to_keep` ; au-delà, l'appel échoue (`ERROR_NOT_ENOUGH_MEMORY`). Un programme arrêtait le système
+  avec un polygone de 2 048 points ; scénario `polygon-big` (`tests/native/bigpoly1.c`).
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité

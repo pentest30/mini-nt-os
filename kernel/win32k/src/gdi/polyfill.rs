@@ -21,12 +21,19 @@
 //! Les coordonnées sont bornées à ±2^27 ([`COORDINATE_LIMIT`]), comme celles
 //! des périphériques de NT : les calculs tiennent sur 64 bits, et un
 //! polygone démesuré ne se parcourt que sur les lignes de la zone demandée.
+//!
+//! Un polygone a jusqu'à un rectangle par ligne et par morceau : quelques
+//! centaines de points en font des millions. Ils se calculent donc à mesure
+//! ([`Spans`]), et ce qu'ils tiennent en mémoire suit le nombre des points.
 
-use alloc::vec::Vec;
+use alloc::vec::{IntoIter, Vec};
+use core::iter::Peekable;
+use core::mem::size_of;
 
 use abi::gdi::WINDING;
 
 use super::dib::Rect;
+use super::tiles;
 
 /// La borne des coordonnées (2^27 − 1).
 pub const COORDINATE_LIMIT: i32 = (1 << 27) - 1;
@@ -104,60 +111,107 @@ impl Edge {
 /// au premier ; ceux de moins de deux points ne comptent pas), remplis
 /// ensemble selon `mode`, dans `within` : des rectangles disjoints, ligne
 /// après ligne, ceux de lignes voisines aux mêmes colonnes réunis.
-pub fn spans(polygons: &[&[(i32, i32)]], mode: FillMode, within: Rect) -> Vec<Rect> {
-    let mut edges: Vec<Edge> = Vec::new();
+///
+/// Ils viennent un par un ([`Spans`]) : quelques centaines de points en font
+/// des millions, un par ligne et par morceau, quand leurs bords penchent.
+/// L'appelant dit combien il en garde. `None` quand la mémoire manque pour les
+/// arêtes.
+pub fn spans(polygons: &[&[(i32, i32)]], mode: FillMode, within: Rect) -> Option<Spans> {
+    // An edge per point at most, each once in `edges` and once in `active`,
+    // and two crossings for a piece of a row: nothing grows after this.
+    let points: usize = polygons.iter().map(|polygon| polygon.len()).sum();
+    let pieces = points / 2;
+    let bytes = points * (2 * size_of::<Edge>() + size_of::<(i64, i32)>()) + 2 * pieces * size_of::<(i32, i32)>();
+    if !tiles::room_for(bytes as u64) {
+        return None;
+    }
+    let mut edges: Vec<Edge> = tiles::reserved(points)?;
     for polygon in polygons.iter().filter(|polygon| polygon.len() >= 2) {
         for (index, &from) in polygon.iter().enumerate() {
             edges.extend(Edge::new(from, polygon[(index + 1) % polygon.len()]));
         }
     }
-    let mut out = Vec::new();
-    if edges.is_empty() || within.is_empty() {
-        return out;
-    }
-    let top = edges.iter().map(|edge| edge.y0).min().unwrap_or(0).max(i64::from(within.top));
-    let bottom = edges.iter().map(|edge| edge.y1).max().unwrap_or(0).min(i64::from(within.bottom));
     edges.sort_unstable_by_key(|edge| edge.y0);
-    let (left, right) = (i64::from(within.left), i64::from(within.right));
-    let mut next = 0;
-    let mut active: Vec<Edge> = Vec::new();
-    let mut crossings: Vec<(i64, i32)> = Vec::new();
-    // Les morceaux de la ligne d'avant, et où leurs rectangles commencent
-    // dans `out` : une ligne qui a les mêmes les prolonge.
-    let mut previous: Vec<(i32, i32)> = Vec::new();
-    let mut previous_at = 0;
-    let mut row: Vec<(i32, i32)> = Vec::new();
-    for y in top..bottom {
-        while next < edges.len() && edges[next].y0 <= y {
-            active.push(edges[next]);
-            next += 1;
+    let top = edges.first().map_or(0, |edge| edge.y0).max(i64::from(within.top));
+    let bottom = edges.iter().map(|edge| edge.y1).max().unwrap_or(0).min(i64::from(within.bottom));
+    Some(Spans {
+        edges: edges.into_iter().peekable(),
+        mode,
+        columns: (i64::from(within.left), i64::from(within.right)),
+        y: top,
+        bottom: if within.is_empty() { top } else { bottom },
+        active: tiles::reserved(points)?,
+        crossings: tiles::reserved(points)?,
+        row: tiles::reserved(pieces)?,
+        run: tiles::reserved(pieces)?,
+        lines: (0, 0),
+        given: 0,
+    })
+}
+
+/// Les rectangles de [`spans`], calculés à mesure : ce qu'ils tiennent en
+/// mémoire suit le nombre des arêtes, pas celui des lignes.
+pub struct Spans {
+    /// Les arêtes que la ligne `y` n'a pas atteintes, de haut en bas.
+    edges: Peekable<IntoIter<Edge>>,
+    mode: FillMode,
+    /// Les colonnes demandées.
+    columns: (i64, i64),
+    /// La ligne à parcourir, et celle où s'arrêter.
+    y: i64,
+    bottom: i64,
+    /// Les arêtes de la dernière ligne parcourue, et où elles la coupent.
+    active: Vec<Edge>,
+    crossings: Vec<(i64, i32)>,
+    /// Les morceaux de la dernière ligne parcourue (`y` − 1), si aucun
+    /// rectangle ne les a encore.
+    row: Vec<(i32, i32)>,
+    /// Les morceaux d'une suite de lignes pareilles, ces lignes, et combien
+    /// de leurs rectangles sont rendus.
+    run: Vec<(i32, i32)>,
+    lines: (i32, i32),
+    given: usize,
+}
+
+impl Spans {
+    /// Les morceaux de la ligne `y` dans `row`, et passe à la suivante ; faux
+    /// après la dernière.
+    fn next_row(&mut self) -> bool {
+        self.row.clear();
+        let y = self.y;
+        if y >= self.bottom {
+            return false;
         }
-        active.retain(|edge| edge.y1 > y);
-        crossings.clear();
-        crossings.extend(active.iter().map(|edge| (edge.crossing(y), edge.winding)));
-        crossings.sort_unstable_by_key(|&(x, _)| x);
-        row.clear();
+        self.y += 1;
+        while let Some(edge) = self.edges.next_if(|edge| edge.y0 <= y) {
+            self.active.push(edge);
+        }
+        self.active.retain(|edge| edge.y1 > y);
+        self.crossings.clear();
+        self.crossings.extend(self.active.iter().map(|edge| (edge.crossing(y), edge.winding)));
+        self.crossings.sort_unstable_by_key(|&(x, _)| x);
+        let ((left, right), row) = (self.columns, &mut self.row);
         let mut push = |start: i64, end: i64| {
             let (start, end) = (start.max(left), end.min(right));
             if start >= end {
                 return;
             }
-            // Bounded by `within`: back to 32 bits.
+            // Bounded by the columns: back to 32 bits.
             let (start, end) = (start as i32, end as i32);
             match row.last_mut() {
                 Some(last) if start <= last.1 => last.1 = last.1.max(end),
                 _ => row.push((start, end)),
             }
         };
-        match mode {
+        match self.mode {
             FillMode::Alternate => {
-                for pair in crossings.chunks_exact(2) {
+                for pair in self.crossings.chunks_exact(2) {
                     push(pair[0].0, pair[1].0);
                 }
             }
             FillMode::Winding => {
                 let (mut turns, mut start) = (0, 0);
-                for &(x, winding) in &crossings {
+                for &(x, winding) in &self.crossings {
                     let before = turns;
                     turns += winding;
                     if before == 0 && turns != 0 {
@@ -168,20 +222,38 @@ pub fn spans(polygons: &[&[(i32, i32)]], mode: FillMode, within: Rect) -> Vec<Re
                 }
             }
         }
-        let line = y as i32;
-        if row.is_empty() {
-            previous.clear();
-        } else if row == previous {
-            for rect in &mut out[previous_at..] {
-                rect.bottom = line + 1;
-            }
-        } else {
-            previous_at = out.len();
-            out.extend(row.iter().map(|&(start, end)| Rect::new(start, line, end, line + 1)));
-            core::mem::swap(&mut previous, &mut row);
-        }
+        true
     }
-    out
+
+    /// Passe à la suite de lignes pareilles d'après ; faux sans elle.
+    fn next_run(&mut self) -> bool {
+        while self.row.is_empty() {
+            if !self.next_row() {
+                return false;
+            }
+        }
+        core::mem::swap(&mut self.run, &mut self.row);
+        self.given = 0;
+        // The lines are those of `within`: back to 32 bits.
+        self.lines = (self.y as i32 - 1, self.y as i32);
+        while self.next_row() && self.row == self.run {
+            self.lines.1 = self.y as i32;
+        }
+        true
+    }
+}
+
+impl Iterator for Spans {
+    type Item = Rect;
+
+    fn next(&mut self) -> Option<Rect> {
+        if self.given == self.run.len() && !self.next_run() {
+            return None;
+        }
+        let &(left, right) = self.run.get(self.given)?;
+        self.given += 1;
+        Some(Rect::new(left, self.lines.0, right, self.lines.1))
+    }
 }
 
 /// Le nombre de segments d'une courbe de points de contrôle `curve` : un
@@ -233,6 +305,11 @@ mod tests {
 
     const ALL: Rect = Rect::new(-1000, -1000, 1000, 1000);
 
+    /// All the rectangles.
+    fn spans(polygons: &[&[(i32, i32)]], mode: FillMode, within: Rect) -> Vec<Rect> {
+        super::spans(polygons, mode, within).unwrap().collect()
+    }
+
     /// The pixels of `rects`, as a set.
     fn pixels(rects: &[Rect]) -> alloc::collections::BTreeSet<(i32, i32)> {
         let mut set = alloc::collections::BTreeSet::new();
@@ -253,7 +330,7 @@ mod tests {
         assert_eq!(spans, [Rect::new(2, 3, 12, 8)], "one rectangle: the rows coalesce");
         // The same, clockwise or not, in either mode.
         let reversed = [(2, 8), (12, 8), (12, 3), (2, 3)];
-        assert_eq!(super::spans(&[&reversed], FillMode::Winding, ALL), [Rect::new(2, 3, 12, 8)]);
+        assert_eq!(self::spans(&[&reversed], FillMode::Winding, ALL), [Rect::new(2, 3, 12, 8)]);
     }
 
     #[test]
@@ -317,10 +394,43 @@ mod tests {
         let spans = spans(&[&huge], FillMode::Alternate, area);
         assert_eq!(spans, [area], "inside it all");
         // Nothing at all outside.
-        assert!(super::spans(&[&[(0, 0), (4, 0), (4, 4)]], FillMode::Alternate, Rect::new(10, 10, 20, 20)).is_empty());
+        assert!(self::spans(&[&[(0, 0), (4, 0), (4, 4)]], FillMode::Alternate, Rect::new(10, 10, 20, 20)).is_empty());
         // Degenerate polygons: a line, a point.
-        assert!(super::spans(&[&[(0, 0), (9, 9)]], FillMode::Alternate, ALL).is_empty());
-        assert!(super::spans(&[&[(3, 3)]], FillMode::Alternate, ALL).is_empty());
+        assert!(self::spans(&[&[(0, 0), (9, 9)]], FillMode::Alternate, ALL).is_empty());
+        assert!(self::spans(&[&[(3, 3)]], FillMode::Alternate, ALL).is_empty());
+    }
+
+    #[test]
+    fn rows_that_look_alike_are_one_rectangle_until_they_change() {
+        // Two squares side by side, a gap, then the same columns again.
+        let square = |x: i32, y: i32| [(x, y), (x + 4, y), (x + 4, y + 5), (x, y + 5)];
+        let squares = [square(0, 0), square(10, 0), square(0, 9), square(10, 9)];
+        let polygons: Vec<&[(i32, i32)]> = squares.iter().map(|square| &square[..]).collect();
+        let at = |x: i32, y: i32| Rect::new(x, y, x + 4, y + 5);
+        assert_eq!(spans(&polygons, FillMode::Alternate, ALL), [at(0, 0), at(10, 0), at(0, 9), at(10, 9)]);
+        // One goes on alone: the row changes there.
+        let long = [(10, 0), (14, 0), (14, 8), (10, 8)];
+        let expected = [Rect::new(0, 0, 4, 5), Rect::new(10, 0, 14, 5), Rect::new(10, 5, 14, 8)];
+        assert_eq!(spans(&[&squares[0], &long], FillMode::Winding, ALL), expected);
+        assert_eq!(spans(&[], FillMode::Winding, ALL), []);
+    }
+
+    #[test]
+    fn a_polygon_of_millions_of_rectangles_keeps_only_its_edges() {
+        // 512 teeth that lean: 512 rectangles on each of 65534 rows.
+        let teeth: Vec<(i32, i32)> = (0..512)
+            .flat_map(|tooth| {
+                let left = 4 * tooth - 32767;
+                [(left, -32767), (left + 63486, 32767), (left + 63488, 32767), (left + 2, -32767)]
+            })
+            .collect();
+        let within = Rect::new(-32767, -32767, 32767, 32767);
+        let mut spans = super::spans(&[&teeth], FillMode::Alternate, within).unwrap();
+        let room = |spans: &Spans| [spans.active.capacity(), spans.row.capacity(), spans.run.capacity()];
+        let before = room(&spans);
+        assert!(spans.by_ref().take(1 << 20).count() == 1 << 20);
+        assert_eq!(room(&spans), before, "nothing grew");
+        assert!(spans.next().is_some_and(|rect| rect.top < -32767 + 4096), "about 512 a row");
     }
 
     #[test]

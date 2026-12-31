@@ -28,7 +28,7 @@
 
 use alloc::sync::Arc;
 
-use abi::ntstatus::NtStatus;
+use abi::ntstatus::{NtStatus, STATUS_NO_MEMORY};
 use abi::user::WS_MINIMIZE;
 
 use crate::gdi::region::Region;
@@ -47,11 +47,16 @@ impl WindowRegion {
     /// `region`, publiée dans la table des handles de GDI.
     ///
     /// # Errors
-    /// Celles de la table.
+    /// `STATUS_NO_MEMORY` quand la mémoire manque : la région se garde deux
+    /// fois, et celle que le programme donne n'en rend qu'une. Celles de la
+    /// table.
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn new(region: Region) -> Result<Arc<Self>, NtStatus> {
+        if !rgnobj::room_for(&region) {
+            return Err(STATUS_NO_MEMORY);
+        }
         let hrgn = rgnobj::publish(region.clone())?;
         Ok(Arc::new(Self { region, hrgn }))
     }
@@ -128,7 +133,7 @@ pub(crate) fn install(window: &Window, region: Option<Arc<WindowRegion>>) {
 /// ce qu'elle découvre se repeignent.
 ///
 /// # Errors
-/// Celles de la table des handles de GDI.
+/// Celles de [`WindowRegion::new`].
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir. Rappelle le mode

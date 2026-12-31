@@ -26,14 +26,14 @@
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::mem::size_of;
+use core::mem::{size_of, size_of_val};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::gdi::{
     objt, RgnAttr32, RgnDataHeader32, ATTR_RGN_DIRTY, ATTR_RGN_VALID, ERROR, LO_REGION_TYPE, NULLREGION,
     RDH_RECTANGLES, SIMPLEREGION,
 };
-use abi::ntstatus::NtStatus;
+use abi::ntstatus::{NtStatus, STATUS_NO_MEMORY};
 use abi::user::Rect32;
 use hal::sync::KSpinLock;
 use ke::usermem::{copy_from_user, copy_to_user};
@@ -42,6 +42,17 @@ use super::dc::{allocate_attr, current_pid, free_attr, AttrKind};
 use super::dib::Rect;
 use super::handles::{self, Object};
 use super::region::Region;
+use super::tiles;
+
+/// Mm a de quoi garder `region`, une de plus : un programme en fait autant
+/// qu'il veut, de 1 Mio chacune (`super::region::MAX_RECTS`), dans le pool du
+/// noyau.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn room_for(region: &Region) -> bool {
+    tiles::room_to_keep(size_of_val(region.rects()) as u64)
+}
 
 /// Une région de GDI.
 pub struct RegionObject {
@@ -85,9 +96,10 @@ pub fn attributes(region: &Region, flags: u32) -> RgnAttr32 {
 }
 
 /// Le RGNDATA de `region` (NtGdiGetRegionData) : son en-tête, puis ses
-/// rectangles en bandes ([`Region::bands`]).
-pub fn data(region: &Region) -> Vec<u8> {
-    let (rects, bounds) = (region.bands(), region.bounds());
+/// rectangles en bandes ([`Region::bands`]) ; `None` quand elles sont trop,
+/// plus qu'ExtCreateRegion n'en prend.
+pub fn data(region: &Region) -> Option<Vec<u8>> {
+    let (rects, bounds) = (region.bands()?, region.bounds());
     let region_size = rects.len() * size_of::<Rect32>();
     let header = RgnDataHeader32 {
         size: size_of::<RgnDataHeader32>() as u32,
@@ -105,7 +117,7 @@ pub fn data(region: &Region) -> Vec<u8> {
             bytes.extend_from_slice(&side.to_le_bytes());
         }
     }
-    bytes
+    Some(bytes)
 }
 
 impl RegionObject {
@@ -152,12 +164,18 @@ impl RegionObject {
         self.update(|region| region.clone())
     }
 
-    /// La région devient `region`.
+    /// La région devient `region` ; faux, et elle reste ce qu'elle était,
+    /// quand la mémoire manque pour elle ([`room_for`]).
     ///
     /// # IRQL
     /// PASSIVE_LEVEL, dans le processus propriétaire, sans rien tenir.
-    pub fn set(&self, region: Region) {
-        self.update(|current| *current = region);
+    #[must_use]
+    pub fn set(&self, region: Region) -> bool {
+        let room = room_for(&region);
+        if room {
+            self.update(|current| *current = region);
+        }
+        room
     }
 }
 
@@ -177,11 +195,15 @@ pub fn create_rect(x1: i32, y1: i32, x2: i32, y2: i32) -> Result<u32, NtStatus> 
 /// courant, avec ses attributs chez lui ; rend son handle.
 ///
 /// # Errors
-/// Ceux de l'allocation des attributs, de leur écriture, de la table.
+/// `STATUS_NO_MEMORY` quand la mémoire manque pour elle ([`room_for`]) ; ceux
+/// de l'allocation des attributs, de leur écriture, de la table.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, sans rien tenir.
 pub fn create(region: Region) -> Result<u32, NtStatus> {
+    if !room_for(&region) {
+        return Err(STATUS_NO_MEMORY);
+    }
     let (pid, attr) = allocate_attr(AttrKind::Region)?;
     let written = attributes(&region, 0);
     let object = Object::Region(Arc::new(RegionObject { region: KSpinLock::new(region), attr }));
@@ -268,7 +290,7 @@ pub fn unpublish(hrgn: u32) {
 /// Le plus de rectangles d'une région donnée par ses données ([`from_data`]).
 /// Une fenêtre découpée au pixel près en a un par ligne de l'écran et par
 /// morceau : quelques milliers.
-pub const MAX_DATA_RECTS: usize = 1 << 16;
+pub const MAX_DATA_RECTS: usize = super::region::MAX_RECTS;
 /// Le plus de rectangles quand ils ne sont pas rangés en bandes, et de
 /// morceaux de leur union : chacun est comparé à tous les autres.
 pub const MAX_LOOSE_RECTS: usize = 1 << 13;
@@ -370,7 +392,10 @@ mod tests {
     fn a_region_is_made_of_its_data() {
         let rects = || alloc::vec![Rect::new(0, 0, 20, 10), Rect::new(10, 5, 30, 15), Rect::new(40, 40, 30, 30)];
         let region = from_data(rects(), None).unwrap();
-        assert_eq!(region.bands(), [Rect::new(0, 0, 20, 5), Rect::new(0, 5, 30, 10), Rect::new(10, 10, 30, 15)]);
+        assert_eq!(
+            region.bands().unwrap(),
+            [Rect::new(0, 0, 20, 5), Rect::new(0, 5, 30, 10), Rect::new(10, 10, 30, 15)]
+        );
         let bounds = |xform: [f32; 6]| from_data(rects(), Some(&xform)).map(|region| region.bounds());
         assert_eq!(bounds([1.0, 0.0, 0.0, 1.0, 5.0, 7.0]), Ok(Rect::new(5, 7, 35, 22)), "moved");
         assert_eq!(bounds([2.0, 0.0, 0.0, 3.0, 0.0, 0.0]), Ok(Rect::new(0, 0, 60, 45)), "larger");
@@ -399,7 +424,7 @@ mod tests {
         let hrgn = publish(Region::from_rect(Rect::new(0, 0, 5, 5))).unwrap();
         let object = lock_for(hrgn, 1234).expect("any process reads it");
         assert!(!object.is_a_process_s(), "none may change it");
-        object.set(Region::default());
+        assert!(object.set(Region::default()));
         assert_eq!(object.get().rects(), [Rect::new(0, 0, 5, 5)], "not even by mistake");
         unpublish(hrgn);
         assert!(lock_for(hrgn, 1234).is_none());

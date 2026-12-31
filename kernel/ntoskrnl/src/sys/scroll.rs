@@ -10,7 +10,9 @@ use core::mem::size_of;
 
 use abi::ntstatus::NtStatus;
 use abi::user::{ScrollBarInfo32, ScrollInfo32, SetScrollBarInfo32};
-use abi::winerror::{dos_error, ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_INVALID_WINDOW_HANDLE};
+use abi::winerror::{
+    dos_error, ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_INVALID_WINDOW_HANDLE, ERROR_NOT_ENOUGH_MEMORY,
+};
 use ke::usermem::{copy_from_user, copy_to_user};
 use win32k::gdi::region::Region;
 use win32k::window::Window;
@@ -148,6 +150,15 @@ fn give_rect(address: u32, rect: win32k::gdi::dib::Rect) -> Result<(), u32> {
     copy_to_user(u64::from(address), &bytes).map_err(dos_error)
 }
 
+/// La région `object` du client, s'il en a donné une, devient `region`.
+fn give_region(object: Option<alloc::sync::Arc<win32k::gdi::rgnobj::RegionObject>>, region: Region) -> Result<(), u32> {
+    if object.is_none_or(|object| object.set(region)) {
+        Ok(())
+    } else {
+        Err(ERROR_NOT_ENOUGH_MEMORY)
+    }
+}
+
 /// La région GDI `hrgn` du processus, si elle est donnée ;
 /// `ERROR_INVALID_HANDLE` pour un handle qui n'en est pas une.
 fn region_object(hrgn: u32) -> Result<Option<alloc::sync::Arc<win32k::gdi::rgnobj::RegionObject>>, u32> {
@@ -162,7 +173,8 @@ fn region_object(hrgn: u32) -> Result<Option<alloc::sync::Arc<win32k::gdi::rgnob
 /// (NULLREGION, SIMPLEREGION, COMPLEXREGION ; `win32k::scrollex::scroll_window`),
 /// que `hrgnUpdate` reçoit, avec la région déjà à repeindre de la fenêtre,
 /// et `prcUpdate` son rectangle ; ERROR (0) pour une fenêtre qu'on ne voit
-/// pas, un RECT illisible ou une région qui n'en est pas une.
+/// pas, un RECT illisible, une région qui n'en est pas une ou sans place pour
+/// elle.
 pub(super) fn nt_user_scroll_window_ex(arguments: &[u32]) -> NtStatus {
     let [hwnd, dx, dy, scroll, clip, hrgn, update_rect, flags] = arguments[..8] else { unreachable!("8 arguments") };
     let run = || {
@@ -176,10 +188,10 @@ pub(super) fn nt_user_scroll_window_ex(arguments: &[u32]) -> NtStatus {
             return Ok(abi::gdi::ERROR);
         };
         give_rect(update_rect, scrolled.update.bounds())?;
-        if let Some(object) = object {
+        if object.is_some() {
             let mut region = scrolled.update.clone();
             region.union(&scrolled.window_update);
-            object.set(region);
+            give_region(object, region)?;
         }
         Ok(scrolled.update.complexity())
     };
@@ -192,8 +204,8 @@ pub(super) fn nt_user_scroll_window_ex(arguments: &[u32]) -> NtStatus {
 /// NtUserScrollDC(hDC, dx, dy, prcScroll, prcClip, hrgnUpdate, prcUpdate) :
 /// BOOL ; le contenu du DC défile (`win32k::scrollex::scroll_dc`), ce qu'il
 /// découvre (en coordonnées logiques) dans `hrgnUpdate` et `prcUpdate`.
-/// FALSE pour un DC qui n'est pas au processus, un RECT illisible ou une
-/// région qui n'en est pas une.
+/// FALSE pour un DC qui n'est pas au processus, un RECT illisible, une région
+/// qui n'en est pas une ou sans place pour elle.
 pub(super) fn nt_user_scroll_dc(arguments: &[u32]) -> NtStatus {
     let [hdc, dx, dy, scroll, clip, hrgn, update_rect] = arguments[..7] else { unreachable!("7 arguments") };
     let run = || {
@@ -205,10 +217,7 @@ pub(super) fn nt_user_scroll_dc(arguments: &[u32]) -> NtStatus {
             return Err(ERROR_INVALID_HANDLE);
         };
         give_rect(update_rect, update.bounds())?;
-        if let Some(object) = object {
-            object.set(update);
-        }
-        Ok(())
+        give_region(object, update)
     };
     match run() {
         Ok(()) => NtStatus(1),

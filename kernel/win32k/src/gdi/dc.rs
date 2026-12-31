@@ -61,6 +61,7 @@ use super::brush::{Brush, STOCK_BRUSHES};
 use super::dib::{Bitmap, ColorRef, MonoFill, Rect, TileFill};
 use super::handles::{self, Object, OWNER_NONE};
 use super::region::{combine, Region};
+use super::rgnobj;
 use super::surface::{self, Surface};
 
 /// Le bitmap choisi dans un DC en mémoire : son handle, et lui.
@@ -177,7 +178,10 @@ impl DcState {
 /// elle selon `mode` (sans région de découpage, avec le rectangle qui tient
 /// la région visible ; `RGN_AND` la prend telle quelle). Rend la complexité
 /// de là où le DC peint désormais (de sa région visible sans région de
-/// découpage), ou ERROR (un autre mode sans région, un mode inconnu).
+/// découpage), ou ERROR, sans rien changer (un autre mode sans région, un mode
+/// inconnu, une combinaison de trop de rectangles : [`combine`] ; plus de quoi
+/// garder ce qu'elle deviendrait : [`rgnobj::room_for`]. Deux petites régions
+/// qui se croisent en font une de 1 Mio).
 pub fn select_clip(state: &mut DcState, region: Option<&Region>, mode: i32) -> i32 {
     let Some(region) = region else {
         if mode != rgn::COPY {
@@ -186,13 +190,21 @@ pub fn select_clip(state: &mut DcState, region: Option<&Region>, mode: i32) -> i
         state.clip = None;
         return state.vis.complexity();
     };
-    if mode != rgn::COPY && (mode != rgn::AND || state.clip.is_some()) {
-        let base = state.clip.clone().unwrap_or_else(|| Region::from_rect(state.vis_bounds()));
-        let Some(combined) = combine(&base, Some(region), mode) else { return ERROR };
-        state.clip = Some(combined);
+    let clip = if mode != rgn::COPY && (mode != rgn::AND || state.clip.is_some()) {
+        let combined = match &state.clip {
+            Some(clip) => combine(clip, Some(region), mode),
+            None => combine(&Region::from_rect(state.vis_bounds()), Some(region), mode),
+        };
+        match combined {
+            Ok(combined) if rgnobj::room_for(&combined) => combined,
+            _ => return ERROR,
+        }
+    } else if rgnobj::room_for(region) {
+        region.clone()
     } else {
-        state.clip = Some(region.clone());
-    }
+        return ERROR;
+    };
+    state.clip = Some(clip);
     state.rao().complexity()
 }
 
@@ -224,7 +236,8 @@ pub fn exclude_clip_rect(state: &mut DcState, rect: Rect) -> i32 {
 /// NtGdiExtSelectClipRgn, une fois la région lue : sur le DC `hdc`, voir
 /// [`select_clip`]. `Err` : l'erreur de Win32 (`ERROR_INVALID_PARAMETER`
 /// pour un mode inconnu, `ERROR_INVALID_HANDLE` pour un DC qui n'est pas au
-/// processus).
+/// processus, `ERROR_NOT_ENOUGH_MEMORY` pour une région de découpage de trop
+/// de rectangles, ou quand la mémoire manque : elle reste ce qu'elle était).
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.
@@ -236,7 +249,12 @@ pub fn ext_select_clip_rgn(hdc: u32, region: Option<&Region>, mode: i32) -> Resu
     if region.is_none() && mode != rgn::COPY {
         return Ok(ERROR);
     }
-    Ok(dc.change(|state| select_clip(state, region, mode)))
+    match dc.change(|state| select_clip(state, region, mode)) {
+        // The mode is known and the region is there: too many rectangles, or no
+        // room.
+        ERROR => Err(abi::winerror::ERROR_NOT_ENOUGH_MEMORY),
+        complexity => Ok(complexity),
+    }
 }
 
 /// Un DC.
@@ -759,13 +777,18 @@ pub fn kind_and_save_depth(hdc: u32) -> Option<(u32, u32)> {
 }
 
 /// NtGdiSaveDC : l'état du DC `hdc` posé sur sa pile de sauvegardes ; rend
-/// son identifiant (1 : la première pose), 0 pour un DC qui n'est pas au
-/// processus (`ERROR_INVALID_HANDLE`).
+/// son identifiant (1 : la première pose). `Err` : l'erreur de Win32
+/// (`ERROR_INVALID_HANDLE` pour un DC qui n'est pas au processus,
+/// `ERROR_NOT_ENOUGH_MEMORY` quand la mémoire manque pour une région de
+/// découpage de plus : la pile n'a pas de fond).
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.
 pub fn save_dc(hdc: u32) -> Result<i32, u32> {
     let dc = lock(hdc).ok_or(abi::winerror::ERROR_INVALID_HANDLE)?;
+    if !dc.state.lock().clip.as_ref().is_none_or(rgnobj::room_for) {
+        return Err(abi::winerror::ERROR_NOT_ENOUGH_MEMORY);
+    }
     Ok(dc.save_state())
 }
 
@@ -1881,6 +1904,19 @@ mod tests {
         );
         assert_eq!(select_clip(&mut state, None, rgn::AND), ERROR, "no region to combine");
         assert_eq!(select_clip(&mut state, Some(&top), 9), ERROR);
+    }
+
+    #[test]
+    fn a_clip_region_of_too_many_rectangles_leaves_the_one_before() {
+        let mut state = seeing();
+        let rows = Region::from_disjoint((0..300).map(|i| Rect::new(0, 2 * i, 600, 2 * i + 1))).unwrap();
+        let columns = Region::from_disjoint((0..300).map(|i| Rect::new(2 * i, 0, 2 * i + 1, 600))).unwrap();
+        // Not by RGN_COPY, which asks Mm for more than a page: there is none here.
+        state.clip = Some(columns.clone());
+        for mode in [rgn::AND, rgn::OR, rgn::XOR, rgn::DIFF] {
+            assert_eq!(select_clip(&mut state, Some(&rows), mode), ERROR, "mode {mode}");
+            assert_eq!(state.clip.as_ref(), Some(&columns));
+        }
     }
 
     /// The cases measured on Windows 11 with a memory DC of 100 x 50.
