@@ -1153,6 +1153,15 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   Windows 11, mesurées ; ne pas lire le `cdfs` de ReactOS, qui est de Microsoft. Scénario `cd-rom`
   (`tests/native/cd1.c`). Un lecteur SATA passe par `drivers/storage/ahci` (`ahci::cd::CdDrive`, PACKET, les secteurs en DMA) ;
   scénario `cd-rom-sata`. Pas encore : `\\.\D:`, les noms courts d'un disque Joliet.
+  Les erreurs graves ([`docs/compat/m9-erreurs-graves.md`](docs/compat/m9-erreurs-graves.md)) : NtRaiseHardError
+  (`ex::hard_error` : les paramètres capturés, ce que le noyau en fait ; `sys::hard_error`) envoie l'erreur d'un programme à
+  `csrss` (`lpc::request_port_wait_reply`, `LPC_ERROR_EVENT`), dont `winsrv` montre la boîte d'XP, et attend la réponse. Un thread
+  que `csrss` ne connaît pas n'en a pas : `winsrv` lirait un pointeur nul (un défaut de ReactOS) et le système s'arrêterait.
+  Une chaîne de plus de 0xFFFD octets est refusée : `winsrv` la copierait sur le tas de `csrss`. La boîte passe devant tout, un
+  jeu en plein écran compris (`win32k::shutdown::use_active_desktop`).
+  `OptionShutdownSystem`, sous deux privilèges, arrête le système (STOP 0x4C). Un banc qui lance des programmes appelle
+  `app_no_error_boxes` (`tests/native/app_probe.h`) : personne ne fermerait leur boîte. Scénarios `hard-error`
+  (`tests/native/harderr1.c`) et `hard-error-stop`.
   Suite : [`docs/passation.md`](docs/passation.md).
 - L'écran de démarrage est le rideau (`hal::splash` : le logo de Mino, `kernel/hal/src/splash/logo.qoi`, la barre, la
   licence ; scénario `boot-splash`). Il tient jusqu'au premier dessin de win32k ; sans espace utilisateur, le journal

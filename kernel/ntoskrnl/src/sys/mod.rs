@@ -48,6 +48,7 @@ pub mod exceptions;
 mod file;
 pub mod gates;
 mod gdi;
+mod hard_error;
 mod hook;
 mod input;
 mod io_call;
@@ -294,6 +295,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtQueryVolumeInformationFile, Handler::Status(file::nt_query_volume_information_file)),
     (services::NtQueueApcThread, Handler::Status(apc::nt_queue_apc_thread)),
     (services::NtRaiseException, Handler::Frame(exceptions::nt_raise_exception)),
+    (services::NtRaiseHardError, Handler::Status(hard_error::nt_raise_hard_error)),
     (services::NtReadFile, Handler::Status(file::nt_read_file)),
     (services::NtReadVirtualMemory, Handler::Status(memory::nt_read_virtual_memory)),
     (services::NtRegisterThreadTerminatePort, Handler::Status(process::nt_register_thread_terminate_port)),
@@ -308,7 +310,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtResetEvent, Handler::Status(event::nt_reset_event)),
     (services::NtResumeThread, Handler::Status(process::nt_resume_thread)),
     (services::NtSecureConnectPort, Handler::Status(port::nt_secure_connect_port)),
-    (services::NtSetDefaultHardErrorPort, Handler::Status(port::nt_set_default_hard_error_port)),
+    (services::NtSetDefaultHardErrorPort, Handler::Status(hard_error::nt_set_default_hard_error_port)),
     (services::NtSetDefaultLocale, Handler::Status(locale::nt_set_default_locale)),
     (services::NtSetEvent, Handler::Status(event::nt_set_event)),
     (services::NtSetInformationFile, Handler::Status(file::nt_set_information_file)),

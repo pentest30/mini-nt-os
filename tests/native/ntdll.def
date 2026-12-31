@@ -70,3 +70,5 @@ NtCreateTimer@16
 NtSetTimer@28
 NtCancelTimer@8
 NtQueryTimer@20
+NtRaiseHardError@24
+RtlSetThreadErrorMode@8

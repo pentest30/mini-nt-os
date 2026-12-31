@@ -494,11 +494,10 @@ DWORD __stdcall GuiStartup(void)
     DestroyWindow(late);
 
     /* 11. Ctrl+Esc, a shell window and a window in front. Step 10 put the
-       other thread's window in front: this thread first takes the
-       deactivation that waits for it. win32k would otherwise apply it after
-       the window below is in front, which would lose the keyboard (a defect
-       of its own: docs/compat/m6-fenetres.md, step 43). */
-    drain();
+       other thread's window in front: the deactivation that waits for this
+       thread goes when the window below takes the foreground back; applied
+       after, it would lose the keyboard (docs/compat/m6-fenetres.md, step
+       43). */
     again = RegisterShellHookWindow(listener);
     shell = create_shell();
     claimed = shell && SetShellWindow(shell);

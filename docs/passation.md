@@ -13,6 +13,27 @@
     repeindre, arrêtent encore le système (`win32k::dce`, `win32k::paint` ; montré à la main).
   - **Pas fait** : combiner deux très grandes régions reste long (chaque rectangle de l'une comparé à tous ceux de l'autre), et
     win32k est tenu pendant ce temps.
+- **Un programme qui s'arrête sur une exception montre la boîte de message d'XP** (`claude/friendly-roentgen-c9190c`, M9, `ex`, `lpc`,
+  `ntoskrnl`, `win32k`, `abi`, `ps`, `xtask` ; [`compat/m9-erreurs-graves.md`](compat/m9-erreurs-graves.md)). Vu par le mainteneur le
+  2026-12-31 : une démo de jeu disparaissait sans un mot.
+  - **Fait** : NtRaiseHardError. Le noyau envoie l'erreur à `csrss`, dont `winsrv` montre la boîte ; le programme attend, et finit
+    avec son exception une fois qu'on a répondu. Les paramètres d'un programme hostile sont refusés.
+  - **Corrigé d'avance**, deux défauts de ReactOS par où un programme arrêtait le système : un thread que `csrss` ne connaît pas (il
+    n'a pas de boîte) et une chaîne de `0xFFFE` octets, qui écrasait le tas de `csrss` (refusée).
+  - **Corrigé aussi**, dans win32k : une fenêtre perdait le clavier quand son thread reprenait le premier plan sans avoir lu qu'il
+    l'avait perdu. La deuxième boîte n'était pas devant ([`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 43).
+  - **Un jeu en plein écran** cachait sa boîte sous sa fenêtre, et semblait figé. Les boîtes que `csrss` montre pour le système passent
+    maintenant devant tout. L'écran ne revient au mode du bureau qu'une fois la réponse donnée.
+  - **Les bancs** (`app-*`, `rostests`, *Ghost Recon*, Quake) lancent leurs programmes sans boîte (`app_no_error_boxes`) : personne ne la
+    fermerait.
+  - **Vérifié** le 2026-12-31 : `hard-error` et `full-screen-end` sur AMD et Intel, `async-activate`, `app-7zip`, `app-keepass` et
+    `app-notepadpp` sur AMD, les tests unitaires d'`abi`, `ex`, `lpc`, `ps`, `win32k`, `xtask`, et `lint`. `hard-error` échoue sans le
+    service, et son étape du jeu sans la correction de win32k. **Pas rejoués sur la version finale** : `logon`, `session-shutdown`,
+    `thread-kill`, `rostests`, `critical-*`, `smss`, `shell-hooks` ; `hard-error-stop` n'a jamais tourné : lire la CI.
+  - **Pas fait** : les services de débogage (« Cancel » lance `drwtsn32`, qui abandonne) ; un programme qui allonge sa chaîne
+    après le contrôle du noyau peut encore écraser le tas de `csrss` ; la boîte `MB_SYSTEMMODAL` d'un programme ordinaire reste sous une
+    fenêtre au-dessus de tout ; la boîte d'un programme terminé reste jusqu'à la réponse. Les bancs de *Ghost Recon* et de Quake sont
+    seulement compilés.
 - **L'installeur d'un jeu trouve DirectX 9.0c** (`claude/minoinit-directx`, M8, `minoinit`, `xtask` ;
   [`compat/applications.md`](compat/applications.md#la-version-de-directx--linstalleur-dun-jeu-le-2026-12-31)). Vu par le
   mainteneur le 2026-12-31 : l'installeur refusait, « this game requires DirectX 9.0c or higher », alors que Direct3D 9 marche.
@@ -260,8 +281,8 @@
   - **Vérifié** le 2026-12-28 : `start-menu-keys` (nouveau, échoue sur le noyau d'avant), `shell-hooks` (AMD, Intel),
     `hotkey`, `ll-hooks` ; à la main sous QEMU, les flèches, un sous-menu et Entrée dans le menu.
   - **Pas vérifié** : un vrai PC ; Ctrl+Échap tenues, dont chaque répétition ouvre ou ferme le menu.
-  - **Ensuite** : `input::activate` garde une désactivation dépassée, et une fenêtre perd le clavier
-    ([`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 43, « Défaut connu »).
+  - **Levé** le 2026-12-31 : `input::activate` gardait une désactivation dépassée, et une fenêtre perdait le clavier
+    ([`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 43, « Défaut corrigé »).
 
 - **Mino lit les CD et les DVD de données** (`claude/m9-cd`, M9, `libs/iso9660`, `hal`, `io`, `ntoskrnl`, `xtask` ;
   [`compat/m9-cd.md`](compat/m9-cd.md)).
@@ -5624,7 +5645,7 @@ aussi (étape 8). `NtOpenKey`, `NtQueryValueKey`, `NtOpenDirectoryObject`, `NtOp
   NtWriteRequestData), les messages `LPC_PORT_CLOSED` et `LPC_CLIENT_DIED`, les ports attendables
   (NtCreateWaitablePort), les quotas. Un thread qui se termine pendant qu'il attend une réponse laisse son inscription,
   qu'écrase la suivante de son TID ; un serveur qui accepte sans compléter laisse son client en attente.
-- NtRaiseHardError manque : le port des erreurs graves est retenu, rien ne l'emploie.
+- (Levée au M9 : NtRaiseHardError emploie le port des erreurs graves, [`compat/m9-erreurs-graves.md`](compat/m9-erreurs-graves.md).)
 - La sonde rétablit l'arrêt sur la fin d'un objet critique à sa fin ; aucun scénario ne peut le voir (rien de critique
   ne finit après elle).
 
@@ -5652,7 +5673,8 @@ aussi (étape 8). `NtOpenKey`, `NtQueryValueKey`, `NtOpenDirectoryObject`, `NtOp
 - Deux chemins de l'arrêt n'ont pas de scénario à eux : NtTerminateThread sur un thread critique (« Terminating
   critical thread ») et la fin du dernier thread d'un processus critique (« Critical process exited ») ; leur code
   est celui des deux autres.
-- NtRaiseHardError manque : `csrss` en lève une (`STATUS_IO_PRIVILEGE_FAILED`) et continue.
+- (Levée au M9 : l'erreur que `csrss` lève au démarrage, `STATUS_IO_PRIVILEGE_FAILED`, est journalisée et lui rend la main,
+  [`compat/m9-erreurs-graves.md`](compat/m9-erreurs-graves.md).)
 
 ## Dettes de l'étape 5 du M5
 

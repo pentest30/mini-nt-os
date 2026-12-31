@@ -289,6 +289,7 @@ DWORD WINAPI GuiStartup(void)
     char text[512];
 
     DbgPrint(TAG "the launcher starts\n");
+    app_no_error_boxes();
     app_desktop();
     startup.cb = sizeof(startup);
     startup.lpDesktop = L"WinSta0\\Default";

@@ -19,6 +19,10 @@ impl BugCheckCode {
     /// `STATUS_BREAKPOINT`, as a failed assertion does on XP when no kernel
     /// debugger is attached.
     pub const KMODE_EXCEPTION_NOT_HANDLED: Self = Self(0x1E);
+    /// A hard error that ends the system (NtRaiseHardError with
+    /// OptionShutdownSystem): `smss` or `csrss` cannot go on. P1: the status;
+    /// P2 to P4: its first parameters.
+    pub const FATAL_UNHANDLED_HARD_ERROR: Self = Self(0x4C);
     /// A kernel-mode reference to an invalid address. P1: the address; P2: 0
     /// for a read, 1 for a write; P3: the instruction that referenced it.
     pub const PAGE_FAULT_IN_NONPAGED_AREA: Self = Self(0x50);
@@ -39,6 +43,7 @@ impl BugCheckCode {
         match self {
             Self::IRQL_NOT_LESS_OR_EQUAL => Some("IRQL_NOT_LESS_OR_EQUAL"),
             Self::KMODE_EXCEPTION_NOT_HANDLED => Some("KMODE_EXCEPTION_NOT_HANDLED"),
+            Self::FATAL_UNHANDLED_HARD_ERROR => Some("FATAL_UNHANDLED_HARD_ERROR"),
             Self::PAGE_FAULT_IN_NONPAGED_AREA => Some("PAGE_FAULT_IN_NONPAGED_AREA"),
             Self::UNEXPECTED_KERNEL_MODE_TRAP => Some("UNEXPECTED_KERNEL_MODE_TRAP"),
             Self::CRITICAL_OBJECT_TERMINATION => Some("CRITICAL_OBJECT_TERMINATION"),
@@ -67,6 +72,7 @@ mod tests {
         assert_eq!(BugCheckCode(0x7F).name(), Some("UNEXPECTED_KERNEL_MODE_TRAP"));
         assert_eq!(BugCheckCode(0x1E).name(), Some("KMODE_EXCEPTION_NOT_HANDLED"));
         assert_eq!(BugCheckCode(0x50).name(), Some("PAGE_FAULT_IN_NONPAGED_AREA"));
+        assert_eq!(BugCheckCode(0x4C).name(), Some("FATAL_UNHANDLED_HARD_ERROR"));
         assert_eq!(BugCheckCode(0x1234).name(), None);
     }
 }

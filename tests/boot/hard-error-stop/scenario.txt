@@ -1,0 +1,21 @@
+# A hard error that ends the system (NtRaiseHardError with
+# OptionShutdownSystem): smss and csrss raise one when they cannot go on. A
+# process with System's token raises it twice: refused (c0000061, which it
+# gives as the second parameter of the next one) as long as its
+# SeShutdownPrivilege is disabled, then the system stops with
+# FATAL_UNHANDLED_HARD_ERROR, whose message names the process and the string
+# of the error.
+features = test-hard-error
+cpus     = default
+timeout  = 120
+
+expect = [smoke] a process asks for the system to stop (test-hard-error)
+expect = *** STOP: 0x0000004c (0x00000000c000021a, 0x0000000000402030, 0x00000000c0000061, 0x0000000000000000)
+expect = FATAL_UNHANDLED_HARD_ERROR
+expect = harderr.exe (PID
+expect = cannot go on: 0xc000021a "Session Manager"
+expect = System halted.
+
+forbid = a hard error that stops the system returned
+forbid = STOP while printing the STOP screen
+forbid = [NESTED #PF]

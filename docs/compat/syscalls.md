@@ -8,7 +8,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 
 | Table | Implémentés | Services |
 |---|---:|---:|
-| ntoskrnl | 142 | 296 |
+| ntoskrnl | 143 | 296 |
 | win32k | 255 | 737 |
 
 ## ntoskrnl
@@ -205,7 +205,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x00bb` | `NtQueryVolumeInformationFile` | 5 | ✅ |
 | `0x00bc` | `NtQueueApcThread` | 5 | ✅ |
 | `0x00bd` | `NtRaiseException` | 3 | ✅ |
-| `0x00be` | `NtRaiseHardError` | 6 |  |
+| `0x00be` | `NtRaiseHardError` | 6 | ✅ |
 | `0x00bf` | `NtReadFile` | 9 | ✅ |
 | `0x00c0` | `NtReadFileScatter` | 9 |  |
 | `0x00c1` | `NtReadRequestData` | 6 |  |

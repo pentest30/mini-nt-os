@@ -248,6 +248,11 @@ pub struct ThreadInfo {
     /// que MsgWaitForMultipleObjects attend ; 0 avant sa conversion et après
     /// sa fin.
     queue_event_handle: core::sync::atomic::AtomicU32,
+    /// Un thread de `csrss` sur le bureau d'entrée pour y parler au nom du
+    /// système (UserThreadUseActiveDesktop, `crate::shutdown`) : ses fenêtres
+    /// de premier niveau passent devant toutes les autres
+    /// (`crate::window::create_window`).
+    pub speaks_for_the_system: core::sync::atomic::AtomicBool,
 }
 
 /// Le bureau d'un thread : le handle qu'il a donné, le bureau, et la
@@ -271,6 +276,7 @@ impl ThreadInfo {
             windows: KSpinLock::new(Vec::new()),
             cursor: core::sync::atomic::AtomicU32::new(0),
             queue_event_handle: core::sync::atomic::AtomicU32::new(0),
+            speaks_for_the_system: core::sync::atomic::AtomicBool::new(false),
         }
     }
 
