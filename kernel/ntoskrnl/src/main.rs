@@ -314,6 +314,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
         &ex::EVENT_TYPE,
         &ex::KEYED_EVENT_TYPE,
         &ex::SEMAPHORE_TYPE,
+        &ex::TIMER_TYPE,
         &lpc::PORT_TYPE,
         &se::TOKEN_OBJECT_TYPE,
         &win32k::winsta::WINDOW_STATION_TYPE,
@@ -9586,6 +9587,7 @@ fn object_manager_self_test() {
             "Semaphore",
             "SymbolicLink",
             "Thread",
+            "Timer",
             "Token",
             "Type",
             "WindowStation"

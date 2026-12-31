@@ -1,8 +1,8 @@
 //! Les attentes du mode utilisateur (`ke::dispatcher`).
 //!
 //! On attend un objet du dispatcher : un processus (signalé à sa fin), un
-//! thread (à sa fin), un événement, un sémaphore ou un mutant d'Ex, ou un
-//! fichier de tube (son événement : la fin de sa dernière E/S, comme
+//! thread (à sa fin), un événement, un sémaphore, un mutant ou un minuteur
+//! d'Ex, ou un fichier de tube (son événement : la fin de sa dernière E/S, comme
 //! FILE_OBJECT.Event). Les autres types d'objets rendent
 //! `STATUS_OBJECT_TYPE_MISMATCH`.
 
@@ -46,7 +46,7 @@ pub(super) fn capture_timeout(timeout: u32) -> Result<Option<i64>, NtStatus> {
 }
 
 /// Le délai d'un programme en `at`, pour Ke.
-fn read_due_time(at: u32) -> Result<i64, NtStatus> {
+pub(super) fn read_due_time(at: u32) -> Result<i64, NtStatus> {
     UserPtr::<i64>::new(at).read().map(due_time_of)
 }
 
@@ -80,6 +80,9 @@ fn dispatcher_object(object: &ObjectRef) -> Result<*mut DispatcherHeader, NtStat
     }
     if let Some(mutant) = ob::downcast::<ex::mutant::Mutant>(object) {
         return Ok(mutant.dispatcher_object());
+    }
+    if let Some(timer) = ob::downcast::<ex::Timer>(object) {
+        return Ok(timer.dispatcher_object());
     }
     if let Some(process) = ob::downcast::<EProcess>(object) {
         return Ok(process.dispatcher_object());

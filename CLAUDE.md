@@ -846,7 +846,10 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `ke::clock::ki_clock_interrupt` impute (`ke::sched::clock_tick`). NtQueryTimerResolution rend 1 ms ;
   NtSetTimerResolution ne change rien. Un délai absolu est, dans Ke, un temps d'interruption : le service qui lit
   l'heure système d'un programme la convertit (`sys::wait::capture_timeout`, `ke::timer::interrupt_due_time` ; scénario
-  `absolute-timeout`, `tests/native/abstime1.c`). Scénario `timer-resolution` (`tests/native/timeres1.c` : Sleep(1)
+  `absolute-timeout`, `tests/native/abstime1.c`). Les minuteurs qu'on attend (CreateWaitableTimer : `ex::timer`,
+  `sys::waitable_timer` ; un KTIMER sans DPC, que la roue seule touche) rythment des jeux : sans NtCreateTimer, une démo prenait
+  tout le processeur ; pas encore la routine de SetWaitableTimer ; scénario `waitable-timer`
+  (`tests/native/waittmr1.c`). Scénario `timer-resolution` (`tests/native/timeres1.c` : Sleep(1)
   et une attente d'une milliseconde en 1,2 ms en moyenne sous TCG, une minuterie multimédia d'une milliseconde) ;
   `smoke` et `smp-boot` comptent les interruptions au repos (250 par seconde au plus) et mesurent des attentes d'une
   milliseconde (`ntoskrnl::clock_check`) ; `smoke` vérifie que le quantum reste de 20 ms (`quantum_self_test`).
