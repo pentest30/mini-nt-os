@@ -7,6 +7,20 @@
   - **Fait** : le chargeur se construit sans elle ; `cargo xtask lint` refuse un chargeur qui l'a.
   - **Vérifié** sous QEMU avec une console rendue fautive pour l'essai : l'ancien chargeur s'arrête, le nouveau démarre le noyau.
   - **À savoir** : un système déjà installé garde son ancien chargeur (`EFI\BOOT\BOOTX64.EFI` de l'ESP) jusqu'à ce qu'on le remplace.
+- **Mino face à ReactOS 0.4.16, sous le même mode utilisateur** (`claude/mino-vs-reactos-850750`, M9, docs ;
+  [`compat/mino-vs-reactos.md`](compat/mino-vs-reactos.md)). Le mainteneur a demandé de mesurer d'abord la valeur du
+  noyau de Mino face à celui de ReactOS.
+  - **Fait** le 2026-12-31 : deux machines VirtualBox identiques sur le même hôte, et trois tours des douze parcours de
+    chaque côté (les dix du banc et les deux Firefox). Mino passe 35 runs sur 35, et ReactOS 30 sur 35. ReactOS a une
+    assertion de son noyau, qui l'arrête dans son débogueur pendant l'installeur d'OpenOffice ; Mino n'a ni arrêt, ni gel,
+    ni plantage.
+  - **Pas fait** : l'endurance et la mesure à quatre processeurs. Le mainteneur a trouvé la mesure trop longue. Un seul
+    arrêt sur 35 runs ne dit pas que Mino est meilleur. Les scripts sont prêts, dans `E:\mino-vs-reactos`.
+  - **Écarts de Mino trouvés en route**, chacun une tâche à part :
+    - le périphérique `NUL` : `>nul` échoue dans `cmd` ;
+    - GlobalMemoryStatusEx rend l'erreur 24 ;
+    - SetCursorPos est refusé (NtUserCallTwoParam 0x6F) ;
+    - plus de quarante services ou classes sans handler, listés dans le document.
 - **Un jeu qui dessine par petits morceaux n'attend plus la carte à chaque dessin** (`claude/icd-tampon-entier`, M8, l'ICD, `xtask`,
   `tests/native` ; [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#les-petits-dessins-et-deux-corrections-du-pilote)). Vu par le
   mainteneur le 2026-12-31 : une démo de jeu de course affichait une image par seconde.

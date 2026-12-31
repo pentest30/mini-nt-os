@@ -2011,6 +2011,8 @@ Avant l'enregistrement, un programme sans ICD n'avait pas de DxDiag du tout.
 
 **Pas encore.** Les autres serveurs d'OleControlDlls que `minoinit` n'enregistre pas (`jscript`, `msxml3`, `mshtml`…).
 
+La comparaison a été refaite le 2026-12-31, sur `main` (`bbebe299`) et les douze parcours, en trois tours de chaque côté, dans deux machines identiques : [mino-vs-reactos.md](mino-vs-reactos.md). Mino passe 35 runs sur 35, et ReactOS 30 sur 35 ; le Ctrl+B de KeePass échoue encore sous ReactOS.
+
 ### La suite
 
 **Mise à jour du 2026-11-20 : ProcessDebugPort** (`fix/ps-process-debug-port`).
