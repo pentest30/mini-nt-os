@@ -279,7 +279,8 @@ pub struct KMutant {
 #[repr(C)]
 pub struct KTimer {
     pub header: DispatcherHeader,
-    /// Échéance en interrupt time (100 ns), tant que le timer est armé.
+    /// Échéance en interrupt time (100 ns) : la dernière pour laquelle il a été
+    /// armé, 0 s'il ne l'a jamais été.
     pub due_time: u64,
     pub timer_list_entry: ListEntry,
     /// Période en millisecondes ; 0 pour un timer à une seule échéance.

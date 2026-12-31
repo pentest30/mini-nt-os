@@ -59,6 +59,7 @@ pub const STATUS_REPARSE: NtStatus = NtStatus(0x0000_0104);
 pub const STATUS_NOT_ALL_ASSIGNED: NtStatus = NtStatus(0x0000_0106);
 pub const STATUS_OBJECT_NAME_EXISTS: NtStatus = NtStatus(0x4000_0000);
 pub const STATUS_IMAGE_NOT_AT_BASE: NtStatus = NtStatus(0x4000_0003);
+pub const STATUS_TIMER_RESUME_IGNORED: NtStatus = NtStatus(0x4000_0025);
 pub const STATUS_GUARD_PAGE_VIOLATION: NtStatus = NtStatus(0x8000_0001);
 pub const STATUS_DATATYPE_MISALIGNMENT: NtStatus = NtStatus(0x8000_0002);
 pub const STATUS_BREAKPOINT: NtStatus = NtStatus(0x8000_0003);

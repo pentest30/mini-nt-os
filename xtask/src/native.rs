@@ -169,6 +169,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["finfo1.c"], "FINFO1.EXE", Toolchain::MinGwWin32),
     (&["timeres1.c"], "TIMERES1.EXE", Toolchain::MinGwWin32),
     (&["abstime1.c"], "ABSTIME1.EXE", Toolchain::MinGwWin32),
+    (&["waittmr1.c"], "WAITTMR1.EXE", Toolchain::MinGwWin32),
     (&["progdir1.c"], "PROGDIR1.EXE", Toolchain::MinGwWin32),
     (&["batch1.c"], "BATCH1.EXE", Toolchain::MinGwWin32),
     (&["seqfile1.c"], "SEQFILE1.EXE", Toolchain::MinGwWin32),

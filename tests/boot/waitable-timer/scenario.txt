@@ -1,0 +1,26 @@
+# Waitable timers (tests/native/waittmr1.c, MinGW, linked to ReactOS's
+# kernel32): WAITTMR1.EXE takes the place of winlogon.exe. A demo of a game
+# paces itself with one, in a thread of high priority: wait for the timer,
+# work, set it again. Without NtCreateTimer its handle was NULL, each wait
+# failed at once, and the thread took the whole processor: Mino looked dead.
+# The program runs that loop first, whose turns must not outrun the clock,
+# then checks the two kinds of timers, periods, times of day, cancelling, the
+# services themselves, names, and timers closed while armed. The process ends
+# with a timer of 1 ms running: the system must live on.
+features = test-smss
+requires = userland, native
+initial-command = WAITTMR1.EXE
+cpus     = default, intel
+timeout  = 180
+
+expect = [wait-timer] started
+expect = [wait-timer] the loop of a game:
+expect = [wait-timer] the two kinds of timers: checked
+expect = [wait-timer] periods and times: checked
+expect = [wait-timer] the services: checked
+expect = [wait-timer] names and rights: checked
+expect = [wait-timer] 200 timers closed while armed: checked
+expect = [wait-timer] done
+
+forbid = *** STOP:
+forbid = [wait-timer] FAIL
