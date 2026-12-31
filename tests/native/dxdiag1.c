@@ -20,8 +20,7 @@
       DirectDraw object and lets it go. Without a 3D driver, wined3d then
       wants a DC for each surface, by D3DKMTCreateDCFromMemory. Mino does not
       have it yet (NtGdiDdDDICreateDCFromMemory answers 0, success, and
-      writes nothing): wined3d finds no DC, gives up, and crashes on its own
-      error path.
+      writes nothing): wined3d gives up, and crashes on its own error path.
    Each line goes to the debug port (DbgPrint); a failure says FAIL. */
 #define COBJMACROS
 #define INITGUID

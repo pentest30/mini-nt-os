@@ -1988,7 +1988,7 @@ de cette liste, et rien de DirectX.
 `minoinit` dit ailleurs qu'il ne les trouve pas.
 
 Un Mino déjà installé garde son registre : `minoinit` n'y repasse pas. Là, une fois, par Win+R (essayé sur une copie de la machine
-du mainteneur) :
+du mainteneur, `dxdiagn` d'abord, puis les autres) :
 
 ```
 cmd /c for %i in (dxdiagn devenum quartz wbem\wbemprox ddraw dsound) do regsvr32 /s %i.dll
@@ -2001,12 +2001,13 @@ cmd /c for %i in (dxdiagn devenum quartz wbem\wbemprox ddraw dsound) do regsvr32
 Vérifié aussi à la main, dans VirtualBox, sur une copie de la machine du mainteneur : `dxdiagn` seul enregistré, Initialize rend
 80040154 ; avec les autres, 0 et 9.0c, et le même installeur passe son contrôle et arrive à sa page de licence.
 
-**Vu au passage : DxDiag plante sans l'ICD Mesa.** Il crée un objet DirectDraw pour connaître la mémoire vidéo, puis le libère ; en
-le libérant, `ddraw` crée une chaîne d'images. Sans pilote 3D, le `wined3d` de ReactOS dessine par GDI, et chaque surface demande un
-DC à D3DKMTCreateDCFromMemory. Mino n'a pas ce service (`NtGdiDdDDICreateDCFromMemory`) : la réponse par défaut, 0, veut dire ici
-« réussi », et le DC n'est pas écrit. `wined3d` refuse la surface (8876086c), puis son chemin d'erreur (wined3d_device_init_gdi)
-appelle wined3d_swapchain_decref sur NULL : c0000005. Avant l'enregistrement, un programme sans ICD n'avait pas de DxDiag du tout.
-Le service est à écrire : un DC dont les pixels sont dans la mémoire du programme.
+**Vu au passage : DxDiag plante sans l'ICD Mesa.** Le journal montre un appel à `NtGdiDdDDICreateDCFromMemory`, que Mino n'a pas,
+puis wined3d_swapchain_decref qui reçoit NULL (c0000005), appelé par le chemin d'erreur de wined3d_device_init_gdi (8876086c).
+D'après les sources de ReactOS, l'enchaînement est celui-ci : DxDiag crée un objet DirectDraw pour connaître la mémoire vidéo, puis
+le libère, et `ddraw` crée alors une chaîne d'images ; sans pilote 3D, `wined3d` demande un DC pour chaque surface, et refuse celle
+qui n'en a pas. Or la réponse par défaut du service, 0, veut dire « réussi », et le DC n'est pas écrit. Le faire échouer ne
+changerait rien : `wined3d` refuserait de même. Le service est à écrire : un DC dont les pixels sont dans la mémoire du programme.
+Avant l'enregistrement, un programme sans ICD n'avait pas de DxDiag du tout.
 
 **Pas encore.** Les autres serveurs d'OleControlDlls que `minoinit` n'enregistre pas (`jscript`, `msxml3`, `mshtml`…).
 
