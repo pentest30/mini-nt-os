@@ -298,7 +298,7 @@ fn send_error(error: win32k::sent::SendError) -> u32 {
         win32k::sent::SendError::Gone => ERROR_INVALID_WINDOW_HANDLE,
         win32k::sent::SendError::Unmarshalled => ERROR_CALL_NOT_IMPLEMENTED,
         win32k::sent::SendError::SyncOnly => ERROR_MESSAGE_SYNC_ONLY,
-        win32k::sent::SendError::Wait(status) => dos_error(status),
+        win32k::sent::SendError::Copy(status) | win32k::sent::SendError::Wait(status) => dos_error(status),
     }
 }
 
@@ -315,7 +315,10 @@ fn send_error(error: win32k::sent::SendError) -> u32 {
 ///
 /// Les deux derniers rendent FALSE pour une fenêtre inconnue
 /// (`ERROR_INVALID_WINDOW_HANDLE`), un thread fini sans répondre, ou un
-/// pointeur vers un autre processus (pas encore). La diffusion
+/// pointeur vers un autre processus (pas encore, sauf WM_COPYDATA). Un
+/// WM_COPYDATA dont les données ne peuvent pas être copiées n'est pas envoyé :
+/// `ERROR_NOACCESS`, ou `ERROR_NOT_ENOUGH_MEMORY` au-delà de
+/// `win32k::copydata::MAX_COPY_DATA` ou sans mémoire. La diffusion
 /// (HWND_BROADCAST) n'atteint encore aucune fenêtre : TRUE et 0, journalisé
 /// une fois.
 fn send_message_call(handle: u32, message: u32, wparam: u32, lparam: u32, result_info: u32, kind: u32) -> NtStatus {

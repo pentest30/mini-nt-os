@@ -1628,6 +1628,10 @@ pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_QUERYOPEN: u32 = 0x0013;
 /// WS_EX_NOACTIVATE: the window is never activated by the system.
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+/// WM_COPYDATA: `lParam` a COPYDATASTRUCT ([`CopyDataStruct32`]), whose data
+/// the recipient reads in its own memory, whatever its process; `wParam` the
+/// sender's window.
+pub const WM_COPYDATA: u32 = 0x004A;
 /// WM_CONTEXTMENU: the user asks for a context menu; `wParam` the window
 /// clicked, `lParam` the point on the screen (-1, -1 from the keyboard).
 pub const WM_CONTEXTMENU: u32 = 0x007B;
@@ -3121,7 +3125,28 @@ impl SetClipbData32 {
     }
 }
 
+/// COPYDATASTRUCT, 32-bit (`winuser.h`): the `lParam` of WM_COPYDATA:
+/// `dwData`, `cbData` and `lpData`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CopyDataStruct32 {
+    pub data: u32,
+    pub length: u32,
+    pub pointer: u32,
+}
+
+impl CopyDataStruct32 {
+    /// The record in `bytes`.
+    pub fn from_bytes(bytes: &[u8; size_of::<Self>()]) -> Self {
+        let word = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+        Self { data: word(0), length: word(4), pointer: word(8) }
+    }
+}
+
 const _: () = {
+    assert!(size_of::<CopyDataStruct32>() == 12);
+    assert!(offset_of!(CopyDataStruct32, length) == 4);
+    assert!(offset_of!(CopyDataStruct32, pointer) == 8);
     assert!(size_of::<GetClipbData32>() == 12);
     assert!(offset_of!(GetClipbData32, global_handle) == 4);
     assert!(offset_of!(GetClipbData32, locale_or_palette) == 8);
@@ -3188,6 +3213,7 @@ as_bytes!(
     CbtCreateWndExtra32,
     GetClipbData32,
     SetClipbData32,
+    CopyDataStruct32,
     ClientLoadLibraryArguments32,
     TrackMouseEvent32
 );
@@ -3226,6 +3252,9 @@ mod tests {
 
     #[test]
     fn the_clipboard_records_have_their_layout() {
+        let copy = CopyDataStruct32 { data: 1, length: 2, pointer: 0x0040_1000 };
+        let bytes: [u8; 12] = copy.as_bytes().try_into().expect("12 bytes");
+        assert_eq!(CopyDataStruct32::from_bytes(&bytes), copy);
         let set = SetClipbData32 { global_handle: 1, inc_serial_number: 0 };
         assert_eq!(SetClipbData32::from_bytes(set.as_bytes()), Some(set));
         assert_eq!(SetClipbData32::from_bytes(&set.as_bytes()[..7]), None, "one byte short");

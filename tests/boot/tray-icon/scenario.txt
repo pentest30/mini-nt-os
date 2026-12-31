@@ -1,0 +1,40 @@
+# M9, a program's icon near the clock, on explorer's desktop (the disk of
+# `logon`: two boots, the setup by minoinit, then the logon of
+# Administrator). Win+R starts TRAYICO1.EXE (tests/native/trayico1.c), which
+# adds an icon by Shell_NotifyIcon, says when to press the mouse's buttons on
+# it, changes it, removes it, then has another program add one and kills it.
+#
+# shell32 gives the icon to explorer by WM_COPYDATA, which win32k did not take
+# to another process: Shell_NotifyIcon gave FALSE, and nothing appeared
+# (docs/compat/m6-fenetres.md, step 66).
+features = test-smss, interactive
+requires = userland, native
+shell = explorer
+disk = system
+boots = 2
+cpus = default, intel
+timeout = 600
+
+expect = of explorer.exe
+expect = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop'
+keys = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop' => pause:8000 meta_l-r pause:6000 "C:\TRAYICO1.EXE" ret
+# From the middle of the screen, (640, 400), to (1194, 787): the icon's middle
+# is at 1190 or up to 7 pixels to the right, by the width of the clock.
+keys = [trayicon] added: 1 => move:111,77 move:111,77 move:111,77 move:111,77 move:110,79
+keys = [trayicon] press the left button => press:1 release
+keys = [trayicon] press the right button => press:2 release move:-120,-120 move:-120,-120
+
+expect = [trayicon] added: 1, 256 red pixels
+expect = [trayicon] from the icon: left 1 down 1 up, right 1 down 1 up, 0 of another icon
+expect = [trayicon] changed: 1, 256 green pixels, 0 red ones
+expect = [trayicon] removed: 1, 0 green pixels; removed again: 0
+expect = [trayicon] another program's: 256 blue pixels, 0 once it is killed
+expect = [trayicon] a last one: 1, 256 purple pixels
+expect = [trayicon] done
+# The last icon, purple.
+screen = 1194 787 C020C0
+
+forbid = *** STOP:
+forbid = of explorer.exe (NtStatus
+forbid = [apps] FAIL
+forbid = [trayicon] FAIL
