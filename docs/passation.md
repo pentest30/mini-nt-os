@@ -9,6 +9,15 @@
     Windows 11.
   - **Suite** : l'icône d'un programme près de l'horloge. Shell_NotifyIcon trouve maintenant la barre, mais WM_COPYDATA ne passe
     pas encore d'un processus à l'autre.
+- **Une démo de jeu ne fige plus Mino** (`claude/ex-minuteurs`, M9, `ex`, `ke`, `ntoskrnl`, `abi` ;
+  [`compat/m8-timers.md`](compat/m8-timers.md#les-minuteurs-quon-attend-m9-le-2026-12-31)). Vu par le mainteneur le 2026-12-31. Le jeu
+  se rythme avec un minuteur que Mino n'avait pas : son thread, de priorité élevée, tournait sans attendre et prenait tout le
+  processeur.
+  - **Fait** : les minuteurs qu'on attend, CreateWaitableTimer, OpenWaitableTimer, SetWaitableTimer, CancelWaitableTimer, et
+    NtQueryTimer.
+  - **Vérifié** le 2026-12-31 : `waitable-timer` échoue sur le noyau d'avant, où la boucle du jeu fait 18 691 tours en 300 ms au
+    lieu de 30 ; les tests unitaires de `ex` et de `ke`.
+  - **Pas fait** : la routine que SetWaitableTimer appellerait à l'échéance ; en demander une échoue, et le journal le dit.
 - **Les quatre thèmes visuels de ReactOS marchent** (`claude/themes-visuels`, M6, `win32k`, `ntoskrnl`, `abi`, `xtask` ;
   [`compat/m6-affichage.md`](compat/m6-affichage.md#les-thèmes-visuels) et [`compat/m6-fenetres.md`](compat/m6-fenetres.md),
   étape 64). On choisit Lautus, Lunar, Mizu ou Modern dans le panneau Affichage : les titres, les boutons et la barre des tâches

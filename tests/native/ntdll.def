@@ -66,3 +66,7 @@ NtDelayExecution@8
 NtQuerySystemTime@4
 NtWaitForMultipleObjects@20
 NtReplyWaitReceivePortEx@20
+NtCreateTimer@16
+NtSetTimer@28
+NtCancelTimer@8
+NtQueryTimer@20

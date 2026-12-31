@@ -73,6 +73,7 @@ mod time;
 mod timer;
 mod user;
 mod wait;
+mod waitable_timer;
 mod window;
 mod winsta;
 
@@ -124,6 +125,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtAllocateVirtualMemory, Handler::Status(memory::nt_allocate_virtual_memory)),
     (services::NtCallbackReturn, Handler::Status(callback::nt_callback_return)),
     (services::NtCancelIoFile, Handler::Status(pipe::nt_cancel_io_file)),
+    (services::NtCancelTimer, Handler::Status(waitable_timer::nt_cancel_timer)),
     (services::NtClearEvent, Handler::Status(event::nt_clear_event)),
     (services::NtClose, Handler::Status(object::nt_close)),
     (services::NtCompleteConnectPort, Handler::Status(port::nt_complete_connect_port)),
@@ -154,6 +156,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtCreateSemaphore, Handler::Status(event::nt_create_semaphore)),
     (services::NtCreateSymbolicLinkObject, Handler::Status(object::nt_create_symbolic_link_object)),
     (services::NtCreateThread, Handler::Status(process::nt_create_thread)),
+    (services::NtCreateTimer, Handler::Status(waitable_timer::nt_create_timer)),
     (services::NtCreateToken, Handler::Status(security::nt_create_token)),
     (services::NtDelayExecution, Handler::Status(wait::nt_delay_execution)),
     (services::NtDeleteAtom, Handler::Status(atom::nt_delete_atom)),
@@ -259,6 +262,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtOpenThread, Handler::Status(process::nt_open_thread)),
     (services::NtOpenThreadToken, Handler::Status(security::nt_open_thread_token)),
     (services::NtOpenThreadTokenEx, Handler::Status(security::nt_open_thread_token_ex)),
+    (services::NtOpenTimer, Handler::Status(waitable_timer::nt_open_timer)),
     (services::NtProtectVirtualMemory, Handler::Status(memory::nt_protect_virtual_memory)),
     (services::NtPulseEvent, Handler::Status(event::nt_pulse_event)),
     (services::NtQueryAttributesFile, Handler::Status(file::nt_query_attributes_file)),
@@ -283,6 +287,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtQuerySymbolicLinkObject, Handler::Status(object::nt_query_symbolic_link_object)),
     (services::NtQuerySystemInformation, Handler::Status(system::nt_query_system_information)),
     (services::NtQuerySystemTime, Handler::Status(time::nt_query_system_time)),
+    (services::NtQueryTimer, Handler::Status(waitable_timer::nt_query_timer)),
     (services::NtQueryTimerResolution, Handler::Status(time::nt_query_timer_resolution)),
     (services::NtQueryValueKey, Handler::Status(registry::nt_query_value_key)),
     (services::NtQueryVirtualMemory, Handler::Status(memory::nt_query_virtual_memory)),
@@ -313,6 +318,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtSetTimerResolution, Handler::Status(time::nt_set_timer_resolution)),
     (services::NtSetSecurityObject, Handler::Status(security::nt_set_security_object)),
     (services::NtSetSystemInformation, Handler::Status(system::nt_set_system_information)),
+    (services::NtSetTimer, Handler::Status(waitable_timer::nt_set_timer)),
     (services::NtSetValueKey, Handler::Status(registry::nt_set_value_key)),
     (services::NtShutdownSystem, Handler::Status(system::nt_shutdown_system)),
     (services::NtSuspendThread, Handler::Status(process::nt_suspend_thread)),

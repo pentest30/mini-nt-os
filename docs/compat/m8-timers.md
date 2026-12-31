@@ -620,6 +620,36 @@ machine virtuelle.
 jusqu'à 164 ms alors que douze interruptions de tick étaient venues : l'hôte n'avait donc pas arrêté le processeur tout ce temps.
 Un thread plus prioritaire, réveillé à ce moment, attend autant. Rien n'est changé ici.
 
+## Les minuteurs qu'on attend (M9, le 2026-12-31)
+
+**Vu.** Dans la machine virtuelle du mainteneur, à un processeur, Mino paraît figé dès qu'on lance la démo d'un jeu de 2005. Pas
+de STOP : 87 des 90 relevés du processeur sont dans la démo, entre `7E84C5` et `7E8531`.
+
+**La cause.** Un thread de priorité élevée y donne son rythme au jeu : WaitForSingleObject(minuteur, INFINITE), son travail,
+SetWaitableTimer, et ainsi de suite. NtCreateTimer n'existait pas : CreateWaitableTimer rendait NULL, chaque attente échouait
+tout de suite, et le thread ne rendait plus le processeur. Le reste du système n'avait que les miettes du *balance set
+manager* : une touche mettait vingt secondes à arriver.
+
+**Fait.** Le type d'objet `Timer` (`ex::timer`), un KTIMER de Ke dans un objet d'Ob, et ses services (`sys::waitable_timer`) :
+NtCreateTimer, NtOpenTimer, NtSetTimer, NtCancelTimer, NtQueryTimer. Un minuteur de notification reste signalé, un minuteur de
+synchronisation ne laisse passer qu'une attente ; une période se compte en millisecondes ; une échéance positive est une heure
+système, convertie en entrant (plus haut). Le temps qui reste devient négatif après l'échéance : la roue garde donc celle d'un
+minuteur réglé alors qu'il est déjà échu (`TimerTable::insert`).
+
+L'objet n'a pas de DPC. La roue seule touche au KTIMER, sous le verrou dispatcher : le retirer d'elle suffit avant de rendre sa
+mémoire, même quand on ferme un minuteur armé. ReactOS a un DPC par minuteur, et vide les files de DPC à la destruction
+(KeFlushQueuedDpcs), ce que Ke ne sait pas faire.
+
+**Vérifié.** Le scénario `waitable-timer` (`tests/native/waittmr1.c`, AMD et Intel) refait d'abord la boucle du jeu pendant 300 ms.
+Chaque tour y attend 10 ms, et le scénario n'en admet donc qu'une trentaine ; sur le noyau d'avant, il y en a 18 691. Il vérifie
+ensuite les deux sortes, les périodes, une heure à venir et une heure passée, l'arrêt, les services, les noms et les droits,
+200 minuteurs fermés alors qu'ils sont armés, et un dernier, d'une milliseconde, que ferme la fin du processus. Le même
+programme passe sur Windows 11, sauf la mise en veille : ce PC-là sait se réveiller, et n'ignore pas la demande.
+
+**Pas fait.** La routine que NtSetTimer appellerait dans son thread à l'échéance (le `pfnCompletionRoutine` de SetWaitableTimer) :
+un tel appel échoue, `STATUS_NOT_IMPLEMENTED`, et le journal le dit. Elle demande de garder l'objet tant que son APC est en
+file, et d'arrêter le minuteur à la fin du thread (ExTimerRundown).
+
 ## Écarts avec XP
 
 - Les timers ont une résolution d'une milliseconde pour tous les processus, dès le démarrage (ADR-028). Sous XP, ils

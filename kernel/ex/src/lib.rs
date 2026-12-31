@@ -5,9 +5,9 @@
 //!   rendez-vous par clé entre deux threads d'un processus.
 //! - [`semaphore`] : les sémaphores (type `Semaphore`), sur le KSEMAPHORE de
 //!   Ke.
-//!
-//! Les mutants et les timers viendront quand le mode utilisateur les
-//! demandera (M5).
+//! - [`mutant`] : les mutants (type `Mutant`), sur le KMUTANT de Ke.
+//! - [`timer`] : les minuteurs qu'on attend (type `Timer`), sur le KTIMER de
+//!   Ke.
 //!
 //! WI7e Ch.8 §Synchronization
 
@@ -20,7 +20,9 @@ pub mod keyed_event;
 pub mod locale;
 pub mod mutant;
 pub mod semaphore;
+pub mod timer;
 
 pub use event::{Event, EventType, EVENT_ALL_ACCESS, EVENT_MODIFY_STATE, EVENT_QUERY_STATE, EVENT_TYPE};
 pub use keyed_event::{KeyedEvent, KEYEDEVENT_ALL_ACCESS, KEYEDEVENT_WAIT, KEYEDEVENT_WAKE, KEYED_EVENT_TYPE};
 pub use semaphore::{Semaphore, SEMAPHORE_ALL_ACCESS, SEMAPHORE_MODIFY_STATE, SEMAPHORE_QUERY_STATE, SEMAPHORE_TYPE};
+pub use timer::{Timer, TimerType, TIMER_ALL_ACCESS, TIMER_MODIFY_STATE, TIMER_QUERY_STATE, TIMER_TYPE};

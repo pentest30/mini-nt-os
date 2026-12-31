@@ -142,3 +142,7 @@ PostQueuedCompletionStatus@16
 BindIoCompletionCallback@12
 SleepEx@8
 QueueUserWorkItem@12
+CreateWaitableTimerW@12
+OpenWaitableTimerW@12
+SetWaitableTimer@24
+CancelWaitableTimer@4

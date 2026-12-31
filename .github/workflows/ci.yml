@@ -173,8 +173,8 @@ jobs:
             native: true
           - name: the clock against the RTC, the timer calibrated on three clocks (M8)
             args: --scenario clock-rtc
-          - name: Sleep(1), a wait and a multimedia timer of 1 ms, waits until a time of day (M5, M8)
-            args: --scenario timer-resolution --scenario absolute-timeout
+          - name: Sleep(1), a wait and a multimedia timer of 1 ms, waits until a time of day, waitable timers (M5, M8)
+            args: --scenario timer-resolution --scenario absolute-timeout --scenario waitable-timer
             userland: true
             native: true
           - name: the boot splash, Mino's logo and its backdrop

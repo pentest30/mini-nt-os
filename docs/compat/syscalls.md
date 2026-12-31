@@ -8,7 +8,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 
 | Table | Implémentés | Services |
 |---|---:|---:|
-| ntoskrnl | 137 | 296 |
+| ntoskrnl | 142 | 296 |
 | win32k | 255 | 737 |
 
 ## ntoskrnl
@@ -40,7 +40,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x0016` | `NtCallbackReturn` | 3 | ✅ |
 | `0x0017` | `NtCancelDeviceWakeupRequest` | 1 |  |
 | `0x0018` | `NtCancelIoFile` | 2 | ✅ |
-| `0x0019` | `NtCancelTimer` | 2 |  |
+| `0x0019` | `NtCancelTimer` | 2 | ✅ |
 | `0x001a` | `NtClearEvent` | 1 | ✅ |
 | `0x001b` | `NtClose` | 1 | ✅ |
 | `0x001c` | `NtCloseObjectAuditAlarm` | 3 |  |
@@ -71,7 +71,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x0035` | `NtCreateSemaphore` | 5 | ✅ |
 | `0x0036` | `NtCreateSymbolicLinkObject` | 4 | ✅ |
 | `0x0037` | `NtCreateThread` | 8 | ✅ |
-| `0x0038` | `NtCreateTimer` | 4 |  |
+| `0x0038` | `NtCreateTimer` | 4 | ✅ |
 | `0x0039` | `NtCreateToken` | 13 | ✅ |
 | `0x003a` | `NtCreateWaitablePort` | 5 |  |
 | `0x003b` | `NtDebugActiveProcess` | 2 |  |
@@ -152,7 +152,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x0086` | `NtOpenThread` | 4 | ✅ |
 | `0x0087` | `NtOpenThreadToken` | 4 | ✅ |
 | `0x0088` | `NtOpenThreadTokenEx` | 5 | ✅ |
-| `0x0089` | `NtOpenTimer` | 3 |  |
+| `0x0089` | `NtOpenTimer` | 3 | ✅ |
 | `0x008a` | `NtPlugPlayControl` | 3 |  |
 | `0x008b` | `NtPowerInformation` | 5 |  |
 | `0x008c` | `NtPrivilegeCheck` | 3 |  |
@@ -198,7 +198,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x00b4` | `NtQuerySystemEnvironmentValueEx` | 5 |  |
 | `0x00b5` | `NtQuerySystemInformation` | 4 | ✅ |
 | `0x00b6` | `NtQuerySystemTime` | 1 | ✅ |
-| `0x00b7` | `NtQueryTimer` | 5 |  |
+| `0x00b7` | `NtQueryTimer` | 5 | ✅ |
 | `0x00b8` | `NtQueryTimerResolution` | 3 | ✅ |
 | `0x00b9` | `NtQueryValueKey` | 6 | ✅ |
 | `0x00ba` | `NtQueryVirtualMemory` | 6 | ✅ |
@@ -268,7 +268,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x00fa` | `NtSetSystemPowerState` | 3 |  |
 | `0x00fb` | `NtSetSystemTime` | 2 |  |
 | `0x00fc` | `NtSetThreadExecutionState` | 2 |  |
-| `0x00fd` | `NtSetTimer` | 7 |  |
+| `0x00fd` | `NtSetTimer` | 7 | ✅ |
 | `0x00fe` | `NtSetTimerResolution` | 3 | ✅ |
 | `0x00ff` | `NtSetUuidSeed` | 1 |  |
 | `0x0100` | `NtSetValueKey` | 6 | ✅ |

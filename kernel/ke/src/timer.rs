@@ -115,7 +115,8 @@ impl TimerTable {
         }
     }
 
-    /// Arme `timer` pour `deadline` (interrupt time). `false`, sans l'insérer, si
+    /// Arme `timer` pour `deadline` (interrupt time), son échéance dans tous les
+    /// cas. `false`, sans l'insérer, si
     /// `clock` l'a déjà atteinte, y compris juste après l'insertion : une ISR
     /// d'horloge survenue entre-temps a pu examiner l'emplacement avant qu'il soit
     /// marqué.
@@ -124,6 +125,9 @@ impl TimerTable {
     /// Verrou dispatcher tenu ; `timer` est initialisé, hors de la roue, et garde
     /// son adresse tant qu'il y est.
     pub unsafe fn insert(&self, timer: *mut KTimer, deadline: u64, clock: impl Fn() -> u64) -> bool {
+        // Même s'il est déjà échu : NtQueryTimer dit depuis quand.
+        // SAFETY: verrou tenu ; `timer` est valide, hors de la roue.
+        unsafe { (*timer).due_time = deadline };
         if deadline <= clock() {
             return false;
         }
@@ -131,7 +135,6 @@ impl TimerTable {
         // SAFETY: verrou tenu ; `timer` est valide et hors de toute liste.
         unsafe {
             ListEntry::insert_tail(self.list(slot), ptr::addr_of_mut!((*timer).timer_list_entry));
-            (*timer).due_time = deadline;
             (*timer).header.inserted = 1;
         }
         // Seul le détenteur du verrou écrit : ni échange, ni minimum atomique.
@@ -572,6 +575,20 @@ mod tests {
     fn armed(t: *mut KTimer) -> bool {
         // SAFETY: timer du test.
         unsafe { (*t).header.inserted != 0 }
+    }
+
+    #[test]
+    fn a_timer_already_due_keeps_its_due_time_out_of_the_wheel() {
+        let table = table();
+        let t = timer();
+        assert!(insert(table, t, T0 + 5 * MS, T0));
+        // SAFETY: `t` est valide ; un seul thread.
+        unsafe { table.remove(t) };
+        assert!(!insert(table, t, T0 - 3 * MS, T0), "already due");
+        // SAFETY: comme plus haut.
+        let (due_time, inserted) = unsafe { ((*t).due_time, (*t).header.inserted) };
+        assert_eq!((due_time, inserted), (T0 - 3 * MS, 0));
+        assert!(table.is_empty());
     }
 
     #[test]
