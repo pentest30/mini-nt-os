@@ -706,9 +706,12 @@ pub fn translate_message(thread: &ThreadInfo, message: &Msg32) -> bool {
 ///   sinon par l'événement POSTEVENT_DAW de sa file ;
 /// - le thread de `window` l'active ([`set_active_window`]) : tout de suite
 ///   si c'est le thread courant, sinon par l'événement POSTEVENT_SAW
-///   (WM_ASYNC_SETACTIVEWINDOW, [`activate_event`]) de sa file, dont les
-///   désactivations encore attendues partent ; déjà au premier plan avec
-///   `window` active, il n'a rien à faire.
+///   (WM_ASYNC_SETACTIVEWINDOW, [`activate_event`]) de sa file ; déjà au
+///   premier plan avec `window` active, il n'a rien à faire. Un thread qui
+///   regagne le premier plan, courant ou non, perd les désactivations encore
+///   attendues dans sa file : lues après, elles lui prendraient la fenêtre
+///   qu'il vient d'activer (la boîte d'un thread de `csrss`, qui ne lit sa
+///   file que pendant une boîte).
 ///
 /// Le premier plan change tout de suite ; la fenêtre active d'un autre
 /// thread, quand il a traité son événement.
@@ -729,16 +732,14 @@ pub fn activate(window: &Arc<Window>) {
     if let Some(left) = left.as_ref().filter(|left| !is_current(left)) {
         crate::queue::post_event(left, QueueEvent::Deactivate { tid });
     }
+    if !same_thread {
+        thread.queue.with(|queue| queue.remove_deactivations());
+    }
     if is_current(&thread) {
         set_active_window(&thread, window, foreground_from);
     } else if !same_thread || thread.queue.with(|queue| queue.active).0 != window.handle {
         let event = QueueEvent::Activate { hwnd: window.handle, foreground_from };
-        thread.queue.with(|queue| {
-            if !same_thread {
-                queue.remove_deactivations();
-            }
-            queue.post_event(event);
-        });
+        thread.queue.with(|queue| queue.post_event(event));
         thread.queue.wake();
     }
     if let Some(left) = left.as_ref().filter(|left| is_current(left)) {

@@ -31,7 +31,12 @@
  *    in its thread WM_NCACTIVATE and WM_ACTIVATE (WA_INACTIVE) for B2,
  *    WM_ACTIVATEAPP (FALSE, thread A) for B1 and B2, and WM_KILLFOCUS for
  *    B2, after which it has no active window nor focus; A gets
- *    WM_ACTIVATEAPP (TRUE, thread B), WM_ACTIVATE and WM_SETFOCUS for A1.
+ *    WM_ACTIVATEAPP (TRUE, thread B), WM_ACTIVATE and WM_SETFOCUS for A1;
+ * 6. A gives the foreground to B2 again; while B sleeps, A calls
+ *    SetForegroundWindow(A1); B, awake, calls SetForegroundWindow(B2) itself:
+ *    the deactivation that waited is stale and goes, B2 stays active and in
+ *    front (the message box of csrss for a program that dies, tests/native/
+ *    harderr1.c, step 8).
  * Each message goes to the debug port (DbgPrint) with the step, the window,
  * its parameters and the thread that handled it, where the scenario looks
  * for it.
@@ -224,7 +229,7 @@ static LRESULT __stdcall procedure(HWND hwnd, UINT message, WPARAM w, LPARAM l)
     case WM_SETFOCUS:
         DbgPrint("[async] step %d: %s WM_SETFOCUS, from %s, in thread %s; active %s\n", step, name,
                  window_name((HWND)w), in, window_name(GetActiveWindow()));
-        if ((step == 1 && hwnd == b1) || (step == 2 && hwnd == b2))
+        if ((step == 1 && hwnd == b1) || ((step == 2 || step == 6) && hwnd == b2))
             __sync_fetch_and_add(&b_progress, 1);
         break;
     case WM_KILLFOCUS:
@@ -389,6 +394,18 @@ DWORD __stdcall GuiStartup(void)
              window_name(GetActiveWindow()), window_name(GetFocus()));
     wait_for_b(7);
     DbgPrint("[async] step 5: foreground %s\n", window_name(GetForegroundWindow()));
+
+    step = 6;
+    result = SetForegroundWindow(b2);
+    DbgPrint("[async] step 6: SetForegroundWindow(B2) %d\n", result);
+    wait_for_b(8);
+    if (put_b_to_sleep(1)) {
+        result = SetForegroundWindow(a1);
+        DbgPrint("[async] step 6: while B sleeps, SetForegroundWindow(A1) %d\n", result);
+    }
+    wait_for_b(9);
+    pump_for(300);
+    DbgPrint("[async] step 6: foreground %s\n", window_name(GetForegroundWindow()));
 
     PostThreadMessageW(thread_b, WM_QUIT, 0, 0);
     WaitForSingleObject(thread, INFINITE);
