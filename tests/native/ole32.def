@@ -3,6 +3,7 @@
 ; dlltool --kill-at).
 LIBRARY ole32.dll
 EXPORTS
+CoCreateInstance@20
 CoGetPSClsid@8
 CoInitialize@4
 CoInitializeEx@8

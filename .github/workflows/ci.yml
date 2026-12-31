@@ -275,6 +275,11 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: DirectX's COM servers registered, as a game's setup needs (M8, AMD + Intel)
+            args: --scenario dxdiag
+            userland: true
+            native: true
+            fsck: true
           - name: Win32 apps, save and reopen, keyboard arithmetic and mouse (AMD + Intel)
             args: --scenario notepad-save --scenario calculator --scenario minesweeper --scenario desktop-launch --scenario desktop-notepad --scenario desktop-click
             userland: true
@@ -382,8 +387,8 @@ jobs:
             args: --scenario activate-app --scenario async-activate --scenario enable-window --scenario zorder --scenario set-parent --scenario class-null-instance
             userland: true
             native: true
-          - name: messages sent and waited for, hooks, WH_CBT, FindWindow (M6, M7, M9)
-            args: --scenario send-messages --scenario msg-wait --scenario hooks --scenario cbt-hook --scenario cbt-hook-wnd --scenario find-window
+          - name: messages sent and waited for, WM_COPYDATA, hooks, WH_CBT, FindWindow (M6, M7, M9)
+            args: --scenario send-messages --scenario msg-wait --scenario hooks --scenario cbt-hook --scenario cbt-hook-wnd --scenario find-window --scenario copy-data
             userland: true
             native: true
           - name: timers, hot keys, shell hooks, DeferWindowPos, the work area, the wallpaper, the system colours, the wait for the screen saver (M6, M7)
@@ -443,8 +448,8 @@ jobs:
             userland: true
             native: true
             fsck: true
-          - name: the Display panel, opened by a program and from the desktop (M6)
-            args: --scenario display-panel --scenario display-desktop
+          - name: the Display panel, opened by a program and from the desktop, the screen after a full-screen program (M6)
+            args: --scenario display-panel --scenario display-desktop --scenario full-screen-end
             userland: true
             native: true
             fsck: true
@@ -468,8 +473,8 @@ jobs:
             userland: true
             native: true
             fsck: true
-          - name: explorer's folders and Start menu, by the keyboard too, "show desktop", OLE's clipboard, Program Files (M6, M7, M9)
-            args: --scenario folder-view --scenario start-programs --scenario start-menu-keys --scenario show-desktop --scenario ole-clipboard --scenario program-files
+          - name: explorer's folders and Start menu, by the keyboard too, "show desktop", an icon near the clock, OLE's clipboard, Program Files (M6, M7, M9)
+            args: --scenario folder-view --scenario start-programs --scenario start-menu-keys --scenario show-desktop --scenario tray-icon --scenario ole-clipboard --scenario program-files
             userland: true
             native: true
             fsck: true
