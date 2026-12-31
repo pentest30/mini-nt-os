@@ -443,8 +443,8 @@ jobs:
             userland: true
             native: true
             fsck: true
-          - name: the Display panel, opened by a program and from the desktop (M6)
-            args: --scenario display-panel --scenario display-desktop
+          - name: the Display panel, opened by a program and from the desktop, the screen after a full-screen program (M6)
+            args: --scenario display-panel --scenario display-desktop --scenario full-screen-end
             userland: true
             native: true
             fsck: true

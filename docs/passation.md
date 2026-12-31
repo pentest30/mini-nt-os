@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **Un jeu qui meurt en plein écran rend l'écran** (`claude/quirky-roentgen-9574a8`, M6, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 44). Vu le 2026-12-31 : une démo passait l'écran en 640×480 puis
+  mourait d'une exception. Le bureau restait en 640×480, la barre des tâches hors de l'écran, jusqu'au redémarrage.
+  - **Fait** : Mino retient le processus qui a pris l'écran (CDS_FULLSCREEN). À sa fin, normale ou non, l'écran revient au
+    mode du bureau, et chaque fenêtre l'apprend. Un mode choisi depuis par un autre programme reste.
+  - **Vérifié** le 2026-12-31 : `full-screen-end` échoue sur le noyau d'avant et passe avec la correction, AMD et Intel, comme
+    `display-mode`, `display-panel` et `destroy` ; onze mutations ; les tests unitaires de `win32k`. Un essai à part, depuis le
+    bureau d'`explorer` : un programme meurt en plein écran, la barre des tâches revient en bas.
+  - **Pas mesuré** : ce que fait Windows 11, dont l'essai aurait changé l'écran du mainteneur ; ReactOS sert de modèle.
+  - **Pas fait** : ChangeDisplaySettings(NULL), qui rend l'écran, échoue quand le registre n'a pas de mode : un jeu qui quitte
+    ainsi le plein écran sans finir reste en 640×480.
 - **Un programme peut mettre son icône près de l'horloge** (`claude/gracious-swirles-6072fb`, M9, `win32k`, `ntoskrnl`, `abi` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 66). Shell_NotifyIcon échouait : ses données vont à `explorer` par
   WM_COPYDATA, que Mino ne passait pas d'un processus à l'autre.
@@ -3645,7 +3656,7 @@ revenait sur la fonction ; et les clics du scénario ne répètent plus le même
   passer de son contournement.
   **Dettes** : NtGdiPolyPolyDraw, NtGdiSetLayout, NtUserSetParent, SPI_GETKEYBOARDCUES (0x100A),
   NtUserSetThreadState, NtUserSetActiveWindow (vus dans le panneau, sans effet sur le
-  parcours) ; CDS_FULLSCREEN et le retour au mode du registre à la fin du processus ; ClipCursor ; le
+  parcours) ; ClipCursor ; le
   `VisRectRegion` chez le client d'un DC ouvert sur l'écran ; « Advanced… » du panneau ; essayer sous VirtualBox (VBoxVGA : la mémoire vidéo n'est pas lue,
   seuls les modes qui tiennent où celui du micrologiciel tient).
 

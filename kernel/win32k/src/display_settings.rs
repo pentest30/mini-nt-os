@@ -18,14 +18,19 @@
 //! premier niveau du bureau de l'appelant (SendMessageTimeout de
 //! HWND_BROADCAST, 100 ms chacune), et tout se repeint (UserRedrawDesktop).
 //!
+//! Un programme en plein écran (`CDS_FULLSCREEN`) n'a l'écran que pour un
+//! temps : le bureau garde son mode, et le dernier processus qui a demandé
+//! l'écran ainsi le tient ([`Screen`]). S'il finit sans le rendre, de
+//! lui-même ou non, l'écran revient au mode du bureau ([`process_ended`],
+//! UserDisplayNotifyShutdown).
+//!
 //! Le registre (`CDS_UPDATEREGISTRY`, `ENUM_REGISTRY_SETTINGS`) et le
 //! périphérique nommé par l'appelant restent au service
 //! (`ntoskrnl::sys::display`), qui a Cm.
 //!
 //! Pas encore : plusieurs écrans, d'autres profondeurs (le moteur DIB écrit
-//! l'écran en 32 bits), le panoramique (`dmPanningWidth`), le retour au mode
-//! du registre à la fin du processus qui a pris l'écran par `CDS_FULLSCREEN`
-//! (UserDisplayNotifyShutdown), ClipCursor (rien à rendre).
+//! l'écran en 32 bits), le panoramique (`dmPanningWidth`), ClipCursor (rien
+//! à rendre).
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -177,18 +182,10 @@ pub fn switch(mode: Mode, flags: u32, registry_written: bool) -> i32 {
     }
     let before = crate::display::mode();
     let switched = crate::display::change_mode(mode.width, mode.height);
-    let after = crate::display::mode();
     if switched {
-        let mut desktop = DESKTOP_MODE.lock();
-        *desktop = desktop_mode(*desktop, before, mode, flags);
-        drop(desktop);
-        // The raw input thread gives the whole mouse to a full-screen
-        // program, or takes it back.
-        crate::timer::wake_expirer();
+        asked(before, mode, flags);
     }
-    if let Some(after) = after.filter(|after| switched || before != Some(*after)) {
-        crate::display::mode_changed(after);
-        apply(&after);
+    if let Some(after) = changed(before, switched) {
         broadcast(&after);
     }
     if switched {
@@ -200,17 +197,108 @@ pub fn switch(mode: Mode, flags: u32, registry_written: bool) -> i32 {
     }
 }
 
-/// Le mode que le bureau a hors du plein écran d'un programme ; `None` tant
-/// qu'aucun mode n'a changé.
-static DESKTOP_MODE: KSpinLock<Option<Mode>> = KSpinLock::new(None);
+/// Le mode déjà en cours, `mode`, est demandé avec `flags` : rien ne change à
+/// l'écran, mais sans `CDS_FULLSCREEN` le bureau le garde, et avec lui
+/// l'appelant tient l'écran à son tour. Rien avec `CDS_NORESET`, qui ne
+/// demande que le registre.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL, dans un service système.
+pub fn keep(mode: Mode, flags: u32) {
+    if flags & cds::NORESET == 0 {
+        asked(Some(mode), mode, flags);
+    }
+}
 
-/// Le mode du bureau après un passage de `before` à `mode` : un programme en
-/// plein écran (`CDS_FULLSCREEN`) ne le change pas, tout autre passage si.
-fn desktop_mode(desktop: Option<Mode>, before: Option<Mode>, mode: Mode, flags: u32) -> Option<Mode> {
-    if flags & cds::FULLSCREEN != 0 {
-        desktop.or(before)
-    } else {
-        Some(mode)
+/// Le processus courant a obtenu `mode`, demandé avec `flags` quand l'écran
+/// était en `before`.
+fn asked(before: Option<Mode>, mode: Mode, flags: u32) {
+    let pid = crate::gdi::dc::current_pid();
+    SCREEN.lock().asked(before, mode, flags, pid);
+    // The raw input thread gives the whole mouse to a full-screen program, or
+    // takes it back.
+    crate::timer::wake_expirer();
+}
+
+/// L'écran, qui était en `before`, a peut-être un autre mode (`switched` : il
+/// a obtenu celui qu'on demandait) : ce qui en dépend suit ([`apply`]). Rend
+/// ce mode, `None` si rien n'a changé.
+fn changed(before: Option<Mode>, switched: bool) -> Option<Mode> {
+    let after = crate::display::mode().filter(|after| switched || before != Some(*after))?;
+    crate::display::mode_changed(after);
+    apply(&after);
+    Some(after)
+}
+
+/// UserDisplayNotifyShutdown : le processus `pid`, un processus GUI, finit.
+/// S'il tenait l'écran en plein écran, l'écran revient au mode du bureau :
+/// ce qui en dépend suit comme pour un changement demandé ([`apply`]), les
+/// fenêtres l'apprennent sans qu'on les attende ([`announce`]) et tout se
+/// repeint.
+///
+/// ReactOS revient au mode du registre, et dès la fin du dernier thread GUI du
+/// processus ; ici c'est au mode que le bureau avait (le registre n'en garde
+/// un que si on l'y a écrit), et à la fin du processus.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, dans le dernier thread du processus, un thread GUI ou non,
+/// sous le verrou de USER. Aucun rappel du mode utilisateur.
+pub(crate) fn process_ended(pid: u32) {
+    let Some(desktop) = SCREEN.lock().ended(pid) else { return };
+    log::info!("win32k: process {pid} ended with the screen: back to {}x{}", desktop.width, desktop.height);
+    let before = crate::display::mode();
+    let switched = crate::display::change_mode(desktop.width, desktop.height);
+    if !switched {
+        log::warn!("win32k: the screen does not go back to {}x{}", desktop.width, desktop.height);
+    }
+    // The raw input thread takes the mouse back.
+    crate::timer::wake_expirer();
+    if let Some(after) = changed(before, switched) {
+        announce(&after);
+    }
+}
+
+/// À qui est l'écran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Screen {
+    /// Le mode que le bureau a hors du plein écran d'un programme ; `None`
+    /// tant qu'aucun mode n'a été demandé.
+    desktop: Option<Mode>,
+    /// Le PID du processus qui tient l'écran dans un autre mode que celui du
+    /// bureau : le dernier à l'avoir demandé avec `CDS_FULLSCREEN`.
+    holder: Option<u32>,
+}
+
+/// L'écran, tel que les programmes l'ont demandé.
+static SCREEN: KSpinLock<Screen> = KSpinLock::new(Screen::new());
+
+impl Screen {
+    const fn new() -> Self {
+        Self { desktop: None, holder: None }
+    }
+
+    /// Le processus `pid` a obtenu `mode`, demandé avec `flags` quand l'écran
+    /// était en `before`. En plein écran (`CDS_FULLSCREEN`), le bureau garde
+    /// son mode, et `pid` tient l'écran, sauf s'il le rend (`wined3d` revient
+    /// au mode du bureau par `CDS_FULLSCREEN` aussi). Tout autre mode est
+    /// celui du bureau, et personne ne tient plus l'écran.
+    fn asked(&mut self, before: Option<Mode>, mode: Mode, flags: u32, pid: u32) {
+        *self = if flags & cds::FULLSCREEN != 0 {
+            let desktop = self.desktop.or(before);
+            Self { desktop, holder: (desktop != Some(mode)).then_some(pid) }
+        } else {
+            Self { desktop: Some(mode), holder: None }
+        };
+    }
+
+    /// Le processus `pid` finit : le mode du bureau, auquel l'écran revient,
+    /// s'il le tenait.
+    fn ended(&mut self, pid: u32) -> Option<Mode> {
+        if self.holder != Some(pid) {
+            return None;
+        }
+        self.holder = None;
+        self.desktop
     }
 }
 
@@ -222,7 +310,7 @@ fn desktop_mode(desktop: Option<Mode>, before: Option<Mode>, mode: Mode, flags: 
 /// # IRQL
 /// <= DISPATCH_LEVEL.
 pub fn full_screen() -> bool {
-    let desktop = *DESKTOP_MODE.lock();
+    let desktop = SCREEN.lock().desktop;
     desktop.is_some() && desktop != crate::display::mode()
 }
 
@@ -247,8 +335,9 @@ pub fn apply(mode: &Mode) {
     for desktop in desktops() {
         crate::window::resize_desktop_window(&desktop, width, height);
     }
-    crate::dce::reset_screen_dcs();
-    crate::gdi::dc::resize_display_dcs(Rect::new(0, 0, width, height));
+    let screen = Rect::new(0, 0, width, height);
+    crate::dce::reset_screen_dcs(screen);
+    crate::gdi::dc::resize_display_dcs(screen);
 }
 
 /// Les bureaux de la station interactive (tous, pas seulement celui de
@@ -267,20 +356,44 @@ fn desktops() -> Vec<Arc<ob::Object<crate::desktop::Desktop>>> {
 /// PASSIVE_LEVEL, dans un service système, sans rien tenir. Rappelle le mode
 /// utilisateur.
 fn broadcast(mode: &Mode) {
-    let lparam = (mode.width & 0xFFFF) | (mode.height & 0xFFFF) << 16;
     let Ok(thread) = crate::convert_current_thread() else { return };
-    crate::sent::broadcast(&thread, WM_DISPLAYCHANGE, BITS_PER_PEL, lparam, DISPLAY_CHANGE_TIMEOUT_MS);
+    crate::sent::broadcast(&thread, WM_DISPLAYCHANGE, BITS_PER_PEL, size_param(mode), DISPLAY_CHANGE_TIMEOUT_MS);
     redraw_desktops(true);
+}
+
+/// Comme [`broadcast`], depuis un thread qui finit : il n'a plus de bureau, ne
+/// peut ni attendre une réponse ni rappeler le mode utilisateur.
+/// WM_DISPLAYCHANGE va donc, sans attente ([`crate::sent::notify`]), aux
+/// fenêtres de premier niveau de tous les bureaux de la station interactive ;
+/// puis tout se repeint.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, sous le verrou de USER. Aucun rappel du mode utilisateur.
+fn announce(mode: &Mode) {
+    for desktop in desktops() {
+        for window in crate::window::children(&desktop.window, false).into_iter().filter_map(crate::window::get) {
+            if let Some(thread) = crate::gui::thread_info_of(window.pti) {
+                let _ = crate::sent::notify(&thread, window.handle, WM_DISPLAYCHANGE, BITS_PER_PEL, size_param(mode));
+            }
+        }
+    }
+    redraw_desktops(true);
+}
+
+/// Le `lParam` de WM_DISPLAYCHANGE : MAKELONG(largeur, hauteur).
+fn size_param(mode: &Mode) -> u32 {
+    (mode.width & 0xFFFF) | (mode.height & 0xFFFF) << 16
 }
 
 /// UserRedrawDesktop : toutes les fenêtres de chaque bureau de la station
 /// interactive sont invalidées, fond et cadres compris, et se repeignent par
 /// leur WM_PAINT ; avec `background`, le fond du bureau se repeint aussi, tout
-/// de suite.
+/// de suite. La procédure de la fenêtre du bureau est dans win32k : le mode
+/// utilisateur n'est pas rappelé.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL, dans un service système, sans rien tenir. Rappelle le mode
-/// utilisateur.
+/// PASSIVE_LEVEL, sans rien tenir, dans un service système ou dans un thread
+/// qui finit.
 pub fn redraw_desktops(background: bool) {
     for desktop in desktops() {
         let window = &desktop.window;
@@ -319,18 +432,74 @@ mod tests {
         }
     }
 
+    const GAME: u32 = 0x100;
+    const OTHER: u32 = 0x200;
+
+    /// L'écran qu'un jeu a pris en 640×480, le bureau étant en 1024×768.
+    fn taken() -> Screen {
+        let mut screen = Screen::new();
+        screen.asked(Some(mode(1024, 768)), mode(640, 480), cds::FULLSCREEN, GAME);
+        screen
+    }
+
     #[test]
     fn a_full_screen_program_leaves_the_desktop_its_mode() {
         let (desktop, game) = (mode(1024, 768), mode(640, 480));
-        // The game takes the screen, then gives it back as wined3d does.
-        let taken = desktop_mode(None, Some(desktop), game, cds::FULLSCREEN);
-        assert_eq!(taken, Some(desktop));
-        assert_eq!(desktop_mode(taken, Some(game), desktop, cds::FULLSCREEN), Some(desktop));
+        assert_eq!(taken(), Screen { desktop: Some(desktop), holder: Some(GAME) });
         // From one mode to another, still full screen.
-        assert_eq!(desktop_mode(taken, Some(game), mode(800, 600), cds::FULLSCREEN), Some(desktop));
+        let mut screen = taken();
+        screen.asked(Some(game), mode(800, 600), cds::FULLSCREEN, GAME);
+        assert_eq!(screen, Screen { desktop: Some(desktop), holder: Some(GAME) });
         // The Display panel, or a program that changes the mode for good.
-        assert_eq!(desktop_mode(taken, Some(desktop), game, cds::UPDATEREGISTRY), Some(game));
-        assert_eq!(desktop_mode(None, Some(desktop), game, 0), Some(game));
+        for flags in [cds::UPDATEREGISTRY, 0] {
+            let mut screen = Screen::new();
+            screen.asked(Some(desktop), game, flags, GAME);
+            assert_eq!(screen, Screen { desktop: Some(game), holder: None });
+        }
+    }
+
+    #[test]
+    fn the_end_of_the_full_screen_program_gives_the_desktop_its_mode_back() {
+        let mut screen = taken();
+        assert_eq!(screen.ended(OTHER), None, "another process");
+        assert_eq!(screen.ended(GAME), Some(mode(1024, 768)));
+        assert_eq!(screen, Screen { desktop: Some(mode(1024, 768)), holder: None });
+        assert_eq!(screen.ended(GAME), None, "once");
+        assert_eq!(Screen::new().ended(GAME), None, "no mode ever changed");
+    }
+
+    #[test]
+    fn a_program_that_gives_the_screen_back_holds_it_no_more() {
+        // As wined3d does.
+        let mut screen = taken();
+        screen.asked(Some(mode(640, 480)), mode(1024, 768), cds::FULLSCREEN, GAME);
+        assert_eq!(screen.ended(GAME), None);
+    }
+
+    #[test]
+    fn the_last_program_to_ask_for_the_screen_holds_it() {
+        // Another mode, or the one in use already.
+        for wanted in [mode(800, 600), mode(640, 480)] {
+            let mut screen = taken();
+            screen.asked(Some(mode(640, 480)), wanted, cds::FULLSCREEN, OTHER);
+            assert_eq!(screen.ended(GAME), None, "{wanted:?}");
+            assert_eq!(screen.ended(OTHER), Some(mode(1024, 768)), "{wanted:?}");
+        }
+    }
+
+    #[test]
+    fn a_mode_asked_for_the_desktop_stays_after_the_full_screen_program() {
+        for wanted in [mode(800, 600), mode(640, 480)] {
+            let mut screen = taken();
+            screen.asked(Some(mode(640, 480)), wanted, cds::UPDATEREGISTRY, OTHER);
+            assert_eq!(screen, Screen { desktop: Some(wanted), holder: None });
+            assert_eq!(screen.ended(GAME), None, "{wanted:?}");
+        }
+    }
+
+    #[test]
+    fn the_size_that_wm_displaychange_carries() {
+        assert_eq!(size_param(&mode(1280, 800)), 0x0320_0500);
     }
 
     #[test]
