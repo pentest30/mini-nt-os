@@ -234,7 +234,11 @@ affiche 5.1 (ADR-003) : l'appel échoue, sans message, et aucun thème ne s'affi
   un thème d'amateur, pour Lautus dont Lunar et Mizu descendent, et l'allure de Windows 10 pour Modern.
 - **`comctl32` versions 5.82 et 6** (`WINDOWS\winsxs`) : la 6 a les contrôles qu'un thème dessine. Sans elle, les boutons des
   dialogues et le bouton Démarrer restent classiques. La 5.82 va avec : un programme sans manifeste la demande dès que ce
-  répertoire existe, et avec la 6 seule, `minoinit` s'arrêtait pendant l'installation.
+  répertoire existe, et avec la 6 seule, `minoinit` s'arrêtait pendant l'installation. Sans thème choisi aussi, le bouton
+  Démarrer a changé : `explorer` lui demande sa taille idéale (BCM_GETIDEALSIZE), que seule la 6 connaît, et lui donne le
+  logo de ReactOS. Il fait 58 × 22 pixels : 20 de logo et 29 de « Start » en gras, deux de marges chacun, et cinq. Avant,
+  `explorer` se rabattait sur quatre pixels et trois hauteurs de titre, sans logo ; le scénario `logon`, qui lit le bord droit
+  du bouton, suit la nouvelle largeur et vérifie deux pixels du logo.
 - **`MINOTHEM.DLL`** et son entrée `Winlogon\Notify` (`tools/mkhive/mino.inf`).
 
 ### Le vérifier
