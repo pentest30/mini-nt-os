@@ -175,6 +175,8 @@ DWORD WINAPI GuiStartup(void)
     list(FOLDER L"\\*.*");
     contents();
     refusals();
+    /* It ends by an exception once its disc is gone (step 6). */
+    app_no_error_boxes();
     HANDLE child = start_from_disc(loaded);
 
     HANDLE old = open_file(DATA);

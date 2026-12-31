@@ -1,5 +1,10 @@
 # Notes de passation
 
+- **`cd-rom` et `cd-rom-sata` repassent** (`claude/cd1-sans-boite`, M9, `tests/native/cd1.c`). Ils échouaient sur `main` depuis la
+  boîte de message d'XP (NtRaiseHardError) : le programme lancé de l'ancien disque finit par une exception, comme prévu, et sa boîte
+  attendait une réponse que personne ne donne dans ce test.
+  - **Fait** : le programme du CD part sans boîte (`app_no_error_boxes`), comme ceux des bancs. Le noyau n'est pas en cause.
+  - **Vérifié** le 2026-12-31 : les deux scénarios, AMD et Intel.
 - **`installer-finish` repasse : la cible des scénarios ne débordera plus** (`claude/installeur-disque-cible`, M4, `xtask` ;
   [`compat/io-install.md`](compat/io-install.md#la-cible-des-scénarios-suit-la-limite-du-disque-ram-2026-12-31)). Le scénario échouait
   sur `main` depuis la PR 408 : le disque RAM, 2,8 Mio plus grand, va deux fois sur la cible (dans l'ESP, puis déballé), qui n'avait
