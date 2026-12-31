@@ -382,8 +382,8 @@ jobs:
             args: --scenario activate-app --scenario async-activate --scenario enable-window --scenario zorder --scenario set-parent --scenario class-null-instance
             userland: true
             native: true
-          - name: messages sent and waited for, hooks, WH_CBT, FindWindow (M6, M7, M9)
-            args: --scenario send-messages --scenario msg-wait --scenario hooks --scenario cbt-hook --scenario cbt-hook-wnd --scenario find-window
+          - name: messages sent and waited for, WM_COPYDATA, hooks, WH_CBT, FindWindow (M6, M7, M9)
+            args: --scenario send-messages --scenario msg-wait --scenario hooks --scenario cbt-hook --scenario cbt-hook-wnd --scenario find-window --scenario copy-data
             userland: true
             native: true
           - name: timers, hot keys, shell hooks, DeferWindowPos, the work area, the wallpaper, the system colours, the wait for the screen saver (M6, M7)
@@ -468,8 +468,8 @@ jobs:
             userland: true
             native: true
             fsck: true
-          - name: explorer's folders and Start menu, by the keyboard too, "show desktop", OLE's clipboard, Program Files (M6, M7, M9)
-            args: --scenario folder-view --scenario start-programs --scenario start-menu-keys --scenario show-desktop --scenario ole-clipboard --scenario program-files
+          - name: explorer's folders and Start menu, by the keyboard too, "show desktop", an icon near the clock, OLE's clipboard, Program Files (M6, M7, M9)
+            args: --scenario folder-view --scenario start-programs --scenario start-menu-keys --scenario show-desktop --scenario tray-icon --scenario ole-clipboard --scenario program-files
             userland: true
             native: true
             fsck: true

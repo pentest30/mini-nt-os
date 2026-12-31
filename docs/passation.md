@@ -11,6 +11,14 @@
   - **Pas mesuré** : ce que fait Windows 11, dont l'essai aurait changé l'écran du mainteneur ; ReactOS sert de modèle.
   - **Pas fait** : ChangeDisplaySettings(NULL), qui rend l'écran, échoue quand le registre n'a pas de mode : un jeu qui quitte
     ainsi le plein écran sans finir reste en 640×480.
+- **Un programme peut mettre son icône près de l'horloge** (`claude/gracious-swirles-6072fb`, M9, `win32k`, `ntoskrnl`, `abi` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 66). Shell_NotifyIcon échouait : ses données vont à `explorer` par
+  WM_COPYDATA, que Mino ne passait pas d'un processus à l'autre.
+  - **Fait** : WM_COPYDATA vers tout autre thread, 64 Mio au plus.
+  - **Vérifié** le 2026-12-31 : `copy-data` et `tray-icon` (nouveaux, AMD et Intel), qui échouent sur le noyau d'avant ; le premier
+    passe aussi sur Windows 11.
+  - **Pas fait** : les autres messages à pointeur entre processus (WM_SETTEXT, WM_GETTEXT), HWND_BROADCAST envoyé par un
+    programme, et SetCursorPos.
 - **Le scénario `logon` suit le nouveau bouton Démarrer** (`claude/logon-bouton-demarrer`, M6, tests ;
   [`compat/m6-affichage.md`](compat/m6-affichage.md#les-thèmes-visuels)). Il échouait dans la CI de `main` depuis les thèmes
   visuels (PR 399).
@@ -25,8 +33,6 @@
   - **Fait** : FindWindow et FindWindowEx, aux réponses de Windows 11.
   - **Vérifié** le 2026-12-31 : `find-window` et `show-desktop`, qui échouent sur le noyau d'avant ; le premier passe aussi sur
     Windows 11.
-  - **Suite** : l'icône d'un programme près de l'horloge. Shell_NotifyIcon trouve maintenant la barre, mais WM_COPYDATA ne passe
-    pas encore d'un processus à l'autre.
 - **Une démo de jeu ne fige plus Mino** (`claude/ex-minuteurs`, M9, `ex`, `ke`, `ntoskrnl`, `abi` ;
   [`compat/m8-timers.md`](compat/m8-timers.md#les-minuteurs-quon-attend-m9-le-2026-12-31)). Vu par le mainteneur le 2026-12-31. Le jeu
   se rythme avec un minuteur que Mino n'avait pas : son thread, de priorité élevée, tournait sans attendre et prenait tout le

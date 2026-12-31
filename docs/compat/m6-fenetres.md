@@ -2959,9 +2959,9 @@ pinceau dans un BitBlt avec source, NtGdiSetLayout, les chemins de GDI (BeginPat
 coin de l'écran, et un second clic ne ramène rien.
 
 **La cause.** Avant de réduire les fenêtres, `explorer` cherche sa barre des tâches et son bureau par FindWindow, pour les
-laisser en place. NtUserFindWindowEx n'existait pas : il ne trouvait rien, et réduisait la barre avec le reste. Au second clic,
-il cherche s'il reste une fenêtre à réduire. Il prenait son propre bureau pour l'une d'elles, et réduisait encore au lieu de
-rétablir.
+laisser de côté. NtUserFindWindowEx n'existait pas : il ne trouvait rien. Rien ne protégeait plus la barre que son style
+« toujours visible », et il la réduisait avec le reste quand elle l'avait perdu. Au second clic, il cherche s'il reste une
+fenêtre à réduire. Il prenait son propre bureau pour l'une d'elles, et réduisait encore au lieu de rétablir.
 
 **Fait.** `win32k::findwnd` et NtUserFindWindowEx (`sys::class`) : la première fenêtre d'une classe, d'un titre ou des deux,
 parmi les enfants directs d'un parent, dans l'ordre Z, après une fenêtre donnée ou depuis le début.
@@ -2988,8 +2988,48 @@ où elle est, Win+D de nouveau rend sa place à la fenêtre. Les deux échouent 
 
 **Pas établi.** Sans le service, `show-desktop` échoue au second Win+D, mais la barre des tâches y reste en place : elle est
 au-dessus des autres (`WS_EX_TOPMOST`), et `explorer` ne réduit pas une telle fenêtre. Sur la machine du mainteneur, elle ne
-l'était donc plus ce soir-là, et on ne sait pas pourquoi. Avec le service, il la laisse de toute façon de côté.
+l'était donc plus ce soir-là, et on ne sait pas pourquoi. Une piste : il sortait d'un jeu en plein écran, et `explorer` fait
+passer sa barre au fond de l'ordre Z devant un tel programme. Avec le service, il la laisse de toute façon de côté.
 
-**Pas encore.** L'icône d'un programme près de l'horloge. Shell_NotifyIcon trouve maintenant la barre des tâches, mais lui envoie
-ses données par WM_COPYDATA, et Mino ne passe pas encore à un autre processus un message qui porte un pointeur
-(`win32k::sent`).
+**Ensuite.** L'icône d'un programme près de l'horloge : étape 66.
+
+## Étape 66 : l'icône d'un programme près de l'horloge (WM_COPYDATA)
+
+**Vu** le 2026-12-31, en corrigeant « afficher le Bureau » : Shell_NotifyIcon rend FALSE, et aucune icône ne paraît.
+
+**La cause.** `shell32` trouve la barre des tâches d'`explorer` par FindWindow, puis lui envoie les données de l'icône par
+WM_COPYDATA. Leur adresse ne désigne rien dans un autre processus, et win32k y refusait tout message à pointeur.
+
+**Fait.** `win32k::copydata`, pour ce seul message :
+
+- **À l'envoi**, le noyau copie la structure et ses données, 64 Mio au plus. Une taille plus grande ou des données illisibles font
+  échouer l'envoi, avec `ERROR_NOT_ENOUGH_MEMORY` ou `ERROR_NOACCESS`.
+- **Vers tout autre thread**, même du même processus : SendMessageTimeout peut revenir avant que le destinataire lise, et
+  `user32` libère alors les données.
+- **Chez le destinataire**, le noyau prend un bloc de mémoire dans son processus, y met la structure et ses données, appelle sa
+  procédure, puis reprend le bloc. Les autres messages passent par la pile du destinataire. Elle ne grandit que d'une page à la
+  fois : des données de plusieurs pages n'y tiendraient pas.
+- **La copie du noyau part avec le message**, quoi qu'il devienne : délai passé, fenêtre détruite, destinataire mort.
+
+Les réponses sont celles de Windows 11, mesurées le 2026-12-31 par le même programme que le scénario :
+
+| Envoi | Réponse |
+|---|---|
+| Le destinataire meurt dans sa procédure | SendMessageTimeout rend TRUE, et 0 comme valeur |
+| PostMessage, SendNotifyMessage | refusés, `ERROR_MESSAGE_SYNC_ONLY` |
+
+**Écart avec Windows.** Il n'a pas de borne à 64 Mio.
+
+**Vérifié.** Les deux scénarios échouent sur le noyau d'avant et passent avec la correction, sur AMD et Intel :
+
+- `copy-data` (`tests/native/copydat1.c`) : deux processus, de 0 octet à 4 Mio, les refus, un délai passé, une fenêtre détruite,
+  un destinataire tué ; la mémoire du destinataire et du système revient.
+- `tray-icon` (`tests/native/trayico1.c`), dans une session d'`explorer` : l'icône paraît, change et s'en va ; un clic gauche et un
+  clic droit reviennent au programme ; l'icône d'un programme tué disparaît.
+
+**Pas encore.**
+
+- Les autres messages à pointeur vers un autre processus (WM_SETTEXT, WM_GETTEXT).
+- HWND_BROADCAST envoyé par un programme, par lequel `explorer` annonce une nouvelle barre des tâches (« TaskbarCreated »).
+- SetCursorPos d'un programme (NtUserCallTwoParam 0x6F) : la souris ne bouge pas. `tray-icon` ne s'en sert donc pas, QEMU amène la
+  souris sur l'icône. `win32k::mouse::set_cursor_pos` existe déjà, pour déplacer une fenêtre au clavier.
