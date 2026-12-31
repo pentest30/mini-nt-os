@@ -2,9 +2,11 @@
 # docs/compat/m8-carte-3d.md): what a game's frames cost Direct3D 9, beyond
 # the scene of d3d9-fps. First draws with new pixel shaders (ps_2_0), new
 # settings of the texture stages, new blending and depth states, each shown
-# twice: the same pixel both times, the one computed for the shaders. Then a
-# scene of 340 draw calls, 300 of them with their own textures and
-# transform, with fog and blended quads, its longest frame printed.
+# twice: the same pixel both times, the one computed for the shaders. Then 400
+# squares, each written then drawn, by DrawPrimitiveUP and in the program's own
+# buffers, the colour of each checked: by the card, one that waits for the
+# host's GPU fails. Then a scene of 340 draw calls, 300 of them with their own
+# textures and transform, with fog and blended quads, its longest frame printed.
 # QEMU's card has no 3D: the ICD chooses llvmpipe, and the probe runs once.
 # Where a card draws (VirtualBox, by hand: `cargo xtask image --icd
 # --initial-command D3D3.EXE`), it runs again with GALLIUM_DRIVER=llvmpipe.
@@ -20,6 +22,10 @@ expect = [draws] llvmpipe: adapter
 expect = [draws] llvmpipe: first draws of 12 pixel shaders:
 expect = [draws] llvmpipe: first draws of 12 settings of the texture stages:
 expect = [draws] llvmpipe: first draws of 12 blending and depth states:
+expect = [draws] llvmpipe: small draws, DrawPrimitiveUP:
+expect = [draws] llvmpipe: small draws, DrawPrimitiveUP after 0.3 s:
+expect = [draws] llvmpipe: small draws, a buffer of 64 KiB filled as it goes:
+expect = [draws] llvmpipe: small draws, a buffer of 1 MiB thrown away:
 expect = [draws] llvmpipe: the scene, 340 draws and 28880 triangles:
 expect = [draws] llvmpipe: SCREEN: the scene shows
 expect = [draws] llvmpipe: ends

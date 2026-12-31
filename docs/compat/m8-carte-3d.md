@@ -275,7 +275,7 @@ la carte perdue. Le noyau écrit à côté quelle commande il a refusée, et pou
 **Ce qui vient de Mesa, et ce qui est de Mino.**
 
 - `svga` et huit fichiers de sa couche système (`winsys/svga/drm` : tampons, surfaces, requêtes, shaders, lots de
-  commandes) servent tels que VMware les a écrits, sous MIT, à quinze modifications près (`icd::svga::PATCHES`).
+  commandes) servent tels que VMware les a écrits, sous MIT, à dix-sept modifications près (`icd::svga::PATCHES`).
 - Les fichiers qui parlaient à Linux sont remplacés par ceux de Mino (`xtask/icd-src/svga-winsys/`, un millier de
   lignes de C) : les demandes de `\Device\Svga0` (`mino_device.c`), les barrières (`mino_fence.c`), l'image vers la
   fenêtre (`mino_present.c`), l'ouverture (`mino_screen.c`). `icd-build` les copie dans l'arbre de Mesa.
@@ -578,6 +578,87 @@ pilote, démarré par `startvm` :
    image prend 0,5 ms, et pendant que la relecture attend la carte, un autre thread calcule.
 4. **Pas mesuré** : la campagne, une autre résolution que 640×480, la machine dans sa fenêtre, comme on y joue, et Quake,
    le second jeu de l'étape.
+
+## Les petits dessins, et deux corrections du pilote
+
+**Un jeu qui dessine par très petits morceaux affichait une image par seconde par la carte** (vu le 2026-12-31, VirtualBox 7.2.22,
+un processeur). La démo d'un jeu de course de 2005, installée par le mainteneur sur son PC, restait plus d'une minute sur chacun de
+ses premiers écrans de texte. Ni le jeu ni le noyau n'étaient en cause : le pilote `svga` de Mesa, réglé pour VMware et pour des
+images rapides, a deux habitudes qui coûtent cher dans VirtualBox. Elles sont corrigées dans `icd::svga::PATCHES`.
+
+Le jeu écrit ses textes lettre par lettre, par `DrawPrimitiveUP` : 1 700 à 2 200 rectangles par image, de 128 à 192 octets chacun.
+Direct3D 9 les range dans un tampon à lui, deux fois plus grand que le plus grand de ces dessins, 192 octets ici : il le jette donc
+à presque chaque dessin (`D3DLOCK_DISCARD`), et wined3d le renvoie alors en entier.
+
+### Une mise à jour partielle attend la carte de l'hôte
+
+- Mesa arrondit la taille d'un tampon à la puissance de deux, 256 octets, mais ne met à jour que la part du programme, 192.
+- **VirtualBox met à jour une surface entière sans attendre, et une partie d'une surface seulement après que la carte de l'hôte a fini
+  tout ce qui précède.** Chaque petit dessin vidait donc la file de la carte.
+- **La correction** (`svga_resource_buffer_upload.c`) : quand tout ce que le programme a du tampon est à renvoyer, le reste de
+  l'arrondi part aussi, jusqu'à 256 Kio.
+
+Un noyau d'essai, qui n'est pas dans le dépôt, a élargi lui-même les mises à jour dix secondes sur vingt, dans la même partie
+(wined3d sans son second thread, `csmt = 0`) :
+
+| Mises à jour | Dessins en 10 s | Images en 10 s | Temps de la carte par dessin |
+|---|---|---|---|
+| telles que Mesa les donne | 21 000 à 23 000 | 9 à 12 | 423 µs |
+| élargies à toute la surface | 100 000 à 105 000 | 45 à 77 | 41 µs |
+
+### Des tampons rendus trop tôt
+
+- Un tampon jeté en demande un autre, que la carte ne lit pas encore. Mesa garde ceux qui se libèrent pour les redonner, mais les
+  rend au noyau au bout de **0,1 seconde** sans usage.
+- Quand une image dure plus que cela, ils partent avant de resservir. Le noyau en refait autant, chacun avec deux ordres à la
+  carte et une projection de mémoire, ce qui ralentit encore l'image : le jeu restait au fond de ce cercle. Dans le même écran de texte :
+  7 400 ordres du noyau en 10 s, 4,4 s de travail pour la carte. Sur l'écran d'accueil, à 24 images par seconde et autant de dessins
+  par seconde, il n'y en a que 9.
+- **La correction** (`vmw_screen_pools.c`) : 2 secondes au lieu de 0,1. La réserve garde sa borne de 64 Mio.
+
+### Ce que ça donne
+
+`D3D3.EXE` mesure maintenant ces dessins : 400 carrés par image, chacun écrit puis dessiné, la couleur de chacun vérifiée. Le
+2026-12-31, un processeur, la machine démarrée directement et tenue sur les cœurs rapides de l'hôte (0 à 3), un run de chaque
+pilote, en microsecondes par dessin :
+
+| 400 petits dessins par image | Ancien pilote | Corrigé |
+|---|---|---|
+| `DrawPrimitiveUP` | 470 | 107 |
+| le même, après 0,3 s de pause entre deux images | 594 | 92 |
+| un tampon de 96 Kio jeté à chaque dessin (128 pour la carte) | 780 | 200 |
+| un tampon de 64 Kio jeté à chaque dessin | 126 | 138 |
+| un tampon de 64 Kio rempli au fur et à mesure (`D3DLOCK_NOOVERWRITE`) | 62 | 69 |
+| un tampon de 1 Mio jeté à chaque dessin | 881 | 779 |
+
+- Les trois premières lignes montrent les deux défauts. Les trois autres, que Mesa donnait déjà en entier ou que la carte n'attend
+  pas, n'ont pas changé, au bruit d'un run près.
+- **La sonde échoue par la carte** si `DrawPrimitiveUP` prend plus de 400 µs, avec ou sans pause. L'ancien pilote n'est jamais
+  descendu sous 469. Le nouveau a donné 202 et 258 (avec la pause) dans une machine démarrée par `VBoxManage startvm`, et 323 au
+  plus, sur un hôte qui compilait.
+- **Elle ne sépare pas les deux défauts** : le premier suffit à faire échouer l'ancien pilote, et la ligne de la pause garde la
+  correction du second sans qu'un run l'ait vue échouer sans elle. Ce qui montre le second est le jeu, dans les écrans de texte : avec
+  les mises à jour élargies par le noyau d'essai et l'ancienne réserve, 7 200 à 9 200 ordres du noyau en 10 s (machine démarrée par
+  `VBoxManage startvm`) ; avec les deux corrections, 0 à 25 (sur les cœurs rapides).
+- Un gros tampon jeté à chaque dessin reste cher, et ces corrections n'y changent rien.
+
+Le jeu, au même endroit avec chaque pilote, sur la même machine et le même noyau (celui de mesure), un run chacun, réglages par
+défaut :
+
+| | Ancien pilote | Corrigé |
+|---|---|---|
+| Écrans de texte, images par seconde | 1 | 4 à 7 |
+| Du lancement au film, qui vient après eux, sans rien toucher | encore sur ces écrans à 165 s | moins de 50 s |
+| Menu principal, images par seconde | 12 | 23 à 25 |
+| La course, images par seconde | 4 à 7 | 15 à 18 |
+| 34 s au volant, au chrono du jeu | 13 s : au ralenti | 32 s |
+| Mises à jour partielles par image, dans la course | 170 à 260 | 8 à 10 |
+
+- Les mises à jour partielles qui restent n'ont pas été regardées une à une.
+- **Le reste ne bouge pas** : `GL1.EXE` par la carte (le triangle juste au pixel près) ; *Ghost Recon* 1.4, de son menu à une mission
+  d'entraînement, images justes ; `opengl-triangle`, `d3d9-triangle` et `d3d9-draws` par llvmpipe, sous WHPX.
+- **Ce qui limite ensuite n'est pas corrigé ici.** wined3d dessine depuis un second thread (`csmt`), qui n'a pas de processeur à lui
+  sur une machine qui n'en a qu'un : sans lui, la même course va à 21 à 23 images par seconde, et les écrans de texte à 9 à 12.
 
 ## Pourquoi trois modes seulement
 

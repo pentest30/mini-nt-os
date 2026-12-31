@@ -3,7 +3,7 @@
    800x600. D3D2.EXE draws the same frame again and again; a game also draws
    with shaders and states never seen before, which each driver compiles at
    their first draw (the long stops of Ghost Recon by llvmpipe), and makes
-   many draw calls. Two measures:
+   many draw calls. Three measures:
 
    - first draws: of new pixel shaders (ps_2_0, whose constants change at each
      run, so that no cache of the host has seen them), of new settings of the
@@ -12,6 +12,15 @@
      time less the second's is what the newness costs. The pixel shown must be
      the same both times, the background's never, and the shaders' is
      computed;
+   - small draws: 400 squares, each written then drawn, as a game shows a text
+     letter by letter. By DrawPrimitiveUP, whose small buffer d3d9 throws away
+     at nearly each draw, then again after a pause between two frames, which
+     Mesa's free buffers must outlast; in one buffer filled as it goes
+     (D3DLOCK_NOOVERWRITE); in a buffer thrown away at each square
+     (D3DLOCK_DISCARD), of three sizes. VirtualBox waits for its GPU before it
+     updates a part of a buffer, and Mesa makes the card's buffers a power of
+     two: those of another size must go whole too (xtask/src/icd/svga.rs). The
+     colour of each square is checked;
    - a scene as a game makes them: 300 patches of ground of 96 triangles, each
      with its textures and its transform, fog, 40 blended quads, the camera
      moving. The frames are not waited for one by one: wined3d holds the
@@ -33,6 +42,16 @@
 /* Of each kind of first draw. */
 #define NEW 12
 #define BACKGROUND D3DCOLOR_XRGB(0, 0, 64)
+
+/* The squares of the small draws, in rows of ACROSS, STEP pixels apart. */
+#define SQUARES 400
+#define ACROSS 25
+#define STEP 24
+#define SMALL_US 1500000.0
+#define SMALL_FRAMES 30
+#define SMALL_PAUSES 6
+/* What the card's DrawPrimitiveUP may cost, in microseconds. */
+#define SMALL_LIMIT_US 400
 
 #define PATCHES_X 20
 #define PATCHES_Z 15
@@ -65,6 +84,13 @@ typedef struct {
     DWORD colour;
     float u, v, u2, v2;
 } VERTEX;
+
+/* Four of them are 80 bytes, in the buffer of 144 that d3d9 made for four
+   FLAT, and the card of 256. */
+typedef struct {
+    float x, y, z, rhw;
+    DWORD colour;
+} SPOT;
 
 typedef union {
     float value;
@@ -374,6 +400,119 @@ static void new_states(void)
     state(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
     state(D3DRS_ZWRITEENABLE, TRUE);
     report_first("blending and depth states", &times);
+}
+
+/* ---- Small draws ---- */
+
+/* Another at each square and at each frame, never the background. */
+static DWORD square_colour(int square, int frame)
+{
+    int green = 40 + (square * 7 + frame * 31) % 200, red = 40 + (square / ACROSS * 12 + frame * 5) % 200;
+    return D3DCOLOR_XRGB(red, green, 128 + square % 100);
+}
+
+static void make_square(SPOT *corners, int square, int frame)
+{
+    int corner;
+    for (corner = 0; corner < 4; corner++) {
+        corners[corner].x = (float)(STEP * (square % ACROSS) + (corner & 1 ? 16 : 4));
+        corners[corner].y = (float)(STEP * (square / ACROSS) + (corner & 2 ? 16 : 4));
+        corners[corner].z = 0.5f;
+        corners[corner].rhw = 1.0f;
+        corners[corner].colour = square_colour(square, frame);
+    }
+}
+
+/* One frame: by DrawPrimitiveUP without a buffer, else in `buffer`, thrown
+   away before each square, or, if it `fills`, before the first only. */
+static void draw_squares(IDirect3DVertexBuffer9 *buffer, BOOL fills, int frame)
+{
+    SPOT corners[4], *at;
+    int square;
+    clear();
+    must(IDirect3DDevice9_BeginScene(device), "BeginScene");
+    for (square = 0; square < SQUARES; square++) {
+        UINT first = fills ? 4 * square : 0;
+        if (!buffer) {
+            make_square(corners, square, frame);
+            must(IDirect3DDevice9_DrawPrimitiveUP(device, D3DPT_TRIANGLESTRIP, 2, corners, sizeof(SPOT)),
+                 "a square by DrawPrimitiveUP");
+            continue;
+        }
+        must(IDirect3DVertexBuffer9_Lock(buffer, first * sizeof(SPOT), sizeof(corners), (void **)&at,
+                                         first ? D3DLOCK_NOOVERWRITE : D3DLOCK_DISCARD),
+             "the lock of a square");
+        make_square(at, square, frame);
+        must(IDirect3DVertexBuffer9_Unlock(buffer), "the unlock of a square");
+        must(IDirect3DDevice9_DrawPrimitive(device, D3DPT_TRIANGLESTRIP, first, 2), "a square of a buffer");
+    }
+    must(IDirect3DDevice9_EndScene(device), "EndScene");
+    present();
+}
+
+/* The colours of the last frame's squares, one by one. */
+static void check_squares(const char *what, int frame)
+{
+    HDC dc = GetDC(window);
+    int square;
+    for (square = 0; square < SQUARES; square++) {
+        DWORD wanted = square_colour(square, frame);
+        COLORREF found = GetPixel(dc, STEP * (square % ACROSS) + 10, STEP * (square / ACROSS) + 10);
+        if (found != RGB((wanted >> 16) & 0xFF, (wanted >> 8) & 0xFF, wanted & 0xFF)) {
+            DbgPrint(TAG "%s: %s: square %d is %06lx, its colour %06lx (red first)\n", name, what, square, found, wanted);
+            fail("a square's colour", square);
+        }
+    }
+    ReleaseDC(window, dc);
+}
+
+/* `bytes` of a buffer of the program's, 0 for DrawPrimitiveUP; `pause`
+   milliseconds between two frames, not counted. */
+static ULONG measure_squares(const char *what, UINT bytes, BOOL fills, DWORD pause)
+{
+    IDirect3DVertexBuffer9 *buffer = 0;
+    double start, took = 0;
+    ULONG each;
+    int frames = 0;
+    must(IDirect3DDevice9_SetFVF(device, D3DFVF_XYZRHW | D3DFVF_DIFFUSE), "SetFVF");
+    if (bytes) {
+        must(IDirect3DDevice9_CreateVertexBuffer(device, bytes, D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY,
+                                                 D3DFVF_XYZRHW | D3DFVF_DIFFUSE, D3DPOOL_DEFAULT, &buffer, 0),
+             "CreateVertexBuffer(DYNAMIC)");
+        must(IDirect3DDevice9_SetStreamSource(device, 0, buffer, 0, sizeof(SPOT)), "SetStreamSource");
+    }
+    draw_squares(buffer, fills, 0);
+    wait_frame();
+    do {
+        if (pause) Sleep(pause);
+        start = now();
+        draw_squares(buffer, fills, ++frames);
+        pump();
+        if (pause || frames == SMALL_FRAMES || took + now() - start >= SMALL_US) wait_frame();
+        took += now() - start;
+    } while (frames < (pause ? SMALL_PAUSES : SMALL_FRAMES) && took < SMALL_US);
+    wait_frame();
+    check_squares(what, frames);
+    each = (ULONG)(took / ((double)frames * SQUARES) * 10.0);
+    DbgPrint(TAG "%s: small draws, %s: %lu.%lu us each, in %d frames\n", name, what, each / 10, each % 10, frames);
+    if (buffer) {
+        must(IDirect3DDevice9_SetStreamSource(device, 0, 0, 0, 0), "SetStreamSource(0)");
+        IDirect3DVertexBuffer9_Release(buffer);
+    }
+    return each / 10;
+}
+
+static void small_draws(BOOL card)
+{
+    ULONG each = measure_squares("DrawPrimitiveUP", 0, FALSE, 0);
+    ULONG paused = measure_squares("DrawPrimitiveUP after 0.3 s", 0, FALSE, 300);
+    measure_squares("a buffer of 64 KiB filled as it goes", 64 * 1024, TRUE, 0);
+    measure_squares("a buffer of 64 KiB thrown away", 64 * 1024, FALSE, 0);
+    measure_squares("a buffer of 96 KiB thrown away", 96 * 1024, FALSE, 0);
+    measure_squares("a buffer of 1 MiB thrown away", 1024 * 1024, FALSE, 0);
+    if (card && each > SMALL_LIMIT_US) fail("DrawPrimitiveUP waits for the GPU, us", each);
+    if (card && paused > SMALL_LIMIT_US) fail("the buffers did not last a pause, us", paused);
+    must(IDirect3DDevice9_SetFVF(device, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX2), "SetFVF");
 }
 
 /* ---- The scene ---- */
@@ -691,6 +830,7 @@ static void child(void)
     new_shaders();
     new_stages();
     new_states();
+    small_draws(driver == CARD);
     scene();
     {
         /* The last frame stays in the window for a while. */

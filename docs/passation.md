@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **Un jeu qui dessine par petits morceaux n'attend plus la carte à chaque dessin** (`claude/icd-tampon-entier`, M8, l'ICD, `xtask`,
+  `tests/native` ; [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#les-petits-dessins-et-deux-corrections-du-pilote)). Vu par le
+  mainteneur le 2026-12-31 : une démo de jeu de course affichait une image par seconde.
+  - **La cause**, dans le pilote `svga` de Mesa, réglé pour VMware : VirtualBox attend sa carte à chaque mise à jour partielle d'un
+    tampon, que Mesa fait partielle en arrondissant sa taille ; et Mesa rendait ses tampons libres au bout de 0,1 s.
+  - **Fait** : deux modifications de plus dans `icd::svga::PATCHES`. Un petit dessin passe de 470 à 107 µs.
+  - **Vérifié** le 2026-12-31 dans VirtualBox : `D3D3.EXE`, qui mesure ces dessins et échoue avec l'ancien pilote ; la démo, de ses
+    menus à la course, qui passe de 4 à 7 images par seconde à 15 à 18.
+  - **Suite** : sans le second thread de wined3d (`csmt`), la même course va à 21 à 23 images par seconde sur un processeur. En faire
+    le réglage de Mino sur une machine à un processeur reste à décider, une fois mesuré à plusieurs.
+  - **À faire sur chaque PC qui a l'ICD** : `cargo xtask icd-build` (44 minutes ici), sinon les scénarios `requires = icd` sont sautés.
 - **`app-gimp` échoue sur `main`, cause inconnue** (M7, à faire). Vu le 2026-12-31 : GIMP s'installe, s'ouvre, fait tout son
   parcours, mais sa boîte à outils (« Toolbox ») n'est pas encore là quand le banc relève les fenêtres, 10 s après la fenêtre
   principale. Une fois, elle ne l'était pas 25 s après.

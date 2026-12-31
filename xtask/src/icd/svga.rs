@@ -175,6 +175,37 @@ pub const PATCHES: &[Patch] = &[
              if (0 && sbuf->dma.flags.discard) {\n      struct svga_3d_invalidate_gb_image *cicmd",
         count: 1,
     },
+    // Mesa gives a free buffer back after 0.1 s without a use. A slow frame
+    // takes longer: a game of 2 000 small draws a frame lost its buffers before
+    // it needed them again, and spent more than a third of its time to have the
+    // kernel make others, which slowed it further
+    // (docs/compat/m8-carte-3d.md). 64 MiB of them at most, as before.
+    Patch {
+        file: "src/gallium/winsys/svga/drm/vmw_screen_pools.c",
+        from: "      pb_cache_manager_create(vws->pools.gmr, 100000, 2.0f,\n",
+        to: "      /* Mino: 2 s, not 0.1 s, which a slow frame takes. */\n      \
+             pb_cache_manager_create(vws->pools.gmr, 2000000, 2.0f,\n",
+        count: 1,
+    },
+    // The driver rounds a buffer's size up to a power of two, and updates only
+    // the program's part. VirtualBox updates a whole buffer at once, but a part
+    // of one after its GPU has done all that comes before: some 0.4 ms at each
+    // DrawPrimitiveUP of Direct3D 9, which throws away a buffer of 192 bytes in
+    // 256 (docs/compat/m8-carte-3d.md). The rest of the buffer goes too, up to
+    // 256 KiB of it: some 0.17 ms by what D3D3.EXE measures between 64 KiB and
+    // 1 MiB, less than the wait.
+    Patch {
+        file: "src/gallium/drivers/svga/svga_resource_buffer_upload.c",
+        from: "         box->d = 1;\n\n         assert(box->x <= sbuf->b.width0);\n         \
+               assert(box->x + box->w <= sbuf->b.width0);\n",
+        to: "         box->d = 1;\n\n         assert(box->x <= sbuf->b.width0);\n         \
+             assert(box->x + box->w <= sbuf->b.width0);\n\n         \
+             /* Mino: all that the program has of the buffer: all that the card has\n          \
+             * too. VirtualBox waits for its GPU before it updates a part. */\n         \
+             if (box->w == sbuf->b.width0 && sbuf->key.size.width - box->w <= 256 * 1024)\n            \
+             box->w = sbuf->key.size.width;\n",
+        count: 1,
+    },
     Patch {
         file: "src/gallium/drivers/svga/svga_pipe_blit.c",
         from: "   struct svga_texture *dtex, *stex;\n\n   \
