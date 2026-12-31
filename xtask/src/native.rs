@@ -102,6 +102,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["sbctl1.c"], "SBCTL1.EXE", Toolchain::MinGwWin32),
     (&["hotkey1.c"], "HOTKEY1.EXE", Toolchain::MinGwWin32),
     (&["display1.c"], "DISPLAY1.EXE", Toolchain::MinGwWin32),
+    (&["fullscr1.c"], "FULLSCR1.EXE", Toolchain::MinGwWin32),
     (&["display2.c"], "DISPLAY2.EXE", Toolchain::MinGwWin32),
     (&["destroy1.c"], "DESTROY1.EXE", Toolchain::MinGwWin32),
     (&["activate1.c"], "ACTIVATE1.EXE", Toolchain::MinGwWin32),

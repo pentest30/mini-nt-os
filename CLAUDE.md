@@ -482,7 +482,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `desk.cpl` et `rundll32.exe` sur le disque ; `screen-size = L H` dans un scénario ; scénarios `display-mode`
   (`tests/native/display1.c`), `display-panel` (`tests/native/display2.c` : le panneau Affichage au clavier passe
   l'écran à 640×480) et `display-desktop` (le même panneau ouvert depuis le bureau d'`explorer` par Win+R et
-  « control desk.cpl,,3 » ; la barre des tâches suit) : **le troisième critère du M6 est coché**.
+  « control desk.cpl,,3 » ; la barre des tâches suit) : **le troisième critère du M6 est coché**. Un programme en plein
+  écran (CDS_FULLSCREEN) qui finit, même par une exception, rend l'écran : `display_settings::Screen` retient le dernier
+  processus qui l'a demandé, et `process_ended` revient au mode du bureau depuis son dernier thread, qui n'a plus de bureau et
+  n'est pas forcément un thread GUI (WM_DISPLAYCHANGE sans attente) ; scénario `full-screen-end`
+  (`tests/native/fullscr1.c`).
   M6, étape 45 : le presse-papiers (`win32k::clipboard`, `sys::clipboard`) : un par station
   (`WindowStation::with_clipboard`, `winsta::stations`), ses données dans des objets `TYPE_CLIPDATA`
   (NtUserConvertMemHandle, NtUserCreateLocalMemHandle) ; OpenClipboard par fenêtre, EmptyClipboard

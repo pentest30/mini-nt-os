@@ -71,6 +71,7 @@ QueryPerformanceCounter@4
 QueryPerformanceFrequency@4
 UnmapViewOfFile@4
 ResetEvent@4
+SetErrorMode@4
 SetEvent@4
 SetLastError@4
 SetNamedPipeHandleState@16
