@@ -23,12 +23,15 @@
 # 9. a child that dies of an exception nobody handles.
 # Then QEMU's screen: 1280x800 again, the program's green window in its
 # corner, and the desktop repainted where the child's window was (a change of
-# mode clears the video memory: black otherwise).
-features = test-smss
+# mode clears the video memory: black otherwise). The last thread of step 3 is
+# not made a GUI thread as it ends: it would have no desktop.
+# `interactive`: on a slow host, the nine steps take longer than the 10 s that
+# the probe gives a program.
+features = test-smss, interactive
 requires = userland, native
 initial-command = FULLSCR1.EXE
 cpus     = default, intel
-timeout  = 120
+timeout  = 300
 
 expect = [full] on WinSta0\Default, the screen 1280x800
 expect = [full] step 1: the screen 640x480
@@ -53,6 +56,7 @@ expect = [full] step 9: ended (c0000005), the screen 1280x800; metrics 1280x800,
 expect = [full] done
 
 forbid = *** STOP:
+forbid = win32k: no startup desktop for thread
 
 screen-size = 1280 800
 screen = 0 0 5A7EDC

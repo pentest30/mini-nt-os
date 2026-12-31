@@ -2134,8 +2134,8 @@ hors de l'écran, jusqu'au redémarrage. La documentation publique de ChangeDisp
 CDS_FULLSCREEN temporaire, sans dire ce qu'il devient à la fin du programme ; ReactOS le défait à ce moment, et sert de
 spécification. Rien n'a été mesuré sur Windows 11 : l'essai aurait changé l'écran du mainteneur. Le dernier thread du
 processus a quitté son bureau et peut n'avoir jamais appelé `user32` : le retour ne passe donc par rien qui le convertirait en
-thread GUI, ce qui rappellerait un mode utilisateur qu'il n'a plus (`paint::same_thread`), et les DC de l'écran reçoivent
-la taille du nouvel écran, pas celle du bureau du thread (`dce::reset_screen_dcs`). Le thread d'entrée brute est réveillé comme à tout
+thread GUI, sans bureau, que rien ne déferait ensuite (`paint::same_thread`), et les DC de l'écran reçoivent la taille du
+nouvel écran, pas celle du bureau du thread (`dce::reset_screen_dcs`). Le thread d'entrée brute est réveillé comme à tout
 changement : la souris partagée de VirtualBox ([vbox.md](vbox.md)) devrait revenir avec le mode, ce qui n'a pas été essayé.
 
 Pas encore : plusieurs écrans, le panoramique (`dmPanningWidth`), ClipCursor ; ChangeDisplaySettings(NULL) sans mode dans
@@ -2178,14 +2178,21 @@ lui-même (5), ni quand le programme a demandé depuis un mode sans CDS_FULLSCRE
 Tests : hôte (`abi::display` : le `DEVMODEW` relu de ses octets, les textes bornés ; `bochs-dispi` : les modes dans
 les limites et la mémoire, celui du départ à sa place ; `hal::pci` : les barres de mémoire ; `display_settings` : le
 nom du périphérique, le mode cherché, un mode en `DEVMODEW`, à qui est l'écran ; `sys::display` : les valeurs du registre ;
-`bitblt` : la couleur transparente ; `xtask` : `screen-size`) ; `display-mode` et `display-panel` sur AMD et Intel.
+`bitblt` : la couleur transparente ; `xtask` : `screen-size`) ; `display-mode`, `display-panel` et `full-screen-end`
+sur AMD et Intel.
 Quatorze mutations font échouer `display-mode` chacune : les métriques, le moniteur, les capacités de l'écran non
 mis à jour, le pointeur non borné, les fenêtres des bureaux non redimensionnées, aucun WM_DISPLAYCHANGE,
 WM_DISPLAYCHANGE au seul thread appelant, le bureau non repeint (l'écran noir à la capture), toute profondeur
 acceptée, CDS_NORESET seul accepté, CDS_TEST qui change le mode, le registre non écrit, aucun moniteur énuméré, le
 pilote qui garde son mode. Quatre font échouer `display-panel` : sans EnableWindow, sans TransparentBlt, le
 registre non écrit, le pilote qui garde son mode. Deux font échouer `display-desktop` : sans WM_DISPLAYCHANGE (la
-barre des tâches reste en bas de l'ancien écran, hors du nouveau), le pilote qui garde son mode. @MUT@
+barre des tâches reste en bas de l'ancien écran, hors du nouveau), le pilote qui garde son mode. Onze font échouer
+`full-screen-end` : aucun retour à la fin du processus, le premier programme qui garde l'écran quand un second le demande,
+un mode demandé sans CDS_FULLSCREEN qui laisse l'écran à son tenant, le mode déjà en cours ignoré, un programme qui a rendu
+l'écran et le tient encore, aucun WM_DISPLAYCHANGE, WM_DISPLAYCHANGE au seul bureau du thread qui finit (il n'en a plus),
+rien de mis à jour (métriques, moniteur, bureau, DC), les DC de l'écran vides, rien de repeint (l'écran noir à la capture),
+le thread qui finit converti en thread GUI (le journal : « no startup desktop for thread »). Le scénario demande
+`interactive` : sans elle, la sonde de `smss` arrête le programme au bout de 10 s, trop peu sur un PC chargé.
 
 ## Étape 45 : le presse-papiers (OpenClipboard, SetClipboardData, GetClipboardData, la chaîne des visionneuses)
 

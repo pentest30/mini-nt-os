@@ -250,8 +250,8 @@ jobs:
             args: --scenario stuck-dialog
             userland: true
             native: true
-          - name: display modes, the screen after a full-screen program, EnumDisplayDevicesA with NT 4's structure (M6, ADR-032, AMD + Intel)
-            args: --scenario display-mode --scenario full-screen-end
+          - name: display modes, EnumDisplayDevicesA with NT 4's structure (M6, ADR-032, AMD + Intel)
+            args: --scenario display-mode
             userland: true
             native: true
           - name: file rename, MoveFileEx and FileRenameInformation (M8, AMD + Intel)
@@ -443,8 +443,8 @@ jobs:
             userland: true
             native: true
             fsck: true
-          - name: the Display panel, opened by a program and from the desktop (M6)
-            args: --scenario display-panel --scenario display-desktop
+          - name: the Display panel, opened by a program and from the desktop, the screen after a full-screen program (M6)
+            args: --scenario display-panel --scenario display-desktop --scenario full-screen-end
             userland: true
             native: true
             fsck: true

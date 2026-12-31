@@ -5,7 +5,9 @@
   mourait d'une exception. Le bureau restait en 640×480, la barre des tâches hors de l'écran, jusqu'au redémarrage.
   - **Fait** : Mino retient le processus qui a pris l'écran (CDS_FULLSCREEN). À sa fin, normale ou non, l'écran revient au
     mode du bureau, et chaque fenêtre l'apprend. Un mode choisi depuis par un autre programme reste.
-  - **Vérifié** le 2026-12-31 : @VERIF@
+  - **Vérifié** le 2026-12-31 : `full-screen-end` échoue sur le noyau d'avant et passe avec la correction, AMD et Intel, comme
+    `display-mode`, `display-panel` et `destroy` ; onze mutations ; les tests unitaires de `win32k`. Un essai à part, depuis le
+    bureau d'`explorer` : un programme meurt en plein écran, la barre des tâches revient en bas.
   - **Pas mesuré** : ce que fait Windows 11, dont l'essai aurait changé l'écran du mainteneur ; ReactOS sert de modèle.
   - **Pas fait** : ChangeDisplaySettings(NULL), qui rend l'écran, échoue quand le registre n'a pas de mode : un jeu qui quitte
     ainsi le plein écran sans finir reste en 640×480.
