@@ -297,6 +297,9 @@ Lu dans `uxtheme`, `comctl32` 6 et `explorer` de ReactOS 0.4.16 ; les tests de `
 - **Le titre découpe la fenêtre** : ses pixels magenta sont les coins ôtés. Il est donc opaque, comme les boutons, que `uxtheme`
   repeint sans repeindre le titre dessous.
 - **Une image s'étire sans être lissée** : le dégradé d'un titre est dans une image de 256 pixels de large.
+- **La police des boutons de la barre des tâches** se dit dans le thème. L'horloge d'`explorer` détruit, au changement de thème,
+  la police qu'elle partage avec eux (`CTrayClockWnd::OnThemeChanged`). Sans `Font` dans `[TaskBand::Toolbar.Button]`, leur
+  texte passait à la police « System », grasse et plus grande, jusqu'à la session suivante ; Lautus en donne une aussi.
 - **Le bouton Démarrer** : `explorer` y pose le logo de ReactOS et un texte par-dessus l'image du thème. Les marges du thème
   mettent cette place hors du bouton. Le mot « Start » est donc dans l'image : une traduction ne le changera pas.
 
@@ -304,10 +307,6 @@ Lu dans `uxtheme`, `comctl32` 6 et `explorer` de ReactOS 0.4.16 ; les tests de `
 
 - Le menu Démarrer reste carré, avec sa bande « ReactOS » : `explorer` le peint sans thème, aux couleurs du système.
 - Les icônes et les curseurs sont ceux de ReactOS.
-- **Le texte des boutons de la barre des tâches est plus gros après « Apply »**, quand on vient du style classique, jusqu'à la
-  session suivante. C'est un défaut d'`explorer` : son horloge détruit, au changement de thème, une police qu'elle partage avec
-  ces boutons (`CTrayClockWnd::OnThemeChanged`), qui passent alors à la police « System ». Un thème ne l'évite qu'en ne disant
-  rien de l'horloge, dont l'heure s'écrirait en noir. Les quatre thèmes de ReactOS en disent quelque chose aussi.
 
 ### Le vérifier
 

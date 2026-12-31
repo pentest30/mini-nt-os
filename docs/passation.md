@@ -7,11 +7,9 @@
     à côté des quatre thèmes de ReactOS. Rien n'est repris d'un thème existant ni d'une police.
   - **Vérifié** le 2026-12-31 : `desktop-sillage` (nouveau, AMD et Intel) et `desktop-theme` ; les tests hôte de `mktheme` et de
     `pe` ; à la main, les fenêtres, les contrôles et le menu Démarrer, puis Lautus et le style classique dans la même session.
-  - **Un défaut d'`explorer`** : après « Apply », le texte des boutons de la barre des tâches est plus gros jusqu'à la session
-    suivante, avec tout thème. La cause est dans `m6-affichage.md`.
   - **À savoir** : il n'est pas choisi d'office. Le mot « Start » est dans l'image du bouton : une traduction ne le changera pas.
-  - **Vu en passant** : le Bloc-notes agrandi reste à sa place, avec ou sans thème. Il donne lui-même cette place à Mino
-    (`ptMaxPosition`) ; ce que Windows 11 en ferait reste à mesurer.
+  - **À diagnostiquer** : le Bloc-notes agrandi garde son coin au lieu d'aller en haut à gauche, avec ou sans thème ; un dossier
+    s'agrandit bien. Une piste : le Bloc-notes donne sa propre place comme place agrandie (`ptMaxPosition`).
   - **Suite** : le choisir par défaut, si le mainteneur le veut, dans sa propre PR. Une douzaine de scénarios du bureau lisent des
     couleurs à l'écran et seraient à revoir.
 - **Un jeu qui meurt en plein écran rend l'écran** (`claude/quirky-roentgen-9574a8`, M6, `win32k`, `ntoskrnl` ;

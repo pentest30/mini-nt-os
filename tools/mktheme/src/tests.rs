@@ -399,6 +399,13 @@ fn the_start_button_has_its_size_and_hides_the_logo() {
     assert_eq!(16 + 6 + task[2] + task[3], PICTURES["task.bmp"].height / 6);
 }
 
+/// `explorer` détruit la police de ces boutons au changement de thème (son
+/// horloge la partage) : sans celle du thème, leur texte serait en « System ».
+#[test]
+fn the_taskbar_buttons_have_their_own_font() {
+    assert_eq!(property("TaskBand", "Toolbar", "Button", "", "Font"), Some("Tahoma, 8"));
+}
+
 /// La luminance relative d'une couleur, sur un million (WCAG 2).
 fn luminance(c: Colour) -> f64 {
     let linear = |v: u8| {
