@@ -1,5 +1,19 @@
 # Notes de passation
 
+- **Mino a son propre thème, « Sillage »** (`claude/theme-sillage`, M6, `tools/mktheme`, `pe`, `xtask` ;
+  [`compat/m6-affichage.md`](compat/m6-affichage.md#sillage-le-thème-de-mino)). Bleu nuit, avec l'arc de lumière du logo en haut
+  de la fenêtre active et de la barre des tâches. Le mainteneur en a validé la maquette le 2026-12-31.
+  - **Fait** : `tools/mktheme` dessine chaque image par du code et fait le `.msstyles` ; `xtask` le met sur les disques du bureau,
+    à côté des quatre thèmes de ReactOS. Rien n'est repris d'un thème existant ni d'une police.
+  - **Vérifié** le 2026-12-31 : `desktop-sillage` (nouveau, AMD et Intel) et `desktop-theme` ; les tests hôte de `mktheme` et de
+    `pe` ; à la main, les fenêtres, les contrôles et le menu Démarrer, puis Lautus et le style classique dans la même session.
+  - **Un défaut d'`explorer`** : après « Apply », le texte des boutons de la barre des tâches est plus gros jusqu'à la session
+    suivante, avec tout thème. La cause est dans `m6-affichage.md`.
+  - **À savoir** : il n'est pas choisi d'office. Le mot « Start » est dans l'image du bouton : une traduction ne le changera pas.
+  - **Vu en passant** : le Bloc-notes agrandi reste à sa place, avec ou sans thème. Il donne lui-même cette place à Mino
+    (`ptMaxPosition`) ; ce que Windows 11 en ferait reste à mesurer.
+  - **Suite** : le choisir par défaut, si le mainteneur le veut, dans sa propre PR. Une douzaine de scénarios du bureau lisent des
+    couleurs à l'écran et seraient à revoir.
 - **Un jeu qui meurt en plein écran rend l'écran** (`claude/quirky-roentgen-9574a8`, M6, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 44). Vu le 2026-12-31 : une démo passait l'écran en 640×480 puis
   mourait d'une exception. Le bureau restait en 640×480, la barre des tâches hors de l'écran, jusqu'au redémarrage.

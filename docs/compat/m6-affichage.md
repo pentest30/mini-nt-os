@@ -291,6 +291,8 @@ Lu dans `uxtheme`, `comctl32` 6 et `explorer` de ReactOS 0.4.16 ; les tests de `
 
 - **Une faute ne se dit pas.** Une image mal nommée laisse un cadre noir, une partie inconnue est sautée. Une liste de couleurs
   vide ferait disparaître du panneau tous les thèmes, pas seulement celui-ci.
+- **Les états d'une image** (au repos, survolé, enfoncé…) sont pris côte à côte, sauf si `ImageLayout=Vertical` le dit. Sans
+  lui, les boutons étaient en miettes sur un bureau de la bonne couleur : le scénario regarde donc les images elles-mêmes.
 - **Une ressource se cherche par dichotomie** : dans le désordre, elle est là et introuvable.
 - **Le titre découpe la fenêtre** : ses pixels magenta sont les coins ôtés. Il est donc opaque, comme les boutons, que `uxtheme`
   repeint sans repeindre le titre dessous.
@@ -300,5 +302,20 @@ Lu dans `uxtheme`, `comctl32` 6 et `explorer` de ReactOS 0.4.16 ; les tests de `
 
 ### Ce qu'un thème ne change pas
 
-Le menu Démarrer reste carré, avec sa bande « ReactOS » : `explorer` le peint sans thème, aux couleurs du système. Les icônes et
-les curseurs sont ceux de ReactOS.
+- Le menu Démarrer reste carré, avec sa bande « ReactOS » : `explorer` le peint sans thème, aux couleurs du système.
+- Les icônes et les curseurs sont ceux de ReactOS.
+- **Le texte des boutons de la barre des tâches est plus gros après « Apply »**, quand on vient du style classique, jusqu'à la
+  session suivante. C'est un défaut d'`explorer` : son horloge détruit, au changement de thème, une police qu'elle partage avec
+  ces boutons (`CTrayClockWnd::OnThemeChanged`), qui passent alors à la police « System ». Un thème ne l'évite qu'en ne disant
+  rien de l'horloge, dont l'heure s'écrirait en noir. Les quatre thèmes de ReactOS en disent quelque chose aussi.
+
+### Le vérifier
+
+- `cargo test -p mktheme` : le fichier produit est relu comme `uxtheme` le lit. Chaque partie que les programmes de ReactOS
+  dessinent a son image et son nombre d'états ; aucune propriété n'est inconnue ; un texte reste lisible sur son fond.
+- `desktop-sillage` : le thème choisi dans le vrai panneau, puis les couleurs de la barre des tâches, du bouton Démarrer, du
+  titre et de deux coins découpés.
+
+À la main, le 2026-12-31 (Intel, WHPX) : les quatre onglets du panneau, le Bloc-notes, un dossier, le menu Démarrer, le bouton de
+fermeture et le bouton Démarrer sous la souris ; un redémarrage, où le thème est encore là ; Lautus, puis « Classic Theme », puis
+Sillage de nouveau.
