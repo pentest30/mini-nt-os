@@ -5,16 +5,14 @@
 //! APC, à l'échéance. En demander une échoue ([`nt_set_timer`]).
 
 use abi::ntstatus::{
-    NtStatus, STATUS_INVALID_PARAMETER_4, STATUS_INVALID_PARAMETER_6, STATUS_NOT_IMPLEMENTED, STATUS_SUCCESS,
-    STATUS_TIMER_RESUME_IGNORED,
+    NtStatus, STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER_4, STATUS_INVALID_PARAMETER_6,
+    STATUS_NOT_IMPLEMENTED, STATUS_SUCCESS, STATUS_TIMER_RESUME_IGNORED,
 };
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 use ex::timer::{Timer, TimerType, TIMER_MODIFY_STATE, TIMER_QUERY_STATE, TIMER_TYPE};
 use ob::{AccessMask, Handle, Object};
 
-/// Les classes de NtQueryTimer demandées sans exister.
-static UNSUPPORTED_CLASSES: super::ClassReport = super::ClassReport::new("NtQueryTimer");
 /// Une routine a été demandée à NtSetTimer, et le journal le dit.
 static ROUTINE_REPORTED: AtomicBool = AtomicBool::new(false);
 
@@ -117,7 +115,7 @@ pub(super) fn nt_cancel_timer(arguments: &[u32]) -> NtStatus {
 /// `STATUS_INVALID_INFO_CLASS`.
 pub(super) fn nt_query_timer(arguments: &[u32]) -> NtStatus {
     if arguments[1] != TIMER_BASIC_INFORMATION {
-        return UNSUPPORTED_CLASSES.report(arguments[1]);
+        return STATUS_INVALID_INFO_CLASS;
     }
     match reference(arguments[0], TIMER_QUERY_STATE) {
         Ok(timer) => {
