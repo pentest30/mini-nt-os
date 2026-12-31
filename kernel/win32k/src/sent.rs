@@ -15,7 +15,9 @@
 //!
 //! Dans un même processus, `lParam` passe tel quel (ses pointeurs y restent
 //! valides) ; vers un autre processus, un message qui porte un pointeur n'est
-//! pas encore traduit (refusé, journalisé une fois). Un message de win32k
+//! pas encore traduit (refusé, journalisé une fois). Seul WM_COPYDATA l'est :
+//! ses données sont copiées à l'envoi, vers tout autre thread, et données au
+//! destinataire dans sa mémoire ([`crate::copydata`]). Un message de win32k
 //! dont `lParam` est un tampon du noyau (WM_WINDOWPOSCHANGING et son
 //! WINDOWPOS, WM_NCCALCSIZE…) emporte une copie du tampon
 //! ([`send_buffer`]) : le thread destinataire l'emballe vers son mode
@@ -57,10 +59,12 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::ntstatus::{NtStatus, STATUS_TIMEOUT, STATUS_WAIT_0};
+use abi::user::WM_COPYDATA;
 use ex::{Event, EventType};
 use hal::sync::KSpinLock;
 use ob::Object;
 
+use crate::copydata::{ClientBlock, CopyData};
 use crate::gui::ThreadInfo;
 use crate::window::LParam;
 
@@ -100,6 +104,9 @@ pub struct SentMessage {
     /// Le tampon du noyau que désigne `lParam`, copié, et si la procédure
     /// y écrit ; le destinataire le prend le temps de la procédure.
     buffer: KSpinLock<Option<(Vec<u8>, bool)>>,
+    /// Les données d'un WM_COPYDATA, copiées chez l'envoyeur ; le
+    /// destinataire les prend pour les mettre dans sa mémoire.
+    copy_data: KSpinLock<Option<CopyData>>,
     /// Signalé à la réponse ; `None` pour SendNotifyMessage, que personne
     /// n'attend.
     done: Option<Arc<Object<Event>>>,
@@ -123,6 +130,7 @@ impl SentMessage {
             reply: KSpinLock::new(None),
             abandoned: AtomicBool::new(false),
             buffer: KSpinLock::new(None),
+            copy_data: KSpinLock::new(None),
             done: waited.then(|| Event::create(EventType::NotificationEvent, false)),
         }
     }
@@ -152,6 +160,14 @@ impl SentMessage {
         let sent = Self::new(hwnd, message, wparam, 0, true);
         *sent.buffer.lock() = Some((bytes, write_back));
         sent
+    }
+
+    /// WM_COPYDATA pour la fenêtre `hwnd`, avec les données `copy` ; son
+    /// envoyeur en attend la réponse.
+    fn with_copy_data(hwnd: u32, wparam: u32, copy: CopyData) -> Arc<Self> {
+        let mut sent = Self::build(hwnd, WM_COPYDATA, wparam, 0, true);
+        sent.copy_data = KSpinLock::new(Some(copy));
+        Arc::new(sent)
     }
 
     /// Prend le tampon, le temps de la procédure.
@@ -238,6 +254,9 @@ pub enum SendError {
     Gone,
     /// Le message porte un pointeur vers un autre processus (pas encore).
     Unmarshalled,
+    /// Les données d'un WM_COPYDATA n'ont pas pu être copiées : illisibles,
+    /// trop grandes ou sans place ([`CopyData::capture`]).
+    Copy(NtStatus),
     /// SendNotifyMessage d'un message qui porte un pointeur
     /// (`ERROR_MESSAGE_SYNC_ONLY`).
     SyncOnly,
@@ -252,7 +271,7 @@ impl SendError {
             Self::Timeout => abi::ntstatus::STATUS_IO_TIMEOUT,
             Self::Gone => abi::ntstatus::STATUS_INVALID_HANDLE,
             Self::Unmarshalled | Self::SyncOnly => abi::ntstatus::STATUS_NOT_IMPLEMENTED,
-            Self::Wait(status) => status,
+            Self::Copy(status) | Self::Wait(status) => status,
         }
     }
 }
@@ -391,7 +410,8 @@ fn unmarshalled(current: &ThreadInfo, target: &ThreadInfo, message: u32, wparam:
 /// co_MsqSendMessage : envoie `message` à la fenêtre `hwnd` du thread
 /// `target`, depuis le thread courant `current`, et attend la valeur de sa
 /// procédure, au plus `timeout_ms` ms s'il est donné. Pendant l'attente, les
-/// messages envoyés à `current` sont traités.
+/// messages envoyés à `current` sont traités. Les données d'un WM_COPYDATA
+/// sont d'abord copiées ([`crate::copydata`]).
 ///
 /// # Errors
 /// [`SendError`].
@@ -407,6 +427,10 @@ pub fn send(
     lparam: u32,
     timeout_ms: Option<u32>,
 ) -> Result<u32, SendError> {
+    if message == WM_COPYDATA && lparam != 0 {
+        let copy = CopyData::capture(lparam, ke::usermem::copy_from_user).map_err(SendError::Copy)?;
+        return wait_reply(Some(current), target, SentMessage::with_copy_data(hwnd, wparam, copy), timeout_ms);
+    }
     if unmarshalled(current, target, message, wparam, lparam) {
         return Err(SendError::Unmarshalled);
     }
@@ -591,17 +615,20 @@ pub fn dispatch_one(thread: &ThreadInfo) -> bool {
         return true;
     }
     let result = match crate::window::get(sent.hwnd) {
-        Some(window) if window.pti == thread.server => match sent.take_buffer() {
-            Some((mut bytes, write_back)) => {
-                let lparam = LParam::Buffer { bytes: &mut bytes, write_back };
-                let result = crate::window::send_message(&window, sent.message, sent.wparam, lparam).unwrap_or(0);
+        Some(window) if window.pti == thread.server => {
+            let send = |lparam| crate::window::send_message(&window, sent.message, sent.wparam, lparam);
+            let copy = sent.copy_data.lock().take();
+            if let Some(copy) = copy {
+                // The recipient's block lives as long as its procedure runs.
+                ClientBlock::new(copy).and_then(|block| send(LParam::Value(block.address()))).unwrap_or(0)
+            } else if let Some((mut bytes, write_back)) = sent.take_buffer() {
+                let result = send(LParam::Buffer { bytes: &mut bytes, write_back }).unwrap_or(0);
                 sent.put_back(bytes, write_back);
                 result
+            } else {
+                send(LParam::Value(sent.lparam)).unwrap_or(0)
             }
-            None => {
-                crate::window::send_message(&window, sent.message, sent.wparam, LParam::Value(sent.lparam)).unwrap_or(0)
-            }
-        },
+        }
         _ => 0,
     };
     sent.complete(result);
@@ -660,6 +687,34 @@ mod tests {
         let read_only = SentMessage::with_buffer(0x20, 0x0081, 0, alloc::vec![7, 7], false);
         read_only.copy_back(&mut kept);
         assert_eq!(kept, [1, 2], "a buffer the procedure only reads stays");
+    }
+
+    #[test]
+    fn the_data_of_a_copy_go_with_their_message() {
+        let header = abi::user::CopyDataStruct32 { data: 1, length: 0, pointer: 0 };
+        let read = |to: &mut [u8], _: u64| {
+            to.copy_from_slice(header.as_bytes());
+            Ok(())
+        };
+        let copy = || CopyData::capture(0x1000, read).expect("captured");
+        let target = Arc::new(ThreadInfo::new(crate::gui::thread_server_address(16), 0));
+        let sent = SentMessage::with_copy_data(0x20, 0x30, copy());
+        assert_eq!((sent.hwnd, sent.message, sent.wparam), (0x20, 0x004A, 0x30));
+        assert!(sent.done.is_some(), "its sender waits");
+        // SendMessageTimeout gives up: nothing but the sender holds them.
+        queue_to(&target, sent.clone());
+        withdraw(&target, &sent);
+        assert_eq!(Arc::strong_count(&sent), 1);
+        // The window is destroyed while the message waits.
+        queue_to(&target, sent.clone());
+        abandon_all(target.queue.with(|queue| queue.remove_window_messages(0x20)).0);
+        assert!(sent.is_abandoned());
+        assert_eq!(Arc::strong_count(&sent), 1);
+        // Taken by the recipient, then its sender gives up: they are the
+        // recipient's alone.
+        let sent = SentMessage::with_copy_data(0x20, 0x30, copy());
+        assert!(sent.copy_data.lock().take().is_some());
+        assert!(sent.copy_data.lock().is_none(), "taken once");
     }
 
     #[test]
