@@ -3018,12 +3018,13 @@ Les réponses sont celles de Windows 11, mesurées le 2026-12-31 par le même pr
 | Le destinataire meurt dans sa procédure | SendMessageTimeout rend TRUE, et 0 comme valeur |
 | PostMessage, SendNotifyMessage | refusés, `ERROR_MESSAGE_SYNC_ONLY` |
 
-**Écart avec Windows.** Il n'a pas de borne à 64 Mio.
+**Écarts avec Windows.** Il n'a pas de borne à 64 Mio. Et quand un thread finit au milieu de sa procédure (ExitThread) sans que son
+processus finisse, Windows 11 perd les données reçues ; Mino les reprend, car le service en cours rend toujours la main (ADR-034).
 
 **Vérifié.** Les deux scénarios échouent sur le noyau d'avant et passent avec la correction, sur AMD et Intel :
 
 - `copy-data` (`tests/native/copydat1.c`) : deux processus, de 0 octet à 4 Mio, les refus, un délai passé, une fenêtre détruite,
-  un destinataire tué ; la mémoire du destinataire et du système revient.
+  un thread destinataire qui finit seul, un destinataire tué ; la mémoire du destinataire et du système revient.
 - `tray-icon` (`tests/native/trayico1.c`), dans une session d'`explorer` : l'icône paraît, change et s'en va ; un clic gauche et un
   clic droit reviennent au programme ; l'icône d'un programme tué disparaît.
 
