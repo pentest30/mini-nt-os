@@ -1,0 +1,55 @@
+# "Sillage", Mino's own visual style (M6, tools/mktheme), chosen in ReactOS's
+# Display panel from its desktop, as `desktop-theme` chooses ReactOS's: Win+R,
+# "control desk.cpl,,2", Alt+V for the styles, S for the only one with that
+# letter, then Apply. The panel stays open: its window is drawn by the style.
+#
+# uxtheme says nothing of a style it cannot draw: a wrong image or a wrong
+# property gives a black frame or a smeared button, and the desktop still
+# takes the style's colour. So the pixels are those of the images: the flat
+# places of the taskbar, the Start button, the caption and its buttons, and
+# the corners that the caption's image cuts out of the window. A style whose
+# images are read side by side (no ImageLayout) fails here.
+#
+# `interactive`: the probe waits for smss for good.
+features = test-smss, interactive, trace-lazy-writer
+requires = userland, native
+shell = explorer
+disk = system
+boots = 2
+cpus = default, intel
+timeout = 480
+
+expect = [minotheme] uxtheme is the user API hook
+# The desktop is up once explorer watches the user's Desktop folder (see
+# `display-desktop`).
+expect = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop'
+keys = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop' => pause:15000 meta_l-r pause:6000 "control desk.cpl,,2" ret
+expect = of rundll32.exe
+keys = of rundll32.exe => pause:25000 alt-v s pause:4000 alt-a
+
+# The desktop, seen too in the two corners cut out of the panel's window.
+screen = 1000 300 3479B8
+screen = 0 0 3479B8
+screen = 394 0 3479B8
+# Its caption, its left frame, the edge of its close button.
+screen = 300 16 2060BE
+screen = 1 200 1B58B4
+screen = 372 8 6091D8
+# The taskbar; the Start button, in the light and in the dark half of its
+# image, and the taskbar in the button's corner.
+screen = 700 777 19458D
+screen = 700 790 113471
+screen = 74 781 38A0F1
+screen = 74 793 0C71D2
+screen = 84 776 1A4790
+# The active window's button on the taskbar.
+screen = 240 790 1A6BC6
+screen-wait = 60
+
+forbid = *** STOP:
+forbid = NtUserUnregisterClass (
+forbid = NtGdiDoPalette (
+forbid = of explorer.exe (NtStatus
+forbid = (explorer.exe) ended
+forbid = [lazy writer] the hives not written back
+forbid = [lazy writer] the mounted volumes not written back

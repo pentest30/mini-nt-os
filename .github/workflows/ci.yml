@@ -463,6 +463,11 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: Mino's own visual style, chosen in the Display panel (M6)
+            args: --scenario desktop-sillage
+            userland: true
+            native: true
+            fsck: true
           - name: a screen saver chosen in the Display panel, which comes back after a power cut (M6)
             args: --scenario desktop-screensaver
             userland: true

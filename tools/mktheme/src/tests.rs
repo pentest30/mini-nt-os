@@ -242,6 +242,8 @@ fn every_drawn_part_has_its_image_and_its_states() {
         let image = PICTURES.get(file).unwrap_or_else(|| panic!("{what}: no image {file}"));
         used.insert(file.to_string());
         assert_eq!(get("ImageCount").map(|n| n.parse()), Some(Ok(states)), "{what}");
+        // Côte à côte, si rien ne le dit.
+        assert_eq!(get("ImageLayout") == Some("Vertical"), states > 1, "{what}");
         assert_eq!(image.height % states, 0, "{what}: {} lines for {states} states", image.height);
         let height = image.height / states;
         if let Some(margins) = get("SizingMargins").map(numbers) {
@@ -284,6 +286,7 @@ fn the_ini_says_nothing_that_uxtheme_skips() {
         "BgType",
         "ImageFile",
         "ImageCount",
+        "ImageLayout",
         "SizingType",
         "SizingMargins",
         "ContentMargins",
