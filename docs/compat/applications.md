@@ -1962,6 +1962,54 @@ de GETKEYBOARDLAYOUT (AbiWord), les menus de WinMerge (faits depuis, PR 203), et
 qu'il faille contourner : `conutils` (PeaZip) et MFC 7.1 (WinMerge) restent hors de Mino, et le Ctrl+B de KeePass
 passe déjà sous Mino.
 
+### La version de DirectX : l'installeur d'un jeu, le 2026-12-31
+
+**Le constat.** L'installeur d'un jeu de 2005 que le mainteneur essaie s'arrête avant de rien installer : « Installation cannot
+continue because this game requires DirectX 9.0c or higher ». Direct3D 9 marche pourtant dans Mino, et le registre donne la bonne
+version (`SOFTWARE\Microsoft\DirectX`, `Version` = 4.09.00.0904, écrit par `hivesft.inf` de ReactOS). Cette valeur ne dit pas la
+lettre. Un programme la demande à DxDiag, un serveur COM (`dxdiagn.dll`) : CoCreateInstance de DxDiagProvider, Initialize, puis
+`dwDirectXVersionMajor`, `dwDirectXVersionMinor` et `szDirectXVersionLetter` de son conteneur `DxDiag_SystemInfo`.
+
+**La cause.** Deux serveurs COM jamais enregistrés, l'un derrière l'autre :
+1. `dxdiagn`. Sa classe est dans la ruche épinglée (`hivecls.inf`), mais le chemin de sa DLL y contient `%SystemRoot%` dans une
+   valeur REG_SZ, que personne ne remplace : « couldn't load in-process dll L"%SystemRoot%\\system32\\dxdiagn.dll" », et
+   CoCreateInstance rend 80070005. Le DllRegisterServer de `dxdiagn` écrit le vrai chemin ;
+2. `wbemprox`. Initialize rassemble d'un coup tout ce que DxDiag sait, et échoue si une seule partie échoue. Il lit le nom du
+   processeur par WMI (WbemLocator, `system32\wbem\wbemprox.dll`), dont la classe n'était pas dans le registre : 80040154
+   (REGDB_E_CLASSNOTREG).
+
+ReactOS les enregistre à l'installation (OleControlDlls de `syssetup.inf`). `minoinit`, qui tient ce rôle, ne faisait qu'une partie
+de cette liste, et rien de DirectX.
+
+**La correction.** `minoinit` enregistre aussi les serveurs de DirectX d'OleControlDlls, dans son ordre : `amstream`, `d3dxof`,
+`ddraw`, `devenum`, `dinput`, `dinput8`, `dmusic`, `dplayx`, `dsound`, `dxdiagn`, `qedit`, `quartz`, puis `wbemprox`
+(`register_the_dlls`). Le disque des scénarios reçoit ceux que le test demande (`xtask/src/userland.rs`), avec leurs imports ;
+`amstream`, `d3dxof`, `dmusic`, `dplayx` et `qedit` ne sont que sur un disque qui porte tout ReactOS (`app-*`, l'image d'un PC), et
+`minoinit` dit ailleurs qu'il ne les trouve pas.
+
+Un Mino déjà installé garde son registre : `minoinit` n'y repasse pas. Là, une fois, par Win+R (essayé sur une copie de la machine
+du mainteneur) :
+
+```
+cmd /c for %i in (dxdiagn devenum quartz wbem\wbemprox ddraw dsound) do regsvr32 /s %i.dll
+```
+
+**Le test.** `tests/native/dxdiag1.c`, le shell de la session, dans deux scénarios :
+- `dxdiag` : la classe de chacun de ces serveurs, par CoGetClassObject. Sans l'enregistrement, la première rend déjà 80040154 ;
+- `dxdiag-version` (`requires = icd`, donc sur le PC du mainteneur) : la version que donne DxDiag, 9.0c.
+
+Vérifié aussi à la main, dans VirtualBox, sur une copie de la machine du mainteneur : `dxdiagn` seul enregistré, Initialize rend
+80040154 ; avec les autres, 0 et 9.0c, et le même installeur passe son contrôle et arrive à sa page de licence.
+
+**Vu au passage : DxDiag plante sans l'ICD Mesa.** Il crée un objet DirectDraw pour connaître la mémoire vidéo, puis le libère ; en
+le libérant, `ddraw` crée une chaîne d'images. Sans pilote 3D, le `wined3d` de ReactOS dessine par GDI, et chaque surface demande un
+DC à D3DKMTCreateDCFromMemory. Mino n'a pas ce service (`NtGdiDdDDICreateDCFromMemory`) : la réponse par défaut, 0, veut dire ici
+« réussi », et le DC n'est pas écrit. `wined3d` refuse la surface (8876086c), puis son chemin d'erreur (wined3d_device_init_gdi)
+appelle wined3d_swapchain_decref sur NULL : c0000005. Avant l'enregistrement, un programme sans ICD n'avait pas de DxDiag du tout.
+Le service est à écrire : un DC dont les pixels sont dans la mémoire du programme.
+
+**Pas encore.** Les autres serveurs d'OleControlDlls que `minoinit` n'enregistre pas (`jscript`, `msxml3`, `mshtml`…).
+
 ### La suite
 
 **Mise à jour du 2026-11-20 : ProcessDebugPort** (`fix/ps-process-debug-port`).

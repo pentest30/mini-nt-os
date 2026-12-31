@@ -1,0 +1,26 @@
+# M8, the version of DirectX that DxDiag gives (docs/compat/applications.md,
+# « La version de DirectX »): a game's setup asks it, and wants 9.0c.
+#
+# The same program as `dxdiag` (tests/native/dxdiag1.c), on a disk with the
+# Mesa ICD, as a Mino where games run has: DxDiag asks Direct3D and DirectDraw
+# about the display. There is no sound card: DxDiag must answer without one.
+#
+# Not in CI, which has not the ICD (`cargo xtask icd-build`).
+features = test-smss, interactive
+requires = userland, native, icd
+session = DXDIAG1.EXE
+boots = 2
+cpus = default, intel
+timeout = 900
+
+expect = [minoinit] DllRegisterServer dxdiagn.dll: 0
+expect = [minoinit] DllRegisterServer wbemprox.dll: 0
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [dxdiag] DxDiag: Initialize 0 in
+expect = [dxdiag] DirectX 9.0c
+expect = [dxdiag] done
+forbid = [dxdiag] FAIL
+forbid = Unhandled exception
+forbid = [minoinit] stopped:
+forbid = *** STOP:

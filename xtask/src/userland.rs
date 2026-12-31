@@ -197,6 +197,17 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         "actxprxy.dll",
         "stdole2.tlb",
         "stdole32.tlb",
+        // DirectX's COM servers, which minoinit registers and programs create
+        // by their class: DirectDraw and DirectSound are here already (the
+        // imports of dxdiagn and dsound). A game's setup asks DxDiag for the
+        // version of DirectX; DxDiag lists the DirectShow filters (devenum,
+        // quartz) and reads the processor's name by WMI (wbemprox).
+        "devenum.dll",
+        "dinput.dll",
+        "dinput8.dll",
+        "dxdiagn.dll",
+        "quartz.dll",
+        "wbem/wbemprox.dll",
         // The Display panel (M6): `rundll32 shell32.dll,Control_RunDLL
         // desk.cpl`, which `control desk.cpl` starts; shell32 loads the
         // applet by name.
