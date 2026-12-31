@@ -1,8 +1,8 @@
 # Notes de passation
 
 - **Le chargeur ne s'arrête plus quand le firmware refuse un texte** (`claude/loader-console`, le chargeur, `xtask` ;
-  [`compat/vbox.md`](compat/vbox.md#corrigé--le-chargeur-sarrêtait-quand-le-firmware-refuse-un-texte)). Vu une fois le 2027-01-01 dans
-  VirtualBox : Mino restait sur le logo, son journal fini par une panique de la crate `uefi`.
+  [`compat/vbox.md`](compat/vbox.md#corrigé--le-chargeur-sarrêtait-quand-le-firmware-refuse-un-texte)). Vu le 2027-01-01 dans
+  VirtualBox, un démarrage sur trente environ : Mino restait sur le logo, son journal fini par une panique de la crate `uefi`.
   - **La cause** : la feature par défaut `panic-on-logger-errors` de cette crate fait d'une ligne perdue un arrêt.
   - **Fait** : le chargeur se construit sans elle ; `cargo xtask lint` refuse un chargeur qui l'a.
   - **Vérifié** sous QEMU avec une console rendue fautive pour l'essai : l'ancien chargeur s'arrête, le nouveau démarre le noyau.

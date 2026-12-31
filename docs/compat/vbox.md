@@ -561,13 +561,13 @@ Exception Type - 0D », dans `CpuDxe`), deux fois sur deux à chaque nombre. À 
 
 ## Corrigé : le chargeur s'arrêtait quand le firmware refuse un texte
 
-**Vu** le 2027-01-01, une fois sur deux démarrages de la même machine (un processeur, EFI, VirtualBox 7.2) : l'écran reste
-sur le logo de VirtualBox, avec le journal du chargeur, qui finit par « bootloader: panicked at …uefi-0.26.0\src\logger.rs:107 »
-et « called `Result::unwrap()` on an `Err` value ». Le noyau n'a pas démarré, et rien n'est écrit sur le disque. La machine
-éteinte et relancée démarre. Aucun autre journal gardé ne montre cet arrêt.
+**Vu** le 2027-01-01 (un processeur, EFI, VirtualBox 7.2.22) : l'écran reste sur le logo de VirtualBox, avec le journal du
+chargeur, qui finit par « bootloader: panicked at …uefi-0.26.0\src\logger.rs:107 » et « called `Result::unwrap()` on an `Err`
+value ». Le noyau n'a pas démarré, et rien n'est écrit sur le disque. La machine éteinte et relancée démarre. Une copie de
+cette machine s'est arrêtée ainsi une fois sur trente démarrages.
 
-**La cause.** Le chargeur écrit son journal sur la console du firmware. Cette fois, la console a rendu une erreur, sur la
-ligne « loader: kernel symbols at », et le journal de la crate `uefi` panique alors : c'est sa feature par défaut
+**La cause.** Le chargeur écrit son journal sur la console du firmware. Les deux fois, la console a rendu une erreur
+sur la même ligne, « loader: kernel symbols at », et le journal de la crate `uefi` panique alors : c'est sa feature par défaut
 `panic-on-logger-errors`. Son code dit que la console de VirtualBox perd parfois du texte et rend `EFI_DEVICE_ERROR` ; Mino
 n'a pas relevé le code de l'erreur.
 
@@ -576,5 +576,4 @@ démarrage continue. `cargo xtask lint` refuse un chargeur qui l'a, d'où qu'ell
 features que `cargo` retient).
 
 **Vérifié** sous QEMU, avec une console provisoirement remplacée par une autre qui rend `EFI_DEVICE_ERROR` : une seule erreur
-arrête l'ancien chargeur avec le même message ; le nouveau démarre le noyau, même quand chaque texte échoue. Dans
-VirtualBox, l'arrêt n'a pas été reproduit à volonté.
+arrête l'ancien chargeur avec le même message ; le nouveau démarre le noyau, même quand chaque texte échoue.
