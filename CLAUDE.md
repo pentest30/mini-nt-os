@@ -996,6 +996,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `stdole32.tlb` : RegisterTypeLibraries de `syssetup`, par le *registrar* d'`atl100`), que `xtask` met sur le disque
   avec `rpcss.exe` ; scénario `com-local-server` (`tests/native/comsrv1.c` : CoGetClassObject(CLSCTX_LOCAL_SERVER)
   lance le serveur, un objet créé par le proxy rend sa classe).
+  `minoinit` enregistre aussi les serveurs COM de DirectX de `syssetup.inf` (`ddraw`, `dsound`, `dinput8`, `quartz`,
+  `dxdiagn`…) et `wbemprox`, dont DxDiag a besoin : l'installeur d'un jeu lui demande la version de DirectX, et
+  refusait sans sa réponse, 9.0c ; scénarios `dxdiag` et, avec l'ICD, `dxdiag-version` (`tests/native/dxdiag1.c`).
   *Ghost Recon* depuis le CD du mainteneur, jusqu'au contrôle de SafeDisc v2 (son choix du 2026-12-12 ;
   [`docs/compat/ghost-recon.md`](docs/compat/ghost-recon.md)) : `cargo xtask fetch-ghost-recon --from DIR` vérifie
   ses fichiers (taille, SHA-256) et les copie dans `third_party/ghost-recon/`, sauf `directx8\` et `ubicom\` ;

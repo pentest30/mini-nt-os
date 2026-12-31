@@ -778,16 +778,36 @@ static void make_the_profiles(WCHAR *profile, DWORD size)
  * not have; oleaut32's OleLoadPicture decodes every picture, BMP included,
  * through WIC (windowscodecs: CLSID_WICImagingFactory, the decoders), as
  * msi.dll loads the bitmaps of its dialogs; netshell is the folder « Network
- * Connections », whose window closed as it opened without it. A DLL that does not load or fails is reported; it does
- * not stop the setup (as syssetup). */
+ * Connections », whose window closed as it opened without it. DirectX's
+ * (amstream, d3dxof, ddraw, devenum, dinput, dinput8, dmusic, dplayx, dsound,
+ * dxdiagn, qedit, quartz) are what programs create by their class; a game's
+ * setup asks DxDiag for the version of DirectX, and refused to install without
+ * its answer (« requires DirectX 9.0c or higher »). DxDiag reads the
+ * processor's name by WMI: wbemprox, the last of OleControlDlls here, in
+ * system32\wbem. A DLL that does not load or fails is reported; it does not
+ * stop the setup (as syssetup). */
+static void register_a_dll(const WCHAR *name, const WCHAR *path)
+{
+    HMODULE dll = LoadLibraryW(path);
+    DllRegisterServerFn register_server = dll ? (DllRegisterServerFn)GetProcAddress(dll, "DllRegisterServer") : 0;
+    if (!register_server) {
+        DbgPrint("[minoinit] DllRegisterServer %s: not found (%lu)\n", ascii(name), GetLastError());
+        return;
+    }
+    DbgPrint("[minoinit] DllRegisterServer %s: %lx\n", ascii(name), (DWORD)register_server());
+}
+
 static void register_the_dlls(void)
 {
     static const WCHAR *const dlls[] = {
         L"ole32.dll",
-        L"actxprxy.dll", L"browseui.dll", L"cryptnet.dll", L"mscat32.dll", L"msisip.dll", L"netshell.dll", L"oleaut32.dll", L"rpcrt4.dll",
-        L"rsabase.dll", L"rsaenh.dll", L"shdocvw.dll", L"shell32.dll", L"softpub.dll", L"urlmon.dll", L"windowscodecs.dll",
+        L"actxprxy.dll", L"amstream.dll", L"browseui.dll", L"cryptnet.dll", L"d3dxof.dll", L"ddraw.dll", L"devenum.dll",
+        L"dinput.dll", L"dinput8.dll", L"dmusic.dll", L"dplayx.dll", L"dsound.dll", L"dxdiagn.dll", L"mscat32.dll",
+        L"msisip.dll", L"netshell.dll", L"oleaut32.dll", L"qedit.dll", L"quartz.dll", L"rpcrt4.dll", L"rsabase.dll",
+        L"rsaenh.dll", L"shdocvw.dll", L"shell32.dll", L"softpub.dll", L"urlmon.dll", L"windowscodecs.dll",
         L"wininet.dll", L"wintrust.dll",
     };
+    WCHAR wbemprox[260];
     HMODULE ole32 = LoadLibraryW(L"ole32.dll");
     CoInitializeFn co_initialize = ole32 ? (CoInitializeFn)GetProcAddress(ole32, "CoInitialize") : 0;
     DWORD i;
@@ -795,15 +815,10 @@ static void register_the_dlls(void)
     if (!co_initialize)
         stop("ole32 has no CoInitialize");
     DbgPrint("[minoinit] CoInitialize: %lx\n", (DWORD)co_initialize(0));
-    for (i = 0; i < sizeof dlls / sizeof dlls[0]; ++i) {
-        HMODULE dll = LoadLibraryW(dlls[i]);
-        DllRegisterServerFn register_server = dll ? (DllRegisterServerFn)GetProcAddress(dll, "DllRegisterServer") : 0;
-        if (!register_server) {
-            DbgPrint("[minoinit] DllRegisterServer %s: not found (%lu)\n", ascii(dlls[i]), GetLastError());
-            continue;
-        }
-        DbgPrint("[minoinit] DllRegisterServer %s: %lx\n", ascii(dlls[i]), (DWORD)register_server());
-    }
+    for (i = 0; i < sizeof dlls / sizeof dlls[0]; ++i)
+        register_a_dll(dlls[i], dlls[i]);
+    if (ExpandEnvironmentStringsW(L"%SystemRoot%\\system32\\wbem\\wbemprox.dll", wbemprox, 260))
+        register_a_dll(L"wbemprox.dll", wbemprox);
 }
 
 /* 3, the type libraries of syssetup.inf's [TypeLibraries] that are on the
