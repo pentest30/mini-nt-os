@@ -16,6 +16,8 @@ fatfs = { path = "../libs/fatfs" }
 iso9660 = { path = "../libs/iso9660", features = ["builder"] }
 # The Mino layer of the hives (ADR-023).
 mkhive = { path = "../tools/mkhive" }
+# The visual style of Mino, on the disks that have the shell.
+mktheme = { path = "../tools/mktheme" }
 
 [dev-dependencies]
 # PE images built for the tests of the ICD checks (icd.rs).

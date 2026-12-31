@@ -445,6 +445,7 @@ mini-nt-os/
 ├── userland/            # remplacements Rust de DLL (plus tard), cible i686-pc-windows-*
 ├── tools/
 │   ├── syscall-gen/  mkhive/  mkimage/  pe-inspect/
+│   ├── mktheme/         # « Sillage », le thème visuel de Mino, dessiné par du code
 ├── xtask/
 ├── tests/
 │   ├── host/            # tests d'intégration hôte

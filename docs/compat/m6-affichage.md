@@ -10,7 +10,7 @@ change la résolution depuis l'étape 44 de [`m6-fenetres.md`](m6-fenetres.md). 
 | Background (papier peint) | fait ([ci-dessous](#le-papier-peint)) |
 | Appearance (couleurs, tailles, polices) | fait ([ci-dessous](#les-couleurs-les-tailles-et-les-polices)) ; les effets sont gardés, pas dessinés |
 | Screensaver (écran de veille) | fait ([ci-dessous](#lécran-de-veille)) ; pas le mot de passe au retour |
-| Appearance, les thèmes visuels | fait ([ci-dessous](#les-thèmes-visuels)) : les quatre thèmes de ReactOS |
+| Appearance, les thèmes visuels | fait ([ci-dessous](#les-thèmes-visuels)) : les quatre thèmes de ReactOS et [celui de Mino](#sillage-le-thème-de-mino) |
 
 Les images et les thèmes viennent de ReactOS, ou sont faits par nous. Rien ne vient de Microsoft.
 
@@ -260,3 +260,61 @@ panneau, la barre des tâches, le menu Démarrer, le Bloc-notes, puis le retour 
 - **Un programme figé bloque « Apply »** quand on change de thème. `uxtheme` annonce le thème à chaque fenêtre par un
   SendMessage ordinaire, qui attend la réponse (`UXTHEME_broadcast_theme_changed`). C'est un défaut de ReactOS ; le noyau
   n'y peut rien. Les couleurs et les tailles, elles, n'attendent pas (plus haut).
+
+## Sillage, le thème de Mino
+
+Mino a son propre thème, dans la même liste que ceux de ReactOS : bleu nuit, avec un trait de lumière en haut de la fenêtre
+active et de la barre des tâches, l'arc de son logo. Le mainteneur en a validé la maquette le 2026-12-31. Il n'est pas choisi
+d'office : le système garde le style classique tant qu'on n'en prend pas un autre.
+
+### Comment il est fait
+
+Un thème est une DLL sans code, qui n'a que des ressources : des images, et un texte qui dit à quelle partie de quel contrôle
+va chacune. Le dépôt n'en garde pas le fichier. `tools/mktheme` le fabrique, et `xtask` le met sur les disques du bureau
+(`WINDOWS\Resources\Themes\Sillage`, 550 Kio) :
+
+| Quoi | Où |
+|---|---|
+| Les images, dessinées par du code, à la taille où Mino les peint | `tools/mktheme/src/images.rs` |
+| Les traits, les coins arrondis, les dégradés | `tools/mktheme/src/canvas.rs` |
+| Les propriétés de chaque contrôle, les couleurs et les tailles du système | `tools/mktheme/src/sillage.ini` |
+| Le répertoire de ressources d'une image PE | `libs/pe/src/resources.rs` |
+
+- **Rien n'est repris** d'un thème de Microsoft ni de ReactOS, ni d'une police : le mot « Start » est tracé lettre à lettre. Les
+  fichiers sont sous la licence de Mino (Apache 2.0).
+- **Le calcul est entier** : les mêmes octets sortent sur chaque machine, et un scénario vérifie une couleur exacte.
+- **Regarder les images** : `cargo run -p mktheme -- --images RÉPERTOIRE` les écrit en `.bmp`.
+
+### Ce que `uxtheme` impose
+
+Lu dans `uxtheme`, `comctl32` 6 et `explorer` de ReactOS 0.4.16 ; les tests de `mktheme` le vérifient sur le fichier produit.
+
+- **Une faute ne se dit pas.** Une image mal nommée laisse un cadre noir, une partie inconnue est sautée. Une liste de couleurs
+  vide ferait disparaître du panneau tous les thèmes, pas seulement celui-ci.
+- **Les états d'une image** (au repos, survolé, enfoncé…) sont pris côte à côte, sauf si `ImageLayout=Vertical` le dit. Sans
+  lui, les boutons étaient en miettes sur un bureau de la bonne couleur : le scénario regarde donc les images elles-mêmes.
+- **Une ressource se cherche par dichotomie** : dans le désordre, elle est là et introuvable.
+- **Le titre découpe la fenêtre** : ses pixels magenta sont les coins ôtés. Il est donc opaque, comme les boutons, que `uxtheme`
+  repeint sans repeindre le titre dessous.
+- **Une image s'étire sans être lissée** : le dégradé d'un titre est dans une image de 256 pixels de large.
+- **La police des boutons de la barre des tâches** se dit dans le thème. L'horloge d'`explorer` détruit, au changement de thème,
+  la police qu'elle partage avec eux (`CTrayClockWnd::OnThemeChanged`). Sans `Font` dans `[TaskBand::Toolbar.Button]`, leur
+  texte passait à la police « System », grasse et plus grande, jusqu'à la session suivante ; Lautus en donne une aussi.
+- **Le bouton Démarrer** : `explorer` y pose le logo de ReactOS et un texte par-dessus l'image du thème. Les marges du thème
+  mettent cette place hors du bouton. Le mot « Start » est donc dans l'image : une traduction ne le changera pas.
+
+### Ce qu'un thème ne change pas
+
+- Le menu Démarrer reste carré, avec sa bande « ReactOS » : `explorer` le peint sans thème, aux couleurs du système.
+- Les icônes et les curseurs sont ceux de ReactOS.
+
+### Le vérifier
+
+- `cargo test -p mktheme` : le fichier produit est relu comme `uxtheme` le lit. Chaque partie que les programmes de ReactOS
+  dessinent a son image et son nombre d'états ; aucune propriété n'est inconnue ; un texte reste lisible sur son fond.
+- `desktop-sillage` : le thème choisi dans le vrai panneau, puis les couleurs de la barre des tâches, du bouton Démarrer, du
+  titre et de deux coins découpés.
+
+À la main, le 2026-12-31 (Intel, WHPX) : les quatre onglets du panneau, le Bloc-notes, un dossier, le menu Démarrer, le bouton de
+fermeture et le bouton Démarrer sous la souris ; un redémarrage, où le thème est encore là ; Lautus, puis « Classic Theme », puis
+Sillage de nouveau.

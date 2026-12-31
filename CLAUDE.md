@@ -547,6 +547,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   place du service Themes (ADR-037 acceptée : `uxtheme` prend sous 5.1 une forme de RegisterUserApiHook que le `user32` de
   ReactOS n'a pas) ; les thèmes et `comctl32` 5.82 et 6 (`winsxs`) sur les disques du bureau ; scénarios `visual-styles`
   (`tests/native/theme1.c`) et `desktop-theme` (le vrai panneau, une coupure de courant, le thème encore là).
+  « Sillage », le thème de Mino, à côté d'eux : `tools/mktheme` dessine ses images par du code, en calcul entier, et fait le
+  `.msstyles` (`pe::resources` : le répertoire de ressources d'une image) ; il n'est pas choisi d'office ; scénario
+  `desktop-sillage` (le vrai panneau).
   M6, étape 60 : les pinceaux d'un motif monochrome de 8 × 8 pixels (`brush::pattern_of`, lu à la création) et leur origine
   (`DcState::brush_origin` : SetBrushOrgEx, en lot) ; le fond des barres de défilement de Firefox 52 était noir ; scénario
   `bitmap`.

@@ -41,6 +41,7 @@ members = [
     "tools/syscall-gen",
     "tools/mkfat",
     "tools/mkhive",
+    "tools/mktheme",
     "xtask",
 ]
 # Code mort de l'ancienne architecture (ADR-019), hors du workspace en attendant
@@ -67,6 +68,11 @@ debug           = false
 
 [profile.dev]
 panic = "abort"
+
+# It draws the images of Mino's visual style sample by sample, for each disk
+# that xtask builds and in its own tests: seconds without optimization.
+[profile.dev.package.mktheme]
+opt-level = 2
 
 [profile.release]
 panic           = "abort"

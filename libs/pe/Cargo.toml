@@ -7,5 +7,6 @@ edition.workspace = true
 name = "pe"
 
 [features]
-# A builder of minimal PE32 images, for tests (needs `alloc`).
+# A builder of minimal PE32 images, for tests and for the visual style of
+# Mino (tools/mktheme); needs `alloc`.
 builder = []

@@ -1,5 +1,19 @@
 # Notes de passation
 
+- **Mino a son propre thème, « Sillage »** (`claude/theme-sillage`, M6, `tools/mktheme`, `pe`, `xtask` ;
+  [`compat/m6-affichage.md`](compat/m6-affichage.md#sillage-le-thème-de-mino)). Bleu nuit, avec l'arc de lumière du logo en haut
+  de la fenêtre active et de la barre des tâches. Le mainteneur en a validé la maquette le 2026-12-31.
+  - **Fait** : `tools/mktheme` dessine chaque image par du code et fait le `.msstyles` ; `xtask` le met sur les disques du bureau,
+    à côté des quatre thèmes de ReactOS. Rien n'est repris d'un thème existant ni d'une police.
+  - **Vérifié** le 2026-12-31 : `desktop-sillage` (nouveau, AMD et Intel) et `desktop-theme` ; les tests hôte de `mktheme` et de
+    `pe` ; à la main, les fenêtres, les contrôles et le menu Démarrer, puis Lautus et le style classique dans la même session.
+  - **À savoir** : il n'est pas choisi d'office. Le mot « Start » est dans l'image du bouton : une traduction ne le changera pas.
+  - **À diagnostiquer** : le Bloc-notes agrandi garde son coin au lieu d'aller en haut à gauche, avec ou sans thème ; un dossier
+    s'agrandit bien. Une piste : le Bloc-notes donne sa propre place comme place agrandie (`ptMaxPosition`).
+  - **À diagnostiquer aussi** : une fois, deux minutes après « Apply », le bouton du panneau, pourtant actif, était dessiné
+    comme inactif dans la barre des tâches.
+  - **Suite** : le choisir par défaut, si le mainteneur le veut, dans sa propre PR. Une douzaine de scénarios du bureau lisent des
+    couleurs à l'écran et seraient à revoir.
 - **Un programme n'arrête plus le système avec un polygone** (`claude/unruffled-mccarthy-555fcf`, M6, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 67). GDI tient un dessin plein et une région comme une liste de
   rectangles, et un programme en choisissait le nombre sans limite : 2 048 points en faisaient 33 millions.

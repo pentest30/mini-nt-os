@@ -1,11 +1,13 @@
-//! A builder of minimal PE32 images, for tests (feature `builder`): the
-//! headers and sections an image section needs, exports and imports by name
-//! (no relocations).
+//! A builder of minimal PE32 images (feature `builder`), for tests and for
+//! the visual style of Mino (`tools/mktheme`, a DLL that has nothing but
+//! resources): the headers and sections an image section needs, exports and
+//! imports by name, resources (no relocations).
 
 use alloc::vec::Vec;
 
+use crate::resources::{resource_directory, Resource};
 use crate::{
-    ImageFileHeader, ImageOptionalHeader32, ImageSectionHeader, FILE_32BIT_MACHINE, FILE_EXECUTABLE_IMAGE,
+    ImageFileHeader, ImageOptionalHeader32, ImageSectionHeader, FILE_32BIT_MACHINE, FILE_DLL, FILE_EXECUTABLE_IMAGE,
     FILE_RELOCS_STRIPPED, IMAGE_DOS_SIGNATURE, IMAGE_NT_OPTIONAL_HDR32_MAGIC, IMAGE_NT_SIGNATURE, MACHINE_I386,
     SUBSYSTEM_WINDOWS_CUI,
 };
@@ -28,11 +30,13 @@ pub struct Pe32Builder {
     section_alignment: u32,
     file_alignment: u32,
     relocs_stripped: bool,
+    dll: bool,
     stack: (u32, u32),
     subsystem: u16,
     sections: Vec<Section>,
     exports: Option<(&'static str, Vec<(&'static str, u32)>)>,
     imports: Vec<(&'static str, Vec<&'static str>)>,
+    resources: Vec<Resource>,
 }
 
 impl Pe32Builder {
@@ -46,11 +50,13 @@ impl Pe32Builder {
             section_alignment: 0x1000,
             file_alignment: 0x200,
             relocs_stripped: false,
+            dll: false,
             stack: (0x10_0000, 0x1000),
             subsystem: SUBSYSTEM_WINDOWS_CUI,
             sections: Vec::new(),
             exports: None,
             imports: Vec::new(),
+            resources: Vec::new(),
         }
     }
 
@@ -85,6 +91,12 @@ impl Pe32Builder {
         self
     }
 
+    /// Marks the image IMAGE_FILE_DLL.
+    pub fn dll(mut self) -> Self {
+        self.dll = true;
+        self
+    }
+
     /// Adds a section at RVA `virtual_address`, `virtual_size` bytes in
     /// memory, initialized from `data` (its raw data, padded to the file
     /// alignment), with `characteristics` (`SCN_*`).
@@ -114,6 +126,13 @@ impl Pe32Builder {
     /// [`import_slot`]: Self::import_slot
     pub fn imports(mut self, dll: &'static str, names: &[&'static str]) -> Self {
         self.imports.push((dll, names.to_vec()));
+        self
+    }
+
+    /// Puts `resources` in a `.rsrc` section after the others, whatever their
+    /// order.
+    pub fn resources(mut self, resources: &[Resource]) -> Self {
+        self.resources = resources.to_vec();
         self
     }
 
@@ -178,6 +197,16 @@ impl Pe32Builder {
         ))
     }
 
+    /// `.rsrc`, if there are resources, at `rva`.
+    fn rsrc(&self, rva: u32) -> Option<Section> {
+        if self.resources.is_empty() {
+            return None;
+        }
+        let data = resource_directory(rva, &self.resources);
+        let size = data.len() as u32;
+        Some(Section { name: ".rsrc", virtual_address: rva, virtual_size: size, data, characteristics: RSRC })
+    }
+
     /// The bytes of the image file.
     pub fn build(&self) -> Vec<u8> {
         let align = |value: usize, to: u32| value.next_multiple_of(to as usize);
@@ -188,6 +217,11 @@ impl Pe32Builder {
         }
         let idata = self.idata();
         if let Some((section, _)) = &idata {
+            sections.push(section);
+        }
+        let end = sections.last().map(|s| s.virtual_address + s.virtual_size.max(s.data.len() as u32));
+        let rsrc = self.rsrc(end.unwrap_or(self.section_alignment).next_multiple_of(self.section_alignment));
+        if let Some(section) = &rsrc {
             sections.push(section);
         }
         let file_header = NT_OFFSET + 4;
@@ -210,6 +244,9 @@ impl Pe32Builder {
         let mut characteristics = FILE_EXECUTABLE_IMAGE | FILE_32BIT_MACHINE;
         if self.relocs_stripped {
             characteristics |= FILE_RELOCS_STRIPPED;
+        }
+        if self.dll {
+            characteristics |= FILE_DLL;
         }
         put16(&mut file, file_header, MACHINE_I386);
         put16(&mut file, file_header + 2, sections.len() as u16);
@@ -241,6 +278,10 @@ impl Pe32Builder {
             put32(&mut file, optional_header + 192, section.virtual_address); // IAT directory
             put32(&mut file, optional_header + 196, *iat_size);
         }
+        if let Some(section) = &rsrc {
+            put32(&mut file, optional_header + 112, section.virtual_address); // resource directory
+            put32(&mut file, optional_header + 116, section.virtual_size);
+        }
 
         for (i, section) in sections.iter().enumerate() {
             let raw_size = align(section.data.len(), self.file_alignment);
@@ -266,6 +307,8 @@ impl Pe32Builder {
 const EDATA: u32 = crate::SCN_CNT_INITIALIZED_DATA | crate::SCN_MEM_READ;
 /// `.idata`: initialized data, writable for the loader to bind it.
 const IDATA: u32 = crate::SCN_CNT_INITIALIZED_DATA | crate::SCN_MEM_READ | crate::SCN_MEM_WRITE;
+/// `.rsrc`: initialized, readable data.
+const RSRC: u32 = crate::SCN_CNT_INITIALIZED_DATA | crate::SCN_MEM_READ;
 /// The size of IMAGE_IMPORT_DESCRIPTOR.
 const IMPORT_DESCRIPTOR: usize = 20;
 
