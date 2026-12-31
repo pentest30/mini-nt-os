@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **`installer-finish` repasse : la cible des scénarios ne débordera plus** (`claude/installeur-disque-cible`, M4, `xtask` ;
+  [`compat/io-install.md`](compat/io-install.md#la-cible-des-scénarios-suit-la-limite-du-disque-ram-2026-12-31)). Le scénario échouait
+  sur `main` depuis la PR 408 : le disque RAM, 2,8 Mio plus grand, va deux fois sur la cible (dans l'ESP, puis déballé), qui n'avait
+  que 128 Mio.
+  - **Fait** : la cible (`disk = target`) a 288 Mio, une seule constante (`xtask::partition::SETUP_TARGET_BYTES`) tirée du plus
+    grand disque RAM que prend le chargeur ; un test hôte fait le compte.
+  - **Vérifié** le 2026-12-31 : `installer-finish`, `installer-ui`, `installer-prepare` et `installed-boot` (AMD et Intel).
+  - **Suite** : l'installateur ne vérifie pas que le disque tient tous les fichiers avant de le formater.
 - **Mino a son propre thème, « Sillage »** (`claude/theme-sillage`, M6, `tools/mktheme`, `pe`, `xtask` ;
   [`compat/m6-affichage.md`](compat/m6-affichage.md#sillage-le-thème-de-mino)). Bleu nuit, avec l'arc de lumière du logo en haut
   de la fenêtre active et de la barre des tâches. Le mainteneur en a validé la maquette le 2026-12-31.

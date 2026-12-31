@@ -491,3 +491,31 @@ d'`installer-finish`, la copie écrit 52 253 424 octets en 194 fichiers sur un v
 il en reste environ 34 700 (17 Mio). Le ramdisk de l'ESP grandit avec l'arbre, et l'ESP avec lui : chaque Mio de
 l'arbre en prend deux au volume système, qui déborde après environ 8 Mio de croissance. La copie le dira par `STATUS_DISK_FULL` ; il faudra alors agrandir la cible des scénarios
 (`disk = target`, `verify_setup_target`), ou faire vérifier par l'aperçu la place de l'arbre.
+
+## La cible des scénarios suit la limite du disque RAM (2026-12-31)
+
+`installer-finish` échouait sur `main` depuis la fusion de la PR 408, sur AMD et Intel : `[setup] copy failed: c000007f`
+(`STATUS_DISK_FULL`), pendant « stage copy: 60% ». C'est ce que la section précédente annonçait : la cible de 128 Mio a
+débordé. Les tailles, tirées des journaux de la CI :
+
+| `main` après | `fat.img` du média | Fichiers | ESP du plan | Système | `installer-finish` |
+|---|---|---|---|---|---|
+| la PR 407 (`19ea68b1`) | 64 644 608 octets | 296 | 67 Mio (calculée) | 59 Mio, 120 925 clusters (calculés) | passe |
+| la PR 408 (`bacf0926`) | 67 614 208 octets | 306 | 70 Mio | 56 Mio, 114 875 clusters (calculés) | disque plein |
+
+L'arbre demande environ 116 100 clusters avant la PR 408, et 121 800 après.
+
+La PR 408 met dix fichiers de plus sur le disque RAM (2,8 Mio), dont les serveurs COM de DirectX (2,1 Mio). Le média
+d'`installer-finish` est un disque amorçable : son disque RAM va deux fois sur la cible, en un fichier sur l'ESP et en
+fichiers sur le volume système. L'ESP grandit donc et prend au système la place dont l'arbre, plus grand lui aussi, a besoin. Les
+autres scénarios ne le montraient pas : le disque RAM d'`installed-boot` n'a pas les programmes natifs et tient encore ; sous QEMU,
+l'ESP virtuelle d'`installer-ui` ne se monte pas, et la copie saute les fichiers de boot.
+
+La cible a maintenant 288 Mio, une constante (`xtask::partition::SETUP_TARGET_BYTES`) dont `xtask` se sert pour la créer et pour
+la vérifier : deux fois le plus grand disque RAM que prend le chargeur (`abi::RAMDISK_MAX_BYTES`, 128 Mio), et 32 Mio pour le noyau,
+le chargeur, les FAT et l'alignement. Un disque RAM au-delà de cette limite est refusé avant le démarrage (`qemu::check_ramdisk`), avec un
+message : la cible ne débordera plus sans prévenir. Le test hôte `a_setup_target_holds_the_largest_ram_disk_twice` fait ce compte pour le
+plus grand disque RAM ; il échoue avec 128 Mio, et avec 16 Mio de marge au lieu de 32.
+
+**Pas encore** : le plan de l'installateur ne vérifie toujours pas la place que demande l'arbre système. Sur un vrai disque trop petit, il
+le partitionne et le formate, puis s'arrête pendant la copie.

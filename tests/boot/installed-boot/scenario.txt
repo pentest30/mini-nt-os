@@ -2,7 +2,7 @@
 #
 # Premier démarrage : depuis une vraie image GPT (`disk = installed` : son ESP
 # FAT32 tient le chargeur, le noyau et le ramdisk), avec un disque cible
-# vierge de 128 Mio en maître secondaire (`disk = target`). Le self-test du
+# vierge de 288 Mio en maître secondaire (`disk = target`). Le self-test du
 # moteur d'installation (feature test-install-reboot) prépare la cible, la
 # formate (une ESP d'au moins 56 Mio, qui grandit avec les fichiers de boot
 # du média, et le système dans le reste), copie les fichiers de boot de l'ESP

@@ -1263,9 +1263,8 @@ mod prepare_tests {
     }
 
     /// What [`copy_locked`] does with the boot files of `source`, on a new
-    /// blank 128 MiB disk (the target of the scenarios): the plan for
-    /// `boot_clusters`, the tables, both volumes, then each boot file and the
-    /// marker on the ESP.
+    /// blank 128 MiB disk: the plan for `boot_clusters`, the tables, both
+    /// volumes, then each boot file and the marker on the ESP.
     fn install_boot_files(source: &FatVolume<impl BlockDevice>, boot_clusters: u64) -> Result<Plan, PrepareError> {
         const SECTORS: u64 = 128 * 2048;
         let disk = SharedSectors::new(SECTORS);

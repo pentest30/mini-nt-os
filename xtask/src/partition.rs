@@ -90,7 +90,15 @@ pub fn extract(image: &Path) -> Result<PathBuf> {
     extract().map_err(|e| format!("{}: {e}", image.display()))
 }
 
-/// Checks the installer's result on the 128 MiB disposable target: a
+/// The size of the blank disk that the installer fills (`disk = target`).
+/// The RAM disk goes there twice when the installation medium is a disk of
+/// its own: as a file on the ESP, beside the kernel and the loader, and as
+/// the files of the system volume. The size follows the largest RAM disk that
+/// the loader takes, so that a file added to it never fills this target.
+pub const SETUP_TARGET_BYTES: u64 = 2 * abi::RAMDISK_MAX_BYTES + 32 * 1024 * 1024;
+
+/// Checks the installer's result on the disposable target
+/// ([`SETUP_TARGET_BYTES`]): a
 /// canonical two-partition GPT with both copies valid, and — read back by
 /// the host's own FAT32 reader, independent of the kernel's — each volume
 /// walking whole, every file's chain intact (the DLLs with their MZ, the
@@ -104,7 +112,6 @@ pub fn extract(image: &Path) -> Result<PathBuf> {
 /// The hives are only required to be there ([`rewritten_by_the_system`]).
 pub fn verify_setup_target(image: &Path, ramdisk: &Path) -> Result<()> {
     let verify = || -> std::io::Result<()> {
-        const EXPECTED_BYTES: u64 = 128 * 1024 * 1024;
         const ESP_FIRST: u64 = 2048;
         // The plan of the kernel (io_manager::install): an ESP of whole MiB,
         // at least 56, more when the boot files of the medium need it (the
@@ -114,8 +121,10 @@ pub fn verify_setup_target(image: &Path, ramdisk: &Path) -> Result<()> {
 
         let mut disk = Disk(File::open(image)?);
         let bytes = disk.0.metadata()?.len();
-        if bytes != EXPECTED_BYTES {
-            return Err(std::io::Error::other(format!("expected a 128 MiB target, got {bytes} bytes")));
+        if bytes != SETUP_TARGET_BYTES {
+            return Err(std::io::Error::other(format!(
+                "expected a target of {SETUP_TARGET_BYTES} bytes, got {bytes} bytes"
+            )));
         }
         let sectors = bytes / 512;
         let (layout, source) =
@@ -284,6 +293,27 @@ mod tests {
         assert!(!rewritten_by_the_system("WINDOWS/SYSTEM32/CONFIG"), "the directory itself");
         assert!(!rewritten_by_the_system("CONFIG/SYSTEM"));
     }
+
+    /// The target of 128 MiB overflowed as the RAM disk reached 64.5 MiB: the
+    /// ESP of the kernel's plan (`io_manager::install`), which holds it as a
+    /// file, took the room of the system volume, which holds its files.
+    #[test]
+    fn a_setup_target_holds_the_largest_ram_disk_twice() {
+        const MIB_SECTORS: u64 = 2048;
+        let clusters = |sectors: u64| {
+            let geometry = fatfs::format::Geometry::for_sectors(u32::try_from(sectors).unwrap());
+            u64::from(geometry.expect("a FAT32 volume").clusters)
+        };
+        // One sector a cluster on every volume: the files of a RAM disk take
+        // no more clusters on the system volume than the RAM disk has sectors.
+        let ramdisk = abi::RAMDISK_MAX_BYTES / 512;
+        // The kernel (about 4 MiB) and the loader (under 1 MiB) beside it.
+        let boot_files = ramdisk + 16 * MIB_SECTORS;
+        let esp = (56..).map(|mib| mib * MIB_SECTORS).find(|&esp| clusters(esp) >= boot_files).unwrap();
+        let system = SETUP_TARGET_BYTES / 512 - 33 - (MIB_SECTORS + esp);
+        assert!(clusters(system) >= ramdisk, "an ESP of {} MiB leaves {system} sectors", esp / MIB_SECTORS);
+    }
+
     #[test]
     fn wrapping_and_extracting_preserves_the_volume() {
         let root = std::env::temp_dir().join(format!("mino-gpt-{}", std::process::id()));
