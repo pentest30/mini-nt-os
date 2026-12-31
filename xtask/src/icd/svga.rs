@@ -192,7 +192,8 @@ pub const PATCHES: &[Patch] = &[
     // of one after its GPU has done all that comes before: some 0.4 ms at each
     // DrawPrimitiveUP of Direct3D 9, which throws away a buffer of 192 bytes in
     // 256 (docs/compat/m8-carte-3d.md). The rest of the buffer goes too, up to
-    // 256 KiB of it: more would cost as much to copy.
+    // 256 KiB of it: some 0.17 ms by what D3D3.EXE measures between 64 KiB and
+    // 1 MiB, less than the wait.
     Patch {
         file: "src/gallium/drivers/svga/svga_resource_buffer_upload.c",
         from: "         box->d = 1;\n\n         assert(box->x <= sbuf->b.width0);\n         \
