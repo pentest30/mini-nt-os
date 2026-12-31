@@ -1,5 +1,18 @@
 # Notes de passation
 
+- **Un programme n'arrête plus le système avec un polygone** (`claude/unruffled-mccarthy-555fcf`, M6, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 67). GDI tient un dessin plein et une région comme une liste de
+  rectangles, et un programme en choisissait le nombre sans limite : 2 048 points en faisaient 33 millions.
+  - **Montré d'abord** : quatorze appels, chacun seul dans son démarrage, arrêtent le noyau d'avant (CreatePolygonRgn, Polygon,
+    Ellipse, PolyBezier, CombineRgn, ExtSelectClipRgn, GetRegionData, et sept façons de garder des régions de 1 Mio).
+  - **Fait** : les dessins se font par suites, sans changer un pixel ; une région de programme a 65 536 rectangles au plus ; ce
+    qu'un programme garde demande qu'il reste 8 Mio. Au-delà, l'appel échoue (`ERROR_NOT_ENOUGH_MEMORY`).
+  - **Vérifié** le 2026-12-31 : `polygon-big` (nouveau), `polygons`, `bitmap`, `bitmap-big`, `save-restore-dc` et `window-region` (AMD,
+    Intel) ; les 594 tests hôte de `win32k`.
+  - **Reste à corriger** : GetDC répété sur une fenêtre à très grande région, et une trentaine de fenêtres à très grande région à
+    repeindre, arrêtent encore le système (`win32k::dce`, `win32k::paint` ; montré à la main).
+  - **Pas fait** : combiner deux très grandes régions reste long (chaque rectangle de l'une comparé à tous ceux de l'autre), et
+    win32k est tenu pendant ce temps.
 - **« Afficher le Bureau » laisse la barre des tâches en place** (`claude/win32k-findwindow`, M9, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 65). Vu par le mainteneur le 2026-12-30 : un clic au bout de la barre la
   réduisait à une petite barre de titre, et un second clic ne ramenait rien.

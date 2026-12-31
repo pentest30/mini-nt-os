@@ -19,6 +19,9 @@ use super::dib::{rop3_of_rop2, Rect};
 use super::pen::{Pen, PS_INSIDEFRAME};
 use super::polyfill::clamp_point;
 
+/// Les lignes d'une ellipse calculées et peintes à la fois : 48 Kio.
+const ROWS: usize = 0x400;
+
 /// Les colonnes, depuis la gauche, de la ligne `y` de l'ellipse de `width` par
 /// `height` pixels : celles dont le centre est dans la forme, une ou deux au
 /// milieu au moins (une ellipse fine touche ses quatre bords) ; `None` hors de
@@ -115,6 +118,14 @@ impl Ellipse {
     }
 }
 
+/// `area` par suites de [`ROWS`] lignes, de haut en bas : un programme choisit
+/// la hauteur d'une ellipse, et chaque ligne en prend 48 octets.
+fn bands(area: Rect) -> impl Iterator<Item = Rect> {
+    let rows = if area.is_empty() { 0..0 } else { area.top..area.bottom };
+    rows.step_by(ROWS)
+        .map(move |top| Rect::new(area.left, top, area.right, area.bottom.min(top.saturating_add(ROWS as i32))))
+}
+
 /// NtGdiEllipse : sur le DC `hdc`, l'ellipse du rectangle de `corner` à `far`
 /// (coordonnées logiques) ; son dedans prend le pinceau du DC, son contour le
 /// stylo ([`dc::line_pen`]), par son mode de mélange. `Ok(false)` pour un DC
@@ -135,20 +146,22 @@ pub fn ellipse(hdc: u32, corner: (i32, i32), far: (i32, i32)) -> Result<bool, u3
     let device = |(x, y): (i32, i32)| clamp_point((x.saturating_add(dx), y.saturating_add(dy)));
     let Some(shape) = Ellipse::new(device(corner), device(far), &pen) else { return Ok(true) };
     let rao = state.rao();
-    let (inside, outline) = shape.parts(&rao.bounds());
     let fill = brush.map_or(Fill::Nothing, |brush| dc::fill_of(&state, &brush, None));
     let (rop2, _) = dc::draw_modes(&state);
     let rop3 = rop3_of_rop2(rop2);
-    state.draw_in(shape.outer.intersect(&rao.bounds()), |surface| {
-        for part in rao.rects() {
-            for line in &inside {
-                fill.apply(surface, part.intersect(line), rop3);
+    for band in bands(shape.outer.intersect(&rao.bounds())) {
+        let (inside, outline) = shape.parts(&band);
+        state.draw_in(band, |surface| {
+            for part in rao.rects() {
+                for line in &inside {
+                    fill.apply(surface, part.intersect(line), rop3);
+                }
+                for line in &outline {
+                    surface.pat_blt(part.intersect(line), pen.color, rop3);
+                }
             }
-            for line in &outline {
-                surface.pat_blt(part.intersect(line), pen.color, rop3);
-            }
-        }
-    });
+        });
+    }
     Ok(true)
 }
 
@@ -213,6 +226,24 @@ mod tests {
             }
             assert!(!lines.iter().any(|line| line.contains('X')));
         }
+    }
+
+    #[test]
+    fn a_tall_one_is_the_same_by_bands() {
+        let shape = Ellipse::new((0, 0), (9, 10_000), &Pen::BLACK).unwrap();
+        let area = Rect::new(0, 100, 9, 9_900);
+        let rows: Vec<(i32, i32)> = bands(area).map(|band| (band.top, band.bottom)).collect();
+        assert_eq!((rows.len(), rows[0], rows[9]), (10, (100, 1124), (9316, 9900)));
+        assert!(rows.windows(2).all(|pair| pair[0].1 == pair[1].0));
+        let mut whole = (Vec::new(), Vec::new());
+        for band in bands(area) {
+            let (fill, outline) = shape.parts(&band);
+            assert!(fill.len() <= ROWS && outline.len() <= 2 * ROWS);
+            whole.0.extend(fill);
+            whole.1.extend(outline);
+        }
+        assert_eq!(whole, shape.parts(&area));
+        assert_eq!(bands(Rect::new(0, 5, 9, 2)).count(), 0);
     }
 
     #[test]

@@ -2966,3 +2966,68 @@ l'était donc plus ce soir-là, et on ne sait pas pourquoi. Avec le service, il 
 **Pas encore.** L'icône d'un programme près de l'horloge. Shell_NotifyIcon trouve maintenant la barre des tâches, mais lui envoie
 ses données par WM_COPYDATA, et Mino ne passe pas encore à un autre processus un message qui porte un pointeur
 (`win32k::sent`).
+
+## Étape 67 : les polygones, les ellipses et les régions de millions de rectangles
+
+Lu dans le code après l'étape 62, puis montré par un essai : un programme ordinaire arrêtait le système avec CreatePolygonRgn
+ou Polygon. GDI tient un dessin plein et une région comme une liste de rectangles de 16 octets, et le programme en choisit le
+nombre. Une dent droite n'en fait qu'un, parce que des lignes pareilles se réunissent ; une dent qui penche en fait un par
+ligne. 512 dents penchées sur les 65 534 lignes d'une région, soit 2 048 points, en font 33 millions, 512 Mio. La liste
+grandissait sans limite, et une allocation du noyau qui échoue est un STOP (0x1E, « memory allocation of … bytes failed »).
+
+Sur le noyau d'avant, chaque appel seul dans son démarrage, à 256 Mio de mémoire :
+
+| Appel | Rectangles | |
+|---|---|---|
+| CreatePolygonRgn de 512 dents penchées | 33 millions | STOP |
+| Polygon de 64 dents en zigzag, dans une DIB section d'un bit, 1024 × 65536 (8 Mio) | 4 millions | STOP |
+| Ellipse dans une DIB section d'un bit, 32 × 1 100 000 (4 Mio) | 3,3 millions | STOP |
+| CombineRgn de 4 096 lignes et de 4 096 colonnes (64 Kio chacune) | 16 millions | STOP |
+| ExtSelectClipRgn des mêmes | 16 millions | STOP |
+| GetRegionData de 3 000 colonnes, chacune plus courte d'une ligne que la précédente | 4,5 millions | STOP |
+| PolyBezier de 17 000 longues courbes | 4 millions de segments | STOP |
+| CreatePolygonRgn d'une seule barre penchée (4 points, 1 Mio), jusqu'à 256 fois | 65 531 chacune | STOP |
+| La même région, gardée jusqu'à 256 fois par SaveDC | 65 531 chacune | STOP |
+| La même, copiée par CombineRgn (`RGN_COPY`) dans de petites régions | 65 531 chacune | STOP |
+| La même, par SelectClipRgn dans autant de DC | 65 531 chacune | STOP |
+| La même, lue par GetClipRgn dans de petites régions | 65 531 chacune | STOP |
+| 70 telles régions données à 70 fenêtres par SetWindowRgn | 65 531 chacune | STOP |
+| Deux petites régions, de 256 lignes et de 256 colonnes, croisées par ExtSelectClipRgn dans autant de DC | 65 536 chacune | STOP |
+
+Une seule barre penchée, une fois, marchait déjà et marche toujours.
+
+**Ce qui a changé.**
+
+- Les rectangles d'un polygone se calculent à mesure (`polyfill::Spans`). Ce que l'appel tient suit le nombre de points donnés,
+  et se demande d'un coup, au début, par `tiles::room_for`.
+- Polygon peint par suites de 4 096 rectangles, Ellipse par suites de 1 024 lignes, et PolyBezier trace par suites de
+  64 courbes. En dessous, un seul dessin comme avant : les pixels sont les mêmes.
+- Une région qu'un programme fait a 65 536 rectangles au plus (`region::MAX_RECTS`, 1 Mio), la limite qu'ExtCreateRegion avait
+  déjà. Au-delà, CreatePolygonRgn, CombineRgn et ExtSelectClipRgn échouent (`ERROR_NOT_ENOUGH_MEMORY`), et la région de
+  destination ou de découpage reste ce qu'elle était. GetRegionData échoue de même quand les bandes en font plus.
+- Une région qu'un programme garde demande qu'il reste 8 Mio de pages libres après elle, dès qu'elle dépasse une page
+  (`tiles::room_to_keep`) : celles qu'on crée, celles où l'on écrit (`RegionObject::set` : CombineRgn, GetClipRgn,
+  GetUpdateRgn, ScrollDC), celle de découpage d'un DC (`dc::select_clip`, qui vérifie la combinaison et pas seulement ce qu'on
+  lui donne), SaveDC et SetWindowRgn. Ce dernier garde sa région deux fois, une pour la fenêtre et
+  une que `user32` lit : il pouvait manger la marge que la création avait laissée.
+
+**Vérifié** le 2026-12-31. `polygon-big` (`tests/native/bigpoly1.c`), `polygons`, `bitmap`, `bitmap-big`, `save-restore-dc` et
+`window-region` passent sur AMD et Intel, comme les 594 tests hôte de `win32k`. Les rectangles d'un polygone sont ceux
+d'avant : l'ancien calcul et le nouveau, comparés sur 600 000 polygones au hasard, rendent les mêmes.
+
+**Limites.**
+
+- CombineRgn compare chaque rectangle d'une région à tous ceux de l'autre : deux régions de 65 534 rectangles peuvent en
+  demander 4 milliards, pendant que win32k est tenu. C'était déjà le cas, et ce temps n'a pas été mesuré. ExtSelectClipRgn fait
+  ce calcul en tenant le verrou du DC, à `DISPATCH_LEVEL`.
+- **Un programme peut encore arrêter le système par les régions que USER garde pour ses fenêtres**, qui ne passent pas par là
+  (montré à la main sur le noyau corrigé, à 256 Mio, sans scénario). GetDC, répété une centaine de fois sans ReleaseDC sur une
+  fenêtre dont la région a 65 536 rectangles : chaque DC garde sa région visible (`win32k::dce`), STOP. InvalidateRgn de lignes
+  puis ValidateRgn de colonnes, sur une trentaine de grandes fenêtres : chacune garde sa région à repeindre (`win32k::paint`),
+  228 000 rectangles, STOP.
+- ScrollDC et ScrollWindowEx passent par la même vérification que GetClipRgn, mais n'ont pas été essayés mémoire pleine.
+- Un polygone de 262 144 points qui se croisent sur 65 534 lignes est long lui aussi.
+- Des milliers de petites régions, d'une page au plus, prennent encore la mémoire sans rien demander, comme les autres petits
+  objets (étape 62).
+
+Le scénario `polygon-big` fait ces appels l'un après l'autre. Après chaque étape, il dessine dans un petit bitmap et le relit.

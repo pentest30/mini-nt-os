@@ -391,7 +391,7 @@ jobs:
             userland: true
             native: true
           - name: bitmaps of 1 to 32 bits, polygons, SaveDC and device contexts (M5, M7)
-            args: --scenario bitmap --scenario bitmap-16 --scenario bitmap-24 --scenario bitmap-big --scenario polygons --scenario save-restore-dc --scenario dc-reset
+            args: --scenario bitmap --scenario bitmap-16 --scenario bitmap-24 --scenario bitmap-big --scenario polygons --scenario polygon-big --scenario save-restore-dc --scenario dc-reset
             userland: true
             native: true
           - name: text, cursors, icons, the caret, the desktop's paint, monitors (M6, M7)

@@ -651,8 +651,9 @@ pub(super) fn nt_user_invalidate_rgn(arguments: &[u32]) -> NtStatus {
 /// NtUserGetUpdateRgn(hWnd, hRgn, bErase) : la région à mettre à jour de la
 /// fenêtre (dans sa zone cliente) va dans `hRgn` ; rend sa complexité
 /// (NULLREGION sans région), ou ERROR pour une fenêtre inconnue
-/// (`ERROR_INVALID_WINDOW_HANDLE`) ou une région `hRgn` qui n'est pas au
-/// processus quand il y a quelque chose à y mettre.
+/// (`ERROR_INVALID_WINDOW_HANDLE`), une région `hRgn` qui n'est pas au
+/// processus quand il y a quelque chose à y mettre, ou sans place
+/// (`ERROR_NOT_ENOUGH_MEMORY`).
 pub(super) fn nt_user_get_update_rgn(arguments: &[u32]) -> NtStatus {
     let [handle, hrgn, erase] = arguments[..3] else { unreachable!("3 arguments") };
     let Some(window) = win32k::window::get(handle) else {
@@ -664,15 +665,17 @@ pub(super) fn nt_user_get_update_rgn(arguments: &[u32]) -> NtStatus {
     let region = match update {
         Some(region) if !region.is_empty() => region,
         _ => {
-            if let Some(object) = object {
-                object.set(win32k::gdi::region::Region::default());
-            }
+            // An empty region always has room.
+            let _ = object.is_none_or(|object| object.set(win32k::gdi::region::Region::default()));
             return NtStatus(abi::gdi::NULLREGION as u32);
         }
     };
     let Some(object) = object else { return NtStatus(abi::gdi::ERROR as u32) };
     let complexity = region.complexity();
-    object.set(region);
+    if !object.set(region) {
+        let _ = win32k::set_last_error(abi::winerror::ERROR_NOT_ENOUGH_MEMORY);
+        return NtStatus(abi::gdi::ERROR as u32);
+    }
     NtStatus(complexity as u32)
 }
 
