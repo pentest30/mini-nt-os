@@ -271,6 +271,7 @@ fn change_display_settings(device: u32, devmode: u32, flags: u32, lparam: u32) -
     }
     let current = win32k::display::mode();
     if current == Some(mode) && flags & cds::RESET == 0 {
+        win32k::display_settings::keep(mode, flags);
         return result;
     }
     if flags & cds::NORESET != 0 {

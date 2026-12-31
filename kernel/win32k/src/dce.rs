@@ -469,11 +469,12 @@ pub fn reset_active_dcs(moved: &Window) {
 }
 
 /// L'écran a changé de taille : chaque DC du cache pris pour tout l'écran
-/// (GetDC(NULL)) refait sa région visible, celle du nouvel écran.
+/// (GetDC(NULL)) refait sa région visible, celle du nouvel écran, `screen`
+/// (donné : le thread courant, s'il finit, n'a plus de bureau).
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, sans rien tenir.
-pub fn reset_screen_dcs() {
+pub fn reset_screen_dcs(screen: Rect) {
     let taken: Vec<(Arc<Dc>, u32, Option<Region>)> = CACHE
         .lock()
         .iter()
@@ -481,8 +482,8 @@ pub fn reset_screen_dcs() {
         .map(|entry| (entry.dc.clone(), entry.flags, entry.cut.clone()))
         .collect();
     for (dc, flags, cut) in taken {
-        let (vis, origin) = visible(None, flags, cut.as_ref());
-        dc.change(|state| (state.vis, state.origin) = (vis, origin));
+        let vis = self::cut(Region::from_rect(screen), flags, cut.as_ref());
+        dc.change(|state| (state.vis, state.origin) = (vis, (0, 0)));
     }
 }
 

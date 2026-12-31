@@ -1,5 +1,14 @@
 # Notes de passation
 
+- **Un jeu qui meurt en plein écran rend l'écran** (`claude/quirky-roentgen-9574a8`, M6, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 44). Vu le 2026-12-31 : une démo passait l'écran en 640×480 puis
+  mourait d'une exception. Le bureau restait en 640×480, la barre des tâches hors de l'écran, jusqu'au redémarrage.
+  - **Fait** : Mino retient le processus qui a pris l'écran (CDS_FULLSCREEN). À sa fin, normale ou non, l'écran revient au
+    mode du bureau, et chaque fenêtre l'apprend. Un mode choisi depuis par un autre programme reste.
+  - **Vérifié** le 2026-12-31 : @VERIF@
+  - **Pas mesuré** : ce que fait Windows 11, dont l'essai aurait changé l'écran du mainteneur ; ReactOS sert de modèle.
+  - **Pas fait** : ChangeDisplaySettings(NULL), qui rend l'écran, échoue quand le registre n'a pas de mode : un jeu qui quitte
+    ainsi le plein écran sans finir reste en 640×480.
 - **Une démo de jeu ne fige plus Mino** (`claude/ex-minuteurs`, M9, `ex`, `ke`, `ntoskrnl`, `abi` ;
   [`compat/m8-timers.md`](compat/m8-timers.md#les-minuteurs-quon-attend-m9-le-2026-12-31)). Vu par le mainteneur le 2026-12-31. Le jeu
   se rythme avec un minuteur que Mino n'avait pas : son thread, de priorité élevée, tournait sans attendre et prenait tout le
@@ -3623,7 +3632,7 @@ revenait sur la fonction ; et les clics du scénario ne répètent plus le même
   passer de son contournement.
   **Dettes** : NtGdiPolyPolyDraw, NtGdiSetLayout, NtUserSetParent, SPI_GETKEYBOARDCUES (0x100A),
   NtUserSetThreadState, NtUserSetActiveWindow (vus dans le panneau, sans effet sur le
-  parcours) ; CDS_FULLSCREEN et le retour au mode du registre à la fin du processus ; ClipCursor ; le
+  parcours) ; ClipCursor ; le
   `VisRectRegion` chez le client d'un DC ouvert sur l'écran ; « Advanced… » du panneau ; essayer sous VirtualBox (VBoxVGA : la mémoire vidéo n'est pas lue,
   seuls les modes qui tiennent où celui du micrologiciel tient).
 
