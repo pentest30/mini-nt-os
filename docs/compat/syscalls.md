@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 137 | 296 |
-| win32k | 254 | 737 |
+| win32k | 255 | 737 |
 
 ## ntoskrnl
 
@@ -693,7 +693,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x1176` | `NtUserExcludeUpdateRgn` | 2 |  |
 | `0x1177` | `NtUserFillWindow` | 4 |  |
 | `0x1178` | `NtUserFindExistingCursorIcon` | 3 | ✅ |
-| `0x1179` | `NtUserFindWindowEx` | 5 |  |
+| `0x1179` | `NtUserFindWindowEx` | 5 | ✅ |
 | `0x117a` | `NtUserFlashWindowEx` | 1 |  |
 | `0x117b` | `NtUserGetAltTabInfo` | 6 |  |
 | `0x117c` | `NtUserGetAncestor` | 2 | ✅ |

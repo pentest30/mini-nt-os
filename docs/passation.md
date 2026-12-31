@@ -1,5 +1,14 @@
 # Notes de passation
 
+- **« Afficher le Bureau » laisse la barre des tâches en place** (`claude/win32k-findwindow`, M9, `win32k`, `ntoskrnl` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 65). Vu par le mainteneur le 2026-12-30 : un clic au bout de la barre la
+  réduisait à une petite barre de titre, et un second clic ne ramenait rien.
+  - **La cause** : `explorer` cherche sa barre et son bureau par FindWindow, que Mino n'avait pas.
+  - **Fait** : FindWindow et FindWindowEx, aux réponses de Windows 11.
+  - **Vérifié** le 2026-12-31 : `find-window` et `show-desktop`, qui échouent sur le noyau d'avant ; le premier passe aussi sur
+    Windows 11.
+  - **Suite** : l'icône d'un programme près de l'horloge. Shell_NotifyIcon trouve maintenant la barre, mais WM_COPYDATA ne passe
+    pas encore d'un processus à l'autre.
 - **Les quatre thèmes visuels de ReactOS marchent** (`claude/themes-visuels`, M6, `win32k`, `ntoskrnl`, `abi`, `xtask` ;
   [`compat/m6-affichage.md`](compat/m6-affichage.md#les-thèmes-visuels) et [`compat/m6-fenetres.md`](compat/m6-fenetres.md),
   étape 64). On choisit Lautus, Lunar, Mizu ou Modern dans le panneau Affichage : les titres, les boutons et la barre des tâches
