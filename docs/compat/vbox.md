@@ -558,3 +558,23 @@ contournement pourra partir.
 
 **À deux et à trois processeurs**, la même machine ne démarre pas : le firmware de VirtualBox s'arrête avant Mino (« X64
 Exception Type - 0D », dans `CpuDxe`), deux fois sur deux à chaque nombre. À quatre et à cinq, elle démarre.
+
+## Corrigé : le chargeur s'arrêtait quand le firmware refuse un texte
+
+**Vu** le 2027-01-01, une fois sur deux démarrages de la même machine (un processeur, EFI, VirtualBox 7.2) : l'écran reste
+sur le logo de VirtualBox, avec le journal du chargeur, qui finit par « bootloader: panicked at …uefi-0.26.0\src\logger.rs:107 »
+et « called `Result::unwrap()` on an `Err` value ». Le noyau n'a pas démarré, et rien n'est écrit sur le disque. La machine
+éteinte et relancée démarre. Aucun autre journal gardé ne montre cet arrêt.
+
+**La cause.** Le chargeur écrit son journal sur la console du firmware. Cette fois, la console a rendu une erreur, sur la
+ligne « loader: kernel symbols at », et le journal de la crate `uefi` panique alors : c'est sa feature par défaut
+`panic-on-logger-errors`. Son code dit que la console de VirtualBox perd parfois du texte et rend `EFI_DEVICE_ERROR` ; Mino
+n'a pas relevé le code de l'erreur.
+
+**Fait.** Le chargeur se construit sans cette feature (`Cargo.toml` : `default-features = false`) : la ligne est perdue, le
+démarrage continue. `cargo xtask lint` refuse un chargeur qui l'a, d'où qu'elle vienne (`xtask/src/loader.rs`, sur les
+features que `cargo` retient).
+
+**Vérifié** sous QEMU, avec une console provisoirement remplacée par une autre qui rend `EFI_DEVICE_ERROR` : une seule erreur
+arrête l'ancien chargeur avec le même message ; le nouveau démarre le noyau, même quand chaque texte échoue. Dans
+VirtualBox, l'arrêt n'a pas été reproduit à volonté.

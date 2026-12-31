@@ -1,5 +1,12 @@
 # Notes de passation
 
+- **Le chargeur ne s'arrête plus quand le firmware refuse un texte** (`claude/loader-console`, le chargeur, `xtask` ;
+  [`compat/vbox.md`](compat/vbox.md#corrigé--le-chargeur-sarrêtait-quand-le-firmware-refuse-un-texte)). Vu une fois le 2027-01-01 dans
+  VirtualBox : Mino restait sur le logo, son journal fini par une panique de la crate `uefi`.
+  - **La cause** : la feature par défaut `panic-on-logger-errors` de cette crate fait d'une ligne perdue un arrêt.
+  - **Fait** : le chargeur se construit sans elle ; `cargo xtask lint` refuse un chargeur qui l'a.
+  - **Vérifié** sous QEMU avec une console rendue fautive pour l'essai : l'ancien chargeur s'arrête, le nouveau démarre le noyau.
+  - **À savoir** : un système déjà installé garde son ancien chargeur (`EFI\BOOT\BOOTX64.EFI` de l'ESP) jusqu'à ce qu'on le remplace.
 - **Un jeu qui dessine par petits morceaux n'attend plus la carte à chaque dessin** (`claude/icd-tampon-entier`, M8, l'ICD, `xtask`,
   `tests/native` ; [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#les-petits-dessins-et-deux-corrections-du-pilote)). Vu par le
   mainteneur le 2026-12-31 : une démo de jeu de course affichait une image par seconde.

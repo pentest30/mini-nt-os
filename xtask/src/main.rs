@@ -41,6 +41,7 @@ mod install;
 mod iso9660;
 #[cfg(windows)]
 mod job;
+mod loader;
 mod native;
 mod ntfs_disk;
 mod partition;
@@ -92,9 +93,9 @@ commands:
           --icd               the Mesa ICD (icd-build) and its licence notices
                               on C:, for a program that draws with OpenGL
   lint    the docs a merge can damage, each boot scenario in CI or left
-          out with a reason, rustfmt --check, the generated service tables
-          up to date, then clippy -D warnings on the host and the bare-metal
-          targets (06 §6)
+          out with a reason, the loader's features, rustfmt --check, the
+          generated service tables up to date, then clippy -D warnings on
+          the host and the bare-metal targets (06 §6)
   run     build, then boot in QEMU with the serial port on stdio
           --image FILE        boot an existing image without rebuilding
           --cpu CPU           default | intel | QEMU -cpu model
@@ -241,11 +242,13 @@ const ALL_KERNEL_FEATURES: &str =
 /// code), the kernel with and without its features. `-D warnings` goes to
 /// clippy, not RUSTFLAGS, which would replace the target flags of
 /// .cargo/config.toml. First, the docs that a merge can damage without a
-/// conflict (`docs.rs`), and the boot scenarios that CI does not run
-/// (`ci.rs`).
+/// conflict (`docs.rs`), the boot scenarios that CI does not run (`ci.rs`),
+/// and a loader that would stop on an error of the firmware's console
+/// (`loader.rs`).
 fn lint(ws: &Workspace) -> Result<()> {
     docs::check(&ws.root)?;
     ci::check(&ws.root)?;
+    loader::check(ws)?;
     cargo(ws, &["fmt", "--all", "--check"])?;
     cargo(ws, &["run", "--quiet", "-p", "syscall-gen", "--", "--check"])?;
     cargo(ws, &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])?;
