@@ -8,6 +8,13 @@
     passe aussi sur Windows 11.
   - **Pas fait** : les autres messages à pointeur entre processus (WM_SETTEXT, WM_GETTEXT), HWND_BROADCAST envoyé par un
     programme, et SetCursorPos.
+- **Le scénario `logon` suit le nouveau bouton Démarrer** (`claude/logon-bouton-demarrer`, M6, tests ;
+  [`compat/m6-affichage.md`](compat/m6-affichage.md#les-thèmes-visuels)). Il échouait dans la CI de `main` depuis les thèmes
+  visuels (PR 399).
+  - **La cause** : `comctl32` version 6, venu avec les thèmes, donne au bouton son logo et sa taille idéale ; il est plus étroit
+    qu'avant. Mino le dessine bien : sa largeur et son logo sont ceux que donnent la source et l'image de ReactOS.
+  - **Vérifié** le 2026-12-31 (AMD) : `logon` échoue sur `main` et passe avec les nouveaux pixels, dont deux du logo ;
+    `folder-apps`, que la CI ne fait pas, passe sans changement.
 - **« Afficher le Bureau » laisse la barre des tâches en place** (`claude/win32k-findwindow`, M9, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 65). Vu par le mainteneur le 2026-12-30 : un clic au bout de la barre la
   réduisait à une petite barre de titre, et un second clic ne ramenait rien.
