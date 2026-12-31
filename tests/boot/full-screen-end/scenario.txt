@@ -1,0 +1,68 @@
+# The screen after a full-screen program (M6): FULLSCR1.EXE (tests/native/
+# fullscr1.c, MinGW, linked to ReactOS's kernel32 and user32) takes the place
+# of winlogon.exe and takes WinSta0\Default, in the firmware's 1280x800. It
+# starts itself again as children, each of which changes the screen with
+# CDS_FULLSCREEN, for itself alone, shows a red window over it, and ends
+# without giving the screen back. A game that died of an exception left the
+# desktop in 640x480, its taskbar out of the screen, until the next boot.
+# 1, 2, 3. a child in 640x480 that ends by itself, that is terminated, that is
+#    terminated once its only GUI thread has ended (its last thread never
+#    called user32): the screen is back in 1280x800 when the end of the process
+#    is signalled, with the metrics, the monitor, the desktop's window and what
+#    the DC of the screen that the program holds shows, and the program's
+#    window hears one WM_DISPLAYCHANGE (32, MAKELONG(1280, 800));
+# 4. a child in 640x480, then another in 800x600: the first one's end changes
+#    nothing, the second one's gives 1280x800 back;
+# 5. a child that has given 1280x800 back itself, with CDS_FULLSCREEN (as
+#    wined3d does): its end changes nothing;
+# 6, 7. the program asks for a mode without CDS_FULLSCREEN while a child has
+#    the screen, 1024x768, then the 640x480 already in use: the desktop keeps
+#    it after the child's end;
+# 8. two children in 640x480: the first one's end changes nothing, the second
+#    one's gives 1280x800 back;
+# 9. a child that dies of an exception nobody handles.
+# Then QEMU's screen: 1280x800 again, the program's green window in its
+# corner, and the desktop repainted where the child's window was (a change of
+# mode clears the video memory: black otherwise). The last thread of step 3 is
+# not made a GUI thread as it ends: it would have no desktop.
+# `interactive`: on a slow host, the nine steps take longer than the 10 s that
+# the probe gives a program.
+features = test-smss, interactive
+requires = userland, native
+initial-command = FULLSCR1.EXE
+cpus     = default, intel
+timeout  = 300
+
+expect = [full] on WinSta0\Default, the screen 1280x800
+expect = [full] step 1: the screen 640x480
+expect = [full] step 1: ended (6053), the screen 1280x800; metrics 1280x800, monitor 1280x800, desktop 1280x800, DC 1280x800; WM_DISPLAYCHANGE 1 (32, 03200500)
+expect = [full] step 2: the screen 640x480
+expect = [full] step 2: ended (6054), the screen 1280x800; metrics 1280x800, monitor 1280x800, desktop 1280x800, DC 1280x800; WM_DISPLAYCHANGE 1 (32, 03200500)
+expect = [full] step 3: ended (6054), the screen 1280x800; metrics 1280x800, monitor 1280x800, desktop 1280x800, DC 1280x800; WM_DISPLAYCHANGE 1 (32, 03200500)
+expect = [full] step 4, the first: the screen 800x600
+expect = [full] step 4, the first: ended (6054), the screen 800x600; metrics 800x600, monitor 800x600, desktop 800x600, DC 800x600; WM_DISPLAYCHANGE 0 (0, 00000000)
+expect = [full] step 4, the second: ended (6054), the screen 1280x800; metrics 1280x800, monitor 1280x800, desktop 1280x800, DC 1280x800; WM_DISPLAYCHANGE 1 (32, 03200500)
+expect = [full] step 5: the screen 1280x800
+expect = [full] step 5: ended (6054), the screen 1280x800; metrics 1280x800, monitor 1280x800, desktop 1280x800, DC 1280x800; WM_DISPLAYCHANGE 0 (0, 00000000)
+expect = [full] step 6: 1024x768 for the desktop: 0
+expect = [full] step 6: ended (6054), the screen 1024x768; metrics 1024x768, monitor 1024x768, desktop 1024x768, DC 1024x768; WM_DISPLAYCHANGE 0 (0, 00000000)
+expect = [full] step 7: 640x480 for the desktop: 0
+expect = [full] step 7: ended (6054), the screen 640x480; metrics 640x480, monitor 640x480, desktop 640x480, DC 640x480; WM_DISPLAYCHANGE 0 (0, 00000000)
+expect = [full] step 8, the first: the screen 640x480
+expect = [full] step 8, the first: ended (6054), the screen 640x480; metrics 640x480, monitor 640x480, desktop 640x480, DC 640x480; WM_DISPLAYCHANGE 0 (0, 00000000)
+expect = [full] step 8, the second: ended (6054), the screen 1280x800; metrics 1280x800, monitor 1280x800, desktop 1280x800, DC 1280x800; WM_DISPLAYCHANGE 1 (32, 03200500)
+expect = [full] step 9: the screen 640x480
+expect = [full] step 9: ended (c0000005), the screen 1280x800; metrics 1280x800, monitor 1280x800, desktop 1280x800, DC 1280x800; WM_DISPLAYCHANGE 1 (32, 03200500)
+expect = [full] done
+
+forbid = *** STOP:
+forbid = win32k: no startup desktop for thread
+
+screen-size = 1280 800
+screen = 0 0 5A7EDC
+screen = 320 240 5A7EDC
+screen = 1000 100 5A7EDC
+screen = 100 700 5A7EDC
+screen = 1179 699 5A7EDC
+screen = 1180 700 20A040
+screen = 1278 798 20A040

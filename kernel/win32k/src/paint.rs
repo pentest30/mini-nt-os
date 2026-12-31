@@ -629,9 +629,13 @@ fn send_child_nc_paint(window: &Window) {
     }
 }
 
-/// `window` est du thread courant.
+/// `window` est du thread courant. Un thread qui n'est pas un thread GUI n'en a
+/// aucune, et ne le devient pas ici : ce peut être le dernier d'un processus
+/// qui rend l'écran en finissant (`crate::display_settings`).
 fn same_thread(window: &Window) -> bool {
-    crate::convert_current_thread().is_ok_and(|thread| thread.server == window.pti)
+    ps::ethread::current_thread()
+        .and_then(|thread| thread.win32_thread())
+        .is_some_and(|slot| crate::gui::thread_info(slot).server == window.pti)
 }
 
 /// IntEndPaint : le DC de BeginPaint `hdc` est rendu ; `window` a fini de se

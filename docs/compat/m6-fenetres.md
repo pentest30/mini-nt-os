@@ -2104,6 +2104,7 @@ spécification ; `drivers/video/bochs-dispi`, `hal::bochs`, `hal::pci`, `abi::di
 | NtUserEnumDisplaySettings | NTSTATUS ; `dmSize` doit être 220 (`STATUS_BUFFER_TOO_SMALL`) ; le mode `iModeNum` du pilote (`STATUS_INVALID_PARAMETER_2` au-delà), ENUM_CURRENT_SETTINGS, ENUM_REGISTRY_SETTINGS ; un autre périphérique : `STATUS_INVALID_PARAMETER_1`. Un mode : 32 bits, 60 Hz, `DM_BITSPERPEL`, `DM_PELSWIDTH`, `DM_PELSHEIGHT`, `DM_DISPLAYFLAGS`, `DM_DISPLAYFREQUENCY` |
 | NtUserChangeDisplaySettings | LONG ; les drapeaux d'abord (`lParam` sans CDS_VIDEOPARAMETERS : BADPARAM ; CDS_GLOBAL ou CDS_NORESET sans CDS_UPDATEREGISTRY, CDS_RESET avec CDS_NORESET : BADFLAGS) ; un autre périphérique : BADPARAM ; sans `DEVMODE`, celui du registre ; un `DEVMODE` plus court que `dmFields` : BADMODE ; le mode cherché parmi ceux du pilote (`find_mode` : largeur et hauteur exigées, une profondeur ou une fréquence donnée doit être 32 bits ou 60 Hz) ; CDS_TEST s'arrête là ; CDS_UPDATEREGISTRY écrit le registre (NOTUPDATED s'il ne s'écrit pas) ; le mode en vigueur n'est pas repris sans CDS_RESET ; CDS_NORESET ne change rien d'autre |
 | Après le changement (`display_settings::switch`, `apply`) | même quand le pilote échoue après avoir changé quelque chose : les métriques du système réécrites dans le `SERVERINFO` (`metrics::write_screen`, InitMetrics), le moniteur et sa zone de travail (`monitor::attach`, UserUpdateMonitorSize), les capacités de l'écran que lit `gdi32` (`devcaps::publish`), le pointeur gardé sur l'écran (`mouse::clamp_to_screen`), la fenêtre de chaque bureau de la station interactive à la taille de l'écran (`window::resize_desktop_window`), les DC du cache et ceux que des clients ont ouverts sur tout l'écran ; puis WM_DISPLAYCHANGE (32, MAKELONG(largeur, hauteur)) aux fenêtres de premier niveau du bureau de l'appelant, 100 ms au plus chacune (SendMessageTimeout, SMTO_NORMAL), et tout se repeint (UserRedrawDesktop : la fenêtre du bureau et ses filles invalidées, le fond du bureau peint aussitôt). Échec : DISP_CHANGE_RESTART si le registre a été écrit, DISP_CHANGE_FAILED sinon |
+| La fin d'un programme en plein écran (`display_settings::process_ended`, UserDisplayNotifyShutdown) | le dernier processus qui a demandé l'écran par CDS_FULLSCREEN le tient tant qu'il n'est pas au mode du bureau (`display_settings::Screen`) ; à sa fin, de lui-même ou non, l'écran revient à ce mode avant que le processus soit signalé : tout ce que fait `apply`, puis WM_DISPLAYCHANGE sans attente (`sent::notify`) aux fenêtres de premier niveau de tous les bureaux de la station interactive, et tout se repeint. Un mode demandé depuis sans CDS_FULLSCREEN, même celui déjà en cours, est celui du bureau et reste ; un second programme qui demande l'écran, même dans le mode en cours, le tient à son tour ; un programme qui revient lui-même au mode du bureau (`wined3d`, par CDS_FULLSCREEN) ne tient plus rien |
 | Le registre (`sys::display`) | RegWriteDisplaySettings : onze DWORD (`DefaultSettings.BitsPerPel`, `XResolution`, `YResolution`, `VRefresh`, le reste à zéro) dans `\Registry\Machine\System\CurrentControlSet\Control\Video\{4D494E4F-0000-0000-0000-000000000001}\0000`, la ruche réécrite dans son fichier ; `HARDWARE\DEVICEMAP\VIDEO` y renvoie (`\Device\Video0`, comme VIDEOPRT). Au démarrage, avant que win32k ne dessine, l'écran prend le mode que garde le registre s'il est un mode du pilote (EngpCreatePDEV) |
 | Le panneau (`desk.cpl` et `rundll32.exe` sur le disque des scénarios, `.cpl` suivi par la fermeture des imports) | `rundll32 shell32.dll,Control_RunDLL desk.cpl,,3` ouvre « Properties for Display » sur Settings ; il manquait EnableWindow (NtUserCallTwoParam 0x60, co_IntEnableWindow : WM_CANCELMODE et le clavier perdu avant la désactivation, WM_ENABLE si l'état change, rend s'il était désactivé) et NtGdiTransparentBlt (l'aperçu du moniteur, le magenta transparent : `gdi::bitblt::transparent_blt`) |
 
@@ -2111,7 +2112,9 @@ spécification ; `drivers/video/bochs-dispi`, `hal::bochs`, `hal::pci`, `abi::di
 directement, pas par le WM_DISPLAYCHANGE de la seule fenêtre du bureau de l'appelant (les bureaux partagent
 l'écran) ; une fenêtre dont le thread ne répond pas à WM_DISPLAYCHANGE en 100 ms le reçoit plus tard, sans attente
 (SendNotifyMessage), comme Windows livre le message d'un SendMessageTimeout dépassé, là où ReactOS le retire ; une profondeur autre que 32 bits est refusée (le moteur DIB écrit l'écran en 32 bits) ; le registre est
-réécrit dans son fichier aussitôt.
+réécrit dans son fichier aussitôt ; à la fin d'un programme en plein écran, l'écran revient au mode que le bureau avait
+(ReactOS : à celui du registre, où Mino n'en a un que si on l'y a écrit), et à la fin du processus (ReactOS : dès celle
+de son dernier thread GUI).
 
 `explorer` suit le changement de lui-même : à WM_DISPLAYCHANGE, sa barre des tâches se replace au bas du nouvel écran
 et son bureau se repeint. Vu en chemin, corrigé : le fond du bureau (DesktopWindowProc, `window::paint_desktop`) se
@@ -2125,8 +2128,18 @@ désactivés, sont activés quand une tâche est sélectionnée, comme chez XP e
 dessine l'icône sélectionnée mêlée à moitié à COLOR_HIGHLIGHT. Le texte désactivé (DrawState) reste vérifié par le
 scénario `dialog`.
 
-Pas encore : plusieurs écrans, le panoramique (`dmPanningWidth`), CDS_FULLSCREEN et le retour au mode du registre à
-la fin du processus (UserDisplayNotifyShutdown), ClipCursor ; les attributs chez le client d'un DC de tout l'écran
+Un programme en plein écran qui finit sans rendre l'écran (ajouté le 2026-12-31). Vu ce jour-là dans VirtualBox : la
+démo d'un jeu passe de 1024×768 à 640×480 puis meurt d'une exception ; le bureau restait en 640×480, la barre des tâches
+hors de l'écran, jusqu'au redémarrage. La documentation publique de ChangeDisplaySettingsEx dit le mode de
+CDS_FULLSCREEN temporaire, sans dire ce qu'il devient à la fin du programme ; ReactOS le défait à ce moment, et sert de
+spécification. Rien n'a été mesuré sur Windows 11 : l'essai aurait changé l'écran du mainteneur. Le dernier thread du
+processus a quitté son bureau et peut n'avoir jamais appelé `user32` : le retour ne passe donc par rien qui le convertirait en
+thread GUI, sans bureau, que rien ne déferait ensuite (`paint::same_thread`), et les DC de l'écran reçoivent la taille du
+nouvel écran, pas celle du bureau du thread (`dce::reset_screen_dcs`). Le thread d'entrée brute est réveillé comme à tout
+changement : la souris partagée de VirtualBox ([vbox.md](vbox.md)) devrait revenir avec le mode, ce qui n'a pas été essayé.
+
+Pas encore : plusieurs écrans, le panoramique (`dmPanningWidth`), ClipCursor ; ChangeDisplaySettings(NULL) sans mode dans
+le registre rend BADPARAM au lieu de revenir au mode du bureau ; les attributs chez le client d'un DC de tout l'écran
 gardent l'ancien `VisRectRegion` jusqu'à ce qu'il soit repris. Vu dans le panneau, pas fait : NtGdiPolyPolyDraw, NtGdiSetLayout,
 NtUserSetParent, SPI_GETKEYBOARDCUES (0x100A), NtUserSetThreadState, NtUserSetActiveWindow ; « Advanced… » (les pages de propriétés du pilote) n'est pas essayé.
 
@@ -2154,18 +2167,32 @@ le mode, les métriques et le registre sont à 640×480, la fenêtre de la sonde
 « control desk.cpl,,3 » (`control.exe` sur le disque, qui passe l'applet à `rundll32`) ; les mêmes touches dans le
 panneau ; le panneau fini, l'écran reste à 640×480 (revenir à 1280×800 est interdit) ; la capture : 640×480, la
 barre des tâches d'`explorer` au nouveau bas (son bord blanc en y = 453), le bureau repeint au-dessus.
+`tests/native/fullscr1.c` (`FULLSCR1.EXE`, scénario `full-screen-end`) se relance lui-même : chaque enfant prend
+l'écran par CDS_FULLSCREEN, y montre une fenêtre et finit sans le rendre. Il finit de lui-même (1), est terminé (2), est
+terminé alors qu'il ne lui reste qu'un thread qui n'a jamais appelé `user32` (3), meurt d'une exception (9) : l'écran est
+revenu à 1280×800 quand la fin du processus est signalée, avec les métriques, le moniteur, la fenêtre du bureau, un DC de
+l'écran pris avant, et un WM_DISPLAYCHANGE. Deux enfants, le second dans un autre mode (4) ou dans le même (8) : la fin
+du premier ne change rien, celle du second rend l'écran. Rien ne change à la fin d'un enfant qui a rendu l'écran
+lui-même (5), ni quand le programme a demandé depuis un mode sans CDS_FULLSCREEN, un autre (6) ou celui déjà en cours (7).
 
 Tests : hôte (`abi::display` : le `DEVMODEW` relu de ses octets, les textes bornés ; `bochs-dispi` : les modes dans
 les limites et la mémoire, celui du départ à sa place ; `hal::pci` : les barres de mémoire ; `display_settings` : le
-nom du périphérique, le mode cherché, un mode en `DEVMODEW` ; `sys::display` : les valeurs du registre ;
-`bitblt` : la couleur transparente ; `xtask` : `screen-size`) ; `display-mode` et `display-panel` sur AMD et Intel.
+nom du périphérique, le mode cherché, un mode en `DEVMODEW`, à qui est l'écran ; `sys::display` : les valeurs du registre ;
+`bitblt` : la couleur transparente ; `xtask` : `screen-size`) ; `display-mode`, `display-panel` et `full-screen-end`
+sur AMD et Intel.
 Quatorze mutations font échouer `display-mode` chacune : les métriques, le moniteur, les capacités de l'écran non
 mis à jour, le pointeur non borné, les fenêtres des bureaux non redimensionnées, aucun WM_DISPLAYCHANGE,
 WM_DISPLAYCHANGE au seul thread appelant, le bureau non repeint (l'écran noir à la capture), toute profondeur
 acceptée, CDS_NORESET seul accepté, CDS_TEST qui change le mode, le registre non écrit, aucun moniteur énuméré, le
 pilote qui garde son mode. Quatre font échouer `display-panel` : sans EnableWindow, sans TransparentBlt, le
 registre non écrit, le pilote qui garde son mode. Deux font échouer `display-desktop` : sans WM_DISPLAYCHANGE (la
-barre des tâches reste en bas de l'ancien écran, hors du nouveau), le pilote qui garde son mode.
+barre des tâches reste en bas de l'ancien écran, hors du nouveau), le pilote qui garde son mode. Onze font échouer
+`full-screen-end` : aucun retour à la fin du processus, le premier programme qui garde l'écran quand un second le demande,
+un mode demandé sans CDS_FULLSCREEN qui laisse l'écran à son tenant, le mode déjà en cours ignoré, un programme qui a rendu
+l'écran et le tient encore, aucun WM_DISPLAYCHANGE, WM_DISPLAYCHANGE au seul bureau du thread qui finit (il n'en a plus),
+rien de mis à jour (métriques, moniteur, bureau, DC), les DC de l'écran vides, rien de repeint (l'écran noir à la capture),
+le thread qui finit converti en thread GUI (le journal : « no startup desktop for thread »). Le scénario demande
+`interactive` : sans elle, la sonde de `smss` arrête le programme au bout de 10 s, trop peu sur un PC chargé.
 
 ## Étape 45 : le presse-papiers (OpenClipboard, SetClipboardData, GetClipboardData, la chaîne des visionneuses)
 
@@ -2932,9 +2959,9 @@ pinceau dans un BitBlt avec source, NtGdiSetLayout, les chemins de GDI (BeginPat
 coin de l'écran, et un second clic ne ramène rien.
 
 **La cause.** Avant de réduire les fenêtres, `explorer` cherche sa barre des tâches et son bureau par FindWindow, pour les
-laisser en place. NtUserFindWindowEx n'existait pas : il ne trouvait rien, et réduisait la barre avec le reste. Au second clic,
-il cherche s'il reste une fenêtre à réduire. Il prenait son propre bureau pour l'une d'elles, et réduisait encore au lieu de
-rétablir.
+laisser de côté. NtUserFindWindowEx n'existait pas : il ne trouvait rien. Rien ne protégeait plus la barre que son style
+« toujours visible », et il la réduisait avec le reste quand elle l'avait perdu. Au second clic, il cherche s'il reste une
+fenêtre à réduire. Il prenait son propre bureau pour l'une d'elles, et réduisait encore au lieu de rétablir.
 
 **Fait.** `win32k::findwnd` et NtUserFindWindowEx (`sys::class`) : la première fenêtre d'une classe, d'un titre ou des deux,
 parmi les enfants directs d'un parent, dans l'ordre Z, après une fenêtre donnée ou depuis le début.
@@ -2961,8 +2988,48 @@ où elle est, Win+D de nouveau rend sa place à la fenêtre. Les deux échouent 
 
 **Pas établi.** Sans le service, `show-desktop` échoue au second Win+D, mais la barre des tâches y reste en place : elle est
 au-dessus des autres (`WS_EX_TOPMOST`), et `explorer` ne réduit pas une telle fenêtre. Sur la machine du mainteneur, elle ne
-l'était donc plus ce soir-là, et on ne sait pas pourquoi. Avec le service, il la laisse de toute façon de côté.
+l'était donc plus ce soir-là, et on ne sait pas pourquoi. Une piste : il sortait d'un jeu en plein écran, et `explorer` fait
+passer sa barre au fond de l'ordre Z devant un tel programme. Avec le service, il la laisse de toute façon de côté.
 
-**Pas encore.** L'icône d'un programme près de l'horloge. Shell_NotifyIcon trouve maintenant la barre des tâches, mais lui envoie
-ses données par WM_COPYDATA, et Mino ne passe pas encore à un autre processus un message qui porte un pointeur
-(`win32k::sent`).
+**Ensuite.** L'icône d'un programme près de l'horloge : étape 66.
+
+## Étape 66 : l'icône d'un programme près de l'horloge (WM_COPYDATA)
+
+**Vu** le 2026-12-31, en corrigeant « afficher le Bureau » : Shell_NotifyIcon rend FALSE, et aucune icône ne paraît.
+
+**La cause.** `shell32` trouve la barre des tâches d'`explorer` par FindWindow, puis lui envoie les données de l'icône par
+WM_COPYDATA. Leur adresse ne désigne rien dans un autre processus, et win32k y refusait tout message à pointeur.
+
+**Fait.** `win32k::copydata`, pour ce seul message :
+
+- **À l'envoi**, le noyau copie la structure et ses données, 64 Mio au plus. Une taille plus grande ou des données illisibles font
+  échouer l'envoi, avec `ERROR_NOT_ENOUGH_MEMORY` ou `ERROR_NOACCESS`.
+- **Vers tout autre thread**, même du même processus : SendMessageTimeout peut revenir avant que le destinataire lise, et
+  `user32` libère alors les données.
+- **Chez le destinataire**, le noyau prend un bloc de mémoire dans son processus, y met la structure et ses données, appelle sa
+  procédure, puis reprend le bloc. Les autres messages passent par la pile du destinataire. Elle ne grandit que d'une page à la
+  fois : des données de plusieurs pages n'y tiendraient pas.
+- **La copie du noyau part avec le message**, quoi qu'il devienne : délai passé, fenêtre détruite, destinataire mort.
+
+Les réponses sont celles de Windows 11, mesurées le 2026-12-31 par le même programme que le scénario :
+
+| Envoi | Réponse |
+|---|---|
+| Le destinataire meurt dans sa procédure | SendMessageTimeout rend TRUE, et 0 comme valeur |
+| PostMessage, SendNotifyMessage | refusés, `ERROR_MESSAGE_SYNC_ONLY` |
+
+**Écart avec Windows.** Il n'a pas de borne à 64 Mio.
+
+**Vérifié.** Les deux scénarios échouent sur le noyau d'avant et passent avec la correction, sur AMD et Intel :
+
+- `copy-data` (`tests/native/copydat1.c`) : deux processus, de 0 octet à 4 Mio, les refus, un délai passé, une fenêtre détruite,
+  un destinataire tué ; la mémoire du destinataire et du système revient.
+- `tray-icon` (`tests/native/trayico1.c`), dans une session d'`explorer` : l'icône paraît, change et s'en va ; un clic gauche et un
+  clic droit reviennent au programme ; l'icône d'un programme tué disparaît.
+
+**Pas encore.**
+
+- Les autres messages à pointeur vers un autre processus (WM_SETTEXT, WM_GETTEXT).
+- HWND_BROADCAST envoyé par un programme, par lequel `explorer` annonce une nouvelle barre des tâches (« TaskbarCreated »).
+- SetCursorPos d'un programme (NtUserCallTwoParam 0x6F) : la souris ne bouge pas. `tray-icon` ne s'en sert donc pas, QEMU amène la
+  souris sur l'icône. `win32k::mouse::set_cursor_pos` existe déjà, pour déplacer une fenêtre au clavier.
