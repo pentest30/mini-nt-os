@@ -40,6 +40,7 @@ pub mod class;
 pub mod client;
 pub mod clipboard;
 pub mod console;
+pub mod copydata;
 pub mod csrss;
 pub mod cursor;
 pub mod dce;

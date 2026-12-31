@@ -206,7 +206,8 @@ en tête de ses sœurs, comme dans ReactOS, ce que l'étape 63 de [`m6-fenetres.
 NtUserRemoveProp (UserRemoveProp, la liste des propriétés republiée dans le tas partagé). Le bouton Démarrer est
 maintenant à gauche de la barre, (2, 776)-(66, 796), le bouton de `user32` avec son texte « Start » : pas encore son
 logo, ni le thème de comctl32 6, faute de l'assemblage côte à côte `Microsoft.Windows.Common-Controls` 6.0 (« Could not
-find dependent assembly ») et des listes d'images. Pas encore : EndDeferWindowPos asynchrone.
+find dependent assembly ») et des listes d'images (le logo est là depuis les thèmes visuels :
+[`m6-affichage.md`](m6-affichage.md#les-thèmes-visuels)). Pas encore : EndDeferWindowPos asynchrone.
 
 **Le menu Démarrer attendait les icônes.** Avec les classes COM de la PR 133, `explorer` crée son menu Démarrer
 pendant la création de sa barre (CTrayWindow::OnCreate, CreateStartMenu : les dossiers `Start Menu` de
@@ -244,8 +245,8 @@ bandeau. **Le premier critère du M6 est atteint.**
   NtUserCallOneParam (0x28 GETKEYBOARDLAYOUT, 0x31 MESSAGEBEEP), NtQueryInformationThread (classe 0x10),
   NtNotifyChangeDirectoryFile (« ReadDirectoryChangesW ... failed », le bureau ne suit pas son dossier). La fenêtre
   « Progman » mesure (1, 0)-(32768, 32767) : la taille de l'écran virtuel qu'il demande est à vérifier
-  (SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN). Le bouton Démarrer n'a pas son logo (comctl32 6, l'assemblage côte à côte
-  manque).
+  (SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN). Le bouton Démarrer n'avait pas son logo (comctl32 6, l'assemblage côte à côte
+  manquait) ; il l'a depuis les thèmes visuels.
 
 **Le menu Démarrer s'ouvre et suit la souris : les crochets.** Avec les icônes (PR 135), un clic sur Démarrer crée
 le menu (ses barres d'outils, leurs icônes, sa fenêtre CMenuDeskBar montrée au-dessus de la barre), mais le menu

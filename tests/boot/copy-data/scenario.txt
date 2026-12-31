@@ -1,0 +1,30 @@
+# M9, WM_COPYDATA from one process to another (win32k::sent): COPYDAT1.EXE
+# (tests/native/copydat1.c) takes the place of winlogon.exe and starts itself
+# again as the receiver, which answers with a sum of the bytes it is given.
+# win32k refused every message that carries a pointer to another process
+# ("not yet"): SendMessage gave 0 (docs/compat/m6-fenetres.md, step 66). The
+# answers expected are those of Windows 11.
+features = test-smss, interactive
+requires = userland, native
+initial-command = COPYDAT1.EXE
+cpus     = default, intel
+timeout  = 300
+# A message larger than win32k takes (64 MiB), and the copy user32 makes of it.
+memory   = 512
+
+expect = [copydata] the receiver is another process
+expect = [copydata] step 1: a few bytes
+expect = [copydata] step 2: nothing
+expect = [copydata] step 3: large ones
+expect = [copydata] step 4: PostMessage and SendNotifyMessage refused
+expect = [copydata] step 5: longer than SendMessageTimeout waits
+expect = [copydata] step 6: the receiver's memory comes back
+expect = [copydata] step 7: to a window that is destroyed
+expect = [copydata] step 8: to a receiver that ends
+expect = [copydata] step 9: nothing left behind
+expect = [copydata] done
+
+forbid = [copydata] FAIL
+forbid = [apps] FAIL
+forbid = with a pointer sent to another process: not yet
+forbid = *** STOP:

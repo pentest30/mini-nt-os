@@ -482,7 +482,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `desk.cpl` et `rundll32.exe` sur le disque ; `screen-size = L H` dans un scénario ; scénarios `display-mode`
   (`tests/native/display1.c`), `display-panel` (`tests/native/display2.c` : le panneau Affichage au clavier passe
   l'écran à 640×480) et `display-desktop` (le même panneau ouvert depuis le bureau d'`explorer` par Win+R et
-  « control desk.cpl,,3 » ; la barre des tâches suit) : **le troisième critère du M6 est coché**.
+  « control desk.cpl,,3 » ; la barre des tâches suit) : **le troisième critère du M6 est coché**. Un programme en plein
+  écran (CDS_FULLSCREEN) qui finit, même par une exception, rend l'écran : `display_settings::Screen` retient le dernier
+  processus qui l'a demandé, et `process_ended` revient au mode du bureau depuis son dernier thread, qui n'a plus de bureau et
+  n'est pas forcément un thread GUI (WM_DISPLAYCHANGE sans attente) ; scénario `full-screen-end`
+  (`tests/native/fullscr1.c`).
   M6, étape 45 : le presse-papiers (`win32k::clipboard`, `sys::clipboard`) : un par station
   (`WindowStation::with_clipboard`, `winsta::stations`), ses données dans des objets `TYPE_CLIPDATA`
   (NtUserConvertMemHandle, NtUserCreateLocalMemHandle) ; OpenClipboard par fenêtre, EmptyClipboard
@@ -571,8 +575,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   `track-mouse` (`tests/native/trackms1.c`), `bitmap` et `class-null-instance`.
   M6, étape 65 : FindWindow et FindWindowEx (`win32k::findwnd`, NtUserFindWindowEx : les enfants directs d'un parent, dans
   l'ordre Z, aux réponses de Windows 11), par où `explorer` trouve sa barre des tâches et son bureau (« afficher le Bureau »,
-  Win+D) ; pas encore l'icône d'un programme près de l'horloge (Shell_NotifyIcon : WM_COPYDATA vers un autre processus) ;
-  scénarios `find-window` (`tests/native/findwnd1.c`) et `show-desktop` (`tests/native/showdsk1.c`).
+  Win+D) ; scénarios `find-window` (`tests/native/findwnd1.c`) et `show-desktop` (`tests/native/showdsk1.c`).
+  M6, étape 66 : WM_COPYDATA vers un autre thread ou processus (`win32k::copydata` : les données copiées à l'envoi, 64 Mio au
+  plus, puis données au destinataire dans un bloc de son processus, pas sur sa pile), par où Shell_NotifyIcon met l'icône d'un
+  programme près de l'horloge ; les autres messages à pointeur vers un autre processus restent refusés ; scénarios `copy-data`
+  (`tests/native/copydat1.c`) et `tray-icon` (`tests/native/trayico1.c`).
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité

@@ -348,7 +348,9 @@ pub fn thread_exit(thread: &Arc<Object<EThread>>) {
 /// presse-papiers qu'aucun ne tient ; une fenêtre qui resterait, sans
 /// message), les DC du cache qu'il avait pris y reviennent, ses objets GDI
 /// quittent la table, son `PROCESSINFO` rend ses classes, ses bureaux et sa
-/// station. Ce qui reste ensuite est journalisé.
+/// station. L'écran qu'il tenait en plein écran revient au mode du bureau
+/// (`crate::display_settings::process_ended`). Ce qui reste ensuite est
+/// journalisé.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL, dans son dernier thread (rappel de Ps ; pour un processus
@@ -401,6 +403,7 @@ pub fn process_exit(process: &Arc<Object<EProcess>>) {
     info.release();
     crate::screensaver::process_ended(pid);
     crate::apihook::process_ended(pid);
+    crate::display_settings::process_ended(pid);
     if windows != 0 || menus != 0 || cursors != 0 || accelerators != 0 || dcs != 0 || gdi != 0 {
         log::info!(
             "win32k: process {pid} ({}) ended: {windows} windows, {menus} menus, {cursors} cursors, {accelerators} accelerator tables, {dcs} cache DCs, {gdi} GDI objects given back",
