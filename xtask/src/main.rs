@@ -928,7 +928,11 @@ fn userland_files(ws: &Workspace) -> Result<Option<Vec<String>>> {
 
 /// [`userland_files`], with the shell (`shell = explorer`).
 fn shell_userland_files(ws: &Workspace) -> Result<Option<Vec<String>>> {
-    disk_files(userland::shell_boot_files(ws), ws)
+    let mut files = disk_files(userland::shell_boot_files(ws), ws)?;
+    if let Some(files) = &mut files {
+        files.push(userland::mino_style(ws)?);
+    }
+    Ok(files)
 }
 
 /// The system disk `C:` of applications of the M7 bench (a scenario `app =

@@ -315,6 +315,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mktheme"
+version = "0.1.0"
+dependencies = [
+ "pe",
+]
+
+[[package]]
 name = "mm"
 version = "0.1.0"
 dependencies = [
@@ -772,5 +779,6 @@ dependencies = [
  "gpt",
  "iso9660",
  "mkhive",
+ "mktheme",
  "pe",
 ]

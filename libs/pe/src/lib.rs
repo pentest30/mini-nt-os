@@ -22,6 +22,8 @@ extern crate alloc;
 
 #[cfg(feature = "builder")]
 pub mod builder;
+#[cfg(feature = "builder")]
+pub mod resources;
 
 // ── Compile-time PE32 constants ──────────────────────────────────────────────
 
@@ -38,6 +40,8 @@ pub const FILE_RELOCS_STRIPPED: u16 = 0x0001;
 pub const FILE_EXECUTABLE_IMAGE: u16 = 0x0002;
 /// IMAGE_FILE_32BIT_MACHINE
 pub const FILE_32BIT_MACHINE: u16 = 0x0100;
+/// IMAGE_FILE_DLL
+pub const FILE_DLL: u16 = 0x2000;
 
 /// IMAGE_SUBSYSTEM_NATIVE: a native image, which links to ntdll only.
 pub const SUBSYSTEM_NATIVE: u16 = 1;

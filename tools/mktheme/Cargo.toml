@@ -1,0 +1,15 @@
+[package]
+name    = "mktheme"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "mktheme"
+
+[[bin]]
+name = "mktheme"
+path = "src/main.rs"
+
+[dependencies]
+# The .msstyles is a DLL with nothing but resources, which the builder makes.
+pe = { path = "../../libs/pe", features = ["builder"] }

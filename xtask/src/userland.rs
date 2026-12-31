@@ -404,6 +404,16 @@ pub fn layer_hives(ws: &Workspace, files: &mut [(PathBuf, String)]) -> Result<()
     Ok(())
 }
 
+/// Mino's own visual style, « Sillage » (`tools/mktheme`), beside ReactOS's
+/// in [`SHELL_FILES`], as `HOST:FAT_PATH`: drawn and assembled again for each
+/// disk, in `target/xtask/`.
+pub fn mino_style(ws: &Workspace) -> Result<String> {
+    let path = ws.target.join("xtask").join("sillage.msstyles");
+    fs::create_dir_all(ws.target.join("xtask")).map_err(|e| format!("{}: {e}", ws.target.display()))?;
+    fs::write(&path, mktheme::sillage()).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(format!("{}:{}", path.display(), mktheme::PATH))
+}
+
 /// `files` (`HOST:FAT_PATH`, every file of one disk) with a SYSTEM hive that
 /// starts automatically only the services whose files that disk has
 /// ([`mkhive::services`]): written to `out`, it takes the place of the
