@@ -58,14 +58,19 @@
 # BeginDeferWindowPos, DeferWindowPos and EndDeferWindowPos
 # (win32k::deferpos), which once failed ("BeginDeferWindowPos failed",
 # traywnd.cpp:1705): the button kept a size of 0; it is now at the left of
-# the taskbar, (2, 776)-(63, 796), its right edge dark (COLOR_3DDKSHADOW):
-# four pixels and three captions of 19, the height the user's profile gives.
+# the taskbar, (2, 776)-(60, 798). Its class comes from version 6 of
+# comctl32 (xtask puts it on the disk for the visual styles), which gives the
+# button ReactOS's logo and its ideal size (BCM_GETIDEALSIZE): 20 pixels of
+# logo and 29 of « Start » in the bold caption font, two of margins each, and
+# five. With comctl32 5.82, explorer falls back on four pixels and three
+# captions, without a logo.
 # With the icons (the system image list of shell32, which the Start menu's
 # toolbars ask by SHGetImageList), explorer creates its Start menu, then
 # the rest of its taskbar (the notification area and its clock). A click on
 # the Start button (the mouse of QEMU, from the middle of the screen) opens
 # the Start menu above it ("BaseBar", (2, 498)-(175, 776)): its face where
-# the desktop was blue, its dark right edge, the button pushed. The menu
+# the desktop was blue, its dark right edge, the button pushed (dark on the
+# left, white on the right), with two pixels of its logo. The menu
 # takes 15 to 30 s to appear the first time: each of its icons makes a data
 # section of shell32.dll, which the kernel copies whole (10.9 MB, read from
 # the ATA disk); hence `screen-wait`.
@@ -98,7 +103,9 @@ keys = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Deskto
 screen = 640 790 D4D0C8
 screen = 640 773 FFFFFF
 screen = 2 786 404040
-screen = 62 786 FFFFFF
+screen = 59 786 FFFFFF
+screen = 13 786 D6EFF7
+screen = 15 790 1E4874
 screen = 100 560 D4D0C8
 screen = 174 600 404040
 screen-wait = 120
