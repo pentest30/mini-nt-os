@@ -161,6 +161,12 @@ fn notify_logon(flags: u32, status: NtStatus) {
 /// (IntGetDesktopObjectHandle : le premier qu'il a sur lui, ou un handle
 /// ouvert sans droit) ; rien sans bureau d'entrée.
 ///
+/// `winsrv` y montre une erreur grave ou la fin d'une session. Jusqu'à
+/// [`restore_desktop`], les fenêtres de premier niveau du thread sont
+/// `WS_EX_TOPMOST` (un écart avec ReactOS) : `winsrv` le demande par
+/// `MB_SYSTEMMODAL`, que le `user32` de ReactOS ignore, et la boîte d'un jeu
+/// en plein écran restait sous sa fenêtre, que Direct3D met devant.
+///
 /// # Errors
 /// Celles de la table des handles et de [`crate::gui::set_thread_desktop`].
 ///
@@ -174,7 +180,14 @@ pub fn use_active_desktop(process: &Arc<Object<EProcess>>) -> Result<(), NtStatu
         Some(handle) => handle,
         None => table.insert(object, AccessMask::NONE, HandleAttributes::default())?,
     };
-    crate::gui::set_thread_desktop(handle.0, Some(desktop))
+    crate::gui::set_thread_desktop(handle.0, Some(desktop))?;
+    speak_for_the_system(true)
+}
+
+/// Le thread courant parle, ou non, au nom du système.
+fn speak_for_the_system(speaks: bool) -> Result<(), NtStatus> {
+    crate::convert_current_thread()?.speaks_for_the_system.store(speaks, Ordering::Relaxed);
+    Ok(())
 }
 
 /// UserThreadRestoreDesktop : le thread courant quitte son bureau.
@@ -185,6 +198,7 @@ pub fn use_active_desktop(process: &Arc<Object<EProcess>>) -> Result<(), NtStatu
 /// # IRQL
 /// PASSIVE_LEVEL, dans le thread.
 pub fn restore_desktop() -> Result<(), NtStatus> {
+    speak_for_the_system(false)?;
     crate::gui::set_thread_desktop(0, None)
 }
 

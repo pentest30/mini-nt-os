@@ -2318,6 +2318,9 @@ pub fn create_window(mut params: CreateParams) -> Result<Arc<Window>, Option<u32
     } else if kind == WS_CHILD {
         return Err(Some(ERROR_TLW_WITH_WSCHILD));
     }
+    if Arc::ptr_eq(&parent, &desktop.window) && thread.speaks_for_the_system.load(Ordering::Relaxed) {
+        params.ex_style |= WS_EX_TOPMOST;
+    }
     let menu = creation_menu(kind, params.menu, crate::menu::exists).map_err(Some)?;
     let startup = if params.style & (WS_POPUP | WS_CHILD) == 0 { startup_place() } else { StartupPlace::default() };
     let work = crate::monitor::primary().map(|monitor| monitor.work);
