@@ -201,12 +201,21 @@ pub fn set_critical_breaks_ignored(ignored: bool) {
     CRITICAL_BREAKS_IGNORED.store(ignored, Ordering::Release);
 }
 
+/// La fin d'un objet critique est-elle laissée passer
+/// ([`set_critical_breaks_ignored`]) ?
+///
+/// # IRQL
+/// Tout niveau.
+pub fn critical_breaks_ignored() -> bool {
+    CRITICAL_BREAKS_IGNORED.load(Ordering::Acquire)
+}
+
 /// PspCatchCriticalBreak : la fin d'un processus (`kind` 3) ou d'un thread
 /// (`kind` 6) critique arrête le système (CRITICAL_OBJECT_TERMINATION), sauf
 /// si elle est laissée passer ([`set_critical_breaks_ignored`]). `image` :
 /// le nom de l'image de son processus.
 fn critical_break(message: &str, kind: u64, object: *const u8, image: &str) {
-    if CRITICAL_BREAKS_IGNORED.load(Ordering::Acquire) {
+    if critical_breaks_ignored() {
         log::warn!("ps: {message} {object:p} ({image}): ignored, as a debugger would");
         return;
     }

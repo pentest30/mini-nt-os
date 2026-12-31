@@ -150,6 +150,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["cbt1.c"], "CBT1.EXE", Toolchain::MinGwWin32),
     (&["cbtwnd1.c"], "CBTWND1.EXE", Toolchain::MinGwWin32),
     (&["findwnd1.c"], "FINDWND1.EXE", Toolchain::MinGwWin32),
+    (&["harderr1.c"], "HARDERR1.EXE", Toolchain::MinGwWin32),
     (&["copydat1.c"], "COPYDAT1.EXE", Toolchain::MinGwWin32),
     (&["bmp24.c"], "BMP24.EXE", Toolchain::MinGwWin32),
     (&["bigbmp1.c"], "BIGBMP1.EXE", Toolchain::MinGwWin32),

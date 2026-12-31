@@ -19,6 +19,13 @@ static inline void app_check(BOOL ok, const char *where)
         ExitProcess(1);
     }
 }
+/* A program that this one starts and that faults ends at once, with the
+   exception as its exit code: nobody would answer its error box, and a bench
+   would wait for it. The programs a program starts inherit its error mode. */
+static inline void app_no_error_boxes(void)
+{
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+}
 static inline void app_desktop(void)
 {
     app_check(RegisterLogonProcess(GetCurrentProcessId(), TRUE), "logon process");

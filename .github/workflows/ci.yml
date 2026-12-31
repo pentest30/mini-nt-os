@@ -85,6 +85,7 @@ jobs:
           cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-page-fault-access-violation 2>&1 | tee -a build.log
           cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-critical-process 2>&1 | tee -a build.log
           cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-critical-thread 2>&1 | tee -a build.log
+          cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-hard-error 2>&1 | tee -a build.log
           cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-smss 2>&1 | tee -a build.log
           cargo build -p ntoskrnl --target x86_64-unknown-none --profile kernel --features test-persistence 2>&1 | tee -a build.log
           if grep -E '^warning' build.log; then
@@ -199,6 +200,12 @@ jobs:
             args: --scenario critical-process
           - name: a critical thread ends, CRITICAL_OBJECT_TERMINATION (M5)
             args: --scenario critical-thread
+          - name: a hard error that ends the system, FATAL_UNHANDLED_HARD_ERROR (M9)
+            args: --scenario hard-error-stop
+          - name: the message box of a program that dies from an exception (M9, AMD + Intel)
+            args: --scenario hard-error
+            userland: true
+            native: true
           - name: threads and processes killed in their services, no memory lost (ADR-034, AMD + Intel)
             args: --scenario thread-kill
             userland: true

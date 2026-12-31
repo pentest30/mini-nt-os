@@ -1100,6 +1100,7 @@ DWORD WINAPI GuiStartup(void)
     char line[300];
     WCHAR temp[MAX_PATH];
     BOOL session = in_session();
+    app_no_error_boxes();
     if (!session) app_desktop();
     read_commands();
     DbgPrint(TAG "%s: the bench starts%s\n", name, session ? " in the user's session" : "");
