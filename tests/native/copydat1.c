@@ -20,7 +20,8 @@
       receiver that ends in its procedure, the process going on: the
       receiver's memory comes back;
    7. to a window that is destroyed: in its procedure, then while the message
-      waits;
+      waits in the queue of the window's thread, which looks for it there
+      before it destroys the window;
    8. to a receiver that ends in its procedure, then to one that is killed in
       it: the send is over at once, its result 0;
    9. then the system's free pages must be what they were before step 6: one
@@ -42,10 +43,10 @@
 #define SUM 0x5A17
 #define SLOW 0x5A18         /* sleeps first, then keeps the sum for ASK_LATE */
 #define DESTROY 0x5A19      /* destroys the window that got the message */
-#define DESTROY_THIRD 0x5A1A /* sleeps, then destroys the third window */
+#define DESTROY_THIRD 0x5A1A /* signals ENTERED_EVENT, waits for another message, destroys the third window */
 #define END 0x5A1B          /* ends the process */
 #define END_THREAD 0x5A1D   /* ends the thread, not the process */
-#define STUCK 0x5A1C        /* signals STUCK_EVENT, then sleeps until it is killed */
+#define STUCK 0x5A1C        /* signals ENTERED_EVENT, then sleeps until it is killed */
 
 /* Messages without a pointer. */
 #define ASK_COUNT (WM_APP + 1) /* how many WM_COPYDATA came */
@@ -54,7 +55,7 @@
 #define ASK_THREAD (WM_APP + 4) /* a window in a new thread of the process */
 
 #define NAP 700 /* ms: SLOW's sleep */
-#define STUCK_EVENT L"copydat1 stuck"
+#define ENTERED_EVENT L"copydat1 entered"
 #define LARGE 300000
 #define HUGE (4 << 20)
 #define ROUND (256 << 10)
@@ -110,6 +111,28 @@ static DWORD private_pages(void)
 
 static HWND window_of_a_thread(void);
 
+/* The sender goes on: this process is in its procedure. */
+static void say_entered(void)
+{
+    HANDLE entered = OpenEventW(EVENT_MODIFY_STATE, FALSE, ENTERED_EVENT);
+    app_check(entered != 0, "OpenEventW");
+    SetEvent(entered);
+    CloseHandle(entered);
+}
+
+/* The third window goes while a message sent to it waits: this thread, in a
+   procedure, has not taken it. FALSE if none came. */
+static BOOL destroy_third_awaited(void)
+{
+    DWORD start = GetTickCount();
+    say_entered();
+    while (!(HIWORD(GetQueueStatus(QS_SENDMESSAGE)) & QS_SENDMESSAGE)) {
+        if (GetTickCount() - start > 5000) return FALSE;
+        Sleep(10);
+    }
+    return DestroyWindow(third);
+}
+
 static LRESULT CALLBACK receiver(HWND window, UINT message, WPARAM w, LPARAM l)
 {
     switch (message) {
@@ -127,9 +150,7 @@ static LRESULT CALLBACK receiver(HWND window, UINT message, WPARAM w, LPARAM l)
     if ((HWND)w != FindWindowW(sender_class, 0)) return 1;
     if (copy->dwData == SLOW) Sleep(NAP);
     if (copy->dwData == STUCK) {
-        HANDLE stuck = OpenEventW(EVENT_MODIFY_STATE, FALSE, STUCK_EVENT);
-        app_check(stuck != 0, "OpenEventW");
-        SetEvent(stuck);
+        say_entered();
         Sleep(60000);
     }
     DWORD result = copy->cbData ? sum(copy->lpData, copy->cbData) : 0x700;
@@ -139,7 +160,7 @@ static LRESULT CALLBACK receiver(HWND window, UINT message, WPARAM w, LPARAM l)
     case SUM: break;
     case SLOW: late = result; break;
     case DESTROY: DestroyWindow(window); break;
-    case DESTROY_THIRD: Sleep(NAP); DestroyWindow(third); break;
+    case DESTROY_THIRD: return destroy_third_awaited() ? result : 3;
     case END: ExitProcess(3);
     case END_THREAD: ExitThread(5);
     default: return 2;
@@ -249,16 +270,15 @@ static HWND window_of_a_thread(void)
 
 static DWORD WINAPI destroy_third(void *first)
 {
-    send((HWND)first, DESTROY_THIRD, small, sizeof(small));
-    return 0;
+    return send((HWND)first, DESTROY_THIRD, small, sizeof(small));
 }
 
 /* Once the receiver is in its procedure: a message still in its queue would
    be given back instead, as if its window were gone. */
-static HANDLE stuck;
+static HANDLE entered;
 static DWORD WINAPI kill_stuck(void *process)
 {
-    app_check(WaitForSingleObject(stuck, 20000) == WAIT_OBJECT_0, "the receiver in its procedure");
+    app_check(WaitForSingleObject(entered, 20000) == WAIT_OBJECT_0, "the receiver in its procedure");
     TerminateProcess(process, 4);
     return 0;
 }
@@ -354,11 +374,18 @@ DWORD WINAPI GuiStartup(void)
     expect(send(to[1], DESTROY, small, sizeof(small)), of_small, "to a window that destroys itself");
     expect(send(to[1], SUM, small, sizeof(small)), 0, "to a window destroyed");
     expect(GetLastError(), ERROR_INVALID_WINDOW_HANDLE, "its error");
-    in_a_thread(destroy_third, to[0]);
-    Sleep(NAP / 3);
+    entered = CreateEventW(0, FALSE, FALSE, ENTERED_EVENT);
+    app_check(entered != 0, "CreateEventW");
+    HANDLE destroyer = CreateThread(0, 0, destroy_third, to[0], 0, 0);
+    app_check(destroyer != 0, "CreateThread");
+    app_check(WaitForSingleObject(entered, 20000) == WAIT_OBJECT_0, "the receiver in its procedure");
     start = GetTickCount();
     expect(send(to[2], SUM, data, HUGE), 0, "to a window destroyed while the message waits");
     expect(GetTickCount() - start < 3000, 1, "the wait for it");
+    app_check(WaitForSingleObject(destroyer, 10000) == WAIT_OBJECT_0, "the end of the procedure that destroyed it");
+    GetExitCodeThread(destroyer, &result);
+    CloseHandle(destroyer);
+    expect(result, of_small, "the message was there when the window went");
     expect(send(to[0], SUM, small, sizeof(small)), of_small, "after it");
     DbgPrint(TAG "step 7: to a window that is destroyed\n");
 
@@ -368,8 +395,6 @@ DWORD WINAPI GuiStartup(void)
     expect(GetTickCount() - start < 3000, 1, "the wait for it");
     app_check(WaitForSingleObject(process.hProcess, 5000) == WAIT_OBJECT_0, "the end of the receiver");
     process = start_receiver(to);
-    stuck = CreateEventW(0, FALSE, FALSE, STUCK_EVENT);
-    app_check(stuck != 0, "CreateEventW");
     in_a_thread(kill_stuck, process.hProcess);
     start = GetTickCount();
     expect(send_for(to[0], STUCK, data, HUGE, 20000, &result), 1, "to a receiver that is killed");
