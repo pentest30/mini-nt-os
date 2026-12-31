@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **`app-gimp` échoue sur `main`, cause inconnue** (M7, à faire). Vu le 2026-12-31 : GIMP s'installe, s'ouvre, fait tout son
+  parcours, mais sa boîte à outils (« Toolbox ») n'est pas encore là quand le banc relève les fenêtres, 10 s après la fenêtre
+  principale. Une fois, elle ne l'était pas 25 s après.
+  - **Mesuré** : quatre échecs sur quatre, dont un sur `d1ba6ce6`, avant NtRaiseHardError. La fenêtre principale paraît après 285 à
+    560 s. Le 2026-12-26, tout le scénario prenait 243 s et passait. Fermé à ce moment, GIMP finit parfois en `c0000005`,
+    à la même adresse avant et après NtRaiseHardError.
+  - **La charge du PC** ne suffit pas à l'expliquer : le 2026-11-22, GIMP mettait 440 à 560 s et montrait sa boîte à outils.
+  - **Suite** : chercher la PR en cause entre `c4cac06a` (le 2026-12-26) et `d1ba6ce6`.
 - **`cd-rom` et `cd-rom-sata` repassent** (`claude/cd1-sans-boite`, M9, `tests/native/cd1.c`). Ils échouaient sur `main` depuis la
   boîte de message d'XP (NtRaiseHardError) : le programme lancé de l'ancien disque finit par une exception, comme prévu, et sa boîte
   attendait une réponse que personne ne donne dans ce test.
@@ -40,7 +48,7 @@
     repeindre, arrêtent encore le système (`win32k::dce`, `win32k::paint` ; montré à la main).
   - **Pas fait** : combiner deux très grandes régions reste long (chaque rectangle de l'une comparé à tous ceux de l'autre), et
     win32k est tenu pendant ce temps.
-- **Un programme qui s'arrête sur une exception montre la boîte de message d'XP** (`claude/friendly-roentgen-c9190c`, M9, `ex`, `lpc`,
+- **Un programme qui s'arrête sur une exception montre la boîte de message d'XP** (PR 410, M9, `ex`, `lpc`,
   `ntoskrnl`, `win32k`, `abi`, `ps`, `xtask` ; [`compat/m9-erreurs-graves.md`](compat/m9-erreurs-graves.md)). Vu par le mainteneur le
   2026-12-31 : une démo de jeu disparaissait sans un mot.
   - **Fait** : NtRaiseHardError. Le noyau envoie l'erreur à `csrss`, dont `winsrv` montre la boîte ; le programme attend, et finit
@@ -53,10 +61,14 @@
     maintenant devant tout. L'écran ne revient au mode du bureau qu'une fois la réponse donnée.
   - **Les bancs** (`app-*`, `rostests`, *Ghost Recon*, Quake) lancent leurs programmes sans boîte (`app_no_error_boxes`) : personne ne la
     fermerait.
-  - **Vérifié** le 2026-12-31 : `hard-error` et `full-screen-end` sur AMD et Intel, `async-activate`, `app-7zip`, `app-keepass` et
-    `app-notepadpp` sur AMD, les tests unitaires d'`abi`, `ex`, `lpc`, `ps`, `win32k`, `xtask`, et `lint`. `hard-error` échoue sans le
-    service, et son étape du jeu sans la correction de win32k. **Pas rejoués sur la version finale** : `logon`, `session-shutdown`,
-    `thread-kill`, `rostests`, `critical-*`, `smss`, `shell-hooks` ; `hard-error-stop` n'a jamais tourné : lire la CI.
+  - **Vérifié** le 2026-12-31, avant la fusion : `hard-error`, `full-screen-end`, `async-activate`, `shell-hooks`, `smss`,
+    `session-shutdown` et `thread-kill` sur AMD et Intel ; `hard-error-stop`, `critical-process`, `critical-thread`, `logon`,
+    `rostests`, `rostests-kernel32`, `app-7zip`, `app-keepass` et `app-notepadpp` sur AMD. `hard-error` échoue sans le service, et son
+    étape du jeu sans la correction de win32k ; `hard-error-stop` n'a pas été vu en échec.
+  - **Vérifié** ensuite sur `main` : `hard-error`, `logon`, et huit des neuf autres bancs d'applications (sauf `app-gimp`, ci-dessus),
+    sans une boîte. La CI de `cd450d98` : 109 travaux sur 110.
+  - **Cassé par cette PR**, puis réparé par la PR 414 : `cd-rom` et `cd-rom-sata`, dont un programme meurt exprès. Un scénario où un
+    programme finit sur une exception doit appeler `app_no_error_boxes`, ou répondre à la boîte.
   - **Pas fait** : les services de débogage (« Cancel » lance `drwtsn32`, qui abandonne) ; un programme qui allonge sa chaîne
     après le contrôle du noyau peut encore écraser le tas de `csrss` ; la boîte `MB_SYSTEMMODAL` d'un programme ordinaire reste sous une
     fenêtre au-dessus de tout ; la boîte d'un programme terminé reste jusqu'à la réponse. Les bancs de *Ghost Recon* et de Quake sont
