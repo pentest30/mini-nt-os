@@ -62,7 +62,7 @@ fn upper(unit: u16) -> u16 {
 }
 
 /// Deux noms sont égaux sans tenir compte de la casse.
-fn same_name(a: &[u16], b: &[u16]) -> bool {
+pub(crate) fn same_name(a: &[u16], b: &[u16]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| x == y || upper(x) == upper(y))
 }
 

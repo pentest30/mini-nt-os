@@ -1,0 +1,24 @@
+# M9, FindWindow and FindWindowEx (NtUserFindWindowEx): FINDWND1.EXE
+# (tests/native/findwnd1.c) takes the place of winlogon.exe, opens windows,
+# children and a message-only window, and searches for them by class, by
+# title, after one another, under a parent. win32k had no such service: every
+# search found nothing (docs/compat/m6-fenetres.md, step 65). The answers
+# expected are those of Windows 11: a child of a top-level window is not found
+# without its parent, unlike in ReactOS.
+features = test-smss
+requires = userland, native
+initial-command = FINDWND1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [findwnd] on WinSta0\Default
+expect = [findwnd] step 1: classes and titles
+expect = [findwnd] step 2: the next one, in the Z order
+expect = [findwnd] step 3: children
+expect = [findwnd] step 4: message-only windows
+expect = [findwnd] step 5: what does not exist
+expect = [findwnd] done
+
+forbid = [findwnd] FAIL
+forbid = [apps] FAIL
+forbid = *** STOP:

@@ -406,6 +406,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtUserChangeDisplaySettings, Handler::Status(display::nt_user_change_display_settings)),
     (services::NtUserEnableMenuItem, Handler::Status(menu::nt_user_enable_menu_item)),
     (services::NtUserFindExistingCursorIcon, Handler::Status(cursor::nt_user_find_existing_cursor_icon)),
+    (services::NtUserFindWindowEx, Handler::Status(class::nt_user_find_window_ex)),
     (services::NtUserGetAsyncKeyState, Handler::Status(input::nt_user_get_async_key_state)),
     (services::NtUserGetAncestor, Handler::Status(window::nt_user_get_ancestor)),
     (services::NtUserGetClassInfo, Handler::Status(class::nt_user_get_class_info)),
