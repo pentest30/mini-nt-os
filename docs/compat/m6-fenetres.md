@@ -3070,7 +3070,7 @@ Une seule barre penchée, une fois, marchait déjà et marche toujours.
   et se demande d'un coup, au début, par `tiles::room_for`.
 - Polygon peint par suites de 4 096 rectangles, Ellipse par suites de 1 024 lignes, et PolyBezier trace par suites de
   64 courbes. En dessous, un seul dessin comme avant : les pixels sont les mêmes.
-- Une région qu'un programme fait a 65 536 rectangles au plus (`region::MAX_RECTS`, 1 Mio), la limite qu'ExtCreateRegion avait
+- Une région faite par CreatePolygonRgn ou CombineRgn a 65 536 rectangles au plus (`region::MAX_RECTS`, 1 Mio), la limite qu'ExtCreateRegion avait
   déjà. Au-delà, CreatePolygonRgn, CombineRgn et ExtSelectClipRgn échouent (`ERROR_NOT_ENOUGH_MEMORY`), et la région de
   destination ou de découpage reste ce qu'elle était. GetRegionData échoue de même quand les bandes en font plus.
 - Une région qu'un programme garde demande qu'il reste 8 Mio de pages libres après elle, dès qu'elle dépasse une page
@@ -3080,7 +3080,7 @@ Une seule barre penchée, une fois, marchait déjà et marche toujours.
   une que `user32` lit : il pouvait manger la marge que la création avait laissée.
 
 **Vérifié** le 2026-12-31. `polygon-big` (`tests/native/bigpoly1.c`), `polygons`, `bitmap`, `bitmap-big`, `save-restore-dc` et
-`window-region` passent sur AMD et Intel, comme les 594 tests hôte de `win32k`. Les rectangles d'un polygone sont ceux
+`window-region` passent sur AMD et Intel, comme les 605 tests hôte de `win32k`. Les rectangles d'un polygone sont ceux
 d'avant : l'ancien calcul et le nouveau, comparés sur 600 000 polygones au hasard, rendent les mêmes.
 
 **Limites.**
@@ -3093,6 +3093,7 @@ d'avant : l'ancien calcul et le nouveau, comparés sur 600 000 polygones au hasa
   fenêtre dont la région a 65 536 rectangles : chaque DC garde sa région visible (`win32k::dce`), STOP. InvalidateRgn de lignes
   puis ValidateRgn de colonnes, sur une trentaine de grandes fenêtres : chacune garde sa région à repeindre (`win32k::paint`),
   228 000 rectangles, STOP.
+- GetUpdateRgn peut donner une région de plus de 65 536 rectangles, tant que la mémoire le permet ; GetRegionData la refuse alors.
 - ScrollDC et ScrollWindowEx passent par la même vérification que GetClipRgn, mais n'ont pas été essayés mémoire pleine.
 - Un polygone de 262 144 points qui se croisent sur 65 534 lignes est long lui aussi.
 - Des milliers de petites régions, d'une page au plus, prennent encore la mémoire sans rien demander, comme les autres petits
