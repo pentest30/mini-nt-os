@@ -1,0 +1,45 @@
+# M8, what a program is told of DirectX (docs/compat/applications.md, « La
+# version de DirectX »): a game's setup refused to install, « this game
+# requires DirectX 9.0c or higher », because minoinit did not register the COM
+# servers that it asks.
+#
+# The session's shell is DXDIAG1.EXE (tests/native/dxdiag1.c): the class of
+# each of DirectX's COM servers that are on this disk. The version that DxDiag
+# gives is checked by `dxdiag-version`, which has the Mesa ICD: without a 3D
+# driver, DxDiag crashes (dxdiag1.c says why).
+#
+# The disk has not amstream, d3dxof, dmusic, dplayx nor qedit, which minoinit
+# registers too: only a disk with the whole ReactOS tree has them (`app-*`).
+features = test-smss, interactive
+requires = userland, native
+session = DXDIAG1.EXE
+disk = system
+boots = 2
+cpus = default, intel
+timeout = 900
+
+expect = [minoinit] DllRegisterServer ddraw.dll: 0
+expect = [minoinit] DllRegisterServer devenum.dll: 0
+expect = [minoinit] DllRegisterServer dinput.dll: 0
+expect = [minoinit] DllRegisterServer dinput8.dll: 0
+expect = [minoinit] DllRegisterServer dsound.dll: 0
+expect = [minoinit] DllRegisterServer dxdiagn.dll: 0
+expect = [minoinit] DllRegisterServer quartz.dll: 0
+expect = [minoinit] DllRegisterServer wbemprox.dll: 0
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [dxdiag] started in the user's session; CoInitialize 0
+expect = [dxdiag] CoGetClassObject of DirectDraw (ddraw): 0
+expect = [dxdiag] CoGetClassObject of SystemDeviceEnum (devenum): 0
+expect = [dxdiag] CoGetClassObject of DirectInput (dinput): 0
+expect = [dxdiag] CoGetClassObject of DirectInput8 (dinput8): 0
+expect = [dxdiag] CoGetClassObject of DirectSound (dsound): 0
+expect = [dxdiag] CoGetClassObject of DxDiagProvider (dxdiagn): 0
+expect = [dxdiag] CoGetClassObject of FilterGraph (quartz): 0
+expect = [dxdiag] CoGetClassObject of WbemLocator (wbemprox): 0
+expect = [dxdiag] no 3D driver on this disk: DxDiag is not asked
+expect = [dxdiag] done
+forbid = [dxdiag] FAIL
+forbid = Unhandled exception
+forbid = [minoinit] stopped:
+forbid = *** STOP:

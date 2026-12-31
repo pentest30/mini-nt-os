@@ -1,5 +1,16 @@
 # Notes de passation
 
+- **L'installeur d'un jeu trouve DirectX 9.0c** (`claude/minoinit-directx`, M8, `minoinit`, `xtask` ;
+  [`compat/applications.md`](compat/applications.md#la-version-de-directx--linstalleur-dun-jeu-le-2026-12-31)). Vu par le
+  mainteneur le 2026-12-31 : l'installeur refusait, « this game requires DirectX 9.0c or higher », alors que Direct3D 9 marche.
+  - **La cause** : il demande la version à DxDiag, un composant que l'installation de Mino n'enregistrait pas.
+  - **Fait** : `minoinit` enregistre les serveurs COM de DirectX, comme l'installation de ReactOS.
+  - **Vérifié** le 2026-12-31 : `dxdiag` (AMD, Intel), `dxdiag-version` (avec l'ICD), `app-7zip` (tous les fichiers de ReactOS) ; à la
+    main, le même installeur passe son contrôle sur une copie de la machine du mainteneur.
+  - **À savoir** : un Mino déjà installé garde son registre. Il lui faut une fois
+    `cmd /c for %i in (dxdiagn devenum quartz wbem\wbemprox ddraw dsound) do regsvr32 /s %i.dll`.
+  - **Suite** : NtGdiDdDDICreateDCFromMemory. DxDiag plante sans l'ICD Mesa, quand il libère un objet DirectDraw.
+  - **Pas fait** : les autres serveurs d'OleControlDlls que `minoinit` n'enregistre pas (`jscript`, `msxml3`, `mshtml`…).
 - **Un jeu qui meurt en plein écran rend l'écran** (`claude/quirky-roentgen-9574a8`, M6, `win32k`, `ntoskrnl` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 44). Vu le 2026-12-31 : une démo passait l'écran en 640×480 puis
   mourait d'une exception. Le bureau restait en 640×480, la barre des tâches hors de l'écran, jusqu'au redémarrage.

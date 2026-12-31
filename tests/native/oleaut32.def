@@ -7,3 +7,5 @@ OleLoadPicture@20
 LoadRegTypeLib@20
 QueryPathOfRegTypeLib@20
 SysFreeString@4
+VariantClear@4
+VariantInit@4
