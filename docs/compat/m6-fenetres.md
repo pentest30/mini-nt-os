@@ -2932,9 +2932,9 @@ pinceau dans un BitBlt avec source, NtGdiSetLayout, les chemins de GDI (BeginPat
 coin de l'écran, et un second clic ne ramène rien.
 
 **La cause.** Avant de réduire les fenêtres, `explorer` cherche sa barre des tâches et son bureau par FindWindow, pour les
-laisser en place. NtUserFindWindowEx n'existait pas : il ne trouvait rien, et réduisait la barre avec le reste. Au second clic,
-il cherche s'il reste une fenêtre à réduire. Il prenait son propre bureau pour l'une d'elles, et réduisait encore au lieu de
-rétablir.
+laisser de côté. NtUserFindWindowEx n'existait pas : il ne trouvait rien. Rien ne protégeait plus la barre que son style
+« toujours visible », et il la réduisait avec le reste quand elle l'avait perdu. Au second clic, il cherche s'il reste une
+fenêtre à réduire. Il prenait son propre bureau pour l'une d'elles, et réduisait encore au lieu de rétablir.
 
 **Fait.** `win32k::findwnd` et NtUserFindWindowEx (`sys::class`) : la première fenêtre d'une classe, d'un titre ou des deux,
 parmi les enfants directs d'un parent, dans l'ordre Z, après une fenêtre donnée ou depuis le début.
@@ -2961,7 +2961,8 @@ où elle est, Win+D de nouveau rend sa place à la fenêtre. Les deux échouent 
 
 **Pas établi.** Sans le service, `show-desktop` échoue au second Win+D, mais la barre des tâches y reste en place : elle est
 au-dessus des autres (`WS_EX_TOPMOST`), et `explorer` ne réduit pas une telle fenêtre. Sur la machine du mainteneur, elle ne
-l'était donc plus ce soir-là, et on ne sait pas pourquoi. Avec le service, il la laisse de toute façon de côté.
+l'était donc plus ce soir-là, et on ne sait pas pourquoi. Une piste : il sortait d'un jeu en plein écran, et `explorer` fait
+passer sa barre au fond de l'ordre Z devant un tel programme. Avec le service, il la laisse de toute façon de côté.
 
 **Ensuite.** L'icône d'un programme près de l'horloge : étape 66.
 
