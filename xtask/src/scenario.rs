@@ -87,11 +87,12 @@
 //! - `ramdisk-free = MIB`: leaves that much free room on the RAM disk, at
 //!   least (4 MiB without it); the loader takes 128 MiB of disk at most
 //!   (`abi::RAMDISK_MAX_BYTES`).
-//! - `disk = target`: attaches a new, blank 128 MiB secondary ATA disk. It is
-//!   never copied from the ramdisk and is not checked as a FAT volume; setup
-//!   scenarios use it as a non-system installation candidate. With `disk =
-//!   installed` too, the installed image is the primary boot disk and the
-//!   target the secondary master.
+//! - `disk = target`: attaches a new, blank secondary ATA disk (288 MiB,
+//!   `partition::SETUP_TARGET_BYTES`). It is never copied from the ramdisk
+//!   and is not checked as a FAT volume; setup scenarios use it as a
+//!   non-system installation candidate. With `disk = installed` too, the
+//!   installed image is the primary boot disk and the target the secondary
+//!   master.
 //! - `reboot = target` (with `disk = installed`, `disk = target` and `boots`
 //!   from 2): every boot after the first starts from the target disk alone,
 //!   as the primary master: what the first boot installed there must boot.
