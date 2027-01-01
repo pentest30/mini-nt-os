@@ -129,7 +129,7 @@ impl Function {
 /// PASSIVE_LEVEL, for every method; all wait.
 pub trait Control {
     /// Sends the request `setup` (the kind, the request, the value, the index), which
-    /// brings `length` bytes back at most: those that came.
+    /// brings `length` bytes back at most: those that came, none if it is refused.
     fn ask(&mut self, setup: [u8; 6], length: usize) -> Result<Vec<u8>, Failure>;
 
     /// Sends the request `setup` with `data`.

@@ -1,0 +1,47 @@
+# M9, the Internet of a phone (docs/compat/m9-telephone.md): PHONE1.EXE
+# (tests/native/phone1.c, MinGW, linked to ReactOS's iphlpapi and ws2_32) as the
+# shell of Administrator, on a computer without a network card. QEMU's `usb-net`
+# speaks RNDIS, as an Android phone that shares its Internet by USB:
+# - plugged in, it becomes the network card: the DHCP service asks for an address by
+#   it, and a download is right;
+# - pulled out while a program waits for data: its connection is cut, its address is
+#   gone, nothing leaves (WSAENETUNREACH, 10051);
+# - another one, at another place, with another Ethernet address: QEMU gives it
+#   another address, and the download is right again.
+features = test-smss, interactive
+requires = userland, native
+session  = PHONE1.EXE
+disk     = system
+boots    = 2
+usb      = qemu-xhci
+net      = usb
+http     = 10.0.2.100:80
+http     = 10.0.2.100:81
+cpus     = default, intel
+smp      = 4
+timeout  = 600
+
+keys = [phone] no card => plug:usb0-1=usb-net
+keys = [phone] waiting for it to go => unplug:usb0-1
+keys = [phone] waiting for another => plug:usb0-2=usb-net
+
+expect = [minoinit] done; rebooting
+expect = [phone] no card: waiting for a phone
+expect = network card (RNDIS), address 52:54:00:12:34:01
+expect = [phone] the first phone: 52-54-00-12-34-01, address 10.0.2.15
+expect = [phone] 1048576 bytes, each right
+expect = : unplugged
+expect = [phone] its address is gone
+expect = [phone] nothing leaves: -1, error 10051
+expect = network card (RNDIS), address 52:54:00:12:34:02
+expect = [phone] the second phone: 52-54-00-12-34-02, address 10.0.2.16
+expect = [phone] PASS
+
+frame = udp 0.0.0.0:68 > 255.255.255.255:67 300 bytes
+frame = udp 10.0.2.2:67 > 255.255.255.255:68 548 bytes
+frame = arp who-has 10.0.2.100 tell 10.0.2.15
+frame = arp who-has 10.0.2.100 tell 10.0.2.16
+
+forbid = [phone] FAIL
+forbid = left alone
+forbid = *** STOP:

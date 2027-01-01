@@ -22,7 +22,7 @@ use ke::dispatcher::IO_NO_INCREMENT;
 use net::{Link, MacAddress};
 use usbnet::frames::Frames;
 use usbnet::{rndis, Control, Function};
-use xhci::controller::{Controller, Speed, RECEIVE_BYTES, SEND_BYTES};
+use xhci::controller::{Controller, Speed, RECEIVE_BYTES, REFUSED, SEND_BYTES};
 use xhci::descriptors::{descriptors, Bulk, InterruptIn};
 use xhci::registers::Mmio;
 use xhci::Failure;
@@ -152,7 +152,10 @@ struct Requests<'a> {
 
 impl Control for Requests<'_> {
     fn ask(&mut self, setup: [u8; 6], length: usize) -> Result<Vec<u8>, Failure> {
-        self.controller.request(self.slot, setup, length)
+        match self.controller.request(self.slot, setup, length) {
+            Err(REFUSED) => Ok(Vec::new()),
+            answer => answer,
+        }
     }
 
     fn tell(&mut self, setup: [u8; 6], data: &[u8]) -> Result<(), Failure> {

@@ -79,11 +79,12 @@ terminaison. `Controller::next_change` agit sur les ports l'un après l'autre :
 Un périphérique qui échoue est remis à zéro trois fois, puis laissé. Débranché, il rend son emplacement et sa mémoire, qui
 resservent. Rien de ce qu'il dit n'est cru sur parole : une longueur nulle ou qui dépasse finit la lecture.
 
-Le journal nomme chacun, ce qui aidera sur un vrai PC :
+Le journal nomme chacun, ce qui aidera sur un vrai PC ; d'un inconnu, il donne la classe, la sous-classe et le protocole de
+chaque interface :
 
 ```
 [usb] 00:03.0: port 5: 0627:0001, high speed: keyboard
-[usb] 00:03.0: port 6: 0409:55aa, full speed: no driver for it
+[usb] 00:03.0: port 6: 0409:55aa, full speed: no driver for it (09/00/00)
 [usb] 00:03.0: port 1: it speaks USB 3: left alone
 [usb] 00:03.0: port 5: unplugged
 ```
@@ -130,6 +131,8 @@ pas émuler. Chaque accès est maintenant un `mov` seul (`xhci::registers`), et 
 `--accel whpx`. La CI, sans WHPX, ne le verrait pas.
 
 **Pas vérifié** : sur un vrai PC, avec un vrai clavier ou une vraie souris.
+
+Un téléphone qui partage son Internet est servi depuis ([`m9-telephone.md`](m9-telephone.md)).
 
 **Pas encore** :
 

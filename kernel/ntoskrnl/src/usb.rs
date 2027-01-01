@@ -35,6 +35,7 @@ use ke::dpc::{ke_insert_queue_dpc, KDpc};
 use ke::sched::{KePlatform, LOW_REALTIME_PRIORITY};
 use xhci::capabilities::Capabilities;
 use xhci::controller::{Change, Controller, Interrupts};
+use xhci::descriptors::{descriptors, INTERFACE};
 use xhci::registers::Mmio;
 use xhci::{Failure, System};
 
@@ -208,7 +209,7 @@ fn plugged(bus: &'static Bus, controller: &mut Controller<Mmio, Kernel>, port: u
         inputs => inputs.map(|names| names.into_iter().map(String::from).collect::<Vec<_>>()),
     };
     let what = match &started {
-        Ok(names) if names.is_empty() => "no driver for it".into(),
+        Ok(names) if names.is_empty() => format!("no driver for it ({})", interfaces(controller, slot)),
         Ok(names) => names.join(", "),
         Err(reason) => format!("{reason}: left alone"),
     };
@@ -217,6 +218,19 @@ fn plugged(bus: &'static Bus, controller: &mut Controller<Mmio, Kernel>, port: u
         controller.system().forget(slot);
         controller.release(slot);
     }
+}
+
+/// Ce que le périphérique de `slot` dit jouer, pour savoir quel pilote lui manque :
+/// la classe, la sous-classe et le protocole de chaque interface, en hexadécimal.
+fn interfaces(controller: &Controller<Mmio, Kernel>, slot: u8) -> String {
+    let configuration = controller.device(slot).map_or(&[][..], |device| &device.configuration);
+    let kinds = descriptors(configuration).filter_map(|(kind, body)| match (kind, body) {
+        (INTERFACE, &[_, _, _, 0, _, class, subclass, protocol, ..]) => {
+            Some(format!("{class:02x}/{subclass:02x}/{protocol:02x}"))
+        }
+        _ => None,
+    });
+    kinds.collect::<Vec<_>>().join(", ")
 }
 
 impl Bus {

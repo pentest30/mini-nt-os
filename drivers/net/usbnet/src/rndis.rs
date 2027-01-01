@@ -83,8 +83,8 @@ pub fn start(function: &Function, control: &mut impl Control, longest: usize) ->
         control.tell(request(SEND_MESSAGE), &message(kind, number, rest))?;
         let mut failures = 0;
         for _ in 0..TRIES {
-            // Its interrupt would say when the answer is there: asking is enough,
-            // for it answers a zero until then.
+            // Its interrupt would say when the answer is there: asking is enough, for
+            // until then it answers a zero, or refuses.
             match control.ask(request(GET_ANSWER), ANSWER_BYTES) {
                 Ok(bytes) => {
                     failures = 0;
@@ -186,6 +186,7 @@ pub const MAXIMUM_TRANSFER: usize = HEADER + MAXIMUM_FRAME + 1;
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+    use std::vec;
 
     use super::*;
     use crate::Endpoint;
@@ -202,8 +203,9 @@ mod tests {
         /// Its answer to INITIALIZE after the request's number, and its address.
         started: Vec<u32>,
         address: Vec<u8>,
-        /// How many times it says that the answer is not there yet.
+        /// How many times it says that the answer is not there yet, and how.
         slow: usize,
+        not_yet: Vec<u8>,
         /// The messages that it refuses.
         refuses: Vec<u32>,
         /// What it says by itself before each answer.
@@ -223,6 +225,7 @@ mod tests {
                 started: [0, 1, 0, 1, 0, 1, 1580, 0, 0, 0].into(),
                 address: ADDRESS.into(),
                 slow: 0,
+                not_yet: [0].into(),
                 refuses: Vec::new(),
                 chatter: Vec::new(),
                 silent: false,
@@ -271,7 +274,7 @@ mod tests {
             if self.refuses.contains(&kind) {
                 reply[12] = 1;
             }
-            self.answers.extend((0..self.slow).map(|_| [0].into()));
+            self.answers.extend(vec![self.not_yet.clone(); self.slow]);
             self.answers.extend(self.chatter.iter().cloned());
             self.answers.push_back(reply);
             Ok(())
@@ -298,6 +301,10 @@ mod tests {
 
     #[test]
     fn an_answer_may_be_late_or_come_after_others() {
+        let mut phone = Phone::new();
+        (phone.slow, phone.not_yet) = (FAILURES + 4, Vec::new());
+        assert_eq!(start(&function(), &mut phone, 8192), Ok(Card { address: ADDRESS }), "it refuses until then");
+
         let mut phone = Phone::new();
         phone.slow = 7;
         // "The link is there" (INDICATE_STATUS), an old answer, and nonsense.
@@ -366,7 +373,7 @@ mod tests {
     #[test]
     fn a_transfer_may_hold_several_frames() {
         // Each message padded, as it must be between two.
-        let sent: Vec<Vec<u8>> = [14, 60, 1514, 99].iter().map(|&length| std::vec![length as u8; length]).collect();
+        let sent: Vec<Vec<u8>> = [14, 60, 1514, 99].iter().map(|&length| vec![length as u8; length]).collect();
         let mut transfer = Vec::new();
         for frame in &sent {
             let mut message = [0; MAXIMUM_TRANSFER + 8];
@@ -401,7 +408,7 @@ mod tests {
         // Too short, too long for Ethernet.
         let mut message = [0; 2048];
         for length in [0, 13, 1515, 2000] {
-            wrap(&std::vec![1; length], 512, &mut message);
+            wrap(&vec![1; length], 512, &mut message);
             assert!(frames(&message[..HEADER + length]).is_empty());
         }
     }

@@ -69,6 +69,8 @@ const PORT_RESET_MS: u64 = 500;
 const RECOVERY_MS: u64 = 10;
 /// How long a request may take.
 const REQUEST_MS: u64 = 1000;
+/// Why a request fails that the device answered by a refusal (a stall).
+pub const REFUSED: Failure = "it refuses a request";
 /// How many times a device is reset before it is left alone.
 const TRIES: usize = 3;
 
@@ -406,7 +408,7 @@ impl<R: Registers, S: System> Controller<R, S> {
         }
         let next = self.slot(slot)?.control.position();
         self.restart(slot, CONTROL, next)?;
-        Err(if request.end.is_some() { "it refuses a request" } else { "it does not answer" })
+        Err(if request.end.is_some() { REFUSED } else { "it does not answer" })
     }
 
     /// Makes an endpoint of `slot` go on at `next` in its ring, after a transfer

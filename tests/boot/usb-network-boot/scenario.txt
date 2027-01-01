@@ -1,0 +1,30 @@
+# M9, the Internet of a phone that was plugged in before the computer started
+# (docs/compat/m9-telephone.md): as `usb-network`, but the services find its card when
+# they start. It is pulled out, then another one comes.
+features = test-smss, interactive
+requires = userland, native
+session  = PHONE1.EXE
+disk     = system
+boots    = 2
+usb      = nec-usb-xhci usb-net
+net      = usb
+http     = 10.0.2.100:80
+http     = 10.0.2.100:81
+cpus     = default, intel
+timeout  = 600
+
+keys = [phone] waiting for it to go => unplug:usb0-1
+keys = [phone] waiting for another => plug:usb0-2=usb-net
+
+expect = network card (RNDIS), address 52:54:00:12:34:01
+expect = [minoinit] done; rebooting
+expect = [phone] a card at boot
+expect = [phone] the first phone: 52-54-00-12-34-01, address 10.0.2.15
+expect = [phone] its address is gone
+expect = [phone] nothing leaves: -1, error 10051
+expect = [phone] the second phone: 52-54-00-12-34-02, address 10.0.2.16
+expect = [phone] PASS
+
+forbid = [phone] FAIL
+forbid = left alone
+forbid = *** STOP:

@@ -25,7 +25,7 @@ mod port;
 mod tests;
 
 pub use bulk::{RECEIVE_BYTES, SEND_BYTES};
-pub use devices::{Change, Device};
+pub use devices::{Change, Device, REFUSED};
 pub use interrupts::Interrupts;
 pub(crate) use port::Ports;
 pub use port::{Port, Speed};

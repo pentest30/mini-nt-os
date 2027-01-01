@@ -8,7 +8,8 @@ use crate::Failure;
 /// The types of descriptors.
 pub(crate) const DEVICE: u8 = 1;
 pub(crate) const CONFIGURATION: u8 = 2;
-const INTERFACE: u8 = 4;
+/// The type of the descriptor of an interface.
+pub const INTERFACE: u8 = 4;
 const ENDPOINT: u8 = 5;
 /// Of an interface for people (HID, 6.2.1): it says how long its report
 /// descriptor is.
