@@ -114,6 +114,10 @@ impl MmPfn {
 pub struct PfnStats {
     /// Pages couvertes par la base.
     pub tracked: u64,
+    /// Pages de mémoire sous la limite du HHDM, aussi celles que Mm n'a pas
+    /// (l'image du noyau, le disque RAM, le firmware). Mino laisse la mémoire
+    /// au-dessus : elle ne compte pas.
+    pub physical: u64,
     /// Pages libres.
     pub free: u64,
     /// Pages actives, par usage (indice : `PageUsage as usize`).
@@ -149,6 +153,7 @@ pub struct PageFrames {
     /// `count` entrées, pour les pages 0 à `count - 1`.
     pfns: *mut MmPfn,
     count: u64,
+    physical: u64,
     active: [u64; USAGE_COUNT],
 }
 
@@ -160,7 +165,18 @@ impl PageFrames {
     /// Une base sans page, avant [`init`](Self::init) : constante, pour un
     /// static (le buddy pèse plus de 50 Kio, trop pour la pile de démarrage).
     pub const fn empty() -> Self {
-        Self { buddy: BuddyAllocator::new(), pfns: core::ptr::null_mut(), count: 0, active: [0; USAGE_COUNT] }
+        Self {
+            buddy: BuddyAllocator::new(),
+            pfns: core::ptr::null_mut(),
+            count: 0,
+            physical: 0,
+            active: [0; USAGE_COUNT],
+        }
+    }
+
+    /// La machine a `pages` pages de mémoire ([`PfnStats::physical`]).
+    pub fn set_physical(&mut self, pages: u64) {
+        self.physical = pages;
     }
 
     /// La base couvre `count` pages, toutes réservées : [`add_free`](Self::add_free)
@@ -277,7 +293,7 @@ impl PageFrames {
 
     /// Les comptes de pages.
     pub fn stats(&self) -> PfnStats {
-        PfnStats { tracked: self.count, free: self.buddy.free_pages(), active: self.active }
+        PfnStats { tracked: self.count, physical: self.physical, free: self.buddy.free_pages(), active: self.active }
     }
 
     /// Vérifie que la base et les listes libres disent la même chose : chaque
@@ -324,6 +340,11 @@ impl PageFrames {
 
 /// Les pages physiques du système, posées par [`crate::init`].
 pub static PAGE_FRAMES: KSpinLock<PageFrames> = KSpinLock::new(PageFrames::empty());
+
+/// La base est posée ([`crate::init`]).
+pub(crate) fn is_ready() -> bool {
+    PAGE_FRAMES.lock().count != 0
+}
 
 fn with<R>(f: impl FnOnce(&mut PageFrames) -> R) -> R {
     let mut frames = PAGE_FRAMES.lock();
@@ -420,6 +441,7 @@ pub(crate) fn init_for_host_tests() {
         // SAFETY: arrays of the tests, never freed.
         unsafe { frames.init(pfns.as_mut_ptr(), links.as_mut_ptr(), HOST_PAGES) };
         frames.add_free(Pfn(0), HOST_PAGES);
+        frames.set_physical(HOST_PAGES);
     });
 }
 
@@ -455,7 +477,7 @@ mod tests {
         assert_eq!(f.entry(Pfn(16)).map(|e| e.state), Some(PageState::Free));
         assert_eq!(f.entry(Pfn(48)).map(|e| e.state), Some(PageState::Reserved));
         assert_eq!(f.entry(Pfn(64)), None);
-        assert_eq!(f.stats(), PfnStats { tracked: 64, free: 32, active: [0; USAGE_COUNT] });
+        assert_eq!(f.stats(), PfnStats { tracked: 64, physical: 0, free: 32, active: [0; USAGE_COUNT] });
         assert_eq!(f.check(), Ok(()));
     }
 
@@ -472,7 +494,7 @@ mod tests {
         assert_eq!((f.stats().free, f.stats().active(PageUsage::KernelStack)), (60, 4));
         assert_eq!(f.check(), Ok(()));
         f.free(pfn, 2);
-        assert_eq!(f.stats(), PfnStats { tracked: 64, free: 64, active: [0; USAGE_COUNT] });
+        assert_eq!(f.stats(), PfnStats { tracked: 64, physical: 0, free: 64, active: [0; USAGE_COUNT] });
         assert!((pfn.0..pfn.0 + 4).all(|p| f.entry(Pfn(p)).unwrap().state == PageState::Free));
         assert_eq!(f.check(), Ok(()));
     }

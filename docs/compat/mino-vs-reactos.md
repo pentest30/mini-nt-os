@@ -125,18 +125,12 @@ Aucun de ces écarts n'a fait échouer un parcours sous Mino. Chacun est une tâ
 
 Corrigés depuis la mesure, et retirés de la liste :
 
+- le périphérique `NUL` (PR 419, [m5-console.md](m5-console.md#étape-9--le-périphérique-nul)) ;
+- GlobalMemoryStatusEx (PR 421, [memoire.md](memoire.md)), avec la classe 3 de NtQueryInformationProcess ;
 - SetCursorPos (PR 420, [m6-fenetres.md](m6-fenetres.md#étape-68--setcursorpos)).
 
 Ce qui reste :
 
-- **Le périphérique `NUL`** (`\Device\Null`) : `cmd.exe` répond « Can't redirect to file nul » à toute redirection vers
-  `nul`. Un fichier de commandes qui en contient échoue.
-- le périphérique `NUL` (PR 419, [m5-console.md](m5-console.md#étape-9--le-périphérique-nul)).
-
-Ce qui reste :
-
-- **GlobalMemoryStatusEx** échoue avec l'erreur 24 (ERROR_BAD_LENGTH), alors qu'il répond sous ReactOS. Le service en
-  cause n'a pas été identifié.
 - **xHCI et NVMe** : la question est inverse, et c'est un fait vérifié. L'arbre épinglé de ReactOS 0.4.16 n'a ni pilote
   xHCI ni pilote NVMe (ni `storahci`). Ses pilotes USB et de stockage sont `usbehci`, `usbohci`, `usbuhci`, `usbhub`,
   `usbstor`, `atapi`, `uniata`, `scsiport` et `storport`. Mino a les deux (`drivers/usb/xhci`, `drivers/storage/nvme`).
@@ -168,7 +162,7 @@ démarrage. Entre parenthèses, les applications où ils paraissent :
     OpenOffice, SumatraPDF), 0x6A (GIMP), 0x6C (OpenOffice)
 - **Noyau**
   - NtGetContextThread, NtPowerInformation, NtYieldExecution (Firefox 52)
-  - NtQueryInformationProcess classes 3 et 4 (Firefox 52), NtQuerySystemInformation classes 0x1C (Firefox) et 0x49
+  - NtQueryInformationProcess classe 4 (Firefox 52), NtQuerySystemInformation classes 0x1C (Firefox) et 0x49
     (Firefox 52)
   - NtQueryInformationFile classe 0x1C (WinMerge), NtCreateMailslotFile (KeePass)
   - au premier démarrage, pendant l'installation : NtAreMappedFilesTheSame, NtFsControlFile d'un tube nommé (classe 7),
@@ -223,7 +217,7 @@ Les 35 runs comptés de chaque côté, sur les mêmes parcours, chacun parti d'u
 
 - **La couverture.** Mino passe 35 runs sur 35, et ReactOS 30 sur 35. Les cinq échecs de ReactOS viennent de son noyau
   (KeePass, trois fois ; l'assertion, une fois) ou ont une origine pas établie (une lettre, une fois). Mino atteint
-  pourtant plus de quarante services ou classes sans handler, et il lui manque `NUL`, GlobalMemoryStatusEx et SetCursorPos.
+  pourtant plus de quarante services ou classes sans handler, et il lui manquait `NUL`, GlobalMemoryStatusEx et SetCursorPos.
   Aucun n'a coûté un parcours : les applications du banc s'en passent.
 - **La solidité.** Mino n'a aucun arrêt, aucun gel et aucun plantage sur 35 runs ; ReactOS a un arrêt du noyau, sous son
   entrée de débogage. Un seul événement sur 35 runs ne suffit pas à dire que Mino est meilleur : la différence n'est pas

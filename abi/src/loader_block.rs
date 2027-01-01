@@ -224,6 +224,13 @@ impl MemoryKind {
     pub fn is_usable(self) -> bool {
         matches!(self, MemoryKind::Usable)
     }
+
+    /// Whether these pages are memory of the machine, whoever holds them; the
+    /// firmware's reserved ranges (`Reserved`), devices included, do not count.
+    #[inline]
+    pub fn is_ram(self) -> bool {
+        !matches!(self, MemoryKind::Reserved | MemoryKind::Framebuffer)
+    }
 }
 
 // ── Framebuffer ───────────────────────────────────────────────────────────────

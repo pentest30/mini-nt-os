@@ -5,6 +5,7 @@
 //!   - Virtual Address Descriptor tree (VAD) per process — Phase 2
 //!   - NtAllocateVirtualMemory / NtFreeVirtualMemory — Phase 2
 //!   - Sections: shared memory, data files, PE images, with copy-on-write (`section`)
+//!   - What the system has committed, and each process's memory (`commit`)
 //!   - Page faults: demand-zero pages, guard pages (`fault`)
 //!   - KUSER_SHARED_DATA, shared read-only with every process (`shared_data`)
 //!   - System views: sections mapped in the kernel half (`system_view`)
@@ -20,6 +21,7 @@ extern crate alloc;
 
 pub mod address_space;
 pub mod buddy;
+pub mod commit;
 pub mod fault;
 pub mod io_space;
 pub mod kstack;
@@ -119,6 +121,8 @@ pub fn init(boot_info: &BootInfo, kernel_phys_end: u64) {
         frames.init(base as *mut pfn::MmPfn, (base + links_offset) as *mut buddy::FreeLink, count)
     };
     frames.mark_active(Pfn(table), table_pages, pfn::PageUsage::PfnDatabase);
+    let ram = boot_info.regions().iter().filter(|r| r.kind.is_ram()).map(clipped);
+    frames.set_physical(ram.map(|(start, end)| end - start).sum());
     let mut excluded = [kernel, (table, table + table_pages)];
     excluded.sort_unstable();
     // The other processors' startup (ADR-029): contiguous usable pages below

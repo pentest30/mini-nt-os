@@ -419,6 +419,14 @@ impl EProcess {
         self.with_space(|space| space.write_bytes(addr, data))?
     }
 
+    /// Sa mémoire (VM_COUNTERS) ; rien une fois son espace d'adresses rendu.
+    ///
+    /// # IRQL
+    /// <= APC_LEVEL.
+    pub fn memory_usage(&self) -> mm::commit::SpaceUsage {
+        self.with_space(|space| space.usage()).unwrap_or_default()
+    }
+
     /// Ses options d'exécution (`MEM_EXECUTE_OPTION_*`).
     ///
     /// # IRQL

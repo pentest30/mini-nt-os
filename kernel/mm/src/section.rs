@@ -646,6 +646,9 @@ pub struct Section {
     /// Les pages créées, par indice ; un verrou tournant, pris sous celui de
     /// la VAD par la faute de page.
     pages: KSpinLock<BTreeMap<u64, Pfn>>,
+    /// Les pages du fichier d'échange qu'elle a commitées (`mm::commit`) ; 0
+    /// pour un fichier.
+    charged: AtomicU64,
 }
 
 impl Section {
@@ -669,6 +672,7 @@ impl Section {
             based: None,
             file_name,
             pages: KSpinLock::new(BTreeMap::new()),
+            charged: AtomicU64::new(0),
         })
     }
 
@@ -706,6 +710,8 @@ impl Section {
                 Some(start)
             }
         };
+        let charged = if reserve { 0 } else { pages };
+        crate::commit::charge(charged);
         Ok(Arc::new(Self {
             kind: SectionKind::Pagefile,
             size,
@@ -715,6 +721,7 @@ impl Section {
             based,
             file_name: None,
             pages: KSpinLock::new(BTreeMap::new()),
+            charged: AtomicU64::new(charged),
         }))
     }
 
@@ -887,9 +894,22 @@ impl Section {
         let Some(bits) = &self.committed else { return };
         let mut bits = bits.lock();
         let pages = self.size.div_ceil(PAGE);
+        let mut new = 0;
         for page in first..(first + count).min(pages) {
-            bits[(page / 64) as usize] |= 1 << (page % 64);
+            let (word, bit) = (&mut bits[(page / 64) as usize], 1 << (page % 64));
+            new += u64::from(*word & bit == 0);
+            *word |= bit;
         }
+        self.charged.fetch_add(new, Ordering::Relaxed);
+        crate::commit::charge(new);
+    }
+
+    /// Les pages du fichier d'échange qu'elle a commitées.
+    ///
+    /// # IRQL
+    /// Tout niveau.
+    pub fn charged(&self) -> u64 {
+        self.charged.load(Ordering::Relaxed)
     }
 
     /// La disposition de l'image, pour une section d'image.
@@ -1097,6 +1117,7 @@ impl Drop for Section {
         for &page in self.pages.lock().values() {
             pfn::free_page(page);
         }
+        crate::commit::uncharge(*self.charged.get_mut());
         if let Some(start) = self.based {
             BASED_SECTIONS.lock().remove(&start);
         }
@@ -1340,6 +1361,10 @@ mod tests {
         assert!(!committed.is_reserve() && committed.is_committed(0));
         assert_eq!(committed.committed_run(0, 9), (true, 9));
         committed.commit(0, 1);
+        // What the system is charged: a page once, and never a file's.
+        section.commit(1, 1);
+        assert_eq!((section.charged(), committed.charged()), (8, 1));
+        assert_eq!(Section::create_data_file(Arc::from(&b"0123456789"[..]), 0, RO).unwrap().charged(), 0);
         assert_eq!(Section::create_shared(0, RW, true, false).err(), Some(STATUS_INVALID_PARAMETER));
     }
 

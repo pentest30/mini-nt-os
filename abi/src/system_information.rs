@@ -61,6 +61,13 @@ pub const SYSTEM_PERFORMANCE_INFORMATION: u32 = 2;
 /// 64-bit counters and three 32-bit ones), an ULONG: the free pages.
 pub const PERFORMANCE_AVAILABLE_PAGES: usize = 0x2C;
 
+/// `CommittedPages`, `CommitLimit` and `PeakCommitment`, the three ULONGs
+/// after `AvailablePages`: what the system has committed, in pages, the most
+/// it may, and the most it had.
+pub const PERFORMANCE_COMMITTED_PAGES: usize = 0x30;
+pub const PERFORMANCE_COMMIT_LIMIT: usize = 0x34;
+pub const PERFORMANCE_PEAK_COMMITMENT: usize = 0x38;
+
 /// `PageReadCount`, nine ULONGs after `AvailablePages`: the pages that
 /// faults read from files since the boot.
 pub const PERFORMANCE_PAGE_READ_COUNT: usize = 0x50;

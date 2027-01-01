@@ -6,6 +6,14 @@
   - **Les trois premiers à faire**, chacun dans sa tâche : MaskBlt avec un masque (la flèche des raccourcis), SetClassLong,
     puis SPI_GETWHEELSCROLLLINES avec SPI_GETANIMATION.
   - **Sans effet visible** : NtUserSelectPalette, NtGdiGetDCforBitmap, DisableProcessWindowsGhosting.
+- **Un programme sait combien il y a de mémoire : GlobalMemoryStatusEx** (`claude/etat-memoire-global`, M7, `mm`, `ps`,
+  `ntoskrnl`, `abi` ; [`compat/memoire.md`](compat/memoire.md)). Deuxième des écarts trouvés par la comparaison avec ReactOS :
+  l'appel échouait avec l'erreur 24.
+  - **La cause** : ProcessQuotaLimits attendait 28 octets, QUOTA_LIMITS en a 32.
+  - **Fait** : `mm::commit` compte le commit du système et la mémoire de chaque processus ; ProcessQuotaLimits,
+    ProcessVmCounters et le commit de SystemPerformanceInformation rendent ces valeurs.
+  - **Vérifié** le 2027-01-01 : `memory-status` (nouveau) échoue sur le noyau d'avant et passe ici ; les tests hôte de `mm`.
+  - **Pas fait** : un commit qui dépasse la mémoire n'est pas refusé ; les approximations sont dans `memoire.md`.
 - **Un programme peut placer le curseur : SetCursorPos** (`claude/win32k-set-cursor-pos`, M6, `win32k`, `ntoskrnl`, `abi` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 68). Troisième des écarts trouvés par la comparaison avec ReactOS.
   - **Fait** : la routine 0x6F de NtUserCallTwoParam (`win32k::mouse::move_cursor`), avec les réponses de Windows 11 : point ramené
@@ -37,8 +45,8 @@
   - **Pas fait** : l'endurance et la mesure à quatre processeurs. Le mainteneur a trouvé la mesure trop longue. Un seul
     arrêt sur 35 runs ne dit pas que Mino est meilleur. Les scripts sont prêts, dans `E:\mino-vs-reactos`.
   - **Écarts de Mino trouvés en route**, chacun une tâche à part :
+    - GlobalMemoryStatusEx rendait l'erreur 24 (corrigé depuis, ci-dessus) ;
     - le périphérique `NUL` : `>nul` échouait dans `cmd` (corrigé depuis, ci-dessus) ;
-    - GlobalMemoryStatusEx rend l'erreur 24 ;
     - SetCursorPos était refusé (NtUserCallTwoParam 0x6F ; corrigé depuis, ci-dessus) ;
     - plus de quarante services ou classes sans handler, listés dans le document.
 - **Un jeu qui dessine par petits morceaux n'attend plus la carte à chaque dessin** (`claude/icd-tampon-entier`, M8, l'ICD, `xtask`,

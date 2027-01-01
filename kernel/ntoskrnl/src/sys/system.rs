@@ -7,13 +7,14 @@ use abi::security::{SE_LOAD_DRIVER_PRIVILEGE, SE_SHUTDOWN_PRIVILEGE};
 use abi::system_information::{
     SystemBasicInformation32, SystemHandleTableEntry32, SystemPoolTag32, SystemProcessInformation32,
     SystemProcessorInformation32, SystemThreadInformation32, MAXIMUM_USER_MODE_ADDRESS, MINIMUM_USER_MODE_ADDRESS,
-    PERFORMANCE_AVAILABLE_PAGES, PERFORMANCE_PAGE_READ_COUNT, PERFORMANCE_PAGE_READ_IO_COUNT,
-    PROCESSOR_ARCHITECTURE_INTEL, SYSTEM_BASIC_INFORMATION, SYSTEM_EXTEND_SERVICE_TABLE_INFORMATION,
-    SYSTEM_FILECACHE_INFORMATION, SYSTEM_FIRMWARE_TABLE_INFORMATION, SYSTEM_FLAGS_INFORMATION,
-    SYSTEM_HANDLE_INFORMATION, SYSTEM_NUMA_PROCESSOR_MAP, SYSTEM_PERFORMANCE_INFORMATION, SYSTEM_POOL_TAG_INFORMATION,
-    SYSTEM_PROCESSOR_INFORMATION, SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION, SYSTEM_PROCESS_INFORMATION,
-    SYSTEM_PROCESS_INFORMATION_NAME_AT, SYSTEM_RANGE_START, SYSTEM_RANGE_START_INFORMATION, SYSTEM_SESSION_CREATE,
-    SYSTEM_SESSION_DETACH, SYSTEM_THREAD_INFORMATION_SIZE, SYSTEM_TIME_OF_DAY_INFORMATION,
+    PERFORMANCE_AVAILABLE_PAGES, PERFORMANCE_COMMITTED_PAGES, PERFORMANCE_COMMIT_LIMIT, PERFORMANCE_PAGE_READ_COUNT,
+    PERFORMANCE_PAGE_READ_IO_COUNT, PERFORMANCE_PEAK_COMMITMENT, PROCESSOR_ARCHITECTURE_INTEL,
+    SYSTEM_BASIC_INFORMATION, SYSTEM_EXTEND_SERVICE_TABLE_INFORMATION, SYSTEM_FILECACHE_INFORMATION,
+    SYSTEM_FIRMWARE_TABLE_INFORMATION, SYSTEM_FLAGS_INFORMATION, SYSTEM_HANDLE_INFORMATION, SYSTEM_NUMA_PROCESSOR_MAP,
+    SYSTEM_PERFORMANCE_INFORMATION, SYSTEM_POOL_TAG_INFORMATION, SYSTEM_PROCESSOR_INFORMATION,
+    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION, SYSTEM_PROCESS_INFORMATION, SYSTEM_PROCESS_INFORMATION_NAME_AT,
+    SYSTEM_RANGE_START, SYSTEM_RANGE_START_INFORMATION, SYSTEM_SESSION_CREATE, SYSTEM_SESSION_DETACH,
+    SYSTEM_THREAD_INFORMATION_SIZE, SYSTEM_TIME_OF_DAY_INFORMATION,
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 use ke::usermem::UserPtr;
@@ -122,8 +123,12 @@ pub(super) fn nt_query_system_information(arguments: &[u32]) -> NtStatus {
             // La taille demandée, plafonnée à une page.
             let mut counters = alloc::vec![0u8; (length as usize).min(PAGE_SIZE as usize)];
             if class == SYSTEM_PERFORMANCE_INFORMATION {
+                let commit = mm::commit::stats();
                 for (at, value) in [
                     (PERFORMANCE_AVAILABLE_PAGES, mm::pfn::stats().free as u32),
+                    (PERFORMANCE_COMMITTED_PAGES, commit.committed as u32),
+                    (PERFORMANCE_COMMIT_LIMIT, commit.limit as u32),
+                    (PERFORMANCE_PEAK_COMMITMENT, commit.peak as u32),
                     (PERFORMANCE_PAGE_READ_COUNT, mm::section::file_pages_read() as u32),
                     (PERFORMANCE_PAGE_READ_IO_COUNT, mm::section::file_reads() as u32),
                 ] {
@@ -358,7 +363,7 @@ fn basic_information() -> SystemBasicInformation32 {
     let mut info = SystemBasicInformation32::default();
     info.timer_resolution = hal::timer::MAXIMUM_INCREMENT;
     info.page_size = PAGE_SIZE as u32;
-    info.number_of_physical_pages = (pages.free + pages.active_total()) as u32;
+    info.number_of_physical_pages = pages.physical as u32;
     // Page 0 stays reserved.
     info.lowest_physical_page_number = 1;
     info.highest_physical_page_number = pages.tracked.saturating_sub(1) as u32;
