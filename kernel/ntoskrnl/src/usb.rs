@@ -10,8 +10,8 @@
 //! les 10 ms.
 //!
 //! Le thread voit aussi ce qu'on branche et débranche. Un clavier ou une souris
-//! est mis en service ([`hid`]) ; le reste est nommé dans le journal, puis
-//! laissé.
+//! est mis en service ([`hid`]), et un téléphone qui partage son Internet devient la
+//! carte réseau ([`network`]) ; le reste est nommé dans le journal, puis laissé.
 //!
 //! Pas encore : les concentrateurs (ce qui y est branché n'est pas vu), les
 //! ports d'USB 3 (une souris n'y est jamais : elle passe par leurs fils
@@ -19,6 +19,8 @@
 
 use alloc::boxed::Box;
 use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -37,6 +39,7 @@ use xhci::registers::Mmio;
 use xhci::{Failure, System};
 
 mod hid;
+mod network;
 
 /// La classe PCI d'un contrôleur xHCI : bus série, USB, xHCI.
 const CLASS: (u8, u8, u8) = (0x0C, 0x03, 0x30);
@@ -156,7 +159,7 @@ fn serve(bus: *mut c_void) {
 
 /// Met le contrôleur en route et le sert, jusqu'à ce qu'il s'arrête.
 fn run(bus: &'static Bus) -> Result<(), Failure> {
-    let kernel = Kernel { bus, inputs: hid::Inputs::default() };
+    let kernel = Kernel { bus, inputs: hid::Inputs::default(), phone: None };
     let mut controller = Controller::bring_up(bus.registers, bus.capabilities.clone(), kernel)?;
     controller.no_op()?;
     bus.expect_an_interrupt();
@@ -174,27 +177,36 @@ fn run(bus: &'static Bus) -> Result<(), Failure> {
             match change {
                 Change::Plugged(slot) => plugged(bus, &mut controller, port, slot),
                 Change::Unplugged(slot) => {
-                    controller.system().inputs.forget_device(slot);
+                    controller.system().forget(slot);
                     log::info!("[usb] {bus}: port {port}: unplugged");
                 }
                 Change::Refused(reason) => log::warn!("[usb] {bus}: port {port}: {reason}: left alone"),
             }
         }
         if let Some((slot, endpoint)) = controller.mend() {
-            controller.system().inputs.forget_endpoint(slot, endpoint);
-            log::warn!("[usb] {bus}: slot {slot}: endpoint {endpoint} gives only errors: left alone");
+            let system = controller.system();
+            if system.phone.as_ref().is_some_and(|phone| phone.is(slot, Some(endpoint))) {
+                system.phone = None;
+            } else {
+                system.inputs.forget_endpoint(slot, endpoint & 0xF);
+            }
+            log::warn!("[usb] {bus}: slot {slot}: endpoint {endpoint:#04x} gives only errors: left alone");
         }
         controller.watch(IDLE_MS);
     }
     controller.system().inputs.forget_all();
+    controller.system().phone = None;
     Err("it stopped")
 }
 
 /// Un périphérique est branché dans `port` : il est mis en service si Mino sait
 /// s'en servir, sinon il rend sa place dans le contrôleur.
-fn plugged(bus: &Bus, controller: &mut Controller<Mmio, Kernel>, port: u8, slot: u8) {
+fn plugged(bus: &'static Bus, controller: &mut Controller<Mmio, Kernel>, port: u8, slot: u8) {
     let Some((id, speed)) = controller.device(slot).map(|device| (device.descriptor, device.speed)) else { return };
-    let started = hid::start(controller, slot);
+    let started = match hid::start(controller, slot) {
+        Ok(names) if names.is_empty() => network::start(bus, controller, slot).map(|card| card.into_iter().collect()),
+        inputs => inputs.map(|names| names.into_iter().map(String::from).collect::<Vec<_>>()),
+    };
     let what = match &started {
         Ok(names) if names.is_empty() => "no driver for it".into(),
         Ok(names) => names.join(", "),
@@ -202,7 +214,7 @@ fn plugged(bus: &Bus, controller: &mut Controller<Mmio, Kernel>, port: u8, slot:
     };
     log::info!("[usb] {bus}: port {port}: {:04x}:{:04x}, {}: {what}", id.vendor, id.product, speed.name());
     if !started.is_ok_and(|names| !names.is_empty()) {
-        controller.system().inputs.forget_device(slot);
+        controller.system().forget(slot);
         controller.release(slot);
     }
 }
@@ -235,10 +247,21 @@ impl Bus {
     }
 }
 
-/// Ce que le noyau donne au pilote, et ce qu'il fait des rapports.
+/// Ce que le noyau donne au pilote, et ce qu'il fait des rapports et des données.
 struct Kernel {
     bus: &'static Bus,
     inputs: hid::Inputs,
+    phone: Option<network::Phone>,
+}
+
+impl Kernel {
+    /// Le périphérique de `slot` est parti.
+    fn forget(&mut self, slot: u8) {
+        self.inputs.forget_device(slot);
+        if self.phone.as_ref().is_some_and(|phone| phone.is(slot, None)) {
+            self.phone = None;
+        }
+    }
 }
 
 impl System for Kernel {
@@ -263,5 +286,15 @@ impl System for Kernel {
 
     fn report(&mut self, slot: u8, endpoint: u8, report: &[u8]) {
         self.inputs.report(slot, endpoint, report, self.now());
+    }
+
+    fn received(&mut self, slot: u8, transfer: &[u8]) {
+        if let Some(phone) = &self.phone {
+            phone.received(slot, transfer);
+        }
+    }
+
+    fn supply(&mut self, slot: u8, transfer: &mut [u8]) -> Option<usize> {
+        self.phone.as_ref()?.supply(slot, transfer)
     }
 }

@@ -25,6 +25,7 @@ members = [
     "drivers/input/vboxmouse",
     "drivers/net/e1000",
     "drivers/net/rtw8852be",
+    "drivers/net/usbnet",
     "drivers/storage/ahci",
     "drivers/storage/nvme",
     "drivers/usb/xhci",

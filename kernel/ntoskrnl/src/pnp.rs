@@ -31,14 +31,16 @@ use alloc::vec::Vec;
 use abi::ks::{Guid, GUID_DEVCLASS_NET};
 use abi::ntstatus::{NtStatus, STATUS_OBJECT_NAME_COLLISION, STATUS_UNSUCCESSFUL};
 use abi::registry::{REG_DWORD, REG_MULTI_SZ, REG_SZ};
-use io_manager::pci_device::PciDevice;
 
 /// `CurrentControlSet`, par le lien de la ruche SYSTEM.
 const CONTROL_SET: &str = "\\Registry\\Machine\\System\\CurrentControlSet";
 
 /// Un périphérique, comme son instance l'inscrit sous `Enum`.
 pub struct Instance<'a> {
-    pub device: &'a PciDevice,
+    /// Son chemin sous `Enum` et ses identifiants matériels, du plus précis au moins
+    /// précis ([`PciDevice::instance_id`](io_manager::pci_device::PciDevice::instance_id)).
+    pub id: &'a str,
+    pub hardware_ids: &'a [String],
     /// Le nom de sa classe d'installation (`MEDIA`).
     pub class: &'a str,
     /// Le GUID de sa classe d'installation.
@@ -90,12 +92,12 @@ fn create_path(root: &cm::Key, path: &str) -> Result<cm::Key, NtStatus> {
 /// PASSIVE_LEVEL.
 pub fn register_instance(instance: &Instance) -> Result<(), NtStatus> {
     let control_set = open_key(CONTROL_SET)?;
-    let key = create_path(&control_set, &format!("Enum\\{}", instance.device.instance_id()))?;
+    let key = create_path(&control_set, &format!("Enum\\{}", instance.id))?;
     let class_guid = format!("{}", instance.class_guid);
     for (name, data_type, data) in [
         ("Class", REG_SZ, sz(instance.class)),
         ("ClassGUID", REG_SZ, sz(&class_guid)),
-        ("HardwareID", REG_MULTI_SZ, multi_sz(&instance.device.hardware_ids())),
+        ("HardwareID", REG_MULTI_SZ, multi_sz(instance.hardware_ids)),
         ("DeviceDesc", REG_SZ, sz(instance.description)),
         ("Mfg", REG_SZ, sz(instance.manufacturer)),
         ("ConfigFlags", REG_DWORD, 0u32.to_le_bytes().to_vec()),
@@ -112,7 +114,7 @@ pub fn register_instance(instance: &Instance) -> Result<(), NtStatus> {
 /// l'écrit.
 const NET_CLASS: &str = "{4D36E972-E325-11CE-BFC1-08002BE10318}";
 
-/// Inscrit la carte réseau `device`, d'interface `adapter` (un GUID entre
+/// Inscrit la carte réseau d'instance `id`, d'interface `adapter` (un GUID entre
 /// accolades), comme l'installation de réseau de ReactOS le fait (`netcfgx`, InstallNetDevice, lu
 /// comme spécification) :
 /// - sous sa classe, son nom et `description`, où `ipconfig` les lit, et sa
@@ -127,7 +129,8 @@ const NET_CLASS: &str = "{4D36E972-E325-11CE-BFC1-08002BE10318}";
 /// # IRQL
 /// PASSIVE_LEVEL.
 pub fn register_network_adapter(
-    device: &PciDevice,
+    id: &str,
+    hardware_ids: &[String],
     adapter: &str,
     description: &str,
     connection: &str,
@@ -135,7 +138,8 @@ pub fn register_network_adapter(
     let control_set = open_key(CONTROL_SET)?;
     let driver = format!("{NET_CLASS}\\0000");
     register_instance(&Instance {
-        device,
+        id,
+        hardware_ids,
         class: "Net",
         class_guid: GUID_DEVCLASS_NET,
         driver: Some(&driver),

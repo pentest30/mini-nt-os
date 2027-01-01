@@ -13,7 +13,8 @@
 //! pas, ou une autre carte tient la ligne ([`Network::polled`]).
 //!
 //! Sans carte, la pile est là aussi : les programmes se parlent par la boucle
-//! locale.
+//! locale. Un téléphone branché peut alors en jouer une ([`plug`]) ; débranché, il
+//! la laisse comme une carte sans câble ([`unplug`]).
 //!
 //! Les sockets des programmes ([`afd::Sockets`]) tiennent la pile sous leur
 //! verrou ; `\Device\Afd` et `\Device\Tcp` y mènent ([`register`]).
@@ -25,6 +26,7 @@
 //! carte elle-même et à la passerelle.
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::sync::Arc;
 use core::ffi::c_void;
 use core::ptr;
@@ -43,6 +45,7 @@ use io_manager::request::IoEvent;
 use ke::dispatcher::{ke_delay_execution_thread, ke_wait_for_single_object, ProcessorMode, IO_NO_INCREMENT};
 use ke::dpc::{ke_insert_queue_dpc, KDpc};
 use ke::sched::KePlatform;
+use ke::KGuardedMutex;
 use net::{Link, MacAddress, Pace, Stack, Step};
 
 use crate::dma::PAGE_SIZE;
@@ -59,6 +62,8 @@ const MILLISECOND: u64 = 10_000;
 const ADAPTER: &str = "{4D494E4F-0000-0000-0000-000000000002}";
 /// Le nom de sa connexion, celui que `netcfgx` donne à la première.
 const CONNECTION: &str = "Network Connection";
+/// Le nom de la carte que joue un téléphone.
+const USB_MODEL: &str = "USB network adapter";
 /// Combien de temps l'interruption d'essai peut mettre à venir.
 const FIRST_INTERRUPT_MS: u32 = 100;
 
@@ -79,6 +84,8 @@ struct Network {
     interrupts: Option<Interrupts<Mmio>>,
     /// La carte, telle que le registre la nomme.
     device: Option<PciDevice>,
+    /// Celle d'un téléphone, sans carte PCI.
+    usb: KGuardedMutex<UsbCard>,
     /// Réveille le thread : une interruption, ou une demande à la pile.
     wake: IoEvent,
     /// Aucune interruption ne vient de la carte : l'horloge la fait regarder.
@@ -86,6 +93,24 @@ struct Network {
     /// Les interruptions de la carte, et les passages du thread.
     taken: AtomicU32,
     passes: AtomicU32,
+}
+
+/// La carte que joue un téléphone.
+#[derive(Default)]
+struct UsbCard {
+    plugged: bool,
+    /// La ruche SYSTEM est là ; la carte y est, depuis son premier branchement.
+    hive: bool,
+    registered: bool,
+}
+
+impl UsbCard {
+    /// S'il faut l'inscrire maintenant : une fois par démarrage.
+    fn is_due(&mut self) -> bool {
+        let is_due = self.hive && self.plugged && !self.registered;
+        self.registered |= is_due;
+        is_due
+    }
 }
 
 static NETWORK: Once<Network> = Once::new();
@@ -130,7 +155,10 @@ fn wake_the_thread(_dpc: *const KDpc, _context: *mut c_void, _arg1: *mut c_void,
 }
 
 /// Réveille le thread du réseau : la pile a de quoi faire.
-fn wake() {
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn wake() {
     if let Some(network) = NETWORK.get() {
         network.wake.set_with(IO_NO_INCREMENT);
     }
@@ -187,6 +215,7 @@ pub fn start() {
         sockets: Sockets::new(stack, seed(), precise_time, wake),
         interrupts,
         device,
+        usb: KGuardedMutex::new(UsbCard::default()),
         wake: IoEvent::new(false),
         polled: AtomicBool::new(false),
         taken: AtomicU32::new(0),
@@ -240,10 +269,85 @@ pub fn register() {
         }
     }
     if let Some(device) = &network.device {
-        if let Err(status) = crate::pnp::register_network_adapter(device, ADAPTER, e1000::MODEL, CONNECTION) {
-            log::warn!("[boot] net: the card is not in the registry: {status}");
-        }
+        register_card(&device.instance_id(), &device.hardware_ids(), e1000::MODEL);
     }
+    let is_due = {
+        let mut usb = network.usb.lock();
+        usb.hive = true;
+        usb.is_due()
+    };
+    if is_due {
+        register_usb_card();
+    }
+}
+
+/// Inscrit la carte dans le registre : il n'y en a qu'une.
+fn register_card(instance: &str, hardware_ids: &[String], model: &str) {
+    if let Err(status) = crate::pnp::register_network_adapter(instance, hardware_ids, ADAPTER, model, CONNECTION) {
+        log::warn!("[boot] net: the card is not in the registry: {status}");
+    }
+}
+
+/// Celle des téléphones : la même pour tous, comme une carte sans bus d'XP.
+fn register_usb_card() {
+    register_card("ROOT\\NET\\0000", &[String::from("ROOT\\NET")], USB_MODEL);
+}
+
+/// Si un téléphone peut être la carte de Mino.
+///
+/// # Errors
+/// Il en a déjà une.
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn wants_a_card() -> Result<(), &'static str> {
+    let network = NETWORK.get().ok_or("the network has not started")?;
+    if network.device.is_some() {
+        return Err("a network card, and the computer has its own");
+    }
+    if network.usb.lock().plugged {
+        return Err("a second network card");
+    }
+    Ok(())
+}
+
+/// Donne `link` à la pile, la carte d'un téléphone qu'on vient de brancher. Le
+/// service DHCP la voit en 3 s, et demande son adresse.
+///
+/// # Errors
+/// [`wants_a_card`].
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn plug(link: Box<dyn Link>) -> Result<(), &'static str> {
+    wants_a_card()?;
+    let network = NETWORK.get().ok_or("the network has not started")?;
+    let is_due = {
+        let mut usb = network.usb.lock();
+        if core::mem::replace(&mut usb.plugged, true) {
+            return Err("a second network card");
+        }
+        usb.is_due()
+    };
+    if is_due {
+        register_usb_card();
+    }
+    network.sockets.with_stack(|stack| stack.plug(link));
+    wake();
+    Ok(())
+}
+
+/// Le téléphone est parti : les connexions sont coupées, l'adresse est perdue. Sa
+/// carte reste, sans câble, jusqu'au suivant : le service DHCP n'oublie une carte que
+/// s'il la voit ainsi (`docs/compat/m9-telephone.md`).
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn unplug() {
+    let Some(network) = NETWORK.get() else { return };
+    network.sockets.with_stack(Stack::unplug);
+    network.usb.lock().plugged = false;
+    wake();
 }
 
 /// Le thread du réseau.
@@ -388,7 +492,7 @@ fn block(bytes: usize) -> Result<Dma, &'static str> {
 }
 
 /// Une adresse Ethernet, écrite comme d'habitude.
-struct Shown(MacAddress);
+pub struct Shown(pub MacAddress);
 
 impl core::fmt::Display for Shown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

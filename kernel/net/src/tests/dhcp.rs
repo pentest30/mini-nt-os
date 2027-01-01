@@ -220,3 +220,59 @@ fn the_card_tells_its_state_and_its_traffic() {
     *cable.out.lock().unwrap() = true;
     assert_eq!(mino.card().unwrap().speed, None);
 }
+
+/// A phone plugged into a computer without a card: it plays one.
+#[test]
+fn a_card_may_come_to_a_stack_without_one() {
+    let mut mino = Stack::new(None, 1, 0);
+    let port = mino.open_udp(None, CLIENT, WINDOW).unwrap();
+    let door = mino.listen_tcp(None, 80, 1);
+    let here = mino.connect_tcp(end(ANY, 2000), end(Ipv4Addr::LOCALHOST, 80), 0).unwrap();
+    settle(&mut mino, 0);
+    let there = mino.accept_tcp(&door).expect("a call to itself");
+
+    let cable = Cable::default();
+    mino.plug(Box::new(Card { cable: cable.clone(), address: OTHER }));
+    assert_eq!(mino.card().map(|card| card.address), Some(OTHER));
+    assert_eq!(mino.network(), None);
+    mino.send_udp(&port, end(ANY, CLIENT), end(Ipv4Addr::BROADCAST, SERVER), Vec::new(), SECOND).unwrap();
+    settle(&mut mino, SECOND);
+    let sent = cable.sent();
+    assert_eq!(EthernetFrame::new_checked(&sent[0][..]).unwrap().src_addr(), EthernetAddress(OTHER));
+    cable.give(from_the_server(OTHER, end(MINO_IP, CLIENT), b"an offer"));
+    settle(&mut mino, SECOND);
+    assert_eq!(mino.receive_udp(&port).map(|datagram| datagram.data), Some(b"an offer".to_vec()));
+    mino.set_address(MINO_IP, 24, Some(OTHER_IP)).unwrap();
+
+    // What the computer says to itself went on, and goes to its new address.
+    assert_eq!(mino.send_tcp(&here, b"still here"), 10);
+    (2..8).for_each(|second| drop(settle(&mut mino, second * SECOND)));
+    let mut buffer = [0; 16];
+    assert_eq!(mino.receive_tcp(&there, &mut buffer), 10);
+    assert!(cable.sent().iter().all(|frame| frame[..6] != OTHER), "never by the card");
+}
+
+/// Its cable pulled out, then plugged into another network, as another station.
+#[test]
+fn an_unplugged_card_loses_its_address_at_once() {
+    let (mut mino, mut other) = two();
+    let (mine, _theirs) = connected(&mut mino, &mut other);
+    mino.unplug();
+    assert_eq!((mino.network(), mino.gateway(), mino.owns(MINO_IP)), (None, None, false));
+    assert_eq!(mino.state_tcp(&mine), TcpState::Reset, "nobody waits for what cannot come");
+    let call = mino.connect_tcp(end(ANY, 2001), end(OTHER_IP, 80), 0);
+    assert_eq!(call.err(), Some(ConnectError::Unreachable));
+    mino.close_tcp(mine, 0);
+    assert_eq!(settle(&mut mino, 0), Next::Idle);
+    assert_eq!(mino.card().map(|card| card.address), Some(MINO), "it is still there, as it was");
+
+    let port = mino.open_udp(None, CLIENT, WINDOW).unwrap();
+    let cable = Cable::default();
+    let station = [0x02, 0x1A, 0x11, 0, 0, 7];
+    mino.plug(Box::new(Card { cable: cable.clone(), address: station }));
+    cable.give(from_the_server(MINO, end(MINO_IP, CLIENT), b"for the old station"));
+    cable.give(from_the_server(station, end(Ipv4Addr::new(192, 168, 42, 9), CLIENT), b"an offer"));
+    settle(&mut mino, SECOND);
+    assert_eq!(mino.receive_udp(&port).map(|datagram| datagram.data), Some(b"an offer".to_vec()));
+    assert_eq!(mino.receive_udp(&port), None);
+}
