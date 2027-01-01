@@ -53,6 +53,7 @@ renumérote la sienne.
 | 036 | Disques AHCI et NVMe : Mino n'écrit que dans la partition GPT qui porte son nom, tout le reste est en lecture seule | Acceptée |
 | 037 | Thèmes visuels : le crochet d'`uxtheme` est enregistré par une DLL de Mino, que `winlogon` charge au démarrage | Acceptée |
 | 038 | Wi-Fi : le pilote de la RTL8852BE est un port en Rust de `rtw89`, sous sa licence BSD, avec le firmware de Realtek | **Proposée** (essai sur le PC du mainteneur) |
+| 039 | Pilotes : leur inscription au noyau et leur modèle d'E/S, à trancher (remplacerait l'ADR-008) | **À décider** |
 
 ---
 
@@ -1681,3 +1682,72 @@ Realtek que `linux-firmware` distribue.
 
 **À valider.** Dans l'ordre, sur le PC : le firmware démarre ; les réseaux voisins sont vus ; la carte se joint à un réseau WPA2 ;
 Firefox affiche une page.
+
+---
+
+## ADR-039 — Pilotes : leur inscription au noyau et leur modèle d'E/S, à trancher (remplacerait l'ADR-008)
+
+**Statut.** À décider. Préparée le 2027-01-01 à la demande du mainteneur, après un audit de l'infrastructure des pilotes.
+Tant qu'elle n'est pas tranchée, l'ADR-008 reste la règle.
+
+**Contexte.** L'ADR-008 a fixé le modèle des pilotes avant qu'ils existent. Au commit `4038c048` (2027-01-01), voici ce qui en
+est suivi et ce qui ne l'est pas.
+- **Suivi.** Chaque pilote est une crate Rust liée statiquement (douze sous `drivers/`). Aucun module n'est chargé pendant la
+  marche, aucun `.sys` non plus.
+- **Suivi en partie : le trait `Driver`.** Il existe (`io::device_file::Driver`, avec `DeviceControl`), mais il ne sert qu'aux
+  périphériques que le mode utilisateur ouvre par leur nom : `\Device\Null`, le son (`\Device\HdAudio0`, ADR-030), la carte 3D
+  (`\Device\Svga0`, ADR-033) et le réseau (`ntoskrnl::net`). Les autres pilotes se branchent par un contrat propre à leur
+  classe : `hal::disk::Drive` (AHCI, NVMe), `hal::optical::OpticalDrive`, `io::disk::Drive` (ATA), `io::fat::BlockDevice`,
+  `net::wire::Link` (e1000), `win32k::display::DisplayDriver` (`gopfb`, `bochs-dispi`), le trait `System` de `xhci`. Chaque
+  pilote demande en plus ses services par des traits à lui (registres, anneaux, pages) : 27 traits publics en tout dans
+  `drivers`, `hal`, `io`, `net` et le pilote d'affichage. Deux portent le même nom, `hal::disk::Drive` et `io::disk::Drive`.
+- **Pas suivi : la table « identifiant PCI ou ACPI → pilote ».** `ntoskrnl` démarre les pilotes par huit appels écrits à la
+  main dans `main.rs` (`disk`, `storage`, `svga`, `net`, `usb`, `input`, `sound`, `wifi`). Chacun, dans son fichier, cherche
+  sa carte lui-même. Ajouter un pilote demande de changer `ntoskrnl`.
+- **Pas suivi : les IRP et les piles de périphériques.** `io::Irp` et `io::DeviceObject` servent l'ancienne architecture. Une
+  demande qui attend est une `io::request::Request`, dont `sys::io_call` fait une E/S asynchrone (bloc d'état, événement, APC,
+  port de complétion) pour les tubes et les fichiers d'un pilote. Les volumes n'ont ni E/S asynchrones, ni association à un
+  port de complétion (`kernel/io/src/lib.rs`).
+- **Le PnP** se borne à ce que lisent `setupapi` et `cfgmgr32` : `ntoskrnl::pnp` écrit au démarrage les instances sous `Enum`
+  et les interfaces sous `DeviceClasses`. Seuls les claviers et souris USB se branchent et se débranchent pendant la marche, et
+  `ntoskrnl::usb` les sert lui-même.
+
+Deux raisons de choisir maintenant. L'écart n'est écrit nulle part (règle 9 de `CLAUDE.md`). Et les concentrateurs USB (étape 5
+de [`compat/m9-usb.md`](compat/m9-usb.md)) demandent pour la première fois des périphériques enfants d'un autre : le cas
+pour lequel l'ADR-008 prévoyait des piles.
+
+**Ce que toutes les options gardent.** Des pilotes en Rust, liés statiquement au noyau ; pas de chargement dynamique ; jamais de
+`.sys` sans une ADR dédiée. Les ADR-030, 033, 035, 036 et 038 s'appuient sur ces points de l'ADR-008 : ils restent.
+
+**Options.**
+
+| Option | Ce qu'elle permet | Ce qu'elle impose |
+|---|---|---|
+| **A. Appliquer l'ADR-008 telle quelle** : objets pilote et périphérique, IRP avec emplacements de pile, `IoCallDriver`, `IoCompleteRequest`, la table d'identifiants | Le modèle du WDM d'XP, que ReactOS décrit : des piles (USB, stockage), des pilotes filtres, une annulation et une fin de demande communes à tous | Réécrire Io et le branchement de chaque pilote ; passer `Request`, les tubes et les fichiers de pilote aux IRP. Des mois de travail, sans rien de visible pour les programmes d'XP tant qu'aucun pilote filtre n'existe |
+| **B. Des contrats par classe et une table d'inscription** : les traits de classe gardés (un seul `Drive`) ; chaque pilote déclaré par une entrée de sa crate (ses identifiants, sa fonction de démarrage) que le noyau parcourt à l'énumération ; `Request` reste le modèle des demandes qui attendent ; un arbre de périphériques là seulement où un bus a des enfants (les concentrateurs USB) | Ajouter un pilote sans toucher au code de `ntoskrnl` (seulement à ses dépendances) ; avancer pilote par pilote, en quelques PR ; garder ce qui marche | Pas de pilote filtre ; chaque classe garde son contrat, à documenter ; les E/S asynchrones des volumes restent à faire, sur `Request` ; le moyen de réunir les entrées (une section de l'ELF, ou une liste dans une crate à part) se choisit à la première PR |
+| **C. Garder l'état actuel jusqu'au M10** : l'écart est seulement écrit | Rien ne bouge avant les essais du M9 sur de vrais PC | `ntoskrnl` grandit à chaque pilote ; les concentrateurs USB se font dans `ntoskrnl::usb`, comme le reste de l'USB |
+
+**Recommandation : B**, commencée avec les concentrateurs USB, après le premier essai du M9 sur le PC du mainteneur.
+- La raison de l'ADR-008 pour les IRP était de garder la sémantique d'XP vue du mode utilisateur (`NtCreateFile`,
+  `DeviceIoControl`, les E/S asynchrones). Pour les tubes et les fichiers d'un pilote, `Request` et `sys::io_call` la donnent
+  déjà. Il manque les volumes : c'est la première chose à vérifier (« À valider »).
+- Aucun programme d'XP ne voit un IRP : Mino ne charge pas de `.sys`. A coûte le plus et n'apporte rien de visible avant un
+  pilote filtre, que rien ne demande.
+- B garde la règle utile de l'audit : un pilote se déclare sans qu'on change `ntoskrnl`.
+- C laisse grandir la dette à chaque pilote, et les concentrateurs USB l'alourdiraient.
+- Changer tous les pilotes juste avant le premier essai sur un vrai PC brouillerait la cause du moindre échec : d'où l'ordre.
+
+**Conséquences, si B est prise.**
+- ✅ Un pilote se déclare dans sa crate ; `ntoskrnl` ne le nomme plus.
+- ✅ Ce qui est branché sur un concentrateur USB a sa place dans un arbre, que `setupapi` peut voir sous `Enum`.
+- ❌ Pas de pilote filtre, ni de pile générique. Un besoin de ce genre (un filtre de disque, le stockage USB au-dessus de
+  `xhci`) demandera sa propre ADR.
+- ⚠️ `02-architecture.md` (§5.6 et §8) et la feuille de route (M4 : « IRP, piles de périphériques ») décrivent l'option A : à
+  réécrire avec la décision.
+- ⚠️ `io::Irp` et `io::DeviceObject` partent avec l'ancienne architecture, après en avoir extrait ce qui sert (audit §5).
+
+**À valider.**
+- Pour B : une E/S asynchrone sur un fichier d'un volume (ReadFile avec OVERLAPPED, puis son port de complétion), faite sur
+  `Request` sans IRP, dans un scénario de démarrage. C'est ce pour quoi l'ADR-008 voulait les IRP : si elle demande une pile,
+  B ne tient pas.
+- Pour B : le pilote du concentrateur USB ajouté par sa crate et son entrée, sans changer le code de `ntoskrnl`.

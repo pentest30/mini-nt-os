@@ -1,5 +1,10 @@
 # Notes de passation
 
+- **L'ADR-039, à décider** (`claude/adr-039-pilotes`, docs ; [`03-decisions.md`](03-decisions.md)). Le modèle des pilotes : le
+  code s'est écarté de l'ADR-008 (ni table d'identifiants, ni IRP ; huit démarrages écrits à la main dans `ntoskrnl`). Trois
+  options : appliquer l'ADR-008, des contrats par classe et une table d'inscription (recommandée), ou rien avant le M10.
+  - **À trancher par le mainteneur.** L'ADR-008 reste la règle jusque-là ; `02-architecture.md` et la feuille de route ne
+    changent qu'avec la décision.
 - **La radio de la RTL8852BE, en réception** (`claude/m9-wifi-radio`, M9, `rtw8852be`, `ntoskrnl` ;
   [`compat/m9-wifi.md`](compat/m9-wifi.md), étape 3, ADR-038 proposée). La carte n'émet rien encore.
   - **Fait** : la MAC, la bande de base et la radio réglées, les canaux 1 à 13 (2,4 GHz, 20 MHz), l'anneau de réception ;
