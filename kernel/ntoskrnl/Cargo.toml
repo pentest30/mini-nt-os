@@ -129,6 +129,7 @@ ps               = { path = "../ps" }
 io-manager       = { path = "../io" }
 hda              = { path = "../../drivers/audio/hda" }
 e1000            = { path = "../../drivers/net/e1000" }
+rtw8852be        = { path = "../../drivers/net/rtw8852be" }
 ahci             = { path = "../../drivers/storage/ahci" }
 nvme             = { path = "../../drivers/storage/nvme" }
 xhci             = { path = "../../drivers/usb/xhci" }

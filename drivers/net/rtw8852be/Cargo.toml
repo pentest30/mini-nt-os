@@ -1,0 +1,12 @@
+[package]
+name    = "rtw8852be"
+version.workspace = true
+edition.workspace = true
+# Porté de rtw89 (Realtek), sous BSD-3-Clause : voir LICENSE.
+license = "BSD-3-Clause"
+
+[lib]
+name = "rtw8852be"
+
+[dependencies]
+hal = { path = "../../../kernel/hal" }

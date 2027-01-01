@@ -621,7 +621,7 @@ fn probe_image() -> alloc::vec::Vec<u8> {
 
 /// Le fichier `path` (un nom NT) en entier, par Io ; `None` sans lui, ou
 /// s'il ne se lit pas (journalisé).
-fn read_boot_file(path: &str) -> Option<alloc::vec::Vec<u8>> {
+pub fn read_boot_file(path: &str) -> Option<alloc::vec::Vec<u8>> {
     use abi::ntstatus::{STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND};
 
     let read = ob::namespace()
