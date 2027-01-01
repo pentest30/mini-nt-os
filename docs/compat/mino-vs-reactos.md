@@ -146,7 +146,8 @@ Services et classes sans handler atteints sur ces parcours. Le noyau de Mino les
 démarrage. Entre parenthèses, les applications où ils paraissent :
 
 - **GDI**
-  - NtGdiAddFontMemResourceEx, NtGdiAddFontResourceW, NtGdiGetDCforBitmap (Firefox, GIMP, OpenOffice, PeaZip, WinMerge)
+  - NtGdiAddFontMemResourceEx et NtGdiAddFontResourceW (Firefox 52)
+  - NtGdiGetDCforBitmap (Firefox, GIMP, OpenOffice, PeaZip, WinMerge)
   - NtGdiMaskBlt (Firefox, GIMP, OpenOffice, PeaZip), NtGdiCreatePaletteInternal (Dev-C++), NtGdiGetAndSetDCDword
     (WinMerge)
   - NtGdiGetDCDword classe 6 (Dev-C++), NtGdiGetKerningPairs, NtGdiPolyDraw, NtGdiSelectClipPath (OpenOffice)
