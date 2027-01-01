@@ -27,6 +27,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use bitflags::bitflags;
 
+use crate::commit::SpaceUsage;
 use crate::section::Section;
 
 /// Taille d'une page.
@@ -156,6 +157,12 @@ pub struct PageChange {
     pub old_protect: PageProtect,
 }
 
+impl PageChange {
+    fn pages(&self) -> u64 {
+        (self.end - self.start) / PAGE
+    }
+}
+
 /// VAD node — describes one reservation and the state of its pages.
 #[derive(Clone, Debug)]
 pub struct VadNode {
@@ -170,6 +177,8 @@ pub struct VadNode {
     /// Les pages de `start` à `end`, en suites clés sur l'adresse de leur
     /// début ; deux suites voisines diffèrent toujours.
     runs: BTreeMap<u64, PageRun>,
+    /// Les pages commitées de `runs`.
+    committed: u64,
 }
 
 impl VadNode {
@@ -180,6 +189,7 @@ impl VadNode {
         for run in node.runs.values_mut() {
             run.state = PageState::Committed;
         }
+        node.committed = (node.end - node.start) / PAGE;
         node
     }
 
@@ -198,6 +208,7 @@ impl VadNode {
             node.runs.insert(at, PageRun { pages, state: PageState::Committed, protect });
             at += pages * PAGE;
         }
+        node.committed = (end - start) / PAGE;
         node.merge(start, end);
         node
     }
@@ -219,7 +230,16 @@ impl VadNode {
         assert!(start.is_multiple_of(PAGE) && end.is_multiple_of(PAGE) && start < end, "VAD [{start:#x}, {end:#x})");
         let all = PageRun { pages: (end - start) / PAGE, state: PageState::Reserved, protect };
         let runs = BTreeMap::from([(start, all)]);
-        Self { start, end, protect, kind, no_change: false, runs }
+        Self { start, end, protect, kind, no_change: false, runs, committed: 0 }
+    }
+
+    /// Les pages commitées d'une réservation privée ; 0 pour une vue, dont les
+    /// pages sont à la section.
+    pub fn private_commit(&self) -> u64 {
+        match self.kind {
+            VadKind::Private => self.committed,
+            VadKind::View { .. } => 0,
+        }
     }
 
     /// L'état de la page `addr` et sa protection, et la fin (exclue) des
@@ -256,26 +276,31 @@ impl VadNode {
     /// réservées deviennent commitées, les pages déjà commitées prennent cette
     /// protection (comme ReactOS et Wine). Rend les plages changées.
     pub fn commit(&mut self, start: u64, end: u64, protect: PageProtect) -> Vec<PageChange> {
-        self.update(start, end, |run| {
+        let changes = self.update(start, end, |run| {
             let changes = run.state == PageState::Reserved || run.protect != protect;
             if changes {
                 *run = PageRun { state: PageState::Committed, protect, ..*run };
             }
             changes
-        })
+        });
+        let new = changes.iter().filter(|change| change.old_state == PageState::Reserved);
+        self.committed += new.map(PageChange::pages).sum::<u64>();
+        changes
     }
 
     /// Décommite les pages commitées de `[start, end)` : elles redeviennent
     /// réservées. Rend les plages qui étaient commitées.
     pub fn decommit(&mut self, start: u64, end: u64) -> Vec<PageChange> {
         let reservation = self.protect;
-        self.update(start, end, |run| {
+        let changes = self.update(start, end, |run| {
             let committed = run.state == PageState::Committed;
             if committed {
                 *run = PageRun { state: PageState::Reserved, protect: reservation, ..*run };
             }
             committed
-        })
+        });
+        self.committed -= changes.iter().map(PageChange::pages).sum::<u64>();
+        changes
     }
 
     /// Donne la protection `protect` aux pages de `[start, end)`, toutes
@@ -381,11 +406,16 @@ pub const USER_VA_END: u64 = 0x7FFF_0000;
 /// Per-process VAD tree: non-overlapping nodes keyed by start address.
 pub struct VadTree {
     nodes: BTreeMap<u64, VadNode>,
+    /// Les pages de tous les nœuds.
+    pages: u64,
+    /// La mémoire du processus : tenue par `mm::address_space`, sous le verrou
+    /// de l'arbre.
+    pub(crate) usage: SpaceUsage,
 }
 
 impl VadTree {
     pub fn new() -> Self {
-        Self { nodes: BTreeMap::new() }
+        Self { nodes: BTreeMap::new(), pages: 0, usage: SpaceUsage::default() }
     }
 
     /// Number of entries currently in the tree.
@@ -406,6 +436,7 @@ impl VadTree {
         if self.overlaps(node.start, node.end) {
             return Err("VAD overlap");
         }
+        self.pages += (node.end - node.start) / PAGE;
         self.nodes.insert(node.start, node);
         Ok(())
     }
@@ -441,7 +472,19 @@ impl VadTree {
     /// Remove the VAD node starting at `start_addr` (VirtualFree MEM_RELEASE).
     /// Returns the removed node, or `None` if not found.
     pub fn remove(&mut self, start_addr: u64) -> Option<VadNode> {
-        self.nodes.remove(&start_addr)
+        let node = self.nodes.remove(&start_addr)?;
+        self.pages -= (node.end - node.start) / PAGE;
+        Some(node)
+    }
+
+    /// Les pages réservées ou projetées, commitées ou non.
+    pub fn pages(&self) -> u64 {
+        self.pages
+    }
+
+    /// Les pages privées commitées du nœud qui contient `addr` ; 0 sans nœud.
+    pub(crate) fn private_commit_at(&self, addr: u64) -> u64 {
+        self.find(addr).map_or(0, VadNode::private_commit)
     }
 
     /// Return an iterator over (start, end) pairs — for diagnostics only.
@@ -548,6 +591,26 @@ mod tests {
         let n = t.find(0x1000).expect("find at start");
         assert_eq!(n.start, 0x1000);
         assert_eq!(n.end, 0x2000);
+    }
+
+    #[test]
+    fn a_node_counts_its_committed_pages_and_the_tree_all_its_pages() {
+        let mut node = VadNode::reserved(0, 16 * PAGE, rw(), VadKind::Private);
+        node.commit(0, 4 * PAGE, rw());
+        node.commit(2 * PAGE, 6 * PAGE, ro());
+        assert_eq!(node.private_commit(), 6, "a page committed twice counts once");
+        node.protect(0, 6 * PAGE, na());
+        node.decommit(5 * PAGE, 9 * PAGE);
+        assert_eq!(node.private_commit(), 5, "only a committed page is decommitted");
+        let mut t = VadTree::new();
+        t.insert(node).unwrap();
+        t.insert(VadNode::private(20 * PAGE, 23 * PAGE, rw())).unwrap();
+        assert!(t.insert(VadNode::private(22 * PAGE, 30 * PAGE, rw())).is_err());
+        assert_eq!((t.pages(), t.private_commit_at(PAGE), t.private_commit_at(22 * PAGE)), (19, 5, 3));
+        assert_eq!(t.private_commit_at(17 * PAGE), 0, "nothing there");
+        t.remove(0);
+        assert!(t.remove(PAGE).is_none());
+        assert_eq!(t.pages(), 3);
     }
 
     #[test]

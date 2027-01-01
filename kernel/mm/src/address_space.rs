@@ -22,6 +22,9 @@
 //! `PTE_SHARED`, que ni [`AddressSpace::unmap_view`] ni la destruction de
 //! l'espace ne rendent ; ses copies privées (copie sur écriture), si.
 //!
+//! Sous le verrou de la VAD, l'espace compte aussi sa mémoire
+//! ([`AddressSpace::usage`]) : `mm::commit`.
+//!
 //! Pas encore : hyperspace.
 
 use alloc::collections::BTreeMap;
@@ -39,6 +42,7 @@ use hal::sync::KSpinLock;
 use x86_64::structures::paging::{PageTable, PageTableFlags};
 use x86_64::{PhysAddr, VirtAddr};
 
+use crate::commit::SpaceUsage;
 use crate::fault::{self, Access, Backing, PteState, Resolution};
 use crate::paging::{MmPageTables, TlbBatch, PTE_RETAINED, PTE_SHARED};
 use crate::pfn::{self, PageUsage};
@@ -261,7 +265,12 @@ impl AddressSpace {
 
     /// Le `PageMapper` des opérations sur la VAD.
     fn mapper(&self) -> DemandMapper {
-        DemandMapper { tables: self.tables(), execute_enabled: self.execute_enabled(), batch: TlbBatch::new() }
+        DemandMapper {
+            tables: self.tables(),
+            execute_enabled: self.execute_enabled(),
+            batch: TlbBatch::new(),
+            released: 0,
+        }
     }
 
     /// Ses tables de pages.
@@ -292,8 +301,38 @@ impl AddressSpace {
         protect: PageProtect,
         limit: u64,
     ) -> Result<u64, NtStatus> {
+        self.change(base, |vad, mapper| {
+            virtual_alloc::allocate_below(vad, Some(mapper), base, size, alloc_type, protect, limit)
+        })
+    }
+
+    /// Fait `operation` sur la VAD, à l'adresse `base` (0 : là où elle rend),
+    /// et compte ce qu'elle a changé à la mémoire de l'espace. L'opération ne
+    /// change qu'un nœud, celui de `base` ou de l'adresse rendue.
+    fn change(
+        &self,
+        base: u64,
+        operation: impl FnOnce(&mut VadTree, &mut DemandMapper) -> Result<u64, NtStatus>,
+    ) -> Result<u64, NtStatus> {
         let mut mapper = self.mapper();
-        virtual_alloc::allocate_below(&mut self.vad.lock(), Some(&mut mapper), base, size, alloc_type, protect, limit)
+        let mut vad = self.vad.lock();
+        let before = if base == 0 { 0 } else { vad.private_commit_at(base) };
+        let result = operation(&mut vad, &mut mapper);
+        let after = vad.private_commit_at(*result.as_ref().unwrap_or(&base));
+        let pages = vad.pages();
+        vad.usage.set_virtual_size(pages);
+        vad.usage.recommit(before, after);
+        vad.usage.pages_out(mapper.released);
+        result
+    }
+
+    /// Sa mémoire : taille virtuelle, commit, pages présentes, et leurs
+    /// pointes (VM_COUNTERS).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    pub fn usage(&self) -> SpaceUsage {
+        self.vad.lock().usage
     }
 
     /// Réserve et commite la plus haute page libre sous `limit`, où qu'elle
@@ -303,11 +342,11 @@ impl AddressSpace {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn allocate_highest_page(&self, limit: u64, protect: PageProtect) -> Result<u64, NtStatus> {
-        let mut mapper = self.mapper();
-        let mut vad = self.vad.lock();
-        let page = vad.find_free_gap_top_down(USER_VA_START, limit, PAGE, PAGE).ok_or(STATUS_NO_MEMORY)?;
-        let commit = AllocType::MEM_RESERVE | AllocType::MEM_COMMIT;
-        virtual_alloc::allocate(&mut vad, Some(&mut mapper), page, PAGE, commit, protect)
+        self.change(0, |vad, mapper| {
+            let page = vad.find_free_gap_top_down(USER_VA_START, limit, PAGE, PAGE).ok_or(STATUS_NO_MEMORY)?;
+            let commit = AllocType::MEM_RESERVE | AllocType::MEM_COMMIT;
+            virtual_alloc::allocate(vad, Some(mapper), page, PAGE, commit, protect)
+        })
     }
 
     /// NtFreeVirtualMemory dans cet espace (`virtual_alloc::free`) : les pages
@@ -316,8 +355,12 @@ impl AddressSpace {
     /// # IRQL
     /// <= DISPATCH_LEVEL.
     pub fn free(&self, base: u64, size: u64, free_type: FreeType) -> Result<(u64, u64), NtStatus> {
-        let mut mapper = self.mapper();
-        virtual_alloc::free(&mut self.vad.lock(), Some(&mut mapper), base, size, free_type)
+        let mut freed = (0, 0);
+        self.change(base, |vad, mapper| {
+            freed = virtual_alloc::free(vad, Some(mapper), base, size, free_type)?;
+            Ok(freed.0)
+        })?;
+        Ok(freed)
     }
 
     /// NtProtectVirtualMemory dans cet espace (`virtual_alloc::protect`).
@@ -482,6 +525,8 @@ impl AddressSpace {
         let mut node = VadNode::view(base, base + size, protect, kind, &protects);
         node.no_change = options.no_change;
         vad.insert(node).expect("a free range");
+        let pages = vad.pages();
+        vad.usage.set_virtual_size(pages);
         Ok(MappedView { base, size, status })
     }
 
@@ -499,13 +544,22 @@ impl AddressSpace {
         };
         let mut tables = self.tables();
         let mut batch = TlbBatch::new();
+        let (mut present, mut copies) = (0, 0);
         for page in (start..end).step_by(PAGE as usize) {
-            release_page(&mut tables, &mut batch, page);
+            if let Some(released) = release_page(&mut tables, &mut batch, page) {
+                present += 1;
+                copies += u64::from(released == Released::Private);
+            }
         }
         // Dropping the node may drop the section, and its pages with it:
         // once no TLB holds them.
         batch.flush();
         vad.remove(start);
+        let pages = vad.pages();
+        vad.usage.set_virtual_size(pages);
+        vad.usage.pages_out(present);
+        // Only a copied page of a view was the process's own.
+        vad.usage.recommit(copies, 0);
         Ok(())
     }
 
@@ -637,10 +691,13 @@ impl AddressSpace {
     /// [`access_fault`](Self::access_fault) sur la page `page`, sous le
     /// verrou de la VAD que tient l'appelant (`vad`), avec ses tables.
     fn resolve_fault(&self, vad: &mut VadTree, tables: &mut MmPageTables, page: u64, access: Access) -> Outcome {
-        Outcome::Done(match self.resolve_fault_locked(vad, tables, page, access) {
-            Ok(status) => status,
-            Err(read_in) => return read_in,
-        })
+        match self.resolve_fault_locked(vad, tables, page, access) {
+            Ok(status) => {
+                vad.usage.page_faults += 1;
+                Outcome::Done(status)
+            }
+            Err(read_in) => read_in,
+        }
     }
 
     /// [`resolve_fault`](Self::resolve_fault) : `Err` pour une page de
@@ -676,6 +733,7 @@ impl AddressSpace {
                     return Ok(status);
                 }
                 fault::count_demand_zero();
+                vad.usage.page_in();
                 Ok(STATUS_SUCCESS)
             }
             Resolution::MapShared(protect) => {
@@ -690,7 +748,10 @@ impl AddressSpace {
                 // SAFETY: the page has no physical page in this space (resolve
                 // said so); the frame stays the section's.
                 match unsafe { tables.try_map_page(VirtAddr::new(page), PhysAddr::new(frame.to_phys()), flags) } {
-                    Ok(()) => Ok(STATUS_SUCCESS),
+                    Ok(()) => {
+                        vad.usage.page_in();
+                        Ok(STATUS_SUCCESS)
+                    }
                     Err(status) => Ok(status),
                 }
             }
@@ -717,6 +778,7 @@ impl AddressSpace {
                 let private = protect.without_copy();
                 let (writable, executable) = fault::page_rights(private, false);
                 let flags = MmPageTables::leaf_flags(writable, executable, true);
+                let mut new = false;
                 match tables.leaf_entry(VirtAddr::new(page)) {
                     Some(entry) if entry.flags().contains(PageTableFlags::PRESENT) => {
                         entry.set_addr(PhysAddr::new(copy.to_phys()), flags);
@@ -731,11 +793,16 @@ impl AddressSpace {
                             pfn::free_page(copy);
                             return Ok(status);
                         }
+                        new = true;
                     }
                 }
                 // The VAD keeps the protection asked for, without the copy.
                 let (_, run) = node.run_at(page).expect("a page of its VAD");
                 node.protect(page, page + PAGE, run.protect.without_copy());
+                if new {
+                    vad.usage.page_in();
+                }
+                vad.usage.recommit(0, 1);
                 Ok(STATUS_SUCCESS)
             }
             Resolution::Remap(protect) => {
@@ -833,6 +900,7 @@ impl AddressSpace {
         }
         SPACES.lock().remove(&directory);
         let space = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("address space {directory:#x} still in use"));
+        crate::commit::uncharge(space.vad.lock().usage.commit);
         // SAFETY: cette PML4 et ses tables appartiennent à l'espace, que plus
         // rien n'utilise ; leurs pages ne sont libérées qu'une fois.
         unsafe { free_tables(space.directory_table_base(), 4, KERNEL_HALF) };
@@ -858,6 +926,8 @@ struct DemandMapper {
     /// mapper part, à la fin de l'opération (un seul shootdown pour une
     /// plage), et leurs pages physiques rendues alors.
     batch: TlbBatch,
+    /// Les pages présentes que l'opération a retirées.
+    released: u64,
 }
 
 impl PageMapper for DemandMapper {
@@ -866,7 +936,7 @@ impl PageMapper for DemandMapper {
     }
 
     fn decommit_page(&mut self, virt: u64) {
-        release_page(&mut self.tables, &mut self.batch, virt);
+        self.released += u64::from(release_page(&mut self.tables, &mut self.batch, virt).is_some());
     }
 
     fn protect_page(&mut self, virt: u64, protect: PageProtect) {
@@ -875,15 +945,23 @@ impl PageMapper for DemandMapper {
     }
 }
 
+/// À qui était une page retirée d'une table ([`release_page`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Released {
+    Private,
+    Section,
+}
+
 /// Retire de la table la page physique de `virt`, s'il y en a une, et la
 /// rend à la base PFN, sauf celle d'une section, quand `batch` invalide sa
-/// traduction.
-fn release_page(tables: &mut MmPageTables, batch: &mut TlbBatch, virt: u64) {
-    let Some(entry) = tables.leaf_entry(VirtAddr::new(virt)) else {
-        return;
-    };
+/// traduction ; rend à qui elle était.
+fn release_page(tables: &mut MmPageTables, batch: &mut TlbBatch, virt: u64) -> Option<Released> {
+    let entry = tables.leaf_entry(VirtAddr::new(virt))?;
     let flags = entry.flags();
-    if flags.intersects(PageTableFlags::PRESENT | PTE_RETAINED) {
+    if !flags.intersects(PageTableFlags::PRESENT | PTE_RETAINED) {
+        return None;
+    }
+    {
         let phys = entry.addr().as_u64();
         entry.set_unused();
         // On the processors where the space is active, before the page goes
@@ -892,6 +970,7 @@ fn release_page(tables: &mut MmPageTables, batch: &mut TlbBatch, virt: u64) {
         let frame = (!flags.contains(PTE_SHARED)).then_some(Pfn(phys / PAGE));
         batch.changed(tables, VirtAddr::new(virt), frame);
     }
+    Some(if flags.contains(PTE_SHARED) { Released::Section } else { Released::Private })
 }
 
 /// Ce que la table tient pour la page `virt`.

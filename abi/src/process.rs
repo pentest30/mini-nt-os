@@ -30,8 +30,99 @@ pub const MEM_EXECUTE_OPTION_PERMANENT: u32 = 0x08;
 /// The flags this kernel accepts.
 pub const MEM_EXECUTE_OPTION_VALID_FLAGS: u32 = 0x0F;
 
+/// QUOTA_LIMITS_EX on i386: sizes in bytes, all ones for no limit.
+/// QUOTA_LIMITS is its beginning, up to `time_limit`
+/// ([`QUOTA_LIMITS_SIZE`]).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuotaLimits32 {
+    pub paged_pool_limit: u32,
+    pub non_paged_pool_limit: u32,
+    pub minimum_working_set_size: u32,
+    pub maximum_working_set_size: u32,
+    pub pagefile_limit: u32,
+    pub padding: u32,
+    /// The CPU time the process may take, in 100 ns units.
+    pub time_limit: u64,
+    pub working_set_limit: u32,
+    pub reserved: [u32; 3],
+    /// `QUOTA_LIMITS_HARDWS_*`.
+    pub flags: u32,
+    pub cpu_rate_limit: u32,
+}
+
+/// The size of QUOTA_LIMITS.
+pub const QUOTA_LIMITS_SIZE: usize = 0x20;
+/// QUOTA_LIMITS_HARDWS_MIN_DISABLE, QUOTA_LIMITS_HARDWS_MAX_DISABLE: the
+/// process may go below its minimum working set, and above its maximum.
+pub const QUOTA_LIMITS_HARDWS_MIN_DISABLE: u32 = 0x02;
+pub const QUOTA_LIMITS_HARDWS_MAX_DISABLE: u32 = 0x08;
+
+const _: () = {
+    assert!(size_of::<QuotaLimits32>() == 0x38);
+    assert!(offset_of!(QuotaLimits32, minimum_working_set_size) == 0x08);
+    assert!(offset_of!(QuotaLimits32, pagefile_limit) == 0x10);
+    assert!(offset_of!(QuotaLimits32, time_limit) == 0x18);
+    assert!(offset_of!(QuotaLimits32, working_set_limit) == QUOTA_LIMITS_SIZE);
+    assert!(offset_of!(QuotaLimits32, flags) == 0x30);
+};
+
+impl QuotaLimits32 {
+    /// Its bytes, as they go to the caller.
+    pub fn as_bytes(&self) -> &[u8] {
+        // SAFETY: integer fields and explicit padding (offsets checked above):
+        // every byte is initialized.
+        unsafe { core::slice::from_raw_parts((self as *const Self).cast(), size_of::<Self>()) }
+    }
+}
+
+/// VM_COUNTERS_EX on i386, sizes in bytes; VM_COUNTERS is all of it but its
+/// last field ([`VM_COUNTERS_SIZE`]).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VmCounters32 {
+    pub peak_virtual_size: u32,
+    pub virtual_size: u32,
+    pub page_fault_count: u32,
+    pub peak_working_set_size: u32,
+    pub working_set_size: u32,
+    pub quota_peak_paged_pool_usage: u32,
+    pub quota_paged_pool_usage: u32,
+    pub quota_peak_non_paged_pool_usage: u32,
+    pub quota_non_paged_pool_usage: u32,
+    /// What the process has committed (CommitCharge), not what is in a file.
+    pub pagefile_usage: u32,
+    pub peak_pagefile_usage: u32,
+    /// VM_COUNTERS_EX only: `pagefile_usage` again.
+    pub private_usage: u32,
+}
+
+/// The size of VM_COUNTERS, without `private_usage`.
+pub const VM_COUNTERS_SIZE: usize = 0x2C;
+
+const _: () = {
+    assert!(size_of::<VmCounters32>() == 0x30);
+    assert!(offset_of!(VmCounters32, page_fault_count) == 0x08);
+    assert!(offset_of!(VmCounters32, working_set_size) == 0x10);
+    assert!(offset_of!(VmCounters32, pagefile_usage) == 0x24);
+    assert!(offset_of!(VmCounters32, private_usage) == VM_COUNTERS_SIZE);
+};
+
+impl VmCounters32 {
+    /// Its bytes, as they go to the caller.
+    pub fn as_bytes(&self) -> &[u8] {
+        // SAFETY: integer fields without padding (size checked above): every
+        // byte is initialized.
+        unsafe { core::slice::from_raw_parts((self as *const Self).cast(), size_of::<Self>()) }
+    }
+}
+
 /// ProcessBasicInformation (NtQueryInformationProcess).
 pub const PROCESS_BASIC_INFORMATION: u32 = 0;
+/// ProcessQuotaLimits: the process's limits ([`QuotaLimits32`]).
+pub const PROCESS_QUOTA_LIMITS: u32 = 1;
+/// ProcessVmCounters: the process's memory ([`VmCounters32`]).
+pub const PROCESS_VM_COUNTERS: u32 = 3;
 /// ProcessBasePriority: a KPRIORITY, the base priority of the process's
 /// threads (NtSetInformationProcess).
 pub const PROCESS_BASE_PRIORITY: u32 = 5;

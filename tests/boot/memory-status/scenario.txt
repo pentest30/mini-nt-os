@@ -1,0 +1,26 @@
+# GlobalMemoryStatusEx and GlobalMemoryStatus (mm::commit, the classes
+# ProcessQuotaLimits and ProcessVmCounters): MEMSTAT1.EXE
+# (tests/native/memstat1.c) takes the place of winlogon.exe. It reads the
+# system's memory and its own, then reserves, commits, touches and frees some,
+# and reads them again. ProcessQuotaLimits gave 28 bytes where QUOTA_LIMITS has
+# 32: kernel32 failed with ERROR_BAD_LENGTH (24), and a program that asks how
+# much memory there is got nothing (docs/compat/mino-vs-reactos.md). QEMU has
+# 256 MiB here.
+features = test-smss, interactive
+requires = userland, native
+initial-command = MEMSTAT1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [memstat] started
+expect = [memstat] step 1: dwLength
+expect = [memstat] step 2: the values of GlobalMemoryStatusEx
+expect = [memstat] step 3: GlobalMemoryStatus
+expect = [memstat] step 4: reserved, committed, touched, freed
+expect = [memstat] step 5: a shared section
+expect = [memstat] step 6: the classes of NtQueryInformationProcess
+expect = [memstat] done
+
+forbid = [memstat] FAIL
+forbid = [apps] FAIL
+forbid = *** STOP:
