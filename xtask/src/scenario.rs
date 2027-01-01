@@ -37,8 +37,8 @@
 //!     from the tree that `cargo xtask rostests-fetch` clones;
 //!   - `icd`: the Mesa ICD of Direct3D (ADR-025), `mesaicd.dll` as
 //!     `cargo xtask icd-build` built and checked it, with its licence
-//!     notices (`xtask/src/icd.rs`). At 50 MiB, it is too much for the ramdisk,
-//!     which the loader takes at 128 MiB at most: the scenario gets a system
+//!     notices (`xtask/src/icd.rs`). At 50 MiB, it is too much for the ramdisk
+//!     of a scenario without `memory`, 128 MiB at most: the scenario gets a system
 //!     disk `C:` of its own, the ramdisk's files and the ICD's (with
 //!     `requires = userland`; no other `disk`, no `app`).
 //!   - `game`: the reference game of M8 (`xtask/src/game.rs`) as
@@ -85,8 +85,9 @@
 //!   own, with the files of the ramdisk and that much free room, at least: more
 //!   than a ramdisk can have.
 //! - `ramdisk-free = MIB`: leaves that much free room on the RAM disk, at
-//!   least (4 MiB without it); the loader takes 128 MiB of disk at most
-//!   (`abi::RAMDISK_MAX_BYTES`).
+//!   least (4 MiB without it); the disk takes half of `memory` at most, 128 MiB
+//!   without it, and no more than the loader takes (512 MiB,
+//!   `abi::RAMDISK_MAX_BYTES`).
 //! - `disk = target`: attaches a new, blank secondary ATA disk (288 MiB,
 //!   `partition::SETUP_TARGET_BYTES`). It is never copied from the ramdisk
 //!   and is not checked as a FAT volume; setup scenarios use it as a

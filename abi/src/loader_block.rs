@@ -11,10 +11,12 @@
 /// 256 is enough for any QEMU or real machine memory map.
 pub const MEMORY_MAP_MAX: usize = 256;
 
-/// The largest RAM disk that the loader takes: 128 MiB. It keeps its memory for
-/// as long as the system runs, half of what a scenario gives to QEMU: what does
-/// not have to be there at boot goes to a system disk.
-pub const RAMDISK_MAX_BYTES: u64 = 128 * 1024 * 1024;
+/// The largest RAM disk that the loader takes: 512 MiB, a whole system and its
+/// applications on a USB stick, which Mino cannot read once started. It keeps
+/// its memory for as long as the system runs, in one block below 4 GiB, where a
+/// PC may have 1.5 GiB in all. A boot scenario gives its own half of its memory
+/// at most (`ramdisk_max_bytes` of `xtask::qemu`).
+pub const RAMDISK_MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 // ── Top-level handoff struct ─────────────────────────────────────────────────
 

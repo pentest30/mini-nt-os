@@ -558,28 +558,45 @@ fn drive(options: &str, file: &Path, protocol: &str) -> String {
     format!("{options},file={protocol}{}", file.display().to_string().replace(',', ",,"))
 }
 
-/// Refuses a RAM disk of `size` bytes that the loader would not take: it would
-/// say so on the serial port only, and stop there.
-fn check_ramdisk(size: u64) -> Result<()> {
-    if size <= abi::RAMDISK_MAX_BYTES {
+/// The largest RAM disk of a machine with `memory_mb` MiB: half of its memory,
+/// which the RAM disk keeps for as long as the system runs, and no more than
+/// the loader takes. What does not have to be there at boot goes to a system
+/// disk.
+pub const fn ramdisk_max_bytes(memory_mb: u32) -> u64 {
+    let half = memory_mb as u64 * 1024 * 1024 / 2;
+    if half < abi::RAMDISK_MAX_BYTES {
+        half
+    } else {
+        abi::RAMDISK_MAX_BYTES
+    }
+}
+
+/// Refuses a RAM disk of `size` bytes that a machine with `memory_mb` MiB has
+/// no room for, or that the loader would not take: it would say so on the
+/// serial port only, and stop there.
+fn check_ramdisk(size: u64, memory_mb: u32) -> Result<()> {
+    let most = ramdisk_max_bytes(memory_mb);
+    if size <= most {
         return Ok(());
     }
     Err(format!(
-        "the RAM disk has {size} bytes, and the loader takes {} at most (abi::RAMDISK_MAX_BYTES): put files on a system disk",
-        abi::RAMDISK_MAX_BYTES
+        "the RAM disk has {size} bytes, {most} at most with {memory_mb} MiB of memory (abi::RAMDISK_MAX_BYTES, \
+         half of the memory): put files on a system disk"
     ))
 }
 
 /// Lays out a fresh ESP in `run_dir/esp`: the loader as the removable-media
 /// boot file, the kernel, and the FAT ramdisk from mkfat, with `extra_files`
 /// (`HOST_PATH:FAT_NAME`) added to it and `free_mib` MiB free at least; its
-/// SYSTEM hive starts the services whose files it has.
+/// SYSTEM hive starts the services whose files it has. A machine with
+/// `memory_mb` MiB boots it.
 pub fn assemble_esp(
     ws: &Workspace,
     run_dir: &Path,
     artifacts: &Artifacts,
     extra_files: &[String],
     free_mib: u32,
+    memory_mb: u32,
 ) -> Result<PathBuf> {
     if run_dir.exists() {
         fs::remove_dir_all(run_dir).map_err(io_error(run_dir))?;
@@ -601,7 +618,7 @@ pub fn assemble_esp(
     fs::write(&list, files.join("\n")).map_err(io_error(&list))?;
     let (free_mib, list) = (free_mib.to_string(), format!("@{}", list.display()));
     cargo(ws, &["run", "--quiet", "-p", "mkfat", "--", name, "--free-mib", &free_mib, &list])?;
-    check_ramdisk(fs::metadata(&ramdisk).map_err(io_error(&ramdisk))?.len())?;
+    check_ramdisk(fs::metadata(&ramdisk).map_err(io_error(&ramdisk))?.len(), memory_mb)?;
     Ok(esp)
 }
 
@@ -943,8 +960,8 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 #[cfg(test)]
 mod tests {
     use super::{
-        accelerator, check_ramdisk, outside_end, parse_smp, whpx_failures, Board, CdDrive, CoreClass, Cpu, DiskBus,
-        Firmware, Machine, Network, Options, Usb, Vga,
+        accelerator, check_ramdisk, outside_end, parse_smp, ramdisk_max_bytes, whpx_failures, Board, CdDrive,
+        CoreClass, Cpu, DiskBus, Firmware, Machine, Network, Options, Usb, Vga, DEFAULT_MEMORY_MB,
     };
     use std::path::PathBuf;
 
@@ -1004,9 +1021,15 @@ mod tests {
     }
 
     #[test]
-    fn a_ramdisk_too_large_for_the_loader_is_refused_before_the_boot() {
-        assert_eq!(check_ramdisk(abi::RAMDISK_MAX_BYTES), Ok(()));
-        assert!(check_ramdisk(abi::RAMDISK_MAX_BYTES + 1).unwrap_err().contains("RAMDISK_MAX_BYTES"));
+    fn a_ramdisk_too_large_for_its_machine_or_the_loader_is_refused_before_the_boot() {
+        const MIB: u64 = 1024 * 1024;
+        assert_eq!(ramdisk_max_bytes(DEFAULT_MEMORY_MB), 128 * MIB, "half of the memory");
+        assert_eq!(ramdisk_max_bytes(1536), abi::RAMDISK_MAX_BYTES, "what the loader takes");
+        for memory in [DEFAULT_MEMORY_MB, 1536] {
+            let most = ramdisk_max_bytes(memory);
+            assert_eq!(check_ramdisk(most, memory), Ok(()));
+            assert!(check_ramdisk(most + 1, memory).unwrap_err().contains("RAMDISK_MAX_BYTES"));
+        }
     }
 
     #[test]
