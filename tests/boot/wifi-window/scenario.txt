@@ -1,0 +1,50 @@
+# M9, « Wireless networks » (tests/native/minowifi.c), the program that
+# chooses the wireless network, on explorer's desktop (the disk of `logon`:
+# two boots, the setup by minoinit, then the logon of Administrator). Win+R
+# starts it with /demo: simulated networks, as no machine of the bench has a
+# wireless card. Everything goes by the keyboard, as IsDialogMessage gives it:
+# - the list has the strongest network first and chosen;
+# - Tab to the key, a wrong one, Enter: the failure is said, the key box is
+#   empty and has the keyboard; the right one connects;
+# - Down in the list chooses the next ones: Cafe-du-Port is open, and Alt+C
+#   connects to it without a key, Alt+D disconnects, and the list has the
+#   keyboard again;
+# - Voisin-5 takes a key; Escape cancels, and a second try has no answer.
+features = test-smss, interactive
+requires = userland, native
+shell = explorer
+disk = system
+boots = 2
+cpus = default, intel
+timeout = 600
+
+expect = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop'
+keys = ReadDirectoryChangesW for 'C:\Documents and Settings\Administrator\Desktop' => pause:8000 meta_l-r pause:6000 "minowifi /demo" ret
+expect = [wifi] window shown, simulated networks
+expect = [wifi] networks: 5, the first Maison, chosen Maison
+keys = [wifi] networks: 5, the first Maison, chosen Maison => pause:1000 tab "mauvaise1" ret
+expect = [wifi] connecting to Maison, at startup too: 1
+expect = [wifi] failed: Maison, wrong key
+keys = [wifi] failed: Maison, wrong key => pause:1000 "motdepasse" ret
+expect = [wifi] connected to Maison, 192.168.1.24
+keys = [wifi] connected to Maison, 192.168.1.24 => pause:1000 down pause:500 down
+expect = [wifi] chosen: Atelier
+expect = [wifi] chosen: Cafe-du-Port
+keys = [wifi] chosen: Cafe-du-Port => pause:1000 alt-c
+expect = [wifi] connected to Cafe-du-Port, 192.168.1.24
+keys = [wifi] connected to Cafe-du-Port, 192.168.1.24 => pause:1000 alt-d
+expect = [wifi] disconnected
+keys = [wifi] disconnected => pause:1000 down pause:500 tab "motdepasse" ret pause:200 esc
+expect = [wifi] chosen: Voisin-5
+expect = [wifi] cancelled
+keys = [wifi] cancelled => pause:1000 alt-c
+expect = [wifi] failed: Voisin-5, no answer
+
+# The list's fourth network chosen, and the red message under the list.
+screen = 740 381 0A246A
+screen = 459 430 FFECE8
+screen-wait = 10
+
+forbid = *** STOP:
+forbid = of explorer.exe (NtStatus
+forbid = of minowifi.exe (NtStatus

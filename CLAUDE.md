@@ -1136,7 +1136,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   règle sa radio (`mac`, `phy`, `radio` ; tables converties de Linux, chaque écriture comparée à la sienne par `replay`) et
   reçoit (`receive`, `Listener`) ; `ntoskrnl::wifi` écrit les réseaux voisins dans `C:\WIFI.TXT`. Elle n'émet pas encore :
   pas de réseau par elle. Le protocole est dans `libs/wlan` (station, WPA2, AES-CCMP), dont le noyau ne prend que
-  la recherche des réseaux.
+  la recherche des réseaux. La fenêtre qui choisit le réseau est `MINOWIFI.EXE` (`tests/native/minowifi.c`, dans
+  `system32`) : ses réseaux sont simulés, avec `/demo` seulement ; scénario `wifi-window`.
   L'USB commence ([`docs/compat/m9-usb.md`](docs/compat/m9-usb.md)) : un PC sans contrôleur PS/2 démarre
   (`hal::ps2::detect`, scénario `no-ps2`), et chaque contrôleur xHCI est mis en route par son thread (`drivers/usb/xhci`,
   `ntoskrnl::usb`), ses registres projetés où qu'ils soient (`mm::io_space`), son interruption par message (`hal::msi`,

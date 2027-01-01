@@ -1,5 +1,11 @@
 # Notes de passation
 
+- **La fenêtre « Réseaux sans fil », avec des réseaux simulés** (`claude/m9-wifi-fenetre`, M9, `tests/native`, `xtask` ;
+  [`compat/m9-wifi.md`](compat/m9-wifi.md), étape 5). D'après une maquette validée par le mainteneur.
+  - **Fait** : `MINOWIFI.EXE` dans `system32`. Win+R, `minowifi /demo` la montre ; sans `/demo`, elle dit qu'il n'y a pas de carte.
+  - **Vérifié** : `wifi-window` (nouveau), au clavier sur le bureau.
+  - **Suite** : quand la carte émettra, lui donner une `struct station` qui parle au noyau, garder la clé, puis les accès (Panneau de
+    configuration, « Connexions réseau », icône près de l'horloge, raccourci du bureau).
 - **La radio de la RTL8852BE, en réception** (`claude/m9-wifi-radio`, M9, `rtw8852be`, `ntoskrnl` ;
   [`compat/m9-wifi.md`](compat/m9-wifi.md), étape 3, ADR-038 proposée). La carte n'émet rien encore.
   - **Fait** : la MAC, la bande de base et la radio réglées, les canaux 1 à 13 (2,4 GHz, 20 MHz), l'anneau de réception ;

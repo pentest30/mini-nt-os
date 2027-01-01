@@ -264,3 +264,8 @@ UnregisterUserApiHook@0
 FindWindowA@8
 FindWindowW@8
 FindWindowExW@16
+InflateRect@12
+IsDialogMessageW@8
+OffsetRect@12
+SetRect@20
+SetRectEmpty@4
