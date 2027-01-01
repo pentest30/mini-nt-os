@@ -21,8 +21,9 @@ n'existait pas, et les compteurs du commit valaient zéro.
 Les tailles et les limites sont celles de Windows 11, relevées par un programme de test.
 
 **Ce qui est vrai.** La mémoire physique libre vient de `mm::pfn`, et la mémoire totale de la carte que donne le
-chargeur : toute la mémoire de la machine, aussi celle que tiennent le noyau et le disque RAM (elle n'était pas comptée). La taille virtuelle et le commit d'un processus
-suivent chaque réservation, commit, décommit et libération.
+chargeur : elle compte aussi ce que tiennent le noyau et le disque RAM, ce qui n'était pas le cas. La mémoire au-dessus de
+4 Gio n'y est pas, parce que Mino ne s'en sert pas encore (scénario `high-memory`). La taille virtuelle et le commit d'un
+processus suivent chaque réservation, commit, décommit et libération.
 
 **Ce qui est approché** :
 

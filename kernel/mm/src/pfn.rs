@@ -114,8 +114,9 @@ impl MmPfn {
 pub struct PfnStats {
     /// Pages couvertes par la base.
     pub tracked: u64,
-    /// Pages de mémoire de la machine, aussi celles que Mm n'a pas (l'image
-    /// du noyau, le disque RAM, le firmware).
+    /// Pages de mémoire sous la limite du HHDM, aussi celles que Mm n'a pas
+    /// (l'image du noyau, le disque RAM, le firmware). Mino laisse la mémoire
+    /// au-dessus : elle ne compte pas.
     pub physical: u64,
     /// Pages libres.
     pub free: u64,
