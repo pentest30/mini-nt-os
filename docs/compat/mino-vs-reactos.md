@@ -125,7 +125,7 @@ Aucun de ces écarts n'a fait échouer un parcours sous Mino. Chacun est une tâ
 
 Corrigés depuis la mesure, et retirés de la liste :
 
-- le périphérique `NUL` (@@PR1@@, [m5-console.md](m5-console.md#étape-9--le-périphérique-nul)).
+- le périphérique `NUL` (PR 419, [m5-console.md](m5-console.md#étape-9--le-périphérique-nul)).
 
 Ce qui reste :
 
