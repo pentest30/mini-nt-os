@@ -173,6 +173,38 @@ démarrage. Entre parenthèses, les applications où ils paraissent :
   - au premier démarrage, pendant l'installation : NtAreMappedFilesTheSame, NtFsControlFile d'un tube nommé (classe 7),
     NtQueryInformationThread classe 0x10
 
+### Le triage des services sans handler les plus fréquents
+
+Fait le 2027-01-01, sans rien implémenter. Trois sources : les arguments que le noyau a journalisés pendant les parcours, les
+sources de ReactOS 0.4.16 pour l'appelant, et un programme de test lancé sous Windows 11 pour la réponse attendue. Le rang est
+celui de l'effet pour l'utilisateur, pas du nombre d'applications. « Déduit » veut dire lu dans le code de l'appelant, et pas vu à
+l'écran.
+
+| Rang | Service | Applications | Qui l'appelle | Ce que perd l'application | Ce que répond Windows 11 |
+|---|---|---|---|---|---|
+| 1 | NtGdiMaskBlt avec un masque | Firefox, GIMP, OpenOffice, PeaZip | MaskBlt de `gdi32`, appelé par `shell32` (SIC_OverlayShortcutImage), qui pose la flèche sur l'icône d'un raccourci (32×32, ROP4 0xCCAA0000) | **Dessin faux.** `shell32` abandonne l'icône composée et garde l'icône nue : le raccourci n'a pas sa flèche (déduit). Toute application qui dessine par MaskBlt perd son dessin | TRUE : là où le masque vaut 1, la ROP du premier plan, ailleurs celle du fond. Masque trop petit : FALSE, erreur 87. Masque qui n'est pas monochrome : FALSE, erreur 6 |
+| 2 | NtUserSetClassLong | Dev-C++, Firefox, PeaZip, SumatraPDF | SetClassLongA et SetClassLongW de `user32`. Vu : GCL_HCURSOR (SumatraPDF), GCL_HBRBACKGROUND (Firefox), GCL_HICON (Dev-C++), GCL_HICONSM (PeaZip) | **Dessin faux.** La classe garde son ancienne valeur : curseur, fond effacé et icône du titre ne changent pas (déduit). GCL_WNDPROC, pas vu ici, serait une fonction perdue | L'ancienne valeur, et GetClassLong rend la nouvelle. Une première icône rend 0 sans changer la dernière erreur, et la petite icône en est tirée |
+| 3 | NtUserSystemParametersInfo 0x68, SPI_GETWHEELSCROLLLINES | Dev-C++, Notepad++, OpenOffice, SumatraPDF | l'application, par SystemParametersInfo | **Fonction manquante, à vérifier.** L'appel rend FALSE et n'écrit rien : la molette dépend de la valeur de repli de chaque programme, et ne défile pas si c'est 0 | TRUE, 3 lignes par défaut |
+| 4 | NtUserCallTwoParam 0x62, SHOWOWNEDPOPUPS | Dev-C++, GIMP, KeePass, PeaZip, WinMerge | ShowOwnedPopups de `user32` | **Dessin faux, cas rare.** Les fenêtres possédées ne se cachent ni ne se remontrent à la demande. Mino le fait déjà quand la fenêtre est réduite (`win32k::winpos`) | TRUE, même sans fenêtre possédée. FALSE les cache, TRUE ne remontre que celles-là ; WM_SHOWWINDOW avec SW_PARENTCLOSING (1), puis SW_PARENTOPENING (3). Mauvais handle : FALSE, erreur 1400 |
+| 5 | NtUserSystemParametersInfo 0x48, SPI_GETANIMATION | GIMP, KeePass, PeaZip, WinMerge | l'application, par SystemParametersInfo | **Rien de visible.** L'application ne sait pas si l'animation des fenêtres est active, et Mino n'en a pas | TRUE, `iMinAnimate` d'après le réglage. `cbSize` faux : FALSE |
+| 6 | NtUserSelectPalette | Firefox, GIMP, OpenOffice, PeaZip | SelectPalette de `gdi32`, appelé par SetDIBits, lui-même par SIC_OverlayShortcutImage | **Rien** sur un écran de 32 bits : SetDIBits ignore le résultat. Un écran ou un bitmap de 8 bits à palette serait faux | L'ancienne palette (DEFAULT_PALETTE au départ) ; 0 pour une palette nulle, celle du DC restant |
+| 7 | NtGdiGetDCforBitmap | Firefox, GIMP, OpenOffice, PeaZip, WinMerge | SetDIBits de `gdi32`, pour trouver le DC où le bitmap est choisi | **Rien** quand le bitmap n'est choisi nulle part : 0 est alors la bonne réponse, et `gdi32` prend un DC compatible. Choisi dans un DC, SetDIBits échouerait (déduit) | SetDIBits réussit même si le bitmap est choisi dans un autre DC |
+| 8 | NtUserCallOneParam 0xFFFE000D, ENABLEPROCWNDGHSTING | GIMP, KeePass, PeaZip, WinMerge | DisableProcessWindowsGhosting de `user32` | **Rien.** Mino ne remplace pas une fenêtre qui ne répond plus par une fenêtre fantôme | rien à rendre, la dernière erreur inchangée |
+
+Les rangs 1, 6 et 7 viennent d'un même endroit, la flèche des raccourcis : seul MaskBlt l'empêche.
+
+Les trois premiers à faire, chacun dans sa tâche :
+
+1. **`win32k` : MaskBlt avec un masque.** Critère : un scénario qui compare les pixels aux réponses de Windows 11, et la flèche
+   visible sur un raccourci du bureau.
+2. **`win32k` : SetClassLong** pour le curseur, le fond et les deux icônes, puis les autres index. Critère : GetClassLong rend la
+   nouvelle valeur, l'ancienne est rendue, et la fenêtre s'en sert.
+3. **`win32k` : les lectures de SystemParametersInfo**, SPI_GETWHEELSCROLLLINES d'abord, avec SPI_GETANIMATION dans la même
+   tâche. À vérifier avant : si la molette défile dans Notepad++ et Dev-C++.
+
+Mino a déjà la réponse utile pour les rangs 6 à 8. Un handler n'y ferait que retirer une ligne du journal, sauf pour les
+palettes de 8 bits et un bitmap choisi dans un autre DC.
+
 ## La solidité sur ce que les deux font déjà
 
 Les 35 runs comptés de chaque côté, sur les mêmes parcours, chacun parti d'un instantané neuf :

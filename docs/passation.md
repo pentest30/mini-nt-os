@@ -1,5 +1,11 @@
 # Notes de passation
 
+- **Le triage des services sans handler** (`claude/triage-services-sans-handler`, M9, docs ;
+  [`compat/mino-vs-reactos.md`](compat/mino-vs-reactos.md#le-triage-des-services-sans-handler-les-plus-fréquents)). Les huit plus
+  fréquents de la comparaison avec ReactOS, rangés par ce que perd l'utilisateur. Rien n'est implémenté.
+  - **Les trois premiers à faire**, chacun dans sa tâche : MaskBlt avec un masque (la flèche des raccourcis), SetClassLong,
+    puis SPI_GETWHEELSCROLLLINES avec SPI_GETANIMATION.
+  - **Sans effet visible** : NtUserSelectPalette, NtGdiGetDCforBitmap, DisableProcessWindowsGhosting.
 - **Un programme peut placer le curseur : SetCursorPos** (`claude/win32k-set-cursor-pos`, M6, `win32k`, `ntoskrnl`, `abi` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 68). Troisième des écarts trouvés par la comparaison avec ReactOS.
   - **Fait** : la routine 0x6F de NtUserCallTwoParam (`win32k::mouse::move_cursor`), avec les réponses de Windows 11 : point ramené
