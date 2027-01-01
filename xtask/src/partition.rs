@@ -93,9 +93,10 @@ pub fn extract(image: &Path) -> Result<PathBuf> {
 /// The size of the blank disk that the installer fills (`disk = target`).
 /// The RAM disk goes there twice when the installation medium is a disk of
 /// its own: as a file on the ESP, beside the kernel and the loader, and as
-/// the files of the system volume. The size follows the largest RAM disk that
-/// the loader takes, so that a file added to it never fills this target.
-pub const SETUP_TARGET_BYTES: u64 = 2 * abi::RAMDISK_MAX_BYTES + 32 * 1024 * 1024;
+/// the files of the system volume. The size follows the largest RAM disk of a
+/// scenario, so that a file added to it never fills this target.
+pub const SETUP_TARGET_BYTES: u64 =
+    2 * crate::qemu::ramdisk_max_bytes(crate::qemu::DEFAULT_MEMORY_MB) + 32 * 1024 * 1024;
 
 /// Checks the installer's result on the disposable target
 /// ([`SETUP_TARGET_BYTES`]): a
@@ -306,7 +307,7 @@ mod tests {
         };
         // One sector a cluster on every volume: the files of a RAM disk take
         // no more clusters on the system volume than the RAM disk has sectors.
-        let ramdisk = abi::RAMDISK_MAX_BYTES / 512;
+        let ramdisk = crate::qemu::ramdisk_max_bytes(crate::qemu::DEFAULT_MEMORY_MB) / 512;
         // The kernel (about 4 MiB) and the loader (under 1 MiB) beside it.
         let boot_files = ramdisk + 16 * MIB_SECTORS;
         let esp = (56..).map(|mib| mib * MIB_SECTORS).find(|&esp| clusters(esp) >= boot_files).unwrap();

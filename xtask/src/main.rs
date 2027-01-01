@@ -57,6 +57,7 @@ mod tar;
 mod timer_resolution;
 mod userland;
 mod wav;
+mod wifi;
 mod zip;
 
 use std::path::{Path, PathBuf};
@@ -126,6 +127,10 @@ commands:
           unpack its system tree into third_party/reactos/<version>/
           --archive FILE      use this copy of the release archive
           --force             unpack again
+  fetch-wifi
+          download the firmware of the Wi-Fi card RTL8852BE (docs/compat/
+          m9-wifi.md) into third_party/wifi/ and check its SHA-256; `image`
+          then puts it on the disk
   fetch-apps
           download the installers of the M7 bench (docs/compat/
           applications.md) into third_party/apps/, check their size and
@@ -204,6 +209,7 @@ fn dispatch(mut args: Args) -> Result<()> {
         }
         Some("fetch-userland") => userland::fetch(&ws, args),
         Some("fetch-apps") => apps::fetch(&ws, args),
+        Some("fetch-wifi") => wifi::fetch(&ws, args),
         Some("rostests-fetch") => {
             args.finish()?;
             rostests::fetch(&ws)
@@ -300,10 +306,16 @@ fn install_image(ws: &Workspace, mut args: Args) -> Result<()> {
     // (opengl32, d3d9), as for a scenario.
     let imported = userland::program_imports(ws, &files);
     files.extend(imported);
+    // For a PC with this Wi-Fi card, which no virtual machine has.
+    let wifi = wifi::disk_files(ws);
+    if wifi.is_empty() {
+        println!("xtask: image: no firmware for the Wi-Fi card (cargo xtask fetch-wifi)");
+    }
+    files.extend(wifi.iter().map(|(host, path)| format!("{}:{path}", host.display())));
     let run_dir = ws.target.join("xtask").join("image-source");
-    let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &files, 0)?;
+    let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &files, 0, qemu::DEFAULT_MEMORY_MB)?;
     // With the bench or the ICD, `C:` is a disk of its own, larger than the
-    // ramdisk the loader takes (128 MiB at most), as for a scenario `app = ID`
+    // ramdisk of a scenario (128 MiB at most), as for a scenario `app = ID`
     // or `requires = icd`.
     let on_disk = icd_disk_lines(&files, icd_files.as_deref().unwrap_or_default());
     let system = match (&apps, &icd_files) {
@@ -413,7 +425,8 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
         None => println!("xtask: no ReactOS userland (cargo xtask fetch-userland): the kernel boots without ntdll"),
     }
     let run_dir = ws.target.join("xtask").join("run");
-    let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &extra_files, 0)?;
+    let esp =
+        qemu::assemble_esp(ws, &run_dir, &artifacts, &extra_files, 0, memory_mb.unwrap_or(qemu::DEFAULT_MEMORY_MB))?;
     let machine = Machine {
         firmware: qemu::find_firmware(&options, &run_dir)?,
         esp,
@@ -634,7 +647,14 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
             };
             println!("xtask: boot {label}");
             let run_dir = ws.target.join("xtask").join("boot").join(format!("{}-{}", sc.name, cpu.name()));
-            let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &extra_files, sc.ramdisk_free_mib)?;
+            let esp = qemu::assemble_esp(
+                ws,
+                &run_dir,
+                &artifacts,
+                &extra_files,
+                sc.ramdisk_free_mib,
+                sc.memory_mb.or(app.map(|app| app.memory_mb)).unwrap_or(qemu::DEFAULT_MEMORY_MB),
+            )?;
             // A system disk starts as the ramdisk (or an installed image). A
             // setup target is a distinct blank secondary ATA disk.
             let attached_disk =
@@ -942,7 +962,7 @@ fn shell_userland_files(ws: &Workspace) -> Result<Option<Vec<String>>> {
 /// ID`, or `image --apps`): the disk's files (`extra_files`, as on the
 /// ramdisk), the rest of the ReactOS tree ([`userland::whole_tree`]), each
 /// of `in_apps` (host file, name) in `APPS`, and `free_mib` of free room for
-/// the installations. The ramdisk stays as it is: the loader takes 128 MiB at
+/// the installations. The ramdisk stays as it is: a scenario's has 128 MiB at
 /// most.
 fn apps_disk(
     ws: &Workspace,
