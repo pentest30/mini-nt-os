@@ -62,11 +62,13 @@ pub fn stats() -> CommitStats {
 /// # IRQL
 /// <= DISPATCH_LEVEL.
 pub(crate) fn charge(pages: u64) {
-    #[cfg(test)]
-    pfn::init_for_host_tests();
     if pages != 0 {
         CHARGED.fetch_add(pages, Ordering::Relaxed);
-        stats();
+        // Before mm::init (the host tests of other crates create sections)
+        // there is no memory to measure a peak against.
+        if pfn::is_ready() {
+            stats();
+        }
     }
 }
 

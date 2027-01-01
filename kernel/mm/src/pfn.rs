@@ -340,6 +340,11 @@ impl PageFrames {
 /// Les pages physiques du système, posées par [`crate::init`].
 pub static PAGE_FRAMES: KSpinLock<PageFrames> = KSpinLock::new(PageFrames::empty());
 
+/// La base est posée ([`crate::init`]).
+pub(crate) fn is_ready() -> bool {
+    PAGE_FRAMES.lock().count != 0
+}
+
 fn with<R>(f: impl FnOnce(&mut PageFrames) -> R) -> R {
     let mut frames = PAGE_FRAMES.lock();
     assert!(frames.count != 0, "Mm used before mm::init");
