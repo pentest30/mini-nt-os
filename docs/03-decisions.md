@@ -1694,16 +1694,18 @@ Tant qu'elle n'est pas tranchée, l'ADR-008 reste la règle.
 est suivi et ce qui ne l'est pas.
 - **Suivi.** Chaque pilote est une crate Rust liée statiquement (douze sous `drivers/`). Aucun module n'est chargé pendant la
   marche, aucun `.sys` non plus.
-- **Suivi en partie : le trait `Driver`.** Il existe (`io::device_file::Driver`, avec `DeviceControl`), mais il ne sert qu'aux
-  périphériques que le mode utilisateur ouvre par leur nom : `\Device\Null`, le son (`\Device\HdAudio0`, ADR-030), la carte 3D
-  (`\Device\Svga0`, ADR-033) et le réseau (`ntoskrnl::net`). Les autres pilotes se branchent par un contrat propre à leur
-  classe : `hal::disk::Drive` (AHCI, NVMe), `hal::optical::OpticalDrive`, `io::disk::Drive` (ATA), `io::fat::BlockDevice`,
-  `net::wire::Link` (e1000), `win32k::display::DisplayDriver` (`gopfb`, `bochs-dispi`), le trait `System` de `xhci`. Chaque
+- **Un trait `Driver`, mais pas celui de l'ADR-008.** `02-architecture.md` (§8) le voulait avec `DriverEntry`, `AddDevice` et
+  `Dispatch[IRP_MJ_*]`. `io::device_file::Driver` n'a qu'une méthode, `create`, qui ouvre un fichier du périphérique (avec
+  `DeviceControl`). Il ne sert qu'aux périphériques que le mode utilisateur ouvre par leur nom : `\Device\Null`, le son
+  (`\Device\HdAudio0`, ADR-030), la carte 3D (`\Device\Svga0`, ADR-033) et le réseau (`ntoskrnl::net`). Les autres pilotes
+  se branchent par un contrat propre à leur classe : `hal::disk::Drive` (AHCI, NVMe), `hal::optical::OpticalDrive`, `io::disk::Drive` (ATA), `io::fat::BlockDevice`,
+  `net::Link` (e1000), `win32k::display::DisplayDriver` (`gopfb`, `bochs-dispi`), le trait `System` de `xhci`. Chaque
   pilote demande en plus ses services par des traits à lui (registres, anneaux, pages) : 27 traits publics en tout dans
   `drivers`, `hal`, `io`, `net` et le pilote d'affichage. Deux portent le même nom, `hal::disk::Drive` et `io::disk::Drive`.
-- **Pas suivi : la table « identifiant PCI ou ACPI → pilote ».** `ntoskrnl` démarre les pilotes par huit appels écrits à la
-  main dans `main.rs` (`disk`, `storage`, `svga`, `net`, `usb`, `input`, `sound`, `wifi`). Chacun, dans son fichier, cherche
-  sa carte lui-même. Ajouter un pilote demande de changer `ntoskrnl`.
+- **Pas suivi : la table « identifiant PCI ou ACPI → pilote ».** `ntoskrnl` démarre les pilotes par des appels écrits à la
+  main dans `main.rs` : `disk`, `storage`, le pilote d'affichage (`bochs-dispi`, sinon `gopfb`, choisi dans `main.rs` même),
+  `svga`, `net`, `usb`, `input` (le thread d'entrée brute, qui sert `i8042` et cherche la souris de VirtualBox), `sound` et
+  `wifi`. Chacun cherche sa carte lui-même. Ajouter un pilote demande de changer `ntoskrnl`.
 - **Pas suivi : les IRP et les piles de périphériques.** `io::Irp` et `io::DeviceObject` servent l'ancienne architecture. Une
   demande qui attend est une `io::request::Request`, dont `sys::io_call` fait une E/S asynchrone (bloc d'état, événement, APC,
   port de complétion) pour les tubes et les fichiers d'un pilote. Les volumes n'ont ni E/S asynchrones, ni association à un
@@ -1712,18 +1714,20 @@ est suivi et ce qui ne l'est pas.
   et les interfaces sous `DeviceClasses`. Seuls les claviers et souris USB se branchent et se débranchent pendant la marche, et
   `ntoskrnl::usb` les sert lui-même.
 
-Deux raisons de choisir maintenant. L'écart n'est écrit nulle part (règle 9 de `CLAUDE.md`). Et les concentrateurs USB (étape 5
-de [`compat/m9-usb.md`](compat/m9-usb.md)) demandent pour la première fois des périphériques enfants d'un autre : le cas
-pour lequel l'ADR-008 prévoyait des piles.
+Deux raisons de choisir maintenant. L'écart est noté comme une dette (« Dettes du M4 » de la passation, `kernel/io/src/lib.rs`),
+mais l'ADR-008 est toujours dite en vigueur : changer une décision acceptée demande une nouvelle ADR (06 §7). Et les
+concentrateurs USB (étape 5 de [`compat/m9-usb.md`](compat/m9-usb.md)) ajoutent un second niveau de périphériques enfants
+(branchés sur un concentrateur, lui-même sur un contrôleur), là où chaque pilote sert aujourd'hui lui-même les siens (`xhci`
+ses claviers et souris, le disque ses partitions).
 
 **Ce que toutes les options gardent.** Des pilotes en Rust, liés statiquement au noyau ; pas de chargement dynamique ; jamais de
-`.sys` sans une ADR dédiée. Les ADR-030, 033, 035, 036 et 038 s'appuient sur ces points de l'ADR-008 : ils restent.
+`.sys` sans une ADR dédiée. Les ADR-030, 035 et 038 s'appuient sur ces points de l'ADR-008 : ils restent.
 
 **Options.**
 
 | Option | Ce qu'elle permet | Ce qu'elle impose |
 |---|---|---|
-| **A. Appliquer l'ADR-008 telle quelle** : objets pilote et périphérique, IRP avec emplacements de pile, `IoCallDriver`, `IoCompleteRequest`, la table d'identifiants | Le modèle du WDM d'XP, que ReactOS décrit : des piles (USB, stockage), des pilotes filtres, une annulation et une fin de demande communes à tous | Réécrire Io et le branchement de chaque pilote ; passer `Request`, les tubes et les fichiers de pilote aux IRP. Des mois de travail, sans rien de visible pour les programmes d'XP tant qu'aucun pilote filtre n'existe |
+| **A. Appliquer l'ADR-008 telle quelle** : objets pilote et périphérique, IRP avec emplacements de pile, `IoCallDriver`, `IoCompleteRequest`, la table d'identifiants | Le modèle du WDM d'XP, que ReactOS décrit : des piles (USB, stockage), des pilotes filtres, une annulation et une fin de demande communes à tous | Réécrire Io et le branchement de chaque pilote ; passer `Request`, les tubes et les fichiers de pilote aux IRP. Le plus gros travail des trois (une estimation), sans rien de visible pour les programmes d'XP tant qu'aucun pilote filtre n'existe |
 | **B. Des contrats par classe et une table d'inscription** : les traits de classe gardés (un seul `Drive`) ; chaque pilote déclaré par une entrée de sa crate (ses identifiants, sa fonction de démarrage) que le noyau parcourt à l'énumération ; `Request` reste le modèle des demandes qui attendent ; un arbre de périphériques là seulement où un bus a des enfants (les concentrateurs USB) | Ajouter un pilote sans toucher au code de `ntoskrnl` (seulement à ses dépendances) ; avancer pilote par pilote, en quelques PR ; garder ce qui marche | Pas de pilote filtre ; chaque classe garde son contrat, à documenter ; les E/S asynchrones des volumes restent à faire, sur `Request` ; le moyen de réunir les entrées (une section de l'ELF, ou une liste dans une crate à part) se choisit à la première PR |
 | **C. Garder l'état actuel jusqu'au M10** : l'écart est seulement écrit | Rien ne bouge avant les essais du M9 sur de vrais PC | `ntoskrnl` grandit à chaque pilote ; les concentrateurs USB se font dans `ntoskrnl::usb`, comme le reste de l'USB |
 
@@ -1740,8 +1744,8 @@ pour lequel l'ADR-008 prévoyait des piles.
 **Conséquences, si B est prise.**
 - ✅ Un pilote se déclare dans sa crate ; `ntoskrnl` ne le nomme plus.
 - ✅ Ce qui est branché sur un concentrateur USB a sa place dans un arbre, que `setupapi` peut voir sous `Enum`.
-- ❌ Pas de pilote filtre, ni de pile générique. Un besoin de ce genre (un filtre de disque, le stockage USB au-dessus de
-  `xhci`) demandera sa propre ADR.
+- ✅ Le stockage USB, la suite prévue de l'USB, y entre : un enfant de `xhci` qui sert `hal::disk::Drive`.
+- ❌ Pas de pilote filtre, ni de pile générique. Un besoin de ce genre (un filtre de disque) demandera sa propre ADR.
 - ⚠️ `02-architecture.md` (§5.6 et §8) et la feuille de route (M4 : « IRP, piles de périphériques ») décrivent l'option A : à
   réécrire avec la décision.
 - ⚠️ `io::Irp` et `io::DeviceObject` partent avec l'ancienne architecture, après en avoir extrait ce qui sert (audit §5).

@@ -1,7 +1,7 @@
 # Notes de passation
 
 - **L'ADR-039, à décider** (`claude/adr-039-pilotes`, docs ; [`03-decisions.md`](03-decisions.md)). Le modèle des pilotes : le
-  code s'est écarté de l'ADR-008 (ni table d'identifiants, ni IRP ; huit démarrages écrits à la main dans `ntoskrnl`). Trois
+  code s'est écarté de l'ADR-008 (ni table d'identifiants, ni IRP ; des démarrages écrits à la main dans `ntoskrnl`). Trois
   options : appliquer l'ADR-008, des contrats par classe et une table d'inscription (recommandée), ou rien avant le M10.
   - **À trancher par le mainteneur.** L'ADR-008 reste la règle jusque-là ; `02-architecture.md` et la feuille de route ne
     changent qu'avec la décision.
