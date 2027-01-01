@@ -126,7 +126,7 @@ Aucun de ces écarts n'a fait échouer un parcours sous Mino. Chacun est une tâ
 Corrigés depuis la mesure, et retirés de la liste :
 
 - le périphérique `NUL` (PR 419, [m5-console.md](m5-console.md#étape-9--le-périphérique-nul)) ;
-- GlobalMemoryStatusEx (@@PR2@@, [memoire.md](memoire.md)), avec la classe 3 de NtQueryInformationProcess ;
+- GlobalMemoryStatusEx (PR 421, [memoire.md](memoire.md)), avec la classe 3 de NtQueryInformationProcess ;
 - SetCursorPos (PR 420, [m6-fenetres.md](m6-fenetres.md#étape-68--setcursorpos)).
 
 Ce qui reste :
