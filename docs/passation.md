@@ -1,5 +1,11 @@
 # Notes de passation
 
+- **Le triage des services sans handler** (`claude/triage-services-sans-handler`, M9, docs ;
+  [`compat/mino-vs-reactos.md`](compat/mino-vs-reactos.md#le-triage-des-services-sans-handler-les-plus-fréquents)). Les huit plus
+  fréquents de la comparaison avec ReactOS, rangés par ce que perd l'utilisateur. Rien n'est implémenté.
+  - **Les trois premiers à faire**, chacun dans sa tâche : MaskBlt avec un masque (la flèche des raccourcis), SetClassLong,
+    puis SPI_GETWHEELSCROLLLINES avec SPI_GETANIMATION.
+  - **Sans effet visible** : NtUserSelectPalette, NtGdiGetDCforBitmap, DisableProcessWindowsGhosting.
 - **Un programme sait combien il y a de mémoire : GlobalMemoryStatusEx** (`claude/etat-memoire-global`, M7, `mm`, `ps`,
   `ntoskrnl`, `abi` ; [`compat/memoire.md`](compat/memoire.md)). Deuxième des écarts trouvés par la comparaison avec ReactOS :
   l'appel échouait avec l'erreur 24.
