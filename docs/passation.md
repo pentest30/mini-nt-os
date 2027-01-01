@@ -6,6 +6,13 @@
     à l'écran, WM_MOUSEMOVE à la fenêtre, refus hors du bureau d'entrée.
   - **Vérifié** le 2027-01-01 : `set-cursor-pos` (nouveau) échoue sur le noyau d'avant et passe ici.
   - **Pas fait** : ClipCursor, qui n'a pas de handler. Le point n'est donc borné qu'à l'écran.
+- **Le chargeur ne s'arrête plus quand le firmware refuse un texte** (`claude/loader-console`, le chargeur, `xtask` ;
+  [`compat/vbox.md`](compat/vbox.md#corrigé--le-chargeur-sarrêtait-quand-le-firmware-refuse-un-texte)). Vu le 2027-01-01 dans
+  VirtualBox, un démarrage sur trente environ : Mino restait sur le logo, son journal fini par une panique de la crate `uefi`.
+  - **La cause** : la feature par défaut `panic-on-logger-errors` de cette crate fait d'une ligne perdue un arrêt.
+  - **Fait** : le chargeur se construit sans elle ; `cargo xtask lint` refuse un chargeur qui l'a.
+  - **Vérifié** sous QEMU avec une console rendue fautive pour l'essai : l'ancien chargeur s'arrête, le nouveau démarre le noyau.
+  - **À savoir** : un système déjà installé garde son ancien chargeur (`EFI\BOOT\BOOTX64.EFI` de l'ESP) jusqu'à ce qu'on le remplace.
 - **Mino face à ReactOS 0.4.16, sous le même mode utilisateur** (`claude/mino-vs-reactos-850750`, M9, docs ;
   [`compat/mino-vs-reactos.md`](compat/mino-vs-reactos.md)). Le mainteneur a demandé de mesurer d'abord la valeur du
   noyau de Mino face à celui de ReactOS.
