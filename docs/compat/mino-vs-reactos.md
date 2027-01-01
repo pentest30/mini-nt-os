@@ -122,10 +122,14 @@ comme tel (pour PeaZip, voir la note 6 de [la mesure du 2026-12-02](applications
 
 Aucun de ces écarts n'a fait échouer un parcours sous Mino. Chacun est une tâche à part, qui n'est pas corrigée ici.
 
+Corrigés depuis la mesure, et retirés de la liste :
+
+- GlobalMemoryStatusEx (@@PR2@@, [memoire.md](memoire.md)), avec la classe 3 de NtQueryInformationProcess.
+
+Ce qui reste :
+
 - **Le périphérique `NUL`** (`\Device\Null`) : `cmd.exe` répond « Can't redirect to file nul » à toute redirection vers
   `nul`. Un fichier de commandes qui en contient échoue.
-- **GlobalMemoryStatusEx** échoue avec l'erreur 24 (ERROR_BAD_LENGTH), alors qu'il répond sous ReactOS. Le service en
-  cause n'a pas été identifié.
 - **SetCursorPos** est refusé : NtUserCallTwoParam, classe 0x6F, n'est pas implémenté. `CURSOR.EXE` l'appelle à chaque
   run, et WinMerge l'appelle lui-même.
 - **xHCI et NVMe** : la question est inverse, et c'est un fait vérifié. L'arbre épinglé de ReactOS 0.4.16 n'a ni pilote
@@ -158,7 +162,7 @@ démarrage. Entre parenthèses, les applications où ils paraissent :
     OpenOffice, SumatraPDF), 0x6A (GIMP), 0x6C (OpenOffice)
 - **Noyau**
   - NtGetContextThread, NtPowerInformation, NtYieldExecution (Firefox 52)
-  - NtQueryInformationProcess classes 3 et 4 (Firefox 52), NtQuerySystemInformation classes 0x1C (Firefox) et 0x49
+  - NtQueryInformationProcess classe 4 (Firefox 52), NtQuerySystemInformation classes 0x1C (Firefox) et 0x49
     (Firefox 52)
   - NtQueryInformationFile classe 0x1C (WinMerge), NtCreateMailslotFile (KeePass)
   - au premier démarrage, pendant l'installation : NtAreMappedFilesTheSame, NtFsControlFile d'un tube nommé (classe 7),

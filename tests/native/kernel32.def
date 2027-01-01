@@ -14,6 +14,9 @@ LocalFree@4
 GetFileAttributesExW@12
 GetFileInformationByHandle@8
 GetVolumeInformationW@32
+GetProcessWorkingSetSize@12
+GlobalMemoryStatus@4
+GlobalMemoryStatusEx@4
 GetDiskFreeSpaceW@20
 DeleteFileW@4
 TerminateThread@8

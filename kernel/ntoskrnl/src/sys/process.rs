@@ -17,13 +17,14 @@ use abi::ntstatus::{
     STATUS_NOT_IMPLEMENTED, STATUS_PRIVILEGE_NOT_HELD, STATUS_SUCCESS,
 };
 use abi::process::{
-    InitialTeb32, ProcessBasicInformation32, MAXIMUM_PROCESSORS, NT_CURRENT_PROCESS, PROCESS_ACCESS_TOKEN,
-    PROCESS_AFFINITY_MASK, PROCESS_BASE_PRIORITY, PROCESS_BASIC_INFORMATION, PROCESS_BREAK_ON_TERMINATION,
-    PROCESS_COOKIE, PROCESS_CREATE_FLAGS_INHERIT_HANDLES, PROCESS_CREATE_FLAGS_LEGAL_MASK,
-    PROCESS_DEFAULT_HARD_ERROR_MODE, PROCESS_EXCEPTION_PORT, PROCESS_LUID_DEVICE_MAPS_ENABLED,
-    PROCESS_SESSION_INFORMATION, THREAD_AFFINITY_MASK, THREAD_BASE_PRIORITY, THREAD_BASE_PRIORITY_MAX,
-    THREAD_BASE_PRIORITY_MIN, THREAD_BASE_PRIORITY_SATURATION, THREAD_BREAK_ON_TERMINATION, THREAD_IDEAL_PROCESSOR,
-    THREAD_IMPERSONATION_TOKEN,
+    InitialTeb32, ProcessBasicInformation32, QuotaLimits32, VmCounters32, MAXIMUM_PROCESSORS, NT_CURRENT_PROCESS,
+    PROCESS_ACCESS_TOKEN, PROCESS_AFFINITY_MASK, PROCESS_BASE_PRIORITY, PROCESS_BASIC_INFORMATION,
+    PROCESS_BREAK_ON_TERMINATION, PROCESS_COOKIE, PROCESS_CREATE_FLAGS_INHERIT_HANDLES,
+    PROCESS_CREATE_FLAGS_LEGAL_MASK, PROCESS_DEFAULT_HARD_ERROR_MODE, PROCESS_EXCEPTION_PORT,
+    PROCESS_LUID_DEVICE_MAPS_ENABLED, PROCESS_SESSION_INFORMATION, QUOTA_LIMITS_HARDWS_MAX_DISABLE,
+    QUOTA_LIMITS_HARDWS_MIN_DISABLE, QUOTA_LIMITS_SIZE, THREAD_AFFINITY_MASK, THREAD_BASE_PRIORITY,
+    THREAD_BASE_PRIORITY_MAX, THREAD_BASE_PRIORITY_MIN, THREAD_BASE_PRIORITY_SATURATION, THREAD_BREAK_ON_TERMINATION,
+    THREAD_IDEAL_PROCESSOR, THREAD_IMPERSONATION_TOKEN,
 };
 use abi::security::{SE_DEBUG_PRIVILEGE, SE_INC_BASE_PRIORITY_PRIVILEGE, SE_TCB_PRIVILEGE};
 use abi::teb32::ClientId32;
@@ -278,12 +279,49 @@ pub(super) fn nt_terminate_thread(arguments: &[u32]) -> NtStatus {
     status(terminate())
 }
 
+/// Les limites de tout processus : le jeu de travail par défaut de NT (50 à
+/// 345 pages), que rien n'applique, et aucune autre limite.
+const QUOTA_LIMITS: QuotaLimits32 = QuotaLimits32 {
+    paged_pool_limit: u32::MAX,
+    non_paged_pool_limit: u32::MAX,
+    minimum_working_set_size: 50 * 4096,
+    maximum_working_set_size: 345 * 4096,
+    pagefile_limit: u32::MAX,
+    padding: 0,
+    time_limit: u64::MAX,
+    working_set_limit: u32::MAX,
+    reserved: [0; 3],
+    flags: QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE,
+    cpu_rate_limit: 0,
+};
+
+/// VM_COUNTERS_EX d'un processus, d'après la mémoire que compte Mm. Les pools
+/// ne sont pas comptés par processus : leurs quotas valent 0.
+fn vm_counters(usage: &mm::commit::SpaceUsage) -> VmCounters32 {
+    let bytes = |pages: u64| (pages * 4096) as u32;
+    VmCounters32 {
+        peak_virtual_size: bytes(usage.peak_virtual_size),
+        virtual_size: bytes(usage.virtual_size),
+        page_fault_count: usage.page_faults as u32,
+        peak_working_set_size: bytes(usage.peak_working_set),
+        working_set_size: bytes(usage.working_set),
+        pagefile_usage: bytes(usage.commit),
+        peak_pagefile_usage: bytes(usage.peak_commit),
+        private_usage: bytes(usage.commit),
+        ..VmCounters32::default()
+    }
+}
+
 /// NtQueryInformationProcess(ProcessHandle, ProcessInformationClass,
 /// ProcessInformation, ProcessInformationLength, ReturnLength) : ce que sait
 /// le processus (`PROCESS_QUERY_INFORMATION`) :
 /// - `ProcessBasicInformation` : son statut de sortie, son PEB, son masque
 ///   d'affinité, sa priorité de base, son PID et celui de son créateur ;
 /// - `ProcessSessionInformation` : sa session ;
+/// - `ProcessQuotaLimits` : ses limites, à la taille de QUOTA_LIMITS ou de
+///   QUOTA_LIMITS_EX ([`QUOTA_LIMITS`]) ;
+/// - `ProcessVmCounters` : sa mémoire, à la taille de VM_COUNTERS ou de
+///   VM_COUNTERS_EX ([`vm_counters`]) ;
 /// - `ProcessDebugPort` : zéro, les ports de débogage utilisateur ne sont
 ///   pas encore pris en charge ([`query_debug_port`]) ;
 /// - `ProcessDefaultHardErrorMode` : ses `SEM_*` ;
@@ -340,12 +378,35 @@ pub(super) fn nt_query_information_process(arguments: &[u32]) -> NtStatus {
             });
             return super::return_information(&cookie.to_le_bytes(), buffer, length, return_length);
         }
-        // Les compteurs d'E/S et les limites de quota : des zéros de la
-        // taille de leur structure (IO_COUNTERS, 48 octets ; QUOTA_LIMITS,
-        // 28) — Mino ne les compte pas encore. Le WOW64 d'un processus
-        // i386 natif : non.
+        abi::process::PROCESS_QUOTA_LIMITS => {
+            return match super::reference_process(handle, PROCESS_QUERY_INFORMATION) {
+                Ok(_) => {
+                    // QUOTA_LIMITS_EX by its size, QUOTA_LIMITS otherwise.
+                    let whole = QUOTA_LIMITS.as_bytes();
+                    let size = if length as usize == whole.len() { whole.len() } else { QUOTA_LIMITS_SIZE };
+                    super::return_information(&whole[..size], buffer, length, return_length)
+                }
+                Err(status) => status,
+            };
+        }
+        abi::process::PROCESS_VM_COUNTERS => {
+            return match super::reference_process(handle, PROCESS_QUERY_INFORMATION) {
+                Ok(process) => {
+                    let counters = vm_counters(&process.memory_usage());
+                    // VM_COUNTERS, or VM_COUNTERS_EX by its size.
+                    let size = if length as usize == size_of::<VmCounters32>() {
+                        size_of::<VmCounters32>()
+                    } else {
+                        abi::process::VM_COUNTERS_SIZE
+                    };
+                    super::return_information(&counters.as_bytes()[..size], buffer, length, return_length)
+                }
+                Err(status) => status,
+            };
+        }
+        // Les compteurs d'E/S : des zéros de la taille d'IO_COUNTERS — Mino
+        // ne les compte pas encore. Le WOW64 d'un processus i386 natif : non.
         2 => return super::return_information(&[0u8; 48], buffer, length, return_length),
-        1 => return super::return_information(&[0u8; 28], buffer, length, return_length),
         26 => return super::return_information(&0u32.to_le_bytes(), buffer, length, return_length),
         _ => return UNSUPPORTED_QUERY_CLASSES.report(class),
     }

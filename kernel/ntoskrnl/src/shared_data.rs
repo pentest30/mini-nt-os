@@ -22,7 +22,7 @@ pub fn init() {
     let mut data = KUserSharedData::xp();
     data.processor_features = processor_features();
     let pages = mm::pfn::stats();
-    data.number_of_physical_pages = (pages.free + pages.active_total()) as u32;
+    data.number_of_physical_pages = pages.physical as u32;
     data.nx_support_policy = ps::eprocess::DEP_POLICY.nx_support_policy();
     // RtlEncodePointer's secret: different at each boot.
     // SAFETY: RDTSC exists on every x86-64 processor.
