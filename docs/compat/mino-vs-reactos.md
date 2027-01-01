@@ -124,7 +124,7 @@ Aucun de ces écarts n'a fait échouer un parcours sous Mino. Chacun est une tâ
 
 Corrigés depuis la mesure, et retirés de la liste :
 
-- SetCursorPos (@@PR3@@, [m6-fenetres.md](m6-fenetres.md#étape-68--setcursorpos)).
+- SetCursorPos (PR 420, [m6-fenetres.md](m6-fenetres.md#étape-68--setcursorpos)).
 
 Ce qui reste :
 
