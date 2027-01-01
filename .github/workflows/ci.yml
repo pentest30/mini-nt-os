@@ -350,6 +350,11 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: the window that chooses a wireless network, simulated ones (M9, AMD + Intel)
+            args: --scenario wifi-window
+            userland: true
+            native: true
+            fsck: true
           - name: the DNS service finds machines by their names (M9, AMD + Intel)
             args: --scenario dns
             userland: true

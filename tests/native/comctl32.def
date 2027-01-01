@@ -1,0 +1,5 @@
+; The export of comctl32.dll (ReactOS 0.4.16, i386) that MINOWIFI.EXE calls,
+; for its import library (see user32.def).
+LIBRARY comctl32.dll
+EXPORTS
+InitCommonControlsEx@4

@@ -211,14 +211,16 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["gl1.c"], "GL1.EXE", Toolchain::MinGwWin32),
     (&["minoinit.c"], "MINOINIT.EXE", Toolchain::MinGwWin32),
     (&["minotheme.c"], "MINOTHEM.DLL", Toolchain::MinGwDll),
+    (&["minowifi.c"], "MINOWIFI.EXE", Toolchain::MinGwWin32),
 ];
 
 /// The programs of the system, not of a test: on the boot disk in
 /// `WINDOWS/SYSTEM32`, where the hives name them. MINOINIT.EXE ends the
 /// installation at the first boot (`SYSTEM\Setup\CmdLine`, ADR-023);
 /// winlogon.exe loads MINOTHEM.DLL at each boot, which turns the visual styles
-/// on (`Winlogon\Notify`, ADR-037).
-const SYSTEM_PROGRAMS: &[&str] = &["MINOINIT.EXE", "MINOTHEM.DLL"];
+/// on (`Winlogon\Notify`, ADR-037). MINOWIFI.EXE, « Wireless networks », is the
+/// user's to start (M9).
+const SYSTEM_PROGRAMS: &[&str] = &["MINOINIT.EXE", "MINOTHEM.DLL", "MINOWIFI.EXE"];
 
 /// The DLLs of the import libraries (`tests/native/NAME.def`): ntdll for
 /// every program, kernel32, user32 and gdi32 for the Win32 ones; d3d9 for
@@ -226,10 +228,10 @@ const SYSTEM_PROGRAMS: &[&str] = &["MINOINIT.EXE", "MINOTHEM.DLL"];
 /// dinput8 for the DirectInput test (M8); winmm for the clock's resolution
 /// (M8); dsound for the DirectSound test (M8); opengl32 for the OpenGL
 /// triangle (M8); ws2_32 for the Winsock tests, iphlpapi for the settings of
-/// the network (M9).
+/// the network (M9); comctl32 for the list of the wireless networks (M9).
 const LIBRARIES: &[&str] = &[
     "ntdll", "kernel32", "user32", "gdi32", "ole32", "oleaut32", "d3d9", "dinput8", "winmm", "dsound", "opengl32",
-    "ws2_32", "iphlpapi",
+    "ws2_32", "iphlpapi", "comctl32",
 ];
 
 /// MinGW: no C runtime, no stack protector, no unwind tables.

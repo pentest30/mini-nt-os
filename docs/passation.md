@@ -1,5 +1,11 @@
 # Notes de passation
 
+- **La fenêtre « Réseaux sans fil », avec des réseaux simulés** (`claude/m9-wifi-fenetre`, M9, `tests/native`, `xtask` ;
+  [`compat/m9-wifi.md`](compat/m9-wifi.md), étape 5). D'après une maquette validée par le mainteneur.
+  - **Fait** : `MINOWIFI.EXE` dans `system32`. Win+R, `minowifi /demo` la montre ; sans `/demo`, elle dit qu'il n'y a pas de carte.
+  - **Vérifié** : `wifi-window` (nouveau), au clavier sur le bureau.
+  - **Suite** : quand la carte émettra, lui donner une `struct station` qui parle au noyau, garder la clé, puis les accès (Panneau de
+    configuration, « Connexions réseau », icône près de l'horloge, raccourci du bureau).
 - **L'ADR-039, à décider** (`claude/adr-039-pilotes`, docs ; [`03-decisions.md`](03-decisions.md)). Le modèle des pilotes : le
   code s'est écarté de l'ADR-008 (ni table d'identifiants, ni IRP ; des démarrages écrits à la main dans `ntoskrnl`). Trois
   options : appliquer l'ADR-008, des contrats par classe et une table d'inscription (recommandée), ou rien avant le M10.
