@@ -377,6 +377,7 @@ dependencies = [
  "pe",
  "ps",
  "regf",
+ "rtw8852be",
  "se",
  "usbhid",
  "vboxmouse",
@@ -500,6 +501,13 @@ name = "regf"
 version = "0.1.0"
 dependencies = [
  "regf",
+]
+
+[[package]]
+name = "rtw8852be"
+version = "0.1.0"
+dependencies = [
+ "hal",
 ]
 
 [[package]]

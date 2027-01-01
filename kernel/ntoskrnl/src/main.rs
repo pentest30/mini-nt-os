@@ -30,6 +30,7 @@ mod sys;
 mod syscall;
 mod usb;
 mod userland;
+mod wifi;
 
 use abi::BootInfo;
 use core::arch::asm;
@@ -548,6 +549,8 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     svga::register();
     // What opens the sockets of the programs (M9).
     net::register();
+    // The Wi-Fi card (M9), whose firmware is on the system volume.
+    wifi::start();
     userland::install_fonts();
     if cfg!(feature = "test-persistence") {
         persistence_test();
