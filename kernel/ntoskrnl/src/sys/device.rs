@@ -19,25 +19,36 @@
 //! filtre, KsCreatePin) va au fichier, ses octets tels quels
 //! ([`open_relative`]).
 //!
-//! Pas encore : les lectures et les écritures.
+//! Les autres services d'un fichier ([`super::file`]) s'arrêtent d'abord ici
+//! pour un fichier de pilote : lectures et écritures ([`read_write`]), verrous
+//! ([`lock_control`]), informations ([`information`], [`set_position`]). Le
+//! gestionnaire d'E/S répond lui-même des droits du handle, de la position, du
+//! mode et de l'alignement ; le pilote, du reste.
+//!
+//! Pas encore : une lecture ou une écriture que le pilote garderait.
 
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use abi::file::{IoStatusBlock32, FILE_OPENED, FILE_READ_DATA, FILE_WRITE_DATA};
+use abi::file::{
+    IoStatusBlock32, FILE_ACCESS_INFORMATION, FILE_ALIGNMENT_INFORMATION, FILE_APPEND_DATA, FILE_MODE_INFORMATION,
+    FILE_POSITION_INFORMATION, FILE_READ_DATA, FILE_USE_FILE_POINTER_POSITION, FILE_WRITE_DATA,
+    FILE_WRITE_TO_END_OF_FILE,
+};
 use abi::ntstatus::{
-    NtStatus, STATUS_ACCESS_DENIED, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_HANDLE, STATUS_INVALID_PARAMETER,
-    STATUS_SUCCESS,
+    NtStatus, STATUS_ACCESS_DENIED, STATUS_END_OF_FILE, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_HANDLE,
+    STATUS_INVALID_PARAMETER, STATUS_SUCCESS,
 };
 use abi::object::OBJ_INHERIT;
 use ex::event::{Event, EVENT_MODIFY_STATE, EVENT_TYPE};
 use io_manager::device_file::{Control, UserEvent, UserMemory};
+use io_manager::request::Completed;
 use io_manager::DeviceFile;
 use ke::usermem::UserPtr;
 use ob::{AccessMask, Handle, HandleAttributes, Object};
 
-use super::io_call::Call;
+use super::io_call::{write_iosb, Call};
 use super::object::give_handle;
 
 /// La plus grande copie d'un tampon de contrôle : les requêtes et valeurs
@@ -57,12 +68,18 @@ fn required_access(code: u32) -> AccessMask {
     AccessMask(access)
 }
 
-/// Le fichier de pilote que désigne `handle`, s'il en désigne un : `None`
+/// Le fichier de pilote que désigne `handle` et les droits du handle ; `None`
 /// pour un autre objet ou un handle sans entrée (le service suit alors son
-/// chemin d'avant), `STATUS_ACCESS_DENIED` sans les droits `access`.
-fn device_file(handle: u32, access: AccessMask) -> Option<Result<Arc<Object<DeviceFile>>, NtStatus>> {
+/// chemin d'avant).
+pub(super) fn opened(handle: u32) -> Option<(Arc<Object<DeviceFile>>, AccessMask)> {
     let (object, granted, _) = super::current_process().handle_table.query_entry(Handle(handle)).ok()?;
-    let file = ob::downcast::<DeviceFile>(&object)?;
+    Some((ob::downcast::<DeviceFile>(&object)?, granted))
+}
+
+/// Le fichier de pilote que désigne `handle`, s'il en désigne un ([`opened`]) ;
+/// `STATUS_ACCESS_DENIED` sans les droits `access`.
+fn device_file(handle: u32, access: AccessMask) -> Option<Result<Arc<Object<DeviceFile>>, NtStatus>> {
+    let (file, granted) = opened(handle)?;
     Some(if granted.contains(access) { Ok(file) } else { Err(STATUS_ACCESS_DENIED) })
 }
 
@@ -79,7 +96,8 @@ pub(super) struct Opening<'a> {
 
 /// NtCreateFile et NtOpenFile d'un nom sous un périphérique de pilote : le
 /// handle du fichier que le pilote a ouvert, qui reçoit d'abord les attributs
-/// étendus de l'appelant, et `FILE_OPENED`.
+/// étendus de l'appelant, et ce que rend son ouverture (`FILE_OPENED`, sauf si
+/// le pilote dit autre chose).
 pub(super) fn open(
     file: Arc<Object<DeviceFile>>,
     out: &UserPtr<u32>,
@@ -91,11 +109,12 @@ pub(super) fn open(
         file.control().set_extended_attributes(extended_attributes)?;
     }
     file.set_mode(options);
+    let information = file.control().opened_information();
     let process = super::current_process();
     let handle_attributes = HandleAttributes { inherit: attributes & OBJ_INHERIT != 0, protect_from_close: false };
     let handle = process.handle_table.insert(file, AccessMask(desired), handle_attributes)?;
     give_handle(out, handle)?;
-    let block = IoStatusBlock32 { status: STATUS_SUCCESS.0, information: FILE_OPENED };
+    let block = IoStatusBlock32 { status: STATUS_SUCCESS.0, information };
     if let Err(fault) = ke::usermem::copy_to_user(u64::from(iosb), &block.to_bytes()) {
         let _ = process.handle_table.close(handle);
         return Err(fault);
@@ -175,6 +194,97 @@ pub(super) fn device_io_control(arguments: &[u32]) -> Option<NtStatus> {
         control(file, event, (apc_routine, apc_context), iosb, code, (input, input_length), (output, output_length))
             .unwrap_or_else(|status| status),
     )
+}
+
+/// NtReadFile et NtWriteFile sur un fichier de pilote ; `None` pour un autre
+/// handle. La position demandée est vérifiée (une position négative, ou aucune
+/// sur un fichier asynchrone : `STATUS_INVALID_PARAMETER`), mais le pilote ne la
+/// reçoit pas : aucun n'en a l'usage.
+pub(super) fn read_write(arguments: &[u32], write: bool) -> Option<NtStatus> {
+    let (file, granted) = opened(arguments[0])?;
+    Some(transfer(file, granted, arguments, write).unwrap_or_else(|status| status))
+}
+
+fn transfer(
+    file: Arc<Object<DeviceFile>>,
+    granted: AccessMask,
+    arguments: &[u32],
+    write: bool,
+) -> Result<NtStatus, NtStatus> {
+    let [_, event, apc_routine, apc_context, iosb, buffer, length, byte_offset, _key] = arguments[..9] else {
+        unreachable!("9 arguments")
+    };
+    let needed = if write { FILE_WRITE_DATA | FILE_APPEND_DATA } else { FILE_READ_DATA };
+    if !granted.intersects(AccessMask(needed)) {
+        return Err(STATUS_ACCESS_DENIED);
+    }
+    let synchronous = file.is_synchronous();
+    let offset = match byte_offset {
+        0 => None,
+        at => Some(UserPtr::<u64>::new(at).read()? as i64),
+    };
+    let valid = match offset {
+        None | Some(FILE_USE_FILE_POINTER_POSITION) => synchronous,
+        Some(FILE_WRITE_TO_END_OF_FILE) => write,
+        Some(offset) => offset >= 0,
+    };
+    if !valid {
+        return Err(STATUS_INVALID_PARAMETER);
+    }
+    let bytes = length as usize;
+    if write {
+        ke::usermem::probe_for_read(u64::from(buffer), bytes, 1)?;
+    } else {
+        ke::usermem::probe_for_write(u64::from(buffer), bytes, 1)?;
+    }
+    let call = Call::start(file, event, (apc_routine, apc_context), iosb, (buffer, bytes))?;
+    let control = call.file.control();
+    let result = if write {
+        control.write(&Caller, buffer, bytes).map(|done| Completed::status(STATUS_SUCCESS, done as u32))
+    } else {
+        control.read(bytes).map(|data| Completed::new(STATUS_SUCCESS, data.len() as u32, data))
+    };
+    match result {
+        Ok(completed) => Ok(call.complete(&completed)),
+        Err(status) => {
+            // The end of a file goes to the status block of a synchronous
+            // read, and only there; any other error writes nothing.
+            if status == STATUS_END_OF_FILE && synchronous {
+                write_iosb(iosb, status, 0)?;
+            }
+            Err(status)
+        }
+    }
+}
+
+/// NtLockFile et NtUnlockFile sur un fichier de pilote : ce que répond son
+/// pilote ; `None` pour un autre handle.
+pub(super) fn lock_control(handle: u32) -> Option<Result<(), NtStatus>> {
+    opened(handle).map(|(file, _)| file.control().lock_control())
+}
+
+/// Ce que NtQueryInformationFile rend d'un fichier de pilote pour la classe
+/// `class`, `granted` les droits du handle.
+pub(super) fn information(file: &DeviceFile, granted: AccessMask, class: u32) -> Result<Vec<u8>, NtStatus> {
+    Ok(match class {
+        FILE_ACCESS_INFORMATION => granted.0.to_le_bytes().into(),
+        FILE_POSITION_INFORMATION => file.position().to_le_bytes().into(),
+        FILE_MODE_INFORMATION => file.mode().to_le_bytes().into(),
+        // FILE_BYTE_ALIGNMENT.
+        FILE_ALIGNMENT_INFORMATION => 0u32.to_le_bytes().into(),
+        _ => file.control().query_information(class)?,
+    })
+}
+
+/// FilePositionInformation (NtSetInformationFile) d'un fichier de pilote : le
+/// LARGE_INTEGER en `buffer` ; `STATUS_INVALID_PARAMETER` s'il est négatif.
+pub(super) fn set_position(file: &DeviceFile, buffer: u32) -> Result<(), NtStatus> {
+    let position = UserPtr::<u64>::new(buffer).read()?;
+    if position > i64::MAX as u64 {
+        return Err(STATUS_INVALID_PARAMETER);
+    }
+    file.set_position(position);
+    Ok(())
 }
 
 /// NtCancelIoFile sur un fichier de pilote : ses demandes du thread courant

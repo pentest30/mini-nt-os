@@ -59,7 +59,8 @@ propre pile réseau.
 
 **Trois contournements dans le banc**, appliqués des deux côtés et documentés :
 
-1. Les `>nul` sont retirés des fichiers de commandes du CD : Mino n'a pas de périphérique `NUL` (voir la couverture).
+1. Les `>nul` sont retirés des fichiers de commandes du CD : Mino n'avait pas de périphérique `NUL` (corrigé depuis, voir
+   la couverture).
 2. `CURSOR.EXE` place le pointeur au bord droit de l'écran avant chaque run. Ce contournement vient de ReactOS. Au tour
    d'essai, WinMerge échouait sous ReactOS : le menu Merge, ouvert au clavier par Alt+M, mettait en surbrillance l'item
    sous le pointeur immobile (« Copy to Left »). Entrée choisissait alors cet item, et non le premier. Sous Mino, le
@@ -130,6 +131,10 @@ Ce qui reste :
 
 - **Le périphérique `NUL`** (`\Device\Null`) : `cmd.exe` répond « Can't redirect to file nul » à toute redirection vers
   `nul`. Un fichier de commandes qui en contient échoue.
+- le périphérique `NUL` (PR 419, [m5-console.md](m5-console.md#étape-9--le-périphérique-nul)).
+
+Ce qui reste :
+
 - **GlobalMemoryStatusEx** échoue avec l'erreur 24 (ERROR_BAD_LENGTH), alors qu'il répond sous ReactOS. Le service en
   cause n'a pas été identifié.
 - **xHCI et NVMe** : la question est inverse, et c'est un fait vérifié. L'arbre épinglé de ReactOS 0.4.16 n'a ni pilote
