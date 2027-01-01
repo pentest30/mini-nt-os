@@ -91,7 +91,9 @@ bitflags        = { version = "2.4",  default-features = false }
 # Memory
 # Kernel heap: mm::pool (no allocator crate, ADR-016).
 # Boot
-uefi            = { version = "0.26", features = ["alloc", "global_allocator", "logger"] }
+# Without its default feature, which stops the loader when the firmware refuses
+# a line of text (`cargo xtask lint` checks it, xtask/src/loader.rs).
+uefi            = { version = "0.26", default-features = false, features = ["alloc", "global_allocator", "logger"] }
 # PE parsing (user-mode tool only)
 pelite          = { version = "0.10" }
 # Logging (no_std)
