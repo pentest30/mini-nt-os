@@ -1,5 +1,10 @@
 # Notes de passation
 
+- **Le protocole Wi-Fi** (`claude/m9-wifi-protocole`, M9, `wlan` ; [`compat/m9-wifi.md`](compat/m9-wifi.md), étape 2, ADR-038
+  proposée). Une autre session a la clé USB et le réseau par le téléphone.
+  - **Fait** : `libs/wlan`, la station d'un réseau ouvert ou WPA2, avec son chiffrement. Le noyau ne s'en sert pas encore.
+  - **Vérifié** : les exemples des normes, et un faux point d'accès. Jamais un vrai.
+  - **Suite** : la radio de la RTL8852BE, puis `net::Link`. L'étape 1 attend toujours son essai sur le PC.
 - **Le chargeur prend un disque RAM de 512 Mio** (`claude/disque-ram-applications`, le chargeur, `abi`, `xtask` ;
   `abi::RAMDISK_MAX_BYTES`). Mino ne lit pas encore une clé USB une fois démarré : sur un vrai PC, tout ce qu'une clé apporte doit
   tenir dans son disque RAM. À 128 Mio, le bureau y tenait, pas Firefox ni d'autres programmes.

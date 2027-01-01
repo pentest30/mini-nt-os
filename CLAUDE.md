@@ -1133,7 +1133,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   PC du mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
   Le pilote de sa carte commence ([`docs/compat/m9-wifi.md`](docs/compat/m9-wifi.md), ADR-038 proposée) :
   `drivers/net/rtw8852be`, port de `rtw89` sous BSD, allume la carte, y démarre son firmware et lit son adresse ;
-  `ntoskrnl::wifi` écrit le résultat dans `C:\WIFI.TXT`. Pas encore de réseau par elle.
+  `ntoskrnl::wifi` écrit le résultat dans `C:\WIFI.TXT`. Pas encore de réseau par elle. Le protocole est dans
+  `libs/wlan` (station, WPA2, AES-CCMP), que le noyau n'appelle pas encore.
   L'USB commence ([`docs/compat/m9-usb.md`](docs/compat/m9-usb.md)) : un PC sans contrôleur PS/2 démarre
   (`hal::ps2::detect`, scénario `no-ps2`), et chaque contrôleur xHCI est mis en route par son thread (`drivers/usb/xhci`,
   `ntoskrnl::usb`), ses registres projetés où qu'ils soient (`mm::io_space`), son interruption par message (`hal::msi`,
