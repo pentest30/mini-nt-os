@@ -2,13 +2,25 @@
 
 - **Internet par un téléphone** (`claude/usb-reseau`, M9, `xhci`, `usbnet`, `net`, `ntoskrnl`, `xtask` ;
   [`compat/m9-telephone.md`](compat/m9-telephone.md)). Un Android qui partage son Internet par USB devient la carte réseau : le PC
-  du mainteneur n'a pas de prise réseau, et sa carte Wi-Fi n'a que la première étape de son pilote.
+  du mainteneur n'a pas de prise réseau, et sa carte Wi-Fi n'émet rien encore.
   - **Fait** : les transferts en gros de xHCI, le protocole RNDIS (écrit d'après la documentation publiée), une carte qui arrive
     et repart sous la pile (`net::Stack::plug`, `unplug`), une seule à la fois.
   - **Vérifié** : `usb-network` et `usb-network-boot` (nouveaux, le `usb-net` de QEMU) ; les tests hôte ; à la main, Firefox sur
     le vrai Internet. **Pas encore avec un vrai téléphone.**
   - **Suite** : l'essai avec le téléphone du mainteneur ; CDC-NCM s'il ne parle pas RNDIS. Le Wi-Fi pourra prendre la même
     place dans la pile, et les transferts en gros serviront au stockage USB.
+- **La radio de la RTL8852BE, en réception** (`claude/m9-wifi-radio`, M9, `rtw8852be`, `ntoskrnl` ;
+  [`compat/m9-wifi.md`](compat/m9-wifi.md), étape 3, ADR-038 proposée). La carte n'émet rien encore.
+  - **Fait** : la MAC, la bande de base et la radio réglées, les canaux 1 à 13 (2,4 GHz, 20 MHz), l'anneau de réception ;
+    `ntoskrnl::wifi` écoute 4 s au démarrage et écrit les réseaux voisins dans `C:\WIFI.TXT`.
+  - **Vérifié** : chaque écriture est celle de `rtw89` contre la même carte en mémoire, pour cinq cartes ; la réception contre
+    la fausse carte. **Jamais la vraie** : aucune machine virtuelle ne l'a.
+  - **Suite** : l'essai sur le PC ; puis émettre (calibrages `IQK`, `TSSI`, `DPK`, puissance, files d'envoi), rejoindre un réseau,
+    `net::Link`. Il faudra alors une vraie source de hasard pour la station, et des pauses qui rendent le processeur.
+- **Le protocole Wi-Fi** (`claude/m9-wifi-protocole`, M9, `wlan` ; [`compat/m9-wifi.md`](compat/m9-wifi.md), étape 2, ADR-038
+  proposée). Une autre session a la clé USB et le réseau par le téléphone.
+  - **Fait** : `libs/wlan`, la station d'un réseau ouvert ou WPA2, avec son chiffrement.
+  - **Vérifié** : les exemples des normes, et un faux point d'accès. Jamais un vrai.
 - **Le chargeur prend un disque RAM de 512 Mio** (`claude/disque-ram-applications`, le chargeur, `abi`, `xtask` ;
   `abi::RAMDISK_MAX_BYTES`). Mino ne lit pas encore une clé USB une fois démarré : sur un vrai PC, tout ce qu'une clé apporte doit
   tenir dans son disque RAM. À 128 Mio, le bureau y tenait, pas Firefox ni d'autres programmes.

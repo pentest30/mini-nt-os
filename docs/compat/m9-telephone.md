@@ -2,7 +2,7 @@
 
 Un téléphone Android qui partage son Internet par USB joue une carte réseau pour le PC où il est branché. Mino s'en sert. C'est
 le chemin le plus court vers Internet sur un PC sans prise réseau, comme celui du mainteneur (un Dell Inspiron 15 3530), dont la
-carte Wi-Fi n'a encore que la première étape de son pilote ([`m9-wifi.md`](m9-wifi.md)).
+carte Wi-Fi n'émet rien encore ([`m9-wifi.md`](m9-wifi.md)).
 
 **S'en servir.** Brancher le téléphone par un câble de données, puis y activer le partage de connexion par USB (*USB tethering*).
 Mino le voit, lui demande une adresse, et Firefox ouvre ses pages. Il n'y a rien à installer. Une fois le partage activé, le

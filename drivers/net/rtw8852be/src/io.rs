@@ -22,8 +22,8 @@ pub trait Registers {
 /// Les registres de la vraie carte : sa barre 2, projetée.
 pub struct Mmio(usize);
 
-/// Ce que le pilote atteint de la barre 2.
-pub const REGISTER_BYTES: usize = 0x1_0000;
+/// Ce que le pilote atteint de la barre 2 : la MAC, puis la bande de base.
+pub const REGISTER_BYTES: usize = 0x2_0000;
 
 impl Mmio {
     /// # Safety
@@ -40,34 +40,67 @@ impl Mmio {
     }
 }
 
-impl Registers for Mmio {
-    fn read8(&self, register: u32) -> u8 {
+/// Un registre de l'accès au canal (`ACCESS_CMAC`).
+pub(crate) fn is_cmac(register: u32) -> bool {
+    (R_AX_CMAC_REG_START..=R_AX_CMAC_REG_END).contains(&register)
+}
+
+/// Lit un registre de l'accès au canal, dont l'horloge peut dormir : il dit
+/// alors `RTW89_R32_DEAD`, et `wake` la réveille
+/// (`rtw89_pci_ops_read32_cmac`).
+pub(crate) fn read_cmac(read: impl Fn() -> u32, wake: impl Fn()) -> u32 {
+    for _ in 0..MAC_REG_POOL_COUNT {
+        let value = read();
+        if value != RTW89_R32_DEAD {
+            return value;
+        }
+        wake();
+    }
+    read()
+}
+
+impl Mmio {
+    fn read<T>(&self, register: u32) -> T {
         // SAFETY: inside the card's registers (`at`), mapped for good (`new`).
         unsafe { read_volatile(self.at(register)) }
     }
+}
+
+impl Registers for Mmio {
+    fn read8(&self, register: u32) -> u8 {
+        match is_cmac(register) {
+            // Ceux-là ne se lisent que par 32 bits.
+            true => (self.read32(register & !3) >> (8 * (register & 3))) as u8,
+            false => self.read(register),
+        }
+    }
 
     fn read16(&self, register: u32) -> u16 {
-        // SAFETY: see `read8`.
-        unsafe { read_volatile(self.at(register)) }
+        match is_cmac(register) {
+            true => (self.read32(register & !3) >> (8 * (register & 2))) as u16,
+            false => self.read(register),
+        }
     }
 
     fn read32(&self, register: u32) -> u32 {
-        // SAFETY: see `read8`.
-        unsafe { read_volatile(self.at(register)) }
+        match is_cmac(register) {
+            true => read_cmac(|| self.read(register), || self.write32(R_AX_CK_EN, B_AX_CMAC_ALLCKEN)),
+            false => self.read(register),
+        }
     }
 
     fn write8(&self, register: u32, value: u8) {
-        // SAFETY: see `read8`.
+        // SAFETY: see `read`.
         unsafe { write_volatile(self.at(register), value) }
     }
 
     fn write16(&self, register: u32, value: u16) {
-        // SAFETY: see `read8`.
+        // SAFETY: see `read`.
         unsafe { write_volatile(self.at(register), value) }
     }
 
     fn write32(&self, register: u32, value: u32) {
-        // SAFETY: see `read8`.
+        // SAFETY: see `read`.
         unsafe { write_volatile(self.at(register), value) }
     }
 
@@ -137,6 +170,10 @@ pub trait Access: Registers {
         self.write32(register, self.read32(register) & !bits);
     }
 
+    fn field8(&self, register: u32, mask: u32, field: u32) {
+        self.write8(register, replace(u32::from(self.read8(register)), mask, field) as u8);
+    }
+
     fn field16(&self, register: u32, mask: u32, field: u32) {
         self.write16(register, replace(u32::from(self.read16(register)), mask, field) as u16);
     }
@@ -186,6 +223,19 @@ pub trait Access: Registers {
             | prepare(B_AX_WL_XTAL_SI_BITMASK_MASK, mask)
             | prepare(B_AX_WL_XTAL_SI_MODE_MASK, XTAL_SI_NORMAL_WRITE)
             | B_AX_WL_XTAL_SI_CMD_POLL;
+        self.command_analog(command)
+    }
+
+    /// Lit le registre `offset` de la partie analogique.
+    fn read_analog(&self, offset: u32) -> Result<u32> {
+        let command = prepare(B_AX_WL_XTAL_SI_ADDR_MASK, offset)
+            | prepare(B_AX_WL_XTAL_SI_MODE_MASK, XTAL_SI_NORMAL_READ)
+            | B_AX_WL_XTAL_SI_CMD_POLL;
+        self.command_analog(command)?;
+        Ok(u32::from(self.read8(R_AX_WLAN_XTAL_SI_CTRL + 1)))
+    }
+
+    fn command_analog(&self, command: u32) -> Result {
         self.write32(R_AX_WLAN_XTAL_SI_CTRL, command);
         self.wait32("analog register", R_AX_WLAN_XTAL_SI_CTRL, (50, 50_000), |v| v & B_AX_WL_XTAL_SI_CMD_POLL == 0)?;
         Ok(())
@@ -193,3 +243,23 @@ pub trait Access: Registers {
 }
 
 impl<R: Registers> Access for R {}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[test]
+    fn a_sleeping_register_is_woken() {
+        let woken = Cell::new(0);
+        let value = |after| move |woken: &Cell<u32>| if woken.get() < after { RTW89_R32_DEAD } else { 7 };
+        for (after, expected, times) in [(0, 7, 0), (3, 7, 3), (1000, RTW89_R32_DEAD, MAC_REG_POOL_COUNT)] {
+            woken.set(0);
+            let read = value(after);
+            assert_eq!(read_cmac(|| read(&woken), || woken.set(woken.get() + 1)), expected);
+            assert_eq!(woken.get(), times);
+        }
+        assert!(is_cmac(0xC000) && is_cmac(0xFFFF) && !is_cmac(0xBFFF) && !is_cmac(0x1_0000));
+    }
+}

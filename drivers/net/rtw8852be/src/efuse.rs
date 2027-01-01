@@ -15,7 +15,13 @@ const SECURITY_BYTES: usize = 4;
 const CRYSTAL: usize = 0x2B9;
 const RFE_TYPE: usize = 0x2CA;
 const COUNTRY: usize = 0x2CB;
+/// Les écarts de réception des bandes : 2,4 GHz (OFDM, CCK), puis trois de
+/// 5 GHz.
+const OFFSETS: [usize; 5] = [0x2D4, 0x2D6, 0x2D8, 0x2DA, 0x2DC];
 const ADDRESS: usize = 0x400;
+/// Ce que l'usine a mesuré de la puce elle-même, hors des blocs (`phycap`) :
+/// la compensation des gains, par voie ; d'abord celle de la bande 2,4 GHz.
+const COMPENSATION: [[usize; 4]; 2] = [[0x5BB, 0x5BA, 0x5B9, 0x5B8], [0x590, 0x58F, 0x58E, 0x58D]];
 
 /// La révision A de la puce se lit en rafale.
 const REVISION_A: u8 = 0;
@@ -26,16 +32,27 @@ pub struct Efuse {
     pub rfe_type: u8,
     pub crystal: u8,
     pub country: [u8; 2],
+    /// De combien la force mesurée par chaque voie s'écarte de la vraie, en
+    /// 2,4 GHz ; `None` : rien de gravé.
+    pub offsets: Option<[Offsets; 2]>,
+    /// La correction du gain de chaque voie.
+    pub compensation: Option<[i8; 2]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offsets {
+    pub ofdm: i8,
+    pub cck: i8,
 }
 
 /// Lit l'efuse d'une carte allumée, de révision `revision`.
 pub fn read(io: &impl Access, revision: u8) -> Result<Efuse> {
     let mut physical = [0; PHYSICAL_BYTES];
+    let mut compensation = [[0; 4]; 2];
     open(io, revision);
-    let read = physical.iter_mut().enumerate().try_for_each(|(address, byte)| {
-        io.write32(R_AX_EFUSE_CTRL, prepare(B_AX_EF_ADDR_MASK, address as u32) & !B_AX_EF_RDY);
-        let value = io.wait32("efuse", R_AX_EFUSE_CTRL, (1, 100_000), |v| v & B_AX_EF_RDY != 0)?;
-        *byte = value as u8;
+    let factory = compensation.iter_mut().flatten().zip(COMPENSATION.iter().flatten().copied());
+    let read = physical.iter_mut().zip(0..).chain(factory).try_for_each(|(byte, address)| {
+        *byte = read_byte(io, address)?;
         Ok(())
     });
     close(io, revision);
@@ -46,6 +63,12 @@ pub fn read(io: &impl Access, revision: u8) -> Result<Efuse> {
         rfe_type: logical[RFE_TYPE],
         crystal: logical[CRYSTAL],
         country: [logical[COUNTRY], logical[COUNTRY + 1]],
+        offsets: offsets(OFFSETS.map(|at| logical[at])),
+        compensation: compensation
+            .iter()
+            .flatten()
+            .any(|&byte| byte != 0xFF)
+            .then(|| compensation.map(|path| low(path[0]))),
     };
     // Rien de gravé, ou une adresse de groupe : ce n'est pas celle d'une carte.
     if efuse.address == [0; 6] || efuse.address[0] & 1 != 0 {
@@ -53,6 +76,29 @@ pub fn read(io: &impl Access, revision: u8) -> Result<Efuse> {
         return Err(Failure { step: "efuse: no station address", register: ADDRESS as u32, value });
     }
     Ok(efuse)
+}
+
+fn read_byte(io: &impl Access, address: usize) -> Result<u8> {
+    io.write32(R_AX_EFUSE_CTRL, prepare(B_AX_EF_ADDR_MASK, address as u32) & !B_AX_EF_RDY);
+    io.wait32("efuse", R_AX_EFUSE_CTRL, (1, 100_000), |v| v & B_AX_EF_RDY != 0).map(|value| value as u8)
+}
+
+/// Un octet tient deux écarts signés de quatre bits : la voie A en haut, la B
+/// en bas (`_decode_efuse_gain`).
+fn high(byte: u8) -> i8 {
+    byte as i8 >> 4
+}
+
+fn low(byte: u8) -> i8 {
+    (byte << 4) as i8 >> 4
+}
+
+fn offsets(bytes: [u8; 5]) -> Option<[Offsets; 2]> {
+    let [ofdm, cck, ..] = bytes;
+    bytes
+        .iter()
+        .any(|&byte| byte != 0xFF)
+        .then(|| [Offsets { ofdm: high(ofdm), cck: high(cck) }, Offsets { ofdm: low(ofdm), cck: low(cck) }])
 }
 
 fn open(io: &impl Access, revision: u8) {
@@ -138,6 +184,15 @@ pub(crate) mod tests {
         let logical = unfold(&physical).unwrap();
         assert_eq!(logical[8..16], [0xA0, 0xA1, 0xFF, 0xFF, 0xA2, 0xA3, 0xFF, 0xFF]);
         assert_eq!(logical[22..24], [0xB0, 0xB1]);
+    }
+
+    #[test]
+    fn an_offset_has_four_bits_and_a_sign() {
+        let [a, b] = offsets([0x7F, 0x80, 0xFF, 0xFF, 0xFF]).unwrap();
+        assert_eq!((a.ofdm, a.cck, b.ofdm, b.cck), (7, -8, -1, 0));
+        // Rien de gravé pour cette bande, mais pour une autre.
+        assert_eq!(offsets([0xFF, 0xFF, 0x11, 0xFF, 0xFF]).unwrap()[0], Offsets { ofdm: -1, cck: -1 });
+        assert_eq!(offsets([0xFF; 5]), None);
     }
 
     #[test]
