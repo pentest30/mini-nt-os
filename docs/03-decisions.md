@@ -52,6 +52,7 @@ renumérote la sienne.
 | 035 | Réseau : la pile TCP/IP est `smoltcp`, dans le noyau, derrière une crate de Mino | Acceptée |
 | 036 | Disques AHCI et NVMe : Mino n'écrit que dans la partition GPT qui porte son nom, tout le reste est en lecture seule | Acceptée |
 | 037 | Thèmes visuels : le crochet d'`uxtheme` est enregistré par une DLL de Mino, que `winlogon` charge au démarrage | Acceptée |
+| 038 | Wi-Fi : le pilote de la RTL8852BE est un port en Rust de `rtw89`, sous sa licence BSD, avec le firmware de Realtek | **Proposée** (essai sur le PC du mainteneur) |
 
 ---
 
@@ -1638,3 +1639,39 @@ chez lui : il affiche 5.2.
 
 **À valider.** `visual-styles` : le crochet posé, un thème appliqué, la fenêtre découpée, puis tout rendu. `desktop-theme` : un
 thème choisi dans le vrai panneau, vu sur le bureau d'`explorer`, et encore là après une coupure de courant.
+
+---
+
+## ADR-038 — Wi-Fi : le pilote de la RTL8852BE est un port en Rust de `rtw89`, sous sa licence BSD, avec le firmware de Realtek
+
+**Statut.** Proposée le 2027-01-01. Le mainteneur a demandé le pilote ; il n'a pas encore tranché ce qui suit. Ce qui la
+confirmera : la carte de son PC jointe à son réseau.
+
+**Contexte.** Le PC du mainteneur n'a pas de prise réseau : sa seule carte est une Realtek RTL8852BE (Wi-Fi). Realtek n'en publie
+pas la documentation. Ce qui la décrit est le pilote `rtw89` de Linux, écrit par Realtek, dont les fichiers sont offerts sous
+« GPL-2.0 OR BSD-3-Clause ». La carte contient un processeur qui ne démarre pas sans un firmware, un fichier binaire de
+Realtek que `linux-firmware` distribue.
+
+**Décision.**
+- Le pilote est une crate de Mino, `drivers/net/rtw8852be`, liée statiquement (ADR-008). C'est un port en Rust des parties de
+  `rtw89` que demande cette carte, pris sous la licence BSD à trois clauses. La crate garde cette licence, son
+  avis et l'origine de chaque fichier ; le reste de Mino est sous Apache 2.0 (ADR-007), qui le permet.
+- Le firmware n'est pas dans Git. `cargo xtask fetch-wifi` le prend dans `linux-firmware` à un commit épinglé, vérifie son
+  SHA-256, et le met sur le disque avec sa licence, qui permet de le redistribuer sans le modifier.
+- Le pilote s'appuiera sur le trait `net::Link`, comme e1000 : la pile (ADR-035) ne saura pas que c'est du Wi-Fi.
+- L'association WPA2 (les clés, l'échange en quatre messages) sera faite dans le noyau de Mino.
+
+**Conséquences.**
+- ✅ Un PC sans prise réseau peut avoir Internet sous Mino.
+- ❌ Un binaire sans source tourne dans la carte, et elle lit et écrit la mémoire par DMA. Mino n'a pas d'IOMMU pour la borner.
+- ❌ Une seule carte est servie. Une autre carte de la famille demande ses propres tables.
+- ⚠️ Aucune machine virtuelle n'a cette carte : la CI ne vérifie le pilote que contre une fausse carte.
+
+**Alternatives écartées.**
+- *Le `rtw89` de FreeBSD sous une couche d'émulation (spike S4)* : il faudrait servir `mac80211` et l'API de Linux, bien plus
+  grandes que ce que cette carte demande.
+- *Charger le pilote pour XP ou pour un système plus récent* : l'ADR-008 exclut les `.sys`.
+- *Un adaptateur USB vers Ethernet* : plus simple, mais il faut l'acheter, et la carte du PC resterait muette.
+
+**À valider.** Dans l'ordre, sur le PC : le firmware démarre ; les réseaux voisins sont vus ; la carte se joint à un réseau WPA2 ;
+Firefox affiche une page.

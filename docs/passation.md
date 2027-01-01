@@ -8,6 +8,12 @@
   - **Vérifié** le 2027-01-01 : `larger-ramdisk` (nouveau : 512 Mio environ, 1 536 Mio de mémoire) et `large-ramdisk` ; à la
     main sous QEMU, une clé de 449 Mio avec huit programmes installés, chacun ouvert, à côté d'un disque NVMe resté intact.
   - **Suite** : le stockage USB (les transferts *bulk* de xHCI), pour lire la clé et garder ce qu'on y écrit.
+- **Le pilote Wi-Fi de la RTL8852BE, étape 1** (`claude/m9-wifi-rtl8852be`, M9, `rtw8852be`, `ntoskrnl`, `xtask` ;
+  [`compat/m9-wifi.md`](compat/m9-wifi.md), ADR-038 proposée). Le PC du mainteneur n'a que cette carte pour aller sur Internet.
+  - **Fait** : au démarrage, un thread allume la carte, y démarre son firmware, lit son adresse et l'éteint. Le résultat est
+    dans `C:\WIFI.TXT`. `cargo xtask fetch-wifi` prend le firmware, `cargo xtask image` le met sur le disque.
+  - **Vérifié** : les tests hôte, contre une fausse carte. **Pas encore essayé sur la vraie carte.**
+  - **Suite** : l'essai sur le PC ; puis la radio et la liste des réseaux, WPA2, et la pile réseau. Pas encore d'Internet.
 - **Le triage des services sans handler** (`claude/triage-services-sans-handler`, M9, docs ;
   [`compat/mino-vs-reactos.md`](compat/mino-vs-reactos.md#le-triage-des-services-sans-handler-les-plus-fréquents)). Les huit plus
   fréquents de la comparaison avec ReactOS, rangés par ce que perd l'utilisateur. Rien n'est implémenté.

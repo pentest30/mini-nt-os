@@ -1131,6 +1131,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   au banc des applications (`app-firefox`, sur le PC du mainteneur) : il affiche une page, son script et trois images de
   quatre serveurs, suit un lien et enregistre 100 Mio, dont le SHA-256 est juste : **le second critère du M9 est coché**. Le
   PC du mainteneur n'a que du Wi-Fi : ce réseau est celui des machines virtuelles.
+  Le pilote de sa carte commence ([`docs/compat/m9-wifi.md`](docs/compat/m9-wifi.md), ADR-038 proposée) :
+  `drivers/net/rtw8852be`, port de `rtw89` sous BSD, allume la carte, y démarre son firmware et lit son adresse ;
+  `ntoskrnl::wifi` écrit le résultat dans `C:\WIFI.TXT`. Pas encore de réseau par elle.
   L'USB commence ([`docs/compat/m9-usb.md`](docs/compat/m9-usb.md)) : un PC sans contrôleur PS/2 démarre
   (`hal::ps2::detect`, scénario `no-ps2`), et chaque contrôleur xHCI est mis en route par son thread (`drivers/usb/xhci`,
   `ntoskrnl::usb`), ses registres projetés où qu'ils soient (`mm::io_space`), son interruption par message (`hal::msi`,
@@ -1197,6 +1200,7 @@ cargo xtask image --icd [--initial-command P]        # avec l'ICD Mesa (icd-buil
 cargo xtask syscall-gen                              # régénère abi/src/services.rs (listes de ReactOS épinglé)
 cargo xtask fetch-userland [--archive FICHIER]       # ReactOS épinglé : archive vérifiée, arborescence dans third_party/
 cargo xtask icd-build [--toolchain DIR]              # ICD Mesa pour XP (ADR-027), construit et vérifié dans third_party/
+cargo xtask fetch-wifi                               # firmware de la carte RTL8852BE, vérifié, dans third_party/wifi/
 cargo xtask fetch-apps [--app ID]                    # installeurs du banc du M7, vérifiés, dans third_party/apps/
 cargo xtask fetch-game                               # jeu de référence du M8 (Mark V, LibreQuake), vérifié, dans third_party/game/
 cargo xtask fetch-ghost-recon --from DIR             # CD de Ghost Recon du mainteneur, vérifié, dans third_party/ghost-recon/

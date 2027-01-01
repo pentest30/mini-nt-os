@@ -57,6 +57,7 @@ mod tar;
 mod timer_resolution;
 mod userland;
 mod wav;
+mod wifi;
 mod zip;
 
 use std::path::{Path, PathBuf};
@@ -126,6 +127,10 @@ commands:
           unpack its system tree into third_party/reactos/<version>/
           --archive FILE      use this copy of the release archive
           --force             unpack again
+  fetch-wifi
+          download the firmware of the Wi-Fi card RTL8852BE (docs/compat/
+          m9-wifi.md) into third_party/wifi/ and check its SHA-256; `image`
+          then puts it on the disk
   fetch-apps
           download the installers of the M7 bench (docs/compat/
           applications.md) into third_party/apps/, check their size and
@@ -204,6 +209,7 @@ fn dispatch(mut args: Args) -> Result<()> {
         }
         Some("fetch-userland") => userland::fetch(&ws, args),
         Some("fetch-apps") => apps::fetch(&ws, args),
+        Some("fetch-wifi") => wifi::fetch(&ws, args),
         Some("rostests-fetch") => {
             args.finish()?;
             rostests::fetch(&ws)
@@ -300,6 +306,12 @@ fn install_image(ws: &Workspace, mut args: Args) -> Result<()> {
     // (opengl32, d3d9), as for a scenario.
     let imported = userland::program_imports(ws, &files);
     files.extend(imported);
+    // For a PC with this Wi-Fi card, which no virtual machine has.
+    let wifi = wifi::disk_files(ws);
+    if wifi.is_empty() {
+        println!("xtask: image: no firmware for the Wi-Fi card (cargo xtask fetch-wifi)");
+    }
+    files.extend(wifi.iter().map(|(host, path)| format!("{}:{path}", host.display())));
     let run_dir = ws.target.join("xtask").join("image-source");
     let esp = qemu::assemble_esp(ws, &run_dir, &artifacts, &files, 0, qemu::DEFAULT_MEMORY_MB)?;
     // With the bench or the ICD, `C:` is a disk of its own, larger than the
