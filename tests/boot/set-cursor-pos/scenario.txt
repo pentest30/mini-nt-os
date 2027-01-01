@@ -1,0 +1,24 @@
+# SetCursorPos (win32k::mouse::move_cursor): SETCUR1.EXE
+# (tests/native/setcur1.c) takes the place of winlogon.exe. It places the
+# cursor, on the screen and off it, over its window and while it captures the
+# mouse, then from a thread of another desktop. win32k did not know
+# TWOPARAM_ROUTINE_SETCURSORPOS (NtUserCallTwoParam, 0x6F): SetCursorPos gave
+# FALSE and the cursor did not move (docs/compat/m6-fenetres.md, step 68). The
+# answers expected are those of Windows 11.
+features = test-smss, interactive
+requires = userland, native
+initial-command = SETCUR1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [setcur] started
+expect = [setcur] step 1: the cursor goes to a point
+expect = [setcur] step 2: a point off the screen
+expect = [setcur] step 3: the window under the cursor
+expect = [setcur] step 4: the window that has the capture
+expect = [setcur] step 5: a thread of another desktop
+expect = [setcur] done
+
+forbid = [setcur] FAIL
+forbid = [apps] FAIL
+forbid = *** STOP:

@@ -487,6 +487,30 @@ fn deliver((x, y): (i32, i32), buttons: u32, time: u32, moved_now: bool, transit
 /// # IRQL
 /// PASSIVE_LEVEL.
 pub fn set_cursor_pos(x: i32, y: i32) -> (i32, i32) {
+    place_cursor(x, y, false)
+}
+
+/// SetCursorPos d'un programme : [`set_cursor_pos`] pour le thread courant
+/// `thread`, si son bureau est le bureau d'entrée ; rend s'il l'est (sinon le
+/// curseur ne bouge pas). Le WM_MOUSEMOVE part même si le curseur était déjà
+/// là, comme sous Windows 11 (ReactOS n'en envoie pas).
+///
+/// Pas encore : le rectangle de ClipCursor, que win32k ne tient pas.
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn move_cursor(thread: &ThreadInfo, x: i32, y: i32) -> bool {
+    let input = crate::desktop::input_desktop();
+    let on_input = thread.desktop().is_some_and(|own| input.is_some_and(|input| Arc::ptr_eq(&own.desktop, &input)));
+    if on_input {
+        place_cursor(x, y, true);
+    }
+    on_input
+}
+
+/// Le curseur va en (`x`, `y`), borné à l'écran ; un WM_MOUSEMOVE brut part
+/// s'il a bougé, ou toujours avec `always`. Rend la place prise.
+fn place_cursor(x: i32, y: i32, always: bool) -> (i32, i32) {
     let Some(mode) = crate::display::mode() else { return (x, y) };
     let (x, y) = moved((x, y), 0, 0, mode.width, mode.height);
     let (moved_now, buttons) = {
@@ -503,6 +527,8 @@ pub fn set_cursor_pos(x: i32, y: i32) -> (i32, i32) {
     };
     if moved_now {
         crate::display::set_cursor(x, y);
+    }
+    if moved_now || always {
         deliver((x, y), buttons, crate::input::message_time(), true, &[]);
     }
     (x, y)

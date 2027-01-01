@@ -63,8 +63,8 @@ propre pile réseau.
 2. `CURSOR.EXE` place le pointeur au bord droit de l'écran avant chaque run. Ce contournement vient de ReactOS. Au tour
    d'essai, WinMerge échouait sous ReactOS : le menu Merge, ouvert au clavier par Alt+M, mettait en surbrillance l'item
    sous le pointeur immobile (« Copy to Left »). Entrée choisissait alors cet item, et non le premier. Sous Mino, le
-   même parcours passait sans `CURSOR.EXE`. Mino, de son côté, refuse SetCursorPos (voir la couverture) : son pointeur
-   reste au milieu de l'écran. Les deux côtés n'ont donc pas tourné avec le pointeur au même
+   même parcours passait sans `CURSOR.EXE`. Mino, de son côté, refusait SetCursorPos (corrigé depuis, voir la couverture) : son pointeur
+   restait au milieu de l'écran. Les deux côtés n'ont donc pas tourné avec le pointeur au même
    endroit.
 3. Le titre de la fenêtre de téléchargement de Firefox 52 est en français (« Ouverture de MINO.BIN ») : le banc
    l'attendait en anglais, des deux côtés.
@@ -122,12 +122,16 @@ comme tel (pour PeaZip, voir la note 6 de [la mesure du 2026-12-02](applications
 
 Aucun de ces écarts n'a fait échouer un parcours sous Mino. Chacun est une tâche à part, qui n'est pas corrigée ici.
 
+Corrigés depuis la mesure, et retirés de la liste :
+
+- SetCursorPos (@@PR3@@, [m6-fenetres.md](m6-fenetres.md#étape-68--setcursorpos)).
+
+Ce qui reste :
+
 - **Le périphérique `NUL`** (`\Device\Null`) : `cmd.exe` répond « Can't redirect to file nul » à toute redirection vers
   `nul`. Un fichier de commandes qui en contient échoue.
 - **GlobalMemoryStatusEx** échoue avec l'erreur 24 (ERROR_BAD_LENGTH), alors qu'il répond sous ReactOS. Le service en
   cause n'a pas été identifié.
-- **SetCursorPos** est refusé : NtUserCallTwoParam, classe 0x6F, n'est pas implémenté. `CURSOR.EXE` l'appelle à chaque
-  run, et WinMerge l'appelle lui-même.
 - **xHCI et NVMe** : la question est inverse, et c'est un fait vérifié. L'arbre épinglé de ReactOS 0.4.16 n'a ni pilote
   xHCI ni pilote NVMe (ni `storahci`). Ses pilotes USB et de stockage sont `usbehci`, `usbohci`, `usbuhci`, `usbhub`,
   `usbstor`, `atapi`, `uniata`, `scsiport` et `storport`. Mino a les deux (`drivers/usb/xhci`, `drivers/storage/nvme`).

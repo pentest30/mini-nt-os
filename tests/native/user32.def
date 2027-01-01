@@ -23,6 +23,7 @@ CopyAcceleratorTableW@12
 CopyImage@20
 CreateAcceleratorTableW@8
 CreateCaret@16
+CloseDesktop@4
 CreateDesktopW@24
 CreateDialogIndirectParamW@20
 CreateIconIndirect@4
@@ -159,6 +160,7 @@ SetActiveWindow@4
 SetCapture@4
 SetCaretBlinkTime@4
 SetCaretPos@8
+SetCursorPos@8
 SetCursor@4
 SetFocus@4
 SetLogonNotifyWindow@4

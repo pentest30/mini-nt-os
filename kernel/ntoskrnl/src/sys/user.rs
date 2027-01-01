@@ -71,7 +71,9 @@ pub(super) fn nt_user_initialize(arguments: &[u32]) -> NtStatus {
 /// le processus `Param1` comme processus de logon (`Param2` TRUE), ou le
 /// désinscrit (`win32k::logon`). `TWOPARAM_ROUTINE_SETCARETPOS` : le caret
 /// du thread va en (`Param1`, `Param2`) (`win32k::caret::set_pos` ; FALSE
-/// sans caret). Une autre routine rend 0, avec `ERROR_CALL_NOT_IMPLEMENTED`
+/// sans caret). `TWOPARAM_ROUTINE_SETCURSORPOS` : le curseur va en (`Param1`,
+/// `Param2`) (`win32k::mouse::move_cursor` ; FALSE, sans changer la dernière
+/// erreur, pour un thread hors du bureau d'entrée). Une autre routine rend 0, avec `ERROR_CALL_NOT_IMPLEMENTED`
 /// comme dernière erreur, journalisée une fois.
 pub(super) fn nt_user_call_two_param(arguments: &[u32]) -> NtStatus {
     let (first, second, routine) = (arguments[0], arguments[1], arguments[2]);
@@ -87,6 +89,10 @@ pub(super) fn nt_user_call_two_param(arguments: &[u32]) -> NtStatus {
     }
     if routine == abi::user::TWOPARAM_ROUTINE_SETCARETPOS {
         return NtStatus(u32::from(win32k::caret::set_pos(first as i32, second as i32)));
+    }
+    if routine == abi::user::TWOPARAM_ROUTINE_SETCURSORPOS {
+        let thread = win32k::convert_current_thread().expect("a GUI thread at a win32k service");
+        return NtStatus(u32::from(win32k::mouse::move_cursor(&thread, first as i32, second as i32)));
     }
     if routine == abi::user::TWOPARAM_ROUTINE_ENABLEWINDOW {
         // EnableWindow(hWnd, bEnable): TRUE if it was disabled.
