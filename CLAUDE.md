@@ -1182,7 +1182,7 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
 `cargo xtask` (02 §9.2, `xtask/`) :
 
 ```bash
-cargo xtask lint                                     # docs abîmées par une fusion, scénarios absents de la CI, cargo fmt --check, clippy -D warnings
+cargo xtask lint                                     # docs abîmées par une fusion, scénarios absents de la CI, features du chargeur, cargo fmt --check, clippy -D warnings
 cargo xtask test                                     # tests hôte, puis scénarios de démarrage QEMU (tests/boot/)
 cargo xtask test --boot --scenario smoke --cpu intel # un scénario, un CPU
 cargo xtask test --boot --scenario smoke --smp 4     # avec 4 processeurs (QEMU -smp, ADR-029)
