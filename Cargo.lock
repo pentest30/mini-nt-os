@@ -383,6 +383,7 @@ dependencies = [
  "vboxmouse",
  "vmsvga",
  "win32k",
+ "wlan",
  "x86_64",
  "xhci",
 ]

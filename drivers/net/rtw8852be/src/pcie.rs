@@ -4,13 +4,13 @@
 
 use hal::dma::Dma;
 
-use crate::io::{extract, prepare, replace, Access, Result};
+use crate::io::{extract, prepare, replace, Access, Failure, Result};
 use crate::regs::*;
 
 /// Ce que les anneaux d'émission ont de descripteurs, et un descripteur.
 const SEND_ENTRIES: usize = 64;
 /// Et ceux de réception.
-const RECEIVE_ENTRIES: usize = 16;
+pub const RECEIVE_ENTRIES: usize = 32;
 const DESCRIPTOR_BYTES: usize = 8;
 /// La place d'un anneau.
 const RING_BYTES: usize = SEND_ENTRIES * DESCRIPTOR_BYTES;
@@ -151,6 +151,35 @@ pub fn prepare_for_firmware(io: &impl Access, memory: &Memory) -> Result {
     Ok(())
 }
 
+/// Ouvre tous les canaux, une fois la MAC en service
+/// (`rtw89_pci_ops_mac_post_init_ax`). Les interruptions restent fermées : le
+/// pilote lit l'anneau de réception de lui-même.
+pub fn open(io: &impl Access) -> Result {
+    for register in [R_AX_LTR_CTRL_0, R_AX_LTR_CTRL_1, R_AX_LTR_IDLE_LATENCY, R_AX_LTR_ACTIVE_LATENCY] {
+        let value = io.read32(register);
+        if value == RTW89_R32_EA || value == RTW89_R32_DEAD {
+            return Err(Failure { step: "PCIe: latency registers", register, value });
+        }
+    }
+    io.set32(R_AX_LTR_CTRL_0, B_AX_LTR_HW_EN | B_AX_LTR_EN | B_AX_LTR_WD_NOEMP_CHK);
+    io.field32(R_AX_LTR_CTRL_0, B_AX_LTR_SPACE_IDX_MASK, PCI_LTR_SPC_500US);
+    io.field32(R_AX_LTR_CTRL_0, B_AX_LTR_IDLE_TIMER_IDX_MASK, PCI_LTR_IDLE_TIMER_3_2MS);
+    io.field32(R_AX_LTR_CTRL_1, B_AX_LTR_RX0_TH_MASK, 0x28);
+    io.field32(R_AX_LTR_CTRL_1, B_AX_LTR_RX1_TH_MASK, 0x28);
+    io.write32(R_AX_LTR_IDLE_LATENCY, 0x9003_9003);
+    io.write32(R_AX_LTR_ACTIVE_LATENCY, 0x880B_880B);
+    io.set32(R_AX_TX_ADDRESS_INFO_MODE_SETTING, B_AX_HOST_ADDR_INFO_8B_SEL);
+    io.clear32(R_AX_PKTIN_SETTING, B_AX_WD_ADDR_INFO_LENGTH);
+    io.clear32(R_AX_PCIE_DMA_STOP1, B_AX_TX_STOP1_MASK_V1);
+    io.clear32(R_AX_PCIE_DMA_STOP1, B_AX_STOP_WPDMA | B_AX_STOP_PCIEIO);
+    Ok(())
+}
+
+/// Le tampon `entry` de l'anneau des trames reçues.
+pub fn receive_buffer(memory: &Memory, entry: usize) -> Dma {
+    memory.receive[0].slice(entry * RECEIVE_STRIDE, RECEIVE_STRIDE)
+}
+
 /// Arrête le DMA de la carte et attend qu'elle ne touche plus à la mémoire.
 pub fn stop(io: &impl Access) -> Result {
     io.set32(R_AX_PCIE_DMA_STOP1, B_AX_STOP_PCIEIO);
@@ -280,13 +309,7 @@ fn stop_clock_calibration(io: &impl Access) -> Result {
     let page = match extract(RTW89_PCIE_PHY_RATE_MASK, u32::from(rate)) {
         1 => MDIO_PG0_G1,
         2 => MDIO_PG0_G2,
-        _ => {
-            return Err(crate::Failure {
-                step: "PCIe: link speed",
-                register: RTW89_PCIE_PHY_RATE,
-                value: u32::from(rate),
-            })
-        }
+        _ => return Err(Failure { step: "PCIe: link speed", register: RTW89_PCIE_PHY_RATE, value: u32::from(rate) }),
     };
     let link = config_read(io, RTW89_PCIE_L1_CTRL)?;
     let low_power = u32::from(link) & RTW89_PCIE_BIT_L1 != 0;
