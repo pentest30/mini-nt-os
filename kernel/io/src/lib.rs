@@ -11,6 +11,7 @@
 //!   fichiers de son propriétaire (ADR-036).
 //! - [`npfs`] : le système de fichiers des tubes nommés
 //!   (`\Device\NamedPipe`, [`mount_named_pipes`]).
+//! - [`null`] : le périphérique nul (`\Device\Null`, [`mount_null`]).
 //! - [`pci_device`] : les noms PnP d'une carte PCI, pour le registre.
 //! - [`request`] : les demandes d'E/S en attente et leur fin (ce que
 //!   garde un IRP en attente).
@@ -61,6 +62,7 @@ pub mod lazy_writer;
 pub mod name;
 pub mod npfs;
 mod ntfs_volume;
+pub mod null;
 pub mod optical;
 pub mod partition;
 pub mod pci_device;
@@ -240,6 +242,16 @@ fn choose(drives: &[&'static dyn hal::disk::Drive]) -> Option<(&'static dyn hal:
 pub fn mount_named_pipes() -> Result<(), abi::ntstatus::NtStatus> {
     let device: ob::ObjectRef = Device::with_named_pipes(Npfs::new());
     ob::namespace().insert(&device, npfs::DEVICE_NAME, None, abi::object::OBJ_PERMANENT).map(drop)
+}
+
+/// Crée le périphérique nul, `\Device\Null` ([`null`]), permanent. Le lien
+/// `\??\NUL` vient de `smss`, comme celui des tubes.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, une fois, après `ob::init`.
+pub fn mount_null() -> Result<(), abi::ntstatus::NtStatus> {
+    let device: ob::ObjectRef = Device::with_driver(alloc::sync::Arc::new(null::Null));
+    ob::namespace().insert(&device, null::DEVICE_NAME, None, abi::object::OBJ_PERMANENT).map(drop)
 }
 
 struct RamBlockDevice {

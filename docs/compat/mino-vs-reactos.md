@@ -59,7 +59,8 @@ propre pile réseau.
 
 **Trois contournements dans le banc**, appliqués des deux côtés et documentés :
 
-1. Les `>nul` sont retirés des fichiers de commandes du CD : Mino n'a pas de périphérique `NUL` (voir la couverture).
+1. Les `>nul` sont retirés des fichiers de commandes du CD : Mino n'avait pas de périphérique `NUL` (corrigé depuis, voir
+   la couverture).
 2. `CURSOR.EXE` place le pointeur au bord droit de l'écran avant chaque run. Ce contournement vient de ReactOS. Au tour
    d'essai, WinMerge échouait sous ReactOS : le menu Merge, ouvert au clavier par Alt+M, mettait en surbrillance l'item
    sous le pointeur immobile (« Copy to Left »). Entrée choisissait alors cet item, et non le premier. Sous Mino, le
@@ -122,8 +123,12 @@ comme tel (pour PeaZip, voir la note 6 de [la mesure du 2026-12-02](applications
 
 Aucun de ces écarts n'a fait échouer un parcours sous Mino. Chacun est une tâche à part, qui n'est pas corrigée ici.
 
-- **Le périphérique `NUL`** (`\Device\Null`) : `cmd.exe` répond « Can't redirect to file nul » à toute redirection vers
-  `nul`. Un fichier de commandes qui en contient échoue.
+Corrigés depuis la mesure, et retirés de la liste :
+
+- le périphérique `NUL` (@@PR1@@, [m5-console.md](m5-console.md#étape-9--le-périphérique-nul)).
+
+Ce qui reste :
+
 - **GlobalMemoryStatusEx** échoue avec l'erreur 24 (ERROR_BAD_LENGTH), alors qu'il répond sous ReactOS. Le service en
   cause n'a pas été identifié.
 - **SetCursorPos** est refusé : NtUserCallTwoParam, classe 0x6F, n'est pas implémenté. `CURSOR.EXE` l'appelle à chaque

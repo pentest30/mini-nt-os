@@ -894,7 +894,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   réponses à IOCTL_KS_PROPERTY, tailles comprises ; `ks::audio::render_filter`, la forme que `mmixer` lit sur un
   seul filtre : flux → DAC → pont « Wave » → volume → somme → volume → sourdine → « Speakers ») ;
   `drivers/audio/hda` (le contrôleur sur le PCI, `\Device\HdAudio0`, la référence `\Wave` ouvre le filtre) ; Io
-  sert les fichiers d'un pilote (`io::device_file` : `Driver`, `DeviceControl`, `DeviceFile` ;
+  sert les fichiers d'un pilote (`io::device_file` : `Driver`, `DeviceControl`, `DeviceFile` ; leurs lectures et
+  écritures : `io::null`, `\Device\Null`, scénario `null-device` ;
   `Device::with_driver`) et `sys::device` leurs NtCreateFile et NtDeviceIoControlFile (événement, bloc d'état,
   APC) ; `ntoskrnl::pnp` écrit l'instance sous `Enum`, les interfaces sous `DeviceClasses` et leurs liens dans
   `\GLOBAL??`, volatils (`ntoskrnl::sound`) ; `Drivers32` `wave` = `wdmaud.drv` dans `mino.inf` ; `audio = hda`

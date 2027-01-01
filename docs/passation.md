@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **`>nul` marche : le périphérique `NUL`** (`claude/io-peripherique-nul`, M5, `io`, `ntoskrnl`, `abi` ;
+  [`compat/m5-console.md`](compat/m5-console.md), étape 9). Premier des trois écarts trouvés par la comparaison avec ReactOS :
+  `cmd.exe` refusait toute redirection vers `nul`, et un fichier de commandes qui en contient échouait.
+  - **Fait** : `\Device\Null` (`io::null`), avec les réponses de Windows 11. Un pilote d'Io peut maintenant servir les lectures,
+    les écritures, les verrous et les informations de ses fichiers.
+  - **À savoir** : le lien `\??\NUL` vient de `smss`, qui le crée d'après la ruche SYSTEM. Le créer aussi dans le noyau ferait
+    échouer `smss` avant `PIPE` et `PRN`.
+  - **Vérifié** le 2027-01-01 : `null-device` (nouveau) échoue sur le noyau d'avant et passe ici ; les tests hôte d'`io`.
 - **Mino face à ReactOS 0.4.16, sous le même mode utilisateur** (`claude/mino-vs-reactos-850750`, M9, docs ;
   [`compat/mino-vs-reactos.md`](compat/mino-vs-reactos.md)). Le mainteneur a demandé de mesurer d'abord la valeur du
   noyau de Mino face à celui de ReactOS.
@@ -10,7 +18,7 @@
   - **Pas fait** : l'endurance et la mesure à quatre processeurs. Le mainteneur a trouvé la mesure trop longue. Un seul
     arrêt sur 35 runs ne dit pas que Mino est meilleur. Les scripts sont prêts, dans `E:\mino-vs-reactos`.
   - **Écarts de Mino trouvés en route**, chacun une tâche à part :
-    - le périphérique `NUL` : `>nul` échoue dans `cmd` ;
+    - le périphérique `NUL` : `>nul` échouait dans `cmd` (corrigé depuis, ci-dessus) ;
     - GlobalMemoryStatusEx rend l'erreur 24 ;
     - SetCursorPos est refusé (NtUserCallTwoParam 0x6F) ;
     - plus de quarante services ou classes sans handler, listés dans le document.

@@ -10367,11 +10367,14 @@ fn loader_demo(hhdm_offset: u64) -> (u32, u32) {
 /// The boot volumes (`io_manager::mount_boot_volumes`): the boot RAM disk,
 /// and the system disk if there is one, ATA or among those of `found`, which `\??\C:`
 /// and `\SystemRoot` then lead to; and the named pipe file system
-/// (`\Device\NamedPipe`); then the CD drives.
+/// (`\Device\NamedPipe`) and the null device (`\Device\Null`); then the CD drives.
 fn mount_boot_volumes(found: storage::Found) {
     match io_manager::mount_named_pipes() {
         Ok(()) => log::info!("[boot] Io: {} (NPFS)", io_manager::npfs::DEVICE_NAME),
         Err(status) => log::error!("[boot] Io: {} refused: {status}", io_manager::npfs::DEVICE_NAME),
+    }
+    if let Err(status) = io_manager::mount_null() {
+        log::error!("[boot] Io: {} refused: {status}", io_manager::null::DEVICE_NAME);
     }
     let volumes = match io_manager::mount_boot_volumes(&found.disks) {
         Ok(volumes) => volumes,

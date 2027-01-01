@@ -422,8 +422,8 @@ jobs:
             args: --scenario keyboard --scenario edit-keys --scenario type-ahead --scenario mouse --scenario mouse-windows --scenario track-mouse --scenario thread-report
             userland: true
             native: true
-          - name: a console, cmd.exe typed in, a batch file (M5, M7)
-            args: --scenario cmd --scenario console --scenario batch-file
+          - name: a console, cmd.exe typed in, a batch file, the null device (M5, M7)
+            args: --scenario cmd --scenario console --scenario batch-file --scenario null-device
             userland: true
             native: true
           - name: Notepad, its clipboard and its Save As dialog; tasklist (M6, M7)
