@@ -29,6 +29,9 @@
 //! FILE_DELETE_ON_CLOSE (NtCreateFile) le mettent en attente, et le fichier
 //! part avec le dernier handle de ses ouvertures (`io_manager::File`).
 //!
+//! Un fichier de pilote (`\Device\Null`, un socket) passe par
+//! [`super::device`].
+//!
 //! Les attributs étendus d'une ouverture vont au fichier d'un pilote (AFD) ;
 //! les volumes et les tubes n'en gardent pas (`STATUS_EAS_NOT_SUPPORTED`).
 //!
@@ -37,10 +40,11 @@
 //! tubes sont faites), le renommage.
 
 use abi::file::{
-    directory_entry_layout, FileAttributeTagInformation, FileInternalInformation, FILE_ALLOCATION_INFORMATION,
-    FILE_APPEND_DATA, FILE_ATTRIBUTE_TAG_INFORMATION, FILE_CREATED, FILE_DELETE_ON_CLOSE, FILE_DISPOSITION_INFORMATION,
-    FILE_END_OF_FILE_INFORMATION, FILE_ID_BOTH_DIRECTORY_INFORMATION, FILE_ID_FULL_DIRECTORY_INFORMATION,
-    FILE_INTERNAL_INFORMATION, FILE_LIST_DIRECTORY, FILE_READ_DATA, FILE_USE_FILE_POINTER_POSITION, FILE_WRITE_DATA,
+    directory_entry_layout, FileAttributeTagInformation, FileInternalInformation, FILE_ACCESS_INFORMATION,
+    FILE_ALIGNMENT_INFORMATION, FILE_ALLOCATION_INFORMATION, FILE_APPEND_DATA, FILE_ATTRIBUTE_TAG_INFORMATION,
+    FILE_CREATED, FILE_DELETE_ON_CLOSE, FILE_DISPOSITION_INFORMATION, FILE_END_OF_FILE_INFORMATION,
+    FILE_ID_BOTH_DIRECTORY_INFORMATION, FILE_ID_FULL_DIRECTORY_INFORMATION, FILE_INTERNAL_INFORMATION,
+    FILE_LIST_DIRECTORY, FILE_MODE_INFORMATION, FILE_READ_DATA, FILE_USE_FILE_POINTER_POSITION, FILE_WRITE_DATA,
     FILE_WRITE_TO_END_OF_FILE,
 };
 use abi::file::{ExtendedAttribute, FileRename, FileRenameInformation32, FILE_RENAME_INFORMATION, RENAME_NAME_OFFSET};
@@ -49,10 +53,10 @@ use abi::file::{
     FileFsFullSizeInformation, FileFsSizeInformation, FileFsVolumeInformation, FileNameInformation,
     FileNetworkOpenInformation, FilePositionInformation, FileStandardInformation, IoStatusBlock32,
     FILE_BASIC_INFORMATION, FILE_DIRECTORY_FILE, FILE_EA_INFORMATION, FILE_FS_ATTRIBUTE_INFORMATION,
-    FILE_FS_DEVICE_INFORMATION, FILE_FS_FULL_SIZE_INFORMATION, FILE_FS_MAXIMUM_INFORMATION, FILE_FS_SIZE_INFORMATION,
-    FILE_FS_VOLUME_INFORMATION, FILE_MAXIMUM_DISPOSITION, FILE_NAME_INFORMATION, FILE_NETWORK_OPEN_INFORMATION,
-    FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_POSITION_INFORMATION, FILE_READ_ATTRIBUTES, FILE_SHARE_VALID_FLAGS,
-    FILE_STANDARD_INFORMATION, FILE_VALID_OPTION_FLAGS, FILE_WRITE_ATTRIBUTES,
+    FILE_FS_DEVICE_INFORMATION, FILE_FS_FULL_SIZE_INFORMATION, FILE_FS_LABEL_INFORMATION, FILE_FS_MAXIMUM_INFORMATION,
+    FILE_FS_SIZE_INFORMATION, FILE_FS_VOLUME_INFORMATION, FILE_MAXIMUM_DISPOSITION, FILE_NAME_INFORMATION,
+    FILE_NETWORK_OPEN_INFORMATION, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_POSITION_INFORMATION, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_VALID_FLAGS, FILE_STANDARD_INFORMATION, FILE_VALID_OPTION_FLAGS, FILE_WRITE_ATTRIBUTES,
 };
 use abi::file::{FileCompletionInformation32, FILE_COMPLETION_INFORMATION};
 use abi::ntstatus::{
@@ -92,11 +96,16 @@ fn status(result: Result<(), NtStatus>) -> NtStatus {
     result.map_or_else(|status| status, |()| STATUS_SUCCESS)
 }
 
-/// Le fichier que désignent les attributs en `attributes`.
+/// Le fichier que désignent les attributs en `attributes`, pour lire ses
+/// attributs ; un pilote dit pourquoi son fichier n'en a pas
+/// (`STATUS_INVALID_INFO_CLASS` pour `\??\NUL`).
 fn open_by_attributes(attributes: u32) -> Result<(Arc<Object<File>>, u32), NtStatus> {
     let captured = capture_attributes(attributes)?;
     let name = captured.name.unwrap_or_default();
-    let object = ob::namespace().open(&name, captured.root.as_ref(), Some(&FILE_TYPE), captured.attributes)?;
+    let object = open_name(&name, captured.root.as_ref(), captured.attributes)?;
+    if let Some(device_file) = ob::downcast::<io_manager::DeviceFile>(&object) {
+        device_file.control().query_information(FILE_BASIC_INFORMATION)?;
+    }
     let file = ob::downcast::<File>(&object).ok_or(STATUS_OBJECT_TYPE_MISMATCH)?;
     Ok((file, captured.attributes))
 }
@@ -306,7 +315,8 @@ pub(super) fn nt_query_full_attributes_file(arguments: &[u32]) -> NtStatus {
 /// [`super::pipe::query_information`]).
 /// `STATUS_INFO_LENGTH_MISMATCH` sous la taille de la classe ; un nom
 /// coupé : `STATUS_BUFFER_OVERFLOW`, sa longueur entière dans
-/// `FileNameLength`.
+/// `FileNameLength`. Un fichier de pilote : [`super::device::information`],
+/// aussi pour les droits du handle, le mode et l'alignement.
 pub(super) fn nt_query_information_file(arguments: &[u32]) -> NtStatus {
     query_information_file(arguments).unwrap_or_else(|status| status)
 }
@@ -336,6 +346,7 @@ fn query_information_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
     if class == 0 || class >= FILE_MAXIMUM_INFORMATION {
         return Err(STATUS_INVALID_INFO_CLASS);
     }
+    let device = super::device::opened(handle);
     // The size and the right of each class, checked in this order, as on XP.
     let (size, access) = match class {
         FILE_BASIC_INFORMATION => (size_of::<FileBasicInformation>(), FILE_READ_ATTRIBUTES),
@@ -348,12 +359,21 @@ fn query_information_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
         FILE_ATTRIBUTE_TAG_INFORMATION => (size_of::<FileAttributeTagInformation>(), FILE_READ_ATTRIBUTES),
         FILE_PIPE_INFORMATION => (size_of::<FilePipeInformation>(), FILE_READ_ATTRIBUTES),
         FILE_PIPE_LOCAL_INFORMATION => (size_of::<FilePipeLocalInformation>(), FILE_READ_ATTRIBUTES),
+        FILE_ACCESS_INFORMATION | FILE_MODE_INFORMATION | FILE_ALIGNMENT_INFORMATION if device.is_some() => (4, 0),
+        _ if device.is_some() => return Err(STATUS_INVALID_INFO_CLASS),
         // NT rend INVALID_INFO_CLASS pour une classe qu'il ne connaît pas
         // (l'apitest NtQueryInformationFile le vérifie).
         _ => return Err(FILE_CLASSES.report_invalid_class(class)),
     };
     if (length as usize) < size {
         return Err(STATUS_INFO_LENGTH_MISMATCH);
+    }
+    if let Some((file, granted)) = device {
+        if !granted.contains(AccessMask(access)) {
+            return Err(STATUS_ACCESS_DENIED);
+        }
+        let information = super::device::information(&file, granted, class)?;
+        return give_information(&information, STATUS_SUCCESS, iosb, buffer);
     }
     if class == FILE_EA_INFORMATION {
         // Neither FAT (as Io writes it) nor NPFS keeps extended attributes:
@@ -409,7 +429,8 @@ fn query_information_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
 /// les libres), FileFsDeviceInformation (que le gestionnaire d'E/S rend
 /// lui-même), FileFsAttributeInformation (FAT32 : noms gardés avec leur
 /// casse, en Unicode, de 255 caractères au plus) ; d'un tube, seulement
-/// FileFsDeviceInformation (FILE_DEVICE_NAMED_PIPE).
+/// FileFsDeviceInformation (FILE_DEVICE_NAMED_PIPE) ; d'un fichier de pilote,
+/// aussi (`io_manager::device_file::DeviceControl::device_information`).
 /// `STATUS_INFO_LENGTH_MISMATCH` sous la taille de la classe ; un nom coupé :
 /// `STATUS_BUFFER_OVERFLOW`, sa longueur entière dans la structure.
 pub(super) fn nt_query_volume_information_file(arguments: &[u32]) -> NtStatus {
@@ -421,16 +442,25 @@ fn query_volume_information_file(arguments: &[u32]) -> Result<NtStatus, NtStatus
     if class == 0 || class >= FILE_FS_MAXIMUM_INFORMATION {
         return Err(STATUS_INVALID_INFO_CLASS);
     }
+    let device = super::device::opened(handle);
     let size = match class {
         FILE_FS_VOLUME_INFORMATION => size_of::<FileFsVolumeInformation>(),
         FILE_FS_SIZE_INFORMATION => size_of::<FileFsSizeInformation>(),
         FILE_FS_DEVICE_INFORMATION => size_of::<FileFsDeviceInformation>(),
         FILE_FS_ATTRIBUTE_INFORMATION => size_of::<FileFsAttributeInformation>(),
         FILE_FS_FULL_SIZE_INFORMATION => size_of::<FileFsFullSizeInformation>(),
+        // FileFsLabelInformation is only set.
+        FILE_FS_LABEL_INFORMATION if device.is_some() => return Err(STATUS_INVALID_INFO_CLASS),
+        _ if device.is_some() => return Err(STATUS_INVALID_DEVICE_REQUEST),
         _ => return Err(VOLUME_CLASSES.report(class)),
     };
     if (length as usize) < size {
         return Err(STATUS_INFO_LENGTH_MISMATCH);
+    }
+    if let Some((file, _)) = device {
+        let information = file.control().device_information().filter(|_| class == FILE_FS_DEVICE_INFORMATION);
+        let information = information.ok_or(STATUS_INVALID_DEVICE_REQUEST)?;
+        return give_information(&information.to_bytes(), STATUS_SUCCESS, iosb, buffer);
     }
     if super::pipe::pipe_file(handle, AccessMask::NONE)?.is_some() {
         if class != FILE_FS_DEVICE_INFORMATION {
@@ -586,8 +616,12 @@ fn transfer(arguments: &[u32], write: bool) -> Result<(), NtStatus> {
 
 /// NtReadFile : lit au plus `Length` octets (`FILE_READ_DATA`) ;
 /// `STATUS_END_OF_FILE` à la fin, le bloc d'état écrit. Un tube :
-/// [`super::pipe::read_write`].
+/// [`super::pipe::read_write`] ; un fichier de pilote :
+/// [`super::device::read_write`].
 pub(super) fn nt_read_file(arguments: &[u32]) -> NtStatus {
+    if let Some(status) = super::device::read_write(arguments, false) {
+        return status;
+    }
     match super::pipe::pipe_file(arguments[0], AccessMask::NONE) {
         Ok(Some(pipe)) => super::pipe::read_write(pipe, arguments, false),
         _ => status(transfer(arguments, false)),
@@ -596,8 +630,12 @@ pub(super) fn nt_read_file(arguments: &[u32]) -> NtStatus {
 
 /// NtWriteFile : écrit `Length` octets (`FILE_WRITE_DATA`, ou
 /// `FILE_APPEND_DATA` à la fin), le fichier grandit pour les tenir. Un
-/// tube : [`super::pipe::read_write`].
+/// tube : [`super::pipe::read_write`] ; un fichier de pilote :
+/// [`super::device::read_write`].
 pub(super) fn nt_write_file(arguments: &[u32]) -> NtStatus {
+    if let Some(status) = super::device::read_write(arguments, true) {
+        return status;
+    }
     match super::pipe::pipe_file(arguments[0], AccessMask::NONE) {
         Ok(Some(pipe)) => super::pipe::read_write(pipe, arguments, true),
         _ => status(transfer(arguments, true)),
@@ -606,9 +644,13 @@ pub(super) fn nt_write_file(arguments: &[u32]) -> NtStatus {
 
 /// NtFlushBuffersFile(FileHandle, IoStatusBlock) : chaque écriture va droit
 /// au périphérique, qui vide son cache (FLUSH CACHE d'un disque ATA) ; le
-/// bloc d'état est écrit.
+/// bloc d'état est écrit. Un fichier de pilote n'a rien à vider
+/// (`STATUS_INVALID_DEVICE_REQUEST`).
 pub(super) fn nt_flush_buffers_file(arguments: &[u32]) -> NtStatus {
     status((|| {
+        if super::device::opened(arguments[0]).is_some() {
+            return Err(STATUS_INVALID_DEVICE_REQUEST);
+        }
         let file = super::current_process().handle_table.reference_as::<File>(
             Handle(arguments[0]),
             &FILE_TYPE,
@@ -827,6 +869,17 @@ fn set_information_file(arguments: &[u32]) -> Result<(), NtStatus> {
         super::pipe::set_pipe_information(&pipe, &bytes)?;
         return write_iosb(iosb, STATUS_SUCCESS, 0);
     }
+    if let Some((file, granted)) = super::device::opened(handle) {
+        if !granted.contains(AccessMask(access)) {
+            return Err(STATUS_ACCESS_DENIED);
+        }
+        if class != FILE_POSITION_INFORMATION {
+            return Err(STATUS_INVALID_DEVICE_REQUEST);
+        }
+        ke::usermem::probe_for_write(u64::from(iosb), size_of::<IoStatusBlock32>(), 4)?;
+        super::device::set_position(&file, buffer)?;
+        return write_iosb(iosb, STATUS_SUCCESS, 0);
+    }
     if class == FILE_PIPE_INFORMATION {
         return Err(STATUS_INVALID_PARAMETER);
     }
@@ -942,6 +995,9 @@ fn query_directory_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
     if directory_entry_layout(class).is_some_and(|(_, size)| (length as usize) < size) {
         return Err(STATUS_INFO_LENGTH_MISMATCH);
     }
+    if super::device::opened(handle).is_some() {
+        return Err(STATUS_INVALID_DEVICE_REQUEST);
+    }
     let file = super::current_process().handle_table.reference_as::<File>(
         Handle(handle),
         &FILE_TYPE,
@@ -1002,7 +1058,8 @@ fn lock_target(handle: u32) -> Result<Arc<Object<File>>, NtStatus> {
 /// suite, comme le chemin rapide de ReactOS : le bloc d'état reçoit le
 /// résultat, et l'événement (EVENT_MODIFY_STATE), remis à zéro au début, est
 /// signalé. Une APC de fin n'est pas encore faite (`STATUS_NOT_IMPLEMENTED`,
-/// journalisé une fois ; `kernel32` n'en passe pas).
+/// journalisé une fois ; `kernel32` n'en passe pas). D'un fichier de pilote,
+/// c'est son pilote qui répond ([`super::device::lock_control`]).
 pub(super) fn nt_lock_file(arguments: &[u32]) -> NtStatus {
     match lock_file(arguments) {
         Ok(status) | Err(status) => status,
@@ -1015,7 +1072,8 @@ fn lock_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
     else {
         unreachable!("10 arguments")
     };
-    let file = lock_target(handle)?;
+    let driver = super::device::lock_control(handle).transpose()?;
+    let file = if driver.is_some() { None } else { Some(lock_target(handle)?) };
     if apc_routine != 0 {
         if !ASYNC_REPORTED.swap(true, Ordering::Relaxed) {
             log::warn!("sys: NtLockFile with an APC is not implemented");
@@ -1036,9 +1094,12 @@ fn lock_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
     if let Some(event) = &event {
         event.reset();
     }
-    let owner = file.lock_owner(super::current_process().pid(), key);
     // BOOLEAN : l'octet de poids faible de l'emplacement de la pile.
-    let status = match file.lock(offset, length, exclusive & 0xFF != 0, owner) {
+    let locked = file.map_or(Ok(()), |file| {
+        let owner = file.lock_owner(super::current_process().pid(), key);
+        file.lock(offset, length, exclusive & 0xFF != 0, owner)
+    });
+    let status = match locked {
         Ok(()) => STATUS_SUCCESS,
         Err(status) => {
             if status == STATUS_FILE_LOCK_CONFLICT
@@ -1069,6 +1130,11 @@ pub(super) fn nt_unlock_file(arguments: &[u32]) -> NtStatus {
 
 fn unlock_file(arguments: &[u32]) -> Result<NtStatus, NtStatus> {
     let [handle, iosb, byte_offset, length, key] = arguments[..5] else { unreachable!("5 arguments") };
+    if let Some(answer) = super::device::lock_control(handle) {
+        answer?;
+        write_iosb(iosb, STATUS_SUCCESS, 0)?;
+        return Ok(STATUS_SUCCESS);
+    }
     let file = lock_target(handle)?;
     ke::usermem::probe_for_write(u64::from(iosb), size_of::<IoStatusBlock32>(), 4)?;
     let offset = UserPtr::<u64>::new(byte_offset).read()?;

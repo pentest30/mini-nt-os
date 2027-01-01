@@ -32,6 +32,7 @@ RtlCreateUserThread@40
 NtOpenKey@12
 NtQueryValueKey@24
 NtSetValueKey@24
+NtFlushBuffersFile@8
 NtFlushKey@4
 NtQueryInformationProcess@20
 NtQueryKey@20

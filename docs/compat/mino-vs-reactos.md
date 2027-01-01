@@ -59,12 +59,13 @@ propre pile réseau.
 
 **Trois contournements dans le banc**, appliqués des deux côtés et documentés :
 
-1. Les `>nul` sont retirés des fichiers de commandes du CD : Mino n'a pas de périphérique `NUL` (voir la couverture).
+1. Les `>nul` sont retirés des fichiers de commandes du CD : Mino n'avait pas de périphérique `NUL` (corrigé depuis, voir
+   la couverture).
 2. `CURSOR.EXE` place le pointeur au bord droit de l'écran avant chaque run. Ce contournement vient de ReactOS. Au tour
    d'essai, WinMerge échouait sous ReactOS : le menu Merge, ouvert au clavier par Alt+M, mettait en surbrillance l'item
    sous le pointeur immobile (« Copy to Left »). Entrée choisissait alors cet item, et non le premier. Sous Mino, le
-   même parcours passait sans `CURSOR.EXE`. Mino, de son côté, refuse SetCursorPos (voir la couverture) : son pointeur
-   reste au milieu de l'écran. Les deux côtés n'ont donc pas tourné avec le pointeur au même
+   même parcours passait sans `CURSOR.EXE`. Mino, de son côté, refusait SetCursorPos (corrigé depuis, voir la couverture) : son pointeur
+   restait au milieu de l'écran. Les deux côtés n'ont donc pas tourné avec le pointeur au même
    endroit.
 3. Le titre de la fenêtre de téléchargement de Firefox 52 est en français (« Ouverture de MINO.BIN ») : le banc
    l'attendait en anglais, des deux côtés.
@@ -124,14 +125,12 @@ Aucun de ces écarts n'a fait échouer un parcours sous Mino. Chacun est une tâ
 
 Corrigés depuis la mesure, et retirés de la liste :
 
-- GlobalMemoryStatusEx (@@PR2@@, [memoire.md](memoire.md)), avec la classe 3 de NtQueryInformationProcess.
+- le périphérique `NUL` (PR 419, [m5-console.md](m5-console.md#étape-9--le-périphérique-nul)) ;
+- GlobalMemoryStatusEx (@@PR2@@, [memoire.md](memoire.md)), avec la classe 3 de NtQueryInformationProcess ;
+- SetCursorPos (PR 420, [m6-fenetres.md](m6-fenetres.md#étape-68--setcursorpos)).
 
 Ce qui reste :
 
-- **Le périphérique `NUL`** (`\Device\Null`) : `cmd.exe` répond « Can't redirect to file nul » à toute redirection vers
-  `nul`. Un fichier de commandes qui en contient échoue.
-- **SetCursorPos** est refusé : NtUserCallTwoParam, classe 0x6F, n'est pas implémenté. `CURSOR.EXE` l'appelle à chaque
-  run, et WinMerge l'appelle lui-même.
 - **xHCI et NVMe** : la question est inverse, et c'est un fait vérifié. L'arbre épinglé de ReactOS 0.4.16 n'a ni pilote
   xHCI ni pilote NVMe (ni `storahci`). Ses pilotes USB et de stockage sont `usbehci`, `usbohci`, `usbuhci`, `usbhub`,
   `usbstor`, `atapi`, `uniata`, `scsiport` et `storport`. Mino a les deux (`drivers/usb/xhci`, `drivers/storage/nvme`).
@@ -185,7 +184,7 @@ Les 35 runs comptés de chaque côté, sur les mêmes parcours, chacun parti d'u
 
 - **La couverture.** Mino passe 35 runs sur 35, et ReactOS 30 sur 35. Les cinq échecs de ReactOS viennent de son noyau
   (KeePass, trois fois ; l'assertion, une fois) ou ont une origine pas établie (une lettre, une fois). Mino atteint
-  pourtant plus de quarante services ou classes sans handler, et il lui manque `NUL`, GlobalMemoryStatusEx et SetCursorPos.
+  pourtant plus de quarante services ou classes sans handler, et il lui manquait `NUL`, GlobalMemoryStatusEx et SetCursorPos.
   Aucun n'a coûté un parcours : les applications du banc s'en passent.
 - **La solidité.** Mino n'a aucun arrêt, aucun gel et aucun plantage sur 35 runs ; ReactOS a un arrêt du noyau, sous son
   entrée de débogage. Un seul événement sur 35 runs ne suffit pas à dire que Mino est meilleur : la différence n'est pas

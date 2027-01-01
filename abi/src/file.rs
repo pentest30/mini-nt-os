@@ -44,6 +44,12 @@ pub const FILE_SEQUENTIAL_ONLY: u32 = 0x0000_0004;
 pub const FILE_NO_INTERMEDIATE_BUFFERING: u32 = 0x0000_0008;
 pub const FILE_SYNCHRONOUS_IO_ALERT: u32 = 0x0000_0010;
 pub const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x0000_0020;
+/// The create options that FileModeInformation gives back.
+pub const FILE_MODE_OPTIONS: u32 = FILE_WRITE_THROUGH
+    | FILE_SEQUENTIAL_ONLY
+    | FILE_NO_INTERMEDIATE_BUFFERING
+    | FILE_SYNCHRONOUS_IO_ALERT
+    | FILE_SYNCHRONOUS_IO_NONALERT;
 pub const FILE_NON_DIRECTORY_FILE: u32 = 0x0000_0040;
 pub const FILE_DELETE_ON_CLOSE: u32 = 0x0000_1000;
 pub const FILE_OPEN_BY_FILE_ID: u32 = 0x0000_2000;
@@ -100,6 +106,14 @@ pub const FILE_STANDARD_INFORMATION: u32 = 5;
 pub const FILE_INTERNAL_INFORMATION: u32 = 6;
 /// FileEaInformation: the size of the file's extended attributes.
 pub const FILE_EA_INFORMATION: u32 = 7;
+/// FileAccessInformation: the access the handle was granted, an ACCESS_MASK.
+pub const FILE_ACCESS_INFORMATION: u32 = 8;
+/// FileModeInformation: the options of the open that stay with the file
+/// object ([`FILE_MODE_OPTIONS`]), a ULONG.
+pub const FILE_MODE_INFORMATION: u32 = 16;
+/// FileAlignmentInformation: the alignment that the device asks of a buffer
+/// (`FILE_BYTE_ALIGNMENT`, 0: none), a ULONG.
+pub const FILE_ALIGNMENT_INFORMATION: u32 = 17;
 pub const FILE_DISPOSITION_INFORMATION: u32 = 13;
 pub const FILE_POSITION_INFORMATION: u32 = 14;
 /// FileAllocationInformation: the space the file takes on its volume (a
@@ -135,6 +149,8 @@ pub const DIRECTORY_ENTRY_ALIGNMENT: usize = 8;
 
 /// `FS_INFORMATION_CLASS`, and FileFsMaximumInformation of XP.
 pub const FILE_FS_VOLUME_INFORMATION: u32 = 1;
+/// FileFsLabelInformation: only set (NtSetVolumeInformationFile).
+pub const FILE_FS_LABEL_INFORMATION: u32 = 2;
 pub const FILE_FS_SIZE_INFORMATION: u32 = 3;
 pub const FILE_FS_DEVICE_INFORMATION: u32 = 4;
 pub const FILE_FS_ATTRIBUTE_INFORMATION: u32 = 5;
@@ -156,6 +172,7 @@ pub const FILE_DEVICE_DISK_FILE_SYSTEM: u32 = 0x0000_0008;
 pub const FILE_DEVICE_FILE_SYSTEM: u32 = 0x0000_0009;
 pub const FILE_DEVICE_NETWORK: u32 = 0x0000_0012;
 pub const FILE_DEVICE_NETWORK_FILE_SYSTEM: u32 = 0x0000_0014;
+pub const FILE_DEVICE_NULL: u32 = 0x0000_0015;
 pub const FILE_DEVICE_VIRTUAL_DISK: u32 = 0x0000_0024;
 pub const FILE_REMOVABLE_MEDIA: u32 = 0x0000_0001;
 pub const FILE_DEVICE_IS_MOUNTED: u32 = 0x0000_0020;

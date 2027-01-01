@@ -20,15 +20,22 @@
 //! filtre : KsCreatePin) va au fichier, ses octets tels quels
 //! ([`DeviceControl::create`]) : la suite d'un tel nom est binaire.
 //!
+//! Un pilote peut aussi servir les lectures et les écritures de ses fichiers
+//! ([`DeviceControl::read`], [`DeviceControl::write`]), leurs verrous et leurs
+//! informations ; sans cela, `STATUS_INVALID_DEVICE_REQUEST`, comme un pilote
+//! de NT sans la routine ([`crate::null`] les a toutes).
+//!
 //! Pas encore : les IRP, les piles de périphériques, les lectures et les
-//! écritures.
+//! écritures qui attendent.
 
 use alloc::sync::Arc;
 use core::any::Any;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use abi::file::{FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT};
-use abi::ntstatus::{NtStatus, STATUS_INVALID_HANDLE};
+use abi::file::{
+    FileFsDeviceInformation, FILE_MODE_OPTIONS, FILE_OPENED, FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT,
+};
+use abi::ntstatus::{NtStatus, STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_HANDLE};
 use ob::{create_object, Object};
 
 use crate::completion::CompletionContext;
@@ -177,6 +184,63 @@ pub trait DeviceControl: Any + Send + Sync {
         Err(abi::ntstatus::STATUS_OBJECT_NAME_INVALID)
     }
 
+    /// IoStatus.Information d'IRP_MJ_CREATE, que NtCreateFile rend.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn opened_information(&self) -> u32 {
+        FILE_OPENED
+    }
+
+    /// IRP_MJ_READ : au plus `length` octets, qui vont au tampon de l'appelant.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn read(&self, length: usize) -> Result<alloc::vec::Vec<u8>, NtStatus> {
+        let _ = length;
+        Err(STATUS_INVALID_DEVICE_REQUEST)
+    }
+
+    /// IRP_MJ_WRITE de `length` octets en `address` chez l'appelant (une plage
+    /// du mode utilisateur, pas encore lue) : le pilote en lit ce qu'il garde,
+    /// par `user`. Rend le nombre d'octets écrits.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn write(&self, user: &dyn UserMemory, address: u32, length: usize) -> Result<usize, NtStatus> {
+        let _ = (user, address, length);
+        Err(STATUS_INVALID_DEVICE_REQUEST)
+    }
+
+    /// IRP_MJ_LOCK_CONTROL : prendre ou rendre un verrou de plage.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn lock_control(&self) -> Result<(), NtStatus> {
+        Err(STATUS_INVALID_DEVICE_REQUEST)
+    }
+
+    /// IRP_MJ_QUERY_INFORMATION : la structure de la classe `class`
+    /// (`FILE_*_INFORMATION`), sauf celles que le gestionnaire d'E/S rend
+    /// lui-même (les droits, la position, le mode, l'alignement).
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn query_information(&self, class: u32) -> Result<alloc::vec::Vec<u8>, NtStatus> {
+        let _ = class;
+        Err(STATUS_INVALID_DEVICE_REQUEST)
+    }
+
+    /// Le type et les caractéristiques de son périphérique
+    /// (FileFsDeviceInformation, d'où GetFileType tire sa réponse) ; `None` si
+    /// le pilote ne les dit pas encore.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL.
+    fn device_information(&self) -> Option<FileFsDeviceInformation> {
+        None
+    }
+
     /// NtCancelIoFile : les demandes en attente du thread `thread` finissent
     /// (`STATUS_CANCELLED`).
     ///
@@ -197,8 +261,10 @@ pub trait DeviceControl: Any + Send + Sync {
 pub struct DeviceFile {
     id: u64,
     control: Arc<dyn DeviceControl>,
-    /// FO_SYNCHRONOUS_IO.
-    synchronous: AtomicBool,
+    /// Les options d'ouverture que garde le fichier ([`FILE_MODE_OPTIONS`]).
+    mode: AtomicU32,
+    /// FILE_OBJECT.CurrentByteOffset.
+    position: AtomicU64,
     /// FILE_OBJECT.Event : remis à zéro au début de chaque contrôle, signalé
     /// à sa fin.
     event: IoEvent,
@@ -217,7 +283,8 @@ impl DeviceFile {
         let file = DeviceFile {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             control,
-            synchronous: AtomicBool::new(false),
+            mode: AtomicU32::new(0),
+            position: AtomicU64::new(0),
             event: IoEvent::new(false),
             completion: CompletionContext::new(),
         };
@@ -236,13 +303,28 @@ impl DeviceFile {
 
     /// Ses E/S sont synchrones (FO_SYNCHRONOUS_IO).
     pub fn is_synchronous(&self) -> bool {
-        self.synchronous.load(Ordering::Relaxed)
+        self.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0
     }
 
     /// Note le mode que donnent les options d'ouverture `options`.
     pub fn set_mode(&self, options: u32) {
-        let synchronous = options & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0;
-        self.synchronous.store(synchronous, Ordering::Relaxed);
+        self.mode.store(options & FILE_MODE_OPTIONS, Ordering::Relaxed);
+    }
+
+    /// Son mode (FileModeInformation).
+    pub fn mode(&self) -> u32 {
+        self.mode.load(Ordering::Relaxed)
+    }
+
+    /// Sa position (FilePositionInformation) : celle qu'on lui a donnée ; les
+    /// lectures et les écritures ne la changent pas.
+    pub fn position(&self) -> u64 {
+        self.position.load(Ordering::Relaxed)
+    }
+
+    /// Lui donne la position `position`.
+    pub fn set_position(&self, position: u64) {
+        self.position.store(position, Ordering::Relaxed);
     }
 
     /// Son événement (FILE_OBJECT.Event).

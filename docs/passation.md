@@ -8,6 +8,20 @@
     ProcessVmCounters et le commit de SystemPerformanceInformation rendent ces valeurs.
   - **Vérifié** le 2027-01-01 : `memory-status` (nouveau) échoue sur le noyau d'avant et passe ici ; les tests hôte de `mm`.
   - **Pas fait** : un commit qui dépasse la mémoire n'est pas refusé ; les approximations sont dans `memoire.md`.
+- **Un programme peut placer le curseur : SetCursorPos** (`claude/win32k-set-cursor-pos`, M6, `win32k`, `ntoskrnl`, `abi` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 68). Troisième des écarts trouvés par la comparaison avec ReactOS.
+  - **Fait** : la routine 0x6F de NtUserCallTwoParam (`win32k::mouse::move_cursor`), avec les réponses de Windows 11 : point ramené
+    à l'écran, WM_MOUSEMOVE à la fenêtre, refus hors du bureau d'entrée.
+  - **Vérifié** le 2027-01-01 : `set-cursor-pos` (nouveau) échoue sur le noyau d'avant et passe ici.
+  - **Pas fait** : ClipCursor, qui n'a pas de handler. Le point n'est donc borné qu'à l'écran.
+- **`>nul` marche : le périphérique `NUL`** (`claude/io-peripherique-nul`, M5, `io`, `ntoskrnl`, `abi` ;
+  [`compat/m5-console.md`](compat/m5-console.md), étape 9). Premier des trois écarts trouvés par la comparaison avec ReactOS :
+  `cmd.exe` refusait toute redirection vers `nul`, et un fichier de commandes qui en contient échouait.
+  - **Fait** : `\Device\Null` (`io::null`), avec les réponses de Windows 11. Un pilote d'Io peut maintenant servir les lectures,
+    les écritures, les verrous et les informations de ses fichiers.
+  - **À savoir** : le lien `\??\NUL` vient de `smss`, qui le crée d'après la ruche SYSTEM. Le créer aussi dans le noyau ferait
+    échouer `smss` avant `PIPE` et `PRN`.
+  - **Vérifié** le 2027-01-01 : `null-device` (nouveau) échoue sur le noyau d'avant et passe ici ; les tests hôte d'`io`.
 - **Le chargeur ne s'arrête plus quand le firmware refuse un texte** (`claude/loader-console`, le chargeur, `xtask` ;
   [`compat/vbox.md`](compat/vbox.md#corrigé--le-chargeur-sarrêtait-quand-le-firmware-refuse-un-texte)). Vu le 2027-01-01 dans
   VirtualBox, un démarrage sur trente environ : Mino restait sur le logo, son journal fini par une panique de la crate `uefi`.
@@ -25,9 +39,9 @@
   - **Pas fait** : l'endurance et la mesure à quatre processeurs. Le mainteneur a trouvé la mesure trop longue. Un seul
     arrêt sur 35 runs ne dit pas que Mino est meilleur. Les scripts sont prêts, dans `E:\mino-vs-reactos`.
   - **Écarts de Mino trouvés en route**, chacun une tâche à part :
-    - le périphérique `NUL` : `>nul` échoue dans `cmd` ;
     - GlobalMemoryStatusEx rendait l'erreur 24 (corrigé depuis, ci-dessus) ;
-    - SetCursorPos est refusé (NtUserCallTwoParam 0x6F) ;
+    - le périphérique `NUL` : `>nul` échouait dans `cmd` (corrigé depuis, ci-dessus) ;
+    - SetCursorPos était refusé (NtUserCallTwoParam 0x6F ; corrigé depuis, ci-dessus) ;
     - plus de quarante services ou classes sans handler, listés dans le document.
 - **Un jeu qui dessine par petits morceaux n'attend plus la carte à chaque dessin** (`claude/icd-tampon-entier`, M8, l'ICD, `xtask`,
   `tests/native` ; [`compat/m8-carte-3d.md`](compat/m8-carte-3d.md#les-petits-dessins-et-deux-corrections-du-pilote)). Vu par le
@@ -142,7 +156,7 @@
   - **Vérifié** le 2026-12-31 : `copy-data` et `tray-icon` (nouveaux, AMD et Intel), qui échouent sur le noyau d'avant ; le premier
     passe aussi sur Windows 11.
   - **Pas fait** : les autres messages à pointeur entre processus (WM_SETTEXT, WM_GETTEXT), HWND_BROADCAST envoyé par un
-    programme, et SetCursorPos.
+    programme, et SetCursorPos (fait depuis, ci-dessus).
 - **Le scénario `logon` suit le nouveau bouton Démarrer** (`claude/logon-bouton-demarrer`, M6, tests ;
   [`compat/m6-affichage.md`](compat/m6-affichage.md#les-thèmes-visuels)). Il échouait dans la CI de `main` depuis les thèmes
   visuels (PR 399).
