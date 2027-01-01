@@ -108,6 +108,10 @@
 //!   user network cut off the host and the world, its frames recorded in
 //!   `net.pcap` of the run directory (M9, `net-ping`); without it, the guest
 //!   has no network card.
+//! - `net = usb`: the same network, whose card is the USB device `usb-net` of `usb =`
+//!   or `plug:`, which speaks RNDIS as a phone that shares its Internet does: without
+//!   one plugged in, the guest has no card. Its address ends with its place,
+//!   `52:54:00:12:34:02` for `usb0-2` (`usb-network`).
 //! - `frame = TEXT` (with `net`): the capture must have a frame that reads so
 //!   (`arp who-has 10.0.2.2 tell 10.0.2.15`, `xtask/src/pcap.rs`), one line
 //!   per frame, in order, others between them or not.
@@ -125,7 +129,7 @@
 //!   mouse, as a recent PC (`no-ps2`). `keys` then reach a USB keyboard only.
 //! - `usb = CONTROLLER DEVICE…`: the guest has a controller of USB ports, QEMU's
 //!   `qemu-xhci` or `nec-usb-xhci`, with these devices plugged in (`usb-kbd`,
-//!   `usb-mouse`, `usb-tablet`, `usb-hub`, `usb-storage`; `:full` after a keyboard,
+//!   `usb-mouse`, `usb-tablet`, `usb-hub`, `usb-storage`, `usb-net`; `:full` after a keyboard,
 //!   a mouse or a tablet for one of full speed);
 //!   one line per controller (M9, `usb-controllers`).
 //! - `vga = vmware`: the guest has the VMware SVGA II card of QEMU (`-vga
@@ -181,7 +185,7 @@ use std::net::SocketAddrV4;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::qemu::{Board, Cpu, DiskBus, Network, Vga};
+use crate::qemu::{Board, Card, Cpu, DiskBus, Network, UsbDevice, Vga};
 use crate::Result;
 
 /// The sound card of a scenario (`audio`).
@@ -261,8 +265,9 @@ pub struct Scenario {
     /// directory, or `audio = hda-duplex` (its duplex codec, an input that
     /// captures silence).
     pub audio: Option<Audio>,
-    /// The guest has a network card (`net = e1000`), its frames recorded.
-    pub net: bool,
+    /// What plays the guest's network card (`net = e1000`, `net = usb`), its frames
+    /// recorded.
+    pub net: Option<Card>,
     /// Where it finds the echo server of `xtask` (`echo = 10.0.2.100:7`,
     /// `crate::echo`), which serves one connection at a time.
     pub echo: Option<SocketAddrV4>,
@@ -468,11 +473,8 @@ pub enum Verdict {
 impl Scenario {
     /// The machine's network card, its frames recorded in `run_dir`.
     pub fn network(&self, run_dir: &Path) -> Network {
-        if self.net {
-            Network::Isolated { capture: run_dir.join(crate::pcap::FILE), echo: self.echo, http: self.http.clone() }
-        } else {
-            Network::None
-        }
+        let Some(card) = self.net else { return Network::None };
+        Network::Isolated { card, capture: run_dir.join(crate::pcap::FILE), echo: self.echo, http: self.http.clone() }
     }
 
     /// The scenario needs an accelerator of QEMU (`requires = accelerator`)
@@ -510,7 +512,7 @@ impl Scenario {
             ramdisk_free_mib: 0,
             smp: None,
             audio: None,
-            net: false,
+            net: None,
             echo: None,
             http: Vec::new(),
             frames: Vec::new(),
@@ -666,7 +668,8 @@ impl Scenario {
                     _ => return Err(format!("{}: unknown audio `{value}`", at())),
                 },
                 "net" => match value {
-                    "e1000" => sc.net = true,
+                    "e1000" => sc.net = Some(Card::E1000),
+                    "usb" => sc.net = Some(Card::Usb),
                     _ => return Err(format!("{}: unknown net `{value}`", at())),
                 },
                 "frame" => sc.frames.push(value.to_string()),
@@ -753,8 +756,12 @@ impl Scenario {
         if (!sc.sound.is_empty() || !sc.voices.is_empty()) && sc.audio != Some(Audio::Hda) {
             return Err(format!("{name}/{SCENARIO_FILE}: `sound` or `voice` without `audio = hda`"));
         }
-        if (!sc.frames.is_empty() || sc.echo.is_some() || !sc.http.is_empty()) && !sc.net {
-            return Err(format!("{name}/{SCENARIO_FILE}: `frame`, `echo` or `http` without `net = e1000`"));
+        if (!sc.frames.is_empty() || sc.echo.is_some() || !sc.http.is_empty()) && sc.net.is_none() {
+            return Err(format!("{name}/{SCENARIO_FILE}: `frame`, `echo` or `http` without `net`"));
+        }
+        let plugged = sc.usb.iter().any(|usb| usb.devices.iter().any(UsbDevice::is_phone));
+        if plugged && sc.net != Some(Card::Usb) {
+            return Err(format!("{name}/{SCENARIO_FILE}: `usb-net` without `net = usb`"));
         }
         // QEMU names what it forwards after its port alone.
         let mut ports: Vec<u16> = sc.http.iter().chain(&sc.echo).map(|server| server.port()).collect();
@@ -1209,12 +1216,18 @@ requires = userland
         let capture = Path::new("run").join("net.pcap");
         assert_eq!(
             scenario.network(Path::new("run")),
-            Network::Isolated { capture: capture.clone(), echo: None, http: vec![] }
+            Network::Isolated { card: Card::E1000, capture: capture.clone(), echo: None, http: vec![] }
         );
         assert!(Scenario::parse("x", frames).is_err(), "no `net`");
         let scenario = Scenario::parse("x", "expect = a\nnet = e1000\necho = 10.0.2.100:7").unwrap();
         let echo = Some("10.0.2.100:7".parse().unwrap());
-        assert_eq!(scenario.network(Path::new("run")), Network::Isolated { capture, echo, http: vec![] });
+        assert_eq!(
+            scenario.network(Path::new("run")),
+            Network::Isolated { card: Card::E1000, capture, echo, http: vec![] }
+        );
+        let phone = "expect = a\nframe = b\nusb = qemu-xhci usb-net\nnet = usb";
+        assert_eq!(Scenario::parse("x", phone).unwrap().net, Some(Card::Usb));
+        assert!(Scenario::parse("x", &phone.replace("net = usb", "net = e1000")).is_err(), "two cards, one network");
         let two = "expect = a\nnet = e1000\nhttp = 10.0.2.100:80\nhttp = 10.0.2.101:81";
         let scenario = Scenario::parse("x", two).unwrap();
         assert_eq!(scenario.http, ["10.0.2.100:80", "10.0.2.101:81"].map(|address| address.parse().unwrap()));

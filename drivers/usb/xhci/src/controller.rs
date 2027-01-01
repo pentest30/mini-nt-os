@@ -14,6 +14,7 @@ use crate::registers::Registers;
 use crate::ring::{Events, Ring, Trb, COMMAND_COMPLETION, NO_OP_COMMAND, PORT_STATUS_CHANGE, SUCCESS, TRANSFER_EVENT};
 use crate::{Failure, System};
 
+mod bulk;
 mod devices;
 mod endpoints;
 #[cfg(test)]
@@ -23,7 +24,8 @@ mod port;
 #[cfg(test)]
 mod tests;
 
-pub use devices::{Change, Device};
+pub use bulk::{RECEIVE_BYTES, SEND_BYTES};
+pub use devices::{Change, Device, REFUSED};
 pub use interrupts::Interrupts;
 pub(crate) use port::Ports;
 pub use port::{Port, Speed};
@@ -108,6 +110,7 @@ pub struct Controller<R: Registers, S: System> {
     contexts: Dma,
     /// The memory of devices that went.
     spare: Vec<Dma>,
+    spare_bulk: Vec<bulk::Memory>,
 }
 
 impl<R: Registers, S: System> Controller<R, S> {
@@ -164,6 +167,7 @@ impl<R: Registers, S: System> Controller<R, S> {
             slots: (0..=slots).map(|_| None).collect(),
             contexts: page.slice(CONTEXTS, (usize::from(slots) + 1) * 8),
             spare: Vec::new(),
+            spare_bulk: Vec::new(),
         };
         if !controller.wait_until(HALT_MS, |c| c.operational(USBSTS) & HALTED == 0) {
             return Err("it does not start");
@@ -228,7 +232,8 @@ impl<R: Registers, S: System> Controller<R, S> {
         self.operational(USBSTS) & (HOST_SYSTEM_ERROR | HOST_CONTROLLER_ERROR) == 0
     }
 
-    /// Reads the events that wait and acts on them.
+    /// Reads the events that wait and acts on them, then sends what the system has
+    /// for the devices ([`System::supply`]).
     ///
     /// # IRQL
     /// PASSIVE_LEVEL.
@@ -244,7 +249,7 @@ impl<R: Registers, S: System> Controller<R, S> {
             let interrupter = self.capabilities.runtime + INTERRUPTER;
             self.registers.write64(interrupter + ERDP, self.events.dequeue() | HANDLER_BUSY);
             if !some {
-                return;
+                return self.supply();
             }
         }
     }
@@ -259,7 +264,10 @@ impl<R: Registers, S: System> Controller<R, S> {
     }
 
     /// Serves the events for `milliseconds`, or until the controller stops.
-    fn pause(&mut self, milliseconds: u64) {
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL. Waits.
+    pub fn pause(&mut self, milliseconds: u64) {
         self.wait_until(milliseconds, |c| !c.works());
     }
 

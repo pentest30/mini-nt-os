@@ -169,6 +169,12 @@ impl Wire {
         Self { port, buffer: Box::new([0; MAXIMUM_FRAME]), looked: None }
     }
 
+    /// Changes the card for `link`: what the old one sent and heard is forgotten.
+    pub(crate) fn plug(&mut self, link: Box<dyn Link>) {
+        let address = link.address();
+        *self = Self::new(Some(link), address);
+    }
+
     /// The stack's addresses change to `own`, and it forgets its neighbours; those
     /// of the same addresses are told all the same ([`Wire::heard`]).
     pub(crate) fn set_own(&mut self, own: Vec<Ipv4Addr>) {

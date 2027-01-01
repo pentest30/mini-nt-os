@@ -327,7 +327,10 @@ pub struct UsbDevice {
 }
 
 impl UsbDevice {
-    const MODELS: [&str; 5] = ["usb-kbd", "usb-mouse", "usb-tablet", "usb-storage", "usb-hub"];
+    const MODELS: [&str; 6] = ["usb-kbd", "usb-mouse", "usb-tablet", "usb-storage", "usb-hub", Self::PHONE];
+    /// A network card that speaks RNDIS, as a phone that shares its Internet: it
+    /// takes the network of the scenario (`net = usb`).
+    const PHONE: &str = "usb-net";
 
     pub fn parse(word: &str) -> Result<Self> {
         let (model, full_speed) = match word.strip_suffix(":full") {
@@ -342,12 +345,21 @@ impl UsbDevice {
 
     /// QEMU's description of the device, plugged into the controller of the place
     /// `id` ([`usb_place`]), whose name it takes. A stick holds nothing
-    /// ([`EMPTY_STICK`]).
+    /// ([`EMPTY_STICK`]); the address of a phone ends with the number of its place.
     pub fn describe(&self, id: &str) -> String {
-        let controller = id.split('-').next().unwrap_or(id);
+        let (controller, place) = id.split_once('-').unwrap_or((id, "0"));
         let speed = if self.full_speed { ",usb_version=1" } else { "" };
-        let drive = if self.model == "usb-storage" { ",drive=stick" } else { "" };
-        format!("{},id={id},bus={controller}.0{speed}{drive}", self.model)
+        let more = match self.model.as_str() {
+            "usb-storage" => String::from(",drive=stick"),
+            Self::PHONE => format!(",netdev=net,mac=52:54:00:12:34:{place:0>2}"),
+            _ => String::new(),
+        };
+        format!("{},id={id},bus={controller}.0{speed}{more}", self.model)
+    }
+
+    /// Whether it is a phone, which needs the network of `net = usb`.
+    pub fn is_phone(&self) -> bool {
+        self.model == Self::PHONE
     }
 }
 
@@ -414,7 +426,16 @@ pub enum Network {
     /// recorded in the file `capture`; `echo` and `http`: where the guest finds
     /// the echo server and the HTTP server of `xtask` (`crate::echo`,
     /// `crate::http`), if it does.
-    Isolated { capture: PathBuf, echo: Option<SocketAddrV4>, http: Vec<SocketAddrV4> },
+    Isolated { card: Card, capture: PathBuf, echo: Option<SocketAddrV4>, http: Vec<SocketAddrV4> },
+}
+
+/// What plays the card of a scenario.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Card {
+    /// The 82540EM, on PCI.
+    E1000,
+    /// A `usb-net`, if one is plugged in ([`UsbDevice`]).
+    Usb,
 }
 
 /// The codec of the sound card, and where its sound goes.
@@ -509,7 +530,7 @@ impl Machine {
             Network::Open => {
                 cmd.args(["-nic", "user,model=e1000"]);
             }
-            Network::Isolated { capture, echo, http } => {
+            Network::Isolated { card, capture, echo, http } => {
                 let capture = capture.display().to_string().replace(',', ",,");
                 let mut network = String::from("user,id=net,restrict=on");
                 if let Some(guest) = echo {
@@ -521,7 +542,9 @@ impl Machine {
                     network += &format!(",guestfwd=tcp:{guest}-tcp:{}", crate::http::start()?);
                 }
                 cmd.args(["-netdev", &network]);
-                cmd.args(["-device", &format!("e1000,netdev=net,mac={GUEST_MAC}")]);
+                if *card == Card::E1000 {
+                    cmd.args(["-device", &format!("e1000,netdev=net,mac={GUEST_MAC}")]);
+                }
                 // A download fills the capture: the headers of its frames do.
                 let most = if !http.is_empty() { format!(",maxlen={HEADERS}") } else { String::new() };
                 cmd.arg("-object").arg(format!("filter-dump,id=capture,netdev=net,file={capture}{most}"));
@@ -960,7 +983,7 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 #[cfg(test)]
 mod tests {
     use super::{
-        accelerator, check_ramdisk, outside_end, parse_smp, ramdisk_max_bytes, whpx_failures, Board, CdDrive,
+        accelerator, check_ramdisk, outside_end, parse_smp, ramdisk_max_bytes, whpx_failures, Board, Card, CdDrive,
         CoreClass, Cpu, DiskBus, Firmware, Machine, Network, Options, Usb, Vga, DEFAULT_MEMORY_MB,
     };
     use std::path::PathBuf;
@@ -1131,19 +1154,24 @@ mod tests {
     fn the_network_card_of_a_scenario_is_cut_off_and_recorded() {
         let with = |network| arguments_of(None, 1, Vga::Standard, network);
         let pair = |arguments: &[String], a: &str, b: &str| arguments.windows(2).any(|pair| pair == [a, b]);
+        let isolated =
+            |card, capture: &str, echo, http| Network::Isolated { card, capture: capture.into(), echo, http };
         assert!(pair(&with(Network::None), "-nic", "none"), "QEMU gives a card, open to the host, by default");
-        let isolated = with(Network::Isolated { capture: PathBuf::from("a,b/net.pcap"), echo: None, http: vec![] });
-        assert!(pair(&isolated, "-netdev", "user,id=net,restrict=on"), "{isolated:?}");
-        assert!(pair(&isolated, "-device", "e1000,netdev=net,mac=52:54:00:12:34:56"), "{isolated:?}");
+        let usb = with(isolated(Card::Usb, "net.pcap", None, vec![]));
+        assert!(pair(&usb, "-netdev", "user,id=net,restrict=on"), "{usb:?}");
+        assert!(!usb.iter().any(|argument| argument.contains("e1000")), "{usb:?}");
+        let recorded = with(isolated(Card::E1000, "a,b/net.pcap", None, vec![]));
+        assert!(pair(&recorded, "-netdev", "user,id=net,restrict=on"), "{recorded:?}");
+        assert!(pair(&recorded, "-device", "e1000,netdev=net,mac=52:54:00:12:34:56"), "{recorded:?}");
         let dump = "filter-dump,id=capture,netdev=net,file=a,,b/net.pcap";
-        assert!(pair(&isolated, "-object", dump), "{isolated:?}");
+        assert!(pair(&recorded, "-object", dump), "{recorded:?}");
         assert!(pair(&with(Network::Open), "-nic", "user,model=e1000"));
         let echo = Some(crate::echo::parse("10.0.2.100:7").unwrap());
-        let echoed = with(Network::Isolated { capture: PathBuf::from("net.pcap"), echo, http: vec![] });
+        let echoed = with(isolated(Card::E1000, "net.pcap", echo, vec![]));
         let start = "user,id=net,restrict=on,guestfwd=tcp:10.0.2.100:7-tcp:127.0.0.1:";
         assert!(echoed.iter().any(|argument| argument.starts_with(start)), "{echoed:?}");
         let http = ["10.0.2.100:80", "10.0.2.101:81"].map(|address| crate::echo::parse(address).unwrap()).to_vec();
-        let served = with(Network::Isolated { capture: PathBuf::from("net.pcap"), echo: None, http });
+        let served = with(isolated(Card::E1000, "net.pcap", None, http));
         let start = "user,id=net,restrict=on,guestfwd=tcp:10.0.2.100:80-tcp:127.0.0.1:";
         assert!(served.iter().any(|argument| argument.starts_with(start)), "{served:?}");
         assert!(served.iter().any(|argument| argument.contains(",guestfwd=tcp:10.0.2.101:81-tcp:")), "{served:?}");

@@ -159,7 +159,7 @@ pub fn start(controller: &mut Controller<Mmio, Kernel>, slot: u8) -> Result<Vec<
         return Ok(Vec::new());
     }
     let inputs: Vec<InterruptIn> = found.iter().map(|&(_, input)| input).collect();
-    controller.configure(slot, &inputs)?;
+    controller.configure(slot, &inputs, None)?;
     let mut names = Vec::new();
     for (interface, input) in found {
         let Some((kind, longest)) = identify(controller, slot, &interface) else { continue };

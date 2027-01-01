@@ -99,7 +99,8 @@ fn register(
     };
     let instance_id = card.instance_id();
     pnp::register_instance(&pnp::Instance {
-        device: &card,
+        id: &instance_id,
+        hardware_ids: &card.hardware_ids(),
         class: "MEDIA",
         class_guid: GUID_DEVCLASS_MEDIA,
         driver: None,
