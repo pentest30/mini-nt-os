@@ -1869,8 +1869,7 @@ finit qu'au relâchement du bouton gauche, à Entrée ou à Échap.
 Pas encore : le cadre en pointillés (sans le contenu), WM_MOVING et WM_SIZING, WH_MSGFILTER (MSGF_SIZE) dans les
 boucles, le curseur borné à la zone de travail (ReactOS borne le point à SPI_GETWORKAREA), un coin choisi au clavier
 (ReactOS ne prend qu'un bord), le déplacement d'une fenêtre agrandie (ReactOS le permet pour la détacher de son bord ;
-Move y est grisé), SetCursorPos des applications (TWOPARAM_ROUTINE_SETCURSORPOS, que `mouse::set_cursor_pos`
-servira).
+Move y est grisé). SetCursorPos des applications : fait, étape 68.
 
 Le banc d'essai : `tests/native/kbdmove1.c` (`KBDMOVE1.EXE`, MinGW), scénario `keyboard-move`, à la place de
 `winlogon.exe`. W (100, 100, 400 × 300), un dialogue D sans cadre épais, une fenêtre cachée H. SC_SIZE à D et SC_MOVE
@@ -3034,7 +3033,7 @@ processus finisse, Windows 11 perd les données reçues ; Mino les reprend, car 
 
 - Les autres messages à pointeur vers un autre processus (WM_SETTEXT, WM_GETTEXT).
 - HWND_BROADCAST envoyé par un programme, par lequel `explorer` annonce une nouvelle barre des tâches (« TaskbarCreated »).
-- SetCursorPos d'un programme (NtUserCallTwoParam 0x6F) : la souris ne bouge pas. `tray-icon` ne s'en sert donc pas, QEMU amène la
+- SetCursorPos d'un programme (NtUserCallTwoParam 0x6F) : la souris ne bougeait pas (fait depuis, étape 68). `tray-icon` ne s'en sert donc pas, QEMU amène la
   souris sur l'icône. `win32k::mouse::set_cursor_pos` existe déjà, pour déplacer une fenêtre au clavier.
 
 ## Étape 67 : les polygones, les ellipses et les régions de millions de rectangles
@@ -3102,3 +3101,25 @@ d'avant : l'ancien calcul et le nouveau, comparés sur 600 000 polygones au hasa
   objets (étape 62).
 
 Le scénario `polygon-big` fait ces appels l'un après l'autre. Après chaque étape, il dessine dans un petit bitmap et le relit.
+
+## Étape 68 : SetCursorPos
+
+La [comparaison avec ReactOS](mino-vs-reactos.md) l'a montré le 2026-12-31 : SetCursorPos rendait FALSE et le curseur ne
+bougeait pas. `user32` appelle NtUserCallTwoParam avec la routine 0x6F, `TWOPARAM_ROUTINE_SETCURSORPOS`, celle qui suit
+SETCARETPOS (0x6E) dans l'énumération de ReactOS ; win32k ne la connaissait pas.
+
+| Cas | Ce que fait Mino (`win32k::mouse::move_cursor`), comme Windows 11 |
+|---|---|
+| Un point de l'écran | le curseur y va, GetCursorPos le rend, et la fenêtre qui a la capture, sinon celle sous le curseur, reçoit un WM_MOUSEMOVE |
+| Un point hors de l'écran | ramené au bord le plus proche, même pour les plus grandes valeurs |
+| Le point où il est déjà | un WM_MOUSEMOVE quand même. ReactOS n'en envoie pas |
+| Un thread dont le bureau n'est pas le bureau d'entrée | FALSE, la dernière erreur inchangée, et le curseur reste |
+
+Pas encore :
+
+- **ClipCursor.** Windows 11 borne aussi le point au rectangle de ClipCursor. NtUserClipCursor et NtUserGetClipCursor n'ont pas
+  de handler dans Mino : il n'y a donc pas de rectangle à respecter, ni ici ni pour un mouvement de la souris ;
+- GetCursorPos depuis un autre bureau : Windows 11 le refuse (`ERROR_ACCESS_DENIED`), Mino rend la place du curseur ;
+- les crochets WH_MOUSE_LL ne voient pas ce mouvement.
+
+Test : le scénario `set-cursor-pos` (`tests/native/setcur1.c`).
