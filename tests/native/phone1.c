@@ -6,8 +6,11 @@
 
    - Before the phone: no card at all (unless it was there at boot).
    - The phone comes: the DHCP service asks for an address by it, and a download of
-     1 MiB is right, byte for byte; so is 1 MiB sent to the echo server while it
-     comes back.
+     1 MiB is right, byte for byte; so are messages of 1 to SIZES bytes sent to the
+     echo server, each once the last one is back, then 1 MiB while it comes back.
+     Among so many sizes in a row, some make a USB transfer of whole packets, whose
+     end a phone does not see like the others: after one that it reads wrong, none
+     goes.
    - It goes while a program waits for data: the connection is cut, the address is
      gone, and nothing leaves (WSAENETUNREACH).
    - Another one comes, whose Ethernet address is another: another address of the
@@ -28,6 +31,8 @@
 #define SERVER 0x0A000264 /* 10.0.2.100: HTTP at the ports 80 and 81, echo at 7 */
 #define STEP 0x9E3779B1u
 #define LENGTH 0x100000
+/* Two packets of USB at full speed: 64 bytes each. */
+#define SIZES 128
 
 #define FAIL(format, ...)                                                                                              \
     do {                                                                                                               \
@@ -117,15 +122,40 @@ static DWORD WINAPI send_words(void *stream)
     return 0;
 }
 
-/* Sends LENGTH bytes to the echo server, as fast as it takes them, and checks what
-   comes back. */
+/* Messages of each size, one at a time. */
+static void echo_sizes(SOCKET stream)
+{
+    int size, have, got, i;
+    for (size = 1; size <= SIZES; size++) {
+        for (i = 0; i < size; i++) data[i] = (unsigned char)(size ^ i);
+        NEED(send(stream, (char *)data, size, 0) == size, "send");
+        memset(data, 0, size);
+        for (have = 0; have < size; have += got) {
+            struct timeval limit = {10, 0};
+            fd_set ready;
+            FD_ZERO(&ready);
+            FD_SET(stream, &ready);
+            if (select(0, &ready, 0, 0, &limit) != 1) FAIL("a message of %d bytes does not come back", size);
+            got = recv(stream, (char *)data + have, size - have, 0);
+            if (got <= 0) FAIL("recv: %d after %d bytes of %d (error %d)", got, have, size, WSAGetLastError());
+        }
+        for (i = 0; i < size; i++)
+            if (data[i] != (unsigned char)(size ^ i)) FAIL("byte %d of %d", i, size);
+    }
+    DbgPrint(TAG "messages of 1 to %d bytes come back\n", SIZES);
+}
+
+/* Small messages to the echo server, then LENGTH bytes as fast as it takes them; what
+   comes back is checked. */
 static void echo(void)
 {
     struct sockaddr_in address = server(7);
     SOCKET stream = socket(AF_INET, SOCK_STREAM, 0);
-    DWORD start = GetTickCount(), i;
+    DWORD start, i;
     int have = 0, got;
     NEED(connect(stream, (struct sockaddr *)&address, sizeof(address)) == 0, "connect to the echo server");
+    echo_sizes(stream);
+    start = GetTickCount();
     NEED(CreateThread(0, 0, send_words, (void *)stream, 0, 0) != 0, "CreateThread");
     for (; have < LENGTH; have += got) {
         got = recv(stream, (char *)data + have, LENGTH - have, 0);

@@ -5,8 +5,8 @@
   du mainteneur n'a pas de prise réseau, et sa carte Wi-Fi n'a que la première étape de son pilote.
   - **Fait** : les transferts en gros de xHCI, le protocole RNDIS (écrit d'après la documentation publiée), une carte qui arrive
     et repart sous la pile (`net::Stack::plug`, `unplug`), une seule à la fois.
-  - **Vérifié** : `usb-network` et `usb-network-boot` (nouveaux, le `usb-net` de QEMU) ; les tests hôte. **Pas encore avec un
-    vrai téléphone.**
+  - **Vérifié** : `usb-network` et `usb-network-boot` (nouveaux, le `usb-net` de QEMU) ; les tests hôte ; à la main, Firefox sur
+    le vrai Internet. **Pas encore avec un vrai téléphone.**
   - **Suite** : l'essai avec le téléphone du mainteneur ; CDC-NCM s'il ne parle pas RNDIS. Le Wi-Fi pourra prendre la même
     place dans la pile, et les transferts en gros serviront au stockage USB.
 - **Le chargeur prend un disque RAM de 512 Mio** (`claude/disque-ram-applications`, le chargeur, `abi`, `xtask` ;

@@ -37,6 +37,8 @@ const FILTER: u32 = 1 << 0 | 1 << 2 | 1 << 3;
 /// third word.
 const HEADER: usize = 44;
 const PLACES_FROM: usize = 8;
+/// What may separate the two: a place is a multiple of four bytes.
+const PADDING: usize = 4;
 
 /// How often an answer is asked for, and how many times.
 const PAUSE_MS: u64 = 20;
@@ -158,30 +160,32 @@ pub fn unwrap(transfer: &[u8], mut give: impl FnMut(&[u8])) {
 /// Writes `frame`, of [`MAXIMUM_FRAME`] bytes at most, as a transfer for a card that
 /// takes packets of `packet` bytes, at the beginning of `transfer`; its length.
 ///
+/// A transfer of whole packets would not end. The documentation ends it by a byte
+/// after the message, which the message does not count ("USB Short Packets"); but
+/// QEMU keeps this byte as the first of the next message, and reads none right any
+/// more. So the frame begins four bytes further, in a message that counts them: the
+/// transfer is never of whole packets, and nothing follows its message.
+///
 /// # IRQL
 /// Any.
 ///
 /// # Panics
 /// If `transfer` is too short: [`MAXIMUM_TRANSFER`].
 pub fn wrap(frame: &[u8], packet: u16, transfer: &mut [u8]) -> usize {
-    let length = HEADER + frame.len();
-    transfer[..HEADER].fill(0);
-    let words = [PACKET, length as u32, (HEADER - PLACES_FROM) as u32, frame.len() as u32];
+    let whole = (HEADER + frame.len()).is_multiple_of(usize::from(packet));
+    let start = if whole { HEADER + PADDING } else { HEADER };
+    let length = start + frame.len();
+    transfer[..start].fill(0);
+    let words = [PACKET, length as u32, (start - PLACES_FROM) as u32, frame.len() as u32];
     for (place, word) in transfer.chunks_exact_mut(4).zip(words) {
         place.copy_from_slice(&word.to_le_bytes());
     }
-    transfer[HEADER..length].copy_from_slice(frame);
-    if !length.is_multiple_of(usize::from(packet)) {
-        return length;
-    }
-    // A transfer of whole packets would not end: one more byte, which the message
-    // does not count ("USB Short Packets").
-    transfer[length] = 0;
-    length + 1
+    transfer[start..length].copy_from_slice(frame);
+    length
 }
 
 /// The longest transfer that [`wrap`] writes.
-pub const MAXIMUM_TRANSFER: usize = HEADER + MAXIMUM_FRAME + 1;
+pub const MAXIMUM_TRANSFER: usize = HEADER + PADDING + MAXIMUM_FRAME;
 
 #[cfg(test)]
 mod tests {
@@ -364,7 +368,9 @@ mod tests {
                 let mut transfer = [0xEE; MAXIMUM_TRANSFER];
                 let written = wrap(&frame, packet, &mut transfer);
                 assert!(!written.is_multiple_of(usize::from(packet)), "the device would wait for more");
-                assert!(written - (HEADER + length) <= 1);
+                // Nothing after the message: QEMU would take it for the next one.
+                assert_eq!(word(&transfer, 4), Some(written as u32), "{length} bytes, packets of {packet}");
+                assert!(word(&transfer, 8).is_some_and(|place| place.is_multiple_of(4)));
                 assert_eq!(frames(&transfer[..written]), [frame]);
             }
         }

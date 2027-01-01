@@ -31,6 +31,7 @@ expect = [phone] no card: waiting for a phone
 expect = network card (RNDIS), address 52:54:00:12:34:01
 expect = [phone] the first phone: 52-54-00-12-34-01, address 10.0.2.15
 expect = [phone] 1048576 bytes, each right
+expect = [phone] messages of 1 to 128 bytes come back
 expect = [phone] 1048576 bytes sent and back, each right
 expect = : unplugged
 expect = [phone] its address is gone
