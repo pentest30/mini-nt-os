@@ -576,6 +576,10 @@ ESP=00210000",
             usb_command("plug:usb1-1=usb-storage").as_deref(),
             Some("device_add usb-storage,id=usb1-1,bus=usb1.0,drive=stick")
         );
+        assert_eq!(
+            usb_command("plug:usb0-2=usb-net").as_deref(),
+            Some("device_add usb-net,id=usb0-2,bus=usb0.0,netdev=net,mac=52:54:00:12:34:02")
+        );
         assert_eq!(usb_command("unplug:usb0-3").as_deref(), Some("device_del usb0-3"));
         assert_eq!(usb_command("plug:usb0-3=e1000"), None);
         assert_eq!(usb_command("p"), None, "a key");

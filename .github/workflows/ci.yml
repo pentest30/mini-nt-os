@@ -335,6 +335,16 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: the Internet of a phone plugged in by USB, pulled out, then another (M9, AMD + Intel)
+            args: --scenario usb-network
+            userland: true
+            native: true
+            fsck: true
+          - name: the Internet of a phone plugged in before the computer started (M9, AMD + Intel)
+            args: --scenario usb-network-boot
+            userland: true
+            native: true
+            fsck: true
           - name: the network card in the window "Network Connections" (M9, AMD + Intel)
             args: --scenario network-connections
             userland: true

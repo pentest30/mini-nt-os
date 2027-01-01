@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 use hal::dma::Dma;
 
+use super::bulk::Pipes;
 use super::endpoints::Endpoint;
 use super::{memory, write64, Controller, Speed};
 use crate::descriptors::{self, CONFIGURATION, CONFIGURATION_BYTES, DEVICE, DEVICE_BYTES};
@@ -35,6 +36,7 @@ const SETUP: u32 = 2;
 const DATA: u32 = 3;
 const STATUS: u32 = 4;
 const IMMEDIATE: u32 = 1 << 6;
+const DATA_FOLLOWS_OUT: u32 = 2 << 16;
 const DATA_FOLLOWS_IN: u32 = 3 << 16;
 const IN: u32 = 1 << 16;
 const EVENT_WANTED: u32 = 1 << 5;
@@ -67,6 +69,8 @@ const PORT_RESET_MS: u64 = 500;
 const RECOVERY_MS: u64 = 10;
 /// How long a request may take.
 const REQUEST_MS: u64 = 1000;
+/// Why a request fails that the device answered by a refusal (a stall).
+pub const REFUSED: Failure = "it refuses a request";
 /// How many times a device is reset before it is left alone.
 const TRIES: usize = 3;
 
@@ -89,6 +93,7 @@ pub(super) struct Slot {
     /// Once it is known.
     pub(super) device: Option<Device>,
     pub(super) endpoints: Vec<Endpoint>,
+    pub(super) bulk: Option<Pipes>,
 }
 
 /// The request being executed: its two last blocks, how much of the data did
@@ -177,6 +182,7 @@ impl<R: Registers, S: System> Controller<R, S> {
         if disabled.is_ok_and(|event| event.code() == SUCCESS) {
             write64(&self.contexts, usize::from(slot) * 8, 0);
             self.spare.push(gone.memory);
+            self.spare_bulk.extend(gone.bulk.map(|pipes| pipes.memory));
         }
     }
 
@@ -247,7 +253,7 @@ impl<R: Registers, S: System> Controller<R, S> {
         let control = Ring::new(block.slice(CONTROL_RING, CONTROL_RING_BYTES));
         let start = control.position();
         self.slots[usize::from(slot)] =
-            Some(Slot { memory: block, control, port, speed, device: None, endpoints: Vec::new() });
+            Some(Slot { memory: block, control, port, speed, device: None, endpoints: Vec::new(), bulk: None });
 
         // The packets of endpoint 0, before the device tells: 8 bytes is what
         // all those of full speed accept for the first ones.
@@ -343,7 +349,31 @@ impl<R: Registers, S: System> Controller<R, S> {
     /// # IRQL
     /// PASSIVE_LEVEL. Waits.
     pub fn request(&mut self, slot: u8, setup: [u8; 6], length: usize) -> Result<Vec<u8>, Failure> {
-        let length = length.min(BROUGHT_BYTES);
+        let came = self.exchange(slot, setup, length.min(BROUGHT_BYTES), true)?;
+        let mut bytes = alloc::vec![0; came];
+        self.slot(slot)?.memory.slice(BROUGHT, BROUGHT_BYTES).copy_out(0, &mut bytes);
+        Ok(bytes)
+    }
+
+    /// Sends the request `setup` to the device of `slot`, as
+    /// [`Controller::request`] does, with `data`, a page at most.
+    ///
+    /// # Errors
+    /// The device refuses, or does not answer.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL. Waits.
+    pub fn send_request(&mut self, slot: u8, setup: [u8; 6], data: &[u8]) -> Result<(), Failure> {
+        if data.len() > BROUGHT_BYTES {
+            return Err("it is asked too much");
+        }
+        self.slot(slot)?.memory.slice(BROUGHT, BROUGHT_BYTES).copy_in(0, data);
+        self.exchange(slot, setup, data.len(), false).map(drop)
+    }
+
+    /// The three stages of a request, whose `length` bytes of data come (`brings`)
+    /// or go; how many did.
+    fn exchange(&mut self, slot: u8, setup: [u8; 6], length: usize, brings: bool) -> Result<usize, Failure> {
         let used = self.slot(slot)?;
         let brought = used.memory.slice(BROUGHT, BROUGHT_BYTES);
         let [kind, request, value_low, value_high, index_low, index_high] = setup;
@@ -351,17 +381,22 @@ impl<R: Registers, S: System> Controller<R, S> {
         block.0[0] = u32::from_le_bytes([kind, request, value_low, value_high]);
         block.0[1] = u32::from(u16::from_le_bytes([index_low, index_high])) | (length as u32) << 16;
         block.0[2] = 8;
-        block.0[3] |= IMMEDIATE | if length != 0 { DATA_FOLLOWS_IN } else { 0 };
+        block.0[3] |= IMMEDIATE
+            | match (length, brings) {
+                (0, _) => 0,
+                (_, true) => DATA_FOLLOWS_IN,
+                (_, false) => DATA_FOLLOWS_OUT,
+            };
         used.control.push(block);
         let data = (length != 0).then(|| {
             let mut block = Trb::new(DATA).with_address(brought.physical);
             block.0[2] = length as u32;
-            block.0[3] |= IN | EVENT_WANTED | EVENT_IF_SHORT;
+            block.0[3] |= if brings { IN | EVENT_WANTED | EVENT_IF_SHORT } else { 0 };
             used.control.push(block)
         });
         let mut block = Trb::new(STATUS);
         // The last stage goes the other way.
-        block.0[3] |= EVENT_WANTED | if length == 0 { IN } else { 0 };
+        block.0[3] |= EVENT_WANTED | if length == 0 || !brings { IN } else { 0 };
         let status = used.control.push(block);
 
         self.request = Some(Request { slot, data, status, missing: length as u32, end: None });
@@ -369,14 +404,11 @@ impl<R: Registers, S: System> Controller<R, S> {
         self.wait_until(REQUEST_MS, |c| c.request.as_ref().is_none_or(|request| request.end.is_some()));
         let request = self.request.take().ok_or("it does not answer")?;
         if request.end == Some(SUCCESS) {
-            let came = length - (request.missing as usize).min(length);
-            let mut bytes = alloc::vec![0; came];
-            brought.copy_out(0, &mut bytes);
-            return Ok(bytes);
+            return Ok(length - (request.missing as usize).min(length));
         }
         let next = self.slot(slot)?.control.position();
         self.restart(slot, CONTROL, next)?;
-        Err(if request.end.is_some() { "it refuses a request" } else { "it does not answer" })
+        Err(if request.end.is_some() { REFUSED } else { "it does not answer" })
     }
 
     /// Makes an endpoint of `slot` go on at `next` in its ring, after a transfer

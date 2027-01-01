@@ -380,6 +380,7 @@ dependencies = [
  "rtw8852be",
  "se",
  "usbhid",
+ "usbnet",
  "vboxmouse",
  "vmsvga",
  "win32k",
@@ -684,6 +685,10 @@ version = "0.1.0"
 dependencies = [
  "abi",
 ]
+
+[[package]]
+name = "usbnet"
+version = "0.1.0"
 
 [[package]]
 name = "vboxmouse"
