@@ -38,6 +38,7 @@ members = [
     "libs/pe",
     "libs/regf",
     "libs/glyph",
+    "libs/wlan",
     "tools/pe-inspect",
     "tools/syscall-gen",
     "tools/mkfat",

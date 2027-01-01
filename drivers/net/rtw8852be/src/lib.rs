@@ -9,8 +9,9 @@
 //! retrouve dans l'original.
 //!
 //! Le pilote sait allumer la carte, lui envoyer son firmware, lire ce que
-//! l'usine y a gravé, et l'éteindre ([`examine`]). Pas encore : la radio, la
-//! recherche de réseaux, WPA2, les trames.
+//! l'usine y a gravé, mettre sa radio en réception, écouter un canal de la
+//! bande 2,4 GHz ([`Listener`]), et l'éteindre ([`examine`]). Pas encore :
+//! émettre, et donc rejoindre un réseau.
 
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -22,17 +23,26 @@ mod efuse;
 pub mod firmware;
 mod io;
 mod load;
+mod mac;
 mod pcie;
+mod phy;
 mod power;
+mod radio;
+mod receive;
 mod regs;
+#[cfg(test)]
+mod replay;
+mod tables;
 #[cfg(test)]
 mod tests;
 
 use hal::pci::{self, Function};
 
-pub use efuse::Efuse;
+pub use efuse::{Efuse, Offsets};
 pub use io::{Failure, Mmio, Registers, REGISTER_BYTES};
 pub use pcie::{Memory, COMMANDS_BYTES, RECEIVE_BYTES, RINGS_BYTES};
+pub use radio::CHANNELS;
+pub use receive::{Receiver, FRAME_BYTES};
 
 use io::{extract, Access};
 use regs::*;
@@ -94,27 +104,112 @@ pub fn revision(io: &impl Registers) -> u8 {
     extract(B_AX_CHIP_VER_MASK, io.read32(R_AX_SYS_CFG1)) as u8
 }
 
-/// Allume la carte, y fait démarrer `image`, lit son efuse, puis l'éteint,
-/// qu'une étape ait échoué ou non.
+/// La carte allumée, sa radio en réception.
+pub struct Listener<'a, R> {
+    io: &'a R,
+    radio: radio::Radio,
+    receiver: Receiver<'a>,
+}
+
+impl<R: Registers> Listener<'_, R> {
+    /// Accorde la radio sur `channel` ([`CHANNELS`]), et oublie ce qui reste du
+    /// canal d'avant.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL. Occupe le processeur quelques millisecondes.
+    pub fn tune(&mut self, channel: u8) -> Result<(), Failure> {
+        if !CHANNELS.contains(&channel) {
+            return Err(Failure { step: "no such channel", register: 0, value: u32::from(channel) });
+        }
+        self.radio.tune(self.io, channel);
+        self.receiver.poll(self.io, &mut |_, _| {});
+        self.receiver.release(&mut |_, _| {}, None);
+        mac::check_firmware(self.io)
+    }
+
+    /// Écoute pendant `microseconds`, et donne à `hear` les trames entendues,
+    /// sans leur somme de contrôle, avec leur force en dBm quand la carte l'a
+    /// dite.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL. Occupe le processeur pendant tout ce temps.
+    pub fn listen(&mut self, microseconds: u32, mut hear: impl FnMut(&[u8], Option<i8>)) {
+        for _ in 0..microseconds / POLL {
+            self.receiver.poll(self.io, &mut hear);
+            self.io.pause(POLL);
+        }
+        self.receiver.release(&mut hear, None);
+    }
+
+    /// Combien de paquets la carte a donnés depuis le début.
+    ///
+    /// # IRQL
+    /// Tous.
+    pub fn packets(&self) -> u32 {
+        self.receiver.heard()
+    }
+}
+
+/// Le temps entre deux lectures de l'anneau de réception, en microsecondes.
+const POLL: u32 = 200;
+
+/// Ce que [`examine`] rend : ce que la carte dit d'elle, et ce que `work` a
+/// fait de sa radio, ou ce qui l'a empêchée de marcher.
+pub type Examined<T> = (Findings, Result<T, Failure>);
+
+/// Allume la carte, y fait démarrer `image`, lit son efuse, met sa radio en
+/// réception, la confie à `work`, puis l'éteint, qu'une étape ait échoué ou
+/// non.
 ///
 /// # IRQL
 /// PASSIVE_LEVEL. Occupe le processeur le temps des attentes de la carte (une
 /// fraction de seconde ; des secondes si elle ne répond pas).
-pub fn examine(io: &impl Registers, memory: &Memory, image: &firmware::Image) -> Result<Findings, Failure> {
+pub fn examine<R: Registers, T>(
+    io: &R,
+    memory: &Memory,
+    image: &firmware::Image,
+    work: impl FnOnce(&Findings, &mut Listener<R>) -> Result<T, Failure>,
+) -> Result<Examined<T>, Failure> {
     pcie::silence(io);
     let found = power::on(io).and_then(|()| {
         let revision = revision(io);
         load::load(io, memory, image)?;
         Ok(Findings { revision, efuse: efuse::read(io, revision)? })
     });
+    let found = found.map(|found| {
+        let worked = start_radio(io, &found).and_then(|radio| {
+            phy::check_radio(io)?;
+            let mut listener = Listener { io, radio, receiver: Receiver::new(memory) };
+            work(&found, &mut listener)
+        });
+        (found, worked)
+    });
     // La carte ne touche plus à `memory` : arrêtée, puis éteinte.
     let stopped = pcie::stop(io);
     io.clear32(R_AX_PLATFORM_ENABLE, B_AX_WCPU_EN);
-    if let Ok(found) = &found {
+    if let Ok((found, _)) = &found {
         power::prepare(io, found.efuse.rfe_type);
     }
     let off = power::off(io);
     let found = found?;
     stopped.and(off)?;
     Ok(found)
+}
+
+/// Met la radio en réception, le firmware en marche (`rtw89_core_start`).
+fn start_radio(io: &impl Registers, found: &Findings) -> Result<radio::Radio, Failure> {
+    let chip = phy::Chip { rfe_type: found.efuse.rfe_type, revision: found.revision };
+    mac::radio_on(io)?;
+    mac::start(io)?;
+    mac::stay_silent(io);
+    pcie::open(io)?;
+    mac::radio_off(io)?;
+    mac::radio_on(io)?;
+    radio::load(io, chip)?;
+    mac::share_antenna(io)?;
+    radio::share_antenna(io, chip);
+    mac::take_antenna(io)?;
+    let radio = radio::Radio::start(io, chip, &found.efuse)?;
+    mac::report_signal(io, true);
+    Ok(radio)
 }

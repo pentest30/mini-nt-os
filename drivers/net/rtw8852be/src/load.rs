@@ -76,8 +76,7 @@ fn share_memory(io: &impl Access) -> Result {
         io.write32(register, prepare(B_AX_PLE_MIN_SIZE_MASK, pages) | prepare(B_AX_PLE_MAX_SIZE_MASK, pages));
     }
     io.set32(R_AX_DMAC_FUNC_EN, B_AX_DLE_WDE_EN | B_AX_DLE_PLE_EN);
-    io.wait32("memory: descriptors", R_AX_WDE_INI_STATUS, (1, 2000), |v| v & WDE_MGN_INI_RDY == WDE_MGN_INI_RDY)?;
-    io.wait32("memory: packets", R_AX_PLE_INI_STATUS, (1, 2000), |v| v & PLE_MGN_INI_RDY == PLE_MGN_INI_RDY)?;
+    crate::mac::memory_ready(io)?;
 
     // Le contrôle de flux : les commandes seules.
     check_running(io)?;

@@ -1659,12 +1659,18 @@ Realtek que `linux-firmware` distribue.
 - Le firmware n'est pas dans Git. `cargo xtask fetch-wifi` le prend dans `linux-firmware` à un commit épinglé, vérifie son
   SHA-256, et le met sur le disque avec sa licence, qui permet de le redistribuer sans le modifier.
 - Le pilote s'appuiera sur le trait `net::Link`, comme e1000 : la pile (ADR-035) ne saura pas que c'est du Wi-Fi.
-- L'association WPA2 (les clés, l'échange en quatre messages) sera faite dans le noyau de Mino.
+- Le protocole (chercher les réseaux, s'y joindre, WPA2, le chiffrement des trames) est une crate de Mino, `libs/wlan`, écrite
+  d'après les normes publiques. Elle tourne dans le noyau et ne connaît pas la carte : une autre carte s'en servirait.
+- SHA-1, HMAC, PBKDF2, AES et CCM y sont écrits aussi. L'ADR-016 n'admet pas de crate de chiffrement, et celles de Rust se
+  servent du SSE, que le noyau ne touche pas. Les exemples des normes les vérifient.
 
 **Conséquences.**
 - ✅ Un PC sans prise réseau peut avoir Internet sous Mino.
 - ❌ Un binaire sans source tourne dans la carte, et elle lit et écrit la mémoire par DMA. Mino n'a pas d'IOMMU pour la borner.
 - ❌ Une seule carte est servie. Une autre carte de la famille demande ses propres tables.
+- ❌ Du chiffrement écrit à la main. Son AES lit une table : un programme de la même machine qui mesure le cache pourrait en
+  apprendre la clé du réseau. Un voisin du réseau ne le peut pas.
+- ❌ Ni WEP, ni TKIP, ni WPA3, ni compte d'entreprise, ni réseau caché.
 - ⚠️ Aucune machine virtuelle n'a cette carte : la CI ne vérifie le pilote que contre une fausse carte.
 
 **Alternatives écartées.**
