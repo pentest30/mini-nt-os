@@ -153,13 +153,30 @@ fn a_request_refused_does_not_stop_the_next() {
     assert_eq!(fake.0.gadgets.borrow()[&2].asked.last(), Some(&[0x80, 6, 0, 2, 0, 0, 0, 16]));
 }
 
+#[test]
+fn a_request_brings_data_to_the_device() {
+    let (fake, mut controller) = with(Gadget { refuses: std::vec![0x0A], ..keyboard(HIGH, 64) });
+    let slot = plugged(&mut controller);
+    let long: Vec<u8> = (0..4096).map(|n| n as u8).collect();
+    for data in [&long[..24], &long[..64], &long] {
+        assert_eq!(controller.send_request(slot, [0x21, 0, 0, 0, 1, 0], data), Ok(()));
+        assert_eq!(fake.0.gadgets.borrow_mut().get_mut(&2).expect("a gadget").told.pop().as_deref(), Some(data));
+        let length = (data.len() as u16).to_le_bytes();
+        let asked = [0x21, 0, 0, 0, 1, 0, length[0], length[1]];
+        assert_eq!(fake.0.gadgets.borrow()[&2].asked.last(), Some(&asked));
+    }
+    assert_eq!(controller.send_request(slot, [0x21, 0x0A, 0, 0, 1, 0], &[1, 2]), Err("it refuses a request"));
+    assert_eq!(controller.send_request(slot, [0x21, 0, 0, 0, 1, 0], &[0; 4097]), Err("it is asked too much"));
+    assert_eq!(controller.send_request(slot, [0x21, 0, 0, 0, 1, 0], &[]), Ok(()), "without data");
+}
+
 /// The keyboard of port 2, listened to.
 fn listened(speed: u32) -> (Fake, Controller<Fake, Host>, u8) {
     let (fake, mut controller) = with(keyboard(speed, 64));
     let slot = plugged(&mut controller);
     let configuration = controller.device(slot).expect("a device").configuration.clone();
     let inputs: Vec<_> = interfaces(&configuration).filter_map(|interface| interface.input).collect();
-    controller.configure(slot, &inputs).expect("its configuration");
+    controller.configure(slot, &inputs, None).expect("its configuration");
     assert_eq!(fake.0.gadgets.borrow()[&2].asked.last(), Some(&[0, 9, 1, 0, 0, 0, 0, 0]));
     controller.listen(slot, 1, 8).expect("its endpoint");
     (fake, controller, slot)
@@ -189,7 +206,7 @@ fn a_device_of_low_speed_is_listened_to() {
     let executed = fake.0.executed.borrow().clone();
     assert!(!executed.contains(&EVALUATE_CONTEXT), "its packets are of 8 bytes, and known");
     let input = crate::descriptors::InterruptIn { number: 1, packet: 8, interval: 10 };
-    controller.configure(slot, &[input]).expect("its configuration");
+    controller.configure(slot, &[input], None).expect("its configuration");
     controller.listen(slot, 1, 8).expect("its endpoint");
     // At most every 10 ms: every 8, 2^6 times 125 µs.
     assert_eq!(fake.0.slots.borrow()[&slot].endpoints[&3][0], 6 << 16);
@@ -225,7 +242,7 @@ fn an_endpoint_goes_on_after_an_error() {
             None => mended += 1,
         }
     };
-    assert_eq!((left, mended), ((slot, 1), 5));
+    assert_eq!((left, mended), ((slot, 0x81), 5));
     controller.watch(1000);
     assert!(!controller.has_stopped_endpoints() && controller.system().reports.is_empty());
 }
@@ -247,11 +264,11 @@ fn an_endpoint_that_does_not_fit_is_refused() {
     let slot = plugged(&mut controller);
     assert_eq!(controller.listen(slot, 1, 8), Err("it has too many endpoints"), "not configured");
     let input = crate::descriptors::InterruptIn { number: 1, packet: 8, interval: 4 };
-    assert_eq!(controller.configure(slot, &[input, input]), Err("it has the same endpoint twice"));
+    assert_eq!(controller.configure(slot, &[input, input], None), Err("it has the same endpoint twice"));
     let many: Vec<_> = (1..=9).map(|number| crate::descriptors::InterruptIn { number, ..input }).collect();
-    assert_eq!(controller.configure(slot, &many), Ok(()));
+    assert_eq!(controller.configure(slot, &many, None), Ok(()));
     assert_eq!(controller.listen(slot, 4, 256), Ok(()));
     assert_eq!(controller.listen(slot, 5, 8), Err("it has too many endpoints"));
     assert_eq!(controller.listen(slot, 1, 257), Err("its reports are too long"));
-    assert_eq!(controller.configure(7, &[]), Err("no device has this slot"));
+    assert_eq!(controller.configure(7, &[], None), Err("no device has this slot"));
 }

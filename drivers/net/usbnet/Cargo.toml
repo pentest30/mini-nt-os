@@ -1,0 +1,7 @@
+[package]
+name    = "usbnet"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "usbnet"

@@ -1144,8 +1144,11 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   (`xhci::controller::Controller::next_change`), et un clavier ou une souris USB va jusqu'à win32k
   (`drivers/input/usbhid` : le protocole de démarrage d'un clavier, le descripteur de rapport d'une souris ou d'une
   tablette ; `ntoskrnl::usb::hid`, `ntoskrnl::input::submit`), les touches tenues répétées par Mino, relâchées si le
-  clavier part ; scénarios `usb-keyboard`, `usb-mouse`, `usb-plug` (`tests/native/usb1.c`). Pas encore : les
-  concentrateurs, les ports d'USB 3, le stockage.
+  clavier part ; scénarios `usb-keyboard`, `usb-mouse`, `usb-plug` (`tests/native/usb1.c`). Un téléphone qui
+  partage son Internet par USB devient la carte réseau ([`docs/compat/m9-telephone.md`](docs/compat/m9-telephone.md)) :
+  `drivers/net/usbnet` (RNDIS, sans matériel), `xhci::controller::bulk`, `ntoskrnl::usb::network`, `net::Stack::plug` et
+  `unplug` ; scénarios `usb-network`, `usb-network-boot` (`tests/native/phone1.c`). Pas encore : un vrai téléphone, CDC-NCM,
+  les concentrateurs, les ports d'USB 3, le stockage.
   Les disques d'un vrai PC ([`docs/compat/m9-disques.md`](docs/compat/m9-disques.md), ADR-036 acceptée) : un disque AHCI ou
   NVMe est en lecture seule, sauf la partition GPT nommée « MINO » ou « Mino System » qui porte FAT32 (`io::hard_disk`, seul
   à joindre les pilotes ; ne jamais ouvrir un autre chemin d'écriture). `drivers/storage/ahci` et `drivers/storage/nvme` :
@@ -1275,6 +1278,8 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - `net = e1000` : la carte réseau Intel 82540EM de QEMU, sur un réseau coupé de l'hôte et du monde (`restrict=on`), dont
   chaque trame est écrite dans `net.pcap` du répertoire du run (décrite dans `net.txt`) ; sans elle, l'invité n'a pas de
   carte réseau (scénario `net-ping`).
+- `net = usb` : le même réseau, dont la carte est le `usb-net` de QEMU, qui parle RNDIS comme un téléphone, mis dans `usb` ou
+  branché par `plug:` ; sans lui, l'invité n'a pas de carte (scénario `usb-network`).
 - `frame = TEXTE` (avec `net`) : la capture doit avoir une trame qui se lit ainsi (`arp who-has 10.0.2.2 tell
   10.0.2.15`, `icmp 10.0.2.15 > 10.0.2.2 echo request seq 0`, `udp 10.0.2.15:7100 > 10.0.2.2:69 16 bytes`,
   `tcp 10.0.2.15:7100 > 10.0.2.2:80 syn`, `xtask/src/pcap.rs`), une ligne par trame, dans l'ordre.
@@ -1290,7 +1295,7 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   `no-ps2`) ; les `keys` n'atteignent alors qu'un clavier USB.
 - `usb = CONTRÔLEUR PÉRIPHÉRIQUE…` : un contrôleur de ports USB de QEMU (`qemu-xhci`, qui interrompt par MSI-X, ou
   `nec-usb-xhci`, par MSI) et ce qui y est branché (`usb-kbd`, `usb-mouse`, `usb-tablet`, `usb-hub`, `usb-storage` ;
-  `usb-mouse:full` pour une souris à pleine vitesse, 12 Mbit/s), une ligne par contrôleur (scénario
+  `usb-net` avec `net = usb` ; `usb-mouse:full` pour une souris à pleine vitesse, 12 Mbit/s), une ligne par contrôleur (scénario
   `usb-controllers`).
 - `vga = vmware` : la carte SVGA II de QEMU (`-vga vmware`, en 2D seulement) à la place du VGA standard ; l'affichage
   va alors à `gopfb` (scénario `vmsvga-2d`).

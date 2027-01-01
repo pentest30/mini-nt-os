@@ -180,6 +180,36 @@ impl Stack {
         stack
     }
 
+    /// Gives the stack another card than the one it had, if it had one, and without an
+    /// address: what was open by the old one is cut. 127.0.0.1 goes on, but the frames
+    /// that were on their way there are lost, as a network may lose them. Its caller
+    /// polls it after this.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    ///
+    /// # Panics
+    /// If the card's address is a group's.
+    pub fn plug(&mut self, link: Box<dyn Link>) {
+        self.interface.set_hardware_addr(EthernetAddress(link.address()).into());
+        self.wire.plug(link);
+        self.unplug();
+    }
+
+    /// The network of the card is gone: so is the address, at once, for a card that
+    /// comes back may be on another network ([`Stack::remove_address`] is for one that
+    /// stays). The card itself stays, as one whose cable is out: it says so
+    /// ([`Link::speed`]).
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    pub fn unplug(&mut self) {
+        (self.network, self.farewell) = (None, None);
+        self.wire.set_named(false);
+        self.route_by(None);
+        self.install(&[LOOPBACK]);
+    }
+
     /// Gives the stack exactly these addresses, and 127.0.0.1's frames to the
     /// loop. The first is the source of what goes out by the gateway.
     fn install(&mut self, addresses: &[(Ipv4Addr, u8)]) {

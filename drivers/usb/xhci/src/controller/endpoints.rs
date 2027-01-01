@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use hal::dma::Dma;
 
 use super::{write64, Controller, Speed};
-use crate::descriptors::{configuration_value, InterruptIn};
+use crate::descriptors::{configuration_value, Bulk, InterruptIn};
 use crate::registers::Registers;
 use crate::ring::{Ring, Trb, NORMAL, SHORT_PACKET, SUCCESS};
 use crate::{Failure, System};
@@ -24,7 +24,7 @@ const INTERRUPT_IN: u32 = 7 << 3 | 3 << 1;
 const EVENT_WANTED: u32 = 1 << 5;
 const EVENT_IF_SHORT: u32 = 1 << 2;
 /// The driver stopped the endpoint: three codes, by where it was.
-const STOPPED: core::ops::RangeInclusive<u8> = 26..=28;
+pub(super) const STOPPED: core::ops::RangeInclusive<u8> = 26..=28;
 
 /// How many endpoints of a device are listened to: a wireless receiver has a
 /// keyboard, a mouse, and one of its own.
@@ -39,7 +39,7 @@ const BUFFERS: usize = 4;
 const BUFFER_BYTES: usize = 256;
 
 /// How many reports in a row may fail before the endpoint is left.
-const MOST_FAILURES: u8 = 5;
+pub(super) const MOST_FAILURES: u8 = 5;
 /// After an error, how long the port has to say that the device went.
 const GONE_MS: u64 = 50;
 
@@ -97,14 +97,16 @@ fn interval(speed: Speed, interval: u8) -> u32 {
 
 impl<R: Registers, S: System> Controller<R, S> {
     /// Puts the device of `slot` in its first configuration, with the endpoints
-    /// `inputs`: those it can be listened by, [`MOST_ENDPOINTS`] at most.
+    /// `inputs`: those it can be listened by, [`MOST_ENDPOINTS`] at most; and with
+    /// the two of `bulk`, by which it gives and takes its data
+    /// ([`Controller::open`]).
     ///
     /// # Errors
     /// The device or the controller refuses.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL. Waits.
-    pub fn configure(&mut self, slot: u8, inputs: &[InterruptIn]) -> Result<(), Failure> {
+    pub fn configure(&mut self, slot: u8, inputs: &[InterruptIn], bulk: Option<[Bulk; 2]>) -> Result<(), Failure> {
         let device = self.device(slot).ok_or("no device has this slot")?;
         let value = configuration_value(&device.configuration).ok_or("it has no configuration")?;
         let (speed, memory) = (device.speed, self.slot(slot)?.memory);
@@ -127,6 +129,16 @@ impl<R: Registers, S: System> Controller<R, S> {
                 stopped: false,
             });
         }
+        if let Some([input, output]) = bulk {
+            let pipes = self.bulk_pipes(input, output)?;
+            let indices = pipes.contexts().iter().fold(0, |all, (index, ..)| all | 1u32 << index);
+            // The slot's from then on: its memory goes back with it.
+            self.slot(slot)?.bulk = Some(pipes);
+            if added & indices != 0 {
+                return Err("it has the same endpoint twice");
+            }
+            added |= indices;
+        }
         if added != 0 {
             let contexts = self.input_with_slot(slot, added)?;
             for (endpoint, input) in endpoints.iter().zip(inputs) {
@@ -137,6 +149,13 @@ impl<R: Registers, S: System> Controller<R, S> {
                 write64(&contexts, at + 8, endpoint.ring.position());
                 // The most it gives in an interval, and its usual transfer.
                 contexts.write32(at + 16, packet << 16 | packet);
+            }
+            let pipes = self.slot(slot)?.bulk.as_ref().map(super::bulk::Pipes::contexts);
+            for (index, [kind, usual], start) in pipes.into_iter().flatten() {
+                let at = self.context(1 + usize::from(index));
+                contexts.write32(at + 4, kind);
+                write64(&contexts, at + 8, start);
+                contexts.write32(at + 16, usual);
             }
             self.change_contexts(CONFIGURE_ENDPOINT, slot)?;
         }
@@ -172,6 +191,9 @@ impl<R: Registers, S: System> Controller<R, S> {
     /// The end of a transfer of an endpoint listened to: its report, whose buffer
     /// goes back to the ring.
     pub(super) fn receive(&mut self, event: Trb) {
+        if self.transferred(event) {
+            return;
+        }
         let (slot, index) = (event.slot(), event.endpoint());
         let Some(used) = self.slots.get_mut(usize::from(slot)).and_then(Option::as_mut) else { return };
         let Some(endpoint) = used.endpoints.iter_mut().find(|endpoint| endpoint.index == index) else { return };
@@ -195,11 +217,13 @@ impl<R: Registers, S: System> Controller<R, S> {
     }
 
     pub(super) fn has_stopped_endpoints(&self) -> bool {
-        self.slots.iter().flatten().any(|slot| slot.endpoints.iter().any(|endpoint| endpoint.stopped))
+        let mut endpoints = self.slots.iter().flatten().flat_map(|slot| &slot.endpoints);
+        endpoints.any(|endpoint| endpoint.stopped) || self.has_stopped_pipes()
     }
 
     /// Restarts the endpoints that stopped after an error; those that fail again
-    /// and again are left. Returns the slot and the number of one that is.
+    /// and again are left. Returns the slot and the address of one that is: its
+    /// number, with the bit 7 if it gives.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL. Waits.
@@ -223,8 +247,11 @@ impl<R: Registers, S: System> Controller<R, S> {
                     if let Ok(used) = self.slot(slot) {
                         used.endpoints.retain(|endpoint| endpoint.index != index);
                     }
-                    return Some((slot, number));
+                    return Some((slot, 0x80 | number));
                 }
+            }
+            if let Some(address) = self.mend_bulk(slot) {
+                return Some((slot, address));
             }
         }
         None
@@ -232,15 +259,21 @@ impl<R: Registers, S: System> Controller<R, S> {
 
     /// Restarts a halted endpoint, on both sides, with all its buffers.
     fn wake_endpoint(&mut self, slot: u8, index: u8, number: u8, next: u64) -> Result<(), Failure> {
-        const CLEAR_FEATURE: u8 = 1;
         self.restart(slot, index, next)?;
-        // The feature 0 of an endpoint: it is halted.
-        self.request(slot, [0x02, CLEAR_FEATURE, 0, 0, 0x80 | number, 0], 0)?;
+        self.clear_halt(slot, 0x80 | number)?;
         if let Some(endpoint) = self.slot(slot)?.endpoints.iter_mut().find(|endpoint| endpoint.index == index) {
             endpoint.push_all();
         }
         self.ring_doorbell(slot, index);
         Ok(())
+    }
+
+    /// Tells the device of `slot` that its endpoint `address` is not halted any
+    /// more: both sides count their packets from the beginning again.
+    pub(super) fn clear_halt(&mut self, slot: u8, address: u8) -> Result<(), Failure> {
+        const CLEAR_FEATURE: u8 = 1;
+        // The feature 0 of an endpoint: it is halted.
+        self.request(slot, [0x02, CLEAR_FEATURE, 0, 0, address, 0], 0).map(drop)
     }
 }
 

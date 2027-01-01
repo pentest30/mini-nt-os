@@ -54,6 +54,26 @@ pub trait System {
     /// # IRQL
     /// PASSIVE_LEVEL.
     fn report(&mut self, slot: u8, endpoint: u8, report: &[u8]);
+
+    /// The device of `slot` gave `transfer` in bulk
+    /// ([`controller::Controller::open`]), [`controller::RECEIVE_BYTES`] at most.
+    /// Comes as [`System::report`].
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn received(&mut self, slot: u8, transfer: &[u8]);
+
+    /// What goes next in bulk to the device of `slot`, written at the beginning of
+    /// `transfer`, of [`controller::SEND_BYTES`]: its length, or `None` if nothing
+    /// does. Asked while the controller serves its events, when a buffer is free:
+    /// who has something new wakes the thread out of [`System::wait`].
+    ///
+    /// A device sees the end of a transfer by a packet that is not full: one of
+    /// whole packets has to be made longer, as its protocol allows.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL.
+    fn supply(&mut self, slot: u8, transfer: &mut [u8]) -> Option<usize>;
 }
 
 /// Why a controller, or a device on it, is left alone.

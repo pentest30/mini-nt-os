@@ -5,6 +5,15 @@
   options : appliquer l'ADR-008, des contrats par classe et une table d'inscription (recommandée), ou rien avant le M10.
   - **À trancher par le mainteneur.** L'ADR-008 reste la règle jusque-là ; `02-architecture.md` et la feuille de route ne
     changent qu'avec la décision.
+- **Internet par un téléphone** (`claude/usb-reseau`, M9, `xhci`, `usbnet`, `net`, `ntoskrnl`, `xtask` ;
+  [`compat/m9-telephone.md`](compat/m9-telephone.md)). Un Android qui partage son Internet par USB devient la carte réseau : le PC
+  du mainteneur n'a pas de prise réseau, et sa carte Wi-Fi n'émet rien encore.
+  - **Fait** : les transferts en gros de xHCI, le protocole RNDIS (écrit d'après la documentation publiée), une carte qui arrive
+    et repart sous la pile (`net::Stack::plug`, `unplug`), une seule à la fois.
+  - **Vérifié** : `usb-network` et `usb-network-boot` (nouveaux, le `usb-net` de QEMU) ; les tests hôte ; à la main, Firefox sur
+    le vrai Internet. **Pas encore avec un vrai téléphone.**
+  - **Suite** : l'essai avec le téléphone du mainteneur ; CDC-NCM s'il ne parle pas RNDIS. Le Wi-Fi pourra prendre la même
+    place dans la pile, et les transferts en gros serviront au stockage USB.
 - **La radio de la RTL8852BE, en réception** (`claude/m9-wifi-radio`, M9, `rtw8852be`, `ntoskrnl` ;
   [`compat/m9-wifi.md`](compat/m9-wifi.md), étape 3, ADR-038 proposée). La carte n'émet rien encore.
   - **Fait** : la MAC, la bande de base et la radio réglées, les canaux 1 à 13 (2,4 GHz, 20 MHz), l'anneau de réception ;
