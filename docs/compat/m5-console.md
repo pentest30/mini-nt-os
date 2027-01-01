@@ -506,3 +506,26 @@ Pas encore :
 - les outils externes de ReactOS (`find`, `sort`, `more`, `xcopy`, `attrib`…), à mettre sur le disque ;
 - `format` et `chkdsk` (`fmifs.dll`, `ufat.dll` : l'ouverture d'un volume comme périphérique, les IRP) ;
 - le défilement de la fenêtre console (la vue reste sur les 25 premières lignes).
+
+## Étape 9 : le périphérique `NUL`
+
+La [comparaison avec ReactOS](mino-vs-reactos.md) l'a montré le 2026-12-31 : `cmd.exe` répondait « Can't redirect to file
+nul » à toute redirection vers `nul`, et ne lançait pas la commande. Le noyau n'avait pas `\Device\Null`.
+
+| Partie | Ce que fait Mino |
+|---|---|
+| `io::null` | `\Device\Null`, créé au démarrage (`io::mount_null`). Chaque nom y ouvre un fichier, quelles que soient la suite du nom et la disposition. Une écriture réussit de toute sa longueur, sans lire la mémoire de l'appelant ; une lecture rend `STATUS_END_OF_FILE` ; un verrou est pris et rendu |
+| Le lien `\??\NUL` | vient de `smss` (`DOS Devices` de la ruche SYSTEM), comme `\??\PIPE`. Le noyau ne le crée pas : `smss` trouverait le nom pris, et s'arrêterait avant `PIPE` et `PRN`, faute de NtMakeTemporaryObject |
+| `io::device_file::DeviceControl` | un pilote peut servir les lectures, les écritures, les verrous et les informations de ses fichiers ; sans cela, `STATUS_INVALID_DEVICE_REQUEST` |
+| Les services des fichiers (`sys::file`, `sys::device`) | un fichier de pilote y passe. Le gestionnaire d'E/S rend lui-même les droits du handle, la position, le mode et l'alignement ; le pilote, FileStandardInformation et FileFsDeviceInformation (`FILE_DEVICE_NULL`, d'où le `FILE_TYPE_CHAR` de GetFileType). NtFlushBuffersFile et NtQueryDirectoryFile : `STATUS_INVALID_DEVICE_REQUEST` |
+
+Les réponses sont celles de Windows 11, relevées par un programme de test ; `drivers/base/null` de ReactOS sert de
+spécification.
+
+**Écarts voulus.** Windows 11 donne à `NUL` les caractéristiques `0x00010000`, un bit plus récent qu'XP ; Mino donne
+`FILE_DEVICE_SECURE_OPEN`, avec lequel ReactOS crée le périphérique. Un programme de 32 bits y reçoit
+`STATUS_NOT_IMPLEMENTED` pour certaines classes de NtQueryInformationFile : c'est sa couche de compatibilité, et Mino rend
+`STATUS_INVALID_INFO_CLASS`, comme Windows 11 à un programme de 64 bits.
+
+Test : le scénario `null-device` (`tests/native/nul1.c`) lance `cmd /c echo x >nul`, `2>nul`, `type nul` et un fichier de
+commandes, puis ouvre `NUL` par CreateFileW et par NtCreateFile ; les tests hôte de `io::null`.

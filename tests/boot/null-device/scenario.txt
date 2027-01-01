@@ -1,0 +1,24 @@
+# The null device, NUL (io_manager::null): NUL1.EXE (tests/native/nul1.c)
+# takes the place of winlogon.exe. It runs cmd.exe with ">nul", then opens NUL
+# by CreateFileW and by NtCreateFile, writes, reads and asks what the services
+# say of it. The kernel had no \Device\Null: cmd.exe answered "Can't redirect
+# to file nul" and ran nothing, so every batch file that hides an output
+# failed (docs/compat/mino-vs-reactos.md). The answers expected are those of
+# Windows 11.
+features = test-smss, interactive
+requires = userland, native
+initial-command = NUL1.EXE
+cpus     = default, intel
+timeout  = 180
+
+expect = [nul] started
+expect = [nul] step 1: cmd.exe writes to nul
+expect = [nul] step 2: NUL by CreateFile
+expect = [nul] step 3: the services on NUL
+expect = [nul] step 4: NUL without synchronous I/O
+expect = [nul] step 5: the rights of the handle
+expect = [nul] done
+
+forbid = [nul] FAIL
+forbid = [apps] FAIL
+forbid = *** STOP:
