@@ -512,7 +512,7 @@ autres scénarios ne le montraient pas : le disque RAM d'`installed-boot` n'a pa
 l'ESP virtuelle d'`installer-ui` ne se monte pas, et la copie saute les fichiers de boot.
 
 La cible a maintenant 288 Mio, une constante (`xtask::partition::SETUP_TARGET_BYTES`) dont `xtask` se sert pour la créer et pour
-la vérifier : deux fois le plus grand disque RAM que prend le chargeur (`abi::RAMDISK_MAX_BYTES`, 128 Mio), et 32 Mio pour le noyau,
+la vérifier : deux fois le plus grand disque RAM d'un scénario (`ramdisk_max_bytes` de `xtask::qemu`, 128 Mio), et 32 Mio pour le noyau,
 le chargeur, les FAT et l'alignement. Un disque RAM au-delà de cette limite est refusé avant le démarrage (`qemu::check_ramdisk`), avec un
 message : la cible ne débordera plus sans prévenir. Le test hôte `a_setup_target_holds_the_largest_ram_disk_twice` fait ce compte pour le
 plus grand disque RAM ; il échoue avec 128 Mio, et avec 16 Mio de marge au lieu de 32.

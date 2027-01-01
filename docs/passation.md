@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **Le chargeur prend un disque RAM de 512 Mio** (`claude/disque-ram-applications`, le chargeur, `abi`, `xtask` ;
+  `abi::RAMDISK_MAX_BYTES`). Mino ne lit pas encore une clé USB une fois démarré : sur un vrai PC, tout ce qu'une clé apporte doit
+  tenir dans son disque RAM. À 128 Mio, le bureau y tenait, pas Firefox ni d'autres programmes.
+  - **Fait** : 512 Mio, parce que le PC d'essai n'a que 1 484 Mio de mémoire sous 4 Gio, tout ce dont Mino se sert, et que le
+    disque RAM la garde. Un scénario prend au plus la moitié de sa mémoire (`qemu::ramdisk_max_bytes`), donc 128 Mio comme avant.
+  - **Vérifié** le 2027-01-01 : `larger-ramdisk` (nouveau : 512 Mio environ, 1 536 Mio de mémoire) et `large-ramdisk` ; à la
+    main sous QEMU, une clé de 449 Mio avec huit programmes installés, chacun ouvert, à côté d'un disque NVMe resté intact.
+  - **Suite** : le stockage USB (les transferts *bulk* de xHCI), pour lire la clé et garder ce qu'on y écrit.
 - **Le pilote Wi-Fi de la RTL8852BE, étape 1** (`claude/m9-wifi-rtl8852be`, M9, `rtw8852be`, `ntoskrnl`, `xtask` ;
   [`compat/m9-wifi.md`](compat/m9-wifi.md), ADR-038 proposée). Le PC du mainteneur n'a que cette carte pour aller sur Internet.
   - **Fait** : au démarrage, un thread allume la carte, y démarre son firmware, lit son adresse et l'éteint. Le résultat est

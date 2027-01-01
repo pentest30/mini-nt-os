@@ -1,0 +1,16 @@
+# The RAM disk of a USB stick that carries a system and its applications, near
+# the 512 MiB that the loader takes (abi::RAMDISK_MAX_BYTES). The stick of a PC
+# with 1.5 GiB of memory below 4 GiB has one of 449 MiB: this machine has as
+# much memory. The firmware finds the block in one piece, the kernel mounts the
+# volume, reads it, and has enough left for the self-tests of phase 1.
+ramdisk-free = 490
+memory  = 1536
+cpus    = default
+timeout = 120
+
+expect = [boot] Io: boot volume \Device\Ramdisk0 (FAT32, 52
+expect = [smoke] Mm: PFN round trip ok
+expect = [smoke] Ps: a process reserved 256 MiB and committed it page by page
+expect = [smoke] Io: the installer's engine holds back a thread's termination
+
+forbid = *** STOP:

@@ -1305,8 +1305,9 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
   noyau mélange), chacun retrouvé d'un seul tenant dans `sound.wav`, avec les tolérances de `sound` (la durée peut
   aussi être bornée par MIN et MAX), les voix suivantes pendant la première, aucune somme qui fait le tour
   (`xtask::wav::voices`, scénario `sound-mix`).
-- `ramdisk-free = MiB` : la place libre du disque RAM (4 Mio sinon) ; le chargeur en prend un de 128 Mio au plus, et
-  `xtask` refuse d'en construire un plus grand (scénario `large-ramdisk`).
+- `ramdisk-free = MiB` : la place libre du disque RAM (4 Mio sinon) ; il prend la moitié de `memory` au
+  plus, soit 128 Mio sans elle, et jamais plus que les 512 Mio que prend le chargeur ; `xtask` refuse d'en construire un plus
+  grand (scénarios `large-ramdisk`, `larger-ramdisk`).
 - `cd = 1` : un lecteur de CD, l'esclave du canal IDE secondaire, avec le premier des deux disques que fait `xtask`
   (`xtask/src/cd.rs`) ; dans `keys`, `cd:2` met l'autre à sa place, `cd:eject` le sort (scénario `cd-rom`). `cd = ahci` : un
   lecteur SATA, derrière un contrôleur AHCI (scénario `cd-rom-sata`).
