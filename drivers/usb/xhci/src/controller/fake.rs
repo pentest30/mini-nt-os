@@ -25,6 +25,11 @@ const TRANSACTION_ERROR: u32 = 4;
 const STALL: u32 = 6;
 const WRONG_STATE: u32 = 19;
 
+/// The types of endpoints.
+const BULK_OUT: u32 = 2;
+const BULK_IN: u32 = 6;
+const INTERRUPT_IN: u32 = 7;
+
 /// The controller, shared by the driver, its interrupts and the test.
 #[derive(Clone)]
 pub struct Fake(pub Rc<State>);
@@ -42,8 +47,18 @@ pub struct Gadget {
     pub silent: usize,
     /// The setup packets it got.
     pub asked: Vec<[u8; 8]>,
+    /// The data of those that bring it some.
+    pub told: Vec<Vec<u8>>,
     /// What it gives by interrupts; `None` is an error on the wire.
     pub reports: VecDeque<Option<Vec<u8>>>,
+    /// What it gives in bulk, the same.
+    pub gives: VecDeque<Option<Vec<u8>>>,
+    /// The transfers in bulk that it took: each ends with a packet that is not
+    /// full. Then what it has of the next one.
+    pub taken: Vec<Vec<u8>>,
+    pub taking: Vec<u8>,
+    /// How many transfers in bulk it refuses.
+    pub chokes: usize,
 }
 
 /// A slot in use: its port, the ring of each endpoint, those that are halted.
@@ -184,6 +199,17 @@ impl Fake {
                 for index in (1..32).filter(|index| added & 1 << index != 0) {
                     let at = CONTEXT_BYTES * (1 + index as usize);
                     let words = [0, 4, 8, 12].map(|word| input.read32(at + word));
+                    let usual = input.read32(at + 16);
+                    if kind == 12 {
+                        assert_eq!(words[1] >> 1 & 3, 3, "three tries");
+                        assert_ne!(usual & 0xFFFF, 0, "the usual length of a transfer");
+                        match words[1] >> 3 & 7 {
+                            BULK_OUT => assert_eq!((index % 2, words[0], usual >> 16), (0, 0, 0)),
+                            BULK_IN => assert_eq!((index % 2, words[0], usual >> 16), (1, 0, 0)),
+                            INTERRUPT_IN => assert_eq!(index % 2, 1),
+                            other => panic!("an endpoint of type {other}"),
+                        }
+                    }
                     used.endpoints.insert(index, [words[0], words[1]]);
                     if kind != 13 {
                         let start = u64::from(words[2] & !0xF) | u64::from(words[3]) << 32;
@@ -255,6 +281,13 @@ impl Fake {
                 return;
             }
             gadget.asked.push(packet);
+            let brings = packet[0] & 0x80 != 0;
+            let follows = match (length, brings) {
+                (0, _) => 0,
+                (_, true) => 3,
+                (_, false) => 2,
+            };
+            assert_eq!((words[3] >> 16 & 3, words[3] >> 6 & 1), (follows, 1), "what follows the setup packet");
             let refused = gadget.refuses.contains(&packet[1]);
             let answer = match (packet[1], packet[3]) {
                 (6, 1) => gadget.device.clone(),
@@ -269,29 +302,48 @@ impl Fake {
             if length != 0 {
                 let (data, words) = self.block(slot, 1).expect("the data stage");
                 assert_eq!((words[3] >> 10 & 0x3F, words[2] as usize), (3, length));
-                let came = answer.len().min(length);
-                Self::at(u64::from(words[0]) | u64::from(words[1]) << 32, length).copy_in(0, &answer[..came]);
-                let code = if came < length { u32::from(SHORT_PACKET) } else { 1 };
-                self.transferred(slot, 1, data, code, length - came);
+                assert_eq!(words[3] >> 16 & 1 != 0, brings, "the way of the data");
+                let memory = Self::at(u64::from(words[0]) | u64::from(words[1]) << 32, length);
+                if brings {
+                    let came = answer.len().min(length);
+                    memory.copy_in(0, &answer[..came]);
+                    let code = if came < length { u32::from(SHORT_PACKET) } else { 1 };
+                    self.transferred(slot, 1, data, code, length - came);
+                } else {
+                    let mut told = std::vec![0; length];
+                    memory.copy_out(0, &mut told);
+                    self.0.gadgets.borrow_mut().get_mut(&port).expect("a gadget").told.push(told);
+                }
             }
             let (status, words) = self.block(slot, 1).expect("the status stage");
             assert_eq!(words[3] >> 10 & 0x3F, 4);
-            assert_eq!(words[3] >> 16 & 1 != 0, length == 0, "the last stage goes the other way");
+            assert_eq!(words[3] >> 16 & 1 != 0, length == 0 || !brings, "the last stage goes the other way");
             self.transferred(slot, 1, status, 1, 0);
         }
     }
 
-    /// Gives the reports of the gadget of `slot` that wait, while the driver has
-    /// buffers.
+    /// Lets the gadget of `slot` give what waits, or take what it is given, while
+    /// the driver has buffers.
     fn give(&self, slot: u8, endpoint: u8) {
+        let (port, kind) = {
+            let slots = self.0.slots.borrow();
+            (slots[&slot].port, slots[&slot].endpoints[&endpoint][1] >> 3 & 7)
+        };
+        if kind == BULK_OUT {
+            return self.take(slot, endpoint, port);
+        }
         loop {
-            let port = self.0.slots.borrow()[&slot].port;
-            if self.0.gadgets.borrow().get(&port).is_none_or(|gadget| gadget.reports.is_empty()) {
+            let queue = |gadget: &mut Gadget| match kind {
+                BULK_IN => gadget.gives.pop_front(),
+                _ => gadget.reports.pop_front(),
+            };
+            let waiting = |gadget: &Gadget| if kind == BULK_IN { gadget.gives.len() } else { gadget.reports.len() };
+            if self.0.gadgets.borrow().get(&port).is_none_or(|gadget| waiting(gadget) == 0) {
                 return;
             }
             let Some((address, words)) = self.block(slot, endpoint) else { return };
             assert_eq!(words[3] >> 10 & 0x3F, NORMAL);
-            let report = self.0.gadgets.borrow_mut().get_mut(&port).and_then(|gadget| gadget.reports.pop_front());
+            let report = self.0.gadgets.borrow_mut().get_mut(&port).and_then(queue);
             let length = words[2] as usize;
             match report.expect("a report") {
                 Some(report) => {
@@ -307,9 +359,45 @@ impl Fake {
         }
     }
 
+    /// The gadget of `port` takes what the driver sends it in bulk.
+    fn take(&self, slot: u8, endpoint: u8, port: u8) {
+        let packet = self.0.slots.borrow()[&slot].endpoints[&endpoint][1] >> 16;
+        while let Some((address, words)) = self.block(slot, endpoint) {
+            assert_eq!(words[3] >> 10 & 0x3F, NORMAL);
+            assert_ne!(words[3] >> 5 & 1, 0, "its event is wanted");
+            let mut bytes = std::vec![0; words[2] as usize & 0x1_FFFF];
+            Self::at(u64::from(words[0]) | u64::from(words[1]) << 32, bytes.len()).copy_out(0, &mut bytes);
+            let mut gadgets = self.0.gadgets.borrow_mut();
+            let gadget = gadgets.get_mut(&port).filter(|gadget| gadget.chokes == 0);
+            let Some(gadget) = gadget else {
+                gadgets.get_mut(&port).into_iter().for_each(|gadget| gadget.chokes -= 1);
+                drop(gadgets);
+                self.halt(slot, endpoint);
+                return self.transferred(slot, endpoint, address, TRANSACTION_ERROR, 0);
+            };
+            gadget.taking.extend(&bytes);
+            if bytes.len() % packet as usize != 0 || bytes.is_empty() {
+                let whole = std::mem::take(&mut gadget.taking);
+                gadget.taken.push(whole);
+            }
+            drop(gadgets);
+            self.transferred(slot, endpoint, address, 1, 0);
+        }
+    }
+
     /// The gadget of `port` has something to say.
     pub fn say(&self, port: u8, report: Option<&[u8]>) {
         self.0.gadgets.borrow_mut().get_mut(&port).expect("a gadget").reports.push_back(report.map(<[u8]>::to_vec));
+        self.look_at(port);
+    }
+
+    /// The gadget of `port` gives `transfer` in bulk.
+    pub fn pour(&self, port: u8, transfer: Option<&[u8]>) {
+        self.0.gadgets.borrow_mut().get_mut(&port).expect("a gadget").gives.push_back(transfer.map(<[u8]>::to_vec));
+        self.look_at(port);
+    }
+
+    fn look_at(&self, port: u8) {
         let listened: Vec<(u8, u8)> = {
             let slots = self.0.slots.borrow();
             let of_port = slots.iter().filter(|(_, used)| used.port == port);
@@ -428,6 +516,9 @@ pub struct Host {
     pub left: Option<usize>,
     /// The reports that came: the slot, the endpoint, the bytes.
     pub reports: Vec<(u8, u8, Vec<u8>)>,
+    /// What came in bulk, and what is to go, each with its slot.
+    pub received: Vec<(u8, Vec<u8>)>,
+    pub outgoing: VecDeque<(u8, Vec<u8>)>,
 }
 
 impl System for Host {
@@ -452,6 +543,16 @@ impl System for Host {
 
     fn report(&mut self, slot: u8, endpoint: u8, report: &[u8]) {
         self.reports.push((slot, endpoint, report.to_vec()));
+    }
+
+    fn received(&mut self, slot: u8, transfer: &[u8]) {
+        self.received.push((slot, transfer.to_vec()));
+    }
+
+    fn supply(&mut self, slot: u8, transfer: &mut [u8]) -> Option<usize> {
+        let (_, bytes) = self.outgoing.pop_front_if(|(to, _)| *to == slot)?;
+        transfer[..bytes.len()].copy_from_slice(&bytes);
+        Some(bytes.len())
     }
 }
 

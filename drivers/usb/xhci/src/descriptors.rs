@@ -72,6 +72,14 @@ pub struct InterruptIn {
     pub interval: u8,
 }
 
+/// An endpoint that gives or takes a lot of data, in bulk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bulk {
+    /// Its number, 1 to 15.
+    pub number: u8,
+    pub packet: u16,
+}
+
 /// An interface, in its default setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Interface {
@@ -89,6 +97,15 @@ pub struct Interface {
 /// The value that chooses the configuration `bytes`.
 pub(crate) fn configuration_value(bytes: &[u8]) -> Option<u8> {
     bytes.get(5).copied()
+}
+
+/// The descriptors of the configuration `bytes`, one after the other: the type and
+/// the whole of each.
+///
+/// # IRQL
+/// Any.
+pub fn descriptors(bytes: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+    Descriptors(bytes)
 }
 
 /// The interfaces of the configuration `bytes`, each in its default setting.
