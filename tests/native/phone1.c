@@ -6,7 +6,8 @@
 
    - Before the phone: no card at all (unless it was there at boot).
    - The phone comes: the DHCP service asks for an address by it, and a download of
-     1 MiB is right, byte for byte.
+     1 MiB is right, byte for byte; so is 1 MiB sent to the echo server while it
+     comes back.
    - It goes while a program waits for data: the connection is cut, the address is
      gone, and nothing leaves (WSAENETUNREACH).
    - Another one comes, whose Ethernet address is another: another address of the
@@ -24,7 +25,7 @@
 #define ADDRESS_MS 120000
 /* The service looks at the cards every 3 s. */
 #define GONE_MS 20000
-#define SERVER 0x0A000264 /* 10.0.2.100, a server at the port 80, one at 81 */
+#define SERVER 0x0A000264 /* 10.0.2.100: HTTP at the ports 80 and 81, echo at 7 */
 #define STEP 0x9E3779B1u
 #define LENGTH 0x100000
 
@@ -101,6 +102,41 @@ static SOCKET download(int port)
     return stream;
 }
 
+static DWORD WINAPI send_words(void *stream)
+{
+    static DWORD words[0x4000];
+    DWORD at, i;
+    for (at = 0; at < LENGTH / 4; at += 0x4000) {
+        int sent = 0, got;
+        for (i = 0; i < 0x4000; i++) words[i] = (at + i) * STEP;
+        for (; sent < (int)sizeof(words); sent += got) {
+            got = send((SOCKET)stream, (char *)words + sent, sizeof(words) - sent, 0);
+            if (got <= 0) FAIL("send: %d at %lu (error %d)", got, at * 4 + sent, WSAGetLastError());
+        }
+    }
+    return 0;
+}
+
+/* Sends LENGTH bytes to the echo server, as fast as it takes them, and checks what
+   comes back. */
+static void echo(void)
+{
+    struct sockaddr_in address = server(7);
+    SOCKET stream = socket(AF_INET, SOCK_STREAM, 0);
+    DWORD start = GetTickCount(), i;
+    int have = 0, got;
+    NEED(connect(stream, (struct sockaddr *)&address, sizeof(address)) == 0, "connect to the echo server");
+    NEED(CreateThread(0, 0, send_words, (void *)stream, 0, 0) != 0, "CreateThread");
+    for (; have < LENGTH; have += got) {
+        got = recv(stream, (char *)data + have, LENGTH - have, 0);
+        if (got <= 0) FAIL("recv: %d after %d bytes of the echo (error %d)", got, have, WSAGetLastError());
+    }
+    for (i = 0; i < LENGTH / 4; i++)
+        if (((DWORD *)data)[i] != i * STEP) FAIL("byte %lu of the echo", i * 4);
+    closesocket(stream);
+    DbgPrint(TAG "%d bytes sent and back, each right, in %lu ms\n", LENGTH, GetTickCount() - start);
+}
+
 /* A phone is plugged in: its address, then the download. */
 static SOCKET use(const char *which, int port)
 {
@@ -138,6 +174,7 @@ DWORD WINAPI GuiStartup(void)
         DbgPrint(TAG "no card: waiting for a phone\n");
     }
     stream = use("the first phone", 80);
+    echo();
 
     DbgPrint(TAG "waiting for it to go\n");
     got = recv(stream, (char *)data, 1, 0);

@@ -10,6 +10,7 @@ usb      = nec-usb-xhci usb-net
 net      = usb
 http     = 10.0.2.100:80
 http     = 10.0.2.100:81
+echo     = 10.0.2.100:7
 cpus     = default, intel
 timeout  = 600
 
@@ -20,6 +21,7 @@ expect = network card (RNDIS), address 52:54:00:12:34:01
 expect = [minoinit] done; rebooting
 expect = [phone] a card at boot
 expect = [phone] the first phone: 52-54-00-12-34-01, address 10.0.2.15
+expect = [phone] 1048576 bytes sent and back, each right
 expect = [phone] its address is gone
 expect = [phone] nothing leaves: -1, error 10051
 expect = [phone] the second phone: 52-54-00-12-34-02, address 10.0.2.16

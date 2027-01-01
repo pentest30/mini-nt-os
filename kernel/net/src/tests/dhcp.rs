@@ -246,7 +246,9 @@ fn a_card_may_come_to_a_stack_without_one() {
 
     // What the computer says to itself went on, and goes to its new address.
     assert_eq!(mino.send_tcp(&here, b"still here"), 10);
-    (2..8).for_each(|second| drop(settle(&mut mino, second * SECOND)));
+    for second in 2..8 {
+        settle(&mut mino, second * SECOND);
+    }
     let mut buffer = [0; 16];
     assert_eq!(mino.receive_tcp(&there, &mut buffer), 10);
     assert!(cable.sent().iter().all(|frame| frame[..6] != OTHER), "never by the card");

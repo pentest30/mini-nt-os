@@ -40,7 +40,7 @@ pas.
 | tests hôte de `usbnet` | des descripteurs et des transferts abîmés à chaque octet, des réponses tardives, refusées ou d'un autre, plusieurs trames par transfert |
 | tests hôte de `xhci` | les transferts en gros contre un contrôleur simulé : l'ordre, les erreurs et leur reprise, cinquante débranchements sans mémoire de plus |
 | tests hôte de `net` | une carte qui arrive dans une pile sans carte ; un câble retiré pendant une connexion, puis une autre adresse Ethernet |
-| scénario `usb-network` | sur un PC sans carte réseau, le `usb-net` de QEMU branché, retiré pendant qu'un programme attend, puis un autre : adresse par DHCP et 1 Mio par HTTP, chaque octet juste, les deux fois |
+| scénario `usb-network` | sur un PC sans carte réseau, le `usb-net` de QEMU branché, retiré pendant qu'un programme attend, puis un autre : adresse par DHCP et 1 Mio par HTTP, chaque octet juste, les deux fois ; 1 Mio envoyé et revenu |
 | scénario `usb-network-boot` | le même, branché avant le démarrage, sur un contrôleur qui interrompt par MSI |
 
 **Pas vérifié** : avec un vrai téléphone.

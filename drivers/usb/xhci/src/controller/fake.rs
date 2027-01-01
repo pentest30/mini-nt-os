@@ -376,7 +376,7 @@ impl Fake {
                 return self.transferred(slot, endpoint, address, TRANSACTION_ERROR, 0);
             };
             gadget.taking.extend(&bytes);
-            if bytes.len() % packet as usize != 0 || bytes.is_empty() {
+            if !bytes.len().is_multiple_of(packet as usize) || bytes.is_empty() {
                 let whole = std::mem::take(&mut gadget.taking);
                 gadget.taken.push(whole);
             }

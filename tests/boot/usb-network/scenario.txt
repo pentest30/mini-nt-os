@@ -3,7 +3,7 @@
 # shell of Administrator, on a computer without a network card. QEMU's `usb-net`
 # speaks RNDIS, as an Android phone that shares its Internet by USB:
 # - plugged in, it becomes the network card: the DHCP service asks for an address by
-#   it, and a download is right;
+#   it, a download is right, and so is what it sends to the echo server;
 # - pulled out while a program waits for data: its connection is cut, its address is
 #   gone, nothing leaves (WSAENETUNREACH, 10051);
 # - another one, at another place, with another Ethernet address: QEMU gives it
@@ -17,6 +17,7 @@ usb      = qemu-xhci
 net      = usb
 http     = 10.0.2.100:80
 http     = 10.0.2.100:81
+echo     = 10.0.2.100:7
 cpus     = default, intel
 smp      = 4
 timeout  = 600
@@ -30,6 +31,7 @@ expect = [phone] no card: waiting for a phone
 expect = network card (RNDIS), address 52:54:00:12:34:01
 expect = [phone] the first phone: 52-54-00-12-34-01, address 10.0.2.15
 expect = [phone] 1048576 bytes, each right
+expect = [phone] 1048576 bytes sent and back, each right
 expect = : unplugged
 expect = [phone] its address is gone
 expect = [phone] nothing leaves: -1, error 10051
