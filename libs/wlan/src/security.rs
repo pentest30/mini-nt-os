@@ -40,7 +40,8 @@ fn accepts_ours(element: &[u8]) -> Option<bool> {
     let (group, rest) = rest.split_first_chunk::<4>()?;
     let (pairwise, rest) = suites(rest)?;
     let (management, rest) = suites(rest)?;
-    let capabilities = rest.first_chunk().map_or(0, |bytes| u16::from_le_bytes(*bytes));
+    // L'élément peut finir avant les capacités, pas au milieu.
+    let capabilities = if rest.is_empty() { 0 } else { u16::from_le_bytes(*rest.first_chunk()?) };
     Some(
         *version == [1, 0]
             && *group == CCMP
@@ -79,5 +80,9 @@ mod tests {
         for length in 0..18 {
             assert_eq!(of(true, Some(&OURS[..length])), Security::Unsupported);
         }
+        // Sans capacités, rien n'est exigé ; coupées, on ne sait pas.
+        assert_eq!(of(true, Some(&OURS[..18])), Security::Wpa2);
+        assert_eq!(of(true, Some(&OURS[..19])), Security::Unsupported);
+        assert_eq!(of(true, Some(&required[..23])), Security::Unsupported);
     }
 }
