@@ -375,16 +375,7 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
         pnp::add_display(boot_info.framebuffer.base, win32k::display::DisplayDriver::description(&driver));
         win32k::display::install(alloc::boxed::Box::new(driver));
     } else {
-        // SAFETY: the HHDM maps the GOP framebuffer for good (inside
-        // [0, 4 GiB), or added by the bootloader above it: a PC's graphics
-        // aperture); only gopfb and the boot console write to it.
-        match unsafe { gopfb::GopFramebuffer::new(&boot_info.framebuffer, boot_info.hhdm_offset) } {
-            Some(driver) => {
-                pnp::add_display(boot_info.framebuffer.base, win32k::display::DisplayDriver::description(&driver));
-                win32k::display::install(alloc::boxed::Box::new(driver));
-            }
-            None => log::info!("[boot] no display: no GOP framebuffer of a known format"),
-        }
+        start_framebuffer(&boot_info.framebuffer, boot_info.hhdm_offset);
     }
     // What the SVGA II card offers (VirtualBox's, 3D included), if there is one.
     svga::start();
@@ -10370,6 +10361,39 @@ fn loader_demo(hhdm_offset: u64) -> (u32, u32) {
 
     // Truncate to u32 — these are 32-bit user-mode addresses (<4 GiB).
     (img.entry_point as u32, ctx.stack_top)
+}
+
+/// The display driver of the UEFI framebuffer `info`, which the loader maps at
+/// `hhdm_offset` as it maps memory. It is mapped a second time, to combine its writes
+/// (`mm::io_space::map_screen`), for the driver and the boot console alike.
+fn start_framebuffer(info: &abi::FramebufferInfo, hhdm_offset: u64) {
+    let bytes = u64::from(info.stride) * u64::from(info.height) * 4;
+    // SAFETY: the memory of the graphics card, that the firmware gave. This processor
+    // has its PAT, the others set theirs when they start; the console leaves the
+    // loader's mapping below, before it writes again.
+    let pixels = match unsafe { mm::io_space::map_screen(info.base, bytes) } {
+        Ok(pixels) => {
+            // SAFETY: the whole framebuffer, just mapped for good.
+            unsafe { hal::fb::move_to(pixels.cast()) };
+            log::info!("[boot] the screen: written together at {:#x}, {} KiB", info.base, bytes / 1024);
+            pixels.cast()
+        }
+        Err(status) => {
+            if info.is_valid() {
+                log::warn!("[boot] the screen keeps its slow mapping: {status}");
+            }
+            hhdm_offset.wrapping_add(info.base) as *mut u32
+        }
+    };
+    // SAFETY: the framebuffer is mapped there for good, by the lines above or by the
+    // loader; only gopfb and the boot console write to it.
+    match unsafe { gopfb::GopFramebuffer::new(info, pixels) } {
+        Some(driver) => {
+            pnp::add_display(info.base, win32k::display::DisplayDriver::description(&driver));
+            win32k::display::install(alloc::boxed::Box::new(driver));
+        }
+        None => log::info!("[boot] no display: no GOP framebuffer of a known format"),
+    }
 }
 
 #[allow(dead_code)]

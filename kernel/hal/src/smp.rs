@@ -374,6 +374,7 @@ extern "C" fn ap_entry() -> ! {
         core::arch::asm!("mov cr0, {}", in(reg) cr0, options(nostack, preserves_flags));
         core::arch::asm!("mov cr4, {}", in(reg) cr4, options(nostack, preserves_flags));
         crate::fpu::init();
+        crate::pat::init_processor();
         crate::sysenter::init_processor(stack_top);
         crate::irql::init();
         crate::timer::init_processor();

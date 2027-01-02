@@ -1,5 +1,13 @@
 # Notes de passation
 
+- **L'écran d'un vrai PC ne se relit plus** (`claude/m9-ecran-rapide`, M9, `gopfb`, `hal`, `mm`, `win32k`, `ntoskrnl` ;
+  [`compat/m9-ecran.md`](compat/m9-ecran.md)). Sur le Dell du mainteneur, une vidéo dans Firefox a figé tout le bureau. GDI
+  dessinait directement dans la mémoire de la carte, pixel par pixel, et la relisait.
+  - **Fait** : une image de l'écran en mémoire, dont seules les parties changées partent vers la carte ; le framebuffer projeté
+    avec des écritures groupées (PAT).
+  - **Vérifié** : `gop-screen` (nouveau, AMD et Intel), `vmsvga-2d`, `boot-splash`. **Pas sur le Dell** : que ce soit la cause du
+    blocage n'est pas établi.
+  - **Suite** : lire `gopfb: … written in N us` sur le Dell, par le journal du noyau sur la clé (à venir).
 - **L'état d'une connexion s'ouvre, et l'horloge a ses icônes** (`claude/m9-etat-connexion`, M9, `minoinit`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#létat-dune-connexion-2027-01-02)). `stobject.dll` n'était pas enregistrée : pas
   d'icône pour le son ni pour la batterie, et un double-clic sur la connexion ne faisait rien.

@@ -1,0 +1,84 @@
+# M9, the screen that the firmware leaves (docs/compat/m9-ecran.md), as on a PC
+# whose card Mino has no driver for: drivers/video/gopfb. Everything is drawn in an
+# image in memory, of which only the lines that changed go to the card, through a
+# mapping of Mm that writes together (mm::io_space::map_screen, hal::pat).
+#
+# GUI1.EXE, the program of the scenario `gui`, draws its windows; QEMU's -vga vmware,
+# which bochs-dispi does not drive, shows them: the same pixels as in `gui`, where
+# each one is explained. A line that is not sent keeps its old pixels.
+features = test-smss
+requires = userland, native
+initial-command = GUI1.EXE
+vga      = vmware
+cpus     = default, intel
+timeout  = 120
+
+expect = [boot] the screen: written together at 0x
+expect = gopfb: 1280x800 written in
+expect = [gui] GetDC(NULL): clip 2: 0 0 1280 800
+expect = [gui] done
+
+screen = 0 0 D4D0C8
+screen = 73 73 808080
+screen = 73 92 D4D0C8
+screen = 73 93 FFFFFF
+screen = 1006 75 FFFFFF
+screen = 1014 82 000000
+screen = 1010 82 D4D0C8
+screen = 76 82 747474
+screen = 114 82 D4D0C8
+screen = 114 87 828282
+screen = 1028 668 404040
+screen = 1027 667 808080
+screen = 199 60 404040
+screen = 199 80 888888
+screen = 150 85 858585
+screen = 100 55 FFFFFF
+screen = 30 15 000000
+screen = 20 12 FFFFFF
+screen = 60 10 929292
+screen = 1044 140 5A7EDC
+screen = 1093 140 000000
+screen = 1070 140 FFFFFF
+screen = 1150 200 FFFFFF
+screen = 400 300 FFFFFF
+screen = 500 350 FFFFFF
+screen = 1054 324 000000
+screen = 1055 324 0A246A
+screen = 1100 328 000000
+screen = 1102 324 0A246A
+screen = 1100 329 0A246A
+screen = 1070 330 FFFFFF
+screen = 1070 331 0A246A
+screen = 1102 330 0A246A
+screen = 1150 350 0A246A
+screen = 10 10 FFFFFF
+screen = 19 19 FFFFFF
+screen = 20 19 FFFFFF
+screen = 22 10 FFFFFF
+screen = 26 14 FFFFFF
+screen = 27 14 000000
+screen = 22 15 000000
+screen = 31 19 000000
+screen = 32 19 FFFFFF
+screen = 640 400 FFFFFF
+screen = 46 300 5A7EDC
+screen = 1279 799 5A7EDC
+screen = 1055 605 000000
+screen = 1068 608 000000
+screen = 1062 612 FFFFFF
+screen = 1110 660 000000
+screen = 1099 660 FFFFFF
+screen = 1120 660 FFFFFF
+screen = 1180 610 000000
+screen = 1169 610 FFFFFF
+screen = 1190 610 FFFFFF
+screen = 1180 620 FFFFFF
+screen = 1150 605 FFFFFF
+screen = 1051 451 000000
+screen = 1054 454 808080
+screen = 1262 782 000000
+screen = 1259 779 5A7EDC
+
+forbid = WRONG
+forbid = *** STOP:

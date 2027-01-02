@@ -31,6 +31,7 @@ pub mod msi;
 pub mod msr;
 pub mod nmi;
 pub mod optical;
+pub mod pat;
 pub mod pci;
 pub mod pcr;
 pub mod pic;
@@ -79,6 +80,7 @@ pub unsafe fn init() {
         serial::logger_init(); // register SerialLogger as the global log backend
         pcr::init_bsp(); // GS reaches the KPCR, which holds the IRQL: before any IRQL use
         fpu::init(); // x87/SSE on, the boot thread's initial FPU state (ADR-009)
+        pat::init_processor(); // write-combining pages, for the screen
         gdt::init(); // TSS with RSP0 + IST[0] double-fault stack
         sysenter::init();
         idt::init(); // exception + timer + syscall handlers (needs GDT/TSS)

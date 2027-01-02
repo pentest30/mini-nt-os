@@ -19,6 +19,22 @@ use core::sync::atomic::{AtomicBool, Ordering};
 /// When true, the console is silenced: a display driver owns the screen.
 static EXCLUSIVE: AtomicBool = AtomicBool::new(false);
 
+/// The console writes at `pixels` from now on: the same framebuffer, mapped another
+/// way (`mm::io_space::map_screen`).
+///
+/// # Safety
+/// The whole framebuffer given to [`init`] is mapped there, for good.
+///
+/// # IRQL
+/// Any level.
+pub unsafe fn move_to(pixels: *mut u32) {
+    CONSOLE.with(|console| {
+        if let Some(c) = console {
+            c.fb = pixels;
+        }
+    });
+}
+
 /// Gives the screen to a display driver (`on`), or back to the console.
 ///
 /// # IRQL: PASSIVE_LEVEL
