@@ -1142,6 +1142,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   pas de réseau par elle. Le protocole est dans `libs/wlan` (station, WPA2, AES-CCMP), dont le noyau ne prend que
   la recherche des réseaux. La fenêtre qui choisit le réseau est `MINOWIFI.EXE` (`tests/native/minowifi.c`, dans
   `system32`) : ses réseaux sont simulés, avec `/demo` seulement ; scénario `wifi-window`.
+  Les réglages de la carte s'ouvrent depuis « Connexions réseau » (`netcfgx.dll` enregistrée par `minoinit`, le composant TCP/IP tiré
+  de `nettcpip.inf` par `mkhive::setup::component`) ; scénario `network-settings` (`tests/native/netcfg1.c`).
   Le matériel est dans une liste ([`docs/compat/m9-materiel.md`](docs/compat/m9-materiel.md) ; `io_manager::devices`, tenue par
   `ntoskrnl::pnp`) : chaque pilote y met ce qu'il sert (`pnp::add`), le bus PCI donne le reste (`pnp::register`), et elle va sous
   `Enum`, volatile ; NtPlugPlayControl en dit l'état. Toute instance porte `Class`, sinon `umpnpmgr` lance l'installation d'un

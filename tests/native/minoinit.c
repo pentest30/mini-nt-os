@@ -767,8 +767,10 @@ static void make_the_profiles(WCHAR *profile, DWORD size)
  * (CoRegisterClassObject with CLSCTX_LOCAL_SERVER: the object RpcSs hands to
  * the clients); without them CoRegisterClassObject failed with E_NOINTERFACE,
  * and InstallShield could not start its engine (IKernel.exe, Ghost Recon's
- * setup). The other two of EarlyRegisterDlls are not done: comctl32's
- * DllInstall, netcfgx (the network's configuration). All of it is written
+ * setup). netcfgx, of EarlyRegisterDlls too, has the components of a network
+ * connection: without its class (CLSID_CNetCfg), the properties of a connection
+ * showed an empty list, and no way to the settings of TCP/IP. The third of
+ * EarlyRegisterDlls is not done: comctl32's DllInstall. All of it is written
  * before the hive of Default User is saved
  * (shell32 also writes the user's shell folders). explorer needs them: the
  * Start menu and the taskbar's band site are browseui's, the desktop's
@@ -800,7 +802,7 @@ static void register_a_dll(const WCHAR *name, const WCHAR *path)
 static void register_the_dlls(void)
 {
     static const WCHAR *const dlls[] = {
-        L"ole32.dll",
+        L"ole32.dll", L"netcfgx.dll",
         L"actxprxy.dll", L"amstream.dll", L"browseui.dll", L"cryptnet.dll", L"d3dxof.dll", L"ddraw.dll", L"devenum.dll",
         L"dinput.dll", L"dinput8.dll", L"dmusic.dll", L"dplayx.dll", L"dsound.dll", L"dxdiagn.dll", L"mscat32.dll",
         L"msisip.dll", L"netshell.dll", L"oleaut32.dll", L"qedit.dll", L"quartz.dll", L"rpcrt4.dll", L"rsabase.dll",

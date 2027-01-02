@@ -762,3 +762,35 @@ Un système installé avant cette version n'a pas la classe. Démarrer, « Run �
 
 Le scénario `network-connections` (`tests/native/netcon1.c`, AMD et Intel) demande le périphérique, puis ouvre le dossier
 et y lit « Network Connection ».
+
+## Les réglages de la carte (2027-01-02)
+
+Signalé par le mainteneur après l'essai de la clé sur son PC : pas de configuration de la carte réseau. La fenêtre
+« Network Connection Properties » s'ouvrait, mais sa liste de composants était vide : rien ne menait aux réglages de TCP/IP.
+
+Deux choses manquaient.
+
+- **La classe de `netcfgx.dll`** (CLSID_CNetCfg), par laquelle `netshell` demande les composants. `syssetup` l'enregistre tôt
+  (EarlyRegisterDlls) ; `minoinit` le fait maintenant, juste après `ole32`.
+- **Le composant TCP/IP** sous `Control\Network\{4D36E975-E325-11CE-BFC1-08002BE10318}`, qu'une installation écrit en lisant
+  `nettcpip.inf`. `mkhive::setup::component` le tire de ce fichier à la construction du disque (ses lignes `HKR`, son
+  identifiant `MS_TCPIP`, ses caractéristiques). Rien n'en est copié dans le dépôt.
+
+Le noyau écrit le reste quand une carte paraît (`pnp::register_network_adapter`) : la liaison de TCP/IP à cette carte
+(`Services\Tcpip\Linkage`, `Bind`), d'où vient la case cochée, et le périphérique de la connexion (`PnpInstanceID`).
+
+Une adresse, une passerelle et un serveur de noms choisis là servent aussitôt, sans redémarrer : le service DHCP lâche la
+carte, `iphlpapi` donne l'adresse et la route au noyau, qui les prenait déjà. « Obtain an IP address automatically » rend la
+carte à DHCP.
+
+Le scénario `network-settings` (`tests/native/netcfg1.c`, AMD et Intel) passe par les vraies fenêtres : il choisit
+`10.0.2.77`, relit l'adresse par GetAdaptersInfo et par le registre, la voit dans une trame de la capture, rouvre la
+fenêtre, puis revient à DHCP. Sur la version d'avant, il échoue sur « the list is empty ».
+
+Limites :
+
+- Sans carte que Mino sache conduire, « Connexions réseau » reste vide, et il n'y a rien à régler. C'est le cas du PC du
+  mainteneur tant que son téléphone n'est pas branché : sa carte Wi-Fi est au Gestionnaire de périphériques, sans pilote
+  (voir [`m9-materiel.md`](m9-materiel.md)).
+- Les réglages vont dans la ruche SYSTEM : une clé USB, dont `C:` est en mémoire, les perd à l'arrêt.
+- Un système installé avant cette version n'a ni la classe ni le composant : il faut le réinstaller.

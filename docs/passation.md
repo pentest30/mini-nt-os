@@ -1,5 +1,12 @@
 # Notes de passation
 
+- **Les réglages de la carte réseau s'ouvrent** (`claude/m9-reglages-reseau`, M9, `mkhive`, `minoinit`, `ntoskrnl`, `xtask` ;
+  [`compat/m9-reseau.md`](compat/m9-reseau.md#les-réglages-de-la-carte-2027-01-02)). Demandé par le mainteneur après l'essai de
+  la clé sur son Dell. Les propriétés de la connexion montraient une liste vide : `netcfgx` n'était pas enregistrée, et le
+  composant TCP/IP n'était pas dans la ruche.
+  - **Vérifié** : le scénario `network-settings` (AMD et Intel), qui passe par les vraies fenêtres ; rouge sur la version d'avant
+    (« the list is empty »).
+  - **Après les PR 431 et 432** : elle reprend `mkhive::setup` et `ntoskrnl::pnp`, et le bouton radio qui garde l'adresse à l'écran.
 - **La barre d'outils du Gestionnaire de périphériques se peint** (`claude/m6-taille-nccreate`, M6, `win32k` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 70). Une fenêtre qui se donne sa taille pendant WM_NCCREATE gardait une zone
   cliente vide.

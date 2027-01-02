@@ -208,7 +208,10 @@ const NET_CLASS: &str = "{4D36E972-E325-11CE-BFC1-08002BE10318}";
 ///   liaison, où le service DHCP la reconnaît ;
 /// - sous `Enum`, le périphérique, dont `Driver` mène à cette clé : la fenêtre
 ///   « Connexions réseau » (`netshell`) part de lui ;
-/// - sous `Control\Network`, le nom de sa connexion, `connection` ;
+/// - sous `Control\Network`, le nom de sa connexion, `connection`, et le
+///   périphérique dont elle vient ;
+/// - sous le service de TCP/IP, sa liaison à la carte : les propriétés de la
+///   connexion montrent TCP/IP coché ;
 /// - sous les paramètres de TCP/IP, ses réglages. Ceux-là restent : le service DHCP
 ///   y écrit son bail, et l'utilisateur peut y mettre une adresse fixe. Le noyau
 ///   n'écrit donc que ceux d'une carte nouvelle, dont DHCP donne l'adresse.
@@ -221,9 +224,15 @@ pub fn register_network_adapter(mut card: Device, adapter: &str, connection: &st
     let class = create_path(&control_set, &format!("Control\\Class\\{driver}"))?;
     class.set_value(&units("DriverDesc"), REG_SZ, sz(&card.name))?;
     class.set_value(&units("NetCfgInstanceId"), REG_SZ, sz(adapter))?;
+    if let Some(hardware_id) = card.hardware_ids.last() {
+        class.set_value(&units("ComponentId"), REG_SZ, sz(hardware_id))?;
+    }
     create_path(&class, "Linkage")?.set_value(&units("RootDevice"), REG_SZ, sz(adapter))?;
     let network = create_path(&control_set, &format!("Control\\Network\\{NET_CLASS}\\{adapter}\\Connection"))?;
     network.set_value(&units("Name"), REG_SZ, sz(connection))?;
+    network.set_value(&units("PnpInstanceID"), REG_SZ, sz(&card.id))?;
+    let bound = [format!("\\Device\\{adapter}")];
+    create_path(&control_set, "Services\\Tcpip\\Linkage")?.set_value(&units("Bind"), REG_MULTI_SZ, multi_sz(&bound))?;
 
     let interfaces = open_key(&format!("{CONTROL_SET}\\Services\\Tcpip\\Parameters\\Interfaces"))?;
     let (settings, is_new) = interfaces.create_subkey(adapter, &[], false)?;
