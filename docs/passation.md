@@ -2,9 +2,9 @@
 
 - **L'état d'une connexion s'ouvre, et l'horloge a ses icônes** (`claude/m9-etat-connexion`, M9, `minoinit`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#létat-dune-connexion-2027-01-02)). `stobject.dll` n'était pas enregistrée : pas
-  d'icône pour le son ni pour le réseau, et un double-clic sur la connexion ne faisait rien.
+  d'icône pour le son ni pour la batterie, et un double-clic sur la connexion ne faisait rien.
   - **Vérifié** : `network-connections` ouvre « Status » ; rouge sans `stobject`. Les icônes vues à l'œil, dans QEMU.
-  - **Reste** : une carte branchée après l'ouverture de la session n'a pas de « Status » (`netshell` ne fait sa liste qu'une
+  - **Reste** : l'icône de la batterie dit « inconnu », faute de NtPowerInformation ; une carte branchée après l'ouverture de la session n'a pas de « Status » (`netshell` ne fait sa liste qu'une
     fois).
   - **Après les PR 431 à 434**, dont elle contient les commits.
 - **Les réglages de la carte réseau s'ouvrent** (`claude/m9-reglages-reseau`, M9, `mkhive`, `minoinit`, `ntoskrnl`, `xtask` ;

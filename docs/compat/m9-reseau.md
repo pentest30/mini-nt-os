@@ -797,8 +797,8 @@ Limites :
 
 ## L'état d'une connexion (2027-01-02)
 
-Un double-clic sur la connexion (« Status », sa commande par défaut) ne faisait rien, et la barre des tâches n'avait d'icône ni
-pour le son, ni pour le réseau. Une seule cause : `minoinit` n'enregistrait pas `stobject.dll`, que `syssetup` enregistre à
+Un double-clic sur la connexion (« Status », sa commande par défaut) ne faisait rien, et la barre des tâches n'avait pas
+les icônes du son et de la batterie. Une seule cause : `minoinit` n'enregistrait pas `stobject.dll`, que `syssetup` enregistre à
 l'installation.
 
 Son objet « SysTray », qu'`explorer` crée à l'ouverture de la session, met les icônes près de l'horloge et demande à `netshell`
@@ -808,4 +808,7 @@ Le scénario `network-connections` tient maintenant la place d'`explorer` : il c
 connexion et attend la fenêtre. Sans `stobject`, il échoue (« no SysTray object »).
 
 Limite : `netshell` ne fait sa liste qu'une fois. Une carte branchée après l'ouverture de la session, comme un téléphone, n'a
-ni icône ni « Status ». Ses réglages s'ouvrent quand même (clic droit, « Properties »), et elle marche.
+pas de « Status ». Ses réglages s'ouvrent quand même (clic droit, « Properties »), et elle marche.
+
+L'icône d'une connexion est cachée tant que la case « Show icon in taskbar when connected » de ses propriétés n'est pas
+cochée, comme chez ReactOS. Celle de la batterie dit « inconnu » : Mino n'a pas NtPowerInformation.

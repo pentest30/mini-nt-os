@@ -781,7 +781,7 @@ static void make_the_profiles(WCHAR *profile, DWORD size)
  * through WIC (windowscodecs: CLSID_WICImagingFactory, the decoders), as
  * msi.dll loads the bitmaps of its dialogs; netshell is the folder « Network
  * Connections », whose window closed as it opened without it; stobject is the
- * object of the icons beside the clock (sound, network), which has netshell
+ * object of the icons beside the clock (sound, battery), which has netshell
  * list the connections: without it, a connection's « Status » did nothing.
  * DirectX's
  * (amstream, d3dxof, ddraw, devenum, dinput, dinput8, dmusic, dplayx, dsound,
