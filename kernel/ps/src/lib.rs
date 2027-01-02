@@ -40,7 +40,10 @@ pub mod session;
 pub mod system_dll;
 pub mod thread_io;
 
-pub use eprocess::{create_process, lookup_process, set_create_process_notify, system_process, EProcess, PROCESS_TYPE};
+pub use eprocess::{
+    create_process, lookup_process, set_create_process_notify, set_exit_process_notify, system_process, EProcess,
+    PROCESS_TYPE,
+};
 pub use ethread::{
     create_thread, create_thread_with_context, create_thread_with_parameter, create_user_stack, lookup_thread, EThread,
     InitialTeb, THREAD_TYPE,

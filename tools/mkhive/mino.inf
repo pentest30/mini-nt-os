@@ -70,6 +70,11 @@ HKLM,"SYSTEM\CurrentControlSet\Services\Dnscache","Group",0x00000000,"TDI"
 HKLM,"SYSTEM\CurrentControlSet\Services\Dnscache","ObjectName",0x00000000,"NT AUTHORITY\NetworkService"
 HKLM,"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\dnsrslvr.dll"
 
+; Les événements du noyau dans le journal « System » (kernel/ntoskrnl/src/events.rs) :
+; l'Observateur d'événements prend leurs textes dans MINOEVT.DLL.
+HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\System\Mino","EventMessageFile",0x00020000,"%SystemRoot%\system32\minoevt.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\System\Mino","TypesSupported",0x00010001,7
+
 ; Le répertoire des profils d'un système installé (le LiveCD : \Profiles).
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList","ProfilesDirectory",0x00020000,"%SystemDrive%\Documents and Settings"
 

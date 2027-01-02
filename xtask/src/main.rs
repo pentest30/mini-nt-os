@@ -29,6 +29,7 @@ mod cd;
 mod ci;
 mod docs;
 mod echo;
+mod event_messages;
 mod fat32;
 mod game;
 mod ghost_recon;

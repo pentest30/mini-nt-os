@@ -15,6 +15,7 @@ extern crate alloc;
 mod clock_check;
 mod disk;
 mod dma;
+mod events;
 mod hardware;
 mod input;
 mod lazy_writer;
@@ -537,6 +538,8 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
             Err(status) => log::error!("[boot] HARDWARE hive: the processors refused: {status}"),
         }
     }
+    // What the Event Viewer will tell of this start, and of the programs that fail.
+    events::start();
 
     // ReactOS's ntdll, if the boot disk has it: the system DLL from now on,
     // and a native program under it (spike S1).

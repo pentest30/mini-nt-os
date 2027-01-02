@@ -303,6 +303,7 @@ fn exit_thread(status: NtStatus) -> ! {
     notify_client_died(&thread, &process);
     if last {
         process.set_exit_status(status);
+        crate::eprocess::notify_exit(&process);
         win32_process_callout(&process);
         run_down_process(&process);
     } else {
