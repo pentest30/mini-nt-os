@@ -1,0 +1,45 @@
+# M9, the settings of the network card (docs/compat/m9-reseau.md): NETCFG1.EXE
+# (tests/native/netcfg1.c, MinGW, linked to ReactOS's iphlpapi and ws2_32) as the shell
+# of Administrator, which goes through the windows a user goes through: « Network
+# Connections », the properties of the connection, « Internet Protocol (TCP/IP) ».
+#
+# - The list of the connection's components has TCP/IP, bound to the card. It was empty:
+#   minoinit did not register netcfgx, whose INF components the hive did not have either.
+# - An address, a gateway and a name server chosen there are the card's at once, without a
+#   restart, and in the registry; a question to the gateway leaves from that address; the
+#   DHCP service leaves them alone.
+# - The windows opened again show them; « Obtain an IP address automatically » gives back
+#   DHCP's.
+features = test-smss, interactive
+requires = userland, native
+session  = NETCFG1.EXE
+disk     = system
+boots    = 2
+net      = e1000
+cpus     = default, intel
+smp      = 2
+timeout  = 600
+
+expect = [minoinit] DllRegisterServer netcfgx.dll: 0
+expect = [minoinit] done; rebooting
+expect = [netcfg] before: address 10.0.2.15, mask 255.255.255.0, gateway 0.0.0.0, DHCP 1
+expect = [netcfg] components of the connection: 1
+expect = [netcfg] component: Internet Protocol Version 4 (TCP/IPv4), checked 1
+expect = [netcfg] first: automatic 1
+expect = [netcfg] chosen: address 10.0.2.77, mask 255.255.255.0, gateway 10.0.2.2, DHCP 0
+expect = [netcfg] registry: EnableDHCP 0
+expect = [netcfg] registry: IPAddress 10.0.2.77
+expect = [netcfg] registry: SubnetMask 255.255.255.0
+expect = [netcfg] registry: DefaultGateway 10.0.2.2
+expect = [netcfg] registry: NameServer 10.0.2.3
+expect = [netcfg] opened again: automatic 0, chosen 1
+expect = [netcfg] shown again: 0a00024d ffffff00 0a000202 0a000203
+expect = [netcfg] automatic again: address 10.0.2.15, mask 255.255.255.0, gateway 0.0.0.0, DHCP 1
+expect = [netcfg] registry: EnableDHCP 1
+expect = [netcfg] PASS
+
+frame = arp who-has 10.0.2.2 tell 10.0.2.77
+
+forbid = [minoinit] stopped:
+forbid = [netcfg] FAIL
+forbid = *** STOP:

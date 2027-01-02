@@ -228,8 +228,11 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         "matrix.scr",
         "mazescr.scr",
         "starfield.scr",
-        // The folder « Network Connections », which minoinit registers.
+        // The folder « Network Connections », which minoinit registers, and the
+        // components of a connection with their settings (TCP/IP), which it
+        // registers too.
         "netshell.dll",
+        "netcfgx.dll",
     ]
     .into_iter()
     .map(String::from)
@@ -362,8 +365,8 @@ const TCPIP_INF: &str = "nettcpip.inf";
 
 /// Its sections of registry values that Winsock reads, each with the key its
 /// `HKR` lines go to: the catalogs of protocols and name spaces and TCP/IP's
-/// helper DLL (`HKR` is there the network component's, which only setup
-/// has); the parameters of the Tcpip service, among them the directory of
+/// helper DLL (`HKR` is there the network component's: [`TCPIP_COMPONENT`]); the
+/// parameters of the Tcpip service, among them the directory of
 /// `hosts` and `services`.
 const TCPIP_SECTIONS: [(&str, Option<&str>); 3] = [
     ("TCPIP_AddReg_Global.NT", None),
@@ -371,6 +374,10 @@ const TCPIP_SECTIONS: [(&str, Option<&str>); 3] = [
     ("tcpip_AddReg", Some(TCPIP_SERVICE)),
 ];
 const TCPIP_SERVICE: &str = "SYSTEM\\CurrentControlSet\\Services\\Tcpip";
+/// The component that [`TCPIP_INF`] installs, and the GUID of its instance under
+/// `Control\Network`, which an installation draws at random: the properties of a
+/// connection list it, and it opens the settings of TCP/IP.
+const TCPIP_COMPONENT: (&str, &str) = ("MS_TCPIP", "{4D494E4F-0000-0000-0000-000000000003}");
 
 /// The values of [`TCPIP_SECTIONS`], read from the fetched userland each
 /// time: nothing of them is copied in this repository.
@@ -383,6 +390,8 @@ fn winsock_layer(ws: &Workspace) -> Result<mkhive::Layer> {
         for (section, own_key) in TCPIP_SECTIONS {
             layer.add.extend(mkhive::parse_section(&text, section, own_key)?.add);
         }
+        let (component, instance) = TCPIP_COMPONENT;
+        layer.add.extend(mkhive::setup::component(&text, name, component, instance)?.add);
         // Without a provider, socket() fails before it asks the kernel.
         let provides = |entry: &mkhive::Entry| entry.path.contains("\\Protocol_Catalog9\\Catalog_Entries\\");
         layer.add.iter().any(provides).then_some(layer).ok_or_else(|| "no protocol in Winsock's catalog".into())
