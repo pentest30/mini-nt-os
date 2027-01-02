@@ -9,6 +9,10 @@
 # (SetupDiGetClassDevs, by RPC to PlugPlay), finds its interface by
 # GetAdaptersInfo and its name under Control\Network. Before, the window closed
 # as it opened (E_ACCESSDENIED: no class), then was empty (no device).
+#
+# A double-click on the connection shows its status, if netshell listed it: the
+# object of the icons beside the clock asks for that list, and minoinit
+# registers it (stobject). Before, nothing happened.
 features = test-smss, interactive
 requires = userland, native
 session  = NETCON1.EXE
@@ -26,6 +30,9 @@ expect = [netcon] devices of the class Net: 1
 expect = [netcon] CoCreateInstance(CLSID_NetworkConnections): 0
 expect = [netcon] connection 0: Network Connection
 expect = [netcon] connections in the window: 1
+expect = [netcon] the SysTray object gives icons: yes
+expect = [netcon] status: a window "
+expect = [netcon] the default command of the connection (2): 0
 expect = [netcon] done
 
 forbid = [minoinit] stopped:
