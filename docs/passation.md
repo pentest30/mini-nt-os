@@ -1,5 +1,12 @@
 # Notes de passation
 
+- **Le son d'un vrai PC** (`claude/m9-son-pc`, M9, `hda`, `ks`, `hal`, `ntoskrnl` ;
+  [`compat/m8-son.md`](compat/m8-son.md#un-vrai-pc-le-septième-pas)). Le Dell du mainteneur n'avait aucun son : Mino ne cherchait
+  que les cartes de QEMU.
+  - **Fait** : tout contrôleur HD Audio, ses registres où qu'ils soient ; le haut-parleur ou les écouteurs trouvés par la
+    configuration des broches ; le volume et la sourdine du mixer appliqués au son.
+  - **Vérifié** : les scénarios de son ; un codec de portable simulé dans les tests hôte. **Pas encore sur le Dell.**
+  - **Suite** : lire les lignes `[boot] sound:` du Dell dans le journal de la clé ; le passage aux écouteurs pendant un son.
 - **L'état d'une connexion s'ouvre, et l'horloge a ses icônes** (`claude/m9-etat-connexion`, M9, `minoinit`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#létat-dune-connexion-2027-01-02)). `stobject.dll` n'était pas enregistrée : pas
   d'icône pour le son ni pour la batterie, et un double-clic sur la connexion ne faisait rien.

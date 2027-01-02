@@ -160,7 +160,7 @@ M0 Assainir ─► M1 Ke ─► M2 Mm/Ob/Ps ─► M3 Frontière NT ─► M4 Io
   codec sur le premier flux d'entrée, un pin de capture au filtre, ses lectures finies pleines (`waveIn` capte
   l'entrée muette de QEMU au rythme du flux, ses tampons pleins, puis waveInReset : scénario `wave-in` ; le contenu
   d'un son qui ne serait pas du silence, seulement en tests unitaires). Pas encore : deux fréquences à la fois (le
-  rééchantillonnage), le volume du mixer appliqué aux données, les sources d'enregistrement du mixer.
+  rééchantillonnage), les sources d'enregistrement du mixer.
 - DirectInput (les crochets de bas niveau dont le `dinput` de Wine tire ses données :
   [`compat/m8-directinput.md`](compat/m8-directinput.md)), timers haute résolution (`timeBeginPeriod(1)` réel ; fait : une résolution d'une milliseconde dès le
   démarrage, l'horloge n'interrompant que quand il le faut, ADR-028, [`compat/m8-timers.md`](compat/m8-timers.md) ; calibrée sur des lectures du PIT, de

@@ -1,5 +1,5 @@
-//! The streams of a controller: its first codec output (a converter and its
-//! pin) and the first output stream that reads the output ring by DMA, and,
+//! The streams of a controller: the best output of its codecs (a converter and its
+//! pin, [`crate::output`]) and the first output stream that reads the output ring by DMA, and,
 //! if a codec has one, its first input (an input converter and the pin it
 //! takes from) and the first input stream that writes the input ring. These
 //! are the [`Ring`] that the voices play into and the [`InputRing`] that the
@@ -21,10 +21,11 @@ use abi::ntstatus::{NtStatus, STATUS_IO_DEVICE_ERROR, STATUS_NO_MATCH};
 use hal::sync::KSpinLock;
 
 use crate::capture::InputRing;
-use crate::codec::{self, CodecError, Input, Output};
+use crate::codec::{self, CodecError, Input};
 use crate::controller::{
     Controller, ControllerError, Direction, Dma, Registers, BDL_ENTRY_BYTES, CORB_BYTES, POSITIONS_BYTES, RIRB_BYTES,
 };
+use crate::output::{Codec, Output, Place};
 use crate::stream::Ring;
 
 /// Each ring: 128 KiB, 743 ms at 44.1 kHz in 16-bit stereo. The sound thread
@@ -60,9 +61,14 @@ struct Hardware<R: Registers> {
 type Shared<R> = Arc<KSpinLock<Hardware<R>>>;
 
 /// The output: the ring that the first output stream reads.
+///
+/// Headphones play when they are plugged in as a stream starts, the output otherwise.
 pub struct HdaOutput<R: Registers> {
     hardware: Shared<R>,
     output: Output,
+    headphones: Option<Output>,
+    /// Where the stream plays.
+    playing: Output,
     ring: Dma,
     bdl: Dma,
 }
@@ -76,9 +82,9 @@ pub struct HdaInput<R: Registers> {
 }
 
 /// Resets the controller, starts its command rings in `commands`
-/// ([`COMMAND_BYTES`], 128-byte aligned), and finds the first output among
-/// its codecs, and the first input if the controller has an input stream;
-/// `ring` is [`RING_BYTES`] long, and so is `input_ring`, the ring of the
+/// ([`COMMAND_BYTES`], 128-byte aligned), and finds the best output among
+/// its codecs, each given to `seen`, and the first input if the controller has an input
+/// stream; `ring` is [`RING_BYTES`] long, and so is `input_ring`, the ring of the
 /// input if one is found.
 ///
 /// # IRQL
@@ -88,23 +94,32 @@ pub fn bring_up<R: Registers>(
     commands: Dma,
     ring: Dma,
     input_ring: Dma,
+    mut seen: impl FnMut(&Codec),
 ) -> Result<(HdaOutput<R>, Option<HdaInput<R>>), ControllerError> {
     assert!(commands.bytes >= COMMAND_BYTES && ring.bytes == RING_BYTES && input_ring.bytes == RING_BYTES);
     let corb = commands.slice(0, CORB_BYTES);
     let rirb = commands.slice(CORB_BYTES, RIRB_BYTES);
     let mut controller = Controller::start(registers, corb, rirb, commands.slice(POSITIONS, POSITIONS_BYTES))?;
     let codecs: alloc::vec::Vec<u8> = controller.codecs().collect();
-    let mut found = Err(ControllerError::Codec(CodecError::NoOutput));
+    let mut found: Result<alloc::vec::Vec<Output>, _> = Err(CodecError::NoOutput);
     for &address in &codecs {
-        match codec::find_output(&mut controller, address) {
-            Ok(output) => {
-                found = Ok(output);
-                break;
-            }
-            Err(error) => found = Err(ControllerError::Codec(error)),
+        // A codec that fails (that of a screen which is off) leaves the others.
+        let outputs = Codec::read(&mut controller, address).and_then(|codec| {
+            seen(&codec);
+            codec.outputs(&mut controller)
+        });
+        let place = |outputs: &Result<alloc::vec::Vec<Output>, _>| Some(outputs.as_ref().ok()?.first()?.place);
+        let is_better = match (place(&outputs), place(&found)) {
+            (Some(new), Some(kept)) => new < kept,
+            (_, kept) => kept.is_none(),
+        };
+        if is_better {
+            found = outputs;
         }
     }
-    let output = found?;
+    let mut outputs = found?.into_iter();
+    let output = outputs.next().ok_or(CodecError::NoOutput)?;
+    let headphones = outputs.find(|other| other.place == Place::Headphones && other.senses());
     let input = if controller.has_input_stream() {
         codecs.iter().find_map(|&address| codec::find_input(&mut controller, address).ok())
     } else {
@@ -113,7 +128,9 @@ pub fn bring_up<R: Registers>(
     let hardware = Arc::new(KSpinLock::new(Hardware { controller }));
     let hda_output = HdaOutput {
         hardware: hardware.clone(),
+        playing: output.clone(),
         output,
+        headphones,
         ring,
         bdl: commands.slice(OUTPUT_BDL, PARTS * BDL_ENTRY_BYTES),
     };
@@ -182,15 +199,26 @@ impl<R: Registers> Ring for HdaOutput<R> {
     /// descriptor is set up and runs.
     fn start(&mut self, format: &WaveFormat) -> Result<(), NtStatus> {
         let stream_format = codec::stream_format(format.samples_per_sec, format.channels).ok_or(STATUS_NO_MATCH)?;
-        let commands = codec::configure(&self.output, stream_format, OUTPUT_TAG);
-        self.hardware.lock().start(Direction::Output, commands, &self.ring, &self.bdl, OUTPUT_TAG, stream_format)
+        let mut hardware = self.hardware.lock();
+        let mut commands = alloc::vec::Vec::new();
+        self.playing = match &self.headphones {
+            Some(headphones) => {
+                let plugged = headphones.is_plugged(&mut hardware.controller).unwrap_or(false);
+                let (plays, silent) = if plugged { (headphones, &self.output) } else { (&self.output, headphones) };
+                commands.push(silent.silence());
+                plays.clone()
+            }
+            None => self.output.clone(),
+        };
+        commands.extend(self.playing.open(stream_format, OUTPUT_TAG));
+        hardware.start(Direction::Output, commands, &self.ring, &self.bdl, OUTPUT_TAG, stream_format)
     }
 
     /// The stream stops, then the converter leaves it.
     fn stop(&mut self) {
         let mut hardware = self.hardware.lock();
         hardware.controller.run_stream(Direction::Output, false);
-        let _ = hardware.controller.command(codec::release(&self.output));
+        let _ = hardware.controller.command(self.playing.release());
     }
 }
 
@@ -229,6 +257,7 @@ impl<R: Registers> InputRing for HdaInput<R> {
 mod tests {
     use super::*;
     use crate::controller::tests::{FakeHda, Memory};
+    use crate::output::tests::{laptop, laptop_with_headphones};
     use abi::ks::WAVE_FORMAT_PCM;
 
     fn stereo() -> WaveFormat {
@@ -259,7 +288,7 @@ mod tests {
         let memory = memory();
         let hda = FakeHda::new(&memory);
         let (commands, ring, input_ring) = rings(&memory);
-        let (mut output, input) = bring_up(hda.clone(), commands, ring, input_ring).expect("brought up");
+        let (mut output, input) = bring_up(hda.clone(), commands, ring, input_ring, |_| ()).expect("brought up");
         assert_eq!((output.output().converter, output.output().pin), (2, 3), "QEMU's hda-output");
         assert!(input.is_none(), "hda-output has no input");
         hda.clear_commands();
@@ -286,12 +315,36 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_plays_in_the_headphones_when_they_are_plugged_in() {
+        let memory = memory();
+        let hda = FakeHda::new(&memory);
+        hda.set_codec(laptop);
+        let (commands, ring, input_ring) = rings(&memory);
+        let mut seen = 0;
+        let (mut output, _) = bring_up(hda.clone(), commands, ring, input_ring, |_| seen += 1).expect("brought up");
+        assert_eq!((seen, output.output().pin), (1, 0x14), "the speaker");
+        let (speaker_plays, headphones_play) = (0x0147_0740, 0x0217_07C0);
+        for (codec, plays, silent, released) in [
+            (laptop as fn(u32) -> u32, speaker_plays, 0x0217_0700, 0x0027_0600),
+            (laptop_with_headphones, headphones_play, 0x0147_0700, 0x0037_0600),
+        ] {
+            hda.set_codec(codec);
+            hda.clear_commands();
+            output.start(&stereo()).unwrap();
+            let sent = hda.commands();
+            assert!(sent.contains(&plays) && sent.contains(&silent), "{sent:x?}");
+            output.stop();
+            assert_eq!(hda.commands().last(), Some(&released), "the converter that played leaves the stream");
+        }
+    }
+
+    #[test]
     fn the_position_comes_from_memory_and_from_the_register_without_it() {
         let memory = memory();
         let hda = FakeHda::new(&memory);
         hda.set_duplex(true);
         let (commands, ring, input_ring) = rings(&memory);
-        let (mut output, input) = bring_up(hda.clone(), commands, ring, input_ring).expect("brought up");
+        let (mut output, input) = bring_up(hda.clone(), commands, ring, input_ring, |_| ()).expect("brought up");
         let mut input = input.expect("a duplex codec has an input");
         output.start(&stereo()).unwrap();
         input.start(&stereo()).unwrap();
@@ -316,7 +369,7 @@ mod tests {
         let hda = FakeHda::new(&memory);
         hda.set_duplex(true);
         let (commands, ring, input_ring) = rings(&memory);
-        let (mut output, input) = bring_up(hda.clone(), commands, ring, input_ring).expect("brought up");
+        let (mut output, input) = bring_up(hda.clone(), commands, ring, input_ring, |_| ()).expect("brought up");
         let mut input = input.expect("a duplex codec has an input");
         assert_eq!((input.input().converter, input.input().pin), (4, 5));
         hda.clear_commands();

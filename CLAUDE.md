@@ -939,6 +939,9 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   limite de `mmixer` sur un seul filtre). Scénario `wave-in` (`tests/native/wavein1.c`, `audio = hda-duplex` :
   l'entrée muette de QEMU captée au rythme du flux, tampons pleins et à zéro, puis waveInReset) ; le contenu d'un son
   qui ne serait pas du silence n'est vérifié qu'en tests unitaires.
+  Le septième pas : la carte d'un vrai PC (tout contrôleur de classe 04/03 ; `hda::output` : le haut-parleur ou les
+  écouteurs, par la configuration des broches et le chemin depuis un convertisseur) ; le volume et la sourdine du mixer
+  appliqués au son (`ks::audio::gains`). Pas encore entendu sur un vrai PC.
   Le multiprocesseur, avancé du M10 au M8 ([`docs/compat/m8-smp.md`](docs/compat/m8-smp.md), ADR-029 acceptée) :
   les AP démarrent. Au bout de la phase 1, `ntoskrnl::smp::start` démarre ceux de la MADT (`hal::acpi::processors`)
   par INIT-SIPI-SIPI, un à la fois, sur un trampoline qui passe du mode réel au mode long d'un coup (`hal::smp`,

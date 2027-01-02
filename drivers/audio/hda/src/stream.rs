@@ -161,8 +161,8 @@ fn bus_format(rate: u32) -> WaveFormat {
 }
 
 /// Un échantillon de la somme, saturé à 16 bits.
-fn saturate(sum: i32) -> i16 {
-    sum.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+fn saturate(sum: i64) -> i16 {
+    sum.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
 }
 
 /// Ce que la file d'une voix tient au plus, en octets et en écritures : elle
@@ -371,6 +371,8 @@ struct Bus<R: Ring> {
     ring: R,
     /// La somme des voix, une par échantillon de 16 bits de l'anneau.
     sum: Vec<i32>,
+    /// Ce que le volume laisse de la somme, à gauche puis à droite, en 1/32768.
+    gains: [i32; 2],
     /// La fréquence du bus, fixée par le premier pin ouvert ; `None` sans pin.
     rate: Option<u32>,
     /// Le DMA tourne (une voix au moins à l'état RUN).
@@ -416,13 +418,21 @@ impl<R: Ring> Bus<R> {
             let chunk = ((size - offset) / BUS_FRAME as usize).min(left).min(CHUNK);
             voice.render(segment.first + done, chunk, scratch, &mut rendered);
             for (k, value) in rendered[..chunk].as_flattened().iter().enumerate() {
-                let sum = &mut self.sum[offset / 2 + k];
-                *sum += sign * i32::from(*value);
-                buffer[2 * k..2 * k + 2].copy_from_slice(&saturate(*sum).to_le_bytes());
+                self.sum[offset / 2 + k] += sign * i32::from(*value);
             }
-            self.ring.write(offset, &buffer[..chunk * BUS_FRAME as usize]);
+            self.write_sum(offset, &mut buffer[..chunk * BUS_FRAME as usize]);
             done += chunk as u64;
         }
+    }
+
+    /// Récrit l'anneau d'après la somme, au volume, sur la longueur de `buffer` à partir
+    /// de l'octet `offset`, le début d'une trame.
+    fn write_sum(&mut self, offset: usize, buffer: &mut [u8]) {
+        for (k, sample) in buffer.chunks_exact_mut(2).enumerate() {
+            let heard = (i64::from(self.sum[offset / 2 + k]) * i64::from(self.gains[k % 2])) >> 15;
+            sample.copy_from_slice(&saturate(heard).to_le_bytes());
+        }
+        self.ring.write(offset, buffer);
     }
 
     /// Ce que le DMA a lu depuis la dernière fois, en trames entières : le
@@ -582,10 +592,37 @@ pub struct Playback<R: Ring> {
 impl<R: Ring> Playback<R> {
     pub fn new(ring: R) -> Self {
         let size = ring.bytes();
-        let bus =
-            Bus { ring, sum: vec![0; size / 2], rate: None, running: false, base: 0, last_position: 0, played: 0 };
+        let bus = Bus {
+            ring,
+            sum: vec![0; size / 2],
+            gains: [1 << 15; 2],
+            rate: None,
+            running: false,
+            base: 0,
+            last_position: 0,
+            played: 0,
+        };
         let engine = Engine { bus, voices: Vec::new(), next_id: 0, scratch: Vec::with_capacity(SCRATCH) };
         Self { engine: KSpinLock::new(engine), active: IoEvent::new(false) }
+    }
+
+    /// Le volume change, à gauche puis à droite, en 1/32768 : le son qui attend dans
+    /// l'anneau le prend aussi.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL, hors des verrous du pilote.
+    pub fn set_gains(&self, gains: [i32; 2]) {
+        let mut engine = self.engine.lock();
+        let bus = &mut engine.bus;
+        if bus.gains == gains {
+            return;
+        }
+        bus.gains = gains;
+        let mut buffer = [0; CHUNK * BUS_FRAME as usize];
+        for offset in (0..bus.ring.bytes()).step_by(buffer.len()) {
+            let bytes = buffer.len().min(bus.ring.bytes() - offset);
+            bus.write_sum(offset, &mut buffer[..bytes]);
+        }
     }
 
     /// Signalé tant que le DMA tourne.
@@ -1046,6 +1083,32 @@ mod tests {
         // Silence after it: the ring does not play it again.
         play(&playback, RING);
         assert_eq!(sound(&playback).len(), 16384);
+    }
+
+    #[test]
+    fn the_volume_applies_to_what_waits_in_the_ring_too() {
+        let (playback, voice) = playback();
+        let samples = |bytes: &[u8]| -> Vec<i16> {
+            bytes.as_chunks().0.iter().map(|&sample| i16::from_le_bytes(sample)).collect()
+        };
+        let loud: Vec<u8> = core::iter::repeat_n(8000i16.to_le_bytes(), 8192).flatten().collect();
+        playback.set_state(voice, KSSTATE_RUN).unwrap();
+        send(&playback, voice, loud.clone());
+        // Half to the left, a quarter to the right, once a quarter has played.
+        play(&playback, LEAD as usize + 4096);
+        playback.set_gains([1 << 14, 1 << 13]);
+        play(&playback, 4096);
+        // Back to all of it: nothing was lost.
+        playback.set_gains([1 << 15; 2]);
+        play(&playback, 8192);
+        let heard = samples(&sound(&playback));
+        let quarters: Vec<_> = heard.chunks(2048).map(|quarter| [quarter[0], quarter[1]]).collect();
+        assert_eq!(quarters, [[8000; 2], [4000, 2000], [8000; 2], [8000; 2]]);
+        // A voice that stops takes all of its part back, at any volume.
+        send(&playback, voice, loud);
+        playback.set_gains([1 << 13; 2]);
+        playback.set_state(voice, KSSTATE_PAUSE).unwrap();
+        assert!(playback.engine.lock().bus.sum.iter().all(|&sum| sum == 0));
     }
 
     #[test]

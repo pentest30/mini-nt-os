@@ -153,6 +153,45 @@ fn bus_master_command(register: u32, bars: u32) -> u32 {
     (register & 0xFFFF) | bars | COMMAND_BUS_MASTER
 }
 
+/// Les capacités de gestion de l'énergie et de PCI Express.
+const POWER_MANAGEMENT: u8 = 0x01;
+const PCI_EXPRESS: u8 = 0x10;
+/// Le registre d'état d'énergie, 4 octets après sa capacité : ses deux bits bas, D0 à D3.
+const POWER_STATE: u32 = 0x3;
+/// Le contrôle du périphérique, 8 octets après sa capacité : il peut dire à un transfert
+/// de ne pas regarder les caches (« Enable No Snoop »).
+const ENABLE_NO_SNOOP: u32 = 1 << 11;
+
+/// Sort `f` de la veille où le micrologiciel a pu la laisser (D0).
+///
+/// # IRQL
+/// Voir le module. Attend 10 ms si elle dormait (PCI Power Management 1.2, 5.4).
+pub fn wake(f: Function) {
+    let Some(at) = capability(f, POWER_MANAGEMENT) else { return };
+    let state = read32(f, at + 4);
+    if state & POWER_STATE == 0 {
+        return;
+    }
+    // Les bits d'événement s'effacent en y écrivant 1 (bit 15) : laissés.
+    write32(f, at + 4, state & 0xFFFF & !(POWER_STATE | 1 << 15));
+    let end = crate::timer::precise_time() + 100_000;
+    while crate::timer::precise_time() < end {
+        core::hint::spin_loop();
+    }
+}
+
+/// Interdit à `f` les transferts qui ne regardent pas les caches des processeurs : ce
+/// que le noyau vient d'écrire pour elle y est encore.
+///
+/// # IRQL
+/// Voir le module.
+pub fn keep_dma_in_caches(f: Function) {
+    let Some(at) = capability(f, PCI_EXPRESS) else { return };
+    let control = read32(f, at + 8);
+    // La moitié haute est l'état, dont les bits s'effacent en y écrivant 1.
+    write32(f, at + 8, control & 0xFFFF & !ENABLE_NO_SNOOP);
+}
+
 /// Permet à `f` de répondre à ses barres de mémoire et de lire et écrire la
 /// mémoire elle-même (un contrôleur qui fait du DMA).
 ///
