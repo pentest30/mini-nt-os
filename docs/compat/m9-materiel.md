@@ -47,6 +47,5 @@ Toute instance porte `Class` : sans elle, `umpnpmgr` l'installerait par `newdev.
 - **« Devices by connection » et les ressources** demandent l'arbre (PlugPlayControlGetRelatedDevice) : il dépend de l'ADR-039.
 - Activer, désactiver, désinstaller un périphérique ; chercher un pilote : Mino n'installe pas de pilote (ADR-008).
 - Le nom du modèle d'une carte que Mino ne sert pas, et la description qu'un périphérique USB donne de lui-même.
-- La barre d'outils de la fenêtre n'est pas peinte tant qu'aucun périphérique n'est choisi (tous ses boutons sont cachés) : le bureau se voit
-  à travers. La cause n'est pas cherchée.
+- La barre d'outils de la fenêtre n'est pas peinte : le bureau se voit à travers. Sa zone cliente reste à 0 × 0 (à corriger à part).
 - La batterie, le TPM, les capteurs : ils sont dans les tables ACPI, que Mino ne lit pas pour cela.
