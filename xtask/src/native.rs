@@ -93,6 +93,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["caption1.c"], "CAPTION1.EXE", Toolchain::MinGwWin32),
     (&["timer1.c"], "TIMER1.EXE", Toolchain::MinGwWin32),
     (&["dialog1.c"], "DIALOG1.EXE", Toolchain::MinGwWin32),
+    (&["sizecre1.c"], "SIZECRE1.EXE", Toolchain::MinGwWin32),
     (&["radio1.c"], "RADIO1.EXE", Toolchain::MinGwWin32),
     (&["send1.c"], "SEND1.EXE", Toolchain::MinGwWin32),
     (&["msgwait1.c"], "MSGWAIT1.EXE", Toolchain::MinGwWin32),

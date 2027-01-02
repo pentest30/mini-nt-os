@@ -1,5 +1,9 @@
 # Notes de passation
 
+- **La barre d'outils du Gestionnaire de périphériques se peint** (`claude/m6-taille-nccreate`, M6, `win32k` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 70). Une fenêtre qui se donne sa taille pendant WM_NCCREATE gardait une zone
+  cliente vide.
+  - **Vérifié** : le scénario `size-in-nccreate` (AMD et Intel), rouge avant ; ses lignes attendues viennent de Windows 11.
 - **Une boîte garde le bouton radio choisi à son ouverture** (`claude/m6-boutons-radio`, M6, `win32k` ;
   [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 69). NtUserAlterWindowStyle manquait : une boîte ouverte avec un autre
   bouton radio que le premier revenait au premier. Vu dans les réglages de TCP/IP, qui perdaient l'adresse à l'écran.

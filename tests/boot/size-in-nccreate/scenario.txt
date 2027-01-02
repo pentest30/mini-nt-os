@@ -1,0 +1,22 @@
+# A window that gives itself its size in WM_NCCREATE (win32k::window::create_window;
+# tests/native/sizecre1.c, MinGW, linked to ReactOS's kernel32 and user32):
+# SIZECRE1.EXE takes the place of winlogon.exe and makes two children with a
+# border. The first, made 0 x 0, sizes itself 120 x 40 in WM_NCCREATE, as the
+# toolbar of comctl32 does; its client area follows, and it has something to
+# paint. The kernel computed it from the size given to CreateWindowEx: 0 x 0, and
+# the toolbar of the Device Manager was never painted. The lines are those that
+# the same program prints on Windows 11. docs/compat/m6-fenetres.md, step 70.
+features = test-smss
+requires = userland, native
+initial-command = SIZECRE1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [sizecre] sized, WM_CREATE: window 120x40, client 118x38
+expect = [sizecre] plain, WM_CREATE: window 100x30, client 98x28
+expect = [sizecre] sized, created: window 120x40, client 118x38
+expect = [sizecre] plain, created: window 100x30, client 98x28
+expect = [sizecre] sized paints 118x38
+expect = [sizecre] plain paints 98x28
+expect = [sizecre] done
+forbid = *** STOP:
