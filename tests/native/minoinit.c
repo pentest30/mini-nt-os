@@ -780,7 +780,10 @@ static void make_the_profiles(WCHAR *profile, DWORD size)
  * not have; oleaut32's OleLoadPicture decodes every picture, BMP included,
  * through WIC (windowscodecs: CLSID_WICImagingFactory, the decoders), as
  * msi.dll loads the bitmaps of its dialogs; netshell is the folder « Network
- * Connections », whose window closed as it opened without it. DirectX's
+ * Connections », whose window closed as it opened without it; stobject is the
+ * object of the icons beside the clock (sound, network), which has netshell
+ * list the connections: without it, a connection's « Status » did nothing.
+ * DirectX's
  * (amstream, d3dxof, ddraw, devenum, dinput, dinput8, dmusic, dplayx, dsound,
  * dxdiagn, qedit, quartz) are what programs create by their class; a game's
  * setup asks DxDiag for the version of DirectX, and refused to install without
@@ -806,8 +809,8 @@ static void register_the_dlls(void)
         L"actxprxy.dll", L"amstream.dll", L"browseui.dll", L"cryptnet.dll", L"d3dxof.dll", L"ddraw.dll", L"devenum.dll",
         L"dinput.dll", L"dinput8.dll", L"dmusic.dll", L"dplayx.dll", L"dsound.dll", L"dxdiagn.dll", L"mscat32.dll",
         L"msisip.dll", L"netshell.dll", L"oleaut32.dll", L"qedit.dll", L"quartz.dll", L"rpcrt4.dll", L"rsabase.dll",
-        L"rsaenh.dll", L"shdocvw.dll", L"shell32.dll", L"softpub.dll", L"urlmon.dll", L"windowscodecs.dll",
-        L"wininet.dll", L"wintrust.dll",
+        L"rsaenh.dll", L"shdocvw.dll", L"shell32.dll", L"softpub.dll", L"stobject.dll", L"urlmon.dll",
+        L"windowscodecs.dll", L"wininet.dll", L"wintrust.dll",
     };
     WCHAR wbemprox[260];
     HMODULE ole32 = LoadLibraryW(L"ole32.dll");

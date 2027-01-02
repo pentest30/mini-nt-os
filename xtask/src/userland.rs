@@ -233,6 +233,9 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         // registers too.
         "netshell.dll",
         "netcfgx.dll",
+        // The icons beside the clock, and netshell's list of the connections
+        // whose status can be shown.
+        "stobject.dll",
     ]
     .into_iter()
     .map(String::from)

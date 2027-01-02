@@ -794,3 +794,18 @@ Limites :
   (voir [`m9-materiel.md`](m9-materiel.md)).
 - Les réglages vont dans la ruche SYSTEM : une clé USB, dont `C:` est en mémoire, les perd à l'arrêt.
 - Un système installé avant cette version n'a ni la classe ni le composant : il faut le réinstaller.
+
+## L'état d'une connexion (2027-01-02)
+
+Un double-clic sur la connexion (« Status », sa commande par défaut) ne faisait rien, et la barre des tâches n'avait d'icône ni
+pour le son, ni pour le réseau. Une seule cause : `minoinit` n'enregistrait pas `stobject.dll`, que `syssetup` enregistre à
+l'installation.
+
+Son objet « SysTray », qu'`explorer` crée à l'ouverture de la session, met les icônes près de l'horloge et demande à `netshell`
+la liste des connexions. « Status » ne s'ouvre que pour une connexion de cette liste.
+
+Le scénario `network-connections` tient maintenant la place d'`explorer` : il crée l'objet, lance la commande par défaut de la
+connexion et attend la fenêtre. Sans `stobject`, il échoue (« no SysTray object »).
+
+Limite : `netshell` ne fait sa liste qu'une fois. Une carte branchée après l'ouverture de la session, comme un téléphone, n'a
+ni icône ni « Status ». Ses réglages s'ouvrent quand même (clic droit, « Properties »), et elle marche.
