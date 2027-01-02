@@ -8,5 +8,6 @@ name = "gopfb"
 
 [dependencies]
 abi      = { path = "../../../abi" }
+log      = { workspace = true }
 hal      = { path = "../../../kernel/hal" }
 win32k   = { path = "../../../kernel/win32k" }

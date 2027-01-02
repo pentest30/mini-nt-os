@@ -169,6 +169,46 @@ pub struct TileFill {
     pub origin: (i32, i32),
 }
 
+/// Ce qui a changé sur une surface depuis [`Touched::take`] : sur chaque ligne, du
+/// premier au dernier pixel écrit. Pour un écran dessiné en mémoire, dont le pilote
+/// n'envoie que cela à la carte.
+pub struct Touched {
+    /// Les colonnes de chaque ligne ; vides : rien.
+    lines: Vec<core::ops::Range<u32>>,
+    /// Les lignes où il y a quelque chose sont parmi celles-là.
+    rows: core::ops::Range<u32>,
+}
+
+impl Touched {
+    /// Rien n'a changé sur les `height` lignes d'une surface.
+    pub fn new(height: u32) -> Self {
+        Self { lines: alloc::vec![0..0; height as usize], rows: 0..0 }
+    }
+
+    fn add(&mut self, y: u32, columns: core::ops::Range<u32>) {
+        let Some(line) = self.lines.get_mut(y as usize) else { return };
+        let join = |old: &core::ops::Range<u32>, new: core::ops::Range<u32>| {
+            if old.is_empty() {
+                new
+            } else {
+                old.start.min(new.start)..old.end.max(new.end)
+            }
+        };
+        *line = join(line, columns);
+        self.rows = join(&self.rows, y..y + 1);
+    }
+
+    /// Donne à `line` chaque ligne qui a changé et ses colonnes, et oublie tout.
+    pub fn take(&mut self, mut line: impl FnMut(u32, core::ops::Range<u32>)) {
+        for y in core::mem::take(&mut self.rows) {
+            let columns = core::mem::take(&mut self.lines[y as usize]);
+            if !columns.is_empty() {
+                line(y, columns);
+            }
+        }
+    }
+}
+
 /// Une surface de 32 bits par pixel, `stride` pixels par ligne, dans
 /// `pixels` ; ou l'une de ses tuiles ([`tile`](Self::tile)).
 pub struct Bitmap<'a> {
@@ -186,6 +226,8 @@ pub struct Bitmap<'a> {
     layout: PixelLayout,
     /// La ligne du haut est la dernière en mémoire.
     bottom_up: bool,
+    /// Où noter ce qui s'y écrit.
+    touched: Option<&'a mut Touched>,
 }
 
 impl<'a> Bitmap<'a> {
@@ -197,7 +239,7 @@ impl<'a> Bitmap<'a> {
             return None;
         }
         let side = width.max(height);
-        Some(Self { pixels, left: 0, top: 0, width, height, side, stride, layout, bottom_up: false })
+        Some(Self { pixels, left: 0, top: 0, width, height, side, stride, layout, bottom_up: false, touched: None })
     }
 
     /// La tuile `window` d'une surface de `size` pixels : ses pixels dans
@@ -222,6 +264,27 @@ impl<'a> Bitmap<'a> {
     /// `biHeight` positif).
     pub fn bottom_up(self) -> Self {
         Self { bottom_up: true, ..self }
+    }
+
+    /// La même surface, qui note dans `touched` ce qui s'y écrit.
+    pub fn noting(self, touched: &'a mut Touched) -> Self {
+        Self { touched: Some(touched), ..self }
+    }
+
+    /// Note que `width` pixels de la ligne `y`, à partir de `x`, sont écrits.
+    fn touch(&mut self, x: u32, y: u32, width: usize) {
+        if let Some(touched) = &mut self.touched {
+            touched.add(y, x..x + width as u32);
+        }
+    }
+
+    /// Note que les pixels de `rect`, non vide et sur la surface, sont écrits.
+    fn touch_rect(&mut self, rect: Rect) {
+        if self.touched.is_some() {
+            for y in rect.top..rect.bottom {
+                self.touch(rect.left as u32, y as u32, rect.width());
+            }
+        }
     }
 
     /// L'indice, dans `pixels`, du premier pixel de la ligne `y` (sur la
@@ -264,6 +327,7 @@ impl<'a> Bitmap<'a> {
         if self.holds(x, y) {
             let at = self.at(x, y);
             self.pixels[at] = value;
+            self.touch(x, y, 1);
         }
     }
 
@@ -275,6 +339,7 @@ impl<'a> Bitmap<'a> {
         if line.is_empty() {
             return;
         }
+        self.touch_rect(line);
         let (first, skipped) = (self.at(line.left as u32, line.top as u32), (line.left - columns.start) as usize);
         let layout = self.layout;
         for (at, to) in self.pixels[first..first + line.width()].iter_mut().enumerate() {
@@ -298,6 +363,7 @@ impl<'a> Bitmap<'a> {
         }
         let count = (bgra.len() / 4).min((self.left + self.width - x) as usize);
         let at = self.at(x, y);
+        self.touch(x, y, count);
         let row = &mut self.pixels[at..at + count];
         let keep = if keep_alpha { u32::MAX } else { 0x00FF_FFFF };
         match self.layout {
@@ -322,6 +388,7 @@ impl<'a> Bitmap<'a> {
         if rect.is_empty() {
             return;
         }
+        self.touch_rect(rect);
         let pixel = self.layout.pixel(color);
         let width = (rect.right - rect.left) as usize;
         for y in rect.top as u32..rect.bottom as u32 {
@@ -342,6 +409,7 @@ impl<'a> Bitmap<'a> {
         if area.is_empty() {
             return;
         }
+        self.touch_rect(area);
         let full = self.layout.pixel(color);
         let (r, g, b) = color.components();
         for py in area.top..area.bottom {
@@ -477,6 +545,7 @@ impl<'a> Bitmap<'a> {
     pub fn mix_pixel(&mut self, x: u32, y: u32, pattern: u32, rop3: u8) {
         if self.holds(x, y) {
             let at = self.at(x, y);
+            self.touch(x, y, 1);
             let pixel = &mut self.pixels[at];
             // The unused byte stays zero.
             *pixel = if rop3 == PATCOPY { pattern } else { rop3_without_source(rop3, pattern, *pixel) & 0x00FF_FFFF };
@@ -488,6 +557,7 @@ impl<'a> Bitmap<'a> {
         if rect.is_empty() {
             return;
         }
+        self.touch_rect(rect);
         let colors = [self.layout.pixel(fill.zero), self.layout.pixel(fill.one)];
         for y in rect.top..rect.bottom {
             let bits = fill.rows[(y.wrapping_sub(fill.origin.1) & 7) as usize];
@@ -510,6 +580,7 @@ impl<'a> Bitmap<'a> {
         if rect.is_empty() || width == 0 || fill.pixels.len() != width * height {
             return;
         }
+        self.touch_rect(rect);
         let phase = |at: i32, origin: i32, size: usize| (i64::from(at) - i64::from(origin)).rem_euclid(size as i64);
         let colors = fill.colors.map(|(zero, one)| [self.layout.pixel(zero), self.layout.pixel(one)]);
         let first = phase(rect.left, fill.origin.0, width) as usize;
@@ -540,6 +611,7 @@ impl<'a> Bitmap<'a> {
         if rect.is_empty() {
             return;
         }
+        self.touch_rect(rect);
         let pattern = self.layout.pixel(color);
         let width = (rect.right - rect.left) as usize;
         for y in rect.top as u32..rect.bottom as u32 {
@@ -584,6 +656,7 @@ impl Bitmap<'_> {
         if area.is_empty() {
             return;
         }
+        self.touch_rect(area);
         let pattern = self.layout.pixel(pattern);
         let (left, width) = (area.left as u32, (area.right - area.left) as usize);
         let source_left = (area.left + dx) as u32;
@@ -615,6 +688,7 @@ impl Bitmap<'_> {
         if area.is_empty() {
             return;
         }
+        self.touch_rect(area);
         let pattern = self.layout.pixel(pattern);
         let (left, width) = (area.left as u32, (area.right - area.left) as usize);
         let source_left = (area.left + dx) as u32;
@@ -1322,6 +1396,50 @@ mod tests {
         assert_eq!(tile(Rect::new(-1, 0, 2, 2)), None, "before the first column");
         assert_eq!(tile(Rect::new(5, 2, 5, 4)), None, "empty");
         assert_eq!(tile(Rect::new(0, 0, 7, 1)), None, "more pixels than given");
+    }
+
+    /// Every way to draw notes all that it writes: a screen sent from what is noted
+    /// is the one drawn in memory.
+    #[test]
+    fn what_is_written_is_noted() {
+        const SIDE: u32 = 24;
+        let pen = crate::gdi::pen::Pen { style: 0, width: 3, color: ColorRef::rgb(1, 2, 3) };
+        let pen = &pen;
+        let red = ColorRef::rgb(255, 0, 0);
+        let all = Rect::new(-5, -5, 90, 90);
+        let mono = MonoFill { rows: [0xA5; 8], zero: red, one: ColorRef::rgb(0, 9, 0), origin: (1, 2) };
+        let tile = TileFill { size: (2, 1), pixels: Arc::new(alloc::vec![7, 8]), colors: None, origin: (0, 0) };
+        let mut other = [0x00AB_CDEF_u32; 64];
+        let other = Bitmap::new(&mut other, 8, 8, 8, PixelLayout::Rgbx).unwrap();
+        let draws: [&dyn Fn(&mut Bitmap<'_>); 13] = [
+            &|b| b.set_pixel(23, 23, 5),
+            &|b| b.set_row(-3..6, 4, |at| at as u32 + 1),
+            &|b| b.copy_bgra_row((20, 7), &[9; 64], false),
+            &|b| b.fill_rect(Rect::new(3, 3, 9, 5), red),
+            &|b| b.blend_coverage((21, 10), 6, &[200; 18], red, all),
+            &|b| b.draw_line((2, 20), (15, 12), pen, &[all]),
+            &|b| b.draw_segment((15, 2), (30, 9), pen, 7, &[all]),
+            &|b| b.mix_pixel(0, 23, 0x77, 0x5A),
+            &|b| b.pat_blt_mono(Rect::new(10, 14, 20, 17), &mono, PATCOPY),
+            &|b| b.pat_blt_tile(Rect::new(1, 9, 5, 11), &tile, PATCOPY),
+            &|b| b.pat_blt(Rect::new(12, 18, 14, 22), red, 0x5A),
+            &|b| b.blt_from(Rect::new(18, 18, 40, 22), &other, (0, 0), SRCCOPY, red),
+            &|b| b.blt_within(Rect::new(0, 0, 24, 24), (1, 1), SRCCOPY, red),
+        ];
+        let mut drawn = [0x0011_2233_u32; (SIDE * SIDE) as usize];
+        let mut sent = drawn;
+        let mut touched = Touched::new(SIDE);
+        for (at, draw) in draws.iter().enumerate() {
+            let before = drawn;
+            draw(&mut Bitmap::new(&mut drawn, SIDE, SIDE, SIDE, PixelLayout::Bgrx).unwrap().noting(&mut touched));
+            assert!(drawn != before, "the drawing {at} writes something");
+            touched.take(|y, columns| {
+                let line = (y * SIDE + columns.start) as usize..(y * SIDE + columns.end) as usize;
+                sent[line.clone()].copy_from_slice(&drawn[line]);
+            });
+            assert!(sent == drawn, "the drawing {at} is noted whole");
+        }
+        touched.take(|y, _| panic!("the line {y} was given already"));
     }
 
     #[test]
