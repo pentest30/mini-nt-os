@@ -52,6 +52,7 @@ mod rostests;
 mod scenario;
 mod screen;
 mod sha256;
+mod stick;
 mod tar;
 #[cfg(windows)]
 mod timer_resolution;
@@ -93,6 +94,9 @@ commands:
           --app ID            only this application of the bench (repeatable)
           --icd               the Mesa ICD (icd-build) and its licence notices
                               on C:, for a program that draws with OpenGL
+          --stick             for a USB stick: C: is the RAM disk, and the
+                              system partition holds the files where the kernel
+                              writes its journal, for its last four starts
   lint    the docs a merge can damage, each boot scenario in CI or left
           out with a reason, the loader's features, rustfmt --check, the
           generated service tables up to date, then clippy -D warnings on
@@ -239,7 +243,7 @@ fn dispatch(mut args: Args) -> Result<()> {
 const ALL_KERNEL_FEATURES: &str =
     "trace-syscalls,test-stack-overflow,test-ke-events,test-fpu,test-clock-rtc,test-bugcheck,test-ke-starvation,\
      test-page-fault-irql,test-page-fault-access-violation,test-critical-process,\
-     test-critical-thread,test-hard-error,test-vmsvga,test-net,net-qemu-address,heartbeat";
+     test-critical-thread,test-hard-error,test-stuck-dispatch,test-stuck-interrupts,test-vmsvga,test-net,net-qemu-address,heartbeat";
 
 /// `cargo fmt --check`, the service tables generated from the pinned ReactOS
 /// lists up to date (`syscall-gen --check`), then clippy with warnings
@@ -284,7 +288,11 @@ fn install_image(ws: &Workspace, mut args: Args) -> Result<()> {
     let all_apps = args.flag("--apps");
     let app_ids = args.values("--app")?;
     let icd = args.flag("--icd");
+    let stick = args.flag("--stick");
     args.finish()?;
+    if stick && (icd || all_apps || !app_ids.is_empty()) {
+        return Err("image: with --stick, C: is the RAM disk, too small for --icd, --apps and --app".into());
+    }
     let apps =
         (all_apps || !app_ids.is_empty()).then(|| apps::select(if all_apps { &[] } else { &app_ids })).transpose()?;
     let initial_command = image_initial_command(initial_command, apps.is_some())?;
@@ -332,6 +340,8 @@ fn install_image(ws: &Workspace, mut args: Args) -> Result<()> {
             icd_disk(ws, &run_dir, &image, &files, icd_files)?;
             image
         }
+        // A stick runs from the RAM disk: its partition holds only the journal.
+        (None, None) if stick => stick::journal_volume(&run_dir)?,
         (None, None) => esp.join("fat.img"),
     };
     if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -410,6 +420,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
             ps2: true,
             disk_bus: qemu::DiskBus::default(),
             usb: Vec::new(),
+            stick: None,
             cd: None,
         };
         return run_machine(&machine, &options, headless, gdb);
@@ -443,6 +454,7 @@ fn run(ws: &Workspace, mut args: Args) -> Result<()> {
         ps2: true,
         disk_bus: qemu::DiskBus::default(),
         usb: Vec::new(),
+        stick: None,
         cd: None,
     };
     run_machine(&machine, &options, headless, gdb)
@@ -712,6 +724,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
             if disc.is_some() {
                 cd::create(&run_dir, &extra_files)?;
             }
+            let stick = sc.stick.map(|kind| stick::create(kind, &run_dir)).transpose()?;
             // The ramdisk image: the source the installer copies, which the
             // check of a setup target compares the copy with.
             let ramdisk_image = esp.join("fat.img");
@@ -735,6 +748,7 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     ps2: sc.ps2,
                     disk_bus: sc.disk_bus,
                     usb: sc.usb.clone(),
+                    stick: stick.clone(),
                     cd: disc.clone(),
                 })
             } else {
@@ -762,12 +776,15 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                 ps2: sc.ps2,
                 disk_bus: sc.disk_bus,
                 usb: sc.usb.clone(),
+                stick: stick.clone(),
                 cd: disc,
             };
             // A disk that Mino may only read, and what it holds.
             let untouched = attached_disk.as_ref().filter(|_| sc.ntfs_disk || sc.foreign_disk);
             let untouched =
                 untouched.map(|image| ntfs_disk::digest(image).map(|digest| (image, digest))).transpose()?;
+            let stick_before =
+                stick.as_ref().map(|image| std::fs::read(image).map_err(|e| e.to_string())).transpose()?;
             let mut outcome = qemu::boot_and_watch(
                 &machine,
                 installed_target.as_ref(),
@@ -782,6 +799,15 @@ fn test(ws: &Workspace, mut args: Args) -> Result<()> {
                     outcome.reason = "a disk that is not Mino's changed".into();
                 } else {
                     println!("xtask: {label}: the SHA-256 of {} is unchanged", image.display());
+                }
+            }
+            if let (true, Some(kind), Some(image), Some(before)) = (outcome.passed, sc.stick, &stick, stick_before) {
+                match stick::check(kind, &before, image, &sc.journal) {
+                    Ok(()) => println!("xtask: {label}: {} is as it must be", image.display()),
+                    Err(reason) => {
+                        outcome.passed = false;
+                        outcome.reason = reason;
+                    }
                 }
             }
             if let (true, true, Some(image)) = (outcome.passed, sc.system_disk, &attached_disk) {

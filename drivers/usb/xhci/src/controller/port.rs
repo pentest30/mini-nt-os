@@ -6,6 +6,8 @@
 const CONNECTED: u32 = 1 << 0;
 const ENABLED: u32 = 1 << 1;
 const RESET: u32 = 1 << 4;
+/// On a port of USB 3: the link trains again from the beginning.
+const WARM_RESET: u32 = 1 << 31;
 const POWER: u32 = 1 << 9;
 const SPEED_SHIFT: u32 = 10;
 /// The bits that keep what is written there: power, the indicator, what wakes
@@ -25,8 +27,10 @@ pub enum Speed {
     Low,
     /// 480 Mbit/s.
     High,
-    /// 5 Gbit/s and more, on a port of USB 3.
+    /// 5 Gbit/s, on a port of USB 3.
     Super,
+    /// 10 Gbit/s and more.
+    SuperPlus,
 }
 
 impl Speed {
@@ -37,6 +41,7 @@ impl Speed {
             Speed::Low => 2,
             Speed::High => 3,
             Speed::Super => 4,
+            Speed::SuperPlus => 5,
         }
     }
 
@@ -48,6 +53,7 @@ impl Speed {
             Speed::Low => "low speed",
             Speed::High => "high speed",
             Speed::Super => "super speed",
+            Speed::SuperPlus => "super speed plus",
         }
     }
 }
@@ -75,7 +81,8 @@ impl Port {
             1 => Some(Speed::Full),
             2 => Some(Speed::Low),
             3 => Some(Speed::High),
-            4.. => Some(Speed::Super),
+            4 => Some(Speed::Super),
+            5.. => Some(Speed::SuperPlus),
             0 => None,
         }
     }
@@ -92,6 +99,11 @@ impl Port {
     /// The value to write to reset the device.
     pub(super) fn reset(self) -> u32 {
         self.0 & KEPT | RESET
+    }
+
+    /// The value to write to train the link of a port of USB 3 again.
+    pub(super) fn warm_reset(self) -> u32 {
+        self.0 & KEPT | WARM_RESET
     }
 
     /// The value to write to clear what changed, and nothing else.
@@ -150,7 +162,7 @@ mod tests {
         assert_eq!((port.connected(), port.enabled(), port.speed()), (true, true, Some(Speed::High)));
         assert_eq!(port.acknowledged(), POWER | 1 << 17 | 1 << 21);
         assert_eq!(port.powered_on(), POWER, "it acknowledges nothing");
-        assert_eq!(port.reset(), POWER | RESET);
+        assert_eq!((port.reset(), port.warm_reset()), (POWER | RESET, POWER | WARM_RESET));
         assert_eq!(Port(POWER).speed(), None);
     }
 }

@@ -85,9 +85,11 @@ chaque interface :
 ```
 [usb] 00:03.0: port 5: 0627:0001, high speed: keyboard
 [usb] 00:03.0: port 6: 0409:55aa, full speed: no driver for it (09/00/00)
-[usb] 00:03.0: port 1: it speaks USB 3: left alone
 [usb] 00:03.0: port 5: unplugged
 ```
+
+Un port d'USB 3 se met en service tout seul : il donne d'emblée la vitesse de ce qui y est branché. Mino les laissait de côté ; il
+les sert depuis que sa clé garde son journal ([`m9-journal.md`](m9-journal.md)).
 
 ## Étape 4 — Le clavier et la souris (2026-12-27)
 
@@ -132,11 +134,13 @@ pas émuler. Chaque accès est maintenant un `mov` seul (`xhci::registers`), et 
 
 **Pas vérifié** : sur un vrai PC, avec un vrai clavier ou une vraie souris.
 
-Un téléphone qui partage son Internet est servi depuis ([`m9-telephone.md`](m9-telephone.md)).
+Un téléphone qui partage son Internet est servi depuis ([`m9-telephone.md`](m9-telephone.md)), et la clé de Mino aussi, pour son
+journal ([`m9-journal.md`](m9-journal.md)).
 
 **Pas encore** :
 
 - ce qui est branché derrière un concentrateur n'est pas vu ;
+- les fichiers d'une clé ou d'un disque USB, dans une lettre de lecteur ;
 - un clavier sans protocole de démarrage, les voyants (Verr. maj.), les touches multimédias, les boutons 4 et 5 ;
 - la vitesse de répétition choisie dans le panneau Clavier (SPI_SETKEYBOARDSPEED), comme pour le PS/2 ;
 - la mise en veille d'un port.

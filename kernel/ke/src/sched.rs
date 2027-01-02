@@ -1450,6 +1450,9 @@ pub unsafe fn init(idle_stack_top: u64) {
 /// # IRQL
 /// Dans l'ISR d'horloge de ce processeur.
 fn processor_clock(ticks: u32) {
+    if ticks > 0 {
+        crate::watchdog::other_processor_tick();
+    }
     if prcb::try_current().is_some() && !current_thread().is_null() {
         clock_tick(ticks);
     }
@@ -2133,7 +2136,7 @@ pub fn thread_object(tid: usize) -> Option<*mut DispatcherHeader> {
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.
-pub(crate) fn tid_bound() -> usize {
+pub fn tid_bound() -> usize {
     // SAFETY: verrou tenu de acquire à release.
     unsafe {
         let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
@@ -2171,6 +2174,22 @@ unsafe fn describe_processor(thread: *mut c_void, out: &mut dyn core::fmt::Write
     let _ = out.write_str(if DISPATCHER_LOCK.is_held() { "; dispatcher lock held" } else { "; dispatcher lock free" });
 }
 
+/// Combien de fois l'horloge a trouvé le thread `tid` sur un processeur : son temps de
+/// processeur, en ticks de 10 ms à peu près ; `None` s'il n'existe pas.
+///
+/// # IRQL
+/// <= DISPATCH_LEVEL.
+pub fn charged(tid: usize) -> Option<u64> {
+    // SAFETY: verrou tenu de acquire à release ; un thread enregistré est valide.
+    unsafe {
+        let old_irql = DISPATCHER_LOCK.acquire::<KePlatform>();
+        let t = (*threads()).get(tid);
+        let charged = (!t.is_null()).then(|| (*t).quantum_use.charges);
+        DISPATCHER_LOCK.release::<KePlatform>(old_irql);
+        charged
+    }
+}
+
 /// Le relevé du thread `tid` ([`crate::report`]), copié sous le verrou
 /// dispatcher : son état, son attente, son propriétaire, la trame de sa
 /// dernière entrée depuis le mode utilisateur et sa pile noyau ; `None` s'il
@@ -2178,7 +2197,7 @@ unsafe fn describe_processor(thread: *mut c_void, out: &mut dyn core::fmt::Write
 ///
 /// # IRQL
 /// <= DISPATCH_LEVEL.
-pub(crate) fn record(tid: usize) -> Option<crate::report::Record> {
+pub fn record(tid: usize) -> Option<crate::report::Record> {
     use crate::dispatcher::{KMutant, ObjectType};
     use crate::report::{Record, Wait, MAX_WAITS};
     let describe = crate::report::owner_describer();

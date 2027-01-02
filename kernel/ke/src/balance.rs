@@ -47,7 +47,7 @@ pub fn ke_balance_set_manager(_context: *mut c_void) {
         }
         ki_scan_ready_queues();
         if hal::idt::take_nmi_request() {
-            crate::report::report_threads();
+            crate::report::report_threads("NMI");
         }
     }
 }

@@ -1,7 +1,8 @@
 # M9 (docs/compat/m9-usb.md): the scenario `mouse`, on a PC without PS/2 whose
 # mouse is on USB, at full speed, on NEC's controller, which interrupts by MSI.
 # The report descriptor of the mouse says where its wheel is. A stick, on a port
-# of USB 3, and a hub are plugged in before it: Mino says so and leaves them
+# of USB 3, and a hub are plugged in before it. The stick is not Mino's: Mino reads
+# it and never writes to it. Mino has no driver for the hub, and leaves it
 # alone.
 features = test-smss
 requires = userland, native
@@ -10,13 +11,14 @@ cpus     = default, intel
 timeout  = 120
 ps2      = off
 usb      = nec-usb-xhci usb-storage usb-hub usb-mouse:full
+stick    = foreign
 
 keys = [mouse] waiting => move:12,-7
 keys = [mouse] move 652,393 keys 0000 => press:1 release press:1 release
 keys = [mouse] ldblclk 652,393 keys 0001 => press:2 release
 keys = [mouse] rup 652,393 keys 0000 => wheel:-1
 
-expect = : it speaks USB 3: left alone
+expect = : 46f4:0001, super speed: disk of
 expect = : 0409:55aa, full speed: no driver for it
 expect = : 0627:0001, full speed: mouse
 expect = [mouse] waiting

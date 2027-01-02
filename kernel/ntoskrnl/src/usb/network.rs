@@ -174,6 +174,7 @@ fn bits(speed: Speed) -> u64 {
         Speed::Full => 12_000_000,
         Speed::High => 480_000_000,
         Speed::Super => 5_000_000_000,
+        Speed::SuperPlus => 10_000_000_000,
     }
 }
 
@@ -196,7 +197,7 @@ pub fn start(
     crate::net::wants_a_card()?;
     let notices =
         function.notices.map(|end| InterruptIn { number: end.number, packet: end.packet, interval: end.interval });
-    let bulk = [function.input, function.output].map(|end| Bulk { number: end.number, packet: end.packet });
+    let bulk = [function.input, function.output].map(|end| Bulk { number: end.number, packet: end.packet, burst: 0 });
     controller.configure(slot, notices.as_slice(), Some(bulk))?;
     if let Some(notices) = notices {
         // Ses avis ne servent pas, mais il peut attendre qu'on les prenne.

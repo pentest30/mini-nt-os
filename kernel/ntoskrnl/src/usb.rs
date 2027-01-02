@@ -10,12 +10,12 @@
 //! les 10 ms.
 //!
 //! Le thread voit aussi ce qu'on branche et débranche. Un clavier ou une souris
-//! est mis en service ([`hid`]), et un téléphone qui partage son Internet devient la
-//! carte réseau ([`network`]) ; le reste est nommé dans le journal, puis laissé.
+//! est mis en service ([`hid`]), un téléphone qui partage son Internet devient la
+//! carte réseau ([`network`]), et la clé de Mino reçoit le journal ([`stick`]) ; le
+//! reste est nommé dans le journal, puis laissé.
 //!
 //! Pas encore : les concentrateurs (ce qui y est branché n'est pas vu), les
-//! ports d'USB 3 (une souris n'y est jamais : elle passe par leurs fils
-//! d'USB 2), le stockage, la mise en veille.
+//! fichiers d'une clé dans une lettre de lecteur, la mise en veille.
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -46,6 +46,9 @@ use crate::pnp;
 
 mod hid;
 mod network;
+mod stick;
+
+pub use stick::finish as finish_journal;
 
 /// La classe PCI d'un contrôleur xHCI : bus série, USB, xHCI.
 const CLASS: (u8, u8, u8) = (0x0C, 0x03, 0x30);
@@ -170,7 +173,7 @@ fn serve(bus: *mut c_void) {
 
 /// Met le contrôleur en route et le sert, jusqu'à ce qu'il s'arrête.
 fn run(bus: &'static Bus) -> Result<(), Failure> {
-    let kernel = Kernel { bus, inputs: hid::Inputs::default(), phone: None, listed: Vec::new() };
+    let kernel = Kernel { bus, inputs: hid::Inputs::default(), phone: None, stick: None, listed: Vec::new() };
     let mut controller = Controller::bring_up(bus.registers, bus.capabilities.clone(), kernel)?;
     controller.no_op()?;
     bus.expect_an_interrupt();
@@ -204,10 +207,20 @@ fn run(bus: &'static Bus) -> Result<(), Failure> {
             }
             log::warn!("[usb] {bus}: slot {slot}: endpoint {endpoint:#04x} gives only errors: left alone");
         }
-        controller.watch(IDLE_MS);
+        let Some(mut stick) = controller.system().stick.take() else {
+            controller.watch(IDLE_MS);
+            continue;
+        };
+        controller.watch(stick::PASS_MS);
+        match stick.pass(&mut controller) {
+            Ok(()) => controller.system().stick = Some(stick),
+            // Partie, elle est oubliée avec son port.
+            Err(reason) => log::warn!("[journal] the stick takes nothing more: {reason}"),
+        }
     }
     controller.system().inputs.forget_all();
     controller.system().phone = None;
+    controller.system().stick = None;
     for (_, id) in core::mem::take(&mut controller.system().listed) {
         pnp::remove(&id);
     }
@@ -220,9 +233,7 @@ fn plugged(bus: &'static Bus, controller: &mut Controller<Mmio, Kernel>, port: u
     let Some((id, speed)) = controller.device(slot).map(|device| (device.descriptor, device.speed)) else { return };
     let inputs = hid::start(controller, slot);
     let (is_input, started) = match inputs {
-        Ok(names) if names.is_empty() => {
-            (false, network::start(bus, controller, slot).map(|card| card.into_iter().collect()))
-        }
+        Ok(names) if names.is_empty() => (false, start_other(bus, controller, port, slot)),
         inputs => (true, inputs.map(|names| names.into_iter().map(String::from).collect::<Vec<_>>())),
     };
     let what = match &started {
@@ -239,7 +250,7 @@ fn plugged(bus: &'static Bus, controller: &mut Controller<Mmio, Kernel>, port: u
                 controller.system().list(port, listed.driven(role, class, &format!("USB {name}")));
             }
         }
-        // Un téléphone est dans la liste comme carte réseau (`crate::net`).
+        // `start_other` les a mis dans la liste.
         Ok(names) if !names.is_empty() => {}
         _ => {
             let class = first_class(controller, slot);
@@ -250,6 +261,29 @@ fn plugged(bus: &'static Bus, controller: &mut Controller<Mmio, Kernel>, port: u
         controller.system().forget(slot);
         controller.release(slot);
     }
+}
+
+/// Met en service le périphérique de `slot` qui n'est ni un clavier ni une souris, s'il
+/// est un téléphone (que `crate::net` met dans la liste du matériel) ou une clé ; ce
+/// qu'il est.
+fn start_other(
+    bus: &'static Bus,
+    controller: &mut Controller<Mmio, Kernel>,
+    port: u8,
+    slot: u8,
+) -> Result<Vec<String>, Failure> {
+    if let Some(card) = network::start(bus, controller, slot)? {
+        return Ok(alloc::vec![card]);
+    }
+    let Some((what, stick)) = stick::start(controller, slot)? else { return Ok(Vec::new()) };
+    let ids = controller.device(slot).map_or((0, 0), |device| (device.descriptor.vendor, device.descriptor.product));
+    let listed = Device::usb(ids, &bus.card, port).driven(0, SetupClass::DISK_DRIVE, &format!("USB {what}"));
+    let system = controller.system();
+    system.list(port, listed);
+    if stick.is_some() {
+        system.stick = stick;
+    }
+    Ok(alloc::vec![what])
 }
 
 /// La classe de la première interface du périphérique de `slot`.
@@ -304,6 +338,8 @@ struct Kernel {
     bus: &'static Bus,
     inputs: hid::Inputs,
     phone: Option<network::Phone>,
+    /// La clé qui reçoit le journal.
+    stick: Option<stick::Stick>,
     /// Ce qui est branché, dans la liste du matériel : son port et son instance.
     listed: Vec<(u8, String)>,
 }
@@ -327,6 +363,9 @@ impl Kernel {
         self.inputs.forget_device(slot);
         if self.phone.as_ref().is_some_and(|phone| phone.is(slot, None)) {
             self.phone = None;
+        }
+        if self.stick.as_ref().is_some_and(|stick| stick.is(slot)) {
+            self.stick = None;
         }
     }
 }

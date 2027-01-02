@@ -59,6 +59,7 @@ pub mod hard_disk;
 pub mod install;
 pub mod irp;
 mod iso_volume;
+pub mod journal;
 pub mod lazy_writer;
 pub mod name;
 pub mod npfs;

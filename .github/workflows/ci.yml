@@ -118,6 +118,13 @@ jobs:
             args: --scenario usb-keyboard --scenario usb-mouse
             userland: true
             native: true
+          - name: the journal of the kernel on a USB stick, twice, then the report that Ctrl+Alt+J asks for (M9, AMD + Intel)
+            args: --scenario usb-journal --scenario journal-report
+            userland: true
+            native: true
+            fsck: true
+          - name: a system that stops answering, stopped by its watchdog, which names the routine (M9, AMD + Intel)
+            args: --scenario stuck-dispatch --scenario stuck-interrupts
           - name: USB devices plugged in and pulled out, a key and a button down (M9, AMD + Intel)
             args: --scenario usb-plug
             userland: true
@@ -516,7 +523,7 @@ jobs:
             native: true
             fsck: true
           - name: a logon, the account's privileges, a session that shuts down (M6, M7)
-            args: --scenario logon --scenario session-privileges --scenario session-shutdown --scenario session-power-off
+            args: --scenario logon --scenario session-privileges --scenario session-shutdown --scenario session-power-off --scenario shutdown-hung
             userland: true
             native: true
             fsck: true

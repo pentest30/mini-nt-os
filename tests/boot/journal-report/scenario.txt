@@ -1,0 +1,30 @@
+# M9 (docs/compat/m9-journal.md): on a PC that no longer answers, Ctrl+Alt+J puts in the
+# journal what every thread does (ntoskrnl::watch), and the USB stick has it a second
+# later, whatever the programs do. The keyboard and the stick are on USB, at high speed
+# (a controller without ports of USB 3, NEC's, which interrupts by MSI).
+#
+# KEYS1.EXE, in winlogon's place, waits in GetMessage when the report is asked for; its
+# keys are typed afterwards.
+features = test-smss
+requires = userland, native
+initial-command = KEYS1.EXE
+ps2      = off
+usb      = nec-usb-xhci:usb2 usb-kbd usb-storage
+stick    = journal
+cpus     = default, intel
+timeout  = 120
+
+keys = [keys] waiting => ctrl-alt-j pause:5000 shift-h i ret
+keys = [keys] unfocused => a
+
+expect = : 46f4:0001, high speed: disk of
+expect = [journal] start 1 of this stick: its file is being written
+expect = [keys] waiting
+expect = [threads] report (Ctrl+Alt+J)
+expect = [keys] typed: Hi
+expect = [keys] done
+
+journal = 1: [journal] start 1 => [threads] report (Ctrl+Alt+J) => in NtUserGetMessage => win32k::queue::get+
+
+forbid = *** STOP:
+forbid = [journal] the stick takes nothing more

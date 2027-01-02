@@ -824,7 +824,7 @@ impl<D: BlockDevice> FatVolume<D> {
 
     /// The first sector of the data cluster `cluster`; clusters 0 and 1
     /// hold none.
-    fn data_lba(&self, cluster: u32) -> Result<u64, FatError> {
+    pub(crate) fn data_lba(&self, cluster: u32) -> Result<u64, FatError> {
         if cluster < 2 {
             return Err(FatError::InvalidBpb);
         }
@@ -1002,7 +1002,7 @@ pub struct EntryRef {
 
 /// The FAT value that ends a chain.
 const END_OF_CHAIN: u32 = 0x0FFF_FFFF;
-const ATTR_DIRECTORY: u8 = 0x10;
+pub(crate) const ATTR_DIRECTORY: u8 = 0x10;
 
 /// A directory entry for `name` (8.3, padded), without dates.
 pub fn make_entry(name: &[u8; 11], attr: u8, first_cluster: u32, size: u32) -> [u8; 32] {

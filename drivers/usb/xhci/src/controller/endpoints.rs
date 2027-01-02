@@ -91,7 +91,7 @@ const fn index_of(number: u8) -> u8 {
 fn interval(speed: Speed, interval: u8) -> u32 {
     match speed {
         Speed::Full | Speed::Low => (u32::from(interval.max(1)) * 8).ilog2().clamp(3, 10),
-        Speed::High | Speed::Super => u32::from(interval.clamp(1, 16) - 1),
+        Speed::High | Speed::Super | Speed::SuperPlus => u32::from(interval.clamp(1, 16) - 1),
     }
 }
 

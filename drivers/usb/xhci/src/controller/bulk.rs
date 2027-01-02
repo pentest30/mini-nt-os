@@ -1,7 +1,11 @@
-//! The two endpoints by which a device gives and takes a lot of data, in bulk: the
-//! frames of a network, one transfer each or several in one.
+//! The two endpoints by which a device gives and takes a lot of data, in bulk. They
+//! serve one of two ways.
 //!
-//! What the device gives lands in [`RECEIVE_BUFFERS`] buffers that wait in its
+//! For the sectors of a disk, each transfer is asked for, and waited for
+//! ([`Controller::give`], [`Controller::take`]).
+//!
+//! For the frames of a network, one transfer each or several in one, the data goes on
+//! its own once it is let go ([`Controller::open`]). What the device gives lands in [`RECEIVE_BUFFERS`] buffers that wait in its
 //! ring, and goes to [`System::received`]. What it takes is asked of
 //! [`System::supply`] each time the controller serves its events, as long as a
 //! buffer is free: the thread only has to be woken for something new to leave.
@@ -15,7 +19,7 @@ use alloc::vec::Vec;
 use hal::dma::Dma;
 
 use super::endpoints::{MOST_FAILURES, STOPPED};
-use super::{memory, Controller};
+use super::{memory, Controller, REFUSED};
 use crate::descriptors::Bulk;
 use crate::registers::Registers;
 use crate::ring::{Ring, Trb, NORMAL, SHORT_PACKET, SUCCESS};
@@ -40,6 +44,10 @@ const SEND_ORDER: usize = 3;
 const RINGS: usize = SEND_BUFFERS * SEND_BYTES;
 const RING_BYTES: usize = 512;
 
+/// The longest transfer that is asked for, either way.
+pub const TRANSFER_BYTES: usize = 16384;
+const _: () = assert!(TRANSFER_BYTES <= RINGS);
+
 const _: () = assert!(RECEIVE_BUFFERS * RECEIVE_BYTES == 4096 << RECEIVE_ORDER && RECEIVE_ORDER <= 4);
 const _: () = assert!(RINGS + 2 * RING_BYTES <= 4096 << SEND_ORDER);
 // A ring never holds more blocks than there are buffers: the link is not one.
@@ -54,6 +62,8 @@ const USUAL_BYTES: u32 = 3072;
 /// A transfer: its event is wanted, and also if the device gives less.
 const EVENT_WANTED: u32 = 1 << 5;
 const EVENT_IF_SHORT: u32 = 1 << 2;
+/// The completion code of a transfer that the device refuses.
+const STALL: u8 = 6;
 
 /// The memory of the two endpoints, used again by the next device.
 #[derive(Clone, Copy)]
@@ -68,6 +78,7 @@ pub(super) struct End {
     /// As the device numbers it, with the bit 7 of those that give.
     pub(super) address: u8,
     packet: u16,
+    burst: u8,
     ring: Ring,
     failures: u8,
     /// It is halted: the next [`Controller::mend`] sees to it.
@@ -85,16 +96,27 @@ pub(super) struct Pipes {
     /// order.
     next: usize,
     waiting: usize,
+    /// The transfer that is waited for.
+    asked: Option<Asked>,
     /// A transfer, out of the memory that the controller reaches.
     transfer: Vec<u8>,
 }
 
+/// A transfer that is waited for: its endpoint, its block, and how it ended, with how
+/// much of it did not go.
+struct Asked {
+    index: u8,
+    block: u64,
+    end: Option<(u8, usize)>,
+}
+
 impl Pipes {
     fn new(memory: Memory, input: Bulk, output: Bulk) -> Self {
-        let end = |place: usize, index, address, packet| End {
+        let end = |place: usize, index, address, bulk: Bulk| End {
             index,
             address,
-            packet,
+            packet: bulk.packet,
+            burst: bulk.burst.min(15),
             ring: Ring::new(memory.send.slice(RINGS + place * RING_BYTES, RING_BYTES)),
             failures: 0,
             stopped: false,
@@ -102,11 +124,12 @@ impl Pipes {
         memory.send.zero(RINGS, 2 * RING_BYTES);
         Self {
             memory,
-            input: end(0, input.number * 2 + 1, input.number | 0x80, input.packet),
-            output: end(1, output.number * 2, output.number, output.packet),
+            input: end(0, input.number * 2 + 1, input.number | 0x80, input),
+            output: end(1, output.number * 2, output.number, output),
             open: false,
             next: 0,
             waiting: 0,
+            asked: None,
             transfer: vec![0; RECEIVE_BYTES],
         }
     }
@@ -114,8 +137,10 @@ impl Pipes {
     /// The contexts of the two endpoints: the index, then the words 1 and 4, and
     /// where the ring begins.
     pub(super) fn contexts(&self) -> [(u8, [u32; 2], u64); 2] {
-        [(&self.input, BULK_IN), (&self.output, BULK_OUT)]
-            .map(|(end, kind)| (end.index, [u32::from(end.packet) << 16 | kind, USUAL_BYTES], end.ring.position()))
+        [(&self.input, BULK_IN), (&self.output, BULK_OUT)].map(|(end, kind)| {
+            let word = u32::from(end.packet) << 16 | u32::from(end.burst) << 8 | kind;
+            (end.index, [word, USUAL_BYTES], end.ring.position())
+        })
     }
 
     /// Gives the buffer at the physical address `buffer` to the device.
@@ -188,6 +213,107 @@ impl<R: Registers, S: System> Controller<R, S> {
         Ok(())
     }
 
+    /// Gives `data`, [`TRANSFER_BYTES`] at most, to the device of `slot` in one
+    /// transfer, and waits for its end, `milliseconds` at most.
+    ///
+    /// # Errors
+    /// The device refuses ([`REFUSED`]: its endpoint works again), does not answer, or
+    /// went.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL. Waits.
+    pub fn give(&mut self, slot: u8, data: &[u8], milliseconds: u64) -> Result<(), Failure> {
+        let pipes = self.slot(slot)?.bulk.as_ref().ok_or("it takes no data in bulk")?;
+        if data.len() > TRANSFER_BYTES {
+            return Err("it is given too much");
+        }
+        pipes.memory.send.slice(0, RINGS).copy_in(0, data);
+        self.transfer(slot, false, data.len(), milliseconds).map(drop)
+    }
+
+    /// Takes one transfer of the device of `slot`, as long as `data`, of
+    /// [`TRANSFER_BYTES`] at most, or shorter; how many bytes came. As
+    /// [`Controller::give`] otherwise.
+    ///
+    /// # Errors
+    /// Those of [`Controller::give`].
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL. Waits.
+    pub fn take(&mut self, slot: u8, data: &mut [u8], milliseconds: u64) -> Result<usize, Failure> {
+        if data.len() > TRANSFER_BYTES {
+            return Err("it is asked too much");
+        }
+        let came = self.transfer(slot, true, data.len(), milliseconds)?;
+        let pipes = self.slot(slot)?.bulk.as_ref().ok_or("it gives no data in bulk")?;
+        pipes.memory.receive.copy_out(0, &mut data[..came]);
+        Ok(came)
+    }
+
+    /// A transfer of `length` bytes at the beginning of the memory of one endpoint of
+    /// `slot`, which `gives` or takes; how many went.
+    fn transfer(&mut self, slot: u8, gives: bool, length: usize, milliseconds: u64) -> Result<usize, Failure> {
+        let used = self.slot(slot)?;
+        let port = used.port;
+        let pipes = used.bulk.as_mut().ok_or("it has no data in bulk")?;
+        if pipes.open {
+            return Err("its data goes on its own");
+        }
+        let (end, memory) = match gives {
+            true => (&mut pipes.input, pipes.memory.receive),
+            false => (&mut pipes.output, pipes.memory.send),
+        };
+        let mut block = Trb::new(NORMAL).with_address(memory.physical);
+        block.0[2] = length as u32;
+        block.0[3] |= EVENT_WANTED | EVENT_IF_SHORT;
+        let (index, address) = (end.index, end.address);
+        pipes.asked = Some(Asked { index, block: end.ring.push(block), end: None });
+        self.ring_doorbell(slot, index);
+        let ended = |c: &Self| {
+            let pipes = c.slots[usize::from(slot)].as_ref().and_then(|used| used.bulk.as_ref());
+            pipes.and_then(|pipes| pipes.asked.as_ref()).is_none_or(|asked| asked.end.is_some())
+        };
+        self.wait_until(milliseconds, |c| ended(c) || c.changed.contains(port) || !c.works());
+        let pipes = self.slot(slot)?.bulk.as_mut().ok_or("it has no data in bulk")?;
+        let end = pipes.asked.take().and_then(|asked| asked.end);
+        if let Some((SUCCESS | SHORT_PACKET, missing)) = end {
+            return Ok(length - missing.min(length));
+        }
+        if self.changed.contains(port) || !self.works() {
+            return Err("it went");
+        }
+        self.begin_again(slot, index, address)?;
+        Err(match end {
+            Some((STALL, _)) => REFUSED,
+            Some(_) => "a transfer fails",
+            None => "it does not answer",
+        })
+    }
+
+    /// Makes both endpoints of the device of `slot` begin again, with nothing on its
+    /// way.
+    ///
+    /// # Errors
+    /// The device or the controller refuses.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL. Waits.
+    pub fn reset_transfers(&mut self, slot: u8) -> Result<(), Failure> {
+        let pipes = self.slot(slot)?.bulk.as_ref().ok_or("it has no data in bulk")?;
+        let ends = [&pipes.input, &pipes.output].map(|end| (end.index, end.address));
+        ends.into_iter().try_for_each(|(index, address)| self.begin_again(slot, index, address))
+    }
+
+    /// An endpoint after a transfer that did not end well: both sides count their
+    /// packets from the beginning.
+    fn begin_again(&mut self, slot: u8, index: u8, address: u8) -> Result<(), Failure> {
+        let pipes = self.slot(slot)?.bulk.as_ref().ok_or("it has no data in bulk")?;
+        let end = if index == pipes.input.index { &pipes.input } else { &pipes.output };
+        let next = end.ring.position();
+        self.restart(slot, index, next)?;
+        self.clear_halt(slot, address)
+    }
+
     /// The end of a transfer in bulk. Whether `event` is that.
     pub(super) fn transferred(&mut self, event: Trb) -> bool {
         let (slot, index) = (event.slot(), event.endpoint());
@@ -200,6 +326,15 @@ impl<R: Registers, S: System> Controller<R, S> {
         }
         let end = if is_input { &mut pipes.input } else { &mut pipes.output };
         if STOPPED.contains(&event.code()) {
+            return true;
+        }
+        if !pipes.open {
+            // An error may not name its block: there is only one.
+            if let Some(asked) = pipes.asked.as_mut().filter(|asked| asked.index == index) {
+                if !arrived || event.about() == asked.block {
+                    asked.end = Some((event.code(), event.missing() as usize));
+                }
+            }
             return true;
         }
         if !arrived {

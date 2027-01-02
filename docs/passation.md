@@ -1,5 +1,12 @@
 # Notes de passation
 
+- **Mino garde son journal sur sa clé, et se surveille** (`claude/m9-journal`, M9, `hal`, `ke`, `io`, `xhci`, `usbdisk`, `ntoskrnl`,
+  `xtask` ; [`compat/m9-journal.md`](compat/m9-journal.md), ADR-040 proposée). Sur le Dell du mainteneur, Mino s'est figé pendant une
+  vidéo, et il n'en restait aucune trace.
+  - **Fait** : `JOURNAL\BOOTn.TXT` sur la clé, écrit chaque seconde ; un système figé s'arrête sur un écran STOP qui nomme le
+    coupable ; Ctrl+Alt+J écrit ce que fait chaque thread ; les ports d'USB 3.
+  - **Vérifié** : cinq scénarios, dont une clé étrangère inchangée à l'octet près. **Pas sur une vraie clé.**
+  - **Suite** : une image avec `--stick`, puis lire le journal du Dell. L'ADR-040 attend le mainteneur.
 - **L'état d'une connexion s'ouvre, et l'horloge a ses icônes** (`claude/m9-etat-connexion`, M9, `minoinit`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#létat-dune-connexion-2027-01-02)). `stobject.dll` n'était pas enregistrée : pas
   d'icône pour le son ni pour la batterie, et un double-clic sur la connexion ne faisait rien.

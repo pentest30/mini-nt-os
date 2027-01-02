@@ -54,6 +54,7 @@ renumérote la sienne.
 | 037 | Thèmes visuels : le crochet d'`uxtheme` est enregistré par une DLL de Mino, que `winlogon` charge au démarrage | Acceptée |
 | 038 | Wi-Fi : le pilote de la RTL8852BE est un port en Rust de `rtw89`, sous sa licence BSD, avec le firmware de Realtek | **Proposée** (essai sur le PC du mainteneur) |
 | 039 | Pilotes : leur inscription au noyau et leur modèle d'E/S, à trancher (remplacerait l'ADR-008) | **À décider** |
+| 040 | Journal : le noyau écrit le sien sur la clé USB de Mino, dans des fichiers faits d'avance, et nulle part ailleurs | **Proposée** (scénario `usb-journal`, essai sur le PC du mainteneur) |
 
 ---
 
@@ -1755,3 +1756,50 @@ ses claviers et souris, le disque ses partitions).
   `Request` sans IRP, dans un scénario de démarrage. C'est ce pour quoi l'ADR-008 voulait les IRP : si elle demande une pile,
   B ne tient pas.
 - Pour B : le pilote du concentrateur USB ajouté par sa crate et son entrée, sans changer le code de `ntoskrnl`.
+
+---
+
+## ADR-040 — Journal : le noyau écrit le sien sur la clé USB de Mino, dans des fichiers faits d'avance
+
+**Statut.** Proposée le 2027-01-02. Le mainteneur a demandé un journal d'événements qu'on puisse relire après un blocage.
+
+**Contexte.** Sur un vrai PC, Mino démarre d'une clé USB, et son `C:` est un disque en mémoire : rien ne survit à l'arrêt. Le
+2027-01-02, il s'est figé sur le Dell du mainteneur. Ce PC n'a pas de port série ; le journal du noyau a disparu avec le courant,
+et la cause du blocage est restée inconnue.
+
+Le seul support que Mino puisse écrire sur ce PC est la clé. L'ADR-036 ne parle que des disques AHCI et NVMe. Une clé peut aussi
+être celle de quelqu'un, et un noyau en difficulté est le plus mauvais auteur d'un système de fichiers.
+
+**Décision.**
+- Chaque ligne du noyau va dans un anneau en mémoire (`hal::journal`), toujours, sans verrou. Le port série reste.
+- Mino écrit cet anneau sur une clé USB, dans des fichiers qui existent déjà : `JOURNAL\BOOTn.TXT`, faits à leur taille définitive
+  par `cargo xtask image --stick`. Il ne change que leurs octets : ni FAT, ni répertoire, ni date.
+- Ces fichiers ne sont cherchés que dans une partition GPT de type Basic Data, nommée « MINO » ou « Mino System », en FAT32 : la
+  règle de l'ADR-036. Ils doivent être d'un seul tenant. Toute autre clé est en lecture seule.
+- **Un seul endroit applique la règle** : `io_manager::journal::Journal`. Aucun autre chemin n'écrit sur une clé USB.
+- Le thread du contrôleur USB écrit chaque seconde. Il ne dépend ni d'un programme, ni de win32k, ni d'Io.
+- Un chien de garde (`ke::watchdog`) arrête le système quand les threads du noyau ne tournent plus depuis 10 s : un écran STOP
+  avec une pile vaut mieux qu'une image figée.
+- Les commandes que le pilote de la clé sait donner sont une liste fermée : identifier, lire, écrire, vider le cache.
+
+**Conséquences.**
+- ✅ Un blocage laisse une trace, lisible sur n'importe quel système, avec un éditeur de texte.
+- ✅ Une coupure de courant n'abîme pas la clé : sa FAT ne change jamais.
+- ❌ L'écran STOP n'est pas dans le journal : plus aucun thread ne l'écrirait. On le photographie.
+- ❌ Une ligne par seconde au moins use un peu la clé, tant que le noyau a quelque chose à dire.
+- ⚠️ Le journal contient les noms des programmes lancés et ceux des réseaux Wi-Fi voisins : il est à son propriétaire, et ne se
+  publie pas.
+- ⚠️ Un défaut du noyau qui ne dure que dix secondes arrête maintenant le système, là où il se serait remis.
+
+**Alternatives écartées.**
+- *Créer et agrandir un fichier* : il faudrait changer la FAT et un répertoire au pire moment.
+- *Une partition brute pour le journal* : Mino l'écrirait aussi sûrement, mais aucun système ne l'ouvrirait.
+- *Le disque NVMe du PC* : c'est celui d'un autre système, que l'ADR-036 garde en lecture seule.
+- *Le service EventLog de ReactOS seul* : il écrit sur `C:`, donc en mémoire, et il ne tourne plus quand le système se fige. Il
+  aura les événements du noyau en plus, pas à la place.
+- *Écrire l'écran STOP sur la clé* : il faudrait un second pilote USB, sans interruption ni thread. À reprendre si les photos ne
+  suffisent pas.
+
+**À valider.** `usb-journal` et `usb-mouse` : seuls les fichiers du journal changent, et une clé étrangère ne change pas d'un octet.
+`stuck-dispatch` et `stuck-interrupts` : le chien de garde nomme ce qui tient le processeur. Une vraie clé, sur le PC du
+mainteneur.

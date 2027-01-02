@@ -185,13 +185,13 @@ impl Record {
     }
 }
 
-/// Le relevé de tous les threads, sur le port série : une ligne par thread,
-/// puis sa pile noyau symbolisée.
+/// Le relevé de tous les threads, dans le journal, demandé par `why` : une ligne par
+/// thread, puis sa pile noyau symbolisée.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL (le balance set manager).
-pub fn report_threads() {
-    log::info!("[threads] report (NMI): {} context switches", crate::sched::context_switches());
+/// PASSIVE_LEVEL (le balance set manager, la surveillance de l'exécutif).
+pub fn report_threads(why: &str) {
+    log::info!("[threads] report ({why}): {} context switches", crate::sched::context_switches());
     let mut count = 0;
     for tid in 0..crate::sched::tid_bound() {
         let Some(record) = crate::sched::record(tid) else { continue };

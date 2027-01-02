@@ -40,6 +40,7 @@ pub mod sched;
 pub mod thread;
 pub mod timer;
 pub mod usermem;
+pub mod watchdog;
 
 pub use event::{EventType, KEvent};
 pub use guarded_mutex::{KGuardedMutex, KGuardedMutexGuard};

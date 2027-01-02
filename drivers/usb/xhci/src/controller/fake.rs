@@ -57,8 +57,9 @@ pub struct Gadget {
     /// full. Then what it has of the next one.
     pub taken: Vec<Vec<u8>>,
     pub taking: Vec<u8>,
-    /// How many transfers in bulk it refuses.
+    /// How many transfers in bulk it refuses, and with which code.
     pub chokes: usize,
+    pub choke: u32,
 }
 
 /// A slot in use: its port, the ring of each endpoint, those that are halted.
@@ -87,6 +88,11 @@ pub struct State {
     /// The firmware does not let go.
     pub stubborn: Cell<bool>,
     pub stuck_in_reset: Cell<bool>,
+    /// The links of its ports of USB 3 do not train by themselves, or not at all;
+    /// how many times one was made to.
+    pub untrained: Cell<bool>,
+    pub stubborn_link: Cell<bool>,
+    pub trained: Cell<u32>,
 }
 
 impl Fake {
@@ -117,6 +123,9 @@ impl Fake {
             deaf: Cell::new(false),
             stubborn: Cell::new(false),
             stuck_in_reset: Cell::new(false),
+            untrained: Cell::new(false),
+            stubborn_link: Cell::new(false),
+            trained: Cell::new(0),
         }))
     }
 
@@ -370,10 +379,13 @@ impl Fake {
             let mut gadgets = self.0.gadgets.borrow_mut();
             let gadget = gadgets.get_mut(&port).filter(|gadget| gadget.chokes == 0);
             let Some(gadget) = gadget else {
-                gadgets.get_mut(&port).into_iter().for_each(|gadget| gadget.chokes -= 1);
+                let code = gadgets.get_mut(&port).map_or(0, |gadget| {
+                    gadget.chokes -= 1;
+                    gadget.choke
+                });
                 drop(gadgets);
                 self.halt(slot, endpoint);
-                return self.transferred(slot, endpoint, address, TRANSACTION_ERROR, 0);
+                return self.transferred(slot, endpoint, address, if code == 0 { TRANSACTION_ERROR } else { code }, 0);
             };
             gadget.taking.extend(&bytes);
             if !bytes.len().is_multiple_of(packet as usize) || bytes.is_empty() {
@@ -421,11 +433,15 @@ impl Fake {
     pub fn plug(&self, port: u8, gadget: Option<Gadget>) {
         let register = FIRST_PORT + usize::from(port - 1) * PORT_BYTES;
         let connected = u32::from(gadget.is_some());
+        // A link of USB 3 trains by itself: the port is enabled at once.
+        let speed = gadget.as_ref().map_or(0, |gadget| gadget.speed);
+        let trained = speed >= 4 && !self.0.untrained.get();
+        let link = if trained { 1 << 1 | speed << 10 } else { 0 };
         match gadget {
             Some(gadget) => self.0.gadgets.borrow_mut().insert(port, gadget),
             None => self.0.gadgets.borrow_mut().remove(&port),
         };
-        self.set(register, self.get(register) & (1 << 9 | 0x7F << 17) | 1 << 17 | connected);
+        self.set(register, self.get(register) & (1 << 9 | 0x7F << 17) | 1 << 17 | connected | link);
         self.event([u32::from(port) << 24, 0, 1 << 24, PORT_STATUS_CHANGE << 10]);
     }
 
@@ -496,7 +512,13 @@ impl Registers for Fake {
                 self.set(o, self.get(o) & kept & !cleared | value & 1 << 9);
                 let port = ((o - FIRST_PORT) / PORT_BYTES + 1) as u8;
                 let speed = self.0.gadgets.borrow().get(&port).map(|gadget| gadget.speed);
-                if let (true, Some(speed)) = (value & 1 << 4 != 0, speed) {
+                let warm = value & 1 << 31 != 0;
+                if warm {
+                    self.0.trained.set(self.0.trained.get() + 1);
+                }
+                let resets = if warm { !self.0.stubborn_link.get() } else { value & 1 << 4 != 0 };
+                if let (true, Some(speed)) = (resets, speed) {
+                    assert_eq!(warm, speed >= 4, "the reset of the other kind of port");
                     self.set(o, self.get(o) & !(0xF << 10) | 1 << 1 | speed << 10 | 1 << 21);
                     self.event([u32::from(port) << 24, 0, 1 << 24, PORT_STATUS_CHANGE << 10]);
                 }

@@ -148,13 +148,13 @@ pub fn find(drive: &'static dyn Drive) -> Result<Option<Found>, FatError> {
     Ok(ntfs)
 }
 
-fn is_named_for_mino(name: &[u16; 36]) -> bool {
+pub(crate) fn is_named_for_mino(name: &[u16; 36]) -> bool {
     let end = name.iter().position(|&unit| unit == 0).unwrap_or(name.len());
     MINO_NAMES.iter().any(|mino| mino.encode_utf16().eq(name[..end].iter().copied()))
 }
 
 /// The boot sector of a FAT32 volume (`BS_FilSysType`, and its signature).
-fn is_fat32(boot: &[u8; SECTOR_BYTES]) -> bool {
+pub(crate) fn is_fat32(boot: &[u8; SECTOR_BYTES]) -> bool {
     &boot[82..90] == b"FAT32   " && boot[510..] == [0x55, 0xAA]
 }
 

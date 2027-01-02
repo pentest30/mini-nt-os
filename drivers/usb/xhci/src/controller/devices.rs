@@ -1,5 +1,5 @@
-//! The devices on the ports of USB 2: found, given an address, asked what they
-//! are ([`Controller::next_change`]), and forgotten when they are unplugged.
+//! The devices on the ports: found, given an address, asked what they are
+//! ([`Controller::next_change`]), and forgotten when they are unplugged.
 //!
 //! The controller knows a device by its slot. A slot has two contexts in memory,
 //! the controller's own (the output) and the one the driver fills to ask for a
@@ -66,6 +66,8 @@ const STABLE_TRIES: usize = 10;
 /// The reset of a port, then the rest that the device has after it, and after
 /// it was given its address (USB 2.0, 7.1.7.5 and 9.2.6.3).
 const PORT_RESET_MS: u64 = 500;
+/// How long the link of a port of USB 3 may take to train, once a device is there.
+const TRAINING_MS: u64 = 300;
 const RECOVERY_MS: u64 = 10;
 /// How long a request may take.
 const REQUEST_MS: u64 = 1000;
@@ -133,7 +135,7 @@ pub enum Change {
 
 impl<R: Registers, S: System> Controller<R, S> {
     /// Acts on a port where a device came or went; `None` once every port is as
-    /// the driver knows it. A device on a port of USB 3 is refused.
+    /// the driver knows it.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL. Waits.
@@ -147,9 +149,6 @@ impl<R: Registers, S: System> Controller<R, S> {
             }
             if !self.is_stable(port) {
                 continue;
-            }
-            if !self.capabilities.is_usb2(port) {
-                return Some((port, Change::Refused("it speaks USB 3")));
             }
             let change = match self.plug(port) {
                 Ok(slot) => Change::Plugged(slot),
@@ -211,8 +210,11 @@ impl<R: Registers, S: System> Controller<R, S> {
     /// what it is.
     fn plug(&mut self, port: u8) -> Result<u8, Failure> {
         let mut failure = "it does not answer";
-        for _ in 0..TRIES {
-            let speed = self.reset_port(port)?;
+        for attempt in 0..TRIES {
+            let speed = match self.capabilities.is_usb2(port) {
+                true => self.reset_port(port)?,
+                false => self.train_port(port, attempt != 0)?,
+            };
             let slot = self.command(Trb::new(ENABLE_SLOT))?;
             let (code, slot) = (slot.code(), slot.slot());
             if code != SUCCESS || !(1..self.slots.len()).contains(&usize::from(slot)) {
@@ -241,6 +243,21 @@ impl<R: Registers, S: System> Controller<R, S> {
         self.port(port).speed().ok_or("its port does not know its speed")
     }
 
+    /// The link of a port of USB 3 trains by itself when a device comes, which then
+    /// answers at address 0 (xHCI 4.3); `again` makes it begin anew. Its speed.
+    fn train_port(&mut self, port: u8, again: bool) -> Result<Speed, Failure> {
+        let trained = |c: &Self| !c.port(port).resetting() && c.port(port).enabled();
+        if again || !self.wait_until(TRAINING_MS, trained) {
+            let register = self.port_register(port);
+            self.registers.write(register, self.port(port).warm_reset());
+            if !self.wait_until(PORT_RESET_MS, trained) {
+                return Err("its link does not train");
+            }
+        }
+        self.pause(RECOVERY_MS);
+        self.port(port).speed().ok_or("its port does not know its speed")
+    }
+
     /// Fills `slot` for the device of `port`, gives it an address, and reads its
     /// descriptors.
     fn identify(&mut self, slot: u8, port: u8, speed: Speed) -> Result<(), Failure> {
@@ -260,7 +277,7 @@ impl<R: Registers, S: System> Controller<R, S> {
         let packet = match speed {
             Speed::Low | Speed::Full => 8,
             Speed::High => 64,
-            Speed::Super => 512,
+            Speed::Super | Speed::SuperPlus => 512,
         };
         let input = self.input_with_slot(slot, 1 << CONTROL)?;
         let endpoint = self.context(1 + usize::from(CONTROL));
@@ -272,7 +289,7 @@ impl<R: Registers, S: System> Controller<R, S> {
         self.pause(RECOVERY_MS);
 
         let first = self.read_descriptor(slot, DEVICE, 8)?;
-        let real = descriptors::control_packet(&first)?;
+        let real = descriptors::control_packet(&first, matches!(speed, Speed::Super | Speed::SuperPlus))?;
         if real != packet && speed == Speed::Full {
             let input = self.input(slot, 1 << CONTROL)?;
             input.write32(endpoint + 4, u32::from(real) << 16 | CONTROL_ENDPOINT);

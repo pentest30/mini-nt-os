@@ -12,6 +12,8 @@
 //! whole. The lock disables interrupts while a line goes: QEMU's and
 //! VirtualBox's UART take a byte at once; a real 16550 at 115200 baud takes
 //! about 87 µs a byte.
+//!
+//! Every line also goes to the journal in memory (`journal`), with its time.
 
 use crate::sync::IrqLock;
 use uart_16550::SerialPort;
@@ -41,6 +43,7 @@ pub unsafe fn init() {
 /// # IRQL
 /// Any level.
 pub fn write_str_unlocked(s: &str) {
+    crate::journal::append(s.as_bytes());
     let mut line_status = Port::<u8>::new(COM1_BASE + 5);
     let mut data = Port::<u8>::new(COM1_BASE);
     for &b in s.as_bytes() {
@@ -201,7 +204,14 @@ impl log::Log for SerialLogger {
     fn log(&self, record: &log::Record) {
         // "[LEVEL] message\n", formatted without heap allocation and without
         // the lock (a Display that logs does not deadlock), then sent whole.
-        let mut line = Chunks::<_, LINE_CAPACITY>::new(send_line);
+        let mut begins = true;
+        let mut line = Chunks::<_, LINE_CAPACITY>::new(|bytes: &[u8]| {
+            match core::mem::replace(&mut begins, false) {
+                true => crate::journal::append_line(bytes),
+                false => crate::journal::append(bytes),
+            }
+            send_line(bytes);
+        });
         let _ = core::fmt::write(&mut line, format_args!("[{}] {}\n", record.level().as_str(), record.args()));
         line.finish();
 

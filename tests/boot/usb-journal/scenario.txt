@@ -1,0 +1,29 @@
+# M9 (docs/compat/m9-journal.md): the kernel writes its journal on a USB stick made
+# for it, so that what happened on a PC can be read on another (ADR-040).
+#
+# The stick speaks USB 3 on QEMU's qemu-xhci. Each start takes the file of the oldest
+# one: the first start writes its files on C: and restarts the machine, and its journal
+# has even its last lines; the second start writes the other file. Nothing else of the
+# stick changes, not even a directory: xtask compares it, byte by byte, with what it
+# was.
+features = test-persistence
+disk     = system
+boots    = 2
+usb      = qemu-xhci usb-storage
+stick    = journal
+cpus     = default, intel
+timeout  = 120
+
+expect = : 46f4:0001, super speed: disk of
+expect = [journal] start 1 of this stick: its file is being written
+expect = [m4] persistence: first boot: C:\PERSIST\DATA.TXT written
+expect = [journal] start 2 of this stick: its file is being written
+expect = [m4] persistence: second boot: C:\PERSIST\DATA.TXT read back
+expect = kernel: phase 1 done
+
+journal = 1: kernel_main => [usb] => [journal] start 1 => [m4] persistence: first boot: C:\PERSIST\DATA.TXT written
+journal = 2: kernel_main => [usb] => [journal] start 2
+
+forbid = *** STOP:
+forbid = [journal] the last lines are not on the stick
+forbid = [journal] the stick takes nothing more
