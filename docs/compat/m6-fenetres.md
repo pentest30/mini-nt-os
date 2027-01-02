@@ -3140,3 +3140,15 @@ ReactOS. Un autre index que GWL_STYLE, que `user32` ne demande pas, passe par le
 BM_SETSTYLE (le genre d'un bouton) et la création d'un bouton `BS_USERBUTTON` passent aussi par ce service.
 
 Test : le scénario `radio-buttons` (`tests/native/radio1.c`).
+
+## Étape 70 : une fenêtre qui se donne sa taille pendant WM_NCCREATE
+
+Trouvé le 2027-01-02 dans le Gestionnaire de périphériques : à la place de sa barre d'outils, on voyait le bureau.
+
+La barre de `comctl32` change son style dans WM_NCCREATE, et ce changement la met à sa taille. CreateWindowEx calculait ensuite la
+zone cliente (WM_NCCALCSIZE) avec la taille qu'on lui avait donnée, 0 × 0, et non avec celle que la fenêtre avait prise. La fenêtre
+faisait 392 × 26 et sa zone cliente 0 × 0 : rien à peindre.
+
+CreateWindowEx (`win32k::window::create_window`) part maintenant du rectangle de la fenêtre après WM_NCCREATE, comme ReactOS.
+
+Test : le scénario `size-in-nccreate` (`tests/native/sizecre1.c`), dont les lignes attendues sont celles de Windows 11.

@@ -2491,7 +2491,9 @@ pub fn create_window(mut params: CreateParams) -> Result<Arc<Window>, Option<u32
     }
     link(&window, if style & (WS_CHILD | WS_MAXIMIZE) == WS_CHILD { HWND_BOTTOM } else { HWND_TOP });
 
-    // WM_NCCALCSIZE: the client area.
+    // WM_NCCALCSIZE: the client area of the window as it is now. Its procedure
+    // may have sized it in WM_NCCREATE (the toolbar of comctl32 does).
+    let rect = window.state().window;
     let mut calc = rect_bytes(rect);
     let _ = send_message(&window, WM_NCCALCSIZE, 0, LParam::Buffer { bytes: &mut calc, write_back: true });
     let client = fix_client_rect(rect_of(&calc), rect);
