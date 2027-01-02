@@ -3123,3 +3123,20 @@ Pas encore :
 - les crochets WH_MOUSE_LL ne voient pas ce mouvement.
 
 Test : le scénario `set-cursor-pos` (`tests/native/setcur1.c`).
+
+## Étape 69 : le bouton radio choisi à l'ouverture d'une boîte (NtUserAlterWindowStyle)
+
+Trouvé le 2027-01-02 dans les réglages de TCP/IP : la fenêtre rouverte montrait « Obtain the IP address automatically » et des champs
+vides, alors que la carte avait l'adresse choisie. OK l'aurait alors rendue à DHCP.
+
+Une boîte de dialogue donne le clavier à son premier arrêt de tabulation. Un bouton radio qui le reçoit sans être coché dit à sa
+boîte qu'on a cliqué dessus. C'est pourquoi `user32` ne laisse `WS_TABSTOP` qu'au bouton coché : BM_SETCHECK change le style par
+NtUserAlterWindowStyle, que Mino n'avait pas. Le premier bouton du groupe restait donc l'arrêt de tabulation, et toute boîte
+ouverte avec un autre bouton coché revenait au premier.
+
+`win32k::window::alter_style` change le style comme SetWindowLong(GWL_STYLE), mais sans WM_STYLECHANGING ni WM_STYLECHANGED, comme
+ReactOS. Un autre index que GWL_STYLE, que `user32` ne demande pas, passe par le chemin de SetWindowLong.
+
+BM_SETSTYLE (le genre d'un bouton) et la création d'un bouton `BS_USERBUTTON` passent aussi par ce service.
+
+Test : le scénario `radio-buttons` (`tests/native/radio1.c`).

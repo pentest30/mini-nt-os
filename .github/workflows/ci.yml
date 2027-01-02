@@ -435,7 +435,7 @@ jobs:
             userland: true
             native: true
           - name: a first window, dialogs, ANSI controls, the desktop's controls (M6, M7)
-            args: --scenario gui --scenario dialog --scenario ansi-controls --scenario msi-dialog-text --scenario desktop-ui
+            args: --scenario gui --scenario dialog --scenario radio-buttons --scenario ansi-controls --scenario msi-dialog-text --scenario desktop-ui
             userland: true
             native: true
           - name: keyboard and mouse to the windows, the report of the threads (M5, M6)

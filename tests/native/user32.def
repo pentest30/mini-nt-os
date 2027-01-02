@@ -269,3 +269,4 @@ IsDialogMessageW@8
 OffsetRect@12
 SetRect@20
 SetRectEmpty@4
+CheckRadioButton@16

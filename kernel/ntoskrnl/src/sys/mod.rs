@@ -484,6 +484,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtUserSetTimer, Handler::Status(timer::nt_user_set_timer)),
     (services::NtUserSetWindowFNID, Handler::Status(user::nt_user_set_window_fnid)),
     (services::NtUserSetWindowLong, Handler::Status(window::nt_user_set_window_long)),
+    (services::NtUserAlterWindowStyle, Handler::Status(window::nt_user_alter_window_style)),
     (services::NtUserSetWindowPlacement, Handler::Status(window::nt_user_set_window_placement)),
     (services::NtUserSetParent, Handler::Status(window::nt_user_set_parent)),
     (services::NtUserSetWindowPos, Handler::Status(window::nt_user_set_window_pos)),
