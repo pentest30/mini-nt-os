@@ -849,6 +849,20 @@ pub fn set_style(window: &Arc<Window>, index: i32, value: u32) -> u32 {
     old
 }
 
+/// NtUserAlterWindowStyle(GWL_STYLE) : `value` devient le style de `window`, sans
+/// WM_STYLECHANGING ni WM_STYLECHANGED ; rend l'ancien. Les boutons de `user32`
+/// changent ainsi le leur : un bouton radio n'est un arrêt de tabulation
+/// (`WS_TABSTOP`) que coché, et BM_SETSTYLE change leur genre.
+///
+/// # IRQL
+/// PASSIVE_LEVEL.
+pub fn alter_style(window: &Window, value: u32) -> u32 {
+    let state = window.state();
+    let top_level = get(state.parent).is_some_and(|parent| parent.is_desktop_window());
+    change(window, |state| restyle(state, value, value, top_level));
+    state.style
+}
+
 /// IntCheckFrameEdge : un cadre modal, ou un cadre de dialogue ou épais
 /// sans bord statique, a le bord de fenêtre (`WS_EX_WINDOWEDGE`).
 fn frame_edge(style: u32, ex_style: u32) -> bool {

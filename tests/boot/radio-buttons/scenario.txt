@@ -1,0 +1,25 @@
+# The radio button a dialog opens with (win32k::window::alter_style, the service
+# NtUserAlterWindowStyle; tests/native/radio1.c, MinGW, linked to ReactOS's
+# kernel32 and user32): RADIO1.EXE takes the place of winlogon.exe and opens a
+# dialog whose second radio button is checked in WM_INITDIALOG.
+# docs/compat/m6-fenetres.md, step 69.
+# - The second button stays checked and has the keyboard. Without the service,
+#   the first one stayed the tab stop of the group, got the keyboard, and a radio
+#   button that gets it unchecked says it was clicked: the dialog was told of a
+#   click on the first one.
+# - The tab stop follows the checked button.
+# - BM_SETSTYLE changes the kind of a button; neither sends WM_STYLECHANGING nor
+#   WM_STYLECHANGED, which SetWindowLong does.
+features = test-smss
+requires = userland, native
+initial-command = RADIO1.EXE
+cpus     = default, intel
+timeout  = 120
+
+expect = [radio] opened: checked 0 1 0, tab stops 0 1 0
+expect = [radio] keyboard at 102, 0 clicks (last 0), 0 style messages
+expect = [radio] third chosen: checked 0 0 1, tab stops 0 0 1
+expect = [radio] second made a check box: kind 3, a visible child 1, 0 style messages
+expect = [radio] SetWindowLong: 2 style messages
+expect = [radio] done
+forbid = *** STOP:

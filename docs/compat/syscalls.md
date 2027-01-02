@@ -9,7 +9,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | Table | Implémentés | Services |
 |---|---:|---:|
 | ntoskrnl | 144 | 296 |
-| win32k | 255 | 737 |
+| win32k | 256 | 737 |
 
 ## ntoskrnl
 
@@ -620,7 +620,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x112d` | `NtGdiUpdateColors` | 1 |  |
 | `0x112e` | `NtGdiWidenPath` | 1 |  |
 | `0x112f` | `NtUserActivateKeyboardLayout` | 2 |  |
-| `0x1130` | `NtUserAlterWindowStyle` | 3 |  |
+| `0x1130` | `NtUserAlterWindowStyle` | 3 | ✅ |
 | `0x1131` | `NtUserAssociateInputContext` | 3 |  |
 | `0x1132` | `NtUserAttachThreadInput` | 3 |  |
 | `0x1133` | `NtUserBeginPaint` | 2 | ✅ |

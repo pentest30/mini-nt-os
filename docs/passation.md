@@ -1,5 +1,9 @@
 # Notes de passation
 
+- **Une boîte garde le bouton radio choisi à son ouverture** (`claude/m6-boutons-radio`, M6, `win32k` ;
+  [`compat/m6-fenetres.md`](compat/m6-fenetres.md), étape 69). NtUserAlterWindowStyle manquait : une boîte ouverte avec un autre
+  bouton radio que le premier revenait au premier. Vu dans les réglages de TCP/IP, qui perdaient l'adresse à l'écran.
+  - **Vérifié** : le scénario `radio-buttons` (AMD et Intel) ; rouge sans le service.
 - **Le Gestionnaire de périphériques montre le matériel** (`claude/pnp-liste-materiel`, M9, `ntoskrnl`, `io`, `hal`, `abi`,
   `mkhive`, `xtask` ; [`compat/m9-materiel.md`](compat/m9-materiel.md)). Demandé par le mainteneur après l'essai de la clé sur son
   Dell, où la liste était vide.

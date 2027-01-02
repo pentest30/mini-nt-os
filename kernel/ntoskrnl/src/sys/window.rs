@@ -399,6 +399,20 @@ pub(super) fn nt_user_set_window_long(arguments: &[u32]) -> NtStatus {
     }
 }
 
+/// NtUserAlterWindowStyle(hWnd, Index, NewValue) : le LONG `Index` de la
+/// fenêtre devient `NewValue` ; rend l'ancien. Un GWL_STYLE change sans message
+/// (`win32k::window::alter_style`), un autre index comme par
+/// [`nt_user_set_window_long`], dont elle a aussi les erreurs.
+pub(super) fn nt_user_alter_window_style(arguments: &[u32]) -> NtStatus {
+    let [handle, index, value] = arguments[..3] else { unreachable!("3 arguments") };
+    match win32k::window::get(handle) {
+        Some(window) if index as i32 == abi::user::GWL_STYLE && !window.is_desktop_window() => {
+            NtStatus(win32k::window::alter_style(&window, value))
+        }
+        _ => nt_user_set_window_long(&[handle, index, value, 0]),
+    }
+}
+
 /// NtUserGetCPD(hWnd, Flags, ProcIn) : la procédure d'appel de la classe de
 /// `hWnd` pour `ProcIn` (`win32k::window::call_procedure`, UserGetCPD), que
 /// `user32` demande quand GetWindowLong(GWLP_WNDPROC) ou

@@ -588,6 +588,8 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   dessinent par suites, une région faite par CreatePolygonRgn, CombineRgn ou ExtCreateRegion en a 65 536 au plus
   (`gdi::region::MAX_RECTS`), et ce qu'un programme garde se demande par `tiles::room_to_keep` ; au-delà, l'appel échoue (`ERROR_NOT_ENOUGH_MEMORY`). Un programme arrêtait le système
   avec un polygone de 2 048 points ; scénario `polygon-big` (`tests/native/bigpoly1.c`).
+  M6, étape 69 : NtUserAlterWindowStyle (`window::alter_style` : un style changé sans message, par quoi un bouton radio coché devient
+  l'arrêt de tabulation) : une boîte garde le bouton radio choisi à son ouverture ; scénario `radio-buttons` (`tests/native/radio1.c`).
   M5, la console ([`docs/compat/m5-console.md`](docs/compat/m5-console.md), scénario `console`) : `CONSOLE1.EXE`
   lance par CreateProcessW `THREADS1.EXE` (sous-système CONSOLE, construit par `xtask`) ; NtCreateProcess(Ex) rend le
   PEB dans le TEB du créateur (`NtTib.ArbitraryUserPointer`, comme ReactOS) ; emprunt d'identité
