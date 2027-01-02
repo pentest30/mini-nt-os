@@ -4,9 +4,14 @@
 //! commande. `hal` n'alloue rien : c'est ici que Mm les donne. Un canal qui n'a
 //! pas de bus master, ou pas de mémoire, garde ses disques en PIO.
 
-use hal::ata::{BusMaster, Channel, Controller, DmaBlock, MAX_SECTORS, PRIMARY, SECONDARY};
+use alloc::string::{String, ToString};
 
-use crate::dma;
+use abi::pnp::SetupClass;
+use hal::ata::{identified_model, AtaDrive, BusMaster, Channel, Controller, DmaBlock, MAX_SECTORS, PRIMARY, SECONDARY};
+use io_manager::devices::{Device, State};
+use io_manager::pci_device::PciDevice;
+
+use crate::{dma, pnp};
 
 /// L'ordre du bloc des secteurs (32 pages, 128 Kio).
 const BUFFER_ORDER: usize = 5;
@@ -23,12 +28,31 @@ pub fn start() {
         return log::info!("[boot] Io: no bus master IDE controller, the ATA disks by PIO");
     };
     let f = controller.function;
+    pnp::add(Device::driven(&PciDevice::read(f), SetupClass::HDC, "IDE controller", State::Started));
     for (channel, name) in [(PRIMARY, "primary"), (SECONDARY, "secondary")] {
         let place = format_args!("{name} channel of the IDE controller {:02x}:{:02x}.{}", f.bus, f.device, f.function);
         match attach(&controller, channel) {
             Ok(port) => log::info!("[boot] Io: bus master at port {port:#06x}, {place}"),
             Err(reason) => log::warn!("[boot] Io: no bus master for the {place}: {reason}"),
         }
+    }
+}
+
+/// Met les disques et les lecteurs de CD des deux canaux dans la liste du matériel.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, une fois, au démarrage.
+pub fn list() {
+    for (channel, slave) in [(PRIMARY, false), (PRIMARY, true), (SECONDARY, false), (SECONDARY, true)] {
+        let drive = AtaDrive::new(channel, slave);
+        let (class, words) = match (drive.identity(), drive.packet_identity()) {
+            (Ok(words), _) => (SetupClass::DISK_DRIVE, words),
+            (_, Ok(words)) => (SetupClass::CD_DRIVE, words),
+            _ => continue,
+        };
+        let model = identified_model(&words);
+        let model = String::from_utf8_lossy(&model);
+        pnp::add(Device::drive("IDE", class, model.trim(), &drive.to_string()));
     }
 }
 

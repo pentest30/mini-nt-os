@@ -372,13 +372,17 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
             driver.memory() >> 20,
             win32k::display::DisplayDriver::modes(&driver).len()
         );
+        pnp::add_display(boot_info.framebuffer.base, win32k::display::DisplayDriver::description(&driver));
         win32k::display::install(alloc::boxed::Box::new(driver));
     } else {
         // SAFETY: the HHDM maps the GOP framebuffer for good (inside
         // [0, 4 GiB), or added by the bootloader above it: a PC's graphics
         // aperture); only gopfb and the boot console write to it.
         match unsafe { gopfb::GopFramebuffer::new(&boot_info.framebuffer, boot_info.hhdm_offset) } {
-            Some(driver) => win32k::display::install(alloc::boxed::Box::new(driver)),
+            Some(driver) => {
+                pnp::add_display(boot_info.framebuffer.base, win32k::display::DisplayDriver::description(&driver));
+                win32k::display::install(alloc::boxed::Box::new(driver));
+            }
             None => log::info!("[boot] no display: no GOP framebuffer of a known format"),
         }
     }
@@ -549,6 +553,8 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     svga::register();
     // What opens the sockets of the programs (M9).
     net::register();
+    // The devices of the machine, those that nothing drives among them.
+    pnp::register();
     // The Wi-Fi card (M9), whose firmware is on the system volume.
     wifi::start();
     userland::install_fonts();
@@ -10421,6 +10427,7 @@ fn mount_boot_volumes(found: storage::Found) {
         Some(system) => log::info!("[boot] Io: \\GLOBAL??\\C: -> {system}, \\SystemRoot -> {system}\\WINDOWS"),
         None => log::info!("[boot] Io: no boot RAM disk nor system disk, no system volume"),
     }
+    disk::list();
     name_cd_drives(found.cd_drives);
 }
 

@@ -26,10 +26,12 @@ use alloc::sync::Arc;
 use core::ffi::c_void;
 use core::sync::atomic::Ordering;
 
-use abi::ks::{GUID_DEVCLASS_MEDIA, KSCATEGORY_AUDIO, KSCATEGORY_CAPTURE, KSCATEGORY_RENDER};
+use abi::ks::{KSCATEGORY_AUDIO, KSCATEGORY_CAPTURE, KSCATEGORY_RENDER};
 use abi::ntstatus::NtStatus;
+use abi::pnp::SetupClass;
 use hda::controller::{Dma, Mmio, REGISTER_BYTES};
 use hda::device::{COMMAND_BYTES, RING_BYTES};
+use io_manager::devices::{Device, State};
 use io_manager::pci_device::PciDevice;
 use ke::dispatcher::{
     ke_delay_execution_thread, ke_wait_for_multiple_objects, ke_wait_for_single_object, ProcessorMode, WaitType,
@@ -87,26 +89,13 @@ fn register(
     capture: Option<Arc<hda::SoundCapture>>,
 ) -> Result<alloc::string::String, NtStatus> {
     let captures = capture.is_some();
+    let state = if playback.is_some() { State::Started } else { State::Failed };
+    let card = PciDevice::read(controller.function);
     let driver = Arc::new(hda::HdaDriver::new(controller, playback, capture));
     let device: ob::ObjectRef = io_manager::Device::with_driver(driver);
     ob::namespace().insert(&device, hda::DEVICE_NAME, None, abi::object::OBJ_PERMANENT)?;
-    let card = PciDevice {
-        function: controller.function,
-        vendor: controller.vendor,
-        device: controller.device,
-        subsystem: controller.subsystem,
-        revision: controller.revision,
-    };
     let instance_id = card.instance_id();
-    pnp::register_instance(&pnp::Instance {
-        id: &instance_id,
-        hardware_ids: &card.hardware_ids(),
-        class: "MEDIA",
-        class_guid: GUID_DEVCLASS_MEDIA,
-        driver: None,
-        description: hda::FRIENDLY_NAME,
-        manufacturer: "Mino",
-    })?;
+    pnp::add(Device::driven(&card, SetupClass::MEDIA, hda::FRIENDLY_NAME, state));
     let link =
         pnp::register_interface(&instance_id, KSCATEGORY_AUDIO, hda::REFERENCE, hda::FRIENDLY_NAME, hda::DEVICE_NAME)?;
     pnp::register_interface(&instance_id, KSCATEGORY_RENDER, hda::REFERENCE, hda::FRIENDLY_NAME, hda::DEVICE_NAME)?;

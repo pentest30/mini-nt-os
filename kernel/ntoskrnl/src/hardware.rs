@@ -38,18 +38,22 @@ pub fn processor_identifier() -> String {
     )
 }
 
+/// La marque du processeur, sans les espaces de tête de CPUID.
+pub fn processor_brand() -> Option<String> {
+    hal::cpuid::brand().map(|brand| {
+        let end = brand.iter().position(|&b| b == 0).unwrap_or(brand.len());
+        String::from(String::from_utf8_lossy(&brand[..end]).trim())
+    })
+}
+
 /// Les valeurs de `CentralProcessor\N` (nom, type, données), les mêmes
 /// pour chaque processeur : ils sont d'un seul modèle.
 fn processor_values() -> Vec<(&'static str, u32, Vec<u8>)> {
     let info = crate::sys::processor_information();
     let vendor = String::from_utf8_lossy(&hal::cpuid::vendor()).into_owned();
-    let brand = hal::cpuid::brand().map(|brand| {
-        let end = brand.iter().position(|&b| b == 0).unwrap_or(brand.len());
-        String::from(String::from_utf8_lossy(&brand[..end]).trim_start())
-    });
     let mut values =
         alloc::vec![("Identifier", REG_SZ, sz(&processor_identifier())), ("VendorIdentifier", REG_SZ, sz(&vendor)),];
-    if let Some(brand) = brand {
+    if let Some(brand) = processor_brand() {
         values.push(("ProcessorNameString", REG_SZ, sz(&brand)));
     }
     values.push(("FeatureSet", REG_DWORD, info.processor_feature_bits.to_le_bytes().to_vec()));

@@ -263,6 +263,17 @@ pub fn each_of_class(class: u8, subclass: u8, interface: u8, mut each: impl FnMu
     });
 }
 
+/// Appelle `each` pour chaque fonction présente.
+///
+/// # IRQL
+/// Voir le module.
+pub fn each(mut each: impl FnMut(Function)) {
+    let _ = scan(read32, |f, _| {
+        each(f);
+        false
+    });
+}
+
 /// Le port de base de la barre `index` (0 à 5) de `f`, si c'est une barre
 /// d'entrées-sorties.
 ///

@@ -350,6 +350,11 @@ jobs:
             userland: true
             native: true
             fsck: true
+          - name: the hardware that the Device Manager lists (M9)
+            args: --scenario device-list
+            userland: true
+            native: true
+            fsck: true
           - name: the window that chooses a wireless network, simulated ones (M9, AMD + Intel)
             args: --scenario wifi-window
             userland: true

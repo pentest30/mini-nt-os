@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use hal::pci::{read32, Function};
+use hal::pci::{self, read32, Function};
 
 /// Une carte PCI, telle que son espace de configuration la nomme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,21 +19,35 @@ pub struct PciDevice {
     /// 0x2C).
     pub subsystem: u32,
     pub revision: u8,
+    /// Sa classe, sa sous-classe et son interface de programmation (`0x030000`).
+    pub class_code: u32,
 }
 
 impl PciDevice {
+    /// Toutes celles de la machine.
+    ///
+    /// # IRQL
+    /// PASSIVE_LEVEL, au démarrage ([`hal::pci`]).
+    pub fn all() -> Vec<Self> {
+        let mut cards = Vec::new();
+        pci::each(|function| cards.push(Self::read(function)));
+        cards
+    }
+
     /// La carte de la fonction `function`.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL, au démarrage ([`hal::pci`]).
     pub fn read(function: Function) -> Self {
         let ids = read32(function, 0x00);
+        let class = read32(function, 0x08);
         Self {
             function,
             vendor: ids as u16,
             device: (ids >> 16) as u16,
             subsystem: read32(function, 0x2C),
-            revision: read32(function, 0x08) as u8,
+            revision: class as u8,
+            class_code: class >> 8,
         }
     }
 
@@ -48,12 +62,18 @@ impl PciDevice {
         ]
     }
 
+    /// Sa place, telle que les chemins d'instance la portent :
+    /// `<bus>&<périphérique, fonction>`.
+    pub fn place(&self) -> String {
+        let place = u32::from(self.function.device) << 3 | u32::from(self.function.function);
+        format!("{}&{:02X}", self.function.bus, place)
+    }
+
     /// Le chemin de son instance sous `Enum` : son premier identifiant
-    /// matériel, puis son bus et sa place (`<bus>&<périphérique, fonction>`) :
+    /// matériel, puis sa place ([`place`](Self::place)) :
     /// `PCI\VEN_8086&DEV_2668&SUBSYS_11001AF4&REV_01\0&20`.
     pub fn instance_id(&self) -> String {
-        let place = u32::from(self.function.device) << 3 | u32::from(self.function.function);
-        format!("{}\\{}&{:02X}", self.hardware_ids()[0], self.function.bus, place)
+        format!("{}\\{}", self.hardware_ids()[0], self.place())
     }
 }
 
@@ -69,6 +89,7 @@ mod tests {
             device: 0x2668,
             subsystem: 0x1100_1AF4,
             revision: 1,
+            class_code: 0x04_0300,
         };
         assert_eq!(
             device.hardware_ids(),

@@ -189,6 +189,16 @@ impl OpticalDrive for PacketDrive {
 }
 
 impl AtaDrive {
+    /// Ce que dit de lui-même le lecteur par paquets à cette place ; `NoDevice`
+    /// sans lui.
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL (attente active).
+    pub fn packet_identity(&self) -> Result<[u16; 256], AtaError> {
+        let _channel = self.channel.state().lock();
+        self.identify_packet()
+    }
+
     /// L'identité du lecteur par paquets à cette place ; `NoDevice` sans lui
     /// (un disque dur refuse la commande). Sous le verrou du canal.
     fn identify_packet(&self) -> Result<[u16; 256], AtaError> {

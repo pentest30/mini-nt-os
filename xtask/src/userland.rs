@@ -327,8 +327,13 @@ const WINDOWS_DIR: &str = "WINDOWS";
 ///   its manifest. Both versions go together: `comctl32` looks for the two when
 ///   it starts, and with one alone, a program without a manifest registers the
 ///   classes of 5.82 again and again until its stack overflows.
-const SHELL_FILES: [&str; 14] = [
+///
+/// The System panel, whose Hardware page opens the Device Manager
+/// (`docs/compat/m9-materiel.md`).
+const SHELL_FILES: [&str; 16] = [
     "explorer.exe",
+    "system32/sysdm.cpl",
+    "system32/devmgmt.exe",
     "system32/windowscodecs.dll",
     "Web/Wallpaper/Grass.jpg",
     "Web/Wallpaper/Polarlicht.jpg",
@@ -385,15 +390,48 @@ fn winsock_layer(ws: &Workspace) -> Result<mkhive::Layer> {
     read().map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// The hives of the boot disk under two layers: Winsock's values
-/// ([`winsock_layer`]), then the Mino layer (ADR-023,
-/// `tools/mkhive/mino.inf`), whose values win; its deletions come before
-/// both, so they reach the pinned hive only. Each hive they change is read
+/// The INF files of the device setup classes that the kernel puts devices in
+/// (`io_manager::devices`): MEDIA, CDROM, Processor, DiskDrive, Display, hdc,
+/// Keyboard, System, Mouse, Net, SCSIAdapter, Unknown and USB.
+const CLASS_INFS: [&str; 13] = [
+    "audio.inf",
+    "cdrom.inf",
+    "cpu.inf",
+    "disk.inf",
+    "display.inf",
+    "hdc.inf",
+    "keyboard.inf",
+    "machine.inf",
+    "msmouse.inf",
+    "NET_NIC.inf",
+    "scsi.inf",
+    "unknown.inf",
+    "usbport.inf",
+];
+
+/// The names and the icons of the device setup classes ([`mkhive::setup::class`]),
+/// which the Device Manager shows, read from the fetched userland each time.
+fn class_layer(ws: &Workspace) -> Result<mkhive::Layer> {
+    let mut layer = mkhive::Layer::default();
+    for name in CLASS_INFS {
+        let file = windows_file(ws, &format!("inf/{name}")).ok_or_else(|| format!("{name}: not in the userland"))?;
+        let text = mkhive::decode(&fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?);
+        let class = text.and_then(|text| mkhive::setup::class(&text));
+        layer.add.extend(class.map_err(|e| format!("{}: {e}", file.display()))?.add);
+    }
+    Ok(layer)
+}
+
+/// The hives of the boot disk under three layers: Winsock's values
+/// ([`winsock_layer`]), the device setup classes ([`class_layer`]), then the
+/// Mino layer (ADR-023, `tools/mkhive/mino.inf`), whose values win; its
+/// deletions come before them, so they reach the pinned hive only. Each hive they change is read
 /// from `files`, changed by `mkhive`, written to `target/xtask/hives/`, and
 /// the boot disk takes that copy in place of the pinned hive.
 pub fn layer_hives(ws: &Workspace, files: &mut [(PathBuf, String)]) -> Result<()> {
     let mino = mkhive::parse(mkhive::MINO_LAYER).map_err(|e| format!("tools/mkhive/mino.inf: {e}"))?;
     let mut layer = winsock_layer(ws)?;
+    layer.add.extend(class_layer(ws)?.add);
     layer.delete.extend(mino.delete);
     layer.add.extend(mino.add);
     let out = ws.target.join("xtask").join("hives");

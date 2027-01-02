@@ -25,10 +25,13 @@ use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use abi::pnp::SetupClass;
 use hal::dma::Dma;
 use hal::msi::{Handler, Message};
 use hal::pci::{self, Function};
 use hal::timer::precise_time;
+use io_manager::devices::{Device, State};
+use io_manager::pci_device::PciDevice;
 use io_manager::request::IoEvent;
 use ke::dispatcher::{ke_wait_for_single_object, ProcessorMode, IO_NO_INCREMENT};
 use ke::dpc::{ke_insert_queue_dpc, KDpc};
@@ -38,6 +41,8 @@ use xhci::controller::{Change, Controller, Interrupts};
 use xhci::descriptors::{descriptors, INTERFACE};
 use xhci::registers::Mmio;
 use xhci::{Failure, System};
+
+use crate::pnp;
 
 mod hid;
 mod network;
@@ -59,6 +64,7 @@ const FIRST_INTERRUPT_MS: u32 = 100;
 /// Un contrôleur, ce que son interruption et son thread se partagent.
 struct Bus {
     function: Function,
+    card: PciDevice,
     registers: Mmio,
     capabilities: Capabilities,
     interrupts: Interrupts<Mmio>,
@@ -101,7 +107,10 @@ impl core::fmt::Display for Bus {
 pub fn start() {
     let (class, subclass, interface) = CLASS;
     pci::each_of_class(class, subclass, interface, |function| {
-        if let Err(reason) = connect(function) {
+        let connected = connect(function);
+        let state = if connected.is_ok() { State::Started } else { State::Failed };
+        pnp::add(Device::driven(&PciDevice::read(function), SetupClass::USB, "USB controller (xHCI)", state));
+        if let Err(reason) = connected {
             log::warn!("[boot] usb: xHCI at {function}: {reason}");
         }
     });
@@ -120,6 +129,7 @@ fn connect(function: Function) -> Result<(), Failure> {
     let capabilities = Capabilities::read(&registers, bytes as usize)?;
     let bus: &'static Bus = Box::leak(Box::new(Bus {
         function,
+        card: PciDevice::read(function),
         registers,
         interrupts: Interrupts::new(registers, &capabilities),
         capabilities,
@@ -160,7 +170,7 @@ fn serve(bus: *mut c_void) {
 
 /// Met le contrôleur en route et le sert, jusqu'à ce qu'il s'arrête.
 fn run(bus: &'static Bus) -> Result<(), Failure> {
-    let kernel = Kernel { bus, inputs: hid::Inputs::default(), phone: None };
+    let kernel = Kernel { bus, inputs: hid::Inputs::default(), phone: None, listed: Vec::new() };
     let mut controller = Controller::bring_up(bus.registers, bus.capabilities.clone(), kernel)?;
     controller.no_op()?;
     bus.expect_an_interrupt();
@@ -179,6 +189,7 @@ fn run(bus: &'static Bus) -> Result<(), Failure> {
                 Change::Plugged(slot) => plugged(bus, &mut controller, port, slot),
                 Change::Unplugged(slot) => {
                     controller.system().forget(slot);
+                    controller.system().unlist(port);
                     log::info!("[usb] {bus}: port {port}: unplugged");
                 }
                 Change::Refused(reason) => log::warn!("[usb] {bus}: port {port}: {reason}: left alone"),
@@ -197,6 +208,9 @@ fn run(bus: &'static Bus) -> Result<(), Failure> {
     }
     controller.system().inputs.forget_all();
     controller.system().phone = None;
+    for (_, id) in core::mem::take(&mut controller.system().listed) {
+        pnp::remove(&id);
+    }
     Err("it stopped")
 }
 
@@ -204,9 +218,12 @@ fn run(bus: &'static Bus) -> Result<(), Failure> {
 /// s'en servir, sinon il rend sa place dans le contrôleur.
 fn plugged(bus: &'static Bus, controller: &mut Controller<Mmio, Kernel>, port: u8, slot: u8) {
     let Some((id, speed)) = controller.device(slot).map(|device| (device.descriptor, device.speed)) else { return };
-    let started = match hid::start(controller, slot) {
-        Ok(names) if names.is_empty() => network::start(bus, controller, slot).map(|card| card.into_iter().collect()),
-        inputs => inputs.map(|names| names.into_iter().map(String::from).collect::<Vec<_>>()),
+    let inputs = hid::start(controller, slot);
+    let (is_input, started) = match inputs {
+        Ok(names) if names.is_empty() => {
+            (false, network::start(bus, controller, slot).map(|card| card.into_iter().collect()))
+        }
+        inputs => (true, inputs.map(|names| names.into_iter().map(String::from).collect::<Vec<_>>())),
     };
     let what = match &started {
         Ok(names) if names.is_empty() => format!("no driver for it ({})", interfaces(controller, slot)),
@@ -214,10 +231,31 @@ fn plugged(bus: &'static Bus, controller: &mut Controller<Mmio, Kernel>, port: u
         Err(reason) => format!("{reason}: left alone"),
     };
     log::info!("[usb] {bus}: port {port}: {:04x}:{:04x}, {}: {what}", id.vendor, id.product, speed.name());
+    let listed = Device::usb((id.vendor, id.product), &bus.card, port);
+    match &started {
+        Ok(names) if is_input => {
+            for (role, name) in names.iter().enumerate() {
+                let class = if name == "keyboard" { SetupClass::KEYBOARD } else { SetupClass::MOUSE };
+                controller.system().list(port, listed.driven(role, class, &format!("USB {name}")));
+            }
+        }
+        // Un téléphone est dans la liste comme carte réseau (`crate::net`).
+        Ok(names) if !names.is_empty() => {}
+        _ => {
+            let class = first_class(controller, slot);
+            controller.system().list(port, listed.unknown(class));
+        }
+    }
     if !started.is_ok_and(|names| !names.is_empty()) {
         controller.system().forget(slot);
         controller.release(slot);
     }
+}
+
+/// La classe de la première interface du périphérique de `slot`.
+fn first_class(controller: &Controller<Mmio, Kernel>, slot: u8) -> Option<u8> {
+    let configuration = &controller.device(slot)?.configuration;
+    descriptors(configuration).find_map(|(kind, body)| (kind == INTERFACE).then(|| body.get(5).copied())?)
 }
 
 /// Ce que le périphérique de `slot` dit jouer, pour savoir quel pilote lui manque :
@@ -266,9 +304,24 @@ struct Kernel {
     bus: &'static Bus,
     inputs: hid::Inputs,
     phone: Option<network::Phone>,
+    /// Ce qui est branché, dans la liste du matériel : son port et son instance.
+    listed: Vec<(u8, String)>,
 }
 
 impl Kernel {
+    /// Met `device`, branché dans `port`, dans la liste du matériel.
+    fn list(&mut self, port: u8, device: Device) {
+        self.listed.push((port, device.id.clone()));
+        pnp::add(device);
+    }
+
+    /// Ce qui était branché dans `port` quitte la liste du matériel.
+    fn unlist(&mut self, port: u8) {
+        for (_, id) in self.listed.extract_if(.., |(at, _)| *at == port) {
+            pnp::remove(&id);
+        }
+    }
+
     /// Le périphérique de `slot` est parti.
     fn forget(&mut self, slot: u8) {
         self.inputs.forget_device(slot);

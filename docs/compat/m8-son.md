@@ -144,7 +144,7 @@ Deux pilotes de `winmm` des binaires épinglés parlent l'interface des pilotes 
   périphérique. *Fait depuis pour les fichiers d'un pilote : [le deuxième pas](#le-filtre-du-noyau-et-ses-interfaces-le-deuxième-pas).*
 - Il n'y a pas de gestionnaire PnP : ni clés `Enum` pour les périphériques, ni interfaces de périphériques.
   NtPlugPlayControl et NtGetPlugPlayEvent n'ont pas de handler. *Les clés et les interfaces de la carte son :
-  le deuxième pas.*
+  le deuxième pas ; l'état d'un périphérique : [`m9-materiel.md`](m9-materiel.md).*
 - NPFS achève déjà des demandes asynchrones (`io::request` : `STATUS_PENDING`, puis le bloc d'état, l'événement et
   l'APC de fin dans le processus du demandeur).
 - `svchost.exe` tourne sur le disque des scénarios `app-*` (tout l'arbre de ReactOS). Le journal série d'`app-7zip`

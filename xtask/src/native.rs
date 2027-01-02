@@ -140,6 +140,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["dhcp1.c"], "DHCP1.EXE", Toolchain::MinGwWin32),
     (&["phone1.c"], "PHONE1.EXE", Toolchain::MinGwWin32),
     (&["netcon1.c"], "NETCON1.EXE", Toolchain::MinGwWin32),
+    (&["hwlist1.c"], "HWLIST1.EXE", Toolchain::MinGwWin32),
     (&["dns1.c"], "DNS1.EXE", Toolchain::MinGwWin32),
     (&["http1.c"], "HTTP1.EXE", Toolchain::MinGwWin32),
     (&["clip1.c"], "CLIP1.EXE", Toolchain::MinGwWin32),
