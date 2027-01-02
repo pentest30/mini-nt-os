@@ -23,7 +23,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::{Result, Workspace};
+use crate::{event_messages, Result, Workspace};
 
 /// The tools both toolchains need.
 const TOOLS: &[&str] = &["i686-w64-mingw32-gcc", "i686-w64-mingw32-dlltool", "clang", "lld-link", "llvm-dlltool"];
@@ -216,6 +216,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["minoinit.c"], "MINOINIT.EXE", Toolchain::MinGwWin32),
     (&["minotheme.c"], "MINOTHEM.DLL", Toolchain::MinGwDll),
     (&["minowifi.c"], "MINOWIFI.EXE", Toolchain::MinGwWin32),
+    (&["events1.c"], "EVENTS1.EXE", Toolchain::MinGwWin32),
 ];
 
 /// The programs of the system, not of a test: on the boot disk in
@@ -223,8 +224,8 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
 /// installation at the first boot (`SYSTEM\Setup\CmdLine`, ADR-023);
 /// winlogon.exe loads MINOTHEM.DLL at each boot, which turns the visual styles
 /// on (`Winlogon\Notify`, ADR-037). MINOWIFI.EXE, « Wireless networks », is the
-/// user's to start (M9).
-const SYSTEM_PROGRAMS: &[&str] = &["MINOINIT.EXE", "MINOTHEM.DLL", "MINOWIFI.EXE"];
+/// user's to start (M9). MINOEVT.DLL has the texts of the kernel's events.
+const SYSTEM_PROGRAMS: &[&str] = &["MINOINIT.EXE", "MINOTHEM.DLL", "MINOWIFI.EXE", event_messages::NAME];
 
 /// The DLLs of the import libraries (`tests/native/NAME.def`): ntdll for
 /// every program, kernel32, user32 and gdi32 for the Win32 ones; d3d9 for
@@ -348,6 +349,9 @@ pub fn build(ws: &Workspace) -> Result<Option<Vec<String>>> {
         let place = if SYSTEM_PROGRAMS.contains(&name) { format!("WINDOWS/SYSTEM32/{name}") } else { name.to_string() };
         files.push(format!("{}:{place}", image.display()));
     }
+    let messages = out.join(event_messages::NAME);
+    event_messages::build(&messages)?;
+    files.push(format!("{}:WINDOWS/SYSTEM32/{}", messages.display(), event_messages::NAME));
     Ok(Some(files))
 }
 
@@ -362,7 +366,7 @@ pub fn system_programs(files: Vec<String>) -> Vec<String> {
 }
 
 /// Runs `command`; its failure is an error.
-fn run(command: &mut Command) -> Result<()> {
+pub fn run(command: &mut Command) -> Result<()> {
     let program = command.get_program().to_string_lossy().into_owned();
     let status = command.status().map_err(|e| format!("{program}: {e}"))?;
     if !status.success() {

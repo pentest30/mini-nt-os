@@ -68,6 +68,7 @@ SetThreadIdealProcessor@8
 InitializeCriticalSection@4
 LeaveCriticalSection@4
 LoadLibraryW@4
+LoadLibraryExW@12
 PeekNamedPipe@24
 ReadConsoleW@20
 ReadFile@20

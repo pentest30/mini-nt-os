@@ -762,6 +762,30 @@ pub fn set_create_process_notify(notify: Option<fn(&Arc<Object<EProcess>>)>) {
     CREATE_PROCESS_NOTIFY.store(notify.map_or(0, |notify| notify as usize), Ordering::Release);
 }
 
+/// Ce qu'appelle la fin d'un processus (0 : rien).
+static EXIT_PROCESS_NOTIFY: AtomicUsize = AtomicUsize::new(0);
+
+/// `notify` reçoit chaque processus dont le dernier thread finit, son statut de
+/// sortie fixé, avant que ses ressources soient rendues.
+///
+/// # IRQL
+/// Tout niveau. `notify` est appelé à PASSIVE_LEVEL, sans verrou de Ps
+/// tenu.
+pub fn set_exit_process_notify(notify: fn(&EProcess)) {
+    EXIT_PROCESS_NOTIFY.store(notify as usize, Ordering::Release);
+}
+
+/// Annonce la fin de `process` ([`set_exit_process_notify`]).
+pub(crate) fn notify_exit(process: &EProcess) {
+    let notify = EXIT_PROCESS_NOTIFY.load(Ordering::Acquire);
+    if notify != 0 {
+        // SAFETY: only `set_exit_process_notify` stores here, the address of a
+        // function of this type.
+        let notify: fn(&EProcess) = unsafe { core::mem::transmute::<usize, _>(notify) };
+        notify(process);
+    }
+}
+
 /// Un processus de l'ancien chargeur (`NtCreateProcess` de `syscall.rs`) :
 /// son PID et sa table de handles, dans l'espace du système.
 ///

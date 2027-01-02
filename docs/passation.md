@@ -1,5 +1,10 @@
 # Notes de passation
 
+- **Le noyau écrit dans l'Observateur d'événements** (`claude/m9-evenements`, M9, `abi`, `ps`, `ntoskrnl`, `mkhive`, `xtask` ;
+  [`compat/m9-evenements.md`](compat/m9-evenements.md)). Demandé par le mainteneur.
+  - **Fait** : le démarrage et les programmes qui finissent sur une erreur, dans le journal « System » ; `eventlog.exe` et `eventvwr.exe`
+    sur tous les disques.
+  - **Suite** : l'arrêt imprévu, que le journal de la clé permettra de reconnaître.
 - **L'état d'une connexion s'ouvre, et l'horloge a ses icônes** (`claude/m9-etat-connexion`, M9, `minoinit`, `xtask` ;
   [`compat/m9-reseau.md`](compat/m9-reseau.md#létat-dune-connexion-2027-01-02)). `stobject.dll` n'était pas enregistrée : pas
   d'icône pour le son ni pour la batterie, et un double-clic sur la connexion ne faisait rien.

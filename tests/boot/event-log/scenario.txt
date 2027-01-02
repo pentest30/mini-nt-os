@@ -1,0 +1,21 @@
+# M9 (docs/compat/m9-evenements.md): the kernel's events in the log « System » of the
+# Event Viewer (tests/native/events1.c). The EventLog service of ReactOS takes
+# them on its port, \ErrorLogPort; nothing of the kernel connected to it, and its
+# log held none. The texts come from MINOEVT.DLL, which the registry names.
+features = test-smss, interactive
+requires = userland, native
+session = EVENTS1.EXE
+disk = system
+boots = 2
+cpus = default, intel
+timeout = 600
+
+expect = [events] the event log takes the kernel's events
+expect = [events] the copy ended: c0000005
+expect = [events] type 4: Mino started. Processors: 1. Memory: 
+expect = [events] type 1: The program EVENTS1.EXE (process 
+expect = ) ended because of an error: 0xC0000005.
+expect = [events] done
+forbid = [minoinit] stopped:
+forbid = [events] FAIL
+forbid = *** STOP:

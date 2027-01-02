@@ -104,6 +104,11 @@ fn files_with(ws: &Workspace, windows_files: &[&str]) -> Option<Vec<(PathBuf, St
         "winlogon.exe",
         "services.exe",
         "lsass.exe",
+        // The EventLog service, the texts of its events and of the service
+        // manager's, and the Event Viewer (M9).
+        "eventlog.exe",
+        "netevent.dll",
+        "eventvwr.exe",
         // The services of `svchost -k DcomLaunch` (SOFTWARE's SvcHost key),
         // loaded by name: DcomLaunch, started at boot, and PlugPlay (the
         // user-mode PnP manager, which minoinit starts as syssetup does),

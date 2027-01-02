@@ -35,6 +35,7 @@ pub mod afd;
 pub mod bugcheck;
 pub mod context;
 pub mod display;
+pub mod event_log;
 pub mod exception;
 pub mod file;
 pub mod fpu;
