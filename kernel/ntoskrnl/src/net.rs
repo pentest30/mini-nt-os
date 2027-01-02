@@ -26,12 +26,12 @@
 //! carte elle-même et à la passerelle.
 
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::sync::Arc;
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use abi::pnp::SetupClass;
 use afd::Sockets;
 use e1000::card::{Card, CardError, Interrupts, Link as Connection, Memory, Mmio};
 use e1000::card::{RECEIVE_BYTES, REGISTER_BYTES, RINGS_BYTES, SEND_BYTES};
@@ -40,6 +40,7 @@ use hal::pic::Service;
 use hal::sync::Once;
 use hal::timer::precise_time;
 use io_manager::device_file::Driver;
+use io_manager::devices::{Device, State};
 use io_manager::pci_device::PciDevice;
 use io_manager::request::IoEvent;
 use ke::dispatcher::{ke_delay_execution_thread, ke_wait_for_single_object, ProcessorMode, IO_NO_INCREMENT};
@@ -269,7 +270,7 @@ pub fn register() {
         }
     }
     if let Some(device) = &network.device {
-        register_card(&device.instance_id(), &device.hardware_ids(), e1000::MODEL);
+        register_card(Device::driven(device, SetupClass::NET, e1000::MODEL, State::Started));
     }
     let is_due = {
         let mut usb = network.usb.lock();
@@ -282,15 +283,15 @@ pub fn register() {
 }
 
 /// Inscrit la carte dans le registre : il n'y en a qu'une.
-fn register_card(instance: &str, hardware_ids: &[String], model: &str) {
-    if let Err(status) = crate::pnp::register_network_adapter(instance, hardware_ids, ADAPTER, model, CONNECTION) {
+fn register_card(card: Device) {
+    if let Err(status) = crate::pnp::register_network_adapter(card, ADAPTER, CONNECTION) {
         log::warn!("[boot] net: the card is not in the registry: {status}");
     }
 }
 
 /// Celle des téléphones : la même pour tous, comme une carte sans bus d'XP.
 fn register_usb_card() {
-    register_card("ROOT\\NET\\0000", &[String::from("ROOT\\NET")], USB_MODEL);
+    register_card(Device::of_no_bus("NET", SetupClass::NET, USB_MODEL));
 }
 
 /// Si un téléphone peut être la carte de Mino.

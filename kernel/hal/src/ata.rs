@@ -817,7 +817,16 @@ impl AtaDrive {
         }
     }
 
-    /// IDENTIFY DEVICE : le nombre de secteurs du disque ; `NoDevice` sans
+    /// IDENTIFY DEVICE : le nombre de secteurs du disque ; les erreurs et les effets
+    /// de [`identity`](Self::identity).
+    ///
+    /// # IRQL
+    /// <= DISPATCH_LEVEL (attente active).
+    pub fn identify(&self) -> Result<u64, AtaError> {
+        self.identity().map(|words| identified_sectors(&words))
+    }
+
+    /// IDENTIFY DEVICE : ce que le disque dit de lui-même ; `NoDevice` sans
     /// disque ATA à cette place (bus flottant, ou disque ATAPI). Règle aussi
     /// les blocs de READ et WRITE MULTIPLE
     /// ([`block_sectors`](Self::block_sectors)) et choisit entre DMA et PIO
@@ -825,7 +834,7 @@ impl AtaDrive {
     ///
     /// # IRQL
     /// <= DISPATCH_LEVEL (attente active).
-    pub fn identify(&self) -> Result<u64, AtaError> {
+    pub fn identity(&self) -> Result<[u16; 256], AtaError> {
         let mut state = self.channel.state().lock();
         self.control(0);
         self.select(0);
@@ -857,7 +866,7 @@ impl AtaDrive {
         if state.modes[slot] != Mode::Pio(PioReason::Failed) {
             state.modes[slot] = Mode::choose(state.master.is_some(), &words);
         }
-        Ok(identified_sectors(&words))
+        Ok(words)
     }
 
     /// Lit `out.len() / 512` secteurs (256 au plus) depuis `lba`.
@@ -1030,6 +1039,20 @@ pub fn identified_sectors(words: &[u16; 256]) -> u64 {
     } else {
         u64::from(words[60]) | u64::from(words[61]) << 16
     }
+}
+
+/// Le modèle que dit l'identité `words` d'un disque ou d'un lecteur par paquets
+/// (mots 27 à 46, le premier caractère de chacun dans son octet haut), complété
+/// par des espaces ; un octet qui n'est pas visible est un espace.
+pub fn identified_model(words: &[u16; 256]) -> [u8; 40] {
+    core::array::from_fn(|i| {
+        let byte = words[27 + i / 2].to_be_bytes()[i % 2];
+        if byte.is_ascii_graphic() {
+            byte
+        } else {
+            b' '
+        }
+    })
 }
 
 /// Le maître du canal secondaire, pour l'ancien chargeur.
@@ -1299,5 +1322,16 @@ mod tests {
         words[101] = 0x1234;
         words[102] = 0x0001;
         assert_eq!(identified_sectors(&words), 0x0001_1234_5678, "LBA 48");
+    }
+
+    /// Chaque mot porte deux caractères, le premier dans son octet haut ; le reste du
+    /// champ est rempli d'espaces.
+    #[test]
+    fn the_model_is_read_two_characters_a_word() {
+        let mut words = [0u16; 256];
+        words[27..32].copy_from_slice(&[0x5145, 0x4D55, 0x2048, 0x4400, 0x2020]);
+        let model = identified_model(&words);
+        assert_eq!(&model[..8], b"QEMU HD ");
+        assert!(model[8..].iter().all(|&byte| byte == b' '), "a nul is a space");
     }
 }

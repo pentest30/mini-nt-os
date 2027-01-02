@@ -61,6 +61,7 @@ mod mouse;
 mod mutant;
 mod object;
 mod pipe;
+mod pnp;
 mod port;
 mod process;
 mod registry;
@@ -264,6 +265,7 @@ pub const IMPLEMENTED: &[(u32, Handler)] = &[
     (services::NtOpenThreadToken, Handler::Status(security::nt_open_thread_token)),
     (services::NtOpenThreadTokenEx, Handler::Status(security::nt_open_thread_token_ex)),
     (services::NtOpenTimer, Handler::Status(waitable_timer::nt_open_timer)),
+    (services::NtPlugPlayControl, Handler::Status(pnp::nt_plug_play_control)),
     (services::NtProtectVirtualMemory, Handler::Status(memory::nt_protect_virtual_memory)),
     (services::NtPulseEvent, Handler::Status(event::nt_pulse_event)),
     (services::NtQueryAttributesFile, Handler::Status(file::nt_query_attributes_file)),

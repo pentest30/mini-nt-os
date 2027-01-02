@@ -52,6 +52,7 @@ pub mod ntstatus;
 pub mod object;
 pub mod peb32;
 pub mod pipe;
+pub mod pnp;
 pub mod process;
 pub mod process_parameters;
 pub mod registry;

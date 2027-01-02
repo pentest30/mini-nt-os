@@ -1,8 +1,13 @@
-//! Ce que le gestionnaire PnP écrit d'un périphérique trouvé au démarrage,
-//! et que lisent `setupapi` et `cfgmgr32` (par `umpnpmgr`) : son instance
-//! sous `Enum` (IoReportDetectedDevice), ses interfaces sous `DeviceClasses`
+//! Ce que le gestionnaire PnP écrit des périphériques de la machine, et que
+//! lisent `setupapi` et `cfgmgr32` (par `umpnpmgr`) : leur instance sous
+//! `Enum` (IoReportDetectedDevice), leurs interfaces sous `DeviceClasses`
 //! (IoRegisterDeviceInterface, puis IoSetDeviceInterfaceState), et le lien
 //! symbolique de chaque interface vers le périphérique.
+//!
+//! Chaque pilote dit ce qu'il sert ([`add`]) ; [`register`] complète la liste
+//! (`io_manager::devices`) de ce que personne ne sert, au démarrage, quand la
+//! ruche SYSTEM est là. Le Gestionnaire de périphériques la montre par type
+//! (`docs/compat/m9-materiel.md`).
 //!
 //! Tout est volatil : refait à chaque démarrage d'après le matériel, jamais
 //! écrit sur le disque avec la ruche.
@@ -20,38 +25,25 @@
 //! `\GLOBAL??\<instance>#{classe}` mène au périphérique, qui reçoit la
 //! référence comme suite du nom.
 //!
-//! Pas encore : l'arbre des périphériques (les devnodes de NtPlugPlayControl),
-//! les événements PnP (NtGetPlugPlayEvent), le retrait d'un périphérique.
+//! Pas encore : l'arbre des périphériques (qui est branché à quoi), les événements
+//! PnP (NtGetPlugPlayEvent).
 
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use abi::ks::{Guid, GUID_DEVCLASS_NET};
+use abi::ks::Guid;
 use abi::ntstatus::{NtStatus, STATUS_OBJECT_NAME_COLLISION, STATUS_UNSUCCESSFUL};
+use abi::pnp::SetupClass;
 use abi::registry::{REG_DWORD, REG_MULTI_SZ, REG_SZ};
+use hal::sync::Once;
+use io_manager::devices::{self, Device, Devices, State};
+use io_manager::pci_device::PciDevice;
+use ke::guarded_mutex::KGuardedMutex;
 
 /// `CurrentControlSet`, par le lien de la ruche SYSTEM.
 const CONTROL_SET: &str = "\\Registry\\Machine\\System\\CurrentControlSet";
-
-/// Un périphérique, comme son instance l'inscrit sous `Enum`.
-pub struct Instance<'a> {
-    /// Son chemin sous `Enum` et ses identifiants matériels, du plus précis au moins
-    /// précis ([`PciDevice::instance_id`](io_manager::pci_device::PciDevice::instance_id)).
-    pub id: &'a str,
-    pub hardware_ids: &'a [String],
-    /// Le nom de sa classe d'installation (`MEDIA`).
-    pub class: &'a str,
-    /// Le GUID de sa classe d'installation.
-    pub class_guid: Guid,
-    /// `Driver` : la clé de son pilote sous `Control\Class`, si elle existe.
-    pub driver: Option<&'a str>,
-    /// `DeviceDesc`.
-    pub description: &'a str,
-    /// `Mfg`.
-    pub manufacturer: &'a str,
-}
 
 /// Un REG_SZ : le texte et son nul, en UTF-16.
 fn sz(text: &str) -> Vec<u8> {
@@ -85,26 +77,121 @@ fn create_path(root: &cm::Key, path: &str) -> Result<cm::Key, NtStatus> {
     Ok(key)
 }
 
-/// Inscrit `instance` sous `Enum`, installée (sa classe, `ConfigFlags` à
-/// 0 : `umpnpmgr` n'installe pas une instance qui a une classe).
+/// Les périphériques de la machine, et s'ils vont déjà au registre.
+struct List {
+    devices: Devices,
+    hive: bool,
+}
+
+fn list() -> &'static KGuardedMutex<List> {
+    static LIST: Once<KGuardedMutex<List>> = Once::new();
+    LIST.call_once(|| KGuardedMutex::new(List { devices: Devices::new(), hive: false }))
+}
+
+/// Ajoute `device` à la liste, à la place de celui de même instance, et au
+/// registre si la ruche SYSTEM est là ; sinon, [`register`] l'y écrira.
 ///
 /// # IRQL
-/// PASSIVE_LEVEL.
-pub fn register_instance(instance: &Instance) -> Result<(), NtStatus> {
+/// PASSIVE_LEVEL. Peut bloquer.
+pub fn add(device: Device) {
+    let mut list = list().lock();
+    if list.hive {
+        write(&device);
+    }
+    list.devices.add(device);
+}
+
+/// Le périphérique `id` est parti : il quitte la liste et le registre.
+///
+/// # IRQL
+/// PASSIVE_LEVEL. Peut bloquer.
+pub fn remove(id: &str) {
+    let mut list = list().lock();
+    list.devices.remove(id);
+    if list.hive {
+        let deleted = open_key(&format!("{CONTROL_SET}\\Enum\\{id}")).and_then(|key| key.delete());
+        if let Err(status) = deleted {
+            log::warn!("[pnp] {id}: still in the registry: {status}");
+        }
+    }
+}
+
+/// L'état (`DN_*`) et le problème (`CM_PROB_*`) du périphérique `id`, s'il est là.
+///
+/// # IRQL
+/// PASSIVE_LEVEL. Peut bloquer.
+pub fn status(id: &str) -> Option<(u32, u32)> {
+    list().lock().devices.status(id)
+}
+
+/// La carte graphique dont l'écran est en `address` (physique) : le pilote
+/// d'affichage `name` s'en sert.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, au démarrage, avant les autres processeurs (`hal::pci`).
+pub fn add_display(address: u64, name: &str) {
+    const DISPLAY: u32 = 0x03;
+    let cards: Vec<PciDevice> = PciDevice::all().into_iter().filter(|card| card.class_code >> 16 == DISPLAY).collect();
+    let bars = |card: &PciDevice| (0..6).filter_map(|bar| hal::pci::memory_bar(card.function, bar)).collect();
+    if let Some(card) = devices::owner_of(address, &cards, bars) {
+        add(Device::driven(&card, SetupClass::DISPLAY, name, State::Started));
+    }
+}
+
+/// Complète la liste : les cartes PCI que personne ne sert, les processeurs, le
+/// clavier et la souris PS/2 ; puis l'écrit dans le registre.
+///
+/// # IRQL
+/// PASSIVE_LEVEL, une fois, au démarrage, quand la ruche SYSTEM est montée et que
+/// les autres processeurs sont démarrés ; personne d'autre ne lit alors l'espace
+/// de configuration PCI.
+pub fn register() {
+    let cards = PciDevice::all();
+    let vendor = String::from_utf8_lossy(&hal::cpuid::vendor()).into_owned();
+    let (identifier, brand) = (crate::hardware::processor_identifier(), crate::hardware::processor_brand());
+    let mut list = list().lock();
+    list.devices.complete(&cards);
+    for number in 0..hal::pcr::active_count() {
+        list.devices.add(Device::processor(number, &vendor, &identifier, brand.as_deref().unwrap_or("")));
+    }
+    if hal::ps2::controller_present() {
+        list.devices.add(Device::of_the_board("PNP0303", SetupClass::KEYBOARD, "PS/2 keyboard"));
+    }
+    if hal::ps2::mouse_packet_size().is_some() {
+        list.devices.add(Device::of_the_board("PNP0F13", SetupClass::MOUSE, "PS/2 mouse"));
+    }
+    list.hive = true;
+    list.devices.iter().for_each(write);
+    let without_driver = list.devices.iter().filter(|device| device.state == State::NoDriver).count();
+    log::info!("[boot] pnp: {} devices, {without_driver} without a driver", list.devices.iter().count());
+}
+
+/// Écrit `device` sous `Enum`, installé (sa classe, `ConfigFlags` à 0 :
+/// `umpnpmgr` n'installe pas une instance qui a une classe).
+fn write(device: &Device) {
+    if let Err(status) = write_instance(device) {
+        log::warn!("[pnp] {}: not in the registry: {status}", device.id);
+    }
+}
+
+fn write_instance(device: &Device) -> Result<(), NtStatus> {
     let control_set = open_key(CONTROL_SET)?;
-    let key = create_path(&control_set, &format!("Enum\\{}", instance.id))?;
-    let class_guid = format!("{}", instance.class_guid);
+    let key = create_path(&control_set, &format!("Enum\\{}", device.id))?;
+    let class_guid = format!("{}", device.class.guid);
     for (name, data_type, data) in [
-        ("Class", REG_SZ, sz(instance.class)),
+        ("Class", REG_SZ, sz(device.class.name)),
         ("ClassGUID", REG_SZ, sz(&class_guid)),
-        ("HardwareID", REG_MULTI_SZ, multi_sz(instance.hardware_ids)),
-        ("DeviceDesc", REG_SZ, sz(instance.description)),
-        ("Mfg", REG_SZ, sz(instance.manufacturer)),
+        ("HardwareID", REG_MULTI_SZ, multi_sz(&device.hardware_ids)),
+        ("DeviceDesc", REG_SZ, sz(&device.name)),
+        ("Mfg", REG_SZ, sz(&device.manufacturer)),
         ("ConfigFlags", REG_DWORD, 0u32.to_le_bytes().to_vec()),
     ] {
         key.set_value(&units(name), data_type, data)?;
     }
-    if let Some(driver) = instance.driver {
+    if !device.location.is_empty() {
+        key.set_value(&units("LocationInformation"), REG_SZ, sz(&device.location))?;
+    }
+    if let Some(driver) = &device.driver {
         key.set_value(&units("Driver"), REG_SZ, sz(driver))?;
     }
     Ok(())
@@ -114,10 +201,10 @@ pub fn register_instance(instance: &Instance) -> Result<(), NtStatus> {
 /// l'écrit.
 const NET_CLASS: &str = "{4D36E972-E325-11CE-BFC1-08002BE10318}";
 
-/// Inscrit la carte réseau d'instance `id`, d'interface `adapter` (un GUID entre
+/// Inscrit la carte réseau `card`, d'interface `adapter` (un GUID entre
 /// accolades), comme l'installation de réseau de ReactOS le fait (`netcfgx`, InstallNetDevice, lu
 /// comme spécification) :
-/// - sous sa classe, son nom et `description`, où `ipconfig` les lit, et sa
+/// - sous sa classe, le nom de la carte, où `ipconfig` le lit, et sa
 ///   liaison, où le service DHCP la reconnaît ;
 /// - sous `Enum`, le périphérique, dont `Driver` mène à cette clé : la fenêtre
 ///   « Connexions réseau » (`netshell`) part de lui ;
@@ -128,26 +215,11 @@ const NET_CLASS: &str = "{4D36E972-E325-11CE-BFC1-08002BE10318}";
 ///
 /// # IRQL
 /// PASSIVE_LEVEL.
-pub fn register_network_adapter(
-    id: &str,
-    hardware_ids: &[String],
-    adapter: &str,
-    description: &str,
-    connection: &str,
-) -> Result<(), NtStatus> {
+pub fn register_network_adapter(mut card: Device, adapter: &str, connection: &str) -> Result<(), NtStatus> {
     let control_set = open_key(CONTROL_SET)?;
     let driver = format!("{NET_CLASS}\\0000");
-    register_instance(&Instance {
-        id,
-        hardware_ids,
-        class: "Net",
-        class_guid: GUID_DEVCLASS_NET,
-        driver: Some(&driver),
-        description,
-        manufacturer: "Mino",
-    })?;
     let class = create_path(&control_set, &format!("Control\\Class\\{driver}"))?;
-    class.set_value(&units("DriverDesc"), REG_SZ, sz(description))?;
+    class.set_value(&units("DriverDesc"), REG_SZ, sz(&card.name))?;
     class.set_value(&units("NetCfgInstanceId"), REG_SZ, sz(adapter))?;
     create_path(&class, "Linkage")?.set_value(&units("RootDevice"), REG_SZ, sz(adapter))?;
     let network = create_path(&control_set, &format!("Control\\Network\\{NET_CLASS}\\{adapter}\\Connection"))?;
@@ -161,6 +233,8 @@ pub fn register_network_adapter(
             settings.set_value(&units(name), REG_MULTI_SZ, multi_sz(&[String::from("0.0.0.0")]))?;
         }
     }
+    card.driver = Some(driver);
+    add(card);
     Ok(())
 }
 

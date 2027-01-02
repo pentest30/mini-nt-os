@@ -1,5 +1,14 @@
 # Notes de passation
 
+- **Le Gestionnaire de périphériques montre le matériel** (`claude/pnp-liste-materiel`, M9, `ntoskrnl`, `io`, `hal`, `abi`,
+  `mkhive`, `xtask` ; [`compat/m9-materiel.md`](compat/m9-materiel.md)). Demandé par le mainteneur après l'essai de la clé sur son
+  Dell, où la liste était vide.
+  - **Fait** : la liste des périphériques (`io_manager::devices`), que chaque pilote remplit et que le bus PCI complète ; un
+    périphérique sans pilote porte le code 28 ; leurs classes, tirées des `.inf` de ReactOS ; l'état par NtPlugPlayControl.
+  - **Vérifié** : `device-list` (nouveau) échoue sur le noyau d'avant (trois lignes sans groupe) et passe ici ; la vraie fenêtre, à
+    l'œil, dans QEMU. Pas encore sur le Dell.
+  - **Suite** : les réglages de la carte réseau ; l'arbre (« Devices by connection »), qui attend l'ADR-039 ; les changements
+    annoncés à une fenêtre ouverte (NtGetPlugPlayEvent).
 - **La fenêtre « Réseaux sans fil », avec des réseaux simulés** (`claude/m9-wifi-fenetre`, M9, `tests/native`, `xtask` ;
   [`compat/m9-wifi.md`](compat/m9-wifi.md), étape 5). D'après une maquette validée par le mainteneur.
   - **Fait** : `MINOWIFI.EXE` dans `system32`. Win+R, `minowifi /demo` la montre ; sans `/demo`, elle dit qu'il n'y a pas de carte.

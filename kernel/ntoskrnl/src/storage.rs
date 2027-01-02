@@ -11,17 +11,20 @@
 //! Un disque sous un contrôleur en mode RAID (la classe PCI 01:04) n'est pas vu.
 
 use alloc::boxed::Box;
+use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use ahci::Device;
+use abi::pnp::SetupClass;
 use hal::disk::{Drive, Failure, Host};
 use hal::dma::Dma;
 use hal::mmio::Mmio;
 use hal::optical::OpticalDrive;
 use hal::pci::{self, Function};
 use hal::sync::Once;
+use io_manager::devices::{Device, State};
+use io_manager::pci_device::PciDevice;
 
-use crate::dma;
+use crate::{dma, pnp};
 
 /// La classe PCI d'un contrôleur AHCI : stockage, SATA, AHCI ; et la barre de
 /// ses registres.
@@ -67,17 +70,29 @@ pub fn start() -> Found {
     let mut found = Found::default();
     let (class, subclass, interface) = AHCI;
     pci::each_of_class(class, subclass, interface, |function| {
-        if let Err(reason) = start_ahci(function, &mut found) {
+        let started = start_ahci(function, &mut found);
+        list(function, SetupClass::HDC, "SATA AHCI controller", started.is_ok());
+        if let Err(reason) = started {
             log::warn!("[boot] storage: AHCI at {function}: {reason}: left alone");
         }
     });
     let (class, subclass, interface) = NVME;
-    pci::each_of_class(class, subclass, interface, |function| match start_nvme(function) {
-        Ok(disk) => found.disks.push(disk),
-        Err(reason) => log::warn!("[boot] storage: NVMe at {function}: {reason}: left alone"),
+    pci::each_of_class(class, subclass, interface, |function| {
+        let started = start_nvme(function);
+        list(function, SetupClass::SCSI_ADAPTER, "NVMe controller", started.is_ok());
+        match started {
+            Ok(disk) => found.disks.push(disk),
+            Err(reason) => log::warn!("[boot] storage: NVMe at {function}: {reason}: left alone"),
+        }
     });
     DRIVES.call_once(|| found.disks.clone());
     found
+}
+
+/// Met un contrôleur dans la liste du matériel.
+fn list(function: Function, class: SetupClass, name: &str, works: bool) {
+    let state = if works { State::Started } else { State::Failed };
+    pnp::add(Device::driven(&PciDevice::read(function), class, name, state));
 }
 
 /// La machine va s'éteindre ou redémarrer, tout est écrit : chaque disque finit
@@ -100,12 +115,14 @@ fn start_ahci(function: Function, found: &mut Found) -> Result<(), Failure> {
     log::info!("[boot] storage: AHCI at {function}, {} ports in use", devices.len());
     for (port, device) in devices {
         match device {
-            Ok(Device::Disk(disk)) => {
+            Ok(ahci::Device::Disk(disk)) => {
                 log::info!("[boot] storage: {disk}: {}, {} sectors", disk.model(), disk.sectors());
+                pnp::add(Device::drive("IDE", SetupClass::DISK_DRIVE, disk.model(), &disk.to_string()));
                 found.disks.push(Box::leak(Box::new(disk)));
             }
-            Ok(Device::CdDrive(drive)) => {
+            Ok(ahci::Device::CdDrive(drive)) => {
                 log::info!("[boot] storage: {drive}: {}", drive.model());
+                pnp::add(Device::drive("IDE", SetupClass::CD_DRIVE, drive.model(), &drive.to_string()));
                 found.cd_drives.push(Box::new(drive));
             }
             Err(reason) => log::info!("[boot] storage: AHCI {function} port {port}: {reason}: left alone"),
@@ -118,6 +135,7 @@ fn start_nvme(function: Function) -> Result<&'static dyn Drive, Failure> {
     let (registers, bytes) = registers(function, NVME_BAR)?;
     let disk = nvme::Disk::bring_up(registers, bytes, function, Kernel)?;
     log::info!("[boot] storage: {disk}: {}, {} sectors", disk.model(), disk.sectors());
+    pnp::add(Device::drive("NVME", SetupClass::DISK_DRIVE, disk.model(), &disk.to_string()));
     Ok(Box::leak(Box::new(disk)))
 }
 

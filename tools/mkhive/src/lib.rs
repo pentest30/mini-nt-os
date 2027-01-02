@@ -20,7 +20,8 @@
 //!   seule » (`0x10`). Un autre drapeau est une erreur.
 //!
 //! Un `.inf` de composant de ReactOS (`nettcpip.inf`) range ses valeurs dans
-//! une section à lui, que [`parse_section`] lit de la même façon.
+//! une section à lui, que [`parse_section`] lit de la même façon ; celui d'une
+//! classe de périphériques, [`setup::class`].
 //!
 //! Une couche peut aussi se calculer de la ruche et du disque qui la porte :
 //! [`services`], les services dont le fichier n'y est pas.
@@ -32,6 +33,7 @@
 //! le `mkhive` de ReactOS (il n'y a pas encore de lien).
 
 pub mod services;
+pub mod setup;
 
 use std::collections::BTreeMap;
 

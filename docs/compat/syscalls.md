@@ -8,7 +8,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 
 | Table | Implémentés | Services |
 |---|---:|---:|
-| ntoskrnl | 143 | 296 |
+| ntoskrnl | 144 | 296 |
 | win32k | 255 | 737 |
 
 ## ntoskrnl
@@ -153,7 +153,7 @@ rendent `STATUS_NOT_IMPLEMENTED`.
 | `0x0087` | `NtOpenThreadToken` | 4 | ✅ |
 | `0x0088` | `NtOpenThreadTokenEx` | 5 | ✅ |
 | `0x0089` | `NtOpenTimer` | 3 | ✅ |
-| `0x008a` | `NtPlugPlayControl` | 3 |  |
+| `0x008a` | `NtPlugPlayControl` | 3 | ✅ |
 | `0x008b` | `NtPowerInformation` | 5 |  |
 | `0x008c` | `NtPrivilegeCheck` | 3 |  |
 | `0x008d` | `NtPrivilegeObjectAuditAlarm` | 6 |  |

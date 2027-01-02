@@ -1,0 +1,43 @@
+# M9, the hardware that the Device Manager lists (docs/compat/m9-materiel.md):
+# HWLIST1.EXE (tests/native/hwlist1.c) as the shell of Administrator asks what the
+# window asks: the class of each device, its name and its state.
+#
+# The kernel's drivers list what they serve, the PCI bus gives the rest
+# (ntoskrnl::pnp), and xtask writes the keys of the classes, from ReactOS's INF files,
+# into the SYSTEM hive (mkhive::setup). Before, the list had the sound card and the
+# network card, in classes without a name. The hub, which Mino does not drive, is among
+# the « Other Devices » with problem 28 (no driver).
+features = test-smss, interactive
+requires = userland, native
+session  = HWLIST1.EXE
+disk     = system
+boots    = 2
+smp      = 2
+net      = e1000
+audio    = hda
+usb      = qemu-xhci usb-kbd usb-tablet usb-hub
+cpus     = default
+timeout  = 600
+
+expect = [minoinit] done; rebooting
+expect = We are logged on
+expect = [hwlist] Processors: QEMU Virtual CPU version 2.5+, started, ACPI\AuthenticAMD_-_x86_Family_15_Model_107\_0
+expect = [hwlist] Processors: QEMU Virtual CPU version 2.5+, started, ACPI\AuthenticAMD_-_x86_Family_15_Model_107\_1
+expect = [hwlist] Keyboards: PS/2 keyboard, started, ACPI\PNP0303\0
+expect = [hwlist] Mice and other pointing devices: PS/2 mouse, started, ACPI\PNP0F13\0
+expect = [hwlist] Disk drives: QEMU HARDDISK, started, IDE\DISKQEMU_HARDDISK\secondary_master
+expect = [hwlist] Display Adapters: QEMU standard VGA (Bochs DISPI), started, PCI\VEN_1234&DEV_1111
+expect = [hwlist] USB Controllers: USB controller (xHCI), started, PCI\VEN_1B36&DEV_000D
+expect = [hwlist] Network Adapters: Intel 82540EM, started, PCI\VEN_8086&DEV_100E
+expect = [hwlist] Audio & Videocontroller: Mino HD Audio, started, PCI\VEN_8086&DEV_2668
+expect = [hwlist] System devices: PCI host bridge, started, PCI\VEN_8086&DEV_1237
+expect = [hwlist] IDE ATA/ATAPI controllers: IDE controller, started, PCI\VEN_8086&DEV_7010
+expect = [hwlist] Keyboards: USB keyboard, started, USB\VID_0627&PID_0001
+expect = [hwlist] Mice and other pointing devices: USB tablet, started, USB\VID_0627&PID_0001
+expect = [hwlist] Other Devices: USB hub, problem 28, USB\VID_0409&PID_55AA
+expect = [hwlist] done
+
+forbid = [minoinit] stopped:
+forbid = [hwlist] FAIL
+forbid = umpnpmgr/install.c:118) Installing:
+forbid = *** STOP:

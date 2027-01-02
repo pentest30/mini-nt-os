@@ -47,6 +47,7 @@ use hal::sync::KSpinLock;
 pub mod completion;
 pub mod device;
 pub mod device_file;
+pub mod devices;
 pub mod directory;
 pub mod disk;
 pub mod driver;
