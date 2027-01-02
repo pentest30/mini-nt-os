@@ -104,6 +104,36 @@ pub fn duplex_filter(ranges: Vec<KsDataRangeAudio>, instances: u32, capture_rang
     Filter::new(pins, nodes, connections, vec![KSCATEGORY_AUDIO, KSCATEGORY_RENDER, KSCATEGORY_CAPTURE])
 }
 
+/// 10^(-1/40), half a decibel less, in 1/2^31.
+const HALF_DECIBEL: u64 = 2_027_355_295;
+
+/// What a sample is multiplied by at `level`, 0 dB at most, in 1/32768: 32768 at 0 dB.
+fn gain(level: i32) -> i32 {
+    // By squaring: a level is a whole number of steps of half a decibel.
+    let (mut steps, mut power, mut product) = (level.min(0).unsigned_abs() / VOLUME_STEP, HALF_DECIBEL, 1 << 31);
+    while steps != 0 {
+        if steps & 1 != 0 {
+            product = (product * power) >> 31;
+        }
+        power = (power * power) >> 31;
+        steps >>= 1;
+    }
+    (product >> 16) as i32
+}
+
+/// What the volumes and the mute of `filter` leave of a sample, left then right, in
+/// 1/32768.
+pub fn gains(filter: &Filter) -> [i32; 2] {
+    let muted = filter.node(MASTER_MUTE_NODE).and_then(Node::muted).unwrap_or(false);
+    [0, 1].map(|channel| {
+        let level = |node| filter.node(node)?.volume()?.level(channel);
+        match muted {
+            true => 0,
+            false => gain([WAVE_VOLUME_NODE, MASTER_VOLUME_NODE].into_iter().filter_map(level).sum()),
+        }
+    })
+}
+
 /// The filter's own end of a connection.
 const FILTER: usize = usize::MAX;
 

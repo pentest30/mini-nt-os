@@ -185,6 +185,24 @@ fn a_volume_gives_its_stepped_range_per_channel() {
 }
 
 #[test]
+fn the_volumes_and_the_mute_give_what_is_left_of_a_sample() {
+    let filter = filter();
+    let set = |property, node, channel, value: i32| {
+        let input = self::channel(property, KSPROPERTY_TYPE_SET, node, channel);
+        filter.property(&input, &value.to_le_bytes(), 4).unwrap();
+    };
+    assert_eq!(audio::gains(&filter), [32768; 2], "0 dB at first");
+    set(KSPROPERTY_AUDIO_VOLUMELEVEL, MASTER_VOLUME_NODE, 0, -6 * 65536);
+    assert_eq!(audio::gains(&filter), [16422, 32768], "-6 dB to the left");
+    // The two volumes add up.
+    set(KSPROPERTY_AUDIO_VOLUMELEVEL, WAVE_VOLUME_NODE, 0, -14 * 65536);
+    set(KSPROPERTY_AUDIO_VOLUMELEVEL, MASTER_VOLUME_NODE, 1, -96 * 65536);
+    assert_eq!(audio::gains(&filter), [3276, 0], "-20 dB, and the lowest");
+    set(KSPROPERTY_AUDIO_MUTE, MASTER_MUTE_NODE, 0, 1);
+    assert_eq!(audio::gains(&filter), [0; 2]);
+}
+
+#[test]
 fn volume_and_mute_are_kept_per_node() {
     let filter = filter();
     let get = |node, ch| channel(KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_GET, node, ch);

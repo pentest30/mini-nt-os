@@ -1,14 +1,14 @@
 //! Le son HD Audio (02 §8, `drivers/audio/hda` ; ADR-030) : le contrôleur
 //! Intel HDA trouvé sur le PCI, et le filtre KS qu'il sert à `mmixer`.
 //!
-//! Le contrôleur est trouvé ([`Controller::probe`] : l'ICH6 de QEMU,
-//! `intel-hda`, que VirtualBox émule aussi, et l'ICH9, `ich9-intel-hda`), son
+//! Le contrôleur est trouvé par sa classe ([`Controller::probe`] : celui d'un PC,
+//! l'ICH6 de QEMU, `intel-hda`, que VirtualBox émule aussi, et l'ICH9), son
 //! filtre de rendu s'ouvre par la chaîne de référence de son interface
 //! ([`REFERENCE`]) et répond aux propriétés de `mmixer` ([`HdaDriver`]). Le
 //! noyau l'inscrit comme périphérique et déclare ses interfaces
 //! (`ntoskrnl::sound`), puis le met en route ([`device::bring_up`] : ses
-//! anneaux de commandes, la première sortie de son codec, un flux de sortie,
-//! et l'entrée d'un codec qui en a une, sur un flux d'entrée).
+//! anneaux de commandes, la meilleure sortie de ses codecs ([`output`]), un flux de
+//! sortie, et l'entrée d'un codec qui en a une, sur un flux d'entrée).
 //! Un pin du flux se crée sous le filtre (KsCreatePin), [`STREAMS`] fois au
 //! plus à la fois, de n'importe quels processus : chacun est une voix de la
 //! sortie ([`stream::Playback`]), qui mélange leurs données (le rôle de
@@ -18,8 +18,8 @@
 //! une instance à la fois, dont les lectures se remplissent de ce que capte
 //! l'entrée ([`capture::Capture`], le sixième pas).
 //!
-//! Pas encore : le volume du mixer appliqué aux données, les interruptions
-//! du contrôleur, plusieurs fréquences à la fois (le rééchantillonnage). Les
+//! Pas encore : les interruptions
+//! du contrôleur, le passage aux écouteurs pendant qu'un son joue, plusieurs fréquences à la fois (le rééchantillonnage). Les
 //! formats du filtre sont ceux qu'un codec HDA prend presque toujours
 //! (16 bits, mono ou stéréo, 44,1 et 48 kHz) : le codec les donnera
 //! (AC_PAR_PCM).
@@ -32,12 +32,14 @@ pub mod capture;
 pub mod codec;
 pub mod controller;
 pub mod device;
+pub mod output;
 pub mod stream;
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::ks::{
@@ -56,8 +58,11 @@ use io_manager::device_file::{Control, DeviceControl, Driver};
 use io_manager::request::{Completed, Io, Request};
 use ks::Filter;
 
-/// Les contrôleurs HDA connus : (fabricant, modèle, nom).
-const CONTROLLERS: [(u16, u16, &str); 2] = [(0x8086, 0x2668, "ICH6"), (0x8086, 0x293E, "ICH9")];
+/// Un contrôleur HD Audio, sur le PCI : sa classe et sa sous-classe.
+const MULTIMEDIA: u8 = 0x04;
+const HD_AUDIO: u8 = 0x03;
+/// Les modèles qui ont un nom ici : ceux des machines virtuelles.
+const MODELS: [(u32, &str); 2] = [(0x2668_8086, "ICH6"), (0x293E_8086, "ICH9")];
 
 /// Le nom du périphérique du premier contrôleur.
 pub const DEVICE_NAME: &str = "\\Device\\HdAudio0";
@@ -74,32 +79,36 @@ pub const FRIENDLY_NAME: &str = "Mino HD Audio";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Controller {
     pub function: Function,
-    pub vendor: u16,
-    pub device: u16,
+    /// Son modèle (fabricant en bas, modèle en haut, comme le registre 0).
+    pub id: u32,
     /// Le sous-système (fabricant en bas, modèle en haut, comme le registre
     /// 0x2C).
     pub subsystem: u32,
     pub revision: u8,
-    /// Le nom du modèle (« ICH6 »).
-    pub model: &'static str,
+}
+
+/// « ICH6 », ou son modèle en chiffres.
+impl fmt::Display for Controller {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match MODELS.iter().find(|&&(id, _)| id == self.id) {
+            Some((_, name)) => f.write_str(name),
+            None => write!(f, "{:04x}:{:04x}", self.id & 0xFFFF, self.id >> 16),
+        }
+    }
 }
 
 impl Controller {
-    /// Le premier contrôleur HDA connu sur le PCI.
+    /// Le premier contrôleur HDA sur le PCI.
     ///
     /// # IRQL
     /// PASSIVE_LEVEL, au démarrage (`hal::pci`).
     pub fn probe() -> Option<Self> {
-        CONTROLLERS.iter().find_map(|&(vendor, device, model)| {
-            let function = pci::find(vendor, device)?;
-            Some(Self {
-                function,
-                vendor,
-                device,
-                subsystem: pci::read32(function, 0x2C),
-                revision: pci::read32(function, 0x08) as u8,
-                model,
-            })
+        let (function, _) = pci::find_class(MULTIMEDIA, HD_AUDIO)?;
+        Some(Self {
+            function,
+            id: pci::read32(function, 0x00),
+            subsystem: pci::read32(function, 0x2C),
+            revision: pci::read32(function, 0x08) as u8,
         })
     }
 }
@@ -203,6 +212,10 @@ impl DeviceControl for FilterFile {
         match control.code {
             IOCTL_KS_PROPERTY => {
                 let answer = self.filter.property(control.input, control.output, control.output.len())?;
+                // It may have been a volume.
+                if let Some(playback) = &self.playback {
+                    playback.set_gains(ks::audio::gains(&self.filter));
+                }
                 Ok(Io::Done(Completed::new(answer.status, answer.information, answer.data)))
             }
             _ => Err(STATUS_INVALID_DEVICE_REQUEST),
@@ -489,11 +502,9 @@ mod tests {
     fn controller() -> Controller {
         Controller {
             function: Function { bus: 0, device: 4, function: 0 },
-            vendor: 0x8086,
-            device: 0x2668,
+            id: 0x2668_8086,
             subsystem: 0x1100_1AF4,
             revision: 1,
-            model: "ICH6",
         }
     }
 

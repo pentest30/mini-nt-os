@@ -503,7 +503,7 @@ Ce que fait le noyau :
 - **Les trames.** Une écriture qui finit au milieu d'une trame est complétée de silence, et ses positions comptent
   ces octets : l'écriture suivante commence sur une trame, et les canaux restent à leur place.
 
-Pas encore : le volume du mixer appliqué aux données.
+Le volume du mixer s'applique à la somme depuis [le septième pas](#un-vrai-pc-le-septième-pas).
 
 ### Les formats d'une voix
 
@@ -699,6 +699,40 @@ Pas le contenu du son capté : QEMU ne donne que du silence. Elle vérifie le re
   en trames entières, et les suivants vides, en moins de 1,5 s ; waveInStop et waveInClose réussissent. Le journal
   donne la part de la lecture coupée par la remise à zéro (les lectures de `mmebuddy` font 16 Kio), sans la
   vérifier : elle n'est nulle que par hasard.
+
+## Un vrai PC (le septième pas)
+
+Sur le Dell du mainteneur (Inspiron 15 3530, 2027-01-02), aucun son. Mino n'avait pas de pilote pour sa carte : il ne cherchait que
+les deux modèles de QEMU, par leurs numéros, et refusait des registres au-dessus de 4 Gio, où un portable d'aujourd'hui met les
+siens. Le codec d'un PC est aussi bien plus touffu que celui d'une machine virtuelle.
+
+| Où | Quoi |
+|---|---|
+| `hda::Controller::probe` | tout contrôleur de classe 04, sous-classe 03 |
+| `ntoskrnl::sound` | les registres projetés sans cache, où qu'ils soient (`mm::io_space`) ; la carte sortie de veille, ses transferts tenus de regarder les caches (`hal::pci::wake`, `keep_dma_in_caches`) |
+| `hda::controller` | les délais de la spécification : le lien reste en remise à zéro 100 µs, les codecs ont 1 ms pour s'annoncer |
+| `hda::output` | la recherche des sorties : chaque broche, ce que le micrologiciel dit qui y est branché, et le chemin depuis un convertisseur, à travers les mélangeurs et les sélecteurs |
+| `hda::device` | les écouteurs s'ils sont branchés quand un son commence, le haut-parleur sinon |
+| `ks::audio::gains` | le volume et la sourdine du mixer, appliqués à la somme des voix, y compris à ce qui attend dans l'anneau |
+
+Le long du chemin, chaque amplificateur passe à 0 dB, et ce qu'un mélangeur entend d'autre (le micro) est coupé. Les broches
+numériques (HDMI, S/PDIF) sont laissées. Un codec qui ne répond pas, celui d'un écran éteint par exemple, n'empêche pas les
+autres.
+
+Au démarrage, le journal nomme les broches de chaque codec et la sortie choisie :
+
+```text
+[boot] sound: codec 0 10ec:0236, pin 20 speaker (90170110), pin 33 headphones (0321101f)
+[boot] sound: codec 0 output: converter 2, pin 20, speaker
+```
+
+**Vérifié** : les scénarios de son, et les tests hôte d'un codec de portable écrit à la main (`hda::output::tests`), avec un
+mélangeur, un sélecteur, une broche vide, une broche numérique et un jack.
+
+**Pas vérifié** : une vraie carte. Certains codecs demandent des réglages propres à leur fabricant, que rien ici ne fait.
+
+**Pas encore** : passer du haut-parleur aux écouteurs pendant qu'un son joue ; le son par HDMI ; le micro d'un portable, qui
+passe souvent par un autre processeur que le codec.
 
 ## QEMU
 

@@ -5,8 +5,8 @@
 //! ([`crate::pnp`]) : `wdmaud.drv` les trouve par SetupDiGetClassDevs, et
 //! `mmixer` ouvre le filtre par son lien.
 //!
-//! Le contrôleur est mis en route ([`bring_up`] : ses registres par la
-//! projection directe de sa barre 0, la maîtrise du bus, l'anneau du flux et
+//! Le contrôleur est mis en route ([`bring_up`] : ses registres projetés où qu'ils
+//! soient (`mm::io_space`), la maîtrise du bus, l'anneau du flux et
 //! les anneaux de commandes pris à Mm sous 4 Gio), puis le thread du son
 //! ([`sound_thread`]) fait avancer le flux tant que le DMA tourne : toutes
 //! les 5 ms, le temps du flux suit la position de lecture, les écritures
@@ -16,15 +16,10 @@
 //! filtre a son pin de capture et l'interface KSCATEGORY_CAPTURE. Sans flux
 //! (pas de codec, plus de mémoire), le filtre s'inscrit quand même, et un pin
 //! ne s'ouvre pas.
-//!
-//! Pas encore : les registres projetés sans cache (PCD) ; la projection
-//! directe est en écriture différée, ce dont QEMU et VirtualBox ne
-//! souffrent pas.
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::ffi::c_void;
-use core::sync::atomic::Ordering;
 
 use abi::ks::{KSCATEGORY_AUDIO, KSCATEGORY_CAPTURE, KSCATEGORY_RENDER};
 use abi::ntstatus::NtStatus;
@@ -64,20 +59,19 @@ pub fn start() {
     let (playback, capture) = match bring_up(&controller) {
         Ok(Streams { playback, capture }) => (Some(playback), capture),
         Err(reason) => {
-            log::error!("[boot] sound: HD Audio {} not started: {reason}", controller.model);
+            log::error!("[boot] sound: HD Audio {controller} not started: {reason}");
             (None, None)
         }
     };
     match register(controller, playback, capture) {
         Ok(link) => log::info!(
-            "[boot] sound: HD Audio {} at {:02x}:{:02x}.{}, {}, filter {link}",
-            controller.model,
+            "[boot] sound: HD Audio {controller} at {:02x}:{:02x}.{}, {}, filter {link}",
             f.bus,
             f.device,
             f.function,
             hda::DEVICE_NAME
         ),
-        Err(status) => log::error!("[boot] sound: HD Audio {} not registered: {status}", controller.model),
+        Err(status) => log::error!("[boot] sound: HD Audio {controller} not registered: {status}"),
     }
 }
 
@@ -125,14 +119,17 @@ struct Streams {
 
 /// Le contrôleur mis en route, ses flux, et le thread qui les fait avancer.
 fn bring_up(controller: &hda::Controller) -> Result<Streams, &'static str> {
+    // Awake first: a card that leaves its sleep may forget its BARs.
+    hal::pci::wake(controller.function);
     let bar = hal::pci::memory_bar(controller.function, 0).ok_or("no memory BAR")?;
-    if bar + REGISTER_BYTES as u64 > 1 << 32 {
-        return Err("its registers above 4 GiB");
-    }
+    hal::pci::keep_dma_in_caches(controller.function);
     hal::pci::enable_bus_master(controller.function);
-    // SAFETY: BAR 0 is the controller's register block (16 KiB), under 4 GiB
-    // and so in the direct map; only this driver touches it.
-    let registers = unsafe { Mmio::new((hal::HHDM_OFFSET.load(Ordering::Acquire) + bar) as usize) };
+    // SAFETY: BAR 0 is the controller's register block (16 KiB); only this driver
+    // touches it.
+    let registers = unsafe { mm::io_space::map(bar, REGISTER_BYTES as u64) };
+    let registers = registers.map_err(|_| "its registers cannot be mapped")?;
+    // SAFETY: mapped for good, just now.
+    let registers = unsafe { Mmio::new(registers as usize) };
     let commands = dma_block(COMMAND_ORDER)?;
     const { assert!(PAGE_SIZE << COMMAND_ORDER >= COMMAND_BYTES) };
     let ring = dma_block(RING_ORDER)?.slice(0, RING_BYTES);
@@ -140,9 +137,16 @@ fn bring_up(controller: &hda::Controller) -> Result<Streams, &'static str> {
     // controller without input never uses.
     let input_ring = dma_block(RING_ORDER)?.slice(0, RING_BYTES);
     let (output, input) =
-        hda::device::bring_up(registers, commands, ring, input_ring).map_err(|_| "no codec output")?;
-    let found = *output.output();
-    log::info!("[boot] sound: codec {} output: converter {}, pin {}", found.codec, found.converter, found.pin);
+        hda::device::bring_up(registers, commands, ring, input_ring, |codec| log::info!("[boot] sound: {codec}"))
+            .map_err(|_| "no codec output")?;
+    let found = output.output();
+    log::info!(
+        "[boot] sound: codec {} output: converter {}, pin {}, {}",
+        found.codec,
+        found.converter,
+        found.pin,
+        found.place.name()
+    );
     let capture = input.map(|input| {
         let found = *input.input();
         log::info!("[boot] sound: codec {} input: converter {}, pin {}", found.codec, found.converter, found.pin);

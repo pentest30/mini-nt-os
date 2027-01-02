@@ -11,6 +11,7 @@
 use core::hint::spin_loop;
 
 pub use hal::dma::Dma;
+use hal::timer::precise_time;
 
 use crate::codec::{CodecError, Verbs};
 
@@ -22,6 +23,8 @@ pub trait Registers: Send + Sync {
     fn write8(&self, offset: usize, value: u8);
     fn write16(&self, offset: usize, value: u16);
     fn write32(&self, offset: usize, value: u32);
+    /// Waits for `microseconds` at least.
+    fn pause(&self, microseconds: u64);
 }
 
 /// The registers in memory at a kernel address (the direct map of BAR 0).
@@ -60,6 +63,12 @@ impl Registers for Mmio {
     }
     fn write32(&self, offset: usize, value: u32) {
         unsafe { core::ptr::write_volatile((self.base + offset) as *mut u32, value) }
+    }
+    fn pause(&self, microseconds: u64) {
+        let end = precise_time() + 10 * microseconds;
+        while precise_time() < end {
+            spin_loop();
+        }
     }
 }
 
@@ -137,6 +146,10 @@ const SPINS: u32 = 1_000_000;
 /// The wait for CORBRP's reset bit, which some controllers (QEMU's among
 /// them, in some versions) never show: short, its result ignored.
 const SHORT_SPINS: u32 = 1_000;
+/// How long the link stays in reset, and the codecs take to announce themselves after
+/// it (25 frames, 521 µs: 4.3), in microseconds.
+const LINK_RESET: u64 = 100;
+const CODECS_WAKE: u64 = 1_000;
 
 /// The controller cannot be driven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,8 +204,10 @@ impl<R: Registers> Controller<R> {
         registers.write32(INTCTL, 0);
         registers.write32(GCTL, registers.read32(GCTL) & !GCTL_CRST);
         wait(SPINS, || registers.read32(GCTL) & GCTL_CRST == 0).ok_or(ControllerError::Reset)?;
+        registers.pause(LINK_RESET);
         registers.write32(GCTL, registers.read32(GCTL) | GCTL_CRST);
         wait(SPINS, || registers.read32(GCTL) & GCTL_CRST != 0).ok_or(ControllerError::Reset)?;
+        registers.pause(CODECS_WAKE);
         let codecs =
             wait(SPINS, || Some(registers.read16(STATESTS)).filter(|&s| s != 0)).ok_or(ControllerError::NoCodec)?;
         let capabilities = registers.read16(GCAP);
@@ -468,8 +483,8 @@ pub(crate) mod tests {
         commands: Vec<u32>,
         /// The codec does not answer yet: the commands wait in the CORB.
         held: bool,
-        /// The codec has an input (`set_duplex`).
-        duplex: bool,
+        /// What the codec answers.
+        codec: fn(u32) -> u32,
         /// Reads of an LPIB.
         position_reads: usize,
     }
@@ -529,8 +544,7 @@ pub(crate) mod tests {
                 let entry = (rirb + u64::from(written) * 8) as *mut u32;
                 // SAFETY: as above.
                 unsafe {
-                    let response = if self.duplex { qemu_duplex_codec(command) } else { qemu_output_codec(command) };
-                    core::ptr::write_volatile(entry, response);
+                    core::ptr::write_volatile(entry, (self.codec)(command));
                     core::ptr::write_volatile(entry.add(1), command >> 28);
                 }
                 self.set(RIRBWP, 2, written);
@@ -547,8 +561,9 @@ pub(crate) mod tests {
 
     impl FakeHda {
         pub fn new(_memory: &Memory) -> Self {
+            let codec = qemu_output_codec;
             let mut state =
-                State { registers: [0; 0x200], commands: Vec::new(), held: false, duplex: false, position_reads: 0 };
+                State { registers: [0; 0x200], commands: Vec::new(), held: false, codec, position_reads: 0 };
             state.set(GCAP, 2, 0x4401);
             Self { state: Arc::new(KSpinLock::new(state)) }
         }
@@ -582,7 +597,12 @@ pub(crate) mod tests {
         /// The codec of the fake: QEMU's `hda-output` (`false`), or a duplex
         /// codec with an input (`true`).
         pub fn set_duplex(&self, duplex: bool) {
-            self.state.lock().duplex = duplex;
+            self.set_codec(if duplex { qemu_duplex_codec } else { qemu_output_codec });
+        }
+
+        /// The codec of the fake answers as `codec`.
+        pub fn set_codec(&self, codec: fn(u32) -> u32) {
+            self.state.lock().codec = codec;
         }
 
         /// The DMA of a stream moves: its LPIB becomes `position`, written in
@@ -612,6 +632,7 @@ pub(crate) mod tests {
     }
 
     impl Registers for FakeHda {
+        fn pause(&self, _: u64) {}
         fn read8(&self, offset: usize) -> u8 {
             self.state.lock().get(offset, 1) as u8
         }
@@ -681,6 +702,7 @@ pub(crate) mod tests {
         /// GCTL keeps what is written; STATESTS stays 0.
         struct Silent(core::sync::atomic::AtomicU32);
         impl Registers for Silent {
+            fn pause(&self, _: u64) {}
             fn read8(&self, _: usize) -> u8 {
                 0
             }
