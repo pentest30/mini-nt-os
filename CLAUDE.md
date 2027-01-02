@@ -1161,7 +1161,14 @@ Le détail est dans [06 — Conventions](docs/06-conventions.md).
   partage son Internet par USB devient la carte réseau ([`docs/compat/m9-telephone.md`](docs/compat/m9-telephone.md)) :
   `drivers/net/usbnet` (RNDIS, sans matériel), `xhci::controller::bulk`, `ntoskrnl::usb::network`, `net::Stack::plug` et
   `unplug` ; scénarios `usb-network`, `usb-network-boot` (`tests/native/phone1.c`). Pas encore : un vrai téléphone, CDC-NCM,
-  les concentrateurs, les ports d'USB 3, le stockage.
+  les concentrateurs, les fichiers d'une clé.
+  Le journal du noyau sur la clé ([`docs/compat/m9-journal.md`](docs/compat/m9-journal.md), ADR-040 proposée) : `hal::journal` garde
+  chaque ligne du port série dans un anneau, que le thread du contrôleur USB (`ntoskrnl::usb::stick`, `drivers/usb/storage`) copie
+  chaque seconde dans `JOURNAL\BOOTn.TXT`. `io_manager::journal` n'écrit que dans les secteurs de ces fichiers, faits d'avance
+  par `cargo xtask image --stick`, sur une partition de Mino : ne jamais y changer une table ni un répertoire. `ntoskrnl::watch` nomme
+  le thread qui garde le verrou de USER ou le processeur ; `ke::watchdog` arrête un système dont aucun thread du noyau ne tourne
+  plus (STOP 0x133, 0x101). Ctrl+Alt+J écrit ce que fait chaque thread. Scénarios `usb-journal`, `journal-report`, `stuck-dispatch`,
+  `stuck-interrupts`, `shutdown-hung`.
   Les disques d'un vrai PC ([`docs/compat/m9-disques.md`](docs/compat/m9-disques.md), ADR-036 acceptée) : un disque AHCI ou
   NVMe est en lecture seule, sauf la partition GPT nommée « MINO » ou « Mino System » qui porte FAT32 (`io::hard_disk`, seul
   à joindre les pilotes ; ne jamais ouvrir un autre chemin d'écriture). `drivers/storage/ahci` et `drivers/storage/nvme` :
@@ -1216,6 +1223,7 @@ cargo xtask build [--features trace-syscalls]        # mino-loader et ntoskrnl
 cargo xtask image [--output F] [--initial-command P] # image GPT (ESP + système) à démarrer, VirtualBox compris
 cargo xtask image --apps [--app ID]                  # avec les installeurs du banc du M7 dans C:\APPS, logon, explorer
 cargo xtask image --icd [--initial-command P]        # avec l'ICD Mesa (icd-build) sur C:, pour l'OpenGL dans VirtualBox
+cargo xtask image --stick                            # pour une clé USB : avec les fichiers où Mino garde son journal (ADR-040)
 cargo xtask syscall-gen                              # régénère abi/src/services.rs (listes de ReactOS épinglé)
 cargo xtask fetch-userland [--archive FICHIER]       # ReactOS épinglé : archive vérifiée, arborescence dans third_party/
 cargo xtask icd-build [--toolchain DIR]              # ICD Mesa pour XP (ADR-027), construit et vérifié dans third_party/
@@ -1309,7 +1317,11 @@ cargo build -p mino-loader --target x86_64-unknown-uefi --profile kernel
 - `usb = CONTRÔLEUR PÉRIPHÉRIQUE…` : un contrôleur de ports USB de QEMU (`qemu-xhci`, qui interrompt par MSI-X, ou
   `nec-usb-xhci`, par MSI) et ce qui y est branché (`usb-kbd`, `usb-mouse`, `usb-tablet`, `usb-hub`, `usb-storage` ;
   `usb-net` avec `net = usb` ; `usb-mouse:full` pour une souris à pleine vitesse, 12 Mbit/s), une ligne par contrôleur (scénario
-  `usb-controllers`).
+  `usb-controllers`). `qemu-xhci:usb2` n'a pas de port d'USB 3.
+- `stick = journal` ou `stick = foreign` (avec un `usb-storage`) : la clé est celle de Mino, avec ses fichiers de journal, ou celle de
+  quelqu'un. `xtask` vérifie ensuite qu'aucun autre octet n'a changé (`xtask/src/stick.rs`, scénario `usb-journal`).
+- `journal = DÉMARRAGE: MARQUEUR => …` (avec `stick = journal`) : le journal de ce démarrage, relu de la clé, doit avoir ces
+  marqueurs, dans cet ordre.
 - `vga = vmware` : la carte SVGA II de QEMU (`-vga vmware`, en 2D seulement) à la place du VGA standard ; l'affichage
   va alors à `gopfb` (scénario `vmsvga-2d`).
 - `audio = hda` : la carte son HD Audio de QEMU (`intel-hda`, l'ICH6, et le codec `hda-output`), dont QEMU écrit

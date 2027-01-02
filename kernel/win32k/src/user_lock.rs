@@ -31,7 +31,7 @@
 //! tourne sur place.
 
 use core::marker::PhantomData;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use hal::sync::{KSpinLock, Once};
 use ke::{KGuardedMutex, KGuardedMutexGuard};
@@ -41,6 +41,9 @@ static LOCK: Once<KGuardedMutex<()>> = Once::new();
 
 /// Le TID de Ke du détenteur, plus un ; 0 : libre.
 static OWNER: AtomicUsize = AtomicUsize::new(0);
+
+/// Quand il l'a pris (`hal::timer::interrupt_time`).
+static SINCE: AtomicU64 = AtomicU64::new(0);
 
 /// La garde du détenteur, gardée entre [`enter`] et sa sortie de portée :
 /// mise et reprise par le même thread.
@@ -120,11 +123,23 @@ pub fn held() -> bool {
     ke::sched::try_current_tid().is_none_or(|tid| OWNER.load(Ordering::Acquire) == tid + 1)
 }
 
+/// Le TID de Ke du détenteur et l'heure (`hal::timer::interrupt_time`) où il a pris
+/// le verrou, pour qui surveille le système sans attendre le verrou : les deux
+/// peuvent ne pas aller ensemble quand il change de mains.
+///
+/// # IRQL
+/// Tout niveau.
+pub fn holder() -> Option<(usize, u64)> {
+    let since = SINCE.load(Ordering::Acquire);
+    Some((OWNER.load(Ordering::Acquire).checked_sub(1)?, since))
+}
+
 fn acquire(tid: usize) {
     assert_ne!(OWNER.load(Ordering::Acquire), tid + 1, "the USER lock taken twice by thread {tid}");
     let guard = mutex().lock();
     let previous = HELD.lock().replace(guard);
     assert!(previous.is_none(), "the USER lock held by two threads");
+    SINCE.store(hal::timer::interrupt_time(), Ordering::Release);
     OWNER.store(tid + 1, Ordering::Release);
 }
 

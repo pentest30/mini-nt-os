@@ -175,6 +175,7 @@ const PROGRAMS: &[(&[&str], &str, Toolchain)] = &[
     (&["priv1.c"], "PRIV1.EXE", Toolchain::MinGwWin32),
     (&["shutdn1.c"], "SHUTDN1.EXE", Toolchain::MinGwWin32),
     (&["shutdn2.c"], "SHUTDN2.EXE", Toolchain::MinGwWin32),
+    (&["shutdn3.c"], "SHUTDN3.EXE", Toolchain::MinGwWin32),
     (&["work1.c"], "WORK1.EXE", Toolchain::MinGwWin32),
     (&["thrstk1.c"], "THRSTK1.EXE", Toolchain::MinGwWin32),
     (&["killthr1.c"], "KILLTHR1.EXE", Toolchain::MinGwWin32),

@@ -30,6 +30,7 @@ mod sys;
 mod syscall;
 mod usb;
 mod userland;
+mod watch;
 mod wifi;
 
 use abi::BootInfo;
@@ -557,6 +558,11 @@ extern "C" fn kernel_main_phase1(boot_info_ptr: *const BootInfo) -> ! {
     pnp::register();
     // The Wi-Fi card (M9), whose firmware is on the system volume.
     wifi::start();
+    // The self-tests have run: from now on, a system that stops answering is seen.
+    watch::start();
+    if cfg!(any(feature = "test-stuck-dispatch", feature = "test-stuck-interrupts")) {
+        watch::hold_boot_processor(cfg!(feature = "test-stuck-interrupts"));
+    }
     userland::install_fonts();
     if cfg!(feature = "test-persistence") {
         persistence_test();
@@ -3665,6 +3671,7 @@ fn persistence_test() {
             content.len()
         );
         storage::shut_down();
+        usb::finish_journal();
         hal::power::reset();
     };
     let read = |name: &str| open(name).ok_or(abi::ntstatus::STATUS_OBJECT_NAME_NOT_FOUND).and_then(|f| f.read_all());

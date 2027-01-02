@@ -1,0 +1,21 @@
+# M9 (docs/compat/m9-journal.md): as stuck-dispatch, but the thread masks the interrupts
+# of the boot processor: not even its clock comes. Processor 1 sees that clock stay still
+# for ten seconds, and stops the boot processor where it is, by an NMI
+# (hal::nmi::stop_boot_processor). The NMI also says what the processor was doing.
+features = test-stuck-interrupts
+smp      = 2
+cpus     = default, intel
+timeout  = 120
+
+expect = [watch] holding the boot processor on purpose, interrupts masked: true
+expect = [nmi] processor 0: IRQL
+expect = , interrupts off
+expect = *** STOP: 0x00000101
+expect = CLOCK_WATCHDOG_TIMEOUT
+expect = The boot processor has masked its interrupts for 10 seconds
+expect = Call stack:
+expect = ntoskrnl::watch::spin_masked+0x
+expect = System halted.
+
+forbid = STOP while printing the STOP screen
+forbid = [NESTED #PF]

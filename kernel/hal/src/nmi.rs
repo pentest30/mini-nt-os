@@ -107,6 +107,29 @@ impl Write for Port {
     }
 }
 
+/// The boot processor stops at its next NMI ([`stop_boot_processor`]).
+static STOP: AtomicBool = AtomicBool::new(false);
+
+/// Stops the boot processor where it is, on a STOP screen with the stack of what it was
+/// running: its clock has stopped, and it takes no other interrupt.
+///
+/// # IRQL
+/// Any level, on another processor.
+pub fn stop_boot_processor() {
+    STOP.store(true, Ordering::Release);
+    crate::ipi::interrogate(0);
+}
+
+/// The STOP screen that [`stop_boot_processor`] asked for, if this is that processor.
+fn stop_if_asked(frame: &InterruptStackFrame, rbp: u64) {
+    if !STOP.load(Ordering::Acquire) || timer::local_apic_id() != pcr::processor(0).map_or(0, Kpcr::apic_id) {
+        return;
+    }
+    let trap = bugcheck::StackStart::Trap { rip: frame.instruction_pointer.as_u64(), rbp };
+    let reason = &"The boot processor has masked its interrupts for 10 seconds, in the code below";
+    bugcheck::stop(bugcheck::BugCheckCode::CLOCK_WATCHDOG_TIMEOUT, [0; 4], Some(reason), &[], trap)
+}
+
 /// Prints what this processor was doing when the NMI of `frame` came;
 /// `rbp` is the frame pointer of the interrupted code.
 ///
@@ -124,6 +147,7 @@ pub(crate) fn report(frame: &InterruptStackFrame, rbp: u64) {
     }
     let _ = write_report(&mut Port, pcr, frame, rbp);
     TURN.store(false, Ordering::Release);
+    stop_if_asked(frame, rbp);
 }
 
 fn write_report(out: &mut Port, pcr: &Kpcr, frame: &InterruptStackFrame, rbp: u64) -> fmt::Result {

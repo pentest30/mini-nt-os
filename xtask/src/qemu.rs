@@ -297,6 +297,8 @@ impl Board {
 pub struct Usb {
     /// QEMU's model: one of [`Usb::CONTROLLERS`].
     pub controller: String,
+    /// It has no port of USB 3: a stick then speaks USB 2.
+    pub only_usb2: bool,
     /// What is plugged in, in the order of the ports.
     pub devices: Vec<UsbDevice>,
 }
@@ -305,15 +307,19 @@ impl Usb {
     /// An xHCI that interrupts by MSI-X, and NEC's, by MSI.
     const CONTROLLERS: [&str; 2] = ["qemu-xhci", "nec-usb-xhci"];
 
-    /// `CONTROLLER DEVICE…`.
+    /// `CONTROLLER DEVICE…`, or `CONTROLLER:usb2 DEVICE…`.
     pub fn parse(value: &str) -> Result<Self> {
         let mut words = value.split_whitespace();
         let controller = words.next().unwrap_or_default();
+        let (controller, only_usb2) = match controller.strip_suffix(":usb2") {
+            Some(controller) => (controller, true),
+            None => (controller, false),
+        };
         if !Self::CONTROLLERS.contains(&controller) {
             return Err(format!("usb: `{controller}` is not one of {:?}", Self::CONTROLLERS));
         }
         let devices = words.map(UsbDevice::parse).collect::<Result<_>>()?;
-        Ok(Self { controller: controller.to_string(), devices })
+        Ok(Self { controller: controller.to_string(), only_usb2, devices })
     }
 }
 
@@ -344,8 +350,8 @@ impl UsbDevice {
     }
 
     /// QEMU's description of the device, plugged into the controller of the place
-    /// `id` ([`usb_place`]), whose name it takes. A stick holds nothing
-    /// ([`EMPTY_STICK`]); the address of a phone ends with the number of its place.
+    /// `id` ([`usb_place`]), whose name it takes. A stick holds what the machine says
+    /// ([`Machine::stick`]); the address of a phone ends with the number of its place.
     pub fn describe(&self, id: &str) -> String {
         let (controller, place) = id.split_once('-').unwrap_or((id, "0"));
         let speed = if self.full_speed { ",usb_version=1" } else { "" };
@@ -397,6 +403,8 @@ pub struct Machine {
     /// An 8042 with its PS/2 keyboard and mouse, as QEMU's PC has.
     pub ps2: bool,
     pub usb: Vec<Usb>,
+    /// The image behind `usb-storage`; without it, a stick that holds nothing.
+    pub stick: Option<PathBuf>,
     /// A CD drive, `cd` for the monitor.
     pub cd: Option<CdDrive>,
 }
@@ -554,10 +562,20 @@ impl Machine {
             cmd.args(["-machine", &machine]);
         }
         if !self.usb.is_empty() {
-            cmd.args(["-blockdev", EMPTY_STICK]);
+            match &self.stick {
+                Some(image) => {
+                    let image = image.display();
+                    cmd.arg("-blockdev")
+                        .arg(format!("driver=raw,node-name=stick,file.driver=file,file.filename={image}"));
+                }
+                None => {
+                    cmd.args(["-blockdev", EMPTY_STICK]);
+                }
+            }
         }
         for (index, usb) in self.usb.iter().enumerate() {
-            cmd.arg("-device").arg(format!("{},id=usb{index}", usb.controller));
+            let ports = if usb.only_usb2 { ",p3=0" } else { "" };
+            cmd.arg("-device").arg(format!("{},id=usb{index}{ports}", usb.controller));
             for (place, device) in (1..).zip(&usb.devices) {
                 cmd.arg("-device").arg(device.describe(&usb_place(index, place)));
             }
@@ -1036,6 +1054,7 @@ mod tests {
             ps2: true,
             disk_bus: DiskBus::Ide,
             usb: Vec::new(),
+            stick: None,
             cd: None,
         };
         change(&mut machine);

@@ -131,7 +131,12 @@
 //!   `qemu-xhci` or `nec-usb-xhci`, with these devices plugged in (`usb-kbd`,
 //!   `usb-mouse`, `usb-tablet`, `usb-hub`, `usb-storage`, `usb-net`; `:full` after a keyboard,
 //!   a mouse or a tablet for one of full speed);
-//!   one line per controller (M9, `usb-controllers`).
+//!   one line per controller (M9, `usb-controllers`). `qemu-xhci:usb2` has no port of USB 3.
+//! - `stick = journal`: what `usb-storage` holds: a stick of Mino, made for the journal
+//!   of the kernel, whose files alone may change; `stick = foreign`: someone's, of which
+//!   no byte may change (`crate::stick`). Without it, it holds nothing.
+//! - `journal = START: MARKER => …` (with `stick = journal`): once QEMU has ended, the
+//!   journal of that start, from 1, must have these markers, in this order.
 //! - `vga = vmware`: the guest has the VMware SVGA II card of QEMU (`-vga
 //!   vmware`, 2D only) instead of the standard VGA (`vmsvga-2d`).
 //! - `power-cut = BOOT => MARKER => …` (BOOT before the last): that boot ends
@@ -289,6 +294,10 @@ pub struct Scenario {
     pub cd: Option<DiskBus>,
     /// The guest's controllers of USB ports, one per `usb` line.
     pub usb: Vec<crate::qemu::Usb>,
+    /// What the stick `usb-storage` holds (`stick`, `crate::stick`).
+    pub stick: Option<crate::stick::Kind>,
+    /// What the journal of each start must say on it (`journal`).
+    pub journal: Vec<crate::stick::Told>,
     /// The tones the guest must play, in order (`sound = HZ MS`), checked in
     /// `sound.wav` once QEMU has ended (`crate::wav`).
     pub sound: Vec<crate::wav::Tone>,
@@ -521,6 +530,8 @@ impl Scenario {
             ps2: true,
             cd: None,
             usb: Vec::new(),
+            stick: None,
+            journal: Vec::new(),
             sound: Vec::new(),
             sound_gap_ms: None,
             voices: Vec::new(),
@@ -686,6 +697,10 @@ impl Scenario {
                     _ => return Err(format!("{}: unknown cd `{value}`", at())),
                 },
                 "usb" => sc.usb.push(crate::qemu::Usb::parse(value).map_err(|e| format!("{}: {e}", at()))?),
+                "stick" => sc.stick = Some(crate::stick::Kind::parse(value).map_err(|e| format!("{}: {e}", at()))?),
+                "journal" => {
+                    sc.journal.push(crate::stick::Told::parse(value).map_err(|e| format!("{}: {e}", at()))?);
+                }
                 "vga" => match value {
                     "vmware" => sc.vga = Vga::Vmware,
                     _ => return Err(format!("{}: unknown vga `{value}`", at())),
@@ -758,6 +773,12 @@ impl Scenario {
         }
         if (!sc.frames.is_empty() || sc.echo.is_some() || !sc.http.is_empty()) && sc.net.is_none() {
             return Err(format!("{name}/{SCENARIO_FILE}: `frame`, `echo` or `http` without `net`"));
+        }
+        if !sc.journal.is_empty() && sc.stick != Some(crate::stick::Kind::Journal) {
+            return Err(format!("{name}/{SCENARIO_FILE}: `journal` goes with `stick = journal`"));
+        }
+        if sc.stick.is_some() && sc.usb.is_empty() {
+            return Err(format!("{name}/{SCENARIO_FILE}: `stick` needs a controller (`usb`)"));
         }
         let plugged = sc.usb.iter().any(|usb| usb.devices.iter().any(UsbDevice::is_phone));
         if plugged && sc.net != Some(Card::Usb) {

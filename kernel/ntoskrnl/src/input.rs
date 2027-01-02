@@ -192,6 +192,7 @@ fn raw_input_thread(_context: *mut c_void) {
             share_mouse(vbox);
         }
         while let Some(data) = keyboard.read() {
+            crate::watch::key(&data);
             let _user = win32k::user_lock::enter();
             input_received();
             win32k::input::process_keyboard_input(&data);
@@ -218,6 +219,9 @@ fn raw_input_thread(_context: *mut c_void) {
             win32k::mouse::process_mouse_input(&data);
         }
         while let Some(input) = next_usb_input() {
+            if let Input::Key(data) = &input {
+                crate::watch::key(data);
+            }
             let _user = win32k::user_lock::enter();
             input_received();
             match input {

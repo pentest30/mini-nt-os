@@ -74,6 +74,33 @@ pub fn decode(registers: [u8; 7], status_b: u8) -> Option<DateTime> {
     nt_time(date).map(|_| date)
 }
 
+/// La date d'un temps NT, à la seconde.
+pub fn date(nt_time: u64) -> DateTime {
+    let seconds = nt_time / 10_000_000;
+    let (mut days, rest) = (seconds / 86400, seconds % 86400);
+    let leap = |year: u16| year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let mut year = 1601;
+    while days >= 365 + u64::from(leap(year)) {
+        days -= 365 + u64::from(leap(year));
+        year += 1;
+    }
+    let mut month = 1;
+    loop {
+        let length = match month {
+            2 => 28 + u64::from(leap(year)),
+            4 | 6 | 9 | 11 => 30,
+            _ => 31,
+        };
+        if days < length {
+            break;
+        }
+        days -= length;
+        month += 1;
+    }
+    let (hour, minute, second) = ((rest / 3600) as u8, (rest / 60 % 60) as u8, (rest % 60) as u8);
+    DateTime { year, month, day: days as u8 + 1, hour, minute, second }
+}
+
 /// `date` en temps NT : unités de 100 ns depuis le 1er janvier 1601 ;
 /// `None` pour une date impossible ou avant 1601.
 pub fn nt_time(date: DateTime) -> Option<u64> {
@@ -306,5 +333,18 @@ mod tests {
         assert_eq!(decode([0, 0, 0, 1, 1, 0x99, 0x19], STATUS_B_24_HOUR).map(|d| d.year), Some(1999));
         assert_eq!(decode([0, 0, 0, 1, 1, 0x26, 0x00], STATUS_B_24_HOUR).map(|d| d.year), Some(2026), "no century");
         assert_eq!(decode([0, 0, 0, 0x31, 0x02, 0x26, 0x20], STATUS_B_24_HOUR), None, "February 31st");
+    }
+
+    #[test]
+    fn a_time_gives_back_its_date() {
+        // Every day of 400 years, at another second each.
+        let day = 86400 * 10_000_000;
+        for n in 0..146_097u64 {
+            let time = n * day + n * 7919 % 86400 * 10_000_000;
+            assert_eq!(nt_time(super::date(time)), Some(time));
+        }
+        let date =
+            super::date(nt_time(DateTime { year: 2028, month: 2, day: 29, hour: 23, minute: 59, second: 58 }).unwrap());
+        assert_eq!((date.year, date.month, date.day, date.hour, date.minute, date.second), (2028, 2, 29, 23, 59, 58));
     }
 }

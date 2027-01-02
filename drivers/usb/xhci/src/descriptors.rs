@@ -43,10 +43,12 @@ impl Device {
     }
 }
 
-/// The packet size of endpoint 0, in the first 8 bytes of the device descriptor.
-pub(crate) fn control_packet(bytes: &[u8]) -> Result<u16, Failure> {
+/// The packet size of endpoint 0, in the first 8 bytes of the device descriptor; on
+/// `usb3`, it is a power of two, and always 512 (USB 3.2, 9.6.1).
+pub(crate) fn control_packet(bytes: &[u8], usb3: bool) -> Result<u16, Failure> {
     match bytes {
-        [_, DEVICE, .., packet @ (8 | 16 | 32 | 64)] if bytes.len() == 8 => Ok(u16::from(*packet)),
+        [_, DEVICE, .., 9] if bytes.len() == 8 && usb3 => Ok(512),
+        [_, DEVICE, .., packet @ (8 | 16 | 32 | 64)] if bytes.len() == 8 && !usb3 => Ok(u16::from(*packet)),
         _ => Err("its device descriptor makes no sense"),
     }
 }
@@ -79,6 +81,8 @@ pub struct Bulk {
     /// Its number, 1 to 15.
     pub number: u8,
     pub packet: u16,
+    /// On USB 3, how many packets go in a row, less one; 0 otherwise.
+    pub burst: u8,
 }
 
 /// An interface, in its default setting.
@@ -215,7 +219,10 @@ pub(crate) mod tests {
         let mouse = [18, 1, 0, 2, 0, 0, 0, 64, 0x27, 0x06, 0x01, 0x00, 0, 0, 1, 2, 3, 1];
         assert_eq!(Device::parse(&mouse), Ok(Device { vendor: 0x0627, product: 0x0001, class: 0 }));
         assert!(Device::parse(&mouse[..17]).is_err() && Device::parse(&[0; 18]).is_err());
-        assert_eq!(control_packet(&mouse[..8]), Ok(64));
-        assert!(control_packet(&[18, 1, 0, 2, 0, 0, 0, 9]).is_err() && control_packet(&mouse).is_err());
+        assert_eq!(control_packet(&mouse[..8], false), Ok(64));
+        let usb3 = [18, 1, 0x20, 3, 0, 0, 0, 9];
+        assert_eq!(control_packet(&usb3, true), Ok(512));
+        assert!(control_packet(&usb3, false).is_err() && control_packet(&mouse[..8], true).is_err());
+        assert!(control_packet(&mouse, false).is_err());
     }
 }

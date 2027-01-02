@@ -1,0 +1,19 @@
+# M9: a session that ends while a program does not answer (tests/native/shutdn3.c)
+features = test-smss, interactive
+requires = userland, native
+session = SHUTDN3.EXE
+disk = system
+boots = 2
+cpus = default, intel
+timeout = 600
+
+expect = [hung] a window whose thread spins: 1
+expect = [hung] ExitWindowsEx: 1
+expect = [hung] the window that answers: WM_QUERYENDSESSION
+expect = We are logged off
+expect = Shutting down NT...
+expect = [power] NtShutdownSystem: power off requested
+expect = [power] the hives and the volumes written back
+forbid = [minoinit] stopped:
+forbid = [hung] still running after 90 s
+forbid = *** STOP:

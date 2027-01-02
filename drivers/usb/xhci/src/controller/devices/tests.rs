@@ -10,6 +10,7 @@ use crate::descriptors::tests::KEYBOARD;
 const FULL: u32 = 1;
 const LOW: u32 = 2;
 const HIGH: u32 = 3;
+const SUPER: u32 = 4;
 
 /// A keyboard with `packet` bytes in the packets of endpoint 0.
 fn keyboard(speed: u32, packet: u8) -> Gadget {
@@ -66,20 +67,41 @@ fn a_device_there_before_the_controller_ran_is_found() {
     assert!(matches!(controller.next_change(), Some((1, Change::Plugged(1)))));
 }
 
-#[test]
-fn a_device_on_a_port_of_usb_3_is_left() {
+/// A controller whose port 2 speaks USB 3, with `gadget` on it.
+fn with_usb3(gadget: Gadget, trains: bool) -> (Fake, Controller<Fake, Host>) {
     let fake = Fake::new();
     fake.set(FIRST_PORT, 0);
     fake.usb2_ports(1, 1);
+    fake.0.untrained.set(!trains);
     let mut controller = start(&fake).expect("a controller");
-    fake.plug(2, Some(keyboard(HIGH, 64)));
+    fake.plug(2, Some(gadget));
     controller.serve();
-    assert!(matches!(controller.next_change(), Some((2, Change::Refused("it speaks USB 3")))));
-    assert!(controller.next_change().is_none(), "said once");
-    fake.plug(2, None);
-    controller.serve();
-    assert!(controller.next_change().is_none());
-    assert!(fake.0.slots.borrow().is_empty());
+    (fake, controller)
+}
+
+#[test]
+fn a_device_on_a_port_of_usb_3_says_what_it_is() {
+    // Its link trains by itself, or once the port has been reset.
+    for (speed, trains) in [(SUPER, true), (SUPER, false), (5, true)] {
+        let (fake, mut controller) = with_usb3(keyboard(speed, 9), trains);
+        let slot = plugged(&mut controller);
+        let device = controller.device(slot).expect("a device");
+        let expected = if speed == SUPER { Speed::Super } else { Speed::SuperPlus };
+        assert_eq!((device.speed, device.port), (expected, 2));
+        assert_eq!(fake.0.slots.borrow()[&slot].endpoints[&1][1] >> 16, 512, "the packets of endpoint 0");
+        assert_eq!(fake.0.trained.get(), u32::from(!trains), "a link that works is left alone");
+        fake.plug(2, None);
+        controller.serve();
+        assert!(matches!(controller.next_change(), Some((2, Change::Unplugged(_)))));
+    }
+}
+
+#[test]
+fn a_link_that_does_not_train_is_left() {
+    let (fake, mut controller) = with_usb3(keyboard(SUPER, 9), false);
+    fake.0.stubborn_link.set(true);
+    assert!(matches!(controller.next_change(), Some((2, Change::Refused("its link does not train")))));
+    assert!(controller.next_change().is_none() && fake.0.slots.borrow().is_empty());
 }
 
 #[test]

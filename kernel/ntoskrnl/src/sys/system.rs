@@ -51,7 +51,8 @@ const SHUTDOWN_POWER_OFF: u32 = 2;
 /// SeShutdownPrivilege enabled, `STATUS_PRIVILEGE_NOT_HELD` (winlogon,
 /// minoinit and the installer enable it first). Then everything waiting is
 /// written back (`crate::lazy_writer::flush_everything`: the hives, then the
-/// volumes), the disks stop (`crate::storage::shut_down`), and the machine
+/// volumes), the disks stop (`crate::storage::shut_down`), the last lines of the
+/// journal reach the USB stick (`crate::usb::finish_journal`), and the machine
 /// resets (ShutdownReboot), or stops: ShutdownNoReboot leaves it on, its
 /// screen saying that it can be turned off (`hal::power::turn_off_by_hand`);
 /// ShutdownPowerOff powers the machine off when `hal` can, and does the same
@@ -77,6 +78,7 @@ pub(super) fn nt_shutdown_system(arguments: &[u32]) -> NtStatus {
         Err(status) => log::error!("[power] not everything written back: {status}"),
     }
     crate::storage::shut_down();
+    crate::usb::finish_journal();
     match action {
         SHUTDOWN_REBOOT => hal::power::reset(),
         SHUTDOWN_POWER_OFF => hal::power::power_off(),

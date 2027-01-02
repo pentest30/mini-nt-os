@@ -28,6 +28,7 @@ members = [
     "drivers/net/usbnet",
     "drivers/storage/ahci",
     "drivers/storage/nvme",
+    "drivers/usb/storage",
     "drivers/usb/xhci",
     "drivers/video/gopfb",
     "drivers/video/bochs-dispi",

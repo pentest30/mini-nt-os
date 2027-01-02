@@ -26,6 +26,7 @@ pub mod gdt;
 pub mod idt;
 pub mod ipi;
 pub mod irql;
+pub mod journal;
 pub mod mmio;
 pub mod msi;
 pub mod msr;

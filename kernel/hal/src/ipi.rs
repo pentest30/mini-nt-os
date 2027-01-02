@@ -14,6 +14,9 @@
 //!   another processor inserted (`timer::timer_due`).
 //! - [`freeze_others`]: stop, for good (a STOP screen).
 //!
+//! [`interrogate`] is another kind: an NMI, for a processor that takes no interrupt
+//! any more.
+//!
 //! A processor that waits for another with interrupts masked (an `IrqLock`,
 //! the DISPATCH interrupt waiting for the dispatcher lock, an
 //! acknowledgement) calls [`poll`] in its loop: two processors that send each
@@ -45,6 +48,9 @@ const REQUEST_CLOCK: u32 = 1 << 4;
 /// level asserted, physical destination.
 #[cfg(target_os = "none")]
 const ICR_FIXED: u32 = IPI_VECTOR as u32 | 1 << 14;
+/// The ICR command of an NMI, whose vector does not matter.
+#[cfg(target_os = "none")]
+const ICR_NMI: u32 = 0b100 << 8 | 1 << 14;
 
 /// Sends `requests` to processor `number`, which must have started.
 ///
@@ -120,6 +126,23 @@ pub fn request_apc_on(number: u32) {
 /// Any level, not on the boot processor.
 pub(crate) fn request_clock() {
     request(0, REQUEST_CLOCK);
+}
+
+/// Asks processor `number`, which must have started, what it is doing, even if it
+/// masks its interrupts: it writes it at once (`nmi`).
+///
+/// # IRQL
+/// Any level.
+pub fn interrogate(number: u32) {
+    let Some(target) = pcr::processor(number) else { return };
+    #[cfg(target_os = "none")]
+    // SAFETY: an NMI to the APIC of a started processor, whose handler takes no lock
+    // and gives back what it interrupted.
+    unsafe {
+        crate::timer::send_ipi(target.apic_id(), ICR_NMI)
+    };
+    #[cfg(not(target_os = "none"))]
+    let _ = target;
 }
 
 /// Stops the other processors for good, as far as they take interrupts: a

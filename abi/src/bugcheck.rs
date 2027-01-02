@@ -34,6 +34,12 @@ impl BugCheckCode {
     /// (3 for a process, 6 for a thread); P2: the object; P3: the image name
     /// of its process; P4: the message.
     pub const CRITICAL_OBJECT_TERMINATION: Self = Self(0xF4);
+    /// The clock of a processor stopped for too long: it masks its interrupts. P1:
+    /// how many ticks another processor saw meanwhile; P4: the processor.
+    pub const CLOCK_WATCHDOG_TIMEOUT: Self = Self(0x101);
+    /// A processor stayed too long at DISPATCH_LEVEL or above. P1: 1; P2: how many
+    /// ticks; P3: the IRQL that the clock interrupted.
+    pub const DPC_WATCHDOG_VIOLATION: Self = Self(0x133);
     /// win32k cannot start: `csrss` asked for another version of USER
     /// (NtUserInitialize). P3: the version asked for; P4: USER's.
     pub const WIN32K_INIT_OR_RIT_FAILURE: Self = Self(0xFF);
@@ -48,6 +54,8 @@ impl BugCheckCode {
             Self::UNEXPECTED_KERNEL_MODE_TRAP => Some("UNEXPECTED_KERNEL_MODE_TRAP"),
             Self::CRITICAL_OBJECT_TERMINATION => Some("CRITICAL_OBJECT_TERMINATION"),
             Self::WIN32K_INIT_OR_RIT_FAILURE => Some("WIN32K_INIT_OR_RIT_FAILURE"),
+            Self::CLOCK_WATCHDOG_TIMEOUT => Some("CLOCK_WATCHDOG_TIMEOUT"),
+            Self::DPC_WATCHDOG_VIOLATION => Some("DPC_WATCHDOG_VIOLATION"),
             _ => None,
         }
     }

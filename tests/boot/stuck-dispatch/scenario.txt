@@ -1,0 +1,19 @@
+# M9 (docs/compat/m9-journal.md): a thread of the kernel holds the boot processor at
+# DISPATCH_LEVEL for good, where no thread runs any more: on a PC, a picture that does
+# not change, a mouse that does not move. The clock still interrupts: after ten seconds
+# without the kernel's watch, it stops the system (ke::watchdog), and the stack of the
+# STOP screen goes through the clock's interrupt down to the routine that holds it.
+features = test-stuck-dispatch
+cpus     = default, intel
+timeout  = 120
+
+expect = [watch] holding the boot processor on purpose, interrupts masked: false
+expect = *** STOP: 0x00000133 (0x0000000000000001, 0x00000000000003e8,
+expect = DPC_WATCHDOG_VIOLATION
+expect = The kernel's threads have not run for 10 seconds
+expect = Call stack:
+expect = ntoskrnl::watch::spin_at_dispatch+0x
+expect = System halted.
+
+forbid = STOP while printing the STOP screen
+forbid = [NESTED #PF]

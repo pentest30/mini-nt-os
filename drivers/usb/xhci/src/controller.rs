@@ -24,7 +24,7 @@ mod port;
 #[cfg(test)]
 mod tests;
 
-pub use bulk::{RECEIVE_BYTES, SEND_BYTES};
+pub use bulk::{RECEIVE_BYTES, SEND_BYTES, TRANSFER_BYTES};
 pub use devices::{Change, Device, REFUSED};
 pub use interrupts::Interrupts;
 pub(crate) use port::Ports;

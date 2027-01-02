@@ -435,6 +435,7 @@ mini-nt-os/
 │   ├── audio/hda        # HD Audio (ICH6, ICH9) et son filtre de rendu (ADR-030)
 │   ├── net/e1000        # la carte réseau Intel 82540EM de QEMU et de VirtualBox
 │   ├── usb/xhci         # le contrôleur des ports USB, et ce qui y est branché
+│   ├── usb/storage      # une clé USB, pour le journal du noyau (ADR-040)
 │   └── misc/{serial,acpi,pci,rtc}
 ├── libs/
 │   ├── pe/              # parseur PE32/PE32+ no_std (hôte + noyau)

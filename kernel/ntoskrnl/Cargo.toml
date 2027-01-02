@@ -86,6 +86,11 @@ test-resolution = []
 # by the host's card and checked pixel by pixel, and what a submission costs
 # (docs/compat/m8-carte-3d.md; scenario tests/boot/vmsvga-2d for the 2D part).
 test-vmsvga = ["vmsvga/self-test"]
+# A thread holds the boot processor for good, at DISPATCH_LEVEL or with its interrupts
+# masked: the watchdog must stop the system and name the thread's routine (M9,
+# docs/compat/m9-journal.md; scenarios tests/boot/stuck-dispatch, stuck-interrupts).
+test-stuck-dispatch = []
+test-stuck-interrupts = []
 # The network card, when there is one, does its self-test after the boot ones:
 # brought up under the TCP/IP stack, it pings the gateway of QEMU's user network
 # (M9, docs/compat/m9-reseau.md; scenario tests/boot/net-ping).
@@ -124,6 +129,7 @@ vmsvga           = { path = "../../drivers/video/vmsvga" }
 i8042            = { path = "../../drivers/input/i8042" }
 usbhid           = { path = "../../drivers/input/usbhid" }
 usbnet           = { path = "../../drivers/net/usbnet" }
+usbdisk          = { path = "../../drivers/usb/storage" }
 vboxmouse        = { path = "../../drivers/input/vboxmouse" }
 regf             = { path = "../../libs/regf", features = ["builder"] }
 ps               = { path = "../ps" }
